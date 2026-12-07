@@ -707,6 +707,26 @@ const deposit = Actor.provide(Deposit, Counter, "add",
 Both behave as the actor's client does (`test/compose-actors.ts`); a
 streaming method is refused.
 
+Actors join in virtual unions. `Actor.taggedUnion({ till: Till, stock:
+Stock }, { name: "desk" })` has the methods `till.pay`, `stock.take`,
+and so on: each part's, prefixed by its key. It is virtual: nothing of
+its own is hosted or deployed (`ShemProvider.host` refuses it), it is its
+parts, routed. `Actor.attach(Desk)({ till: tillId, stock: stockId })`
+attaches each part at its id and gives one client; its id is the record
+of the parts' ids (`Actor.idSchema(Desk)`), and its state theirs, each
+part keeping its own. `Actor.cases(Desk)` gives the parts back; parts may
+be unions; `Actor.fn(Desk, "till.pay")` takes a union's method, its `to`
+the union's ids. A part's key may not be empty or hold ".". The laws
+(routing to the part, cases, the empty union as unit, nesting associative
+up to renaming tags and re-nesting ids) are checked in
+`test/compose-unions.ts`.
+
+```ts
+const Desk = Actor.taggedUnion({ till: Till, stock: Stock }, { name: "desk" })
+const desk = yield* Actor.attach(Desk)({ till: tillId, stock: stockId })
+yield* desk["till.pay"]({ amount: 3 })        // Till's pay, at tillId
+```
+
 A sleep that would end past the start of 2189 (as far as Cloudflare's
 alarms reach), `Infinity` included, never ends. A recurring schedule is an
 actor that waits on `Timer.Sleep` and repeats:
@@ -1178,7 +1198,7 @@ The names follow a few rules, so one can be guessed from another:
 | File | Contents |
 | --- | --- |
 | `Fn.ts` | `define`, `implement`, `andThen`, `orElse`, `intercept`, ... |
-| `Actor.ts` | `define`, `implement`, `client`, `attach`, `fn`, `provide`, ... |
+| `Actor.ts` | `define`, `implement`, `attach`, `fn`, `taggedUnion`, ... |
 | `Child.ts` | `one`, `linked`, `many`, `modes`; `invocation`, ... |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |
 | `Meta.ts` | provider metadata, extended by declaration merging |

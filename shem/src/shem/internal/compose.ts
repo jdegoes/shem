@@ -31,6 +31,8 @@ import type { ActorDefinitionBase, ActorId } from "./actor.js"
 import { idSchema } from "./actor.js"
 import type { NotUnion } from "./forms.js"
 import type { ShemProvider } from "./launch.js"
+import type { ActorUnion, UnionAvailable, UnionIds, UnionMethods, UnionParts } from "./union.js"
+import { attachUnion, isUnion, unionIdSchema } from "./union.js"
 
 /** A function that answers one value: it streams nothing either way. */
 export type OneValue = Signature & { readonly yields: never; readonly receives: never }
@@ -39,7 +41,7 @@ type Recipe =
   | { readonly op: "andThen" | "orElse" | "race" | "zip"; readonly first: Fn<any>; readonly second: Fn<any> }
   | { readonly op: "map" | "mapInput"; readonly first: Fn<any>; readonly f: (a: unknown) => unknown }
   | { readonly op: "taggedUnion"; readonly cases: Readonly<Record<string, Fn<any>>> }
-  | { readonly op: "method"; readonly definition: ActorDefinitionBase<any, any, any>; readonly method: string }
+  | { readonly op: "method"; readonly definition: ActorDefinitionBase<any, any, any> | ActorUnion<string, UnionParts>; readonly method: string }
 /** A composite's definition: a function whose parts are the signatures `Parts`, and which needs `R` besides
  *  (an actor's method as a function needs the actor: `ShemProvider` and its `Actor.Available`). */
 export type Composite<Sg extends Signature, Parts extends Signature, R = never> = Fn<Sg> & { readonly "~recipe": Recipe; readonly "~parts"?: Parts; readonly "~needs"?: () => R }
@@ -235,7 +237,7 @@ export const compositeRun = (c: Composite<Signature, Signature>) => {
       }
       case "method": {
         const { to, argument: inner } = argument as { readonly to: ActorId<string>; readonly argument: unknown }
-        const client = yield* (attach(recipe.definition) as unknown as (id: ActorId<string>) => Effect.Effect<Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>>)(to)
+        const client = yield* ((isUnion(recipe.definition) ? attachUnion(recipe.definition) : attach(recipe.definition)) as unknown as (id: ActorId<string>) => Effect.Effect<Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>>)(to)
         return yield* client[recipe.method]!(inner)
       }
     }
@@ -256,13 +258,20 @@ export type MethodFn<D extends ActorDefinitionBase<any, any, any>, K extends key
 type OneValueMethods<D extends ActorDefinitionBase<any, any, any>> =
   { [K in keyof D["methods"] & string]: [MethodSig<D, K>["yields"], MethodSig<D, K>["receives"]] extends [never, never] ? K : never }[keyof D["methods"] & string]
 
-const refuseMethod = (where: string, d: ActorDefinitionBase<any, any, any>, method: string): Definition<Signature> => {
-  if ((d as { kind?: string })?.kind !== "actor") throw new Error(`${where}: ${String((d as { name?: unknown })?.name)} is not an actor's definition`)
+const refuseMethod = (where: string, d: ActorDefinitionBase<any, any, any> | ActorUnion<string, UnionParts>, method: string): Definition<Signature> => {
+  if ((d as { kind?: string })?.kind !== "actor" && !isUnion(d)) throw new Error(`${where}: ${String((d as { name?: unknown })?.name)} is not an actor's definition`)
   const m = Object.hasOwn(d.methods, method) ? (d.methods as Record<string, Definition<Signature>>)[method] : undefined
   if (m === undefined) throw new Error(`${where}: ${d.name} has no method ${String(method)}`)
   if (!never(m.schemas.yields) || !never(m.schemas.receives)) throw new Error(`${where}: ${d.name}.${method} streams; a function answers one value`)
   return m
 }
+/** A union's method as a function: its argument carries the record of the parts' ids. */
+export type UnionMethodFn<N extends string, R extends UnionParts, K extends keyof UnionMethods<R> & string> =
+  SignatureOf<UnionMethods<R>[K]> extends infer M extends Signature
+    ? Composite<Sig<`${N}.${K}`, "", MethodArgument<UnionIds<R>, M["argument"]>, M["result"], M["error"], never, never>, never, ShemProvider | UnionAvailable<R>>
+    : never
+type OneValueUnionMethods<R extends UnionParts> =
+  { [K in keyof UnionMethods<R> & string]: [SignatureOf<UnionMethods<R>[K]>["yields"], SignatureOf<UnionMethods<R>[K]>["receives"]] extends [never, never] ? K : never }[keyof UnionMethods<R> & string]
 
 /**
  * An actor's method as a function: `Actor.fn(Desk, "quote")` is the function
@@ -277,10 +286,13 @@ const refuseMethod = (where: string, d: ActorDefinitionBase<any, any, any>, meth
  * Law: `Fn.client(Actor.fn(D, "m"))({ to, argument })` behaves as
  * `Actor.attach(D)(to).m(argument)`. A streaming method is refused.
  */
-export const methodFn = <D extends ActorDefinitionBase<any, any, any>, const K extends OneValueMethods<D>>(d: D, method: K): NotUnion<D, MethodFn<D, K>> => {
+export const methodFn: {
+  <N extends string, R extends UnionParts, const K extends OneValueUnionMethods<R>>(u: ActorUnion<N, R>, method: K): UnionMethodFn<N, R, K>
+  <D extends ActorDefinitionBase<any, any, any>, const K extends OneValueMethods<D>>(d: D, method: K): NotUnion<D, MethodFn<D, K>>
+} = (d: ActorDefinitionBase<any, any, any> | ActorUnion<string, UnionParts>, method: string): never => {
   const m = refuseMethod("Actor.fn", d, method)
   return make({ op: "method", definition: d, method }, `${d.name}.${method}`,
-    { argument: Schema.Struct({ to: idSchema(d), argument: m.schemas.argument }), result: m.schemas.result, error: m.schemas.error },
+    { argument: Schema.Struct({ to: isUnion(d) ? unionIdSchema(d) : idSchema(d), argument: m.schemas.argument }), result: m.schemas.result, error: m.schemas.error },
     `${d.name}.${method}, as a function`) as never
 }
 
