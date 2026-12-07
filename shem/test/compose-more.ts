@@ -1,10 +1,11 @@
-// Composition operators (decision 331): Fn.race, Fn.zip, Fn.map,
-// Fn.mapInput, Fn.taggedUnion and Fn.cases. As in compose.ts, laws are
+// Composition operators (decisions 331 and 340): Fn.race, Fn.zip, Fn.map,
+// Fn.mapInput, Fn.taggedUnion, Fn.cases and Fn.provide, over clients. As in
+// compose.ts, laws are
 // checked by comparing outcomes and which parts ran, over inputs that cover
 // each part's success, error and interruption. Timings are spaced widely
 // (tens of milliseconds) so which part finishes first is not in doubt.
 import assert from "node:assert/strict"
-import { Cause, Effect, Layer, Schema } from "effect"
+import { Cause, Context, Effect, Layer, Schema } from "effect"
 import { pipe } from "effect/Function"
 import { Fn, ShemProvider } from "../src/shem/index.js"
 
@@ -41,23 +42,24 @@ const label = Fn.implement(Label)(({ item }) => after("label", 1, Effect.succeed
 const Parse = Fn.define("parse", { argument: { text: Schema.String }, result: Schema.Struct(Item), error: Schema.Literal("unparseable") })
 const parse = Fn.implement(Parse)(({ text }) => text === "" ? Effect.fail("unparseable" as const) : Effect.succeed({ item: text }))
 
-// Composites.
-const Fastest = Fn.race(Near, Far)
-const FastestRev = Fn.race(Far, Near)
-const Both = Fn.zip(Near, Stock)
-const ZipL = Fn.zip(Fn.zip(Near, Stock), Label)
-const ZipR = Fn.zip(Near, Fn.zip(Stock, Label))
-const NearStock = Fn.zip(Near, Stock)
-const StockLabel = Fn.zip(Stock, Label)
-const Shown = Fn.map(Near, Schema.String, (n) => `$${n}`, { name: "shown" })
-const Same = Fn.map(Near, Schema.Number, (n) => n, { name: "same" })
-const Twice = pipe(Near, Fn.map(Schema.Number, (n: number) => n * 2, { name: "twice" }))
-const TwiceShown = Fn.map(Twice, Schema.String, (n) => `$${n}`, { name: "twice-shown" })
-const TwiceShownOnce = Fn.map(Near, Schema.String, (n) => `$${n * 2}`, { name: "twice-shown-once" })
-const ByName = Fn.mapInput(Near, Schema.String, (item) => ({ item }), { name: "by-name" })
-const Trimmed = Fn.mapInput(ByName, Schema.String, (s) => s.trim(), { name: "trimmed" })
-const TrimmedOnce = Fn.mapInput(Near, Schema.String, (s) => ({ item: s.trim() }), { name: "trimmed-once" })
-const Tools = Fn.taggedUnion({ near: Near, label: Label, parse: Parse }, { name: "tools" })
+// Clients.
+const n = Fn.client(Near), f = Fn.client(Far), st = Fn.client(Stock), lb = Fn.client(Label), p = Fn.client(Parse)
+
+// Composites: clients too, anonymous.
+const fastest = Fn.race(n, f)
+const rev = Fn.race(f, n)
+const both = Fn.zip(n, st)
+const zl = Fn.zip(Fn.zip(n, st), lb)
+const zr = Fn.zip(n, Fn.zip(st, lb))
+const shown = Fn.map(n, Schema.String, (x) => `$${x}`)
+const same = Fn.map(n, Schema.Number, (x) => x)
+const twice = pipe(n, Fn.map(Schema.Number, (x: number) => x * 2))
+const ts = Fn.map(twice, Schema.String, (x) => `$${x}`)
+const tso = Fn.map(n, Schema.String, (x) => `$${x * 2}`)
+const byName = Fn.mapInput(n, Schema.String, (item) => ({ item }))
+const tr = Fn.mapInput(byName, Schema.String, (s) => s.trim())
+const tro = Fn.mapInput(n, Schema.String, (s) => ({ item: s.trim() }))
+const tools = Fn.taggedUnion({ near: n, label: lb, parse: p })
 
 /** A call's outcome, comparable: its result, its error, or "interrupted". */
 const outcome = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.matchCause(call, {
@@ -68,7 +70,6 @@ const flat = (o: unknown): unknown => typeof o === "object" && o !== null && "re
 
 const program = Effect.gen(function* () {
   // C1. race: the first success answers and the other is interrupted.
-  const fastest = Fn.client(Fastest)
   reset()
   assert.equal(yield* fastest({ item: "tea" }), 3)
   yield* Effect.sleep(5)
@@ -85,13 +86,11 @@ const program = Effect.gen(function* () {
   ok("C2 race: an early failure waits for the other; both failing, the last failure is the error")
 
   // C3. race's outcome does not depend on the order of its parts.
-  const rev = Fn.client(FastestRev)
   for (const item of ["tea", "milk", "bread", "caviar"])
     assert.deepEqual(yield* outcome(fastest({ item })), yield* outcome(rev({ item })), item)
   ok("C3 race: the same outcome whichever part comes first")
 
   // C4. zip: both results; the first failure ends it and interrupts the other.
-  const both = Fn.client(Both)
   reset()
   assert.deepEqual(yield* both({ item: "tea" }), [3, 3])
   assert.deepEqual([...log].sort(), ["near ok", "stock ok"])
@@ -102,7 +101,6 @@ const program = Effect.gen(function* () {
   ok("C4 zip: both results, in parallel; the first failure is the error")
 
   // C5. zip is associative up to the tuple's shape.
-  const zl = Fn.client(ZipL), zr = Fn.client(ZipR)
   for (const item of ["tea", "milk", "caviar"]) {
     const l = flat(yield* outcome(zl({ item }))), r = yield* outcome(zr({ item }))
     const rf = typeof r === "object" && "result" in r ? { result: [r.result[0], ...r.result[1]] } : r
@@ -111,70 +109,66 @@ const program = Effect.gen(function* () {
   ok("C5 zip is associative up to the tuple's shape")
 
   // C6. map: a pure function on the result; errors pass; identity and composition laws.
-  const shown = Fn.client(Shown), same = Fn.client(Same)
-  const n = Fn.client(Near)
   assert.equal(yield* shown({ item: "tea" }), "$3")
   assert.deepEqual(yield* outcome(shown({ item: "caviar" })), { error: "near: none" })
   for (const item of ["tea", "caviar"]) assert.deepEqual(yield* outcome(same({ item })), yield* outcome(n({ item })))
-  const ts = Fn.client(TwiceShown), tso = Fn.client(TwiceShownOnce)
   for (const item of ["tea", "caviar"]) assert.deepEqual(yield* outcome(ts({ item })), yield* outcome(tso({ item })))
   ok("C6 map: maps the result; the identity changes nothing; two maps are one")
 
   // C7. mapInput: a pure function on the argument; the same laws, in reverse order.
-  const byName = Fn.client(ByName)
   assert.equal(yield* byName("tea"), 3)
-  const tr = Fn.client(Trimmed), tro = Fn.client(TrimmedOnce)
   for (const s of [" tea ", "caviar"]) assert.deepEqual(yield* outcome(tr(s)), yield* outcome(tro(s)))
   ok("C7 mapInput: maps the argument; two mapInputs are one")
 
   // C8. taggedUnion routes by tag, as calling the case; cases gives the parts back.
-  const tools = Fn.client(Tools)
-  const lb = Fn.client(Label), p = Fn.client(Parse)
   assert.deepEqual(yield* outcome(tools({ _tag: "near", argument: { item: "tea" } })), yield* outcome(n({ item: "tea" })))
   assert.deepEqual(yield* outcome(tools({ _tag: "label", argument: { item: "tea" } })), yield* outcome(lb({ item: "tea" })))
   assert.deepEqual(yield* outcome(tools({ _tag: "parse", argument: { text: "" } })), yield* outcome(p({ text: "" })))
-  const cs = Fn.cases(Tools)
-  assert.equal(cs.near, Near); assert.equal(cs.label, Label); assert.equal(cs.parse, Parse)
+  const cs = Fn.cases(tools)
+  assert.equal(cs.near, n); assert.equal(cs.label, lb); assert.equal(cs.parse, p)
+  assert.equal(tools.schemas.argument.ast._tag, "Union")
   ok("C8 taggedUnion: a tag routes to its case; cases gives the parts back")
 
   // C9. Operators refuse at run time what types cannot see.
-  assert.throws(() => (Fn.map as any)(Near, Schema.String, String, {}), /give the composite a \{ name \}/)
+  assert.throws(() => (Fn.map as any)(Near, Schema.String, String), /a definition is not a client/)
   const Upto = Fn.define("upto", { argument: { to: Schema.Number }, yields: Schema.Number })
-  assert.throws(() => (Fn.race as any)(Upto, Upto), /streams/)
-  assert.throws(() => (Fn.cases as any)(Fastest), /not a tagged union/)
-  ok("C9 a map without a name, a streaming part, and cases of another composite are refused")
+  assert.throws(() => (Fn.race as any)(Fn.client(Upto), Fn.client(Upto)), /streams/)
+  assert.throws(() => (Fn.cases as any)(fastest), /not a tagged union/)
+  ok("C9 a definition, a streaming part, and cases of another composite are refused")
+
+  // C10. provide: the calls run in the context given, wherever they are made.
+  const ctx = yield* Effect.context<Fn.AvailableOf<Fn.SignatureOf<typeof Near>>>()
+  const bound = Fn.provide(n, ctx)
+  assert.deepEqual(yield* Effect.provide(outcome(bound({ item: "tea" })), ShemProvider.memory), { result: 3 })
+  ok("C10 provide: a client's calls run in the context given")
 })
 
-const parts = Layer.mergeAll(near, far, stock, label, parse)
-const layers = (cs: ReadonlyArray<unknown>) => cs.map((c) => Fn.implement(c as Fn.Composite<any, any>)() as unknown as Layer.Layer<never>)
-const merge = (ls: Array<Layer.Layer<never>>) => Layer.mergeAll(...(ls as [Layer.Layer<never>, ...Array<Layer.Layer<never>>]))
-const inner = merge(layers([Fastest, FastestRev, Both, NearStock, StockLabel, Same, Shown, Twice, TwiceShownOnce, ByName, TrimmedOnce, Tools]))
-const outer = merge(layers([ZipL, ZipR, TwiceShown, Trimmed]))
-const env = outer.pipe(Layer.provideMerge(inner), Layer.provideMerge(parts), Layer.provideMerge(ShemProvider.memory))
-Effect.runPromise(program.pipe(Effect.provide(env as Layer.Layer<any>)) as Effect.Effect<void>).catch((e) => { console.error(e); process.exit(1) })
+const env = Layer.mergeAll(near, far, stock, label, parse).pipe(Layer.provideMerge(ShemProvider.memory))
+Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })
 
-// C10 (type-only): parts that do not fit are compile errors, and composites are typed from their parts.
+// C11 (type-only): parts that do not fit are compile errors, and composites are typed from their parts.
+type Needs<D> = Fn.AvailableOf<Fn.SignatureOf<D>>
 export const typeOnly = () => {
   // @ts-expect-error race needs the same result: near gives a number, label a string
-  Fn.race(Near, Label)
+  Fn.race(n, lb)
   // @ts-expect-error zip needs the same argument
-  Fn.zip(Near, Parse)
+  Fn.zip(n, p)
   // @ts-expect-error map's function takes the part's result (a number)
-  Fn.map(Near, Schema.String, (s: string) => s, { name: "bad" })
-  // @ts-expect-error map needs a name
-  Fn.map(Near, Schema.String, String)
+  Fn.map(n, Schema.String, (s: string) => s)
   // @ts-expect-error mapInput's function must give the part's argument
-  Fn.mapInput(Near, Schema.String, (s) => s, { name: "bad" })
-  const tools = Fn.client(Tools)({ _tag: "label", argument: { item: "x" } })
-  const typed: Effect.Effect<number | string | { readonly item: string }, "near: none" | "unparseable", unknown> = tools
+  Fn.mapInput(n, Schema.String, (s) => s)
+  const call = tools({ _tag: "label", argument: { item: "x" } })
+  const typed: Effect.Effect<number | string | { readonly item: string }, "near: none" | "unparseable", Needs<typeof Near> | Needs<typeof Label> | Needs<typeof Parse>> = call
   // @ts-expect-error a tag that is no case
-  Fn.client(Tools)({ _tag: "nope", argument: { item: "x" } })
-  const pair: Effect.Effect<readonly [number, number], "near: none" | "stock: unknown", unknown> = Fn.client(Both)({ item: "tea" })
-  // composites nest inline and through pipe, and keep their derived names
-  const nested: "zip(zip(near,stock),label)" = Fn.zip(Fn.zip(Near, Stock), Label).name
-  const piped: "race(near,far)" = pipe(Near, Fn.race(Far)).name
+  tools({ _tag: "nope", argument: { item: "x" } })
+  const pair: Effect.Effect<readonly [number, number], "near: none" | "stock: unknown", Needs<typeof Near> | Needs<typeof Stock>> = both({ item: "tea" })
+  // composites nest inline and through pipe
+  const nested: Effect.Effect<readonly [readonly [number, number], string], "near: none" | "stock: unknown", unknown> = Fn.zip(Fn.zip(n, st), lb)({ item: "tea" })
+  const piped: Effect.Effect<number, "near: none" | "far: none", unknown> = pipe(n, Fn.race(f))({ item: "tea" })
   // @ts-expect-error inline parts are checked too: zip's result (a pair) is no item for label
-  Fn.andThen(Fn.zip(Near, Stock), Label)
-  return [typed, pair, nested, piped]
+  Fn.andThen(Fn.zip(n, st), lb)
+  // provide removes what the context holds from the calls' needs
+  const provided: Effect.Effect<number, "near: none", never> = Fn.provide(n, Context.empty() as Context.Context<Needs<typeof Near>>)({ item: "tea" })
+  return [typed, pair, nested, piped, provided]
 }
-export { Fastest, Both, Shown, ByName, Tools }
+export { fastest, both, shown, byName, tools }

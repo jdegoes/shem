@@ -39,7 +39,9 @@ A function's client, `Fn.client(F)`, is a value: it needs no `yield*`.
 Its calls need `F` to be available (`Effect<result, error,
 Fn.Available<F>>`), so the requirement appears where a call is made. It
 carries `F`'s Schemas (`client.schemas`) and description, which is what
-a model needs to use it as a tool.
+a model needs to use it as a tool. Clients compose into new clients
+(`Fn.andThen`, `Fn.zip`, ...), and a client implements a definition:
+see [Composing functions](/docs/guides/composing-functions/).
 
 ## Calls
 

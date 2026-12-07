@@ -1,8 +1,8 @@
-// Composition operators (decisions 328, 329): Fn.andThen and Fn.orElse over function
-// definitions. Each composite is a definition with an implementation that
-// needs only its parts, so composites nest, are called from actors, and
-// reach parts implemented elsewhere. The laws are checked by comparing
-// outcomes over inputs that cover each part's success, error and
+// Composition operators (decisions 328, 329 and 340): Fn.andThen and Fn.orElse
+// over clients. A composite is a client, an anonymous value whose calls need
+// its parts; materialized under a definition (Fn.implement(Def)(composite)) it
+// is a function like any other, which an actor calls. The laws are checked by
+// comparing outcomes over inputs that cover each part's success, error and
 // interruption.
 import assert from "node:assert/strict"
 import { Cause, Effect, Layer, Schema } from "effect"
@@ -52,18 +52,23 @@ const Catalog = Fn.define("catalog-price", { argument: { item: Schema.String }, 
 const catalog = Fn.implement(Catalog)(({ item }) => Effect.andThen(count("catalog"),
   item === "bread" ? Effect.succeed(4) : Effect.fail("not listed" as const)))
 
-// Composites.
-const Quote = pipe(Parse, Fn.andThen(Price))                           // text -> price, piped
-const Left = Fn.andThen(Quote, Discount)                  // (parse; price); discount
-const PriceDiscount = Fn.andThen(Price, Discount)
-const Right = Fn.andThen(Parse, PriceDiscount)           // parse; (price; discount)
-const IdThenParse = Fn.andThen(IdText, Parse)
-const Best = Fn.orElse(Shop, Wholesale, { name: "best" })                   // shop, else wholesale
-const AB = Fn.orElse(Shop, Wholesale)
-const ABthenC = Fn.orElse(AB, Catalog)                    // (shop | wholesale) | catalog
-const BC = Fn.orElse(Wholesale, Catalog)
-const AthenBC = Fn.orElse(Shop, BC)                       // shop | (wholesale | catalog)
-const Twice = Fn.orElse(Shop, Shop)                      // a | a
+// Clients: values; each call needs its function available.
+const parseC = Fn.client(Parse), priceC = Fn.client(Price), discountC = Fn.client(Discount), idTextC = Fn.client(IdText)
+const shopC = Fn.client(Shop), wholesaleC = Fn.client(Wholesale), catalogC = Fn.client(Catalog)
+
+// Composites: clients too.
+const quote = pipe(parseC, Fn.andThen(priceC))                          // text -> price, piped
+const left = Fn.andThen(quote, discountC)                 // (parse; price); discount
+const right = Fn.andThen(parseC, Fn.andThen(priceC, discountC))         // parse; (price; discount)
+const idThenParse = Fn.andThen(idTextC, parseC)
+const best = Fn.orElse(shopC, wholesaleC)                 // shop, else wholesale
+const abThenC = Fn.orElse(Fn.orElse(shopC, wholesaleC), catalogC)       // (shop | wholesale) | catalog
+const aThenBC = Fn.orElse(shopC, Fn.orElse(wholesaleC, catalogC))       // shop | (wholesale | catalog)
+const twice = Fn.orElse(shopC, shopC)                     // a | a
+
+// Materialized: the composite given a definition, a function others call by name.
+const Quote = Fn.define("quote", { argument: { text: Schema.String }, result: Schema.Number, error: Schema.Literals(["unparseable", "unknown item"]) })
+const quoteFn = Fn.implement(Quote)(quote)
 
 // An actor that asks for a quote: a composite is a function like any other.
 const Desk = Actor.define("desk", { methods: { quote: { argument: { text: Schema.String }, result: Schema.String } } })
@@ -87,15 +92,14 @@ const outcome = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.matchCause(cal
 const reset = () => { for (const k of Object.keys(calls)) delete calls[k] }
 
 const program = Effect.gen(function* () {
-  // C1. andThen runs the first, then the second on its result.
-  const quote = Fn.client(Quote)
+  // C1. andThen calls the first, then the second on its result; its Schemas derive from its parts'.
   reset()
   assert.equal(yield* quote({ text: " Tea " }), 3)
   assert.deepEqual(calls, { parse: 1, price: 1 })
-  assert.equal(Quote.name, "andThen(parse,price)")
-  assert.equal(Left.name, "andThen(andThen(parse,price),discount)")
-  assert.equal(Best.name, "best")
-  ok("C1 andThen: the second runs on the first's result; a composite's name comes from its parts, or is given")
+  assert.equal(quote.schemas.argument, Parse.schemas.argument)
+  assert.equal(quote.schemas.result, Price.schemas.result)
+  assert.deepEqual(Schema.decodeUnknownSync(quote.schemas.error as Schema.Codec<unknown>)("unknown item"), "unknown item")
+  ok("C1 andThen: the second runs on the first's result; Schemas come from the parts")
 
   // C2. Either part's error is the composite's; a first that fails skips the second.
   reset()
@@ -106,8 +110,6 @@ const program = Effect.gen(function* () {
   ok("C2 andThen: either error, or an interruption, ends the composite; a failed first skips the second")
 
   // C3. Associativity: (parse; price); discount = parse; (price; discount), on every path.
-  const left = Fn.client(Left)
-  const right = Fn.client(Right)
   for (const text of ["tea", "free", "milk", " ", "slow"]) {
     reset(); const l = yield* outcome(left({ text })); const lc: Record<string, number> = { ...calls }
     reset(); const r = yield* outcome(right({ text })); const rc: Record<string, number> = { ...calls }
@@ -117,13 +119,10 @@ const program = Effect.gen(function* () {
   ok("C3 andThen is associative: same outcomes and same calls on success, each error and interruption")
 
   // C4. Identity: id; parse = parse.
-  const idParse = Fn.client(IdThenParse)
-  const p = Fn.client(Parse)
-  for (const text of ["Tea", " "]) assert.deepEqual(yield* outcome(idParse({ text })), yield* outcome(p({ text })))
+  for (const text of ["Tea", " "]) assert.deepEqual(yield* outcome(idThenParse({ text })), yield* outcome(parseC({ text })))
   ok("C4 andThen has an identity: id; parse = parse")
 
   // C5. orElse falls back on an error, not on success, and not on an interruption.
-  const best = Fn.client(Best)
   reset()
   assert.equal(yield* best({ item: "tea" }), 3)
   assert.deepEqual(calls, { shop: 1 })
@@ -137,18 +136,15 @@ const program = Effect.gen(function* () {
   ok("C5 orElse: falls back on an error with the same argument; not on success or interruption")
 
   // C6. Associativity: (a | b) | c = a | (b | c).
-  const abc1 = Fn.client(ABthenC)
-  const abc2 = Fn.client(AthenBC)
   for (const item of ["tea", "milk", "bread", "caviar", "slow"]) {
-    reset(); const l = yield* outcome(abc1({ item })); const lc: Record<string, number> = { ...calls }
-    reset(); const r = yield* outcome(abc2({ item })); const rc: Record<string, number> = { ...calls }
+    reset(); const l = yield* outcome(abThenC({ item })); const lc: Record<string, number> = { ...calls }
+    reset(); const r = yield* outcome(aThenBC({ item })); const rc: Record<string, number> = { ...calls }
     assert.deepEqual(l, r, `outcomes differ for ${item}`)
     assert.deepEqual(lc, rc, `calls differ for ${item}`)
   }
   ok("C6 orElse is associative: same outcomes and same calls")
 
   // C7. a | a is not a: a retry is a second call.
-  const twice = Fn.client(Twice)
   reset()
   assert.deepEqual(yield* outcome(twice({ item: "milk" })), { error: "unavailable" })
   assert.deepEqual(calls, { shop: 2 })
@@ -158,19 +154,15 @@ const program = Effect.gen(function* () {
   const d = yield* Actor.client(Desk)()
   assert.equal(yield* d.quote({ text: "tea" }), "3")
   assert.equal(yield* d.quote({ text: "milk" }), "unknown item")
-  ok("C8 a composite is called from an actor like any function")
+  for (const text of ["tea", "milk", " ", "slow"]) assert.deepEqual(yield* outcome(Fn.client(Quote)({ text })), yield* outcome(quote({ text })))
+  ok("C8 a composite materialized (Fn.implement(Quote)(quote)) behaves as the composite, and an actor calls it")
 })
 
-// Composites' implementations need only their parts: here Price is implemented
-// elsewhere and reached through the provider, the rest are local.
+// Composites need only their parts: here Price is implemented elsewhere and
+// reached through the provider, the rest are local; Quote is materialized.
 const parts = Layer.mergeAll(parse, discount, idText, shop, wholesale, catalog)
-const composites = Layer.mergeAll(
-  Fn.implement(Quote)(), Fn.implement(PriceDiscount)(), Fn.implement(IdThenParse)(),
-  Fn.implement(Best)(), Fn.implement(AB)(), Fn.implement(BC)(), Fn.implement(Twice)()
-)
-const outer = Layer.mergeAll(Fn.implement(Left)(), Fn.implement(Right)(), Fn.implement(ABthenC)(), Fn.implement(AthenBC)())
-const env = Layer.mergeAll(ShemProvider.host(desk), outer).pipe(
-  Layer.provideMerge(composites),
+const env = Layer.mergeAll(ShemProvider.host(desk)).pipe(
+  Layer.provideMerge(quoteFn),
   Layer.provideMerge(parts),
   Layer.provideMerge(ShemProvider.remote({ functions: [Price] })),
   Layer.provide(ShemProvider.publish(Price)),
@@ -178,18 +170,22 @@ const env = Layer.mergeAll(ShemProvider.host(desk), outer).pipe(
   Layer.provideMerge(ShemProvider.memory))
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })
 
-// C9 (type-only): the operators check how parts fit, and a composite needs its parts.
+// C9 (type-only): the operators check how parts fit, and a composite's calls need its parts.
 export const typeOnly = () => {
   // @ts-expect-error price's result (a number) does not fit parse's argument
-  Fn.andThen(Price, Parse)
+  Fn.andThen(priceC, parseC)
   // @ts-expect-error parse and price take different arguments
-  Fn.orElse(Parse, Price)
-  // @ts-expect-error quote's implementation needs parse and price
-  Effect.runPromise(Fn.client(Quote).pipe(Effect.provide(Fn.implement(Quote)().pipe(Layer.provideMerge(ShemProvider.memory)))))
-  // the composite's type: text in, a number out, either part's error
-  const q: Effect.Effect<number, "unparseable" | "unknown item", unknown> = Fn.client(Quote)({ text: "tea" })
-  return q
+  Fn.orElse(parseC, priceC)
+  // @ts-expect-error a definition is not a client
+  Fn.andThen(Parse, Price)
+  // @ts-expect-error quote's calls need parse and price
+  Effect.runPromise(quote({ text: "tea" }).pipe(Effect.provide(ShemProvider.memory)))
+  // the composite's type: text in, a number out, either part's error, needing both parts
+  const q: Effect.Effect<number, "unparseable" | "unknown item", Fn.AvailableOf<Fn.SignatureOf<typeof Parse>> | Fn.AvailableOf<Fn.SignatureOf<typeof Price>>> = quote({ text: "tea" })
+  // materialized, it needs what the composite's calls need
+  const l: Layer.Layer<Fn.AvailableOf<Fn.SignatureOf<typeof Quote>>, never, Fn.AvailableOf<Fn.SignatureOf<typeof Parse>> | Fn.AvailableOf<Fn.SignatureOf<typeof Price>>> = quoteFn
+  return [q, l]
 }
 
 // a composite can be exported: its type is nameable in declarations
-export { Quote, Best }
+export { quote, best }

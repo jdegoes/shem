@@ -654,18 +654,23 @@ const counted = Fn.intercept(Model.Turn, (_argument, next) =>
   Ch.unwrap(Effect.as(Effect.log("a turn"), next)))(model)
 ```
 
-Functions compose. Each operator takes definitions and gives a new
-definition, dual as Effect's operators are (`Fn.race(f, g)` or
-`pipe(f, Fn.race(g))`); its implementation, `Fn.implement(C)()`, calls
-the parts through their clients, so it needs each to be available, local
-or remote:
+Clients compose (decision 340). Each operator takes clients and gives a
+client, a composite: an anonymous value, virtual (nothing is deployed or
+named), whose Schemas derive from its parts' and whose calls need what
+theirs need. Operators are dual as Effect's are (`Fn.race(f, g)` or
+`pipe(f, Fn.race(g))`). Definitions do not compose: they are addresses.
+A composite is materialized by implementing a definition with it,
+`Fn.implement(F)(composite)`, a Layer needing what its calls need; the
+types check it serves `F`:
 
 ```ts
-const Quote = Fn.andThen(Parse, Price)        // or pipe(Parse, Fn.andThen(Price))
-const Best = Fn.orElse(Shop, Wholesale, { name: "best" })
-const quote = Fn.implement(Quote)()           // needs Parse and Price
-const Shown = Fn.map(Price, Schema.String, (n) => `$${n}`, { name: "shown" })
-const Lookup = Fn.taggedUnion({ price: Price, stock: Stock }, { name: "lookup" })
+const parse = Fn.client(Parse), price = Fn.client(Price)
+const quote = Fn.andThen(parse, price)        // or pipe(parse, Fn.andThen(price))
+yield* quote({ text: "tea" })                 // needs Parse and Price
+const quoteFn = Fn.implement(Quote)(quote)    // Quote, by name, for others
+const shown = Fn.map(price, Schema.String, (n) => `$${n}`)
+const lookup = Fn.taggedUnion({ price, stock: Fn.client(Stock) })
+const bound = Fn.provide(price, ctx)          // its calls run in ctx
 ```
 
 | Operator | Like | Does |
@@ -678,34 +683,31 @@ const Lookup = Fn.taggedUnion({ price: Price, stock: Stock }, { name: "lookup" }
 | `mapInput(f, schema, h)` | `Sink.mapInput` | a pure `h`, then f |
 | `taggedUnion({ k: f })` | `Schema.TaggedUnion` | `{ _tag, argument }` routes |
 | `cases(u)` | | a tagged union's parts |
+| `provide(f, context)` | `Effect.provide` | f's calls, run in `context` |
 
 `andThen` fails with either's error; `orElse` falls back on an error, not
 an interruption; `race` answers with the first success, interrupting the
 other, and when both fail the last failure is the error; `zip` ends at
-its first failure, interrupting the other. A composite is named after its
-parts (`andThen(parse,price)`, typed as that literal) unless given a
-`name`; `map`, `mapInput` and `taggedUnion` need one (a function has no
-name, so a derived one could give two composites one name), and carry
-code, so they run where they are defined. The types refuse parts that do
-not fit, inline or piped, and streaming parts; composites nest. The laws
-(associativity, identities, `orElse(f, f)` calling f twice) are checked
-in `test/compose.ts` and `test/compose-more.ts`.
+its first failure, interrupting the other. The types refuse parts that do
+not fit, inline or piped, streaming parts, and definitions given for
+clients; composites nest. The laws (associativity, identities,
+`orElse(f, f)` calling f twice, materializing changing nothing) are
+checked in `test/compose.ts` and `test/compose-more.ts`.
 
 Actors' methods compose as functions. `Actor.fn(D, "m")` is method `m`
-seen as the function `d.m`, whose argument is `{ to, argument }` (the
-actor's id, and the method's argument) and whose result and error are
-the method's; `Fn.implement(Actor.fn(D, "m"))()` needs a provider and the
-actor. Every `Fn` operator then takes it: `Fn.mapInput` fixes the actor,
-`Fn.zip` asks two. `Actor.provide(F, D, "m", to)` implements function `F`
-by the method, at one actor or at one chosen from the argument; the types
-require that the method serves `F` (`F`'s argument is one it takes; its
-result and error are ones `F` may answer):
+seen as a client whose argument is `{ to, argument }` (the actor's id,
+and the method's argument) and whose result and error are the method's;
+its calls need a provider and the actor. Every `Fn` operator then takes
+it: `Fn.mapInput` fixes the actor, `Fn.zip` asks two; materialized, it
+implements a function by the method, at one actor or at one chosen from
+the argument:
 
 ```ts
-const AddToA = Fn.mapInput(Actor.fn(Counter, "add"), Schema.Number,
-  (n) => ({ to: a, argument: { n } }), { name: "add-to-a" })
-const deposit = Actor.provide(Deposit, Counter, "add",
-  (x) => (x.who === "a" ? a : b))
+const add = Actor.fn(Counter, "add")
+const addToA = Fn.mapInput(add, Schema.Number,
+  (n) => ({ to: a, argument: { n } }))
+const deposit = Fn.implement(Deposit)(Fn.mapInput(add, DepositArgument,
+  (x) => ({ to: x.who === "a" ? a : b, argument: { n: x.n } })))
 ```
 
 Both behave as the actor's client does (`test/compose-actors.ts`); a

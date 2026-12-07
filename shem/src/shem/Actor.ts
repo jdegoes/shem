@@ -32,5 +32,5 @@ export type { Message, MessageOf, Messages, RecordOf, SumOf, Call, MethodClient,
 export type { ActorAvailable as Available, ProvidedActor as AvailableOf, NeedsOf, Client, Create, Requirements } from "./internal/launch.js"
 export { methodTool as tool, methodTools as tools } from "./internal/tools.js"
 /** Actors' methods composed as functions (decision 337). */
-export { methodFn as fn, provide } from "./internal/compose.js"
-export type { MethodArgument, MethodFn, Route } from "./internal/compose.js"
+export { methodFn as fn } from "./internal/compose.js"
+export type { MethodArgument, MethodFn, UnionMethodFn } from "./internal/compose.js"

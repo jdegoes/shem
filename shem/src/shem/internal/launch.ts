@@ -789,7 +789,28 @@ export interface ClientSignature { readonly schemas: Schemas; readonly descripti
 /** A function's client (decision 340): a value, callable (an Effect, or a Channel if it streams), with `trigger` and
  *  `schedule`, and its Schemas. Its calls need `R`: for `Fn.client(F)`, `F` available. */
 // (per signature: a function typed `Fn<A | B>` is a union of clients, so its argument must fit each)
-export type FnClient<Sg extends Signature, R = FnAvailableOf<Sg>, All = ArgumentsOfSigs<Sg>> = Sg extends unknown ? ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg, R>) & Triggers<Sg, All, R> & ClientSignature : never
+export type FnClient<Sg extends Signature, R = FnAvailableOf<Sg>, All = ArgumentsOfSigs<Sg>> = Sg extends unknown ? ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg, R>) & Triggers<Sg, All, R> & ClientSignature & ClientTypes<Sg, R> : never
+/** A client's signature and needs, as types (declared only): what composition reads. */
+export interface ClientTypes<Sg, R> { readonly "~signature"?: Sg; readonly "~needs"?: () => R }
+/** Any client, of any signature, needing anything. */
+export type AnyClient = ((...argument: never) => unknown) & ClientSignature
+/** The Schemas of a function that answers one value. */
+export const oneValueSchemas = (s: { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top }): Schemas =>
+  ({ argument: s.argument, result: s.result, error: s.error, yields: Schema.Never, receives: Schema.Never }) as never
+/**
+ * A client of calls that answer one value (decision 340): `call` with its Schemas and description, and `trigger` and
+ * `schedule`, which run a call detached in this process (not durably), with the caller's idempotency key (or a fresh
+ * one, fixed now) and context; a failure is logged, not dropped.
+ */
+export const oneValueClient = (what: string, call: (argument?: unknown) => Effect.Effect<unknown, unknown, any>, schemas: Schemas, description?: string): unknown => {
+  const fire = (argument: unknown, at?: Date) => Effect.flatMap(Effect.context<never>(), (ctx) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => {
+    const c = Effect.provideService(call(argument), IdempotencyKey, k ?? fresh())
+    const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
+    const logged = Effect.ignore(Effect.tapCause(c, (cause) => Effect.logWarning(`a triggered call of ${what} failed`, cause)))
+    Effect.runFork(Effect.provide(delay > 0 ? Effect.andThen(Effect.sleep(delay), logged) : logged, ctx) as Effect.Effect<void>)
+  })))
+  return Object.assign(call, { schemas, description, trigger: (a?: unknown) => fire(a), schedule: (at: Date, a?: unknown) => Effect.andThen(whenOf(what, at), fire(a, at)) })
+}
 /** A scheduled call's time: a Date that is a time, or a defect (an Invalid Date ran the call at once, adversarial
  *  pass 102). */
 const whenOf = (what: string, at: unknown): Effect.Effect<void> =>
@@ -830,14 +851,6 @@ export const fnClient: {
   const call = (argument?: unknown) => streams(f as Definition<Signature>)
     ? Ch.unwrap(Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => noEndOfInput(Ch.provideService(start(svc, argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, k ?? fresh()))))))
     : Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => Effect.provideService(start(svc, argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh()))))
-  // fire and forget: detached, but with the caller's key (or a fresh one, fixed now), and the caller's context
-  const fire = (argument: unknown, at?: Date) => Effect.flatMap(Effect.context<never>(), (ctx) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => {
-    const c = Effect.provideService(call(argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh())
-    const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
-    // not durable: it runs in this process, and a failure is logged rather than dropped
-    const logged = Effect.ignore(Effect.tapCause(c, (cause) => Effect.logWarning(`a triggered call of ${f.name} failed`, cause)))
-    Effect.runFork(Effect.provide(delay > 0 ? Effect.andThen(Effect.sleep(delay), logged) : logged, ctx))
-  })))
-  const described = { schemas: sc, description: (f as { description?: string }).description }
-  return (streams(f as Definition<Signature>) ? Object.assign(call, described) : Object.assign(call, described, { trigger: (a?: unknown) => fire(a), schedule: (at: Date, a?: unknown) => Effect.andThen(whenOf(String(f.name), at), fire(a, at)) })) as never
+  const description = (f as { description?: string }).description
+  return (streams(f as Definition<Signature>) ? Object.assign(call, { schemas: sc, description }) : oneValueClient(String(f.name), call as never, sc, description)) as never
 }

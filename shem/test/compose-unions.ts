@@ -37,7 +37,7 @@ const Desk = Actor.taggedUnion({ till: Till, stock: Stock }, { name: "desk" })
 const Nested = Actor.taggedUnion({ desk: Desk, log: Log }, { name: "nested" })      // ((till, stock), log)
 const Flat = Actor.taggedUnion({ till: Till, stock: Stock, log: Log }, { name: "flat" })
 const None = Actor.taggedUnion({}, { name: "none" })
-const Pay = Actor.fn(Desk, "till.pay")
+const pay = Actor.fn(Desk, "till.pay")
 
 const ids = (n: string) => ({ till: Actor.upsert(Till)({ name: n }), stock: Actor.upsert(Stock)({ name: n }) })
 const logId = (n: string) => Actor.upsert(Log)({ name: n })
@@ -89,8 +89,6 @@ const program = Effect.gen(function* () {
   ok("C4 the empty union is the unit: no methods, an empty client")
 
   // C5. A union's method is a function (Actor.fn), whose `to` is the union's ids.
-  assert.equal(Pay.name, "desk.till.pay")
-  const pay = Fn.client(Pay)
   const e = ids("four")
   assert.deepEqual(yield* outcome(pay({ to: e, argument: { amount: 2 } })), { result: 2 })
   assert.equal(yield* (yield* Actor.attach(Till)(e.till)).total(), 2)
@@ -101,7 +99,7 @@ const program = Effect.gen(function* () {
   // C6. What the types cannot see is refused when called.
   assert.throws(() => (Actor.taggedUnion as any)({ "a.b": Till }, { name: "x" }), /may not be empty or hold/)
   assert.throws(() => (Actor.taggedUnion as any)({ "": Till }, { name: "x" }), /may not be empty or hold/)
-  assert.throws(() => (Actor.taggedUnion as any)({ a: Pay }, { name: "x" }), /not an actor's definition or a union/)
+  assert.throws(() => (Actor.taggedUnion as any)({ a: pay }, { name: "x" }), /not an actor's definition or a union/)
   assert.throws(() => (Actor.taggedUnion as any)({ a: Till }), /give the union a \{ name \}/)
   assert.throws(() => (Actor.cases as any)(Till), /not a union of actors/)
   const missing = yield* Effect.exit((Actor.attach(Desk) as any)({ till: d.till }) as Effect.Effect<unknown>)
@@ -109,8 +107,7 @@ const program = Effect.gen(function* () {
   ok("C6 a bad key, a non-actor part, a missing name or a missing id is refused")
 })
 
-const env = Fn.implement(Pay)().pipe(
-  Layer.provideMerge(ShemProvider.host(till, stock, log)),
+const env = ShemProvider.host(till, stock, log).pipe(
   Layer.provideMerge(ShemProvider.memory))
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })
 

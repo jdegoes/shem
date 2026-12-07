@@ -1,26 +1,47 @@
 ---
 title: Composing functions
-description: Build new functions from others with Fn.andThen, orElse, race, zip, map, mapInput and taggedUnion, each with the laws it keeps.
+description: Build new clients from others with Fn.andThen, orElse, race, zip, map, mapInput, taggedUnion and provide, each with the laws it keeps, and materialize one as a function.
 ---
 
-A composition operator takes function definitions and gives a new
-definition: a **composite**. Its Schemas come from its parts, and its
-implementation calls them, so a composite is a function like any other.
-Callers, actors and harnesses use it as they use any function.
+A composition operator takes clients and gives a new client: a
+**composite**. A [client](/docs/concepts/clients/) is a value: you call
+it, and the call needs its function to be available. A composite is
+the same kind of value. Its Schemas come from its parts, and its calls
+need what its parts' calls need.
 
 ```ts
 import { pipe } from "effect/Function"
 import { Fn } from "shem"
 
-const Quote = Fn.andThen(Parse, Price)        // parse, then price the item
-const Piped = pipe(Parse, Fn.andThen(Price))  // the same, piped
-const quote = Fn.implement(Quote)()           // a Layer needing Parse, Price
+const parse = Fn.client(Parse), price = Fn.client(Price)
+const quote = Fn.andThen(parse, price)        // parse, then price the item
+const piped = pipe(parse, Fn.andThen(price))  // the same, piped
+
+yield* quote({ text: "tea" })                 // needs Parse and Price available
 ```
 
-`Fn.implement(C)()` derives a composite's implementation. That Layer
-needs only that each part is available, implemented here or elsewhere,
-just as Effect's `Layer.provide` does. You may still implement a
-composite by hand with `Fn.implement(C)(run)`.
+A composite is **virtual**: nothing is deployed and nothing is named.
+It runs where it is called, and each part runs wherever it is
+implemented, here or in another process.
+
+## Materializing a composite
+
+To give a composite a name that others can call, as an RPC function or
+from an actor, implement a definition with it:
+
+```ts
+const Quote = Fn.define("quote", {
+  argument: { text: Schema.String },
+  result: Schema.Number,
+  error: Schema.Literals(["unparseable", "unknown item"])
+})
+const quoteFn = Fn.implement(Quote)(quote)    // a Layer needing Parse and Price
+```
+
+A client is an implementation, because it takes an argument and gives
+an Effect. The types check that it fits the definition: its argument
+must be accepted, and its result and error must be ones the definition
+may answer. The Layer needs what the composite's calls need.
 
 ## The operators
 
@@ -36,9 +57,11 @@ Each operator is named after the Effect operator it behaves like.
 | `Fn.mapInput(f, schema, h)` | `Sink.mapInput` | a pure `h`, then f |
 | `Fn.taggedUnion({ k: f })` | `Schema.TaggedUnion` | a choice, by tag |
 | `Fn.cases(u)` | | a tagged union's parts, back |
+| `Fn.provide(f, context)` | `Effect.provide` | f's calls, run in `context` |
 
 Every operator is dual, like Effect's: `Fn.race(f, g)` or
-`pipe(f, Fn.race(g))`. Composites nest freely, inline or piped.
+`pipe(f, Fn.race(g))`. Composites nest freely, inline or piped. Every
+composite has `trigger` and `schedule`, as `Fn.client` does.
 
 ## Errors and interruptions
 
@@ -68,31 +91,31 @@ success, on each error and on interruption.
 - `map` with the identity changes nothing, and two maps are one map of
   the composed functions. `mapInput` keeps the same laws, applied in
   reverse order.
-- `Fn.cases(Fn.taggedUnion(r))` gives back `r`'s definitions.
-
-## Names
-
-A composite is named after its operator and parts, such as
-`andThen(parse,price)`, and the name is typed as that literal. Pass
-`{ name }` to choose one:
-
-```ts
-const Best = Fn.orElse(Shop, Wholesale, { name: "best-price" })
-```
-
-`map`, `mapInput` and `taggedUnion` always need a `name`. A pure
-function has no name of its own, so a derived name could give two
-different functions one name.
+- `Fn.cases(Fn.taggedUnion(r))` gives back `r`'s clients.
+- Materializing changes nothing: `Fn.client(Fn.implement(F)(c))`'s calls
+  behave as `c`'s.
 
 ## Choosing among functions
 
-`taggedUnion` gives one function whose argument names a case and carries
+`taggedUnion` gives one client whose argument names a case and carries
 that case's argument. Given to a model as one tool, it lets the model
 choose:
 
 ```ts
-const Lookup = Fn.taggedUnion({ price: Price, stock: Stock }, { name: "lookup" })
-yield* lookup({ _tag: "price", argument: { item: "tea" } })   // as Price would
+const lookup = Fn.taggedUnion({
+  price: Fn.client(Price), stock: Fn.client(Stock) })
+yield* lookup({ _tag: "price", argument: { item: "tea" } })   // as price would
+```
+
+## Carrying a context
+
+A client's calls need their functions where they are *called*. Code
+that gets a client in one context and calls it in another, such as a
+request handler built once, can bind the context first:
+
+```ts
+const ctx = yield* Effect.context<Fn.AvailableOf<Fn.SignatureOf<typeof Price>>>()
+const bound = Fn.provide(price, ctx)          // its calls need nothing
 ```
 
 ## What the types check
@@ -101,23 +124,29 @@ yield* lookup({ _tag: "price", argument: { item: "tea" } })   // as Price would
   `orElse` and `race` need the same argument and result. `zip` needs
   the same argument. A part that does not fit is a compile error,
   inline or piped.
-- A composite needs its parts. Running it without them is the usual
-  compile error, `FnAvailable<"price", ...> is not assignable to type
-  never`.
+- A composite's calls need its parts. Running one without them is the
+  usual compile error, `FnAvailable<"price", ...> is not assignable to
+  type never`.
 - Every part must answer one value. A streaming part is a compile
   error, and the operator also refuses one when it is called.
+- A definition is not a client: `Fn.andThen(Parse, Price)` is a compile
+  error. Compose `Fn.client(Parse)` and `Fn.client(Price)`.
 
 ## Limits
 
-- `map` and `mapInput` carry a function. Their composite runs where it
-  is defined, and another process cannot find it by name.
+- `map` and `mapInput` carry a function, so a composite holding one
+  runs only in the process that made it. Materialize it to call it
+  from elsewhere.
 - Streaming functions do not compose yet.
 
 ## See also
 
+- [Clients](/docs/concepts/clients/) for what a client is.
 - [Definitions](/docs/concepts/definitions/) and
   [Implementations](/docs/concepts/implementations/) for what a
-  composite is made of.
-- [Tools and MCP](/docs/guides/tools/) to give a composite to a model.
+  materialized composite is.
+- [Composing actors](/docs/guides/composing-actors/) for `Actor.fn`,
+  which makes a client of an actor's method.
+- [Tools and MCP](/docs/guides/tools/) to give a function to a model.
 - [Policies, timers, budgets](/docs/guides/policies/) for
   `Fn.intercept`, which wraps one function rather than combining two.
