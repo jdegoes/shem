@@ -107,7 +107,7 @@ const timeoutProbe = (c: Case) => Effect.gen(function* () {
   let layer: unknown
   const refused = threw(() => { layer = Fn.implement(Slow)(({ ms }) => Effect.as(Effect.sleep(ms), ms), policy as never) })
   if (refused !== undefined) return c.misspelled || ms === undefined ? undefined : fail(`Fn.implement refused the timeout ${show(v)}: ${refused}`)
-  const exit = yield* Effect.exit(Effect.timeout(Effect.flatMap(Fn.client(Slow), (f) => f({ ms: 30 })), "2 seconds").pipe(Effect.provide(Layer.provideMerge(layer as Layer.Layer<never>, ShemProvider.memory).pipe(Layer.provide(quiet)))))
+  const exit = yield* Effect.exit(Effect.timeout(Fn.client(Slow)({ ms: 30 }), "2 seconds").pipe(Effect.provide(Layer.provideMerge(layer as Layer.Layer<never>, ShemProvider.memory).pipe(Layer.provide(quiet)))))
   const got = exitText(exit)
   if (c.misspelled) return got === "interrupted" ? undefined : fail(`the policy { timeot: "1 millis" } (misspelled) was accepted and ignored: the call answered ${got}`)
   if (ms === undefined) return fail(`Fn.implement accepted the timeout ${show(v)}, which is no duration; a 30 ms call answered ${got}`)
@@ -196,7 +196,7 @@ const scheduleProbe = (c: Case) => Effect.gen(function* () {
   const before = tocks
   const got = yield* Effect.gen(function* () {
     const t = yield* Actor.client(Ticks)()
-    const s = c.misspelled ? Effect.flatMap(Fn.client(Tock), (f) => f.schedule(at)) : t.tick.schedule(at)
+    const s = c.misspelled ? Effect.suspend(() => { const f = Fn.client(Tock); return f.schedule(at) }) : t.tick.schedule(at)
     const scheduled = yield* Effect.exit(s)
     if (Exit.isFailure(scheduled)) return "refused"
     yield* Effect.sleep("150 millis")

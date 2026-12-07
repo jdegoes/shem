@@ -13,7 +13,7 @@ declare const source71: Mcp.ToolSource
 export const mcpToolIsOneValue71 = () => {
   const ok = Effect.gen(function* () {
     const mcp = yield* Mcp.tools(source71)
-    const search = yield* Fn.client(mcp.definitions[0]!).pipe(Effect.provide(mcp.layer))
+    const search = Fn.client(mcp.definitions[0]!)
     // rejects a correct program: the call is an Effect
     const answer: unknown = yield* search({ query: "tea" })
     // rejects a correct program: a call that is one value can be triggered
@@ -22,7 +22,7 @@ export const mcpToolIsOneValue71 = () => {
   })
   const wrong = Effect.gen(function* () {
     const mcp = yield* Mcp.tools(source71)
-    const search = yield* Fn.client(mcp.definitions[0]!).pipe(Effect.provide(mcp.layer))
+    const search = Fn.client(mcp.definitions[0]!)
     // @ts-expect-error an MCP tool's call is one value (an Effect), not a Channel
     return yield* Ch.runCollect(search({ query: "tea" }))
   })

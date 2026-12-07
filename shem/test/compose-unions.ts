@@ -90,7 +90,7 @@ const program = Effect.gen(function* () {
 
   // C5. A union's method is a function (Actor.fn), whose `to` is the union's ids.
   assert.equal(Pay.name, "desk.till.pay")
-  const pay = yield* Fn.client(Pay)
+  const pay = Fn.client(Pay)
   const e = ids("four")
   assert.deepEqual(yield* outcome(pay({ to: e, argument: { amount: 2 } })), { result: 2 })
   assert.equal(yield* (yield* Actor.attach(Till)(e.till)).total(), 2)

@@ -101,6 +101,9 @@ export type G =
   | { readonly t: "MinLength"; readonly inner?: G }
   | { readonly t: "GreaterThan" }
 
+/** A client whose calls run in a context: each call, and each trigger, provided with it (decision 340). */
+const calledIn = (within: <A, E>(e: Effect.Effect<A, E, any>) => Effect.Effect<A, E>, client: any) =>
+  Object.assign((...a: Array<unknown>) => within(client(...a)), client.trigger ? { trigger: (...a: Array<unknown>) => within(client.trigger(...a)) } : {})
 const prims: ReadonlyArray<Prim> = ["String", "Finite", "Number", "Int", "Boolean", "BigInt", "Null", "Undefined", "Void", "Unknown", "Json", "Symbol"]
 const leafG: Arbitrary.Arbitrary<G> = oneOf<G>(
   Arbitrary.map(elementOf(prims), (k): G => ({ t: "Prim", k })),
@@ -445,7 +448,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(app as Layer.Layer<never>)
     const inApp = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, ctx) as Effect.Effect<A, E>
-    const fc = (yield* inApp(Fn.client(F))) as unknown as (a: unknown) => Effect.Effect<unknown>
+    const fc = calledIn(inApp, Fn.client(F)) as unknown as (a: unknown) => Effect.Effect<unknown>
     const ac = (yield* inApp(Actor.client(D)())) as unknown as Record<string, (a?: unknown) => Effect.Effect<unknown>>
     yield* path("memory fn call", () => inApp(fc(v)))
     yield* path("memory method call", () => inApp(ac.put!(v)))
@@ -466,7 +469,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
     yield* Effect.scoped(Effect.gen(function* () {
       const rctx = yield* Layer.build(remote as unknown as Layer.Layer<never>)
       const inRemote = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, rctx) as Effect.Effect<A, E>
-      const rf = (yield* inRemote(Fn.client(F))) as unknown as (a: unknown) => Effect.Effect<unknown>
+      const rf = calledIn(inRemote, Fn.client(F)) as unknown as (a: unknown) => Effect.Effect<unknown>
       const rc = (yield* inRemote(Actor.client(D)())) as unknown as Record<string, (a?: unknown) => Effect.Effect<unknown>>
       yield* path("Http.provider fn", () => inRemote(rf(v)))
       yield* path("Http.provider method", () => inRemote(rc.put!(v)))
@@ -492,7 +495,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
       const mcp = yield* Effect.provide(McpTest.makeClient(Mcp.serve(F as never).pipe(Layer.provide(fnLayer)) as never, { protocols: [McpProtocol.v2025_11_25] }), ctx)
       const tools = yield* Mcp.tools(mcp)
       const def = tools.definitions.find((d) => d.name === F.name)!
-      yield* path("MCP fn tool", Effect.flatMap(Effect.provide(Fn.client(def as never), tools.layer) as unknown as Effect.Effect<(p: unknown) => Effect.Effect<unknown>>, (f) => Effect.suspend(() => f(params()))))
+      yield* path("MCP fn tool", Effect.suspend(() => Effect.provide((Fn.client(def as never) as any)(params()) as Effect.Effect<unknown, unknown, any>, tools.layer) as Effect.Effect<unknown, unknown>))
     }).pipe(Effect.catchCause((cause) => Effect.sync(() => { out["MCP fn tool"] = { hasReceived: false, failed: `the MCP round trip could not be set up: ${String(cause).split("\n")[0]}` } }))))
   }))
 

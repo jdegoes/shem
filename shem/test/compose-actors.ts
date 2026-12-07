@@ -59,7 +59,7 @@ const interrupted = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.gen(functi
 const program = Effect.gen(function* () {
   const ca = yield* Actor.attach(Counter)(a)
   const cb = yield* Actor.attach(Counter)(b)
-  const add = yield* Fn.client(Add)
+  const add = Fn.client(Add)
 
   // C1. Actor.fn is the method: same answers as the client's, on success and on error, at the actor named.
   assert.equal(Add.name, "counter.add")
@@ -72,23 +72,23 @@ const program = Effect.gen(function* () {
   ok("C1 Actor.fn behaves as the actor's client: same results, errors and state, at the actor named")
 
   // C2. An interruption reaches the method, through either.
-  const hang = yield* Fn.client(Hang)
+  const hang = Fn.client(Hang)
   assert.equal(yield* interrupted(hang({ to: a, argument: undefined })), true)
   assert.equal(yield* interrupted(ca.hang()), true)
   ok("C2 interrupting a call of Actor.fn interrupts it, as through the client")
 
   // C3. A method composes with functions: a fixed actor by mapInput, two actors by zip.
-  const addToA = yield* Fn.client(AddToA)
+  const addToA = Fn.client(AddToA)
   assert.equal(yield* addToA(10), 15)
   assert.deepEqual(yield* outcome(addToA(500)), { error: "too big" })
-  assert.deepEqual(yield* (yield* Fn.client(Both))(), [15, 7])
+  assert.deepEqual(yield* Fn.client(Both)(), [15, 7])
   assert.equal(Both.name, "zip(get-a,get-b)")
   ok("C3 Actor.fn composes with Fn operators: mapInput fixes the actor, zip asks two")
 
   // C4. Actor.provide: a call of the function is the call of the method, at a fixed actor or a routed one.
-  assert.deepEqual(yield* outcome((yield* Fn.client(Deposit))({ n: 1 })), { result: 16 })
-  assert.deepEqual(yield* outcome((yield* Fn.client(Deposit))({ n: 1000 })), yield* outcome(ca.add({ n: 1000 })))
-  const r = yield* Fn.client(Routed)
+  assert.deepEqual(yield* outcome(Fn.client(Deposit)({ n: 1 })), { result: 16 })
+  assert.deepEqual(yield* outcome(Fn.client(Deposit)({ n: 1000 })), yield* outcome(ca.add({ n: 1000 })))
+  const r = Fn.client(Routed)
   assert.equal(yield* r({ n: 1, who: "b" }), 8)
   assert.equal(yield* r({ n: 1, who: "a" }), 17)
   assert.equal(yield* cb.get(), 8)
@@ -119,9 +119,9 @@ export const typeOnly = () => {
   // @ts-expect-error no such method
   Actor.fn(Counter, "nope")
   // the function's type: the actor and the argument in, the method's result and error out
-  const c: Effect.Effect<number, "too big", unknown> = Effect.flatMap(Fn.client(Add), (f) => f({ to: a, argument: { n: 1 } }))
+  const c: Effect.Effect<number, "too big", unknown> = Fn.client(Add)({ to: a, argument: { n: 1 } })
   // @ts-expect-error the argument carries the actor
-  Effect.flatMap(Fn.client(Add), (f) => f({ n: 1 }))
+  Fn.client(Add)({ n: 1 })
   // @ts-expect-error the method's implementation needs the actor and a provider
   Effect.runPromise(Fn.client(Add).pipe(Effect.provide(Fn.implement(Add)())))
   const Narrow = Fn.define("narrow", { argument: { n: Schema.Number }, result: Schema.Number, error: Schema.Never })

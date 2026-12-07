@@ -121,7 +121,7 @@ export const stringNamedFns = (s1: string, s2: string) => {
   const F = Fn.define(s1, { result: Schema.Number })
   const F2 = Fn.define(s2, { result: Schema.Number })
   const f = Fn.implement(F)(() => Effect.succeed(1))
-  const prog = Effect.flatMap(Fn.client(F2), (c) => c())
+  const prog = Fn.client(F2)()
   // (the limit: compiles)
   const run: Effect.Effect<unknown, unknown, ShemProvider.ShemProvider> = prog.pipe(Effect.provide(f))
   return run
@@ -130,7 +130,7 @@ export const unionNamedFns = (c1: boolean, c2: boolean) => {
   const F = Fn.define(c1 ? "f21u" : "g21u", { result: Schema.Number })
   const F2 = Fn.define(c2 ? "f21u" : "g21u", { result: Schema.Number })
   const f = Fn.implement(F)(() => Effect.succeed(1))
-  const prog = Effect.flatMap(Fn.client(F2), (c) => c())
+  const prog = Fn.client(F2)()
   // (the limit: compiles)
   const run: Effect.Effect<unknown, unknown, ShemProvider.ShemProvider> = prog.pipe(Effect.provide(f))
   return run

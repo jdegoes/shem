@@ -101,7 +101,7 @@ const adv153 = check("ADV15-3 an MCP tool answering several text blocks keeps th
     callTool: () => Effect.succeed({ content: [{ type: "text", text: "result one" }, { type: "text", text: "result two" }] })
   }
   const mcp = yield* Mcp.tools(source)
-  const value = yield* Effect.provide(Effect.flatMap(Fn.client(mcp.definitions[0]!), (c) => (c as unknown as (a: unknown) => Effect.Effect<unknown>)({})), mcp.layer)
+  const value = yield* Effect.provide(Effect.suspend(() => { const c = Fn.client(mcp.definitions[0]!); return (c as unknown as (a: unknown) => Effect.Effect<unknown>)({}) }), mcp.layer)
   assert.ok(JSON.stringify(value).includes("result two"), `the call answered ${JSON.stringify(value)}`)
 }) as never)
 

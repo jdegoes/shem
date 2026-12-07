@@ -50,7 +50,7 @@ type SA = Fn.SignatureOf<typeof UA>
 type SB = Fn.SignatureOf<typeof UB>
 const UF: Fn.Fn<SA | SB> = UA
 export const fnClientOfUnionSignature = Effect.gen(function* () {
-  const f = yield* Fn.client(UF)
+  const f = Fn.client(UF)
   // @ts-expect-error the function may be ua23, which takes { n }
   yield* f({ s: "x" })
 })

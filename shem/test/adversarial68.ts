@@ -32,7 +32,7 @@ const adv1 = check("ADV68-1 a part typed never by a union naming the same never 
     const D: any = Fn.define(`adv681${k}`, { result: Schema.Number, yields: yields as Schema.Codec<unknown> })
     const impl = (Fn.implement as any)(D)(() => Effect.succeed(1)) as Layer.Layer<never>
     got[k] = yield* (Effect.gen(function* () {
-      const c: any = yield* (Fn.client(D as any) as unknown as Effect.Effect<unknown>)
+      const c: any = Fn.client(D as any)
       const x = c()
       return Effect.isEffect(x) ? yield* (x as Effect.Effect<number>) : "a Channel"
     }).pipe(Effect.provide(impl.pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<unknown>)

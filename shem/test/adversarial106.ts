@@ -23,7 +23,7 @@ if (process.env.ADV106_CHILD !== undefined) {
   const { root, workspace, op, path } = JSON.parse(process.env.ADV106_CHILD) as { root: string; workspace: string; op: "write" | "upload"; path: string }
   const big = "N".repeat(100_000)
   Effect.runPromise(Effect.provide(Effect.gen(function* () {
-    const f = yield* (Fn.client(op === "write" ? Workspace.Sandbox.write : Workspace.Sandbox.upload as never) as unknown as Effect.Effect<(a: unknown) => Effect.Effect<unknown, unknown>>)
+    const f = Fn.client(op === "write" ? Workspace.Sandbox.write : Workspace.Sandbox.upload as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown>
     const r = yield* Effect.exit(f(op === "write" ? { workspace, path, content: big } : { workspace, files: { [path]: big } }))
     process.stdout.write(JSON.stringify({ ok: Exit.isSuccess(r) }))
   }), Layer.merge(WorkspaceLocal.layer(root), Logger.layer([])) as never) as Effect.Effect<void>).then(() => process.exit(0), (e) => { console.error(e); process.exit(2) })
@@ -159,8 +159,8 @@ const adv4 = Effect.sync(() => {
 // fails with ENOSPC after the files before it were written, and they stay. A failed upload must write nothing (as
 // `Workspace.files` and WorkspaceLocal, which rolls back, decision 287).
 const adv5 = Effect.gen(function* () {
-  const up = yield* Fn.client(Workspace.Sandbox.upload)
-  const list = yield* Fn.client(Workspace.Sandbox.list)
+  const up = Fn.client(Workspace.Sandbox.upload)
+  const list = Fn.client(Workspace.Sandbox.list)
   const big = "x".repeat(300_000_000)
   const r = yield* Effect.exit(up({ workspace: "adv106-full", files: { a: "small", b: big, c: big, d: big, e: big } }))
   assert.ok(Exit.isFailure(r), "the control: the upload passed the filesystem's limit and failed")

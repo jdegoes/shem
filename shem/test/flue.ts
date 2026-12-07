@@ -120,7 +120,7 @@ const program = Effect.gen(function* () {
   ok("F2 fan-out: an actor creates and prompts several harnesses at once")
 
   // F3. A scoped harness inside a function, with a structured result.
-  const r = yield* Fn.client(Review)
+  const r = Fn.client(Review)
   assert.deepEqual(yield* r({ text: "Some prose." }), { score: 7, verdict: "fine" })
   ok("F3 a harness inside a function returns a typed result")
 

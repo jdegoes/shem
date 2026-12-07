@@ -131,7 +131,7 @@ export const hostGenericHarness = <const N extends `reviewer.${string}`>(name: N
 export const remoteGenericFunction = <const N extends `price.${string}`>(name: N) => {
   const F = Fn.define(name, { result: Schema.Number })
   // rejects a correct program: F's client, provided by `remote`
-  const e: Effect.Effect<number, ShemProvider.Unavailable, ShemProvider.ShemProvider> = Effect.provide(Effect.flatMap(Fn.client(F), (c) => c()), ShemProvider.remote({ functions: [F] }))
+  const e: Effect.Effect<number, ShemProvider.Unavailable, ShemProvider.ShemProvider> = Effect.provide(Fn.client(F)(), ShemProvider.remote({ functions: [F] }))
   return e
 }
 

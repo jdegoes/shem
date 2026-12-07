@@ -51,12 +51,12 @@ export const intersectedImpl109 = () => Actor.implement(P109)({ children: Object
 // (4, a documented limit: a helper generic over a whole signature cannot know its function answers one value (it may
 // stream), so its client has no `trigger` or `schedule`; the concrete call has both.)
 export const genericSchedule109 = <Sg extends Fn.Signature>(D: Fn.Fn<Sg>, a: Sg["argument"]) => Effect.gen(function* () {
-  const f = yield* Fn.client(D)
+  const f = Fn.client(D)
   // @ts-expect-error a documented limit: a client generic over its signature may stream, so it has no schedule
   return f.schedule(new Date(0), a)
 })
 export const concreteSchedule109 = () => Effect.gen(function* () {
-  const f = yield* Fn.client(F109)
+  const f = Fn.client(F109)
   yield* f.trigger(1)
   return yield* f.schedule(new Date(0), 1)
 })

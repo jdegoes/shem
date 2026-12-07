@@ -47,7 +47,7 @@ const Fv50 = Fn.define("fv50", { result: Schema.Number })
 const Fs50 = Fn.define("fs50", { argument: { s: Schema.String }, result: Schema.Number })
 const Fu50: Fn.Fn<Fn.SignatureOf<typeof Fv50> | Fn.SignatureOf<typeof Fs50>> = Fv50
 export const unionSignatureVoidMember = Effect.gen(function* () {
-  const f = yield* Fn.client(Fu50)
+  const f = Fn.client(Fu50)
   // @ts-expect-error the function may be fs50, which takes { s }
   yield* f()
 })

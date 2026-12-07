@@ -180,16 +180,16 @@ const program = Effect.gen(function* () {
   ok("X6 HTTP: a cancelled stream or an aborted request interrupts the invocation")
 
   // X7. Calls check their argument against the definition, and the caller sends no end of input.
-  const halve = yield* Fn.client(Half)
+  const halve = Fn.client(Half)
   const bad = yield* Effect.exit(halve({ n: 1.5 }))
   assert.ok(Exit.isFailure(bad) && !Exit.hasInterrupts(bad), "a defect")
-  const sum = yield* Fn.client(Sum)
+  const sum = Fn.client(Sum)
   const finite = yield* within(Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 3]), sum())), 100)
   assert.ok(Exit.isFailure(finite), "still waiting: the input's end is not sent")
   ok("X7 a call's argument is checked when it runs; a caller sends no end of input")
 
   // X8. Fire and forget keeps the caller's idempotency key.
-  const note = yield* Fn.client(Note)
+  const note = Fn.client(Note)
   yield* note.trigger({ text: "hi" }).pipe(Idempotency.withIdempotencyKey("note-1"))
   yield* Effect.sleep("20 millis")
   assert.deepEqual(noted, ["note-1"])
@@ -242,8 +242,8 @@ const program = Effect.gen(function* () {
   const both = Layer.mergeAll(counted, noteImpl)
   const cached = Fn.intercept(Half, ({ n }, next, call) => n === 0 ? Effect.succeed(0) : n === 99 ? call({ n: 2 }) : next)(both)
   const [zero, redacted, plain] = yield* Effect.gen(function* () {
-    const h = yield* Fn.client(Half)
-    const nt = yield* Fn.client(Note)
+    const h = Fn.client(Half)
+    const nt = Fn.client(Note)
     yield* nt({ text: "still here" })                                  // the Layer's other function survives
     return [yield* h({ n: 0 }), yield* h({ n: 99 }), yield* h({ n: 8 })]
   }).pipe(Effect.provide(cached))

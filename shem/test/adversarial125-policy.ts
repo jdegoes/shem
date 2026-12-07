@@ -17,7 +17,7 @@ const check = (name: string, body: () => Promise<void> | void) => Promise.resolv
 
 const F = Fn.define("adv125f", { argument: { x: Schema.Number }, result: Schema.Number })
 const answered = (timeout: Duration.Input) =>
-  Effect.runPromise(Effect.flatMap(Fn.client(F), (c) => c({ x: 1 })).pipe(Effect.provide(Fn.implement(F)(({ x }) => Effect.succeed(x + 1), { timeout }))))
+  Effect.runPromise(Fn.client(F)({ x: 1 }).pipe(Effect.provide(Fn.implement(F)(({ x }) => Effect.succeed(x + 1), { timeout }))))
 
 await check("ADV125-1 a timeout of { seconds: Infinity } is taken, as Infinity is, and the call answers (it was refused when built: \"not a finite count\")", async () => {
   for (const timeout of [Infinity, { seconds: Infinity }, { milliseconds: Infinity }, { minutes: 1e308, hours: 1e308 }]) {

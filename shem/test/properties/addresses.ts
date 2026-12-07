@@ -140,9 +140,9 @@ const namesExact = (c: NameCase) => Effect.gen(function* () {
   }
   if (okF) {
     const where = `the function ${show(c.fn)}`
-    want(`${where} by its client`, yield* via(server.ctx, Effect.flatMap(Fn.client(okF as never) as Effect.Effect<any>, (f: any) => f({ x: "y" }))), `ok "f:y"`, c.fn)
+    want(`${where} by its client`, yield* via(server.ctx, (Fn.client(okF as never) as any)({ x: "y" })), `ok "f:y"`, c.fn)
     want(`${where} by Http.handler`, yield* post(handle, `/fn/${enc(c.fn)}`, JSON.stringify({ x: "y" })), `200 "f:y"`, c.fn)
-    want(`${where} by Http.provider`, yield* via(client.ctx, Effect.flatMap(Fn.client(okF as never) as Effect.Effect<any>, (f: any) => f({ x: "y" }))), `ok "f:y"`, c.fn)
+    want(`${where} by Http.provider`, yield* via(client.ctx, (Fn.client(okF as never) as any)({ x: "y" })), `ok "f:y"`, c.fn)
   }
   yield* client.close
   yield* server.close

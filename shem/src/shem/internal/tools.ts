@@ -280,7 +280,7 @@ export const toolkit = <const Ts extends ReadonlyArray<AnyTool>>(...tools: Ts): 
         hs[t.name] = (p0) => { const p = none ? undefined : wrapped ? (p0 as { value?: unknown }).value : p0; return Effect.flatMap(provider.start(to.actor, { id: to }), (started) =>
           (provider.client(d, started) as unknown as (m: unknown) => Effect.Effect<unknown, unknown>)({ _tag: t.method.name, argument: p })) }
       } else {
-        const c = (yield* fnClient(t as Fn<Signature>)) as unknown as (a: unknown) => Effect.Effect<unknown, unknown>
+        const c = fnClient(t as Fn<Signature>) as unknown as (a: unknown) => Effect.Effect<unknown, unknown>
         const none = takesNothing(t as Definition<Signature>), wrapped = wrapsValue((t as Definition<Signature>).schemas.argument)
         hs[(t as Definition<Signature>).name] = (p) => c(none ? undefined : wrapped ? (p as { value?: unknown }).value : p)
       }

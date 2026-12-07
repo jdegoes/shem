@@ -17,7 +17,7 @@ const check = (name: string, body: () => Promise<void> | void) => Promise.resolv
 
 const F = Fn.define("adv126f", { argument: { x: Schema.Number }, result: Schema.Number })
 const answered = (timeout: Duration.Input) =>
-  Effect.runPromise(Effect.flatMap(Fn.client(F), (c) => c({ x: 1 })).pipe(Effect.provide(Fn.implement(F)(({ x }) => Effect.succeed(x + 1), { timeout }))))
+  Effect.runPromise(Fn.client(F)({ x: 1 }).pipe(Effect.provide(Fn.implement(F)(({ x }) => Effect.succeed(x + 1), { timeout }))))
 
 await check("ADV126-1 a DurationObject with a negative field in a whole of zero or more is taken, as the tuple of the same duration is, and the call answers (it was refused when built: \"not a count of zero or more\")", async () => {
   for (const timeout of [{ seconds: 2, milliseconds: -500 }, { minutes: 1, seconds: -30 }, { seconds: 1, milliseconds: -1000 }, [2, -500_000_000] as const]) {
@@ -33,7 +33,7 @@ await check("ADV126-2 a DurationObject whose whole is negative is still refused 
     if (!String(refused).includes(`timeout's ${field}`)) throw new Error(`timeout ${JSON.stringify(timeout)} was ${refused === undefined ? "taken" : `refused as ${String(refused)}`}`)
   }
   // (and the 1.5 seconds are 1.5 seconds: a call slower than that ends interrupted)
-  const exit = await Effect.runPromiseExit(Effect.flatMap(Fn.client(F), (c) => c({ x: 1 })).pipe(
+  const exit = await Effect.runPromiseExit(Fn.client(F)({ x: 1 }).pipe(
     Effect.provide(Fn.implement(F)(({ x }) => Effect.as(Effect.sleep("3 seconds"), x), { timeout: { seconds: 2, milliseconds: -1900 } }))))
   if (exit._tag !== "Failure") throw new Error("a call of 3 seconds under a 100 ms timeout answered")
 })

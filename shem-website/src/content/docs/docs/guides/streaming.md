@@ -62,10 +62,10 @@ functions in `effect/Channel`:
 
 ```ts
 const program = Effect.gen(function* () {
-  const upto = yield* Fn.client(Upto)
+  const upto = Fn.client(Upto)
   const all = yield* Ch.runCollect(upto({ to: 3 }))       // [1, 2, 3]
 
-  const sum = yield* Fn.client(Sum)
+  const sum = Fn.client(Sum)
   yield* Ch.runDrain(
     Ch.pipeTo(Ch.fromIterable([1, 2, 0]), sum()))          // 3
 })

@@ -229,8 +229,8 @@ const runCase = (c: Case): Effect.Effect<Failure | undefined> => Effect.scoped(E
   } else {
     const call: Effect.Effect<unknown, unknown, any> = c.site === "actor request"
       ? Effect.flatMap(Actor.client(A)(), (a) => withKey(a.go()))
-      : Effect.flatMap(Fn.client(F), (f) => {
-        let e: Effect.Effect<unknown, unknown, any> = f(1)
+      : Effect.suspend(() => {
+        let e: Effect.Effect<unknown, unknown, any> = Fn.client(F)(1)
         if (c.site === "call" && retries(c.policy)) e = e.pipe(Policy.retry(scheduleOf(c.policy)))
         if (c.site === "call" && timed(c.policy)) e = Effect.timeout(e, TIMEOUT_MS)
         return withKey(e)
@@ -306,7 +306,7 @@ const keyCheck = (k: KeyCase): Effect.Effect<Failure | undefined> => Effect.scop
   let keyed: Effect.Effect<unknown, unknown, any> | undefined
   let refused: string | undefined
   try {
-    const call: Effect.Effect<unknown, unknown, any> = k.path === "actor request" ? Effect.flatMap(Actor.client(A)(), (a) => a.go()) : Effect.flatMap(Fn.client(F), (f) => f(1))
+    const call: Effect.Effect<unknown, unknown, any> = k.path === "actor request" ? Effect.flatMap(Actor.client(A)(), (a) => a.go()) : Fn.client(F)(1)
     keyed = call.pipe(Idempotency.withIdempotencyKey(k.key as string))
   } catch (e) { refused = e instanceof Error ? e.message : String(e) }
   const exit = keyed ? yield* Effect.exit(env.run(keyed)) : undefined

@@ -182,11 +182,11 @@ export const uncovered110 = () =>
 // each is now a requirement no Layer provides, naming it; the run time refuses them by name.)
 export const remoteSleep110 = () =>
   // @ts-expect-error shem.sleep is Shem's own: no other process implements it
-  Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Fn.client(Timer.Sleep), (s) => s({ millis: 1 })), ShemProvider.remote({ functions: [Timer.Sleep] }).pipe(Layer.provideMerge(ShemProvider.memory)))))
+  Effect.runPromise(Effect.scoped(Effect.provide(Fn.client(Timer.Sleep)({ millis: 1 }), ShemProvider.remote({ functions: [Timer.Sleep] }).pipe(Layer.provideMerge(ShemProvider.memory)))))
 const Made110 = Actor.define("made110", { methods: { m: { result: Schema.Number } } })
 export const remoteCreation110 = () =>
   // @ts-expect-error create:made110 is a creation: list made110 in actors
   Effect.runPromise(Effect.scoped(Effect.provide(Effect.void, ShemProvider.remote({ functions: [Actor.create(Made110)] }).pipe(Layer.provideMerge(ShemProvider.memory)))))
 // (a function implemented elsewhere is still resolved)
 export const remoteFunction110 = () =>
-  Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Fn.client(G110), (g) => g(1)), ShemProvider.remote({ functions: [G110] }).pipe(Layer.provideMerge(ShemProvider.memory)))))
+  Effect.runPromise(Effect.scoped(Effect.provide(Fn.client(G110)(1), ShemProvider.remote({ functions: [G110] }).pipe(Layer.provideMerge(ShemProvider.memory)))))

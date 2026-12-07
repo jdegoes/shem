@@ -131,7 +131,7 @@ const program = Effect.gen(function* () {
   yield* a.add.trigger({ by: 5 })
   assert.equal(yield* until(17), 17)          // the trigger arrived, the schedule not yet
   assert.equal(yield* until(117), 117)        // then the schedule
-  const p = yield* Fn.client(Price)
+  const p = Fn.client(Price)
   assert.equal(yield* p({ item: "tea" }), 3)
   ok("L5 trigger and schedule on methods; function clients")
 
@@ -166,7 +166,7 @@ const resolution = Effect.gen(function* () {
   const Shout = Fn.define("shout", { argument: { s: Schema.String }, result: Schema.String })
   const shout = Fn.implement(Shout)(({ s }) => Effect.succeed(`${s.toUpperCase()}!`))
   const ShoutN = Fn.define("shout", { argument: { s: Schema.NumberFromString }, result: Schema.String })
-  const answer = yield* Effect.gen(function* () { return yield* (yield* Fn.client(ShoutN))({ s: 5 }) }).pipe(
+  const answer = yield* Effect.gen(function* () { return yield* Fn.client(ShoutN)({ s: 5 }) }).pipe(
     Effect.provide(ShemProvider.remote({ functions: [ShoutN] }).pipe(Layer.provideMerge(ShemProvider.publish(Shout).pipe(Layer.provide(shout))), Layer.provideMerge(ShemProvider.memory))))
   assert.equal(answer, "5!")
   ok("L8 a remote call crosses as JSON: each side decodes with its own definition")
@@ -199,5 +199,5 @@ export const typeOnly = () => {
   // @ts-expect-error a misspelled key in a definition is an error, not ignored
   Actor.define("typo", { methods: { m: { reslt: Schema.Number } } })
   // @ts-expect-error price takes { item }
-  Effect.map(Fn.client(Price), (p) => p("tea"))
+  Effect.sync(() => Fn.client(Price)("tea"))
 }

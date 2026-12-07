@@ -97,7 +97,7 @@ const Ctr30 = Actor.define("ctr30", { methods: { add: { argument: { n: Schema.Nu
 export const pureSchemaHelperDefine = <S extends Fn.PureSchema>(s: S, v: S["Type"]) => {
   const G = Fn.define("pure30", { argument: s, result: s })
   return Effect.gen(function* () {
-    const g = yield* Fn.client(G)
+    const g = Fn.client(G)
     // correct: G takes an S["Type"], and v is one
     // @ts-expect-error (the limit) a helper takes `Schema.Codec<A, I>`, not `Fn.PureSchema`
     return yield* g(v)

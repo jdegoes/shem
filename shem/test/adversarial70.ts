@@ -37,7 +37,7 @@ const adv1 = check("ADV70-1 an argument of a suspended void takes nothing, as a 
   ).pipe(Layer.provideMerge(ShemProvider.memory))
   const got = yield* (Effect.gen(function* () {
     // the client calls it with no argument, as its type (void) says
-    const called = yield* (yield* Fn.client(SvFn))()
+    const called = yield* Fn.client(SvFn)()
     // a native harness offering both as tools (the model sees their parameters)
     const hc = yield* Actor.create(Harness.Harness)({ instructions: "", workspace: null })
     yield* Ch.runDrain(hc.prompt({ text: "go" }))

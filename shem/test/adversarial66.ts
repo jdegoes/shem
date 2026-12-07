@@ -26,8 +26,8 @@ const adv1 = check("ADV66-1 a part typed never by an empty union is no stream: i
   const e66 = Fn.implement(E66)(() => Effect.succeed(1), { timeout: "1 second" })
   const r66 = Fn.implement(R66)(() => Effect.succeed(2))
   const got = yield* Effect.gen(function* () {
-    const e = yield* Fn.client(E66)
-    const r = yield* Fn.client(R66)
+    const e = Fn.client(E66)
+    const r = Fn.client(R66)
     const d = yield* Actor.client(D66)()
     yield* e.trigger()
     return [yield* e(), yield* r(), yield* d.go()]

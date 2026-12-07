@@ -29,8 +29,8 @@ const root = mkdtempSync(join(tmpdir(), "shem-adv107-"))
 // Found by limits.ts (a write of "a new file in new directories" past the limit); workspace.ts's rollback property
 // wrote its ENOSPC case at the root only.
 const adv1 = Effect.gen(function* () {
-  const write = yield* Fn.client(Workspace.Sandbox.write)
-  const list = yield* Fn.client(Workspace.Sandbox.list)
+  const write = Fn.client(Workspace.Sandbox.write)
+  const list = Fn.client(Workspace.Sandbox.list)
   const big = "x".repeat(300_000_000)
   for (const f of ["fill1", "fill2", "fill3"]) yield* write({ workspace: "adv107-full", path: f, content: big })
   const r = yield* Effect.exit(write({ workspace: "adv107-full", path: "new/dir/f.txt", content: big }))

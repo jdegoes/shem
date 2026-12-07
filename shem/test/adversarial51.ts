@@ -32,7 +32,7 @@ const adv1 = check("ADV51-1 Model.withBudget: a spend that dies (a defect, not a
   })
   const model = Model.scripted(() => ({ text: "hi" })).pipe(Model.withBudget({ resource: "turns", perTurn: 1 }), Layer.provide(broken))
   const exit = yield* (Effect.gen(function* () {
-    const turn = yield* Fn.client(Model.Turn)
+    const turn = Fn.client(Model.Turn)
     return yield* Effect.exit(Ch.runDrain(turn({ system: "", messages: [], tools: [] })))
   }).pipe(Effect.provide(model)) as Effect.Effect<Exit.Exit<unknown, unknown>>)
   assert.deepEqual(ending(exit), { errors: [], died: true })

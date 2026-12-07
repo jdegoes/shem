@@ -28,7 +28,7 @@ const heard = Fn.implement(Heard)(() =>
   Fn.fold("", (seen: string, s: string) => s === "0" ? Cause.Done(seen) : `${seen}${typeof s} ${JSON.stringify(s)};`))
 
 const sendAll = (platform: typeof ShemProvider.memory) => Effect.runPromise(Effect.gen(function* () {
-  const c = yield* Fn.client(Sent)
+  const c = Fn.client(Sent)
   return yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), c()))
 }).pipe(Effect.timeout("3 seconds"), Effect.provide(ShemProvider.remote({ functions: [Sent] }).pipe(
   Layer.provide(ShemProvider.publish(Heard)), Layer.provide(heard), Layer.provideMerge(platform)))))

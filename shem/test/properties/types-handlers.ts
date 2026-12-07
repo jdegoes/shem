@@ -620,7 +620,8 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
     lines.push(`  return { d, d2, fL, f2L, SC, call, prog: undefined }`, `}`)
   } else {
     lines.push(`  const prog = Effect.gen(function* () {`)
-    lines.push(`    const cl${annotation} = yield* ${clientExpr}`)
+    // (a function's client is a value, decision 340; an actor's is got)
+    lines.push(`    const cl${annotation} = ${k.form === "fnClient" ? "" : "yield* "}${clientExpr}`)
     body("cl", a !== undefined ? `return yield* RUN(x, ${streams})` : "return undefined")
     lines.push(`  })`)
     lines.push(`  return { d, d2, fL, f2L, SC, prog, call: undefined }`, `}`)

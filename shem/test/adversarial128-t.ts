@@ -22,7 +22,7 @@ const key = Fn.implement(Key)(() => Effect.map(Effect.service(Idempotency.Idempo
 
 await check("ADV128-T1 an implementation whose Layer was built under one key reads the key of the call made with another (it read the build's)", async () => {
   const seen = await Effect.runPromise(Effect.gen(function* () {
-    const c = yield* Fn.client(Key)
+    const c = Fn.client(Key)
     return yield* c().pipe(Idempotency.withIdempotencyKey("inner"))
   }).pipe(Effect.provide(key), Idempotency.withIdempotencyKey("outer")))
   if (seen !== "inner") throw new Error(`the implementation read the key ${seen}`)
@@ -30,7 +30,7 @@ await check("ADV128-T1 an implementation whose Layer was built under one key rea
 
 await check("ADV128-T2 the same through Fn.intercept", async () => {
   const seen = await Effect.runPromise(Effect.gen(function* () {
-    const c = yield* Fn.client(Key)
+    const c = Fn.client(Key)
     return yield* c().pipe(Idempotency.withIdempotencyKey("inner"))
   }).pipe(Effect.provide(Fn.intercept(Key, (_argument, next) => next)(key)), Idempotency.withIdempotencyKey("outer")))
   if (seen !== "inner") throw new Error(`the implementation read the key ${seen}`)
@@ -46,7 +46,7 @@ const flaky = Fn.implement(Flaky)(() => Effect.flatMap(Effect.service(Idempotenc
 
 await check("ADV128-T3 Policy.retry's attempts each read their own key, derived from the call's, wherever the Layer was built (each read the build's)", async () => {
   await Effect.runPromise(Effect.gen(function* () {
-    const c = yield* Fn.client(Flaky)
+    const c = Fn.client(Flaky)
     return yield* c().pipe(Policy.retry(Schedule.recurs(3)), Idempotency.withIdempotencyKey("base"))
   }).pipe(Effect.provide(flaky), Idempotency.withIdempotencyKey("outer")))
   if (attempts.length !== 3 || attempts[0] !== "base" || new Set(attempts).size !== 3 || attempts.includes("outer"))

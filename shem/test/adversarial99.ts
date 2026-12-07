@@ -133,7 +133,7 @@ const adv5 = Effect.gen(function* () {
   const mcp = yield* Effect.provide(McpTest.makeClient(Mcp.serve(F as never).pipe(Layer.provide(f)) as never, { protocols: [McpProtocol.v2025_11_25] }), ctx)
   const tools = yield* Mcp.tools(mcp)
   const def = tools.definitions.find((d) => d.name === F.name)!
-  const call = (yield* Effect.provide(Fn.client(def as never), tools.layer)) as unknown as (p: unknown) => Effect.Effect<unknown>
+  const call = (p: unknown) => Effect.provide((Fn.client(def as never) as any)(p) as Effect.Effect<unknown, unknown, any>, tools.layer)
   const exit = yield* Effect.exit(call({ x: "a" }))
   assert.ok(Exit.isSuccess(exit), `the MCP tool failed: ${Exit.isFailure(exit) ? String(exit.cause).split("\n")[0] : ""}`)
   assert.deepEqual(exit.value, { acks: [{}] })

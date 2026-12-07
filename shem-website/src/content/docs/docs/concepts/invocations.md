@@ -14,7 +14,7 @@ const Upto = Fn.define("upto",
 const upto = Fn.implement(Upto)(({ to }) =>
   Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
 
-yield* Ch.runCollect((yield* Fn.client(Upto))({ to: 3 }))   // [1, 2, 3]
+yield* Ch.runCollect(Fn.client(Upto)({ to: 3 }))   // [1, 2, 3]
 ```
 
 ## The shape of an invocation
@@ -62,7 +62,7 @@ const sum = Fn.implement(Sum)(() =>
   Fn.fold(0, (total, n: number) => n === 0 ? Cause.Done(total) : total + n))
 
 yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
-  (yield* Fn.client(Sum))()))                                // 3
+  Fn.client(Sum)()))                                // 3
 ```
 
 Actor methods stream the same way. An invocation child yields with `emit`

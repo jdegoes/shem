@@ -14,7 +14,7 @@ const program = Effect.gen(function* () {
   yield* c.next()                                       // an Effect
   yield* c.add.trigger({ by: 5 })                       // fire and forget
   yield* c.add.schedule(new Date(Date.now() + 1000), { by: 1 })
-  const p = yield* Fn.client(Price)
+  const p = Fn.client(Price)
   yield* p({ item: "tea" })
 })
 ```
@@ -34,6 +34,12 @@ const program = Effect.gen(function* () {
 constructor argument, created on first use. Equal arguments give the same
 actor, however their JSON is spelled. `Actor.create` makes a fresh actor
 each time. A singleton, an actor without `make`, is `Actor.client(D)()`.
+
+A function's client, `Fn.client(F)`, is a value: it needs no `yield*`.
+Its calls need `F` to be available (`Effect<result, error,
+Fn.Available<F>>`), so the requirement appears where a call is made. It
+carries `F`'s Schemas (`client.schemas`) and description, which is what
+a model needs to use it as a tool.
 
 ## Calls
 

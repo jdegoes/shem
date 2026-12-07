@@ -15,7 +15,7 @@ export const resultOptional58 = (c: boolean) => {
 }
 export const argumentOptional58 = (c: boolean) => Effect.gen(function* () {
   const F = Fn.define("a58", { ...(c ? { argument: Schema.Number } : {}), result: Schema.Number })
-  const f = yield* Fn.client(F)
+  const f = Fn.client(F)
   // (the limit) the argument is a number when c holds
   return yield* f()
 })
@@ -44,19 +44,19 @@ export const methodResultOptional58 = (c: boolean) => {
 //    reads as void.
 export const argumentUnionSchemas58 = (c: boolean) => Effect.gen(function* () {
   const F = Fn.define("us58", c ? { argument: Schema.String } : { argument: Schema.Number })
-  const f = yield* Fn.client(F)
+  const f = Fn.client(F)
   // (the limit) the argument may be a number: a string fits only one member
   return yield* f("x")
 })
 export const argumentUnionFields58 = (c: boolean) => Effect.gen(function* () {
   const F = Fn.define("uf58", c ? { argument: { a: Schema.String } } : { argument: { b: Schema.Number } })
-  const f = yield* Fn.client(F)
+  const f = Fn.client(F)
   // (the limit) the argument is { a } or { b }, never nothing
   return yield* f()
 })
 export const argumentFieldsUnion58 = (c: boolean) => Effect.gen(function* () {
   const F = Fn.define("fu58", { argument: c ? { a: Schema.String } : { b: Schema.Number } })
-  const f = yield* Fn.client(F)
+  const f = Fn.client(F)
   // (the limit) the argument is { a } or { b }, never nothing
   return yield* f()
 })

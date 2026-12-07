@@ -60,7 +60,7 @@ const adv2 = Effect.sync(() => {
 const Half = Fn.define("adv102half", { result: Schema.Int })
 const adv3 = Effect.gen(function* () {
   const half = Fn.implement(Half)(() => Effect.succeed(1.5))
-  const exit = yield* Effect.exit(Effect.flatMap(Fn.client(Half), (f) => f()).pipe(Effect.provide(Layer.provideMerge(half, ShemProvider.memory))))
+  const exit = yield* Effect.exit(Fn.client(Half)().pipe(Effect.provide(Layer.provideMerge(half, ShemProvider.memory))))
   assert.ok(Exit.isFailure(exit), `a local function's result 1.5 for an Int arrived as a success (${Exit.isSuccess(exit) ? exit.value : ""})`)
 }) as Effect.Effect<void, unknown, never>
 
@@ -109,7 +109,7 @@ const Slow = Fn.define("adv102slow", { result: Schema.Number })
 const adv6 = Effect.gen(function* () {
   const make = () => Fn.implement(Slow)(() => Effect.as(Effect.sleep("5 millis"), 1), { timeout: Number.NaN })
   if (refusal(make) !== undefined) return
-  const exit = yield* Effect.exit(Effect.flatMap(Fn.client(Slow), (f) => f()).pipe(Effect.provide(Layer.provideMerge(make(), ShemProvider.memory))))
+  const exit = yield* Effect.exit(Fn.client(Slow)().pipe(Effect.provide(Layer.provideMerge(make(), ShemProvider.memory))))
   assert.fail(`Fn.implement accepted the timeout NaN; a 5 ms call then ${Exit.isSuccess(exit) ? "answered" : "ended interrupted"}`)
 }) as Effect.Effect<void, unknown, never>
 

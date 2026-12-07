@@ -20,7 +20,7 @@ declare const appEnv: Layer.Layer<ShemProvider.ShemProvider | Actor.Available<"a
 const app = Cli.app([A1], appEnv)
 export const cliAppLayerProvidesEverything = () => {
   const usesOthers = Effect.gen(function* () {
-    const f = yield* Fn.client(FNotInApp)
+    const f = Fn.client(FNotInApp)
     const o = yield* Actor.client(NotInApp)()
     return (yield* f({ n: 1 })) + (yield* o.go())
   })

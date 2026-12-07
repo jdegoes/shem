@@ -53,7 +53,7 @@ const adv232 = check("ADV23-2 a function or method named \"\" is refused where d
     const handle = yield* Effect.provide(Http.handler(F), yield* Layer.build(Layer.merge(f, ShemProvider.memory)))
     const fetchIt: typeof fetch = (i, init) => handle(new Request(i as string, init))
     const client = ShemProvider.remote({ functions: [F] }).pipe(Layer.provideMerge(Http.provider("http://shem.test", { fetch: fetchIt })))
-    const r = yield* Effect.exit(Effect.provide(Effect.flatMap(Fn.client(F), (c: any) => c()), client) as Effect.Effect<number, unknown>)
+    const r = yield* Effect.exit(Effect.provide((Fn.client(F) as any)(), client) as Effect.Effect<number, unknown>)
     if (!(Exit.isSuccess(r) && r.value === 7)) wrong.push(`function "": ${Exit.isSuccess(r) ? r.value : String(r.cause).split("\n")[0]}`)
   }
   if (A) {

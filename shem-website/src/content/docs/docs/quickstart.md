@@ -99,7 +99,7 @@ const program = Effect.gen(function* () {
   const c = yield* Actor.client(Counter)({ start: 0 })
   yield* c.add({ by: 2 })
   const n = yield* c.next()
-  const p = yield* Fn.client(Price)
+  const p = Fn.client(Price)
   const tea = yield* p({ item: "tea" })
   return { n, tea }
 })

@@ -64,8 +64,8 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       return r.text()
     })).pipe(Effect.provide(Layer.merge(impl, ShemProvider.memory) as Layer.Layer<never>)) as Effect.Effect<unknown, unknown, never>
   } else {
-    const c = Fn.client(F) as Effect.Effect<any>
-    program = Effect.flatMap(c, (client) =>
+    const client = Fn.client(F) as any
+    program = Effect.suspend(() =>
       cs.path === "client" ? call(client).pipe(Idempotency.withIdempotencyKey(CALL_KEY))
       : cs.path === "Policy.retry" ? call(client).pipe(Policy.retry(Schedule.recurs(2)), Idempotency.withIdempotencyKey(CALL_KEY))
       : Effect.andThen(client.trigger().pipe(Idempotency.withIdempotencyKey(CALL_KEY)), Effect.repeat(Effect.sleep("5 millis"), { until: () => seen.length > 0, times: 400 }))

@@ -84,7 +84,7 @@ const adv3 = Effect.gen(function* () {
   const client = ShemProvider.remote({ functions: [Echo], actors: [Counted] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: fetchIt, headers: { "Idempotency-Key": "fixed", authorization: "Bearer t" } })))
   const [keyed, plain, n1, n2] = yield* Effect.gen(function* () {
-    const e = yield* Fn.client(Echo)
+    const e = Fn.client(Echo)
     const c = yield* Actor.client(Counted)()
     return [yield* Idempotency.withIdempotencyKey(e({ n: 1 }), "a"), yield* e({ n: 2 }), yield* c.next(), yield* c.next()] as const
   }).pipe(Effect.provide(client))

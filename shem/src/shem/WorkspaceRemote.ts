@@ -22,7 +22,8 @@
  * back, before the interruption does.
  */
 import { Cause, Effect, Exit, Fiber, Layer, Option } from "effect"
-import type { Definition, Fn, Signature } from "./internal/function.js"
+import type { Definition, Fn, Signature, SignatureOf } from "./internal/function.js"
+import type { FnAvailableOf } from "./internal/launch.js"
 import { refuseUnknownKeys } from "./internal/function.js"
 import { isFunction, isStringRecord, refuseNonObject, refuseValue } from "./internal/options.js"
 import { fnClient, implement as implementFn } from "./internal/launch.js"
@@ -30,17 +31,21 @@ import { fromJson, toJson } from "./internal/json.js"
 import { Sandbox } from "./Workspace.js"
 
 type Operation = keyof typeof Sandbox
+/** What the Sandbox functions' calls need: each available. */
+type SandboxNeeds = { [K in Operation]: FnAvailableOf<SignatureOf<typeof Sandbox[K]>> }[Operation]
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 
 /** A fetch handler serving the `Sandbox` functions available to it (an adapter). */
 export const handler = Effect.gen(function* () {
-  // one client per operation, so what it needs is exactly the Sandbox functions
+  // one client per operation, so what it needs is exactly the Sandbox functions: their calls run in the context
+  // the handler was made in, where they are available (decision 340)
+  const ctx = yield* Effect.context<SandboxNeeds>()
   const clients = new Map<string, unknown>([
-    ["upload", yield* fnClient(Sandbox.upload)], ["read", yield* fnClient(Sandbox.read)], ["write", yield* fnClient(Sandbox.write)],
-    ["edit", yield* fnClient(Sandbox.edit)], ["list", yield* fnClient(Sandbox.list)], ["exec", yield* fnClient(Sandbox.exec)]
-  ]) as Map<string, (argument: unknown) => Effect.Effect<unknown, unknown>>
+    ["upload", fnClient(Sandbox.upload)], ["read", fnClient(Sandbox.read)], ["write", fnClient(Sandbox.write)],
+    ["edit", fnClient(Sandbox.edit)], ["list", fnClient(Sandbox.list)], ["exec", fnClient(Sandbox.exec)]
+  ]) as Map<string, (argument: unknown) => Effect.Effect<unknown, unknown, SandboxNeeds>>
   return async (request: Request): Promise<Response> => {
     const op = new URL(request.url).pathname.split("/").filter(Boolean).pop() ?? ""
     const call = clients.get(op)
@@ -48,7 +53,7 @@ export const handler = Effect.gen(function* () {
     const definition = Sandbox[op as Operation] as Definition<Signature>
     let argument: unknown
     try { argument = fromJson(definition.schemas.argument, await request.json()) } catch { return json(400, { error: "the argument does not decode" }) }
-    const fiber = Effect.runFork(call(argument))
+    const fiber = Effect.runFork(Effect.provide(call(argument), ctx))
     // a caller that goes away interrupts the operation (a command is killed)
     request.signal.addEventListener("abort", () => { Effect.runFork(Fiber.interrupt(fiber)) })
     if (request.signal.aborted) Effect.runFork(Fiber.interrupt(fiber))   // gone before it started

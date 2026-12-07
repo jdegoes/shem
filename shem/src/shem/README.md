@@ -142,9 +142,9 @@ const Sum = Fn.define("sum", { receives: Schema.Number, result: Schema.Number })
 const sum = Fn.implement(Sum)(() =>
   Fn.fold(0, (total, n: number) => n === 0 ? Cause.Done(total) : total + n))
 
-yield* Ch.runCollect((yield* Fn.client(Upto))({ to: 3 }))          // [1, 2, 3]
+yield* Ch.runCollect(Fn.client(Upto)({ to: 3 }))          // [1, 2, 3]
 yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
-  (yield* Fn.client(Sum))()))                                     // 3
+  Fn.client(Sum)()))                                     // 3
 ```
 
 A method that takes several steps is an **invocation**: a child actor per
@@ -188,7 +188,7 @@ const program = Effect.gen(function* () {
   yield* c.next()                                       // an Effect
   yield* c.add.trigger({ by: 5 })                       // fire and forget
   yield* c.add.schedule(new Date(Date.now() + 1000), { by: 1 })
-  const p = yield* Fn.client(Price)
+  const p = Fn.client(Price)
   yield* p({ item: "tea" })
 })
 ```
@@ -210,6 +210,10 @@ const program = Effect.gen(function* () {
   (the limit: a `Schema.declare` typed
   never, whose shape cannot be read, and a suspension over a Schema
   declared later, not yet there when it is defined, run as streaming).
+- `Fn.client(F)` is a value: no `yield*`. Its calls need `F` available
+  (`Effect<result, error, Fn.Available<F>>`), so the requirement shows
+  where a call is made, and a client may be made anywhere. It carries
+  `F`'s Schemas (`client.schemas`) and description.
 - `Actor.idOf(client)` is its actor id; `Actor.messageClient(D)(client)`
   is its message form.
 - Streaming calls are Channels: run them with `effect/Channel`

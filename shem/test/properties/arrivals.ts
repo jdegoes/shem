@@ -38,6 +38,9 @@ import { build, desc, holds, model, omitted, parts, showDesc, shrinkDesc, verdic
 
 interface Case { readonly A: Desc; readonly R: Desc; readonly a: unknown; readonly r: unknown }
 /** Shapes past rounds named, mixed into the generated ones. */
+/** A client whose calls run in a context: each call, and each trigger, provided with it (decision 340). */
+const calledIn = (within: <A, E>(e: Effect.Effect<A, E, any>) => Effect.Effect<A, E>, client: any) =>
+  Object.assign((...a: Array<unknown>) => within(client(...a)), client.trigger ? { trigger: (...a: Array<unknown>) => within(client.trigger(...a)) } : {})
 const named: ReadonlyArray<Desc> = [
   { t: "NullOr", inner: { t: "Undefined" } }, { t: "Union", members: [{ t: "Null" }, { t: "Void" }] },
   { t: "Union", members: [{ t: "String" }, { t: "Null" }, { t: "Undefined" }] }, { t: "Union", members: [{ t: "Number" }, { t: "Void" }] },
@@ -116,7 +119,7 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(app as Layer.Layer<never>)
     const inApp = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, ctx) as Effect.Effect<A, E>
-    const fnc = (yield* inApp(Fn.client(F))) as unknown as ((...a: Array<unknown>) => Effect.Effect<unknown>) & { trigger: (...a: Array<unknown>) => Effect.Effect<void> }
+    const fnc = calledIn(inApp, Fn.client(F)) as unknown as ((...a: Array<unknown>) => Effect.Effect<unknown>) & { trigger: (...a: Array<unknown>) => Effect.Effect<void> }
     const client = (yield* inApp(Actor.client(M)())) as unknown as Record<string, ((...a: Array<unknown>) => Effect.Effect<unknown>) & { trigger: (...a: Array<unknown>) => Effect.Effect<void>; submit: (...a: Array<unknown>) => Effect.Effect<unknown> }>
     for (const left of leaveOut ? [false, true] : [false]) {
       const lo = left ? ", left out" : ""
@@ -150,7 +153,7 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
     yield* Effect.scoped(Effect.gen(function* () {
       const rctx = yield* Layer.build(remote as unknown as Layer.Layer<never>)
       const inRemote = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, rctx) as Effect.Effect<A, E>
-      const rf = (yield* inRemote(Fn.client(F))) as unknown as (...a: Array<unknown>) => Effect.Effect<unknown>
+      const rf = calledIn(inRemote, Fn.client(F)) as unknown as (...a: Array<unknown>) => Effect.Effect<unknown>
       const rc = (yield* inRemote(Actor.client(M)())) as unknown as Record<string, (...a: Array<unknown>) => Effect.Effect<unknown>>
       for (const left of leaveOut ? [false, true] : [false]) {
         yield* path(`Http.provider fn${left ? ", left out" : ""}`, "fn", inRemote(rf(...arg(left))))
@@ -181,7 +184,7 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
       const mcp = yield* Effect.provide(McpTest.makeClient(Mcp.serve(F as never).pipe(Layer.provide(fnLayer)) as never, { protocols: [McpProtocol.v2025_11_25] }), ctx)
       const tools = yield* Mcp.tools(mcp)
       const def = tools.definitions.find((d) => d.name === F.name)!
-      const call = (params: unknown) => Effect.flatMap(Effect.provide(Fn.client(def as never), tools.layer) as unknown as Effect.Effect<(p: unknown) => Effect.Effect<unknown>>, (f) => f(params))
+      const call = (params: unknown) => (Effect.provide((Fn.client(def as never) as any)(params) as Effect.Effect<unknown, unknown, any>, tools.layer) as Effect.Effect<unknown, unknown>)
       for (const left of leaveOut ? [false, true] : [false]) yield* path(`MCP fn tool${left ? ", left out" : ""}`, "fn", call(paramsOf(left)))
     }).pipe(Effect.catchCause((cause) => Effect.sync(() => { out["MCP fn tool"] = { got: { failed: `the MCP round trip could not be set up: ${String(cause).split("\n")[0]}` } } }))))
   }))

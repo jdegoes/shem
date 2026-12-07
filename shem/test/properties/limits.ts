@@ -59,10 +59,9 @@ const FILL = 300_000_000
 const checkWs = (c: WsCase): Effect.Effect<Failure | undefined> => Effect.scoped(Effect.gen(function* () {
   const scope = yield* Effect.scope
   const ctx = yield* Layer.buildWithScope(Layer.merge(WorkspaceMemory.layer, quietLogs), scope)
-  const fns = (yield* Effect.provide(Effect.gen(function* () {
-    return { upload: yield* Fn.client(Workspace.Sandbox.upload), write: yield* Fn.client(Workspace.Sandbox.write), edit: yield* Fn.client(Workspace.Sandbox.edit),
-      read: yield* Fn.client(Workspace.Sandbox.read), list: yield* Fn.client(Workspace.Sandbox.list) }
-  }), ctx)) as unknown as Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>
+  // (each call run in ctx, where the Sandbox functions are: a client's calls carry their need, decision 340)
+  const fns = Object.fromEntries((["upload", "write", "edit", "read", "list"] as const).map((op) => [op, (a: unknown) =>
+    Effect.provide((Fn.client(Workspace.Sandbox[op] as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>)(a), ctx)])) as Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>
   const workspace = "limits"
   const big = "B".repeat(FILL)
   const tree = (): Effect.Effect<Record<string, string>, unknown> => Effect.gen(function* () {
@@ -119,7 +118,7 @@ const runChild = (job: string) => {
     : Layer.unwrap(Effect.map(Effect.provide(WorkspaceRemote.handler, WorkspaceLocal.layer(at)), (handle) => WorkspaceRemote.layer("http://box.test", { fetch: (input, init) => handle(new Request(input as string, init)) })))) as unknown as Layer.Layer<never>
   const f = op === "write" ? Workspace.Sandbox.write : op === "edit" ? Workspace.Sandbox.edit : Workspace.Sandbox.upload
   Effect.runPromise(Effect.provide(Effect.gen(function* () {
-    const call = (yield* Fn.client(f as never)) as unknown as (x: unknown) => Effect.Effect<unknown, unknown>
+    const call = Fn.client(f as never) as unknown as (x: unknown) => Effect.Effect<unknown, unknown>
     const r0 = yield* Effect.exit(call(a))
     process.stdout.write(JSON.stringify({ ok: Exit.isSuccess(r0) }))
   }), Layer.merge(layer, quietLogs)) as Effect.Effect<void>).then(() => process.exit(0), (e) => { console.error(e); process.exit(2) })

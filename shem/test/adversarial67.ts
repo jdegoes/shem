@@ -31,11 +31,11 @@ const adv1 = check("ADV67-1 a part typed never by a union of never, or a suspend
   const r67 = Fn.implement(R67)(() => Effect.succeed(2))
   const n67 = Fn.implement(N67)(() => Effect.succeed(5))
   const got = yield* Effect.gen(function* () {
-    const e = yield* Fn.client(E67)
-    const s = yield* Fn.client(S67)
-    const r = yield* Fn.client(R67)
+    const e = Fn.client(E67)
+    const s = Fn.client(S67)
+    const r = Fn.client(R67)
     const d = yield* Actor.client(D67)()
-    const n = yield* Fn.client(N67)
+    const n = Fn.client(N67)
     // (a Channel where the types promise an Effect: `yield*` of it would be a defect)
     const one = (x: unknown) => Effect.isEffect(x) ? (x as Effect.Effect<number>) : Effect.succeed("a Channel")
     return [yield* one(e()), yield* one(s()), yield* one(r()), yield* one(d.go()), yield* one(n())]

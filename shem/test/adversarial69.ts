@@ -29,7 +29,7 @@ const TlBox = Actor.define("adv691box", { methods: { get: { result: Schema.Numbe
 const tlBox = Actor.implement(TlBox)({ methods: { get: ({ succeed }) => [succeed(7)] } })
 const adv1 = check("ADV69-1 a part typed never by a template literal with a never part is no stream: its call answers one value, and HTTP serves it", Effect.gen(function* () {
   const got = yield* (Effect.gen(function* () {
-    const c: any = yield* Fn.client(TlYields)
+    const c: any = Fn.client(TlYields)
     const x = c()
     const called = Effect.isEffect(x) ? yield* (x as Effect.Effect<number>) : "a Channel"
     const handle = yield* Http.handler(TlBox)

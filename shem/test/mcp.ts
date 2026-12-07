@@ -48,8 +48,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   ok("MC4 an MCP server's tools as a native harness's tools")
 
   // M3. Spans: a function's implementation runs in a span named after it.
-  const p = yield* Effect.provide(Fn.client(Probe), probe)
-  assert.equal(yield* p(), "probe")
+  assert.equal(yield* Fn.client(Probe)().pipe(Effect.provide(probe)), "probe")
   ok("MC3 function implementations run in spans named after their functions")
 }))
 Effect.runPromise(program).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

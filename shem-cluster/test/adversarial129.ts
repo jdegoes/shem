@@ -28,7 +28,7 @@ const Flaky = Fn.define("adv129cflaky", { result: Schema.String, error: Schema.L
 const inner = Fn.implement(Inner)(() => read("inner"))
 const outer = Fn.implement(Outer)(() => Effect.gen(function* () {
   const mine = String(yield* Effect.service(Idempotency.IdempotencyKey))
-  return `${mine}|${yield* (yield* Fn.client(Inner))()}`
+  return `${mine}|${yield* Fn.client(Inner)()}`
 }))
 let tries = 0
 const flaky = Fn.implement(Flaky)(() => Effect.flatMap(read("flaky"), (k) => ++tries % 3 !== 0 ? Effect.fail("again" as const) : Effect.succeed(k)), { retry: Schedule.recurs(5) })
@@ -52,17 +52,17 @@ const env = Layer.mergeAll(
 const program = Effect.gen(function* () {
   yield* check("ADV129C-1 a published function called with no key reads a fresh key, another each call", Effect.gen(function* () {
     seen.inner = []
-    const c = yield* Fn.client(Inner)
+    const c = Fn.client(Inner)
     yield* c(); yield* c()
     if (seen.inner!.length !== 2 || seen.inner!.some((k) => k === "undefined" || k === "") || seen.inner![0] === seen.inner![1]) yield* fail(`the calls read ${JSON.stringify(seen.inner)}`)
   }))
   yield* check("ADV129C-2 the caller's key reaches a published function, and a function it calls keeps it", Effect.gen(function* () {
-    const got = yield* (yield* Fn.client(Outer))().pipe(Idempotency.withIdempotencyKey("k-129"))
+    const got = yield* Fn.client(Outer)().pipe(Idempotency.withIdempotencyKey("k-129"))
     if (got !== "k-129|k-129") yield* fail(`answered ${got}`)
   }))
   yield* check("ADV129C-3 Policy.retry from the caller over the implementation's own: each attempt reads its own key, the first the caller's", Effect.gen(function* () {
     seen.flaky = []; tries = 0
-    const got = yield* (yield* Fn.client(Flaky))().pipe(Policy.retry(Schedule.recurs(2)), Idempotency.withIdempotencyKey("r-129"))
+    const got = yield* Fn.client(Flaky)().pipe(Policy.retry(Schedule.recurs(2)), Idempotency.withIdempotencyKey("r-129"))
     if (seen.flaky!.length !== 3 || seen.flaky![0] !== "r-129" || new Set(seen.flaky).size !== 3 || got !== seen.flaky![2]) yield* fail(`answered ${got}, the attempts read ${JSON.stringify(seen.flaky)}`)
   }))
   yield* check("ADV129C-4 an actor's request reads a key derived from its invocation's, another for another invocation", Effect.gen(function* () {

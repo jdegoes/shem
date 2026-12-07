@@ -87,9 +87,10 @@ export type Streams<Sg extends Signature> = [Sg["yields"]] extends [never] ? ([S
  *  it receives none (so `Channel.runDrain` and friends accept it). */
 export type InputOf<Sg extends Signature> = [Sg["receives"]] extends [never] ? unknown : Sg["receives"]
 /** One invocation as Effect code sees it: an Effect, or a Channel if it streams. */
-export type Call<Sg extends Signature> = Sg extends Signature ? (Streams<Sg> extends true   // per signature: a union of messages is a union of calls
-  ? Channel.Channel<Sg["yields"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown>
-  : Effect.Effect<Sg["result"], Sg["error"]>) : never
+// (`R`: what the call needs, a function client's call the function available, decision 340)
+export type Call<Sg extends Signature, R = never> = Sg extends Signature ? (Streams<Sg> extends true   // per signature: a union of messages is a union of calls
+  ? Channel.Channel<Sg["yields"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown, R>
+  : Effect.Effect<Sg["result"], Sg["error"], R>) : never
 
 /** A client in message form: one function over all messages, each answered at its own type. */
 // (answered per the definition's message of that tag: a literal message carries no signature itself)

@@ -199,7 +199,7 @@ export const cases = <R extends Cases, N extends string>(u: TaggedUnionOf<R, N>)
 }
 
 type CallOne = (a: unknown) => Effect.Effect<unknown, unknown>
-const clientOf = (f: Fn<any>) => Effect.map(fnClient(f), (c) => c as unknown as CallOne)
+const clientOf = (f: Fn<any>) => Effect.succeed(fnClient(f) as unknown as CallOne)
 /** Both on the argument at once; the first success answers; if both fail, the last failure's error. */
 const raceBoth = (f: Effect.Effect<unknown, unknown>, g: Effect.Effect<unknown, unknown>) => Effect.suspend(() => {
   let last: Option.Option<unknown> = Option.none()

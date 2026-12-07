@@ -42,11 +42,11 @@ const F = Fn.define("adv96nested", { argument: nested, result: Schema.String })
 const adv2 = Effect.gen(function* () {
   const f = (Fn.implement as any)(F)((v: unknown) => Effect.succeed(JSON.stringify(v)))
   const env = (f as Layer.Layer<any>).pipe(Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<any>
-  const direct = yield* Effect.gen(function* () { return yield* (yield* Fn.client(F as never) as any)({ b: "x" }) as Effect.Effect<string> }).pipe(Effect.provide(env))
+  const direct = yield* Effect.gen(function* () { return yield* (Fn.client(F as never) as any)({ b: "x" }) as Effect.Effect<string> }).pipe(Effect.provide(env))
   const handle = yield* Effect.provide(Http.handler(F as never) as Effect.Effect<(r: Request) => Promise<Response>>, yield* Layer.build(env))
   const client = ShemProvider.remote({ functions: [F] } as never).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })))
-  const viaHttp = yield* Effect.gen(function* () { return yield* (yield* Fn.client(F as never) as any)({ b: "x" }) as Effect.Effect<string> }).pipe(Effect.provide(client as never)) as Effect.Effect<string>
+  const viaHttp = yield* Effect.gen(function* () { return yield* (Fn.client(F as never) as any)({ b: "x" }) as Effect.Effect<string> }).pipe(Effect.provide(client as never)) as Effect.Effect<string>
   assert.equal(direct, JSON.stringify({ b: "x" }), "the control: memory's direct call receives the value")
   assert.equal(viaHttp, direct, `over HTTP the function received ${viaHttp}, memory's direct call ${direct}`)
 }).pipe(Effect.scoped) as Effect.Effect<void, unknown, never>

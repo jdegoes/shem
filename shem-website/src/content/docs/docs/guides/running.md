@@ -22,8 +22,9 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
 
 ## Availability
 
-Typed code needs only definitions. When a program calls `Fn.client(Price)`
-or `Actor.client(Counter)`, its type gains a requirement:
+Typed code needs only definitions. When a program calls a function's
+client, `Fn.client(Price)(…)`, or gets an actor's, `Actor.client(Counter)`,
+its type gains a requirement:
 `Fn.Available<F>` for a function, `Actor.Available<D>` for an actor. A
 requirement is **evidence** that an implementation backs the definition
 where the program runs.

@@ -104,7 +104,7 @@ const adv163 = check("ADV16-3 an MCP tool whose draft-07 input schema has a tupl
 const Twin1 = Fn.define("twin164", { result: Schema.Number })
 const Twin2 = Fn.define("twin164", { result: Schema.String })
 const adv164 = check("ADV16-4 a client of one definition does not run another definition's implementation of its name", Effect.gen(function* () {
-  const exit = yield* Effect.exit(Effect.flatMap(Fn.client(Twin1), (c) => c()).pipe(
+  const exit = yield* Effect.exit(Fn.client(Twin1)().pipe(
     Effect.provide(Layer.mergeAll(Fn.implement(Twin1)(() => Effect.succeed(1)), Fn.implement(Twin2)(() => Effect.succeed("one"))))))
   assert.ok(Exit.isFailure(exit), `the client answered ${String(exit)}`)
 }))

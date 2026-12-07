@@ -19,7 +19,7 @@ const inner = Fn.implement(Inner)(() => Effect.map(Effect.service(Idempotency.Id
 const Outer = Fn.define("adv129fouter", { result: Schema.String })
 const outer = Fn.implement(Outer)(() => Effect.gen(function* () {
   const mine = String(yield* Effect.service(Idempotency.IdempotencyKey))
-  return \`\${mine}|\${yield* (yield* Fn.client(Inner))()}\`
+  return \`\${mine}|\${yield* Fn.client(Inner)()}\`
 }))
 // (it fails the first two attempts of each invocation under its own policy, and answers every attempt's key)
 const keys = new Map()

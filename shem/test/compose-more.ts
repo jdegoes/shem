@@ -68,7 +68,7 @@ const flat = (o: unknown): unknown => typeof o === "object" && o !== null && "re
 
 const program = Effect.gen(function* () {
   // C1. race: the first success answers and the other is interrupted.
-  const fastest = yield* Fn.client(Fastest)
+  const fastest = Fn.client(Fastest)
   reset()
   assert.equal(yield* fastest({ item: "tea" }), 3)
   yield* Effect.sleep(5)
@@ -85,13 +85,13 @@ const program = Effect.gen(function* () {
   ok("C2 race: an early failure waits for the other; both failing, the last failure is the error")
 
   // C3. race's outcome does not depend on the order of its parts.
-  const rev = yield* Fn.client(FastestRev)
+  const rev = Fn.client(FastestRev)
   for (const item of ["tea", "milk", "bread", "caviar"])
     assert.deepEqual(yield* outcome(fastest({ item })), yield* outcome(rev({ item })), item)
   ok("C3 race: the same outcome whichever part comes first")
 
   // C4. zip: both results; the first failure ends it and interrupts the other.
-  const both = yield* Fn.client(Both)
+  const both = Fn.client(Both)
   reset()
   assert.deepEqual(yield* both({ item: "tea" }), [3, 3])
   assert.deepEqual([...log].sort(), ["near ok", "stock ok"])
@@ -102,7 +102,7 @@ const program = Effect.gen(function* () {
   ok("C4 zip: both results, in parallel; the first failure is the error")
 
   // C5. zip is associative up to the tuple's shape.
-  const zl = yield* Fn.client(ZipL), zr = yield* Fn.client(ZipR)
+  const zl = Fn.client(ZipL), zr = Fn.client(ZipR)
   for (const item of ["tea", "milk", "caviar"]) {
     const l = flat(yield* outcome(zl({ item }))), r = yield* outcome(zr({ item }))
     const rf = typeof r === "object" && "result" in r ? { result: [r.result[0], ...r.result[1]] } : r
@@ -111,25 +111,25 @@ const program = Effect.gen(function* () {
   ok("C5 zip is associative up to the tuple's shape")
 
   // C6. map: a pure function on the result; errors pass; identity and composition laws.
-  const shown = yield* Fn.client(Shown), same = yield* Fn.client(Same)
-  const n = yield* Fn.client(Near)
+  const shown = Fn.client(Shown), same = Fn.client(Same)
+  const n = Fn.client(Near)
   assert.equal(yield* shown({ item: "tea" }), "$3")
   assert.deepEqual(yield* outcome(shown({ item: "caviar" })), { error: "near: none" })
   for (const item of ["tea", "caviar"]) assert.deepEqual(yield* outcome(same({ item })), yield* outcome(n({ item })))
-  const ts = yield* Fn.client(TwiceShown), tso = yield* Fn.client(TwiceShownOnce)
+  const ts = Fn.client(TwiceShown), tso = Fn.client(TwiceShownOnce)
   for (const item of ["tea", "caviar"]) assert.deepEqual(yield* outcome(ts({ item })), yield* outcome(tso({ item })))
   ok("C6 map: maps the result; the identity changes nothing; two maps are one")
 
   // C7. mapInput: a pure function on the argument; the same laws, in reverse order.
-  const byName = yield* Fn.client(ByName)
+  const byName = Fn.client(ByName)
   assert.equal(yield* byName("tea"), 3)
-  const tr = yield* Fn.client(Trimmed), tro = yield* Fn.client(TrimmedOnce)
+  const tr = Fn.client(Trimmed), tro = Fn.client(TrimmedOnce)
   for (const s of [" tea ", "caviar"]) assert.deepEqual(yield* outcome(tr(s)), yield* outcome(tro(s)))
   ok("C7 mapInput: maps the argument; two mapInputs are one")
 
   // C8. taggedUnion routes by tag, as calling the case; cases gives the parts back.
-  const tools = yield* Fn.client(Tools)
-  const lb = yield* Fn.client(Label), p = yield* Fn.client(Parse)
+  const tools = Fn.client(Tools)
+  const lb = Fn.client(Label), p = Fn.client(Parse)
   assert.deepEqual(yield* outcome(tools({ _tag: "near", argument: { item: "tea" } })), yield* outcome(n({ item: "tea" })))
   assert.deepEqual(yield* outcome(tools({ _tag: "label", argument: { item: "tea" } })), yield* outcome(lb({ item: "tea" })))
   assert.deepEqual(yield* outcome(tools({ _tag: "parse", argument: { text: "" } })), yield* outcome(p({ text: "" })))
@@ -165,11 +165,11 @@ export const typeOnly = () => {
   Fn.map(Near, Schema.String, String)
   // @ts-expect-error mapInput's function must give the part's argument
   Fn.mapInput(Near, Schema.String, (s) => s, { name: "bad" })
-  const tools = Effect.flatMap(Fn.client(Tools), (t) => t({ _tag: "label", argument: { item: "x" } }))
+  const tools = Fn.client(Tools)({ _tag: "label", argument: { item: "x" } })
   const typed: Effect.Effect<number | string | { readonly item: string }, "near: none" | "unparseable", unknown> = tools
   // @ts-expect-error a tag that is no case
-  Effect.flatMap(Fn.client(Tools), (t) => t({ _tag: "nope", argument: { item: "x" } }))
-  const pair: Effect.Effect<readonly [number, number], "near: none" | "stock: unknown", unknown> = Effect.flatMap(Fn.client(Both), (b) => b({ item: "tea" }))
+  Fn.client(Tools)({ _tag: "nope", argument: { item: "x" } })
+  const pair: Effect.Effect<readonly [number, number], "near: none" | "stock: unknown", unknown> = Fn.client(Both)({ item: "tea" })
   // composites nest inline and through pipe, and keep their derived names
   const nested: "zip(zip(near,stock),label)" = Fn.zip(Fn.zip(Near, Stock), Label).name
   const piped: "race(near,far)" = pipe(Near, Fn.race(Far)).name

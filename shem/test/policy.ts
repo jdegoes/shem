@@ -55,7 +55,7 @@ const program = Effect.gen(function* () {
 
   // P2. Retrying a call: each attempt a fresh invocation with a derived key.
   keys.length = 0
-  const fetch = yield* Fn.client(Fetch)
+  const fetch = Fn.client(Fetch)
   const body = yield* fetch({ url: "x" }).pipe(Policy.retry(Schedule.recurs(3)), Idempotency.withIdempotencyKey("get-x"))
   assert.equal(body, "body of x")
   assert.deepEqual([keys.length, keys[0], new Set(keys).size], [3, "get-x", 3])
@@ -63,12 +63,12 @@ const program = Effect.gen(function* () {
   ok("P2 Policy.retry: a Schedule; attempts get keys derived from the call's")
 
   // P3. A function implementation's own policy: a timeout ends it as interrupted.
-  const s = yield* Fn.client(Slow)
+  const s = Fn.client(Slow)
   assert.ok(Exit.hasInterrupts(yield* Effect.exit(s())))
   ok("P3 an implementation's timeout: the invocation ends interrupted")
 
   // P4. Budgets: a capability; spending past the limit fails, spending nothing.
-  const g = yield* Fn.client(Generate)
+  const g = Fn.client(Generate)
   assert.equal(yield* g({ tokens: 600 }), 400)
   assert.equal(yield* Effect.flip(g({ tokens: 600 })), "over budget")
   assert.equal(yield* g({ tokens: 400 }), 0)

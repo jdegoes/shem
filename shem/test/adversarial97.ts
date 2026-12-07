@@ -23,7 +23,7 @@ const directAndHttp = <A>(name: string, argument: Schema.Top, value: A, describe
   const F = Fn.define(name, { argument, result: Schema.String } as never)
   const f = (Fn.implement as any)(F)((v: unknown) => Effect.succeed(describe(v)))
   const env = (f as Layer.Layer<any>).pipe(Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<any>
-  const call = (layer: Layer.Layer<any>) => Effect.gen(function* () { return yield* (yield* Fn.client(F as never) as any)(value) as Effect.Effect<string> }).pipe(Effect.provide(layer)) as Effect.Effect<string, unknown>
+  const call = (layer: Layer.Layer<any>) => Effect.gen(function* () { return yield* (Fn.client(F as never) as any)(value) as Effect.Effect<string> }).pipe(Effect.provide(layer)) as Effect.Effect<string, unknown>
   const direct = yield* call(env)
   const handle = yield* Effect.provide(Http.handler(F as never) as Effect.Effect<(r: Request) => Promise<Response>>, yield* Layer.build(env))
   const client = ShemProvider.remote({ functions: [F] } as never).pipe(Layer.provideMerge(

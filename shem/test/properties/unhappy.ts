@@ -179,7 +179,7 @@ const clientRun = (inCtx: <A>(e: Effect.Effect<A, unknown, any>) => Effect.Effec
     case "callFn": return on((b) => b.callFn!({ how: o.how }))
     case "spawn": return on((b) => b.spawn!({ bad: o.bad }))
     case "orphan": return on((b) => b.orphan!())
-    case "fn": return timed(inCtx(Effect.flatMap(Fn.client(Fails), (f) => f({ how: o.how }))))
+    case "fn": return timed(inCtx(Fn.client(Fails)({ how: o.how })))
     case "upsert": return timed(inCtx(Effect.flatMap(Actor.client(Bad)({ bad: o.bad }), (c) => c.hi())))
     case "create": return offers.create ? timed(inCtx(Effect.flatMap(Actor.create(Bad)({ bad: o.bad }), (c) => c.hi()))) : Effect.succeed(SKIP)
     case "attachNever": return timed(inCtx(Effect.flatMap(Actor.attach(Bad)(NEVER_MADE as never), (c) => c.hi())))

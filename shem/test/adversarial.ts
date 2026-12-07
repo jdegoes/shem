@@ -92,7 +92,7 @@ const adv3 = check("ADV3 WorkspaceLocal: writing through a dangling link does no
   const dir = join(resolve(root), Idempotency.derive("w1"))   // the adapter's directory for workspace "w1"
   mkdirSync(dir, { recursive: true })
   symlinkSync(join(outside, "escaped.txt"), join(dir, "link"))   // as a checked-out repository may hold
-  const write = yield* Fn.client(Sandbox.write)
+  const write = Fn.client(Sandbox.write)
   yield* Effect.exit(write({ workspace: "w1", path: "link", content: "escaped" }))
   assert.equal(existsSync(join(outside, "escaped.txt")), false, `a file was written outside the workspace: ${join(outside, "escaped.txt")}`)
 }).pipe(Effect.provide(WorkspaceLocal.layer(root))))

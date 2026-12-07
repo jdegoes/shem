@@ -32,7 +32,7 @@
  * `SHEM_PROPERTY_DEBUG` (each case on stderr), `SHEM_INTERRUPTS_ONLY=<section>` (workspace, providers, http, harness,
  * budget) runs one section.
  */
-import { Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -47,6 +47,9 @@ import { fail, finish, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
 import type { Row } from "./shapes.js"
 
+/** The Sandbox functions named, each call run in `ctx`, where they are available. */
+const boundTo = (ctx: Context.Context<never>, ops: ReadonlyArray<keyof typeof Workspace.Sandbox>) =>
+  Object.fromEntries(ops.map((op) => [op, (a: unknown) => Effect.provide((Fn.client(Workspace.Sandbox[op] as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>)(a), ctx)]))
 const r = rng(seedOf(`${seed}:interrupts`))
 const quietLogs = Logger.layer([])
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
@@ -152,12 +155,8 @@ const wsEnv = (c: WsCase, scope: Scope.Scope): Effect.Effect<WsEnv, unknown> => 
     })))) as unknown as Layer.Layer<never>
   const fnLayer = Layer.merge(sandbox, quietLogs)
   const fnCtx = c.adapter === "Workspace.files" ? undefined : yield* Layer.buildWithScope(fnLayer, scope)
-  const fns = fnCtx === undefined ? undefined : yield* Effect.provide(Effect.gen(function* () {
-    return {
-      upload: yield* Fn.client(Workspace.Sandbox.upload), write: yield* Fn.client(Workspace.Sandbox.write), read: yield* Fn.client(Workspace.Sandbox.read),
-      edit: yield* Fn.client(Workspace.Sandbox.edit), list: yield* Fn.client(Workspace.Sandbox.list), exec: yield* Fn.client(Workspace.Sandbox.exec)
-    } as unknown as Record<WsOp, (a: unknown) => Effect.Effect<unknown, unknown>>
-  }), fnCtx)
+  // (each Sandbox function's calls, in the context that has it: a client's calls carry their need, decision 340)
+  const fns = fnCtx === undefined ? undefined : boundTo(fnCtx, ["upload", "write", "read", "edit", "list", "exec"]) as Record<WsOp, (a: unknown) => Effect.Effect<unknown, unknown>>
   // the actor path: the Workspace actor on memory, over the adapter (or Workspace.files)
   const actorCtx = c.through === "Workspace actor"
     ? yield* Layer.buildWithScope((c.adapter === "Workspace.files" ? ShemProvider.host(Workspace.files) : ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(sandbox)))
@@ -182,9 +181,7 @@ const wsEnv = (c: WsCase, scope: Scope.Scope): Effect.Effect<WsEnv, unknown> => 
     yield* walk("")
     return out
   })
-  const memoryFns = c.adapter === "WorkspaceMemory" ? fns ?? (yield* Effect.provide(Effect.gen(function* () {
-    return { list: yield* Fn.client(Workspace.Sandbox.list), read: yield* Fn.client(Workspace.Sandbox.read) } as unknown as Record<"list" | "read", (a: unknown) => Effect.Effect<unknown, unknown>>
-  }), yield* Layer.buildWithScope(fnLayer, scope))) : undefined
+  const memoryFns = c.adapter === "WorkspaceMemory" ? fns ?? boundTo(yield* Layer.buildWithScope(fnLayer, scope), ["list", "read"]) as Record<"list" | "read", (a: unknown) => Effect.Effect<unknown, unknown>> : undefined
   // (WorkspaceMemory's actor path keeps its own just-bash instances: its tree is read through the actor)
   const tree = (): Effect.Effect<Tree, unknown> => {
     if (c.adapter === "Workspace.files" || (c.adapter === "WorkspaceMemory" && c.through === "Workspace actor"))
@@ -468,7 +465,7 @@ const checkBudget = (c: BudgetCase): Effect.Effect<Failure | undefined> => Effec
   const ctx = yield* Layer.buildWithScope(Layer.merge(model.pipe(Model.withBudget({ resource: "turns", perTurn: 2 }), Layer.provideMerge(Budget.memory({ turns: limit }))), quietLogs) as unknown as Layer.Layer<never>, scope)
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.provide(e, ctx) as Effect.Effect<X, unknown>
   const budget = (yield* inCtx(Effect.service(Budget.Budget) as never)) as Budget.BudgetService
-  const turn = (yield* inCtx(Fn.client(Model.Turn) as never)) as (a: unknown) => Ch.Channel<string, unknown, unknown>
+  const turn = Fn.client(Model.Turn) as unknown as (a: unknown) => Ch.Channel<string, unknown, unknown>
   const body = c.op === "Budget.spend" ? budget.spend("turns", 2) : inCtx(Ch.runDrain(turn({ system: "", messages: [], tools: [] }) as never))
   const fiber = yield* Effect.forkChild(body as Effect.Effect<unknown, unknown>, { startImmediately: false } as never)
   const { acked, exit } = yield* interruptAt(fiber, c.point, 1, () => started)

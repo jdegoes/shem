@@ -21,7 +21,7 @@ const Price = Fn.define("price", {
 })
 
 const program = Effect.gen(function* () {
-  const p = yield* Fn.client(Price)   // needs only the definition
+  const p = Fn.client(Price)   // needs only the definition
   return yield* p({ item: "tea" })
 })
 ```

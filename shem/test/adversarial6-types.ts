@@ -23,13 +23,13 @@ const Acct = Actor.define("acct6", { methods: { get: { result: Schema.Number } }
 const AcctDoc = Actor.define("acct6", { methods: { get: { description: "The balance", result: Schema.Number } } })
 const acctDoc = Actor.implement(AcctDoc)({ methods: { get: ({ succeed }) => [succeed(1)] } })
 export const sameSignatureOtherSpelling = () => {
-  const price = Effect.flatMap(Fn.client(Price1), (c) => c({ item: "x" }))
+  const price = Fn.client(Price1)({ item: "x" })
   // rejects a correct program: a description is documentation, not signature
   const a: Effect.Effect<number> = Effect.provide(price, Fn.implement(PriceDoc)(({ item }) => Effect.succeed(item.length)))
   // rejects a correct program: named fields are shorthand for a Struct
   const b: Effect.Effect<number> = Effect.provide(price, Fn.implement(PriceStruct)(({ item }) => Effect.succeed(item.length)))
   // rejects a correct program: an omitted result is void
-  const c: Effect.Effect<void> = Effect.provide(Effect.flatMap(Fn.client(Ping), (p) => p()), Fn.implement(PingVoid)(() => Effect.void))
+  const c: Effect.Effect<void> = Effect.provide(Fn.client(Ping)(), Fn.implement(PingVoid)(() => Effect.void))
   // rejects a correct program: AcctDoc's get is Acct's, documented
   const d: Effect.Effect<unknown> = Effect.provide(Actor.client(Acct)(), ShemProvider.host(acctDoc).pipe(Layer.provideMerge(ShemProvider.memory)))
   return [a, b, c, d]

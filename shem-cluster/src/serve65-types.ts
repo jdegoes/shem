@@ -15,7 +15,7 @@ export const typeOnly65 = () => {
   // rejects a correct program: serve hosts counter (its Layer builds `host(counter)`) and provides the provider, yet not counter's evidence
   const onCluster: Effect.Effect<number, unknown> = bump.pipe(Effect.provide(serve({ actors: [counter], ...at })))
   // the functions go in under the actors (`Layer.provide`): their evidence is not the runner's to give Effect code
-  const quote = Fn.client(Price).pipe(Effect.flatMap((f) => f({ item: "tea" })))
+  const quote = Fn.client(Price)({ item: "tea" })
   // @ts-expect-error serve provides no function's evidence: price is the actors', not this program's
   const onClusterFn: Effect.Effect<number, unknown> = quote.pipe(Effect.provide(serve({ actors: [counter], functions: price, ...at })))
   return [onMemory, onCluster, onClusterFn]

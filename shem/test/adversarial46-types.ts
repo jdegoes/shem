@@ -19,7 +19,7 @@ declare const envAB46: Layer.Layer<ShemProvider.ShemProvider | Actor.Available<"
 export const appLayerProvidesEverything = () => {
   const app = Cli.app([CliA46], envA46)
   // @ts-expect-error the application's Layer hosts clia46, and implements no price46
-  const price: Effect.Effect<number, unknown> = Effect.provide(Effect.flatMap(Fn.client(Price46), (p) => p({ item: "tea" })), app[Cli.appKey].layer)
+  const price: Effect.Effect<number, unknown> = Effect.provide(Fn.client(Price46)({ item: "tea" }), app[Cli.appKey].layer)
   // @ts-expect-error the application's Layer is no implementation of price46
   const layer: Layer.Layer<Fn.AvailableOf<Fn.SignatureOf<typeof Price46>>, unknown> = app[Cli.appKey].layer
   return [price, layer]

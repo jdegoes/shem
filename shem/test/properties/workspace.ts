@@ -545,11 +545,11 @@ const rbLayer = (a: "local" | "remote" | "memory", at: string): Layer.Layer<neve
   : Layer.unwrap(Effect.map(Effect.provide(WorkspaceRemote.handler, WorkspaceLocal.layer(at)),
     (handle) => WorkspaceRemote.layer("http://box.test", { fetch: (input, init) => handle(new Request(input as string, init)) })))) as unknown as Layer.Layer<never>
 type Fns = { readonly upload: (a: unknown) => Effect.Effect<unknown, unknown>; readonly write: (a: unknown) => Effect.Effect<unknown, unknown>; readonly read: (a: unknown) => Effect.Effect<unknown, unknown>; readonly list: (a: unknown) => Effect.Effect<unknown, unknown>; readonly exec: (a: unknown) => Effect.Effect<unknown, unknown> }
+// (the Sandbox functions' calls, each run in the context this is got in, where they are: decision 340)
 const fnsOf = Effect.gen(function* () {
-  return {
-    upload: yield* Fn.client(Workspace.Sandbox.upload), write: yield* Fn.client(Workspace.Sandbox.write), read: yield* Fn.client(Workspace.Sandbox.read),
-    list: yield* Fn.client(Workspace.Sandbox.list), exec: yield* Fn.client(Workspace.Sandbox.exec)
-  } as unknown as Fns
+  const ctx = yield* Effect.context<never>()
+  return Object.fromEntries((["upload", "write", "read", "list", "exec"] as const).map((op) => [op, (a: unknown) =>
+    Effect.provide((Fn.client(Workspace.Sandbox[op] as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>)(a), ctx)])) as unknown as Fns
 })
 const runOp = (fns: Fns, workspace: string, o: Opn): Effect.Effect<boolean> => Effect.map(Effect.exit(Effect.timeout(o.op === "write"
   ? fns.write({ workspace, path: o.entries[0]![0], content: o.entries[0]![1] })

@@ -67,7 +67,7 @@ export const patternChildrenInvocation108 = () =>
 const E108 = Fn.define("e108", { argument: Schema.String, result: Schema.Number, error: Schema.Literal("e") })
 const H108 = Fn.define("h108", { argument: Schema.String, result: Schema.Boolean })
 export const choiceFnClient108 = (c: boolean) => Effect.gen(function* () {
-  const f = yield* Fn.client(c ? E108 : H108)
+  const f = Fn.client(c ? E108 : H108)
   const r: number | boolean = yield* f("x")
   return r
 })

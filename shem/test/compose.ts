@@ -88,7 +88,7 @@ const reset = () => { for (const k of Object.keys(calls)) delete calls[k] }
 
 const program = Effect.gen(function* () {
   // C1. andThen runs the first, then the second on its result.
-  const quote = yield* Fn.client(Quote)
+  const quote = Fn.client(Quote)
   reset()
   assert.equal(yield* quote({ text: " Tea " }), 3)
   assert.deepEqual(calls, { parse: 1, price: 1 })
@@ -106,8 +106,8 @@ const program = Effect.gen(function* () {
   ok("C2 andThen: either error, or an interruption, ends the composite; a failed first skips the second")
 
   // C3. Associativity: (parse; price); discount = parse; (price; discount), on every path.
-  const left = yield* Fn.client(Left)
-  const right = yield* Fn.client(Right)
+  const left = Fn.client(Left)
+  const right = Fn.client(Right)
   for (const text of ["tea", "free", "milk", " ", "slow"]) {
     reset(); const l = yield* outcome(left({ text })); const lc: Record<string, number> = { ...calls }
     reset(); const r = yield* outcome(right({ text })); const rc: Record<string, number> = { ...calls }
@@ -117,13 +117,13 @@ const program = Effect.gen(function* () {
   ok("C3 andThen is associative: same outcomes and same calls on success, each error and interruption")
 
   // C4. Identity: id; parse = parse.
-  const idParse = yield* Fn.client(IdThenParse)
-  const p = yield* Fn.client(Parse)
+  const idParse = Fn.client(IdThenParse)
+  const p = Fn.client(Parse)
   for (const text of ["Tea", " "]) assert.deepEqual(yield* outcome(idParse({ text })), yield* outcome(p({ text })))
   ok("C4 andThen has an identity: id; parse = parse")
 
   // C5. orElse falls back on an error, not on success, and not on an interruption.
-  const best = yield* Fn.client(Best)
+  const best = Fn.client(Best)
   reset()
   assert.equal(yield* best({ item: "tea" }), 3)
   assert.deepEqual(calls, { shop: 1 })
@@ -137,8 +137,8 @@ const program = Effect.gen(function* () {
   ok("C5 orElse: falls back on an error with the same argument; not on success or interruption")
 
   // C6. Associativity: (a | b) | c = a | (b | c).
-  const abc1 = yield* Fn.client(ABthenC)
-  const abc2 = yield* Fn.client(AthenBC)
+  const abc1 = Fn.client(ABthenC)
+  const abc2 = Fn.client(AthenBC)
   for (const item of ["tea", "milk", "bread", "caviar", "slow"]) {
     reset(); const l = yield* outcome(abc1({ item })); const lc: Record<string, number> = { ...calls }
     reset(); const r = yield* outcome(abc2({ item })); const rc: Record<string, number> = { ...calls }
@@ -148,7 +148,7 @@ const program = Effect.gen(function* () {
   ok("C6 orElse is associative: same outcomes and same calls")
 
   // C7. a | a is not a: a retry is a second call.
-  const twice = yield* Fn.client(Twice)
+  const twice = Fn.client(Twice)
   reset()
   assert.deepEqual(yield* outcome(twice({ item: "milk" })), { error: "unavailable" })
   assert.deepEqual(calls, { shop: 2 })
@@ -187,7 +187,7 @@ export const typeOnly = () => {
   // @ts-expect-error quote's implementation needs parse and price
   Effect.runPromise(Fn.client(Quote).pipe(Effect.provide(Fn.implement(Quote)().pipe(Layer.provideMerge(ShemProvider.memory)))))
   // the composite's type: text in, a number out, either part's error
-  const q: Effect.Effect<number, "unparseable" | "unknown item", unknown> = Effect.flatMap(Fn.client(Quote), (c) => c({ text: "tea" }))
+  const q: Effect.Effect<number, "unparseable" | "unknown item", unknown> = Fn.client(Quote)({ text: "tea" })
   return q
 }
 

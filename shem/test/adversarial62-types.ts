@@ -26,7 +26,7 @@ const N62 = Fn.define("n62", { argument: Schema.Never, result: Schema.Number })
 const V62 = Fn.define("n62", { result: Schema.Number })
 declare const nv62: Fn.Fn<Fn.SignatureOf<typeof N62> | Fn.SignatureOf<typeof V62>>
 export const neverMemberOfUnionSignature62 = () => Effect.gen(function* () {
-  const f = yield* Fn.client(nv62)
+  const f = Fn.client(nv62)
   // @ts-expect-error the function may be the one taking never: no call can be made
   const r: number = yield* f()
   // @ts-expect-error the function may be the one taking never: no call can be made
@@ -75,13 +75,13 @@ const Len1x62 = Fn.define("len62", { argument: Schema.String, result: Schema.Num
 const Len2x62 = Fn.define("len62", { argument: Schema.Union([Schema.String, Schema.Number]), result: Schema.Number })
 const len2x62 = Fn.implement(Len2x62)((s) => Effect.succeed(String(s).length))
 export const narrowerArgumentCall62 = (c: boolean) => Effect.gen(function* () {
-  const f = yield* Fn.client(c ? Len1x62 : Len2x62)
+  const f = Fn.client(c ? Len1x62 : Len2x62)
   // (the limit, decision 244: one name, arguments differing) the function may be Len1x62's, which takes no number
   return yield* f(1)
 })
 export const narrowerArgumentDefinition62 = (c: boolean) => {
   const program = Effect.gen(function* () {
-    const f = yield* Fn.client(c ? Len1x62 : Len2x62)
+    const f = Fn.client(c ? Len1x62 : Len2x62)
     return yield* f("x")
   })
   // (the limit, decision 244: one name, arguments differing) the function may be Len1x62's, which no Layer here implements

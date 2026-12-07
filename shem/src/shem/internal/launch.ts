@@ -23,7 +23,7 @@ import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
 import type { ActorDefinitionBase, ActorId, ArgsAll, ArgsOf, ArgumentsOfSigs, ConstructorArgs, ConstructorOf, CreateSig } from "./actor.js"
 import { createDefinition, upsertId, canonicalId, respelled } from "./actor.js"
-import type { Definition, Exit as WireExit, Fn, IsMethod, ReservedName, Signature, SignatureOf } from "./function.js"
+import type { Definition, Exit as WireExit, Fn, IsMethod, ReservedName, Schemas, Signature, SignatureOf } from "./function.js"
 import { refuseUnknownKeys } from "./function.js"
 import { refuseNonObject, refuseValue } from "./options.js"
 import type { Call, InputOf, MessageClient, MessageOf, NotUnion, SignatureOfMessage, Streams, UnionDefinition } from "./forms.js"
@@ -621,11 +621,11 @@ export const otherFunctions = (impls: ReadonlyArray<AnyActorImpl>, ctx: Context.
 declare const ID: unique symbol
 /** Fire and forget, on calls that are one value (not streams). */
 // (`All`: the arguments of every member a call may be, as `ArgsAll` reads them)
-type Triggers<Sg extends Signature, All = ArgumentsOfSigs<Sg>> = Streams<Sg> extends true ? {} : {
+type Triggers<Sg extends Signature, All = ArgumentsOfSigs<Sg>, R = never> = Streams<Sg> extends true ? {} : {
   /** Deliver now; do not await the result. */
-  readonly trigger: (...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void>
+  readonly trigger: (...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void, never, R>
   /** Deliver at a time; do not await the result. */
-  readonly schedule: (at: Date, ...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void>
+  readonly schedule: (at: Date, ...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void, never, R>
 }
 /** A submitted invocation's receipt: serializable; any process sharing the
  *  provider's store can re-attach with `Invocation.attach`. */
@@ -783,57 +783,61 @@ export const intercept = <Sg extends Signature>(f: Fn<Sg>,
         : Effect.suspend(() => svc.call(argument) as Effect.Effect<unknown, unknown>)) as never
       return Context.add(ctx, key, { definition: svc.definition, call: (argument: unknown) => around(argument as Sg["argument"], lazily(argument), lazily as never) as never })
     })).pipe(Layer.provide(implementation)) as never
-/** A function's client: callable (an Effect, or a Channel if it streams), with
- *  `trigger` and `schedule`. */
+/** What a client knows of what it calls: its Schemas and description, enough to describe it to a model as a
+ *  tool (decision 340). */
+export interface ClientSignature { readonly schemas: Schemas; readonly description?: string | undefined }
+/** A function's client (decision 340): a value, callable (an Effect, or a Channel if it streams), with `trigger` and
+ *  `schedule`, and its Schemas. Its calls need `R`: for `Fn.client(F)`, `F` available. */
 // (per signature: a function typed `Fn<A | B>` is a union of clients, so its argument must fit each)
-export type FnClient<Sg extends Signature, All = ArgumentsOfSigs<Sg>> = Sg extends unknown ? ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg>) & Triggers<Sg, All> : never
+export type FnClient<Sg extends Signature, R = FnAvailableOf<Sg>, All = ArgumentsOfSigs<Sg>> = Sg extends unknown ? ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg, R>) & Triggers<Sg, All, R> & ClientSignature : never
 /** A scheduled call's time: a Date that is a time, or a defect (an Invalid Date ran the call at once, adversarial
  *  pass 102). */
 const whenOf = (what: string, at: unknown): Effect.Effect<void> =>
   at instanceof Date && !Number.isNaN(at.getTime()) ? Effect.void : Effect.die(new Error(`${what}.schedule: ${at instanceof Date ? "an Invalid Date" : String(at)} is not a time`))
-/** The client of function `f`: `const price = yield* Fn.client(Price)`. Requires `Fn.Available<F>`. */
+/** The client of function `f`, a value: `const price = Fn.client(Price)`. Its calls require `Fn.Available<F>`. */
 // (and a choice of definitions, `c ? F : G`: an invariant `Fn<Sg>` infers `Sg` from its first member alone, so the
 // second signature was refused; it reads the definition's own type, as `Child.request` does, adversarial pass 108)
 export const fnClient: {
-  <Sg extends Signature>(f: Fn<Sg>): Effect.Effect<FnClient<Sg>, never, FnAvailableOf<Sg>>
-  <D extends Fn<any>>(f: D): Effect.Effect<FnClient<SignatureOf<D>>, never, FnAvailableOf<SignatureOf<D>>>
-} = <Sg extends Signature>(f: Fn<Sg>): Effect.Effect<FnClient<Sg>, never, FnAvailableOf<Sg>> =>
-  Effect.map(fnKey(f.name), (svc) => {
-    sameFunction(svc, f as Definition<Signature>)
-    // the caller's key, or a fresh one, is the invocation's key
-    // the argument is checked against the definition when the call runs, local or
-    // remote alike: one that does not conform (say, 1.5 for an Int) is a defect
-    // and what it answers is checked against the definition too, local or remote alike: a result, error or element
-    // that does not conform is a defect, as an actor's request and Http.handler (which encode it) make it
-    // (adversarial pass 102: a local implementation's 1.5 for an Int arrived as a success)
-    const sc = f.schemas
-    const conform = (s: Schema.Top, v: unknown) => Effect.sync(() => { Schema.asserts(s as never, v); return v })
-    const start = (argument: unknown) => {
-      Schema.asserts(sc.argument as never, argument)
-      const c = svc.call(argument)
-      return Effect.isEffect(c)
-        ? Effect.flatMap(Effect.catchCause(c as Effect.Effect<unknown, unknown>, (cause) => {
+  <Sg extends Signature>(f: Fn<Sg>): FnClient<Sg>
+  <D extends Fn<any>>(f: D): FnClient<SignatureOf<D>>
+} = <Sg extends Signature>(f: Fn<Sg>): FnClient<Sg> => {
+  // the implementation, found when a call runs, and checked to be of this definition
+  const service = Effect.map(fnKey(f.name), (svc) => { sameFunction(svc, f as Definition<Signature>); return svc })
+  // the argument is checked against the definition when the call runs, local or
+  // remote alike: one that does not conform (say, 1.5 for an Int) is a defect
+  // and what it answers is checked against the definition too, local or remote alike: a result, error or element
+  // that does not conform is a defect, as an actor's request and Http.handler (which encode it) make it
+  // (adversarial pass 102: a local implementation's 1.5 for an Int arrived as a success)
+  const sc = f.schemas
+  const conform = (s: Schema.Top, v: unknown) => Effect.sync(() => { Schema.asserts(s as never, v); return v })
+  const start = (svc: FunctionService, argument: unknown) => {
+    Schema.asserts(sc.argument as never, argument)
+    const c = svc.call(argument)
+    return Effect.isEffect(c)
+      ? Effect.flatMap(Effect.catchCause(c as Effect.Effect<unknown, unknown>, (cause) => {
+          const e = Cause.findErrorOption(cause)
+          return e._tag === "Some" ? Effect.flatMap(conform(sc.error, e.value), Effect.fail) : Effect.failCause(cause)
+        }), (v) => conform(sc.result, v))
+      : (c as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>).pipe(
+          Ch.mapEffect((v: unknown) => conform(sc.yields, v)),
+          Ch.catchCause((cause: Cause.Cause<unknown>) => {
             const e = Cause.findErrorOption(cause)
-            return e._tag === "Some" ? Effect.flatMap(conform(sc.error, e.value), Effect.fail) : Effect.failCause(cause)
-          }), (v) => conform(sc.result, v))
-        : (c as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>).pipe(
-            Ch.mapEffect((v: unknown) => conform(sc.yields, v)),
-            Ch.catchCause((cause: Cause.Cause<unknown>) => {
-              const e = Cause.findErrorOption(cause)
-              return e._tag === "Some" ? Ch.fromEffect(Effect.flatMap(conform(sc.error, e.value), Effect.fail)) : Ch.failCause(cause)
-            }),
-            Ch.mapDone((v: unknown) => { Schema.asserts(sc.result as never, v); return v }))
-    }
-    const call = (argument?: unknown) => streams(f as Definition<Signature>)
-      ? Ch.unwrap(Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => noEndOfInput(Ch.provideService(start(argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, k ?? fresh())))))
-      : Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => Effect.provideService(start(argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh())))
-    // fire and forget: detached, but with the caller's key (or a fresh one, fixed now)
-    const fire = (argument: unknown, at?: Date) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => {
-      const c = Effect.provideService(call(argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh())
-      const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
-      // not durable: it runs in this process, and a failure is logged rather than dropped
-      const logged = Effect.ignore(Effect.tapCause(c, (cause) => Effect.logWarning(`a triggered call of ${f.name} failed`, cause)))
-      Effect.runFork(delay > 0 ? Effect.andThen(Effect.sleep(delay), logged) : logged)
-    }))
-    return (streams(f as Definition<Signature>) ? call : Object.assign(call, { trigger: (a?: unknown) => fire(a), schedule: (at: Date, a?: unknown) => Effect.andThen(whenOf(String(f.name), at), fire(a, at)) })) as never
-  }) as never
+            return e._tag === "Some" ? Ch.fromEffect(Effect.flatMap(conform(sc.error, e.value), Effect.fail)) : Ch.failCause(cause)
+          }),
+          Ch.mapDone((v: unknown) => { Schema.asserts(sc.result as never, v); return v }))
+  }
+  // the caller's key, or a fresh one, is the invocation's key
+  const call = (argument?: unknown) => streams(f as Definition<Signature>)
+    ? Ch.unwrap(Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => noEndOfInput(Ch.provideService(start(svc, argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, k ?? fresh()))))))
+    : Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => Effect.provideService(start(svc, argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh()))))
+  // fire and forget: detached, but with the caller's key (or a fresh one, fixed now), and the caller's context
+  const fire = (argument: unknown, at?: Date) => Effect.flatMap(Effect.context<never>(), (ctx) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => {
+    const c = Effect.provideService(call(argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh())
+    const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
+    // not durable: it runs in this process, and a failure is logged rather than dropped
+    const logged = Effect.ignore(Effect.tapCause(c, (cause) => Effect.logWarning(`a triggered call of ${f.name} failed`, cause)))
+    Effect.runFork(Effect.provide(delay > 0 ? Effect.andThen(Effect.sleep(delay), logged) : logged, ctx))
+  })))
+  const described = { schemas: sc, description: (f as { description?: string }).description }
+  return (streams(f as Definition<Signature>) ? Object.assign(call, described) : Object.assign(call, described, { trigger: (a?: unknown) => fire(a), schedule: (at: Date, a?: unknown) => Effect.andThen(whenOf(String(f.name), at), fire(a, at)) })) as never
+}

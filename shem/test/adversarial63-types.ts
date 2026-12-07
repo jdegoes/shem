@@ -47,7 +47,7 @@ const R2x63 = Fn.define("r63", { argument: Schema.String, result: Schema.Number 
 const r2x63 = Fn.implement(R2x63)((s) => Effect.succeed(s.length))
 export const narrowerResultDefinition63 = (c: boolean) => {
   const program = Effect.gen(function* () {
-    const f = yield* Fn.client(c ? R1x63 : R2x63)
+    const f = Fn.client(c ? R1x63 : R2x63)
     return yield* f("x")
   })
   // (the limit, decision 245: one name, one definition a subtype of the other) the function may be R1x63's, which no Layer here implements
@@ -59,7 +59,7 @@ const E2x63 = Fn.define("e63", { argument: Schema.String, result: Schema.Number,
 const e2x63 = Fn.implement(E2x63)((s) => Effect.succeed(s.length))
 export const narrowerErrorDefinition63 = (c: boolean) => {
   const program = Effect.gen(function* () {
-    const f = yield* Fn.client(c ? E1x63 : E2x63)
+    const f = Fn.client(c ? E1x63 : E2x63)
     return yield* f("x")
   })
   // (the limit, decision 245: one name, one definition a subtype of the other) the function may be E1x63's, which no Layer here implements

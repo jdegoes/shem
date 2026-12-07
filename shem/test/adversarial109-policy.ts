@@ -46,7 +46,7 @@ const program = Effect.gen(function* () {
     refuses(() => Idempotency.withIdempotencyKey(call, ""), "empty")
     const f = Fn.implement(F)(() => Effect.map(Effect.service(Idempotency.IdempotencyKey), (k) => k ?? "none"))
     for (const good of ["order-7", "café", "a, b; c=1", "in\tside", "k".repeat(3000)])
-      assert.equal(yield* Effect.flatMap(Fn.client(F), (c) => c(1).pipe(Idempotency.withIdempotencyKey(good))).pipe(Effect.provide(Layer.provideMerge(f, ShemProvider.memory))), good)
+      assert.equal(yield* Fn.client(F)(1).pipe(Idempotency.withIdempotencyKey(good)).pipe(Effect.provide(Layer.provideMerge(f, ShemProvider.memory))), good)
   }))
 
   // (2: Policy.retry took a schedule that is none, and a streaming call given untyped died at its first element with
@@ -55,7 +55,7 @@ const program = Effect.gen(function* () {
     refuses(() => Policy.retry(3 as never), "Policy.retry", "Schedule")
     const S = Fn.define("adv109s", { yields: Schema.Number, result: Schema.Number })
     const s = Fn.implement(S)(() => Ch.succeed(1) as never)
-    const m = yield* Effect.flatMap(Fn.client(S), (c) => Effect.sync(() => threw(() => Policy.retry(Schedule.recurs(1))(c() as never)))).pipe(Effect.provide(Layer.provideMerge(s, ShemProvider.memory)))
+    const m = yield* Effect.suspend(() => { const c = Fn.client(S); return Effect.sync(() => threw(() => Policy.retry(Schedule.recurs(1))(c() as never))) }).pipe(Effect.provide(Layer.provideMerge(s, ShemProvider.memory)))
     assert.ok(m?.includes("streams"), `a stream: ${m}`)
   }))
 
@@ -74,7 +74,7 @@ const program = Effect.gen(function* () {
   yield* check("a policy's timeout takes a DurationObject, honours it, and refuses one with a key it does not read", Effect.gen(function* () {
     const Slow = Fn.define("adv109slow", { argument: Schema.Number, result: Schema.Number })
     const slow = (timeout: unknown) => Fn.implement(Slow)((ms) => Effect.as(Effect.sleep(ms), ms), { timeout } as never)
-    const call = (timeout: unknown) => Effect.exit(Effect.flatMap(Fn.client(Slow), (f) => f(30))).pipe(Effect.provide(Layer.provideMerge(slow(timeout), ShemProvider.memory)), Effect.provide(quiet))
+    const call = (timeout: unknown) => Effect.exit(Fn.client(Slow)(30)).pipe(Effect.provide(Layer.provideMerge(slow(timeout), ShemProvider.memory)), Effect.provide(quiet))
     assert.ok(Exit.isSuccess(yield* call({ seconds: 1 })))
     assert.ok(Exit.hasInterrupts(yield* call({ milliseconds: 5 })))
     assert.ok(Exit.isSuccess(yield* call({})) === false)   // (zero: interrupted at once)

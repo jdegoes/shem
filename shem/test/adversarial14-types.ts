@@ -43,7 +43,7 @@ export const mcpServeWithAnyFn = () => {
 const someFns: ReadonlyArray<Fn.Fn<any>> = [G14]
 export const remoteAnyFns = () => {
   // @ts-expect-error f14 is neither implemented nor resolved
-  const program: Effect.Effect<void, never, ShemProvider.ShemProvider> = Effect.provide(Effect.flatMap(Fn.client(F14), (c) => Effect.asVoid(c({ x: 1 }))), Layer.orDie(ShemProvider.remote({ functions: someFns })))
+  const program: Effect.Effect<void, never, ShemProvider.ShemProvider> = Effect.provide(Effect.suspend(() => { const c = Fn.client(F14); return Effect.asVoid(c({ x: 1 })) }), Layer.orDie(ShemProvider.remote({ functions: someFns })))
   return program
 }
 

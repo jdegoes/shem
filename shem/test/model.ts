@@ -24,7 +24,7 @@ const fake = Layer.effect(LanguageModel.LanguageModel, LanguageModel.make({
 
 const program = Effect.gen(function* () {
   // M1. One turn: deltas are elements, the tool call is in the result.
-  const turn = yield* Fn.client(Model.Turn)
+  const turn = Fn.client(Model.Turn)
   const deltas: string[] = []
   const r = yield* (Ch.runForEach(turn({ system: "s", messages: [{ role: "user", text: "hi" }], tools: [{ name: "read", description: "Read", parameters: Harness.representation(Schema.Struct({ path: Schema.String })) }] }) as never,
     (d: string) => Effect.sync(() => { deltas.push(d) })) as Effect.Effect<{ text: string; calls: ReadonlyArray<Model.ToolCall> }>)

@@ -80,7 +80,8 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       : Fn.fold(false, (_: boolean, v: unknown) => Cause.Done(saw(v))))
     const remote = ShemProvider.remote({ functions: [FK] } as never).pipe(Layer.provide(ShemProvider.publish(FC as never)), Layer.provide(impl))
     calleeLayer = remote as never
-    const call = Effect.flatMap(Fn.client(FK) as Effect.Effect<any, never, never>, (c: any) =>
+    const c: any = Fn.client(FK)
+    const call = Effect.suspend(() =>
       cs.position === "argument" ? Effect.map(c(callerValue), (b) => [b])
       : cs.position === "result" ? Effect.map(c(), (v) => [v])
       : cs.position === "error" ? Effect.map(Effect.flip(c()), (v) => [v])

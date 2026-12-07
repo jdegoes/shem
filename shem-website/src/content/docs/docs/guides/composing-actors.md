@@ -20,7 +20,7 @@ import { Actor, Fn } from "shem"
 const Add = Actor.fn(Counter, "add")    // the function "counter.add"
 const add = Fn.implement(Add)()         // a Layer needing a provider and Counter
 
-const call = yield* Fn.client(Add)
+const call = Fn.client(Add)
 yield* call({ to: counterId, argument: { n: 2 } })
 ```
 

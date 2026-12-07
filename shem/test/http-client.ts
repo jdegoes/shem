@@ -104,8 +104,8 @@ const program = Effect.gen(function* () {
   const fnClient = ShemProvider.remote({ functions: [Price, Upto] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: (i, init) => fnHandle(new Request(i as string, init)) })))
   const [tea, gold, counted] = yield* Effect.gen(function* () {
-    const p = yield* Fn.client(Price)
-    const u = yield* Fn.client(Upto)
+    const p = Fn.client(Price)
+    const u = Fn.client(Upto)
     return [yield* p({ item: "tea" }), yield* Effect.flip(p({ item: "gold" })), Array.from(yield* Ch.runCollect(u({ to: 3 })))]
   }).pipe(Effect.provide(fnClient))
   assert.deepEqual([tea, gold, counted], [3, "unknown item", [1, 2, 3]])

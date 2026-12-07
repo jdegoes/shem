@@ -32,7 +32,7 @@ const env = ShemProvider.host(shop).pipe(Layer.provideMerge(charge), Layer.provi
 
 const program = Effect.gen(function* () {
   // I1. A function sees the caller's key, or a fresh one.
-  const c = yield* Fn.client(Charge)
+  const c = Fn.client(Charge)
   assert.equal(yield* c({ cents: 1 }).pipe(Idempotency.withIdempotencyKey("k-1")), "k-1")
   const a = yield* c({ cents: 1 }), b = yield* c({ cents: 1 })
   assert.ok(a !== b && a !== "none")

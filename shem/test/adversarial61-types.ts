@@ -11,7 +11,7 @@ import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
 const Never61 = Fn.define("never61", { argument: Schema.Never, result: Schema.Number })
 const NeverActor61 = Actor.define("neveractor61", { make: Schema.Never, methods: { go: { argument: Schema.Never, result: Schema.Number } } })
 export const neverArgumentClient61 = () => Effect.gen(function* () {
-  const c = yield* Fn.client(Never61)
+  const c = Fn.client(Never61)
   // @ts-expect-error the argument is never: no call can be made
   const r: number = yield* c()
   // @ts-expect-error the argument is never: no call can be made

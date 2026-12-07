@@ -25,7 +25,7 @@ const inner = Fn.implement(Inner)(() => read("inner"))
 // (it calls Inner, and answers both keys)
 const outer = Fn.implement(Outer)(() => Effect.gen(function* () {
   const mine = yield* read("outer")
-  const theirs = yield* (yield* Fn.client(Inner))()
+  const theirs = yield* Fn.client(Inner)()
   return `${mine}|${theirs}`
 }))
 // (it fails its first two attempts of each invocation, under its own policy)
@@ -64,7 +64,7 @@ const run = <A>(env: Layer.Layer<Needs, unknown>, program: Effect.Effect<A, unkn
 await check("ADV129-1 a call with no key: its implementation reads a key, a fresh one for each call", async () => {
   for (const [where, env] of platforms) {
     reset()
-    await run(env(), Effect.gen(function* () { const c = yield* Fn.client(Inner); yield* c(); yield* c() }))
+    await run(env(), Effect.gen(function* () { const c = Fn.client(Inner); yield* c(); yield* c() }))
     if (seen.inner!.length !== 2 || seen.inner!.some((k) => k === "undefined" || k === "") || seen.inner![0] === seen.inner![1])
       throw new Error(`${where}: the calls read ${JSON.stringify(seen.inner)}`)
   }
@@ -73,7 +73,7 @@ await check("ADV129-1 a call with no key: its implementation reads a key, a fres
 await check("ADV129-2 a key the caller sets reaches the implementation, and a function it calls keeps it", async () => {
   for (const [where, env] of platforms) {
     reset()
-    const got = await run(env(), Effect.gen(function* () { return yield* (yield* Fn.client(Outer))().pipe(Idempotency.withIdempotencyKey("k-129")) }))
+    const got = await run(env(), Effect.gen(function* () { return yield* Fn.client(Outer)().pipe(Idempotency.withIdempotencyKey("k-129")) }))
     expect(where, got, "k-129|k-129")
   }
 })
@@ -82,7 +82,7 @@ await check("ADV129-3 Policy.retry from the caller: each attempt reads its own k
   for (const [where, env] of platforms) {
     reset()
     // (Flaky fails twice under its own policy, which retries; the caller's retry makes no second attempt then)
-    const got = await run(env(), Effect.gen(function* () { return yield* (yield* Fn.client(Flaky))().pipe(Policy.retry(Schedule.recurs(2)), Idempotency.withIdempotencyKey("r-129")) }))
+    const got = await run(env(), Effect.gen(function* () { return yield* Fn.client(Flaky)().pipe(Policy.retry(Schedule.recurs(2)), Idempotency.withIdempotencyKey("r-129")) }))
     if (seen.flaky!.length !== 3 || seen.flaky![0] !== "r-129" || new Set(seen.flaky).size !== 3 || got !== seen.flaky![2])
       throw new Error(`${where}: answered ${got}, the attempts read ${JSON.stringify(seen.flaky)}`)
   }

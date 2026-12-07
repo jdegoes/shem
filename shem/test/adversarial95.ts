@@ -36,12 +36,12 @@ const adv1 = Effect.gen(function* () {
   const f = (Fn.implement as any)(F)((v: unknown) => Effect.succeed(JSON.stringify(v)))
   const m = Actor.implement(M)({ methods: { m: ({ argument, succeed }: any) => [succeed(JSON.stringify(argument))] } } as never)
   const env = Layer.mergeAll(f as never, ShemProvider.host(m as never)).pipe(Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<any>
-  const direct = yield* Effect.gen(function* () { return yield* (yield* Fn.client(F as never) as any)({ b: "x" }) as Effect.Effect<string> }).pipe(Effect.provide(env))
+  const direct = yield* Effect.gen(function* () { return yield* (Fn.client(F as never) as any)({ b: "x" }) as Effect.Effect<string> }).pipe(Effect.provide(env))
   const handle = yield* Effect.provide(Http.handler(F as never, M as never) as Effect.Effect<(r: Request) => Promise<Response>>, yield* Layer.build(env))
   const client = ShemProvider.remote({ functions: [F], actors: [M] } as never).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })))
   const [viaFn, viaMethod] = yield* Effect.gen(function* () {
-    const e = yield* Fn.client(F as never) as any
+    const e = Fn.client(F as never) as any
     const c = yield* (Actor.client(M) as any)()
     return [yield* e({ b: "x" }) as Effect.Effect<string>, yield* c.m({ b: "x" }) as Effect.Effect<string>] as const
   }).pipe(Effect.provide(client as never)) as Effect.Effect<readonly [string, string]>
