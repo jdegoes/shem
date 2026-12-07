@@ -1,0 +1,151 @@
+/**
+ * Adversarial regressions, pass 66, on Effect Cluster: each check is a bug an
+ * adversarial read found (it failed before its fix; decision 249). Prints `ok - <name>` or
+ * `not ok - <name>` per check; any failure exits non-zero. These run real
+ * socket runners (`serve`) in this process, on a SQLite file in a temporary
+ * directory.
+ */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { connect } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
+import * as Ch from "effect/Channel"
+import { TestRunner } from "effect/cluster"
+import { Actor, Child, Fn, Invocation, ShemProvider } from "shem"
+import * as ShemCluster from "../src/shem-cluster.js"
+
+let failed = false
+const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "90 seconds") => Effect.gen(function* () {
+  const exit = yield* Effect.exit(Effect.timeout(body, limit as never))
+  if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
+  else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
+})
+const dir = mkdtempSync(join(tmpdir(), "shem-cluster-adv66-"))
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
+const base = 20000 + Math.floor(Math.random() * 20000)
+
+// ---------------------------------------------------------------- ADV66-1
+// One HTTP request whose target the runner's Node adapter cannot turn into a URL crashes the runner's process.
+// shem-cluster.ts `listen` builds `new Request(\`http://${req.headers.host}${req.url}\`)` synchronously inside the
+// `http.createServer` callback: an absolute-form target (`POST http://x/a/k/m HTTP/1.1`, which HTTP/1.1 servers
+// must accept) or a Host header that is no URL authority (`Host: a b`) makes the constructor throw a TypeError
+// there, outside any promise or `try`, so it is an uncaught exception: the process exits (NodeRuntime installs no
+// handler), with every actor and function call it was running. `Http.handler` behind any other server answers.
+const uncaught: Array<string> = []
+process.on("uncaughtException", (e) => { uncaught.push(String(e)) })
+const Box = Actor.define("adv66box", { methods: { get: { result: Schema.Number } } })
+const box = Actor.implement(Box)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }: any) => [succeed(state)] } } as never)
+/** A raw request: its status line, or what happened instead. */
+const raw = (port: number, text: string) => Effect.promise(() => new Promise<string>((resolve) => {
+  const s = connect(port, "127.0.0.1", () => s.write(text))
+  let out = ""
+  s.on("data", (d) => { out += String(d) })
+  s.on("close", () => resolve(out.split("\r\n")[0] || "closed"))
+  s.on("error", (e) => resolve(`error ${e.message}`))
+  setTimeout(() => { s.destroy(); resolve(out.split("\r\n")[0] || "no answer") }, 3000)
+}))
+const adv1 = check("ADV66-1 a request target the Node adapter cannot parse is answered, and does not crash the runner", Effect.scoped(Effect.gen(function* () {
+  const http = base + 1
+  yield* Layer.build(ShemCluster.serve({ actors: [box as never], sqlite: join(dir, "adv1.db"), runner: { port: base }, http: { port: http } }) as never)
+  const get = Effect.promise(() => fetch(`http://127.0.0.1:${http}/adv66box/upsert%3A/get`, { method: "POST" }).then((r) => r.text(), (e) => `failed: ${String(e)}`))
+  assert.equal(yield* get, "7")
+  const absolute = yield* raw(http, `POST http://x/adv66box/upsert%3A/get HTTP/1.1\r\nHost: 127.0.0.1:${http}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+  const badHost = yield* raw(http, `POST /adv66box/upsert%3A/get HTTP/1.1\r\nHost: a b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+  assert.deepEqual({ uncaught, answered: [absolute.startsWith("HTTP/1.1 "), badHost.startsWith("HTTP/1.1 ")], after: yield* get },
+    { uncaught: [], answered: [true, true], after: "7" }, `absolute-form: ${absolute}; bad host: ${badHost}`)
+})) as never)
+
+// ---------------------------------------------------------------- ADV66-2
+// An actor that creates an actor and answers its id: across two runners, the caller may not use the id at once.
+// The creating host answers the creation as soon as it sends the `init` (host.ts `begin`); shem-cluster.ts sends
+// that `init` (to the new actor's entity) and the answer (to the caller's `ShemCall`) to different destinations,
+// concurrently, from whichever runner holds the creator. The new actor is known as created only once its own
+// entity applies the `init` (shem-cluster.ts `deliver` saves `~created/...`), so a caller on another runner that
+// gets the id first is refused by `start`'s check (`Actor.attach` dies "no actor ..."), though the creation
+// succeeded. On memory (and with one runner) the id always works.
+const Made = Actor.define("adv66made", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
+const made = Actor.implement(Made)({ state: Schema.Number, init: ({ n }: any) => n, methods: { get: ({ state, succeed }: any) => [succeed(state)] } } as never)
+const MadeId = Actor.idSchema(Made)
+const Maker = Actor.define("adv66maker", { make: { k: Schema.Number }, methods: { go: { argument: { n: Schema.Number }, result: MadeId } } })
+const maker = Actor.implement(Maker)({
+  state: Schema.Number,
+  init: ({ k }: any) => k,
+  methods: {
+    go: Child.invocation(Maker.methods.go, {
+      children: { mk: Child.one(Actor.create(Made)) },
+      on: { start: ({ state, call }: any) => [call("mk", { n: state.n })], done: { mk: ({ input, succeed }: any) => [succeed(input.result)] } }
+    } as never)
+  }
+} as never)
+const adv2 = check("ADV66-2 an id an actor created and answered is usable at once from another runner, as on memory", Effect.scoped(Effect.gen(function* () {
+  const sqlite = join(dir, "adv2.db")
+  const serving = { actors: [made, maker] as never, sqlite }
+  const other = yield* Effect.forkScoped(Layer.launch(ShemCluster.serve({ ...serving, runner: { port: base + 10 } }) as never))
+  const results = yield* (Effect.gen(function* () {
+    yield* Effect.sleep("6 seconds")   // (both runners hold shards by then)
+    const out: Array<number | string> = []
+    for (let i = 0; i < 40; i++) {
+      const c = yield* Actor.client(Maker)({ k: i })
+      const id = yield* ((c as any).go({ n: i }) as Effect.Effect<any>)
+      const r = yield* Effect.exit(Effect.flatMap(Actor.attach(Made)(id), (m: any) => m.get() as Effect.Effect<number>))
+      out.push(Exit.isSuccess(r) ? r.value : String(r.cause).split("\n")[0]!.slice(0, 80))
+    }
+    return out
+  }).pipe(Effect.provide(ShemCluster.serve({ ...serving, runner: { port: base + 11 } }) as never)) as Effect.Effect<Array<number | string>>)
+  yield* Fiber.interrupt(other)
+  assert.deepEqual(results.filter((r) => typeof r === "string"), [], `${results.filter((r) => typeof r === "string").length} of 40 failed`)
+})) as never)
+
+// ---------------------------------------------------------------- ADV66-3
+// A call re-attached by its receipt (`Invocation.attach`) whose caller stops early leaves the invocation running on
+// Effect Cluster. On memory and SQLite the re-attached call is a port like any other (launch.ts `portFor`): its
+// interruption, or its stream closed early, interrupts the invocation (forms.ts `channelOf`, `effectCall`).
+// shem-cluster.ts `attach` calls `awaitEnd(m, handle)` with no `callee`, so neither the poll's `onInterrupt` nor the
+// channel's finalizer (decision 248) sends the actor anything: the invocation runs to its end, here calling its
+// function eight times instead of once (stream) or twice (effect).
+let naps = 0
+const Nap = Fn.define("adv66nap", { argument: { millis: Schema.Number }, result: Schema.Number })
+const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++naps))
+const Tick = Actor.define("adv66tick", { methods: {
+  count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String },
+  wait: { argument: { to: Schema.Number, gap: Schema.Number }, result: Schema.String } } })
+const stepping = (m: any, emits: boolean) => Child.invocation(m, {
+  state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
+  init: ({ to, gap }: any) => ({ to, gap, n: 0 }),
+  children: { t: Child.one(Nap) },
+  on: {
+    start: ({ state, emit, client }: any) => ({ state: { ...state, n: 1 }, do: [...(emits ? [emit(1)] : []), client(Nap)({ millis: state.gap })] }),
+    done: {
+      t: ({ state, emit, client, succeed }: any) => state.n >= state.to ? [succeed("done")]
+        : { state: { ...state, n: state.n + 1 }, do: [...(emits ? [emit(state.n + 1)] : []), client(Nap)({ millis: state.gap })] }
+    }
+  }
+} as never)
+const tick = Actor.implement(Tick)({ methods: { count: stepping(Tick.methods.count, true), wait: stepping(Tick.methods.wait, false) } } as never)
+const reattached = Effect.gen(function* () {
+  const c: any = yield* Actor.client(Tick)()
+  naps = 0
+  const streamed = yield* Invocation.attach(Tick)(yield* c.count.submit({ to: 8, gap: 150 }))
+  yield* Stream.runCollect(Stream.take(Stream.fromChannel(Ch.map(streamed as any, (x: number) => [x]) as never), 1))
+  yield* Effect.sleep(2000)
+  const stream = naps
+  naps = 0
+  const waited = yield* Invocation.attach(Tick)(yield* c.wait.submit({ to: 8, gap: 150 }))
+  yield* Effect.exit(Effect.timeout(waited as unknown as Effect.Effect<string>, "200 millis"))
+  yield* Effect.sleep(2000)
+  return { stream, effect: naps }
+})
+const adv3 = check("ADV66-3 a call re-attached by receipt whose caller stops early interrupts the invocation on Effect Cluster, as on memory", Effect.gen(function* () {
+  const app = ShemProvider.host(tick as never).pipe(Layer.provide(nap))
+  const memory = yield* (reattached.pipe(Effect.provide(app.pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<unknown>)
+  const cluster = yield* (reattached.pipe(Effect.provide(app.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore)))) as Effect.Effect<unknown>)
+  assert.deepEqual({ memory, cluster }, { memory: { stream: 1, effect: 2 }, cluster: { stream: 1, effect: 2 } })
+}) as never)
+
+Effect.runPromise(Effect.gen(function* () {
+  yield* adv1
+  yield* adv2
+  yield* adv3
+}) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

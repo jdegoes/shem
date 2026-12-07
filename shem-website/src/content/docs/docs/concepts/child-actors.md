@@ -1,0 +1,126 @@
+---
+title: Child actors
+description: How a Shem actor composes child actors to make requests, handle invocations and run state machines, with one, linked, many and modes.
+---
+
+An actor reaches the world by making requests, and each request is handled
+by a **child actor**: a part of the actor's state that is itself an actor,
+with its own state, handlers and outcome. Children are how an actor waits
+for a function, calls another actor, runs one invocation per call, or moves
+between modes.
+
+```ts
+const shop = Actor.implement(Shop)({
+  methods: {
+    buy: Child.invocation(Shop.methods.buy, {
+      children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+      on: {
+        start: ({ state, client }) => [client(Price)({ item: state.item })],
+        done: {
+          price: ({ input, client, fail }) => {
+            const counter = client(Actor.upsert(Counter)({ start: 0 }))
+            return input.ok ? [counter.add({ by: input.result })]
+              : input.interrupted ? [] : [fail(input.error)]
+          },
+          add: ({ succeed }) => [succeed(1)]
+        }
+      }
+    })
+  }
+})
+```
+
+## Slots
+
+An actor or a child declares its children in a `children` record. Each key
+is a **slot**, and a constructor says how many children it holds and how
+long they live:
+
+| Constructor | Meaning |
+| --- | --- |
+| `Child.one(x)` | at most one child, started with `call` |
+| `Child.linked(x)` | exactly one, lives and dies with its parent |
+| `Child.many(x)` | any number, keyed by invocation id |
+| `Child.modes({ a: x, b: y })` | a state machine's modes: one at a time |
+
+`x` is a node type, built with `Child.invocation`, `Child.request` or
+`Child.mode`. It may also be given inline: a function or method definition
+is a request that passes elements up and ends with its callee, and in
+`modes`, a Schema is a mode that only holds data.
+
+Each slot's key is a string literal. A pattern key such as
+`` `c${string}` ``, a number, or `string` is a compile error where the
+record is given: such keys exist only at run time, so no check could see
+what they hold. For any number of children, use one `Child.many` slot and
+key each request with `call(slot, argument, { key })`.
+
+## Kinds of child
+
+- An **invocation child** handles one invocation of the actor's method,
+  for as long as it lasts. Shem starts one per call.
+- A **request child** handles one invocation the actor requested, of a
+  function or of another actor's method. It hears the callee's elements
+  and its end.
+- A **mode** is one state of a state machine. Exactly one is active, and
+  entering one ends the others.
+
+## Making requests
+
+In a handler, `client` builds requests. The outcome arrives at the child
+that requests that method or function:
+
+```ts
+children: { wait: Child.one(Clock.methods.wait), price: Child.one(Price) },
+on: {
+  start: ({ client }) => [
+    client(clockId).wait(),                          // outcome: done.wait
+    client(clockId).note({ text: "hi" }).forget()    // fire and forget
+  ],
+  done: { wait: ({ client }) => [client(Price)({ item: "tea" })] }
+}
+```
+
+`client(id)` gives an actor's methods, typed when the id carries its
+definition; `client(F)` gives a function. A request no child awaits is
+allowed only with `.forget()`, which sends it and drops the outcome.
+`call(child, argument, to?)` names the child explicitly. Creating an actor
+is a request too: `Child.one(Actor.create(Counter))`.
+
+## Linked children and startWith
+
+A linked child starts with its parent, from the parent's `startWith`
+entry, and if it ends, the parent ends (an actor itself goes on without
+it). Only a request may be linked: a
+`Child.linked` of a mode or an invocation node is refused. A missing or
+wrong `startWith` is a compile error.
+
+## Modes
+
+`Child.modes` gives a state machine. `enter(child, mode, argument, to?)`
+switches to a mode, ending the one before. A `Child.modes` case may not be
+an invocation node.
+
+## Scope
+
+A child may use what its ancestors provide, by name: its **scope**. A
+child's scope that its ancestors do not provide is a compile error, and so
+is a `uses` that the actor does not provide.
+
+## Needs
+
+An actor's **needs** are computed from its implementation: each function
+it may call and each actor it may create, transitively. A missing one is a
+compile error where the program runs. Calls to other actors by id are not
+needs, because that actor may live in another process.
+
+:::caution[Limits of the types]
+Give children as one record, typed with a type alias rather than an
+`interface`. The types read children twelve levels deep; flatten deeper
+requests.
+:::
+
+## See also
+
+- [Handlers](/docs/reference/handlers/) lists the handlers and operations.
+- [Patterns](/docs/guides/patterns/) shows timers and approvals built from
+  children.

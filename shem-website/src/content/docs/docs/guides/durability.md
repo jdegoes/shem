@@ -1,0 +1,122 @@
+---
+title: Durability
+description: Run on SQLite with ShemProvider.persistent so actors, pending requests, triggers and timers survive a restart, and rejoin calls with receipts.
+---
+
+On a durable provider, every actor's state is saved after each turn, along
+with the work it has in flight. After a restart, actors come back as they
+were and their pending work resumes. This page shows how to run durably,
+keep actor ids across restarts, and rejoin an invocation from any process.
+
+```ts
+const env = app.pipe(
+  Layer.provideMerge(ShemProvider.persistent),
+  Layer.provide(ShemProvider.sqliteStore("shem.db")))
+```
+
+`app` is the same Layer you would give `ShemProvider.memory`: your hosts,
+remotes and function implementations. Nothing in your actors changes.
+
+## What is saved
+
+Each turn's state is snapshotted into the store, together with the actor's
+open routes. Because handlers are
+pure, the snapshot is all an actor needs to continue.
+
+| Kept in the store | After a restart |
+| --- | --- |
+| actor state | restored when the actor is first used |
+| unfinished requests | re-sent, at least once, with the same idempotency key |
+| triggers | applied, if acknowledged but not yet applied |
+| timers and scheduled actor calls | fire as scheduled |
+
+## Resuming pending work
+
+A new provider over the same store restores actors on first use. Hosting
+an actor type resumes its pending work: unfinished requests, to functions
+and to actors, are sent again with the same idempotency key, each followed
+by the elements its caller had sent that the callee may not hold.
+
+A request to an actor type that is hosted later waits for it.
+
+Because requests are re-sent **at least once**, the functions they reach
+may run more than once. Give side effects an idempotency key; see
+[Idempotency](/docs/guides/idempotency/).
+
+## Triggers and timers
+
+A `trigger` is kept in the store until its actor has applied it, so one
+acknowledged before a restart is applied after it.
+
+Timers (`Timer.Sleep`) and scheduled actor calls (`c.add.schedule(...)`)
+are kept in the store, so they fire after a restart. A recurring schedule
+built from `Timer.Sleep` therefore survives restarts; see
+[Patterns](/docs/guides/patterns/).
+
+:::caution[Scheduled function calls]
+A scheduled function call, `Fn.client(F).schedule`, runs in this process.
+It is not kept in the store.
+:::
+
+## Keeping an actor's id
+
+An **actor id** is data, and `Actor.idSchema(D)` is its Schema. Encode the
+id to save it anywhere, then decode it and `attach` after a restart:
+
+```ts
+const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))
+const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
+
+// after a restart
+const h2 = yield* Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
+```
+
+Ids decoded with `Actor.idSchema` carry their definition, so `client(id)`
+inside an actor is typed from it. An actor that is found by its
+constructor argument needs no saved id: `Actor.client(D)(argument)` names
+the same actor again.
+
+## Receipts
+
+A **receipt** lets any process rejoin an invocation. `submit` starts a
+call durably and returns its receipt, which is plain data:
+
+```ts
+const receipt = yield* c.add.submit({ by: 5 })            // durable; data
+const call = yield* Invocation.attach(Counter)(receipt)   // any process
+```
+
+`Invocation.attach(D)(receipt)` gives the call back: the Effect, or the
+Channel for a streaming method. The actor keeps the elements and the end
+it sends the invocation until they are saved, so the receipt hears each
+element once and its end, even across a restart.
+
+A receipt of any of the definition's methods attaches. One rebuilt by hand
+attaches only to an invocation of its own method and actor type; another
+ends interrupted.
+
+## Stores
+
+| Layer | Store |
+| --- | --- |
+| `ShemProvider.sqliteStore(path)` | a SQLite file |
+| `ShemProvider.memoryStore` | in memory, for tests |
+
+:::note[Stores without ids]
+A `Store` that cannot list the actors it holds resumes each actor's
+pending requests when the actor is first used after the restart (a call,
+a timer, or another actor's message), not when its type is hosted.
+:::
+
+## Limits
+
+- Delivery is at least once, and Shem keeps no order between messages.
+  Where order matters, let the receiver's state say what comes next.
+- A provider lives as long as its Layer's scope. When the scope ends it
+  writes nothing more, and a new provider over the same store takes over.
+
+## See also
+
+- [Running a program](/docs/guides/running/)
+- [Memory and SQLite](/docs/providers/memory-sqlite/)
+- [Effect Cluster](/docs/providers/cluster/): the same guarantees across runners

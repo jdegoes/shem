@@ -1,0 +1,24 @@
+{
+  "name": "shem-cluster",
+  "private": true,
+  "type": "module",
+  "description": "The Effect Cluster provider for Shem: actors as cluster entities, on socket runners sharing SQLite.",
+  "scripts": {
+    "pretest": "rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent",
+    "build": "rm -rf \"${npm_config_local_prefix:?}/dist\" && tsc -p .",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "npm run build && node test/run.mjs",
+    "properties": "npm run build && node dist/test/properties.js && node dist/test/properties-unhappy.js && node dist/test/properties-timers.js && node dist/test/properties-delivery.js && node dist/test/properties-limits.js && node dist/test/properties-consistency.js && node dist/test/properties-bookkeeping.js && node dist/test/properties-faults.js && node dist/test/properties-values.js",
+    "e2e": "npm run build && node test/e2e.mjs"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.1.2",
+    "@effect/sql-sqlite-node": "4.1.2",
+    "effect": "4.1.2",
+    "shem": "file:../shem"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

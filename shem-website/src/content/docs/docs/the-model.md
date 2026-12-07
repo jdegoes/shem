@@ -1,0 +1,101 @@
+---
+title: The model
+description: Shem's model on one page, covering actors, functions, invocations, turns and actor ids, with a table of the terms.
+---
+
+Shem has two kinds of things, **actors** and **functions**, and one way to
+use them, the **invocation**. This page states the whole model briefly;
+the concept pages expand each part.
+
+```ts
+const Price = Fn.define("price", {             // a function definition
+  argument: { item: Schema.String },
+  result: Schema.Number,
+  error: Schema.Literal("unknown item")
+})
+
+const Counter = Actor.define("counter", {      // an actor definition
+  make: { start: Schema.Number },              // its constructor
+  methods: {
+    next: { result: Schema.Number },
+    watch: { yields: Schema.Number }           // streams to the caller
+  }
+})
+```
+
+## Definitions and implementations
+
+Each actor and each function comes in two parts. An **actor definition**
+declares a constructor and a record of **methods**; an **actor
+implementation** gives it behavior. A **function definition** declares a
+computation outside actors; a **function implementation** executes it.
+
+Callers need only definitions. Implementations are supplied where the
+program runs, and a missing one is a compile error.
+
+## Invocations
+
+Calling a method or a function opens an **invocation**. It has one
+**argument**, zero or more streamed **elements** each way, and exactly one
+end: a **result**, an **error**, or an **interruption**.
+
+The two sides of an invocation are the **caller** and the **callee**. An
+element sent to the caller is one the invocation **yields**; one sent by
+the caller is one it **receives**.
+
+## Turns
+
+An actor processes one **input** per **turn**. The input is either a
+**message** (one of its methods invoked) or a **signal**, a fact the
+runtime reports about the actor and its children: it started, an element
+arrived, a child ended.
+
+In each turn the actor decides, then evolves its state, then produces
+effects. Implementations are pure: the invocations they request happen
+outside them, in functions and in other actors.
+
+## Actors and ids
+
+An **actor id** names one concrete actor, local or remote. You get an
+actor by its constructor argument (the one actor for that argument) or
+create a fresh one, and you call it through a **client**. Callers do not
+know where the actor runs.
+
+Inside an actor there are no functions, only methods. An actor reaches
+the world by making **requests**, each handled by a **child actor** that
+receives the outcome.
+
+## Providers
+
+A **provider** is the platform under everything: memory, SQLite, Effect
+Cluster, Golem or Cloudflare. It **hosts** local implementations, routes
+calls to definitions implemented elsewhere, and keeps state. Your actors
+do not name it.
+
+## Terms
+
+| Term | Meaning |
+| --- | --- |
+| definition | A name and Schemas: what callers need |
+| implementation | The behavior behind a definition |
+| method | A named operation an actor offers |
+| constructor (`make`) | Creates an actor from its argument |
+| invocation | One use of a method or function, from start to its one end |
+| argument | The one value an invocation starts with |
+| element | One streamed value before the end |
+| result, error, interruption | The three ways an invocation ends |
+| turn | One input processed: decide, evolve, effects |
+| message, signal | The two kinds of input a turn processes |
+| request | What an actor emits in a turn to invoke something outside it |
+| child actor | Part of an actor's state that is itself an actor |
+| mode | One state of an actor's state machine; one is active at a time |
+| actor id | The name of one concrete actor, local or remote |
+| client | How Effect code calls an actor or function |
+| provider | The platform that hosts actors and keeps their state |
+
+The [glossary](/docs/reference/glossary/) has the full list.
+
+## Next
+
+Read the concepts in order, starting with
+[Definitions](/docs/concepts/definitions/).

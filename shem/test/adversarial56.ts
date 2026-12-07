@@ -1,0 +1,106 @@
+/**
+ * Adversarial regressions, pass 56: each check is a bug an adversarial read
+ * found (it failed before its fix). Prints `ok - <name>` or `not ok - <name>` per check; any failure
+ * exits non-zero.
+ */
+import assert from "node:assert/strict"
+import { Effect, Exit, Fiber, Layer, Schema } from "effect"
+import { Actor, Child, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+
+let failed = false
+const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
+  const exit = yield* Effect.exit(Effect.timeout(body, limit as never))
+  if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
+  else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
+})
+
+// ---------------------------------------------------------------- ADV56-1
+// Decision 237's TestRuntime fix is incomplete. A provider's host runs a creation's answer as a turn within the
+// step (host.ts `step`/`turnOnce`): what that turn requests joins the END of the step's openings
+// (`opened.push(o)`), after the openings the step still holds. TestRuntime now answers the creation at the front
+// (runtime.ts `begin` -> `endFrom(..., true)`), but the `done` turn's own openings are then delivered at the
+// front too (runtime.ts `step`: `this.deliver(f.to, f.message, true)`), AHEAD of the step's remaining openings.
+// So the requests are begun in another order: here the creating turn opens [mk (a creation), s1 (a sleep)],
+// and `done.mk` opens s2 (a sleep of the same length). On every provider s1 is set first (memory, Cloudflare by
+// its timer sequence, Golem by its placement), so s1 ends first; on TestRuntime s2 is set first and ends first.
+// (Any request order is observable the same way: calls to another actor arrive in the other order.)
+const Made = Actor.define("adv56made", { make: { n: Schema.Number }, methods: {} })
+const made = Actor.implement(Made)({ state: Schema.Number, init: ({ n }: any) => n, methods: {} } as never)
+const Timed = Actor.define("adv56timed", { methods: { go: { result: Schema.String } } })
+const fin = (state: ReadonlyArray<string>, succeed: (s: string) => unknown) => state.length === 2 ? { state, do: [succeed(state.join(","))] } : { state }
+const timed = Actor.implement(Timed)({
+  methods: {
+    go: Child.invocation(Timed.methods.go, {
+      state: Schema.Array(Schema.String), init: () => [],
+      children: { mk: Child.one(Actor.create(Made)), s1: Child.one(Timer.Sleep), s2: Child.one(Timer.Sleep) },
+      on: {
+        start: ({ call }: any) => [call("mk", { n: 1 }), call("s1", { millis: 30 })],
+        done: {
+          mk: ({ call }: any) => [call("s2", { millis: 30 })],
+          s1: ({ state, succeed }: any) => fin([...state, "s1"], succeed),
+          s2: ({ state, succeed }: any) => fin([...state, "s2"], succeed)
+        }
+      }
+    } as never)
+  }
+} as never)
+const adv1 = check("ADV56-1 TestRuntime: what a creation's done turn requests is begun after the step's other openings, as a provider's host begins it", Effect.gen(function* () {
+  const rt = new TestRuntime().register(made as never).register(timed as never)
+  const fiber = Effect.runFork((rt.messageClient(Timed as never, Actor.upsert(Timed)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<string, unknown>)
+  rt.run()
+  rt.advance(30)
+  rt.run()
+  const testRuntime = yield* Fiber.join(fiber)
+  const memory = yield* (Effect.gen(function* () {
+    const c = yield* Actor.client(Timed)()
+    return yield* ((c as any).go() as Effect.Effect<string>)
+  }).pipe(Effect.provide(ShemProvider.host(made as never, timed as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<string>)
+  assert.deepEqual({ testRuntime }, { testRuntime: memory })
+}) as never)
+
+// ---------------------------------------------------------------- ADV56-2
+// The same order, without a creation: the root cause is general. A provider's host runs a step's openings
+// breadth-first (host.ts `stepOnce`: what an opening turn requests is pushed after the openings still queued);
+// TestRuntime runs them depth-first (runtime.ts `step` delivers each turn's openings at the queue's front, ahead
+// of the step's remaining ones). Here the invocation opens [r, s1], r a request node whose start (run in its
+// opening turn) opens its own sleep t. On memory s1 is set before t (s1 ends first); on TestRuntime t is set
+// first, ahead of s1, and ends first.
+const Waiter = Actor.define("adv56waiter", { methods: { wait: {} } })
+const waiter = Actor.implement(Waiter)({ methods: { wait: Child.invocation(Waiter.methods.wait, {} as never) } } as never)
+const Nested = Actor.define("adv56nested", { methods: { go: { result: Schema.String } } })
+const r = Child.request(Waiter.methods.wait, {
+  emit: Schema.String,
+  children: { t: Child.one(Timer.Sleep) },
+  on: { start: ({ call }: any) => [call("t", { millis: 30 })], done: { t: ({ emit }: any) => [emit("t")] } }
+} as never)
+const nested = Actor.implement(Nested)({
+  methods: {
+    go: Child.invocation(Nested.methods.go, {
+      state: Schema.Array(Schema.String), init: () => [],
+      children: { r: Child.one(r as never), s1: Child.one(Timer.Sleep) },
+      on: {
+        start: ({ call }: any) => [call("r", undefined, Actor.upsert(Waiter)()), call("s1", { millis: 30 })],
+        yielded: { r: ({ state, succeed, input }: any) => fin([...state, input.value], succeed) },
+        done: { s1: ({ state, succeed }: any) => fin([...state, "s1"], succeed) }
+      }
+    } as never)
+  }
+} as never)
+const adv2 = check("ADV56-2 TestRuntime: a step's openings run breadth-first, as a provider's host runs them, so what an opening turn requests is begun after the step's other openings", Effect.gen(function* () {
+  const rt = new TestRuntime().register(waiter as never).register(nested as never)
+  const fiber = Effect.runFork((rt.messageClient(Nested as never, Actor.upsert(Nested)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<string, unknown>)
+  rt.run()
+  rt.advance(30)
+  rt.run()
+  const testRuntime = yield* Fiber.join(fiber)
+  const memory = yield* (Effect.gen(function* () {
+    const c = yield* Actor.client(Nested)()
+    return yield* ((c as any).go() as Effect.Effect<string>)
+  }).pipe(Effect.provide(ShemProvider.host(waiter as never, nested as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<string>)
+  assert.deepEqual({ testRuntime }, { testRuntime: memory })
+}) as never)
+
+Effect.runPromise(Effect.gen(function* () {
+  yield* adv1
+  yield* adv2
+}) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

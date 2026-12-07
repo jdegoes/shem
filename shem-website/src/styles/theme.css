@@ -1,0 +1,307 @@
+/* Shem docs theme: warm ink and clay, Instrument Serif for display,
+   Inter for text, JetBrains Mono for code. */
+
+:root {
+  --sl-font: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --shem-serif: "Instrument Serif", ui-serif, Georgia, serif;
+
+  /* dark (default) */
+  --sl-color-accent-low: #3b1d10;
+  --sl-color-accent: #f08a5d;
+  --sl-color-accent-high: #ffd8c4;
+  --sl-color-white: #fbf7f1;
+  --sl-color-gray-1: #ece5db;
+  --sl-color-gray-2: #c8bfb3;
+  --sl-color-gray-3: #988f84;
+  --sl-color-gray-4: #5f5850;
+  --sl-color-gray-5: #3a352f;
+  --sl-color-gray-6: #1d1a17;
+  --sl-color-black: #0e0c0a;
+  --shem-line: rgba(255, 236, 214, 0.09);
+
+  --sl-content-width: 46rem;
+  --sl-sidebar-width: 17.5rem;
+  --sl-text-h1: 3rem;
+  --sl-text-h2: 1.75rem;
+  --sl-text-h3: 1.3rem;
+  --sl-line-height: 1.75;
+  --sl-nav-height: 4rem;
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #fbe3d6;
+  --sl-color-accent: #b9471d;
+  --sl-color-accent-high: #5e220b;
+  --sl-color-white: #1a1612;
+  --sl-color-gray-1: #2a251f;
+  --sl-color-gray-2: #463f37;
+  --sl-color-gray-3: #6f665c;
+  --sl-color-gray-4: #a39a8e;
+  --sl-color-gray-5: #ddd5ca;
+  --sl-color-gray-6: #f1ebe2;
+  --sl-color-gray-7: #f8f4ee;
+  --sl-color-black: #fdfbf7;
+  --shem-line: rgba(40, 28, 16, 0.1);
+}
+
+/* page title in the serif, large and calm */
+.sl-markdown-content h1,
+h1#_top {
+  font-family: var(--shem-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.05;
+}
+
+.sl-markdown-content h2,
+.sl-markdown-content h3 {
+  letter-spacing: -0.015em;
+  font-weight: 620;
+}
+
+.sl-markdown-content h2 {
+  margin-top: 3rem;
+  padding-top: 0.25rem;
+}
+
+.sl-markdown-content p,
+.sl-markdown-content li {
+  color: var(--sl-color-gray-2);
+}
+
+.sl-markdown-content strong {
+  color: var(--sl-color-white);
+  font-weight: 600;
+}
+
+/* the lead paragraph under a title */
+.sl-markdown-content > p:first-child,
+.sl-markdown-content > div > p:first-child {
+  font-size: 1.125rem;
+  color: var(--sl-color-gray-1);
+}
+
+.sl-markdown-content :not(pre) > code {
+  font-size: 0.85em;
+  padding: 0.12em 0.38em;
+  border-radius: 6px;
+  border: 1px solid var(--shem-line);
+  background: var(--sl-color-gray-6);
+  color: var(--sl-color-accent-high);
+}
+
+:root[data-theme="light"] .sl-markdown-content :not(pre) > code {
+  color: var(--sl-color-accent-high);
+}
+
+.sl-markdown-content a {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+}
+
+.sl-markdown-content a:hover {
+  text-decoration-color: var(--sl-color-accent);
+}
+
+/* tables: quiet rules, no zebra */
+@media (min-width: 50rem) {
+  .sl-markdown-content table {
+    display: table;
+    width: 100%;
+  }
+}
+
+.sl-markdown-content table {
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.sl-markdown-content th {
+  text-align: start;
+  font-weight: 600;
+  color: var(--sl-color-white);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content td {
+  border: 0;
+  border-bottom: 1px solid var(--shem-line);
+  vertical-align: top;
+}
+
+.sl-markdown-content tr:nth-child(2n) {
+  background: transparent;
+}
+
+/* header: hairline, blurred */
+header.header {
+  background: color-mix(in srgb, var(--sl-color-black) 82%, transparent);
+  backdrop-filter: saturate(140%) blur(14px);
+  border-bottom: 1px solid var(--shem-line);
+}
+
+.site-title {
+  font-family: var(--shem-serif);
+  font-size: 1.6rem;
+  font-weight: 400;
+  gap: 0.6rem;
+  color: var(--sl-color-white);
+}
+
+.site-title img {
+  height: 1.75rem;
+  width: auto;
+}
+
+/* sidebar: generous, section labels in small caps */
+#starlight__sidebar .group-label .large,
+nav.sidebar details > summary .group-label span {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 600;
+  color: var(--sl-color-gray-3);
+}
+
+nav.sidebar a {
+  font-size: 0.9rem;
+  padding-block: 0.32rem;
+  border-radius: 8px;
+}
+
+nav.sidebar a[aria-current="page"] {
+  background: var(--sl-color-accent-low);
+  color: var(--sl-color-accent-high);
+  font-weight: 600;
+}
+
+.sidebar-pane {
+  border-inline-end: 1px solid var(--shem-line);
+}
+
+/* asides */
+.starlight-aside {
+  border-radius: 12px;
+  border-inline-start-width: 3px;
+}
+
+/* cards on the docs landing */
+.sl-markdown-content .card {
+  border-radius: 14px;
+  border-color: var(--shem-line);
+  background: var(--sl-color-gray-6);
+}
+
+.sl-markdown-content .card .title {
+  font-weight: 600;
+}
+
+/* pagination */
+.pagination-links a {
+  border-radius: 14px;
+  border-color: var(--shem-line);
+  box-shadow: none;
+}
+
+.pagination-links a:hover {
+  border-color: var(--sl-color-accent);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--sl-color-accent) 35%, transparent);
+}
+
+/* code: no ligatures, so => and === read as typed */
+.expressive-code pre,
+.expressive-code code,
+.sl-markdown-content code {
+  font-variant-ligatures: none;
+}
+
+/* asides in the palette: notes warm-neutral, tips sage, cautions clay */
+.starlight-aside--note {
+  --sl-color-asides-text-accent: var(--sl-color-accent-high);
+  --sl-color-asides-border: var(--sl-color-accent);
+  background: color-mix(in srgb, var(--sl-color-accent) 8%, transparent);
+}
+
+.starlight-aside--tip {
+  --sl-color-asides-text-accent: #7fb08a;
+  --sl-color-asides-border: #7fb08a;
+  background: color-mix(in srgb, #7fb08a 9%, transparent);
+}
+
+:root[data-theme="light"] .starlight-aside--tip {
+  --sl-color-asides-text-accent: #3f7a4c;
+  --sl-color-asides-border: #4f8a5c;
+}
+
+.starlight-aside--caution {
+  --sl-color-asides-text-accent: #e9c27a;
+  --sl-color-asides-border: #e9c27a;
+  background: color-mix(in srgb, #e9c27a 9%, transparent);
+}
+
+:root[data-theme="light"] .starlight-aside--caution {
+  --sl-color-asides-text-accent: #8a5a12;
+  --sl-color-asides-border: #b7801f;
+}
+
+.starlight-aside p,
+.starlight-aside li {
+  color: var(--sl-color-gray-2);
+}
+
+/* cards: one accent for every icon, not a rainbow */
+.sl-markdown-content .card {
+  --sl-card-border: var(--sl-color-accent);
+  --sl-card-bg: var(--sl-color-accent-low);
+}
+
+.sl-markdown-content .card .icon {
+  color: var(--sl-color-accent);
+  background: var(--sl-color-accent-low);
+  border-color: color-mix(in srgb, var(--sl-color-accent) 35%, transparent);
+}
+
+.sl-markdown-content .card .title {
+  font-size: 1.15rem;
+}
+
+.sl-markdown-content .card .body {
+  font-size: 0.95rem;
+}
+
+.sl-link-card {
+  border-radius: 14px;
+  border-color: var(--shem-line);
+  box-shadow: none;
+}
+
+.sl-link-card:hover {
+  border-color: var(--sl-color-accent);
+  background: var(--sl-color-gray-6);
+}
+
+/* code blocks on the page's own ink, not the theme's blue-black */
+.expressive-code .frame pre {
+  background: #15120f;
+}
+
+:root[data-theme="light"] .expressive-code .frame pre {
+  background: #fbf8f3;
+}
+
+.expressive-code .frame.has-title .header,
+.expressive-code .frame.is-terminal .header {
+  background: #1b1713;
+}
+
+:root[data-theme="light"] .expressive-code .frame.has-title .header,
+:root[data-theme="light"] .expressive-code .frame.is-terminal .header {
+  background: #f3ede4;
+}

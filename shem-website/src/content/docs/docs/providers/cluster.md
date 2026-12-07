@@ -1,0 +1,133 @@
+---
+title: Effect Cluster
+description: Run Shem actors as Effect Cluster entities on socket runners that share one SQLite file, with failover and every wire applied once.
+---
+
+The Effect Cluster provider runs Shem actors as cluster entities on
+socket runners that share one SQLite file. Start as many runners as you
+like: they share the actors, and when a runner ends, its actors, function
+calls and timers move to another. It lives in `shem-cluster`, a
+package of its own, so Shem's core carries no Cluster code.
+
+```ts title="src/main.ts"
+import { Layer } from "effect"
+import { NodeRuntime } from "@effect/platform-node"
+import { serve } from "./shem-cluster.js"
+import { counter, desk, price } from "./app.js"
+
+Layer.launch(serve({
+  actors: [counter, desk], functions: price,
+  sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8431 }
+})).pipe(NodeRuntime.runMain)
+```
+
+## How Shem maps onto Effect Cluster
+
+| Shem | Effect Cluster |
+| --- | --- |
+| an actor (definition `D`, key `k`) | entity `Shem/D` with id `k` |
+| one input to an actor | a persisted `Deliver` message, applied once |
+| the actor's state and routes | Shem's `Store`, saved after every wire |
+| what an input makes it send | an outbox saved with the state, then sent |
+| a request to another actor | a `Deliver` to its entity, fire-and-forget |
+| a function call | a `ShemFn` entity per call |
+| a timer (`Timer.Sleep`) | a persisted `DeliverLater` (Cluster's `DeliverAt`) |
+| a call from Effect code | a `ShemCall` entity, polled for news |
+| a receipt | the `ShemCall`'s record in the store |
+| a call from outside | a runner's HTTP port, as `Http.handler` answers |
+| failover | the cluster's: shards move, messages are redelivered |
+
+## Each wire applied once
+
+Every wire carries an id. The message storage drops a second message with
+the same id, and an entity drops an id it applied lately. What an input
+makes an actor send is saved with its state and sent after; a restored
+actor sends again what the cluster may not have taken, under the same
+ids. So a runner killed at any point loses nothing and sends nothing
+twice.
+
+Messages are fire-and-forget sends, so entities never wait on each other:
+two actors calling each other do not deadlock. Shem still keeps no order
+between messages, and each actor runs one turn at a time over its own
+state.
+
+## Serving
+
+`serve` takes:
+
+| Option | Meaning |
+| --- | --- |
+| `actors` | the actor implementations every runner serves |
+| `functions` | a Layer implementing every function the actors call |
+| `sqlite` | the SQLite file all runners share |
+| `runner` | this runner's address: `{ port, host?, listenHost? }` |
+| `sharding` | Effect Cluster sharding settings, over Shem's defaults |
+| `http` | an HTTP port, `{ port, host? }`, answering as `Http.handler` does |
+
+Like every Shem options object, it refuses a key it does not read.
+
+Start each runner on its own ports over the same file (here
+`src/main.ts`, which runs the package's sample application). Whichever
+runner a request reaches, the cluster delivers it to the runner that holds
+the actor's shard:
+
+```sh
+node dist/src/main.js --sqlite cluster.db --port 34431 --http 8431
+node dist/src/main.js --sqlite cluster.db --port 34432 --http 8432
+```
+
+`serve`'s types check that the program is whole: `functions` implements
+every function the actors call, and every actor type they create or call
+is among `actors`, since every runner serves every actor type.
+
+## Composing by hand
+
+`serve` builds three pieces, also exported:
+
+- `runner(options)`: Effect Cluster's socket runner and Shem's `Store`
+  (`sqliteStore`) in the same file. `shardingDefaults` makes the cluster
+  notice a runner gone within seconds.
+- `provider`: the `ShemProvider`, needing `Sharding` and a `Store`.
+- with `http`, a port answering as `Http.handler` does.
+
+Over Effect's in-process `TestRunner`, `provider` runs a program in one
+process, as the tests do:
+
+```ts
+const env = ShemProvider.host(counter).pipe(
+  Layer.provideMerge(ShemCluster.provider),
+  Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore))
+```
+
+## Callers outside
+
+With `http`, each runner answers Shem's HTTP routes
+(`POST /<actor>/<key>/<method>`, NDJSON for streams), so any HTTP client,
+or Effect code through `Http.provider(url)`, reaches the actors through any
+runner. It answers `Prefer: respond-async` too. Effect code on the runner
+itself gets the hosted actors from the Layer: `Actor.client` of one of them
+needs nothing more.
+
+## Limits
+
+- Every runner serves the same actor types and functions.
+- Shem's `Store` is synchronous, so it is a SQLite file the runners share:
+  one machine, or a shared filesystem SQLite trusts.
+- A function call cut off by its runner's end runs again from the start,
+  with the same idempotency key (at least once).
+- A killed runner's actors resume once its shard locks expire (five
+  seconds with `shardingDefaults`).
+- A receipt whose handle was never submitted waits rather than failing.
+- Methods that receive are not served over HTTP.
+- The store and the message storage keep what they hold for ever.
+
+:::note[Dependencies]
+The package pins `effect`, `@effect/platform-node` and
+`@effect/sql-sqlite-node` at 4.1.2, the release Shem is built on.
+`@effect/sql-sqlite-node` uses Node's built-in `node:sqlite`.
+:::
+
+## See also
+
+- [Providers](/docs/providers/)
+- [Durability](/docs/guides/durability/)

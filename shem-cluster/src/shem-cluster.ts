@@ -1,0 +1,856 @@
+/**
+ * The Effect Cluster `ShemProvider`: actors are cluster entities, so one
+ * Shem program runs in one process or sharded across runners.
+ *
+ * - **An actor is an entity** `Shem/<name>` running the actor's host. Each
+ *   activation restores the host from the `Store`, and every wire saves it
+ *   (entity memory does not survive passivation or a runner's end).
+ * - **Every wire is a persisted message** (`ClusterSchema.Persisted`),
+ *   sent fire-and-forget, so entities never wait on each other and a wire
+ *   outlives the runner that sent it or was to receive it: the cluster's
+ *   message storage delivers it to whichever runner holds the entity next.
+ * - **Each wire is applied once.** A wire carries an id. The message
+ *   storage drops a second message with the same id (its primary key). The
+ *   entity also drops an id it already applied: a runner that ends after
+ *   saving but before the cluster recorded the reply gets the message again.
+ * - **An outbox.** What a wire makes an actor send is saved with its
+ *   snapshot and sent after. A restored actor sends again what was not yet
+ *   handed to the cluster, under the same ids, so a runner that ends
+ *   between the two loses nothing and sends nothing twice. Hosting an
+ *   actor type wakes (`Wake`) each stored actor of it whose outbox holds
+ *   sends, so one nothing else reaches sends them too.
+ * - **Functions run in a `ShemFn` entity** per call. Elements and
+ *   interruption reach the call wherever it runs. A call cut off by its
+ *   runner's end runs again, with the same key, where the cluster sends it
+ *   next (at least once, as on SQLite).
+ * - **Timers are persisted messages** (`DeliverLater`, Cluster's
+ *   `DeliverAt`): delivered at their time, whichever runner holds the
+ *   entity. The runner that set one also sends it on time (the cluster
+ *   polls for due messages), and the entity fires each timer once.
+ * - **Calls from Effect code wait in a `ShemCall` entity**. The entity
+ *   keeps the call's elements and end in the `Store` as they arrive. The
+ *   caller polls for them, so a streaming method's elements reach it as
+ *   they are yielded. A receipt lasts as long as the store, and a caller
+ *   whose `ShemCall` moves to another runner polls it there.
+ * - **No order between messages** (decision 293): each actor runs one
+ *   turn at a time over its own state, and that is the only consistency
+ *   promised. A process hands its sends to one entity over one after
+ *   another, but after a runner's end a wire may arrive after later ones.
+ *
+ * `runner` is a socket runner whose cluster state and Shem store share one
+ * SQLite file; `serve` hosts actors and their functions on one, with an
+ * optional HTTP port (see README.md).
+ *
+ * Limits, kept honest: every runner must host the same actor types and
+ * functions; a receipt whose handle was never submitted waits; a function
+ * run again after its runner ended does not get again the elements it had
+ * received; an entity drops a repeated id only among the last 64 it
+ * applied; the store and the message storage keep what they hold for ever.
+ */
+import { refuseUnknownKeys } from "shem/internal/function"
+import { refuseNonObject, shown } from "shem/internal/options"
+import { Cause, DateTime, Deferred, Effect, Fiber, Layer, Option, PrimaryKey, Schema, Scope } from "effect"
+import type { Channel } from "effect"
+import * as Ch from "effect/Channel"
+import type * as Pull from "effect/Pull"
+import { ClusterSchema, DeliverAt, Entity, RunnerAddress, Sharding } from "effect/cluster"
+import type { ShardingConfig } from "effect/cluster"
+import { Rpc } from "effect/rpc"
+import { createServer } from "node:http"
+import type { Server } from "node:http"
+import { Readable } from "node:stream"
+import * as NodeClusterSocket from "@effect/platform-node/NodeClusterSocket"
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
+import { Http, Idempotency, ShemProvider, Timer } from "shem"
+import { ActorHost, callInput, callJson, executeCall, fingerprint, fromJson, isImplementation, makeRegistry, mapExit, methodOf, respelled, toJson } from "shem/provider"
+import type {
+  ActorDefinitionBase, ActorId, ActorImpl, ActorsNeeded, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredNeeds,
+  Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, Served, ServedTwice, ServeOptions, Signature, Transport, Wire
+} from "shem/provider"
+
+/** A wire on its way to an entity, with the id its receiver applies it once by (the message's primary key). */
+class Envelope extends Schema.Class<Envelope>("shem/cluster/Envelope")({ id: Schema.String, wire: Schema.String }) {
+  [PrimaryKey.symbol]() { return this.id }
+}
+/** A wire due later: persisted, and delivered at its time (Cluster's `DeliverAt`). */
+class Later extends Schema.Class<Later>("shem/cluster/Later")({ id: Schema.String, wire: Schema.String, at: Schema.DateTimeUtc }) {
+  [DeliverAt.symbol]() { return this.at }
+  [PrimaryKey.symbol]() { return this.id }
+}
+const Deliver = Rpc.make("Deliver", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+const DeliverLater = Rpc.make("DeliverLater", { payload: Later }).annotate(ClusterSchema.Persisted, true)
+/** The same timer, sent on time by the runner that set it (the persisted copy waits for the cluster's poll for due
+ *  messages); the entity fires each timer once, whichever arrives first. */
+const Fire = Rpc.make("Fire", { payload: { id: Schema.String, wire: Schema.String, at: Schema.optionalKey(Schema.Number) } })
+/** An external call's element or end, for its `ShemCall` entity. */
+const Complete = Rpc.make("Complete", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+/** What an external call has received from the `from`-th element on, once there is something (or after a while). */
+// (interrupted when the runner stops, at once: not after the cluster's termination timeout; the caller polls again)
+const Poll = Rpc.make("Poll", { payload: { from: Schema.Number }, success: Schema.String }).annotate(ClusterSchema.InterruptOnTermination, true)
+/** A function call, run in its `ShemFn` entity; answered once the call has ended. A runner stopping interrupts it
+ *  at once, unanswered: the cluster sends it again to the runner that holds the entity next. */
+const Run = Rpc.make("Run", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
+/** An element sent to a running function call, or its interruption. */
+const Input = Rpc.make("Input", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+const CallEntity = Entity.make("ShemCall", [Complete, Poll])
+const FnEntity = Entity.make("ShemFn", [Run, Input])
+/** Restore a stored actor whose outbox holds sends, so it sends them again (hosting its type sends it, adversarial pass
+ *  123); its id is its outbox's first send's, so runners hosting the type at once wake it once. */
+// (answered once what the woken actor sends again is handed over; a runner stopping first leaves it unanswered, so the
+// cluster sends it again to the runner that holds the entity next: answered at once, a stop cutting off the wake's own
+// sends left the outbox, with its first id, to a wake of the same id the message storage dropped, adversarial pass 124)
+const Wake = Rpc.make("Wake", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
+const entityOf = (actor: string) => Entity.make(`Shem/${actor}`, [Deliver, DeliverLater, Fire, Wake])
+
+/** How many applied ids an entity remembers (a message delivered again comes right after its first delivery). */
+const SEEN = 64
+/** How long a poll waits for news before answering nothing new, and how long a caller waits for that answer. */
+const POLL_WAIT = 10_000
+const POLL_GIVE_UP = POLL_WAIT + 5_000
+/** The latest time a JavaScript date holds (a timer due later is due then). */
+const MAX_DATE = 8.64e15
+
+/** A wire an actor sent: kept with its snapshot until handed to the cluster. */
+type Out = { readonly id: string; readonly to: Address; readonly wire: Wire; readonly at?: number }
+/** What an actor entity stores: its host, the ids it applied lately, and its outbox. */
+type Saved = { readonly v: 2; readonly host: HostSnapshot; readonly seen: ReadonlyArray<string>; readonly out: ReadonlyArray<Out>; readonly fired?: ReadonlyArray<Fired> }
+/**
+ * A timer one of whose two copies has been applied (`by`: `F`, its on-time `Fire`; `L`, its persisted `DeliverLater`),
+ * kept with the actor's snapshot until the other copy comes (pass 109: a mark per timer under `~fired/` was never
+ * removed). The persisted copy always comes (at least once); the on-time copy comes at most once, and not at all if the
+ * process that set the timer ended first, so a mark waiting for it (`L`) is kept only until `FIRE_WINDOW` after the
+ * timer's time, and a `Fire` arriving later than that is dropped (its persisted copy delivers it, or did).
+ */
+type Fired = { readonly id: string; readonly by: "F" | "L"; readonly at: number }
+/** How late after its time an on-time `Fire` is still applied (later, it is dropped: the persisted copy delivers it). */
+const FIRE_WINDOW = 60_000
+/** What a `ShemCall` entity stores (its elements under keys of their own). */
+type CallHead = { readonly count: number; readonly end?: Wire; readonly seen: ReadonlyArray<string> }
+
+/** A sleep on the real clock (a test clock does not move a caller's polls). */
+const realSleep = (ms: number): Effect.Effect<void> => Effect.callback<void>((resume) => {
+  const t = setTimeout(() => resume(Effect.void), ms)
+  return Effect.sync(() => clearTimeout(t))
+})
+
+const encode = toJson
+const decode = fromJson
+/** A method that is a Channel for its caller: it yields, or it receives. */
+const streams = (m: Definition<Signature>) => m.schemas.yields.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
+
+/** The Effect Cluster provider: requires `Sharding` (a runner layer) and a `Store`. */
+export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sharding | ShemProvider.Store> = Layer.effect(ShemProvider.ShemProvider, Effect.gen(function* () {
+  const sharding = yield* Sharding.Sharding
+  const store = yield* ShemProvider.Store
+  // once the provider's scope ends it writes nothing more to the store (a new provider may be using it)
+  let stopped = false
+  // and what it runs (function calls, timers) is interrupted, as on memory (decision 220; the finalizer is added
+  // last, below, so it runs before the entities' own: a function call ends before its entity waits on it)
+  const fibers = new Set<Fiber.Fiber<unknown, unknown>>()
+  const services = yield* Effect.context<never>()
+  const run = <A, E>(e: Effect.Effect<A, E, never>) => {
+    const f = Effect.runForkWith(services)(e)
+    fibers.add(f as Fiber.Fiber<unknown, unknown>)
+    f.addObserver(() => { fibers.delete(f as Fiber.Fiber<unknown, unknown>) })
+    return f
+  }
+  const defect = (message: string) => { run(Effect.logError(message)) }
+  const hosted = new Map<string, { impl: ActorImpl<any, any, any, any>; functions: ReadonlyMap<string, FunctionService> }>()
+  const published = new Map<string, FunctionService>()
+  const core = new Map<string, FunctionService>([[Timer.Sleep.name, { definition: Timer.Sleep as unknown as Definition<Signature>, call: (a: unknown) => Effect.sleep((a as { millis: number }).millis) }]])
+  /** Actors created by this process (their `init` may still be on its way). */
+  const createdHere = new Set<string>()
+  type Sender = (p: never, o: { discard: true }) => Effect.Effect<void, unknown>
+  const clients = new Map<string, (key: string) => { readonly Deliver: Sender; readonly DeliverLater: Sender; readonly Fire: Sender; readonly Wake: Sender }>()
+  const callClient = yield* sharding.makeClient(CallEntity)
+  const fnClient = yield* sharding.makeClient(FnEntity)
+
+  /** A send to the cluster, tried again (backing off, up to 5 s apart) while the message storage refuses it, until the
+   *  provider stops: refused once and dropped, what an actor's turn sent (kept in its outbox, sent again only when the
+   *  actor was next restored), a function call's end, or a call from Effect code never arrived while the runner lived,
+   *  and its caller waited for ever (adversarial pass 125). */
+  const retrying = <A>(e: Effect.Effect<A, unknown>, delay = 100): Effect.Effect<A, unknown> => Effect.catchCause(e, (cause) =>
+    stopped || Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.andThen(realSleep(delay), Effect.suspend(() => retrying(e, Math.min(delay * 2, 5_000)))))
+  /** Sends to one destination go one after another, so they arrive in the order sent (an invocation before its
+   *  elements, elements before the end); `done` once this one is handed to the cluster. `once`: an acknowledging send
+   *  from outside (`kept`), tried once: refused, its operation is interrupted (adversarial pass 124). */
+  const tails = new Map<string, Fiber.Fiber<void>>()
+  const ordered = (to: string, send: Effect.Effect<void, unknown>, done?: () => void, once = false): void => {
+    const previous = tails.get(to)
+    const holder: { fiber?: Fiber.Fiber<void>; over?: boolean } = {}
+    const sent = Effect.ignore(Effect.tap(once ? send : retrying(send), () => Effect.sync(() => done?.())))
+    holder.fiber = run(Effect.ensuring(Effect.andThen(previous ? Fiber.await(previous) : Effect.void, sent),
+      Effect.sync(() => { holder.over = true; if (holder.fiber !== undefined && tails.get(to) === holder.fiber) tails.delete(to) })))
+    // (one that ended before `run` returned, its send done at once, is not kept: kept, it stayed in `tails` for good,
+    // one per destination, pass 109)
+    if (!holder.over) tails.set(to, holder.fiber)
+    else if (tails.get(to) === previous && previous !== undefined) tails.delete(to)
+  }
+  /** Once what was sent to a destination so far is handed to the cluster. */
+  const handedOverTo = (to: string): Effect.Effect<void> => {
+    const tail = tails.get(to)
+    return tail ? Effect.asVoid(Fiber.await(tail)) : Effect.void
+  }
+  const actorPlace = (actor: string, key: string) => `a:${actor}/${respelled(hosted.get(actor)?.impl.definition, key)}`
+  const handedOver = (actor: string, key: string) => handedOverTo(actorPlace(actor, key))
+
+  /** A timer's on-time send, once due (Effect's sleep waits past 2^31 ms in steps, so a far-off one too). */
+  const onTime = (at: number, fire: Effect.Effect<void>): Fiber.Fiber<void> =>
+    run(Effect.andThen(Effect.suspend(() => Effect.sleep(Math.max(0, at - Date.now()))), fire))
+  /** The on-time sends of actors' sleeps still waiting, by actor and the sleep's handle: an interrupted sleep's is
+   *  stopped (`Transport.cancel`; kept, each interrupted sleep held a fiber until its time, pass 109). */
+  const timerFibers = new Map<string, Fiber.Fiber<void>>()
+
+  /**
+   * Hand one wire to the cluster: to an actor by `Deliver` (or `DeliverLater`, and an on-time `Fire`, when due
+   * later), to an external caller by `Complete`, to a function call by `Run` or `Input`. `from` names the
+   * sender (a function call's entity is the caller's, with the handle); `done` once handed over (`applied`: once
+   * the actor has applied it, for a creation or a trigger, so a scope ending right after loses nothing).
+   */
+  // (a timer's or scheduled call's persisted send: its fiber, given back, so `schedule` answers once it is saved)
+  const dispatch = (o: Out, from: string, done?: () => void, applied = false, once = false): Fiber.Fiber<void> | void => {
+    const { to, wire } = o
+    const json = JSON.stringify(wire)
+    if (o.at !== undefined) {
+      const at = Math.min(o.at, MAX_DATE)
+      const c = to.kind === "actor" ? clients.get(to.actor) : undefined
+      if (to.kind === "actor" && c) {
+        const key = respelled(hosted.get(to.actor)?.impl.definition, to.key)
+        // (persisted, and sent on time by this process too; whichever comes first is applied, once: `fireOnce`. A timer
+        // whose on-time send fails, or whose runner ends, is left to the persisted copy.)
+        // (`done` only once it is saved: one cut off by a stop, or refused, is not handed over, pass 124)
+        const later = c(key).DeliverLater(new Later({ id: o.id, wire: json, at: DateTime.makeUnsafe(at) }) as never, { discard: true }) as Effect.Effect<void, unknown>
+        const persisted = run(Effect.ignore(Effect.tap(once ? later : retrying(later), () => Effect.sync(() => done?.()))))
+        const sleep = wire.t === "end" && wire.toCaller ? `${to.actor}/${key}|${wire.handle}` : undefined
+        const f = onTime(at, Effect.ensuring(Effect.ignore(c(key).Fire({ id: o.id, wire: json, at } as never, { discard: true })),
+          Effect.sync(() => { if (sleep !== undefined && timerFibers.get(sleep) === f) timerFibers.delete(sleep) })))
+        if (sleep !== undefined) timerFibers.set(sleep, f)
+        return persisted
+      } else { onTime(at, Effect.sync(() => dispatch({ id: o.id, to, wire }, from))); done?.() }
+      return
+    }
+    switch (to.kind) {
+      case "actor": {
+        // the key respelled through its definition (an id may come in an argument, spelled as its sender spelled it)
+        const key = respelled(hosted.get(to.actor)?.impl.definition, to.key)
+        const c = clients.get(to.actor)
+        if (!c) { defect(`no actor type ${to.actor} is hosted here`); return done?.() }
+        const envelope = new Envelope({ id: o.id, wire: json }) as never
+        return ordered(`a:${to.actor}/${key}`, applied ? (c(key).Deliver as (p: never) => Effect.Effect<void, unknown>)(envelope) : c(key).Deliver(envelope, { discard: true }), done, once)
+      }
+      case "client":
+        return ordered(`c:${to.id}`, callClient(to.id).Complete(new Envelope({ id: o.id, wire: json }), { discard: true }), done)
+      case "function": {
+        if (wire.t !== "call" && wire.t !== "element" && wire.t !== "end") return done?.()
+        const entity = `${from}|${wire.handle}`
+        // a call's id is its entity's: sent again (a restored actor's recovery), it is the same message
+        return ordered(`f:${entity}`, wire.t === "call"
+          ? fnClient(entity).Run(new Envelope({ id: `call:${entity}`, wire: json }), { discard: true })
+          : fnClient(entity).Input(new Envelope({ id: o.id, wire: json }), { discard: true }), done)
+      }
+      case "void": return done?.()
+    }
+  }
+  /** A wire from outside any entity (a client's call, a creation, a trigger). */
+  const send = (to: Address, wire: Wire, at?: number, applied = false, done?: () => void, once = false): Fiber.Fiber<void> | void =>
+    dispatch(at === undefined ? { id: Idempotency.fresh(), to, wire } : { id: Idempotency.fresh(), to, wire, at }, "-", done, applied, once)
+  /**
+   * An acknowledging send from outside (a creation, a trigger, a schedule, a submit): `go` sends it, with the callback
+   * to run once it is handed over (applied, or saved in the message storage); `after` waits for that. It answers only if
+   * the send was handed over, and is interrupted if not: a stop cutting the send off (the provider interrupts its
+   * fibers) ends the wait as well, and it answered as if kept, the operation lost (adversarial pass 124).
+   */
+  const kept = (go: (done: () => void) => Fiber.Fiber<void> | void, after: () => Effect.Effect<void>): Effect.Effect<void> => Effect.suspend(() => {
+    let ok = false
+    const f = go(() => { ok = true })
+    return Effect.andThen(f ? Effect.asVoid(Fiber.await(f)) : after(), Effect.suspend(() => ok ? Effect.void : Effect.interrupt))
+  })
+
+  /** The `ShemCall` entity: an external call's elements and end, kept in the store as they arrive. */
+  yield* sharding.registerEntity(CallEntity, Effect.gen(function* () {
+    const address = yield* Entity.CurrentAddress
+    const headKey = `~call/${address.entityId}`
+    const saved = store.load(headKey)
+    let head: CallHead = saved !== undefined ? JSON.parse(saved) as CallHead : { count: 0, seen: [] }
+    let changed = Deferred.makeUnsafe<void>()
+    const elementsFrom = (from: number) => {
+      const out: Array<unknown> = []
+      for (let i = Math.max(0, from); i < head.count; i++) out.push(JSON.parse(store.load(`${headKey}/${i}`) ?? "null"))
+      return out
+    }
+    return {
+      Complete: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
+        if (head.end !== undefined || head.seen.includes(payload.id)) return
+        const w = JSON.parse(payload.wire) as Wire
+        if (w.t !== "element" && w.t !== "end") return
+        const seen = [...head.seen, payload.id].slice(-SEEN)
+        if (w.t === "element") { store.save(`${headKey}/${head.count}`, JSON.stringify(w.value ?? null)); head = { ...head, count: head.count + 1, seen } }
+        else head = { ...head, end: w, seen }
+        store.save(headKey, JSON.stringify(head))
+        const d = changed
+        changed = Deferred.makeUnsafe<void>()
+        Deferred.doneUnsafe(d, Effect.void)
+      }),
+      Poll: ({ payload }: { payload: { from: number } }) => Rpc.fork(Effect.suspend(() => {
+        const answer = Effect.sync(() => JSON.stringify({ elements: elementsFrom(payload.from), end: head.end }))
+        if (head.count > payload.from || head.end !== undefined) return answer
+        return Effect.andThen(Effect.raceFirst(Deferred.await(changed), realSleep(POLL_WAIT)), answer)
+      }))
+    } as never
+  }) as never, { maxIdleTime: "10 minutes" })
+
+  /** The `ShemFn` entity: one function call (keyed by its caller and handle), wherever the cluster places it. */
+  yield* sharding.registerEntity(FnEntity, Effect.gen(function* () {
+    const address = yield* Entity.CurrentAddress
+    const input: CallInput = callInput()
+    let fiber: Fiber.Fiber<void> | undefined
+    let started = false
+    let interrupted = false
+    return {
+      Run: ({ payload }: { payload: Envelope }) => {
+        // (a provider stopping starts nothing more: the call is left for the runner that holds its entity next)
+        if (stopped) return Rpc.fork(Effect.never)
+        if (started || interrupted) return Effect.void   // (sent again while it runs, or interrupted before it began)
+        started = true
+        const wire = JSON.parse(payload.wire) as Extract<Wire, { t: "call" }>
+        const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
+        const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? published.get(wire.name)
+        // what it answers carries ids of its own: a call run again answers under the same ids, and what was
+        // already delivered is not delivered twice
+        let n = 0
+        const place = wire.replyTo.kind === "actor" ? actorPlace(wire.replyTo.actor, wire.replyTo.key) : wire.replyTo.kind === "client" ? `c:${wire.replyTo.id}` : ""
+        fiber = run(executeCall(f, wire, (w) => Effect.sync(() => dispatch({ id: `${address.entityId}#${++n}`, to: wire.replyTo, wire: w }, address.entityId)), defect, input))
+        // answered once its end is handed over; a provider stopping leaves it unanswered, for another runner to run
+        // (checked again after: a stop interrupting the end's send ends that wait too, pass 124)
+        return Rpc.fork(Effect.andThen(Fiber.await(fiber), Effect.suspend(() => stopped ? Effect.never
+          : Effect.andThen(handedOverTo(place), Effect.suspend(() => stopped ? Effect.never : Effect.void)))))
+      },
+      Input: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
+        const w = JSON.parse(payload.wire) as Wire
+        if (w.t === "element") input.offer(w.value)
+        if (w.t === "end") { interrupted = true; if (fiber) run(Fiber.interrupt(fiber)) }
+      })
+    } as never
+  }) as never, { maxIdleTime: "1 minute" })
+
+  const provider: ShemProvider.Provider = {
+    platform: "effect-cluster",
+    host: (impl, functions) => Effect.gen(function* () {
+      const name = impl.definition.name
+      const already = hosted.get(name)
+      if (already) {
+        // hosted once; another definition under that name would never run
+        if (already.impl.definition !== impl.definition && fingerprint(already.impl.definition as never) !== fingerprint(impl.definition as never))
+          throw new Error(`the actor type ${name} is already hosted, from a different definition`)
+        // (another implementation of it, in another `host` Layer, would never run: refused, as `host(a, b)` is)
+        if (already.impl !== impl) throw new Error(`the actor type ${name} is already hosted, by another implementation`)
+        return
+      }
+      hosted.set(name, { impl: impl as ActorImpl<any, any, any, any>, functions })
+      const entity = entityOf(name)
+      yield* sharding.registerEntity(entity, Effect.gen(function* () {
+        const address = yield* Entity.CurrentAddress
+        const id = { actor: name, key: address.entityId } as ActorId<string>
+        const self = `${name}/${id.key}`
+        let host: ActorHost | undefined
+        let seen: Array<string> = []
+        /** Timers one copy of which was applied (with the snapshot). */
+        let fired: Array<Fired> = []
+        /** Sent and not yet known handed over (kept with the snapshot). */
+        let out: Array<Out> = []
+        const handed = new Set<string>()
+        /** What the wire being applied sends: saved with its snapshot, then sent. */
+        let collecting: Array<Out> | undefined
+        const emit = (o: Out) => { if (collecting) collecting.push(o); else dispatch(o, self) }
+        const transport: Transport = {
+          send: (to, wire) => emit({ id: Idempotency.fresh(), to, wire }),
+          schedule: (to, wire, at) => emit({ id: Idempotency.fresh(), to, wire, at }),
+          defect,
+          now: () => Date.now(),
+          // (an interrupted sleep: its on-time send stops; its persisted copy still comes, and its end is ignored)
+          cancel: (to, handle) => {
+            if (to.kind !== "actor") return
+            const k = `${to.actor}/${respelled(hosted.get(to.actor)?.impl.definition, to.key)}|${handle}`
+            const f = timerFibers.get(k)
+            if (f) { timerFibers.delete(k); run(Fiber.interrupt(f)) }
+          }
+        }
+        /** Wakes waiting for everything the actor sent to be handed over. */
+        const waiting: Array<() => void> = []
+        const settled = () => out.every((o) => handed.has(o.id))
+        const flush = (sent: ReadonlyArray<Out>) => {
+          for (const o of sent) dispatch(o, self, () => {
+            handed.add(o.id)
+            if (waiting.length > 0 && settled()) for (const w of waiting.splice(0)) w()
+          })
+        }
+        /** Once the outbox is handed over; never, once the provider stops (its sends were cut off). */
+        const handedAll: Effect.Effect<void> = Effect.andThen(
+          Effect.callback<void>((resume) => {
+            if (settled()) return resume(Effect.void)
+            const w = () => resume(Effect.void)
+            waiting.push(w)
+            return Effect.sync(() => { const i = waiting.indexOf(w); if (i >= 0) waiting.splice(i, 1) })
+          }),
+          Effect.suspend(() => stopped ? Effect.never : Effect.void))
+        /** `timer`: a timer's copy, applied once (`fireOnce`): `apply` says whether to apply it, and keeps the mark. */
+        // (`wake`: no wire, only the restore, so a stored actor sends again what its outbox holds; one running, or never
+        // stored, has nothing to send again)
+        const deliver = (did: string, json: string, timer?: { readonly id: string; readonly by: "F" | "L"; readonly at: number }, wake = false) => Effect.sync(() => {
+          if (wake && (host !== undefined || store.load(self) === undefined)) return
+          const w = JSON.parse(json) as Wire
+          collecting = []
+          // (an actor that exists, live or saved, is created once: a creation arriving late, after a wire that started
+          // it from its creator's mark, or again, is applied no more)
+          let exists = host !== undefined
+          try {
+            if (!host) {
+              const raw = store.load(self)
+              const parsed = raw !== undefined ? JSON.parse(raw) as Saved | HostSnapshot : undefined
+              const saved: Saved | undefined = parsed === undefined ? undefined : "v" in parsed ? parsed : { v: 2, host: parsed, seen: [], out: [] }
+              const absent = (why: string) => {
+                defect(`no actor ${name}/${id.key}: ${why}`)
+                if (w.t === "invoke") send(w.replyTo, { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true })
+              }
+              // an id that names no actor (a created one never created, or neither created nor upserted):
+              // nothing to start, and an invocation ends interrupted, as on every provider
+              // a wire that came before its actor's creation (sent by another runner than the creation, to the
+              // creator's caller, say): the actor starts from its creator's mark, which holds its constructor
+              const mark = saved === undefined && w.t !== "init" ? store.load(`~created/${name}/${id.key}`) : undefined
+              const early = mark !== undefined && mark !== "1" ? (JSON.parse(mark) as { readonly argument: unknown }) : undefined
+              if (saved === undefined && !id.key.startsWith("upsert:") && w.t !== "init" && early === undefined) return absent("never created")
+              exists = saved !== undefined
+              // a creation is recorded before its start is tried: an actor that cannot start was still created (its
+              // calls end interrupted, as on every provider, and `start` accepts its id)
+              if (w.t === "init") store.save(`~created/${name}/${id.key}`, "1")
+              try {
+                host = saved !== undefined
+                  ? ActorHost.restore(impl as never, id, transport, saved.host)
+                  : ActorHost.start(impl as never, id, transport, w.t === "init" ? w.argument : early?.argument)
+                if (early !== undefined) { host.receive({ t: "init", argument: early.argument } as Wire); exists = true }
+              } catch (e) {
+                // an actor whose constructor (or upsert key) does not work does not exist
+                collecting = []
+                return absent(`it could not start: ${e instanceof Error ? e.message : String(e)}`)
+              }
+              if (saved !== undefined) {
+                seen = [...saved.seen]
+                fired = [...(saved.fired ?? [])]
+                // recovery: what the actor sent and the cluster may not have taken goes again, under its ids (the
+                // message storage drops what it already has); its function calls are sent again too (a call
+                // running, or answered, is the same message, and is dropped)
+                collecting.push(...saved.out)
+                for (const [h, o] of host.pendingCalls()) if (o.callee.kind === "function") host.resend(h)
+              }
+            }
+            // a timer's copy: applied if no copy of it was, and marked until its other copy comes; dropped (the mark
+            // removed) if the other copy was applied; dropped if it is an on-time copy come too late (its persisted
+            // copy delivers it); marks waiting for an on-time copy that can no longer come go
+            let apply = true
+            if (timer !== undefined) {
+              const now = Date.now()
+              const mark = fired.find((f) => f.id === timer.id)
+              const legacy = store.load(`~fired/${name}/${id.key}/${timer.id}`)
+              if (legacy !== undefined) { apply = false; if (store.remove) store.remove(`~fired/${name}/${id.key}/${timer.id}`) }
+              else if (mark !== undefined) { apply = false; if (mark.by !== timer.by) fired = fired.filter((f) => f !== mark) }
+              else if (timer.by === "F" && now > timer.at + FIRE_WINDOW) apply = false
+              else if (timer.by === "F" || now <= timer.at + FIRE_WINDOW) fired = [...fired, timer]
+              fired = fired.filter((f) => f.by === "F" || now <= f.at + FIRE_WINDOW)
+            }
+            // a wire applied already (delivered again: its runner ended before the cluster heard it was done)
+            if (apply && !wake && !seen.includes(did) && !(w.t === "init" && exists)) {
+              host.receive(w)
+              seen.push(did)
+              if (seen.length > SEEN) seen = seen.slice(-SEEN)
+            }
+            const sent = collecting
+            // the actors this wire creates are marked created, with their constructors, before anything is sent: a
+            // caller told of one, through another runner, reaches it before its creation does (decision 249)
+            for (const o of sent) if (o.at === undefined && o.wire.t === "init" && o.to.kind === "actor") {
+              const k = `~created/${o.to.actor}/${respelled(hosted.get(o.to.actor)?.impl.definition, o.to.key)}`
+              if (store.load(k) === undefined) store.save(k, JSON.stringify({ argument: o.wire.argument }))
+            }
+            out = [...out.filter((o) => !handed.has(o.id)), ...sent]
+            handed.clear()
+            store.save(self, JSON.stringify({ v: 2, host: host.snapshot(), seen, out, ...(fired.length > 0 ? { fired } : {}) } satisfies Saved))
+            collecting = undefined
+            flush(sent)
+            // (a sleep's schedule sent again by recovery, for a sleep this actor no longer waits on, its `cancel` run by
+            // this very turn before the schedule was dispatched: its on-time send stops; kept, a rebuilt provider held it
+            // until the sleep's time, pass 116, the intermittent bookkeeping leak of decision 304)
+            for (const o of sent) if (o.at !== undefined && o.wire.t === "end" && o.wire.toCaller && o.to.kind === "actor" && o.to.actor === name && respelled(impl.definition, o.to.key) === id.key && !host.waits(o.wire.handle)) transport.cancel!(o.to, o.wire.handle)
+          } finally { collecting = undefined }
+        })
+        /** A timer's wire (its persisted copy, or its on-time send), once: the copy applied first is marked in the actor's
+         *  snapshot, with the turn that applies it (a refused turn keeps no mark: adversarial pass 108), until the other
+         *  copy comes (pass 109: a mark per timer under `~fired/` in the store was never removed). */
+        const fireOnce = (by: "F" | "L") => ({ payload }: { payload: { id: string; wire: string; at?: number | DateTime.Utc } }) =>
+          deliver(`t:${payload.id}`, payload.wire, { id: payload.id, by, at: typeof payload.at === "number" ? payload.at : payload.at !== undefined ? DateTime.toEpochMillis(payload.at) : Date.now() })
+        return {
+          Deliver: ({ payload }: { payload: Envelope }) => deliver(payload.id, payload.wire),
+          DeliverLater: fireOnce("L"),
+          Fire: fireOnce("F"),
+          Wake: ({ payload }: { payload: Envelope }) => Rpc.fork(Effect.andThen(deliver(payload.id, payload.wire, undefined, true), handedAll))
+        } as never
+      }) as never, { maxIdleTime: "5 minutes" })
+      clients.set(name, (yield* sharding.makeClient(entity)) as never)
+      // An actor is restored only when a message reaches its entity, so one whose runner ended after it saved a turn
+      // and before the cluster took that turn's sends (a stop interrupts them) sent them again only if something
+      // else reached it later: a forgotten request it sent was lost, and a receipt it answered waited for ever. Hosting
+      // the type wakes each stored actor of it whose outbox holds sends, as memory and SQLite restore every stored
+      // actor of a type when it is hosted (a store that cannot list its ids cannot; adversarial pass 123).
+      if (store.ids) {
+        const wakes: Array<Effect.Effect<void, unknown>> = []
+        const c = clients.get(name)!
+        for (const k of store.ids()) {
+          if (!k.startsWith(`${name}/`)) continue
+          const raw = store.load(k)
+          let saved: Partial<Saved> | undefined
+          try { saved = raw === undefined ? undefined : JSON.parse(raw) as Partial<Saved> } catch { saved = undefined }
+          const first = saved?.v === 2 && Array.isArray(saved.out) ? saved.out[0] : undefined
+          if (first === undefined) continue
+          wakes.push(c(k.slice(name.length + 1)).Wake(new Envelope({ id: `wake:${k}:${first.id}`, wire: "{}" }) as never, { discard: true } as never) as never)
+        }
+        if (wakes.length > 0) run(Effect.forEach(wakes, (w) => Effect.ignore(retrying(w)), { concurrency: 16, discard: true }))
+      }
+    }) as never,
+    publish: (f) => Effect.sync(() => { published.set(f.definition.name, f) }),
+    start: (actor, how) => Effect.suspend(() => {
+      if ("create" in how) {
+        const id = { actor, key: `create:${Idempotency.fresh()}` } as ActorId<string>
+        const impl = hosted.get(actor)?.impl
+        // (the argument encoded with the caller's definition, as a call's argument is: another definition of the name
+        // that agrees with the hosted one on JSON may hold a value of another type, adversarial pass 127)
+        const ctor = ((how as { readonly definition?: { readonly constructorSchema: Schema.Top } }).definition ?? impl?.definition)?.constructorSchema
+        // (once the actor has applied its creation, as memory creates before answering: a scope ending
+        // right after loses nothing, whatever the message storage keeps)
+        return Effect.as(kept((done) => {
+          send({ kind: "actor", actor, key: id.key }, { t: "init", argument: ctor ? encode(ctor, how.create) : how.create }, undefined, true, done, true)
+          createdHere.add(`${actor}/${id.key}`)
+          if (!stopped) store.save(`~created/${actor}/${id.key}`, "1")
+        }, () => handedOver(actor, id.key)), id)
+      }
+      // a created actor exists only once created: here, or stored by whichever runner created it;
+      // an id neither created nor upserted names no actor
+      if (!how.id.key.startsWith("upsert:") && !createdHere.has(`${actor}/${how.id.key}`) && store.load(`${actor}/${how.id.key}`) === undefined && store.load(`~created/${actor}/${how.id.key}`) === undefined)
+        return Effect.die(new Error(`no actor ${actor}/${how.id.key}`))
+      return Effect.succeed(how.id)
+    }),
+    client: (d, id) => ((m: AnyMessage) => call(d, id, m._tag, m.argument)) as never,
+    call: (name, argument) => {
+      const f = published.get(name)
+      return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is published`))  // JSON in, JSON out
+    },
+    ambient: Effect.sync(() => makeRegistry(provider, [...published.values()], [...hosted.values()].map((h) => h.impl.definition))),
+    resolve: (r) => {
+      const found = r.kind === "actor" ? hosted.get(r.definition.name)?.impl.definition : published.get(r.definition.name)?.definition
+      if (!found) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not published" }))
+      // the implementation must be built from the same definition (compared part by part)
+      if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" }))
+      return Effect.void
+    },
+    submit: (d, id, message, key) => Effect.suspend(() => {
+      const handle = `c-${Idempotency.fresh()}`
+      // (with its method: a receipt rebuilt from its parts with another method's name is not this invocation, pass 115)
+      store.save(`~callee/${handle}`, JSON.stringify({ kind: "actor", actor: id.actor, key: id.key, method: message._tag }))
+      // (a receipt is durable: given once its invoke is handed to the cluster, whose message storage keeps it; given
+      // before, a process ending right after it left a receipt whose invocation never ran, adversarial pass 122)
+      return Effect.as(kept((done) => invoke(d, id, message._tag, message.argument, handle, key ?? Idempotency.fresh(), done, true), () => handedOver(id.actor, id.key)), handle)
+    }),
+    // (its callee, as `submit` kept it: a caller re-attached by receipt that stops interrupts it, as on memory)
+    attach: (d, method, handle) => {
+      const stored = store.load(`~callee/${handle}`)
+      const parsed = stored === undefined ? undefined : JSON.parse(stored) as Address & { readonly method?: string }
+      const m = methodOf(d, method)
+      // (a receipt holding the handle of another method's or actor type's invocation, rebuilt from its parts, is not that
+      // invocation: it ends interrupted, as on memory and SQLite (decision 303); decoded by the receipt's method, the
+      // other method's outcome was a defect, adversarial pass 115; a record from before keeps no method)
+      if (parsed !== undefined && ((parsed.method !== undefined && parsed.method !== method) || (parsed.kind === "actor" && parsed.actor !== d.name)))
+        return streams(m) ? Ch.fromEffect(Effect.interrupt) : Effect.interrupt
+      const callee = parsed === undefined ? undefined : { kind: "actor", actor: (parsed as { actor: string }).actor, key: (parsed as { key: string }).key } as Address
+      // (a method that receives: what the re-attached caller pipes in goes to the invocation, as from `call`, decision 250)
+      if (callee !== undefined && m.schemas.receives.ast._tag !== "Never") return receiving(m, handle, callee)
+      return awaitEnd(m, handle, callee)
+    },
+    trigger: (d, id, message, at, key) => Effect.suspend(() => {
+      const m = methodOf(d, message._tag)
+      const wire: Wire = { t: "invoke", handle: `t-${Idempotency.fresh()}`, method: message._tag, argument: encode(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" } }
+      const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
+      // (a scheduled call answers once its persisted send is saved in the message storage, as memory and SQLite keep
+      // it in the store before answering: answered before, a runner stopping right after lost it, adversarial pass 123)
+      if (delay > 0) return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, Date.now() + delay, false, done, true), () => Effect.void)
+      return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, undefined, true, done, true), () => handedOver(id.actor, id.key))   // (once applied, as above)
+    })
+  }
+  const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false) =>
+    send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }, undefined, false, done, once)
+
+  type Polled = { readonly elements: ReadonlyArray<unknown>; readonly end?: Extract<Wire, { t: "end" }> }
+  /** What an external call received from the `from`-th element on: asked of its `ShemCall` entity wherever it
+   *  is, and asked again if that runner goes away (until this provider stops). */
+  const poll = (handle: string, from: number): Effect.Effect<Polled> => Effect.suspend(() => {
+    if (stopped) return Effect.interrupt
+    return callClient(handle).Poll({ from }).pipe(
+      Effect.raceFirst(Effect.andThen(realSleep(POLL_GIVE_UP), Effect.fail("no answer" as const))),
+      Effect.map((json) => JSON.parse(json) as Polled),
+      Effect.catchCause(() => stopped ? Effect.interrupt : Effect.andThen(realSleep(200), poll(handle, from))))
+  })
+  /** An outside call's end (and its elements, as they arrive), from its `ShemCall` entity: an Effect, or a
+   *  Channel yielding the elements if the method streams. */
+  const awaitEnd = (m: Definition<Signature>, handle: string, callee?: Address): unknown => {
+    let ended = false
+    // interrupting the caller interrupts the invocation (re-attached by receipt too, decision 249)
+    const polled = (from: number) => {
+      const p = Effect.tap(poll(handle, from), (r) => Effect.sync(() => { if (r.end) ended = true }))
+      return callee ? Effect.onInterrupt(p, () => Effect.sync(() => { if (!ended && !stopped) send(callee, { t: "end", handle, toCaller: false }) })) : p
+    }
+    const exitOf = (end: Extract<Wire, { t: "end" }>) => mapExit(end.exit ?? { _tag: "Interrupt" }, m.schemas, decode) as WireExit
+    const settle = (exit: WireExit) => exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : Effect.interrupt
+    if (!streams(m)) {
+      const loop = (from: number): Effect.Effect<unknown, unknown> => Effect.flatMap(polled(from), (r) =>
+        r.end ? settle(exitOf(r.end)) : loop(from + r.elements.length))
+      return loop(0)
+    }
+    // (a consumer that stops early, between polls, closes the channel: its scope's end interrupts the invocation,
+    // as on memory, decision 248)
+    return Ch.fromTransform((_upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
+      if (callee) yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended && !stopped) send(callee, { t: "end", handle, toCaller: false }) }))
+      let from = 0
+      const buffer: Array<unknown> = []
+      let end: Extract<Wire, { t: "end" }> | undefined
+      const pull: Effect.Effect<unknown, unknown> = Effect.suspend(() => {
+        if (buffer.length > 0) return Effect.succeed(buffer.shift())
+        if (end) { const exit = exitOf(end); return exit._tag === "Success" ? Cause.done(exit.value) : settle(exit) }
+        return Effect.flatMap(polled(from), (r) => {
+          from += r.elements.length
+          for (const e of r.elements) buffer.push(decode(m.schemas.yields, e))
+          if (r.end) end = r.end
+          return pull
+        })
+      })
+      return pull
+    }))
+  }
+  /** A call of a method that receives, opened: what the caller pipes in goes to the actor as elements (no end of
+   *  input is sent, spec §4.3); what it yields and its end come back. */
+  const receiving = (m: Definition<Signature>, handle: string, actor: Address) =>
+    Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope) => Effect.gen(function* () {
+      const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() =>
+        send(actor, { t: "element", handle, value: encode(m.schemas.receives, v), toCaller: false }))))
+      yield* Effect.forkIn(Effect.ignore(forward), scope)
+      return yield* Ch.toTransform(awaitEnd(m, handle, actor) as Channel.Channel<unknown, unknown, unknown>)(Effect.never, scope)
+    }))
+  /** A call from Effect code: an Effect, or a Channel if the method streams. */
+  const call = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown): unknown => {
+    const m = methodOf(d, method)
+    const actor: Address = { kind: "actor", actor: id.actor, key: id.key }
+    if (m.schemas.receives.ast._tag !== "Never") {
+      // a method that receives: what the caller pipes in goes to the actor as elements
+      // (no end of input is sent, spec §4.3); what it yields and its end come back
+      return Ch.unwrap(Effect.map(Effect.service(Idempotency.IdempotencyKey), (key) => {
+        const handle = `c-${Idempotency.fresh()}`
+        invoke(d, id, method, argument, handle, key ?? Idempotency.fresh())
+        return receiving(m, handle, actor)
+      }))
+    }
+    const start = Effect.map(Effect.service(Idempotency.IdempotencyKey), (key) => {
+      const handle = `c-${Idempotency.fresh()}`
+      invoke(d, id, method, argument, handle, key ?? Idempotency.fresh())
+      return awaitEnd(m, handle, actor)
+    })
+    return m.schemas.yields.ast._tag === "Never"
+      ? Effect.flatMap(start, (e) => e as Effect.Effect<unknown, unknown>)
+      : Ch.unwrap(start as Effect.Effect<never>)
+  }
+  yield* Effect.addFinalizer(() => Effect.suspend(() => { stopped = true; return Fiber.interruptAll([...fibers]) }))
+  // (what it keeps in memory, for the bookkeeping property, pass 109: not API)
+  Object.defineProperty(provider, Symbol.for("shem/internal/system"), { value: { tails, fibers, createdHere, timerFibers }, enumerable: false })
+  return provider
+})) as never
+
+// ---------------------------------------------------------------- runners
+
+/** Where every runner of one cluster keeps its state: one SQLite file. */
+export interface RunnerOptions {
+  /** The SQLite file all runners share: the cluster's messages, runners and shard locks, and Shem's store. */
+  readonly sqlite: string
+  /** This runner's address, as the other runners reach it (`host` defaults to `localhost`). */
+  readonly runner: { readonly host?: string; readonly port: number; readonly listenHost?: string }
+  /** Effect Cluster's sharding configuration, over these defaults (they find a runner gone within seconds);
+   *  its addresses are `runner`'s, so it takes no `runnerAddress` or `runnerListenAddress` (decision 276). */
+  readonly sharding?: ShardingSettings
+}
+/**
+ * Sharding settings that notice a runner gone within seconds (the cluster's
+ * defaults take a minute): shard locks refreshed each second and expiring
+ * after five, runners checked every two seconds, due messages polled twice a
+ * second.
+ */
+/** Effect Cluster's sharding settings but the runner's addresses, which `runner` gives (refused even
+ *  from a variable, decision 277). */
+export type ShardingSettings = Partial<Omit<ShardingConfig.ShardingConfig["Service"], "runnerAddress" | "runnerListenAddress">>
+  & { readonly runnerAddress?: never; readonly runnerListenAddress?: never }
+export const shardingDefaults: ShardingSettings = {
+  shardLockRefreshInterval: "1 second",
+  shardLockExpiration: "5 seconds",
+  refreshAssignmentsInterval: "1 second",
+  runnerHealthCheckInterval: "2 seconds",
+  entityMessagePollInterval: "500 millis",
+  entityTerminationTimeout: "5 seconds"
+}
+
+/**
+ * A `Store` in a SQLite file several processes share (Node's `node:sqlite`,
+ * in WAL mode, waiting up to five seconds for another writer).
+ */
+export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => Layer.effect(ShemProvider.Store, Effect.acquireRelease(Effect.sync(() => {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
+  const db = new DatabaseSync(path)
+  db.exec("pragma busy_timeout = 5000")
+  db.exec("pragma journal_mode = wal")
+  db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null)")
+  db.exec("create table if not exists shem_runtime (k text primary key, v text not null)")
+  const put = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do update set snapshot = excluded.snapshot")
+  const get = db.prepare("select snapshot from shem_actors where id = ?")
+  const all = db.prepare("select id from shem_actors")
+  const del = db.prepare("delete from shem_actors where id = ?")
+  const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
+  const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
+  return {
+    db,
+    store: {
+      save: (id: string, snap: string) => { put.run(id, snap) },
+      remove: (id: string) => { del.run(id) },
+      load: (id: string) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
+      ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
+      saveClients: (json: string) => { putClients.run(json) },
+      loadClients: () => (getClients.get() as { v?: string } | undefined)?.v
+    }
+  }
+}), ({ db }) => Effect.sync(() => db.close())).pipe(Effect.map(({ store }) => store)))
+
+/**
+ * A socket runner of the cluster, with its storage: `Sharding` (messages,
+ * runners and shard locks in SQLite, through `@effect/sql-sqlite-node`) and
+ * Shem's `Store` in the same file. Under `provider`, it runs Shem actors;
+ * `serve` puts them together.
+ */
+/** A port: an integer from 1 to 65535. */
+const refusePort = (where: string, port: unknown): void => {
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`${where}: port ${shown(port)} is not a port (an integer from 1 to 65535)`)
+}
+const refuseHost = (where: string, key: string, host: unknown): void => {
+  if (host != null && (typeof host !== "string" || host === "")) throw new Error(`${where}: ${key} ${shown(host)} is not a host name (a non-empty string)`)
+}
+/** A runner's options checked: the SQLite file a non-empty string; `runner` an object with a port and host names. */
+const refuseRunner = (where: string, options: { readonly sqlite?: unknown; readonly runner?: unknown }): void => {
+  if (typeof options.sqlite !== "string" || options.sqlite === "") throw new Error(`${where}: sqlite ${shown(options.sqlite)} is not a file name (a non-empty string)`)
+  const r = options.runner as { host?: unknown; port?: unknown; listenHost?: unknown } | undefined
+  if (r === null || typeof r !== "object" || Array.isArray(r)) throw new Error(`${where}: runner ${shown(r)} is not an object ({ port, host?, listenHost? })`)
+  refuseUnknownKeys(`${where}: runner`, r, ["host", "port", "listenHost"])
+  refusePort(`${where}: runner`, r.port)
+  refuseHost(`${where}: runner`, "host", r.host)
+  refuseHost(`${where}: runner`, "listenHost", r.listenHost)
+}
+export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | ShemProvider.Store, unknown> => {
+  refuseNonObject("runner", options)
+  refuseRunner("runner", (options ?? {}) as never)
+  const address = RunnerAddress.make(options.runner.host ?? "localhost", options.runner.port)
+  const listen = options.runner.listenHost != null ? Option.some(RunnerAddress.make(options.runner.listenHost, options.runner.port)) : Option.none()
+  const cluster = NodeClusterSocket.layer({
+    storage: "sql",
+    shardingConfig: { ...shardingDefaults, ...options.sharding, runnerAddress: Option.some(address), runnerListenAddress: listen }
+  }).pipe(Layer.provide(SqliteClient.layer({ filename: options.sqlite })))
+  return Layer.merge(cluster, sqliteStore(options.sqlite)) as never
+}
+
+// ---------------------------------------------------------------- serve
+
+/** An HTTP port answering as Shem's `Http.handler` does, for every served actor type. */
+export interface HttpOptions { readonly port: number; readonly host?: string }
+
+/** A fetch handler served by Node's HTTP server (the body streams both ways). */
+const listen = (handle: (request: Request) => Promise<Response>, options: HttpOptions) => Effect.acquireRelease(Effect.callback<Server>((resume) => {
+  const server = createServer((req, res) => {
+    // (from the path alone: an absolute-form target or an odd Host header would make no URL, decision 249)
+    let url: URL
+    // (appended to an origin, not resolved against one: a path starting `//` is a path, not a host, decision 250)
+    const path = (req.url ?? "/").replace(/^[a-z]+:\/\/[^/]*/i, "") || "/"
+    try { if (!path.startsWith("/")) throw new Error("not a path"); url = new URL(`http://localhost${path}`) } catch { res.writeHead(400).end(); return }
+    const headers = new Headers()
+    for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v); else if (Array.isArray(v)) for (const x of v) headers.append(k, x)
+    const abort = new AbortController()
+    res.on("close", () => { if (!res.writableFinished) abort.abort() })
+    const hasBody = req.method !== "GET" && req.method !== "HEAD"
+    let request: Request
+    try { request = new Request(url, { method: req.method ?? "GET", headers, signal: abort.signal, ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: "half" } : {}) } as RequestInit) }
+    catch { res.writeHead(400).end(); return }
+    handle(request).then(async (response) => {
+      res.writeHead(response.status, Object.fromEntries(response.headers))
+      if (response.body) for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) res.write(chunk)
+      res.end()
+    }).catch((e) => { if (!res.headersSent) res.writeHead(500); res.end(String(e)) })
+  })
+  server.once("error", (e) => resume(Effect.die(e)))   // (a port in use, say)
+  server.listen(options.port, options.host ?? "0.0.0.0", () => resume(Effect.succeed(server)))
+}), (server) => Effect.callback<void>((resume) => { server.closeAllConnections(); server.close(() => resume(Effect.void)) }))
+
+/**
+ * A runner hosting these actors: the cluster's runner (`runner`), this
+ * provider, the actors hosted with their functions, and (with `http`) an
+ * HTTP port answering as `Http.handler` does, so `Http.provider` or any
+ * HTTP client reaches them through any runner.
+ *
+ *     Layer.launch(ShemCluster.serve({ actors: [counter, desk], functions: price,
+ *       sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8080 } })).pipe(NodeRuntime.runMain)
+ *
+ * Every runner of a cluster serves the same actors and functions: an
+ * actor type, or a function, is reached on whichever runner the cluster
+ * places it. So `serve` refuses, at the type level, actors whose functions
+ * `functions` does not implement, or that create or call an actor type not
+ * served here, as Cloudflare's and Golem's do; and an actor type listed
+ * twice.
+ */
+/** The evidence `ShemProvider.host` provides for these actors. */
+type Hosted<As extends ReadonlyArray<AnyActorImpl>> = Layer.Success<ReturnType<typeof ShemProvider.host<As>>>
+export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
+  // `functions`: every function the actors call (`Fn.implement` Layers, needing at most the runner's store, as
+  // `ClaudeAgent.storeSessions` does, decision 254)
+  // (what the runner gives its functions: the store, sharding, and this provider, decision 269)
+  options: ServeOptions<As, ShemProvider.Store | Sharding.Sharding | ShemProvider.ShemProvider, unknown> & RunnerOptions & { readonly http?: HttpOptions },
+  // every actor type of the cluster is served by every runner: the actor types they create or call must be served here
+  ..._check: Served<ActorsNeeded<As> | ActorTypesCalled<As> | DeclaredNeeds<As> | Relabelled<As>>) => {   // (and a native harness's tool checks)
+  // (a key it does not read is refused, as Cloudflare's `serve` does, decisions 285, 286)
+  if (options === undefined) throw new Error("serve: no options (actors, sqlite and runner are required)")
+  refuseNonObject("serve", options)
+  refuseUnknownKeys("serve", options, ["actors", "functions", "sqlite", "runner", "sharding", "http"])
+  // (each value of the right type, refused naming its option: a port of NaN, -1, 0 or Infinity was taken, and a port or
+  // host of another type failed with "Schema validation failed", naming neither, pass 109)
+  if (!Array.isArray(options.actors)) throw new Error(`serve: actors ${shown(options.actors)} is not a list of implementations`)
+  for (const a of options.actors as ReadonlyArray<unknown>) if (!isImplementation(a as never)) throw new Error(`serve: actors holds ${(a as { definition?: { name?: string }; name?: string } | null)?.definition?.name ?? (a as { name?: string } | null)?.name ?? shown(a)}, which is not an implementation Actor.implement made of the definition it names`)
+  if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`serve: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
+  refuseRunner("serve", options)
+  if (options.http !== undefined) {
+    if (options.http === null || typeof options.http !== "object" || Array.isArray(options.http)) throw new Error(`serve: http ${shown(options.http)} is not an object ({ port, host? })`)
+    refuseUnknownKeys("serve: http", options.http, ["port", "host"])
+    refusePort("serve: http", options.http.port)
+    refuseHost("serve: http", "host", options.http.host)
+  }
+  const actors = options.actors as unknown as ReadonlyArray<ActorImpl<any, any, any, any>>
+  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`serve: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
+  // an actor type is served once (a second implementation would never run)
+  if (new Set(actors.map((a) => a.definition.name)).size !== actors.length) throw new Error(`serve: an actor type is listed twice (${actors.map((a) => a.definition.name).join(", ")})`)
+  const functions = (options.functions ?? Layer.empty) as Layer.Layer<never>
+  const hostedLayer = (ShemProvider.host as (...impls: ReadonlyArray<unknown>) => Layer.Layer<never, never, ShemProvider.ShemProvider>)(...actors).pipe(Layer.provide(functions))
+  const http = options.http
+  const front = http === undefined ? Layer.empty : Layer.effectDiscard(Effect.gen(function* () {
+    const handle = yield* (Http.handler as (...ds: ReadonlyArray<unknown>) => Effect.Effect<Http.Handler, never, ShemProvider.ShemProvider>)(...actors.map((a) => a.definition))
+    yield* listen(handle, http)
+  }))
+  const layer = Layer.merge(hostedLayer, front).pipe(Layer.provideMerge(provider), Layer.provideMerge(runner(options)))
+  // an actor type listed twice (only one would run): the result is not the Layer (checked in the result, not the
+  // arguments, so a generic helper's names, not known there, still serve; it throws, too)
+  // (with the hosted actors' evidence, as `host` gives it: Effect code on this runner uses them, decision 248)
+  return layer as unknown as [ServedTwice<As>] extends [never] ? Layer.Layer<Hosted<As> | ShemProvider.ShemProvider | Sharding.Sharding | ShemProvider.Store, unknown>
+    : { readonly "an actor type is listed twice": ServedTwice<As> }
+}

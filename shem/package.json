@@ -1,0 +1,93 @@
+{
+  "name": "shem",
+  "private": true,
+  "type": "module",
+  "description": "Shem: actors and functions on Effect, with Schemas for everything; providers for memory, SQLite and more.",
+  "bin": {
+    "shem": "./bin/shem.mjs"
+  },
+  "scripts": {
+    "build": "rm -rf \"${npm_config_local_prefix:?}/dist\" && tsc -p .",
+    "test": "npm run build && node test/run.mjs",
+    "properties": "npm run build && node dist/test/properties/schemas.js && node dist/test/properties/arrivals.js && node dist/test/properties/providers.js && node dist/test/properties/lifetimes.js && node dist/test/properties/lifetimes-values.js && node dist/test/properties/names.js && node dist/test/properties/harness.js && node dist/test/properties/json-grammar.js && node dist/test/properties/structured.js && node dist/test/properties/restarts.js && node dist/test/properties/types-grammar.js && node dist/test/properties/checkjson-sites.js && node dist/test/properties/unhappy.js && node dist/test/properties/addresses.js && node dist/test/properties/options.js && node dist/test/properties/timers.js && node dist/test/properties/workspace.js && node dist/test/properties/crashes.js && node dist/test/properties/delivery.js && node dist/test/properties/types-requirements.js && node dist/test/properties/types-slots.js && node dist/test/properties/interrupts.js && node dist/test/properties/limits.js && node dist/test/properties/types-handlers.js && node dist/test/properties/faults.js && node dist/test/properties/bookkeeping.js && node dist/test/properties/policy.js && node dist/test/properties/consistency.js && node dist/test/properties/values.js && node dist/test/properties/receipts.js && node dist/test/properties/counts.js && node dist/test/properties/types-tools.js && node dist/test/properties/receipt-parts.js && node dist/test/properties/runtime-definitions.js && node dist/test/properties/twin-definitions.js && node dist/test/properties/build-context.js",
+    "test:live": "npm run build && npm install --no-save --silent @anthropic-ai/claude-agent-sdk && node examples/claude-agent-live.mjs"
+  },
+  "dependencies": {
+    "just-bash": "^3.6.1"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/src/shem/index.d.ts",
+      "default": "./dist/src/shem/index.js"
+    },
+    "./core": {
+      "types": "./dist/src/shem/core.d.ts",
+      "default": "./dist/src/shem/core.js"
+    },
+    "./workspace-memory": {
+      "types": "./dist/src/shem/WorkspaceMemory.d.ts",
+      "default": "./dist/src/shem/WorkspaceMemory.js"
+    },
+    "./workspace-local": {
+      "types": "./dist/src/shem/WorkspaceLocal.d.ts",
+      "default": "./dist/src/shem/WorkspaceLocal.js"
+    },
+    "./workspace-remote": {
+      "types": "./dist/src/shem/WorkspaceRemote.d.ts",
+      "default": "./dist/src/shem/WorkspaceRemote.js"
+    },
+    "./meta": {
+      "types": "./dist/src/shem/Meta.d.ts",
+      "default": "./dist/src/shem/Meta.js"
+    },
+    "./provider": {
+      "types": "./dist/src/shem/Provider.d.ts",
+      "default": "./dist/src/shem/Provider.js"
+    },
+    "./internal/*": {
+      "types": "./dist/src/shem/internal/*.d.ts",
+      "default": "./dist/src/shem/internal/*.js"
+    },
+    "./test-properties/shapes": {
+      "types": "./dist/test/properties/shapes-core.d.ts",
+      "default": "./dist/test/properties/shapes-core.js"
+    },
+    "./test-properties/consistency": {
+      "types": "./dist/test/properties/consistency-model.d.ts",
+      "default": "./dist/test/properties/consistency-model.js"
+    },
+    "./test-properties/bookkeeping": {
+      "types": "./dist/test/properties/bookkeeping-model.d.ts",
+      "default": "./dist/test/properties/bookkeeping-model.js"
+    },
+    "./test-properties/values": {
+      "types": "./dist/test/properties/values-model.d.ts",
+      "default": "./dist/test/properties/values-model.js"
+    },
+    "./cli": {
+      "types": "./dist/src/shem/Cli.d.ts",
+      "default": "./dist/src/shem/Cli.js"
+    }
+  },
+  "files": [
+    "dist/src",
+    "dist/test/properties/shapes-core.js",
+    "dist/test/properties/shapes-core.d.ts",
+    "dist/test/properties/consistency-model.js",
+    "dist/test/properties/consistency-model.d.ts",
+    "dist/test/properties/bookkeeping-model.js",
+    "dist/test/properties/bookkeeping-model.d.ts",
+    "dist/test/properties/values-model.js",
+    "dist/test/properties/values-model.d.ts",
+    "bin"
+  ],
+  "peerDependencies": {
+    "effect": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "ajv": "^8.20.0",
+    "effect": "^4.1.2",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "shem-machines",
+  "private": true,
+  "type": "module",
+  "description": "Shem's option F scenarios (T1-T7) rebuilt on effect-machine, for comparison.",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node dist/test/scenarios.js"
+  },
+  "dependencies": {
+    "effect": "4.1.7",
+    "effect-machine": "0.32.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

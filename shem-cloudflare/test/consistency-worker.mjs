@@ -1,0 +1,69 @@
+// The consistency model's Worker (shem/test-properties/consistency), instrumented for the property suites
+// (properties-consistency.mjs, properties-faults.mjs): a refused commit (the first put of cnsact whose snapshot's log
+// holds an id in the REFUSE binding, once each), an eviction (EVICT: once, at cnsact's first commit applying another
+// object's wire), and two routes: `/__faults` (what was refused, whether it evicted) and `/__keys?name=<object name>`
+// (the keys an object's storage holds, for the bookkeeping check).
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { build } from "esbuild"
+import { Miniflare } from "miniflare"
+
+export const buildWorker = async (prefix) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const workerOut = join(dir, "worker.mjs")
+  await build({
+    stdin: { contents: `import { Effect, Schema } from "effect"
+  import { Actor, Child, Fn, Timer } from "shem"
+  import { makeConsistency } from "shem/test-properties/consistency"
+  import { serve } from "./shem-cloudflare.js"
+  const { cons, src, relay, Echo } = makeConsistency(Schema, Actor, Child, Timer, Fn)
+  const served = serve({ actors: [cons, src, relay], functions: Fn.implement(Echo)(({ id }) => Effect.as(Effect.sleep(Math.floor(Math.random() * 3)), id)) })
+  // (a refused commit: the first put of cnsact whose snapshot's log holds an id in REFUSE, once each; an eviction:
+  // once, at cnsact's first commit applying another object's wire, when EVICT is set)
+  const refused = []
+  let evicted = false
+  const logOf = (entries) => {
+    const text = Object.values(entries).filter((v) => typeof v === "string").join("")
+    const m = /"log":\\[([^\\]]*)\\]/.exec(text)
+    try { return m ? JSON.parse("[" + m[1] + "]") : [] } catch { return [] }
+  }
+  // (cnsact's commits: they name the object, "cnsact/...", beside its snapshot's chunks)
+  const isCons = (a) => "hostParts" in a && JSON.stringify(a).includes("cnsact/")
+  const guarded = (storage, state, env) => new Proxy(storage, { get: (t, k) => {
+    const v = Reflect.get(t, k, t)
+    if (typeof v !== "function") return v
+    if (k === "put") return (a, ...r) => {
+      if (typeof a === "object" && a !== null && isCons(a)) {
+        const log = logOf(a)
+        for (const id of (env.REFUSE ? env.REFUSE.split(",") : [])) if (!refused.includes(id) && log.includes(id)) { refused.push(id); throw new Error("the storage is full (planned refusal of " + id + ")") }
+        if (env.EVICT === "1" && !evicted && Object.keys(a).some((x) => x.startsWith("from:"))) { evicted = true; state.abort("evicted while applying a wire") }
+      }
+      return v.call(t, a, ...r)
+    }
+    if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(guarded(txn, state, env)), ...r)
+    return v.bind(t)
+  } })
+  export class ShemActor extends served.ShemActor {
+    constructor(state, env) {
+      super(new Proxy(state, { get: (t, k) => k === "storage" ? guarded(t.storage, t, env) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env)
+      const fetch = this.fetch.bind(this)
+      this.fetch = async (request) => new URL(request.url).pathname === "/__keys" ? Response.json([...(await state.storage.list()).keys()]) : fetch(request)
+    }
+  }
+  export default {
+    fetch: (request, env, ctx) => {
+      const url = new URL(request.url)
+      if (url.pathname === "/__faults") return Response.json({ refused, evicted })
+      if (url.pathname === "/__keys") return env.SHEM.get(env.SHEM.idFromName(url.searchParams.get("name"))).fetch("https://shem/__keys")
+      return served.worker.fetch(request, env, ctx)
+    },
+    ...(served.worker.scheduled ? { scheduled: served.worker.scheduled } : {})
+  }
+  `, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
+    bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: workerOut, external: ["cloudflare:*"], logLevel: "error"
+  })
+  const make = (persist, bindings) => new Miniflare({ modules: true, scriptPath: workerOut, modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist, bindings })
+  return { dir, make }
+}

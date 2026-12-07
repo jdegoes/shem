@@ -1,0 +1,86 @@
+---
+title: Introduction
+description: What Shem is, what it gives you, and where to start reading.
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components"
+import LinkCard from "../../../components/LinkCard.astro"
+
+Shem is a TypeScript framework for building durable agents on [Effect](https://effect.website).
+You describe your system as **actors** and **functions**, each with Schemas for
+every value it takes and gives, and Shem runs it: in memory while you test, on
+SQLite on one machine, or across Effect Cluster, Golem or Cloudflare, without
+changing a line of your actors.
+
+:::note[Early preview]
+Shem is a working seed of the design, not a published package. The API is
+provisional and will change. It lives in the
+[`jdegoes/shem`](https://github.com/jdegoes/shem) repository under
+`shem`; see the [Quickstart](/docs/quickstart/) to build it.
+:::
+
+## What Shem gives you
+
+<CardGrid>
+  <Card title="Typed contracts" icon="seti:typescript">
+    A definition names a function or an actor and gives its Schemas. Callers
+    need only the definition; a missing implementation is a compile error.
+  </Card>
+  <Card title="Pure actors" icon="puzzle">
+    An actor handles one message per turn: decide, evolve, then request
+    effects. Handlers are pure, so turns replay exactly.
+  </Card>
+  <Card title="Durable turns" icon="random">
+    On a persistent provider, each turn's state is saved. Timers, triggers and
+    pending requests survive a restart, and a receipt lets any process rejoin
+    an invocation.
+  </Card>
+  <Card title="Agents as actors" icon="rocket">
+    A harness runs the agent loop as an actor, with a workspace, tools and
+    MCP, over Effect AI or the Claude Agent SDK.
+  </Card>
+</CardGrid>
+
+## A first taste
+
+A function is a name and a record of Schemas. An actor adds a constructor and
+methods. Neither says how it is run.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Actor, Fn } from "shem"
+
+const Price = Fn.define("price", {
+  argument: { item: Schema.String },
+  result: Schema.Number,
+  error: Schema.Literal("unknown item")
+})
+
+const Counter = Actor.define("counter", {
+  make: { start: Schema.Number },
+  methods: {
+    next: { result: Schema.Number },
+    add: { argument: { by: Schema.Number } }
+  }
+})
+```
+
+Implementations give them behavior, and a program calls them through clients.
+The same program runs against any provider:
+
+```ts
+const program = Effect.gen(function* () {
+  const counter = yield* Actor.client(Counter)({ start: 0 })
+  yield* counter.add({ by: 2 })
+  return yield* counter.next()   // 3
+})
+```
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="Quickstart" description="Build Shem and run your first actor." href="/docs/quickstart/" />
+  <LinkCard title="The model" description="Actors, functions, invocations and turns, on one page." href="/docs/the-model/" />
+  <LinkCard title="Agents and harnesses" description="Run an agent loop as a durable actor." href="/docs/guides/harnesses/" />
+  <LinkCard title="Providers" description="One program on memory, SQLite, Cluster, Golem and Cloudflare." href="/docs/providers/" />
+</CardGrid>

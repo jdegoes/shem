@@ -1,0 +1,93 @@
+---
+title: Memory and SQLite
+description: Run Shem in one process with ShemProvider.memory for tests, or ShemProvider.persistent over a SQLite store for durable actors on one machine.
+---
+
+The memory and SQLite providers run a Shem program inside one process.
+They come with Shem's core, need no extra package, and run full Effect
+programs: clients, `create`, `trigger`, `submit` and receiving methods.
+The same program runs on either.
+
+```ts
+// tests and development: nothing survives the process
+const testEnv = app.pipe(Layer.provideMerge(ShemProvider.memory))
+
+// durable: actors survive restarts
+const env = app.pipe(
+  Layer.provideMerge(ShemProvider.persistent),
+  Layer.provide(ShemProvider.sqliteStore("shem.db")))
+```
+
+`app` is your Layer of hosts, remotes and function implementations; see
+[Running a program](/docs/guides/running/).
+
+## The Layers
+
+| Layer | What it is |
+| --- | --- |
+| `ShemProvider.memory` | the in-memory provider, in one process |
+| `ShemProvider.persistent` | the same runtime, with actor state in a `Store` |
+| `ShemProvider.memoryStore` | a store in this process, for restart tests |
+| `ShemProvider.sqliteStore(path)` | a SQLite file, over `node:sqlite` |
+
+`persistent` requires a `Store`. With `memoryStore` it is useful in tests
+that restart a provider within one process; with `sqliteStore` it is the
+durable provider for one machine.
+
+## How Shem maps onto it
+
+| Shem | Memory / SQLite |
+| --- | --- |
+| an actor | a host in this process |
+| one input to an actor | a turn on the host's queue |
+| the actor's state and routes | a snapshot each turn (persistent) |
+| a function call | run in this process by the executor |
+| a timer, a scheduled actor call | stored, fired after a restart (persistent) |
+| a trigger | kept until its actor has applied it (persistent) |
+| a receipt | kept in the store, attachable from any process over it |
+
+With `ShemProvider.memory`, timers go with the provider: when its scope
+ends, so do they.
+
+## Durability
+
+On `persistent`, a new provider over the same store restores actors on
+first use, and hosting an actor type resumes its pending work: unfinished
+requests are re-sent at least once, with the same idempotency key. See
+[Durability](/docs/guides/durability/) for receipts, saved actor ids and
+what is kept.
+
+## Callers outside
+
+Serve actors and functions over HTTP with `Http.handler`, and call them
+from another process with `Http.provider(url)`, or from a shell with
+`shem run`:
+
+```ts
+const handle = yield* Http.handler(Counter, Price)
+```
+
+See [HTTP](/docs/guides/http/) and [Command line](/docs/guides/cli/).
+
+## Lifetime
+
+A provider lives as long as its Layer's scope. When the scope ends, its
+running calls are interrupted and it writes nothing more to its store; a
+new provider over the same store takes over. Keep the Layer for as long
+as its clients, or an `Http.handler` built from it, are used.
+
+## Limits
+
+- One process. For several processes sharing actors, use
+  [Effect Cluster](/docs/providers/cluster/).
+- A scheduled function call, `Fn.client(F).schedule`, runs in this
+  process and is not kept in the store.
+- A `Store` that cannot list the actors it holds resumes each actor's
+  pending requests when the actor is first used after a restart, not when
+  its type is hosted.
+
+:::tip[Tests]
+Start with `ShemProvider.memory` and `Model.scripted` for harnesses. When
+a test needs a restart, use `persistent` over `memoryStore` and build a
+second provider over the same store.
+:::

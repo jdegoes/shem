@@ -1,0 +1,8 @@
+/golem-temp
+/node_modules
+.agents/
+.claude/
+AGENTS.md
+golem-temp/
+node_modules/
+.claude

@@ -1,0 +1,157 @@
+// The guide's examples (src/shem/README.md), compiled and run, so the guide
+// stays true: definitions, a one-turn method, a streaming invocation, a
+// multi-step invocation holding its argument, clients, Channels without
+// casts, function Layers merged into the environment, a native harness.
+import assert from "node:assert/strict"
+import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect"
+import * as Ch from "effect/Channel"
+import { Actor, Child, Fn, Harness, Model, ShemProvider } from "../src/shem/index.js"
+
+const ok = (name: string) => console.log(`ok - ${name}`)
+
+const Price = Fn.define("price", {
+  description: "Price an item",
+  argument: { item: Schema.String },
+  result: Schema.Number,
+  error: Schema.Literal("unknown item")
+})
+const Counter = Actor.define("counter", {
+  make: { start: Schema.Number },
+  methods: {
+    next: { result: Schema.Number },
+    add: { argument: { by: Schema.Number } },
+    watch: { yields: Schema.Number }
+  }
+})
+const counter = Actor.implement(Counter)({
+  state: Schema.Number,
+  init: ({ start }) => start,
+  methods: {
+    next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
+    add: ({ state, argument }) => ({ state: state + argument.by }),
+    watch: Child.invocation(Counter.methods.watch, {
+      on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
+    })
+  }
+})
+const price = Fn.implement(Price)(({ item }) =>
+  item === "tea" ? Effect.succeed(3) : Effect.fail("unknown item" as const))
+
+const Shop = Actor.define("shop", {
+  methods: { buy: { argument: { item: Schema.String }, result: Schema.Number, error: Schema.Literal("unknown item") } }
+})
+const shop = Actor.implement(Shop)({
+  methods: {
+    buy: Child.invocation(Shop.methods.buy, {
+      children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+      on: {
+        start: ({ state, client }) => [client(Price)({ item: state.item })],
+        done: {
+          price: ({ input, client, fail }) => {
+            const counter = client(Actor.upsert(Counter)({ start: 0 }))
+            return input.ok ? [counter.add({ by: input.result })]
+              : input.interrupted ? [] : [fail(input.error)]
+          },
+          add: ({ succeed }) => [succeed(1)]
+        }
+      }
+    })
+  }
+})
+
+// Checked at compile time (these lines must not compile):
+const OtherPrice = Fn.define("price", { argument: { item: Schema.Number }, result: Schema.Number })
+// @ts-expect-error evidence for one definition named "price" is not evidence for another
+export const wrongPrice: Effect.Effect<unknown> = Effect.provide(Fn.client(OtherPrice), price)
+export const unawaited = Child.invocation(Shop.methods.buy, {
+  // @ts-expect-error a function request needs a declared child (even to forget it), so the actor's needs include it
+  on: { start: ({ state, client }) => [client(Price)({ item: state.item }).forget()] }
+})
+
+const Count = Fn.define("count", { yields: Schema.Number })
+// (never called: `Fn.implement` also refuses it when called, decision 210)
+// @ts-expect-error a policy applies to functions that answer one value, not to streams
+export const timedCount = () => Fn.implement(Count)(() => Ch.fromIterable([1, 2]), { timeout: "1 second" })
+// a harness's tool names are unique: a method tool may not take a function's name (a need no Layer
+// provides, so hosting such a harness does not run)
+export const clash = () => {
+  const hosted = ShemProvider.host(Harness.native({ tools: [Price, Actor.tool(Counter.methods.next, { name: "price" })] }))
+  // @ts-expect-error a harness's tool names are unique: a method tool may not take a function's name
+  const runs: Layer.Layer<never, never, ShemProvider.ShemProvider | Fn.Available<"model.turn", any> | Fn.Available<"price", any>> = hosted
+  return runs
+}
+// @ts-expect-error a misspelled key in a definition names itself: '"reslt" is not a key here'
+export const Misspelt = Fn.define("misspelt", { argument: { item: Schema.String }, reslt: Schema.Number })
+export const misspelled = Actor.implement(Counter)({
+  state: Schema.Number,
+  init: ({ start }) => start,
+  methods: {
+    next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
+    add: ({ state, argument }) => ({ state: state + argument.by }),
+    watch: Child.invocation(Counter.methods.watch, { on: { start: ({ succeed }) => [succeed()] } }),
+    // @ts-expect-error a method key that names no method of the definition
+    nxt: ({ succeed }: { succeed: (n: number) => unknown }) => [succeed(1)]
+  }
+})
+
+const model = Model.scripted((a) => {
+  // a model may answer as an Effect: here, one that takes an hour
+  if (a.messages.some((m) => m.role === "user" && m.text === "Think slowly.")) return Effect.as(Effect.sleep("1 hour"), { text: "Done." })
+  const answered = a.messages.some((m) => m.role === "tool")
+  return answered ? { text: "Tea costs 3." } : { text: "", calls: [{ id: "c1", name: "price", params: { item: "tea" } }] }
+})
+// Streaming functions (the guide's "Streaming and receiving functions")
+const Upto = Fn.define("upto", { argument: { to: Schema.Number }, yields: Schema.Number })
+const upto = Fn.implement(Upto)(({ to }) => Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
+const Sum = Fn.define("sum", { receives: Schema.Number, result: Schema.Number })
+// a caller sends no end of input: the callee decides when it has heard enough (here, a 0)
+const sum = Fn.implement(Sum)(() => Fn.fold(0, (total, n: number) => n === 0 ? Cause.Done(total) : total + n))
+
+const env = Layer.mergeAll(
+  ShemProvider.host(counter),
+  ShemProvider.host(shop),
+  ShemProvider.host(Harness.native({ tools: [Price] })).pipe(Layer.provide(model))
+).pipe(Layer.provideMerge(Layer.mergeAll(price, upto, sum)), Layer.provideMerge(ShemProvider.memory))
+
+const program = Effect.gen(function* () {
+  const c = yield* Actor.client(Counter)({ start: 0 })
+  assert.equal(yield* c.next(), 1)
+  assert.deepEqual(Array.from(yield* Ch.runCollect(c.watch())), [1, 2])
+  const p = yield* Fn.client(Price)
+  assert.equal(yield* p({ item: "tea" }), 3)
+  assert.equal(yield* Effect.flip(p({ item: "gold" })), "unknown item")
+  ok("G1 definitions, implementations, clients; Channels run without casts")
+
+  const s = yield* Actor.client(Shop)()
+  assert.equal(yield* s.buy({ item: "tea" }), 1)
+  assert.equal(yield* Effect.flip(s.buy({ item: "gold" })), "unknown item")
+  assert.equal(yield* c.next(), 5)                                 // 1 + 3 added + 1
+  ok("G2 a multi-step invocation holds its argument; outcomes narrow")
+
+  const h = yield* Actor.create(Harness.Harness)({ instructions: "Answer.", workspace: null })
+  const reply = yield* Ch.runDrain(h.prompt({ text: "What does tea cost?" }))
+  assert.deepEqual([reply.text, reply.turns], ["Tea costs 3.", 2])
+  const events = Array.from(yield* Ch.runCollect((yield* Actor.create(Harness.Harness)({ instructions: "Answer.", workspace: null })).prompt({ text: "What does tea cost?" })))
+  assert.deepEqual(events.find((e) => e.type === "result"), { type: "result", id: "c1", name: "price", failed: false, result: 3 })
+  ok("G3 a native harness calls a Shem function as a tool; its result event carries what the tool answered")
+
+  const slow = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "Think slowly." })))
+  yield* Effect.sleep(20)
+  yield* h.abort()
+  const exit = yield* Fiber.await(slow)
+  assert.ok(Exit.hasInterrupts(exit))
+  ok("G4 abort interrupts a prompt; its caller sees an interruption")
+
+  const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))
+  const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
+  const h2 = yield* Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
+  assert.equal((yield* h2.history()).length, 4)
+  ok("G5 an actor id saved as JSON and attached again")
+
+  const counted = yield* Fn.client(Upto)
+  assert.deepEqual(Array.from(yield* Ch.runCollect(counted({ to: 3 }))), [1, 2, 3])
+  const total = yield* Fn.client(Sum)
+  assert.equal(yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), total())), 3)
+  ok("G6 a function that yields, and one that receives until it has heard enough")
+})
+Effect.runPromise(program.pipe(Effect.provide(env))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

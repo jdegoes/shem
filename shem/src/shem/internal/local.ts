@@ -1,0 +1,895 @@
+/**
+ * The in-process system: actor hosts connected by a queue (the memory and
+ * SQLite providers). Wires are delivered from one queue (no order between
+ * them is promised, decision 293); each host's snapshot is
+ * saved after every wire it receives; timers fire with the provider's clock;
+ * function calls go to an executor the provider supplies; calls from Effect
+ * code are client records (kept durably for receipts when submitted).
+ * Recovery: hosting an actor type restores its stored actors and re-sends
+ * their pending requests (at least once, same idempotency key).
+ */
+import { Effect } from "effect"
+import type { ActorDefinitionBase, ActorId } from "./actor.js"
+import { respelled, showId } from "./actor.js"
+import type { Definition, Exit, Signature } from "./function.js"
+import type { AnyMessage, InvocationPort, MessageClient, MessageOf } from "./forms.js"
+import { channelCall, effectCall } from "./forms.js"
+import type { AnyDef } from "./node.js"
+import type { Address, HostSnapshot, Transport, Wire } from "./host.js"
+import { ActorHost, mapExit, methodOf } from "./host.js"
+import { Schema } from "effect"
+import { fresh } from "../Idempotency.js"
+
+/** The store key of a created actor's recorded init (before the actor's own snapshot exists). */
+const INIT = "shem-init:"
+/** What the in-process system keeps in a store. */
+export interface SystemStore {
+  readonly save: (id: string, snapshot: string) => void
+  readonly load: (id: string) => string | undefined
+  /** The ids stored (for recovery). */
+  readonly ids?: () => ReadonlyArray<string>
+  /** Client records of submitted invocations (for receipts). */
+  readonly saveClients?: (json: string) => void
+  readonly loadClients?: () => string | undefined
+  /** Remove an entry (a fired timer, an applied forgotten request); a store without it has the entry saved empty. */
+  readonly remove?: (id: string) => void
+}
+interface ClientRecord {
+  readonly actor: string
+  readonly method: string
+  readonly durable: boolean
+  outcome?: Exit
+  elements: Array<unknown>
+  /** A submitted invocation's invoke, kept with its record until its actor has it, so a restart re-sends it. */
+  invoke?: { readonly to: Address; readonly wire: Wire }
+}
+type Impl = AnyDef & { readonly definition: ActorDefinitionBase<any, any, any> }
+export interface Events { readonly element: (v: unknown) => void; readonly end: (exit: Exit) => void }
+/** How a provider executes a function call: the call's wire, and where answers go. */
+export type Executor = (wire: Extract<Wire, { t: "call" }>, answer: (wire: Wire) => void) => { readonly send: (v: unknown) => void; readonly interrupt: () => void } | undefined
+
+const encode = toJson
+const decode = fromJson
+import { fromJson, toJson } from "./json.js"
+const keyOf = (a: { readonly actor: string; readonly key: string }) => `${a.actor}/${a.key}`
+/** The store entry holding pending timers, all in one (a store that cannot list its ids, and stores from before
+ *  pass 104; not an actor id: no actor type is "~timers"). */
+const TIMERS = "~timers"
+/** The store entry holding forgotten requests not yet applied, all in one (as `TIMERS`). */
+const FORGOTTEN = "~forgotten"
+/** The prefixes of the store entries holding one pending timer, and one forgotten request, each (adversarial pass
+ *  104: the one entry holding them all was rewritten whole at each send and each delivery, O(n^2) bytes). */
+const TIMER = "~timer/"
+const FORGOT = "~forgotten/"
+interface Timer { readonly id: string; readonly at: number; readonly to: Address; readonly wire: Wire }
+
+/** What is stored for an actor: its host's snapshot, and the system's bookkeeping beside it (adversarial pass 107). */
+type Saved = HostSnapshot & {
+  /** the next element number each of its requests expects */
+  readonly got?: Readonly<Record<string, number>>
+  /** the elements it sent its callers that their snapshots do not hold yet */
+  readonly emitted?: Readonly<Record<string, { readonly base: number; readonly wires: Array<Wire> }>>
+  /** the elements it sent its requests (`send`) that their callees' snapshots do not hold yet (all of them, to a
+   *  function, which runs again from the start), replayed after the request is re-sent (adversarial pass 111) */
+  readonly sent?: Readonly<Record<string, { readonly base: number; readonly wires: Array<Wire> }>>
+  /** the next element number each invocation it serves expects from its caller */
+  readonly gotIn?: Readonly<Record<string, number>>
+  /** the elements and ends it sent submitted invocations that their client records may not hold (adversarial pass 112) */
+  readonly toClients?: Readonly<Record<string, { readonly base: number; readonly wires: Array<Wire> }>>
+}
+/** A delivery longer than this (ms) has taken real time: the delivery burst's clock is read again after it. */
+const SLOW_DELIVERY = 5
+/** The longest single wait a timer allows. */
+const MAX_WAIT = 2 ** 31 - 1
+
+export class LocalSystem {
+  private readonly impls = new Map<string, Impl>()
+  private readonly hosts = new Map<string, ActorHost>()
+  private readonly pendingInit = new Map<string, unknown>()
+  // (a fired timer's wire carries the timer's id: the timer stays in the store until its wire has been applied)
+  private readonly queue: Array<readonly [Address, Wire, string?]> = []
+  private readonly clients = new Map<string, ClientRecord>()
+  private readonly listeners = new Map<string, Events>()
+  private readonly functionPorts = new Map<string, { readonly send: (v: unknown) => void; readonly interrupt: () => void }>()
+  readonly defects: Array<string> = []
+  /** A defect: kept (for tests and tools) and logged, as every provider logs them. */
+  defect(message: string): void { this.defects.push(message); Effect.runFork(Effect.logError(message)) }
+  private draining = false
+  executor?: Executor
+  /** Observes every wire delivered to an actor (the provider's event stream). */
+  observer?: (event: { readonly actor: string; readonly wire: Wire["t"]; readonly handle?: string; readonly method?: string }) => void
+
+  constructor(readonly store?: SystemStore) {
+    const saved = store?.loadClients?.()
+    if (saved) for (const [h, r] of JSON.parse(saved) as Array<[string, ClientRecord]>) {
+      this.clients.set(h, r)
+      // a submitted invocation whose invoke had not reached its actor: sent again (delivered once its type is hosted)
+      if (r.invoke && !r.outcome) this.queue.push([r.invoke.to, r.invoke.wire])
+    }
+    // timers a previous process left (with a store, timers are durable): the one entry of a store from before (or one
+    // that cannot list its ids), then each entry of its own
+    const ids = store?.ids?.() ?? []
+    const legacyTimers = store?.load(TIMERS)
+    // (a store from before: its timers each moved to an entry of their own, then the one entry emptied)
+    const migrate = this.perKey && legacyTimers !== undefined && legacyTimers !== "[]"
+    if (legacyTimers) for (const t of JSON.parse(legacyTimers) as Array<Timer>) { if (migrate) store!.save(TIMER + t.id, JSON.stringify(t)); this.arm(t) }
+    if (migrate) store!.save(TIMERS, "[]")
+    for (const k of ids) if (k.startsWith(TIMER)) { const s = store!.load(k); if (s) this.arm(JSON.parse(s) as Timer) }
+    // forgotten requests a previous process sent and its receivers had not applied: sent again (at least once)
+    const legacyForgotten = store?.load(FORGOTTEN)
+    const migrateForgotten = this.perKey && legacyForgotten !== undefined && legacyForgotten !== "[]"
+    const resend = (id: string, to: Address, wire: Wire) => { this.forgotten.set(id, [to, wire]); this.queue.push([to, wire, id]) }
+    // (each `[to, wire, sender?, turn?]`: one made by a turn its sender's snapshot does not hold is dropped, as below;
+    // the one entry of a store that cannot list its ids names them too, adversarial pass 110)
+    let stale = false
+    if (legacyForgotten) for (const [id, [to, wire, sender, turn]] of JSON.parse(legacyForgotten) as Array<[string, [Address, Wire, string?, number?]]>) {
+      if (sender !== undefined && turn !== undefined) {
+        const saved = store!.load(sender)
+        if (saved === undefined || turn > (JSON.parse(saved) as Saved).turn) { stale = true; continue }
+      }
+      if (migrateForgotten) store!.save(FORGOT + id, JSON.stringify([to, wire]))
+      resend(id, to, wire)
+    }
+    if (migrateForgotten) store!.save(FORGOTTEN, "[]")
+    else if (stale) this.drop(FORGOTTEN)
+    for (const k of ids) if (k.startsWith(FORGOT)) {
+      const s = store!.load(k)
+      if (!s) continue
+      // (`[to, wire, sender, turn]`; an entry of passes 104 to 108 has a sequence number after the wire)
+      const [to, wire, ...rest] = JSON.parse(s) as [Address, Wire, ...Array<string | number>]
+      const [sender, turn] = (typeof rest[0] === "number" ? rest.slice(1) : rest) as [string?, number?]
+      // one made by a turn its sender's snapshot does not hold is dropped: that turn runs again (its input is re-sent)
+      // and makes it again, so it is not applied twice (adversarial pass 107)
+      if (sender !== undefined && turn !== undefined) {
+        const saved = store!.load(sender)
+        if (saved === undefined || turn > (JSON.parse(saved) as Saved).turn) { this.drop(k); continue }
+      }
+      resend(k.slice(FORGOT.length), to, wire)
+    }
+  }
+  /** Timers and forgotten requests are kept one entry each (the store can list its ids, so a restart finds them). */
+  private get perKey(): boolean { return this.store?.ids !== undefined }
+  /** Remove an entry of the store (or save it empty, for a store that cannot remove); for `~timers` and `~forgotten`,
+   *  the one entry of a store that cannot list its ids, rewrite it as memory holds it. */
+  private drop(key: string): void {
+    if (this.stopped || !this.store) return
+    // (a removal the store refuses, busy or full, is retried later: thrown here, from a timer's callback, it was an
+    // uncaught exception that ended the process, adversarial pass 107; left in the store meanwhile, a restart applies
+    // its entry again, at least once, as a crash would)
+    // (so is a refused rewrite of the one entry: only logged, a cancelled, fired or applied entry stayed in the store
+    // for good, and a restart armed or sent it again, adversarial pass 110)
+    try { if (key === TIMERS) this.saveTimers(); else if (key === FORGOTTEN) this.saveForgotten(); else if (this.store.remove) this.store.remove(key); else this.store.save(key, "") }
+    catch (e) {
+      if (!this.dropsLater.has(key)) this.defect(`removing ${key} from the store (retried later): ${e instanceof Error ? e.message : String(e)}`)
+      this.dropsLater.add(key)
+      if (this.dropRetry === undefined) {
+        this.dropRetry = setTimeout(() => {
+          this.dropRetry = undefined
+          const keys = [...this.dropsLater]
+          this.dropsLater.clear()
+          for (const k of keys) this.drop(k)
+        }, 100)
+        ;(this.dropRetry as { unref?: () => void }).unref?.()
+      }
+    }
+  }
+  /** Removals the store refused, retried later. */
+  private readonly dropsLater = new Set<string>()
+  private dropRetry: ReturnType<typeof setTimeout> | undefined
+
+    /** Pending timers (scheduled wires), saved in the store when there is one. */
+  private readonly timers = new Map<string, Timer>()
+  private schedule(to: Address, wire: Wire, at: number): void {
+    const t: Timer = { id: fresh(), at, to, wire }
+    // saved, then armed: a save the store refuses throws before the timer is armed (armed first, a schedule its caller
+    // heard refused fired anyway, adversarial pass 107); inside a turn, saved with it and armed once it is
+    const held = this.holding
+    const write = () => {
+      if (this.stopped || !this.store) return
+      if (this.perKey) { this.store.save(TIMER + t.id, JSON.stringify(t)); held?.undo.push(TIMER + t.id) }
+      else {
+        // (with the turn's timers written before it, not yet armed: written as the armed ones and this one, each write
+        // of a turn setting two left out the one before, and a restart lost it, adversarial pass 110)
+        if (held) held.timers.push(t)
+        this.store.save(TIMERS, JSON.stringify([...this.firing.values(), ...this.timers.values(), ...(held ? held.timers : [t])]))
+        // (a turn refused after this write: the one entry written again without it, or a restart armed the timer of a
+        // turn never applied, pass 109)
+        held?.undoFns.push(() => { this.drop(TIMERS) })
+      }
+    }
+    if (held) { held.writes.push(write); held.sends.push(() => { this.arm(t) }) } else { write(); this.arm(t) }
+  }
+  private arm(t: Timer): void {
+    if (this.timers.has(t.id)) return   // (one a migration interrupted by a crash kept in both forms)
+    this.timers.set(t.id, t)
+    this.wait(t)
+  }
+  /** Wait for `t`, in steps no longer than a timer can be (about 24.8
+   *  days), so a far-off time is not taken as now. */
+  private wait(t: Timer): void {
+    const left = t.at - Date.now()
+    const handle = setTimeout(() => {
+      this.handles.delete(t.id)
+      if (!this.timers.has(t.id)) return
+      if (left > MAX_WAIT) return this.wait(t)
+      // (with every timer due no later, in the order set in this process: two of one time end in the order they were
+      // set, whichever wait the clock let end first, as on TestRuntime, adversarial pass 52)
+      const due = [...this.timers.values()].filter((x) => x.at <= t.at).sort((a, b) => a.at - b.at)
+      // (each stays in the store, as firing, until its wire has been applied and its receiver saved: a crash in
+      // between fires it again after the restart, adversarial pass 103; a sleep's end its actor already heard is
+      // ignored, and a scheduled call is at least once, with its key, as every re-sent request is)
+      for (const x of due) {
+        this.timers.delete(x.id)
+        this.firing.set(x.id, x)
+        const h = this.handles.get(x.id)
+        if (h !== undefined) { clearTimeout(h); this.handles.delete(x.id) }
+        this.queue.push([x.to, x.wire, x.id])
+      }
+      this.run()
+    }, Math.min(Math.max(0, left), MAX_WAIT))
+    this.handles.set(t.id, handle)
+  }
+  private readonly handles = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Stop this system's timers in memory (the store keeps them). */
+  /** Stop this system: its timers in memory (the store keeps them), its running function calls,
+   *  and every delivery and store write from now on (a provider that went must not overwrite
+   *  the store a new one is using). */
+  stop(): void {
+    this.stopped = true
+    for (const h of this.handles.values()) clearTimeout(h); this.handles.clear(); this.timers.clear(); this.firing.clear(); this.forgotten.clear()
+    if (this.dropRetry !== undefined) { clearTimeout(this.dropRetry); this.dropRetry = undefined }
+    if (this.clientsRetry !== undefined) { clearTimeout(this.clientsRetry); this.clientsRetry = undefined }
+    this.blocked.clear()
+    for (const port of this.functionPorts.values()) port.interrupt()
+    this.functionPorts.clear()
+    this.queue.length = 0
+    // its running calls are interrupted (their answers would never come)
+    const open = [...this.listeners.values()]
+    this.listeners.clear()
+    for (const l of open) l.end({ _tag: "Interrupt" })
+  }
+  private stopped = false
+  /** Timers fired whose wires have not been applied yet (still saved with the pending ones). */
+  private readonly firing = new Map<string, Timer>()
+  /** Forgotten requests sent and not yet applied, saved in the store when there is one. */
+  private readonly forgotten = new Map<string, readonly [Address, Wire, string?, number?]>()
+  private saveForgotten(): void { if (!this.stopped) this.store?.save(FORGOTTEN, JSON.stringify([...this.forgotten])) }
+  private saveTimers(): void { if (!this.stopped) this.store?.save(TIMERS, JSON.stringify([...this.firing.values(), ...this.timers.values()])) }
+  /** Invoke a method at a time, durably (fire and forget). */
+  scheduleInvoke(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, at: number, key: string = fresh()): void {
+    const m = methodOf(d, method)
+    this.schedule({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" } }, at)
+  }
+
+  private readonly transport: Transport = {
+    // a created actor's init is recorded in the store at once, inside its creator's turn, so it is
+    // there before the creator's snapshot holding the new id is (a crash between loses nothing);
+    // the actor itself starts from the queue, as every delivery does
+    // (inside a turn, `holding`: its store writes made just before its snapshot is saved, its sends once it is; a store
+    // that refuses one of them refuses the turn, adversarial pass 107)
+    send: (to, wire) => {
+      if (this.stopped) return
+      const held = this.holding
+      const later = (write: (() => void) | undefined, enqueue: () => void) => {
+        if (held) { if (write) held.writes.push(write); held.sends.push(enqueue) } else { write?.(); enqueue() }
+      }
+      // an element to an actor's request: numbered, and kept by its sender until the caller's snapshot holds it, so a
+      // request re-sent after a restart replays it (adversarial pass 107: one sent before the caller saved was lost)
+      // (only with a store: without one there is no restart nor refused turn to replay after, and `save`, which trims
+      // them, writes nothing, so every element a stream between actors yielded stayed in memory until its end, pass 114)
+      if (wire.t === "element" && wire.toCaller && to.kind === "actor" && this.store) {
+        const e = this.emitted.get(wire.handle) ?? { callee: this.current ?? "", base: 0, wires: [] }
+        const numbered = { ...wire, n: e.base + e.wires.length } as Wire
+        e.wires.push(numbered)
+        this.emitted.set(wire.handle, e)
+        return later(undefined, () => { this.queue.push([to, numbered]) })
+      }
+      if (wire.t === "end" && wire.toCaller && to.kind === "actor") this.emitted.delete(wire.handle)
+      // an element or the end to a submitted invocation: numbered, and kept by its sender (in its snapshot) until the
+      // client record holding it is saved; a restored sender sends them again, and the record drops what it has (a
+      // refused save of the record was only logged, and the process ending before the next save lost them: the receipt
+      // missed the element, or waited for ever for the end, adversarial pass 112)
+      if ((wire.t === "element" || wire.t === "end") && wire.toCaller && to.kind === "client" && this.clients.get(to.id)?.durable === true && this.store && this.current !== undefined) {
+        const e = this.toClients.get(wire.handle) ?? { callee: this.current, base: 0, wires: [] }
+        const numbered = wire.t === "element" ? { ...wire, n: e.base + e.wires.filter((w) => w.t === "element").length } as Wire : wire
+        e.wires.push(numbered)
+        this.toClients.set(wire.handle, e)
+        return later(undefined, () => { this.queue.push([to, numbered]) })
+      }
+      // an element an actor sends its request (`send`): numbered, and kept by its sender until the callee's snapshot
+      // holds it (a function's, until the request ends: re-sent, it runs again from the start), so a request re-sent
+      // after a restart is followed by them again (adversarial pass 111: one sent by a turn saved just before the
+      // process ended was lost, and the callee waited for it for ever)
+      if (wire.t === "element" && !wire.toCaller && (to.kind === "actor" || to.kind === "function") && this.store && this.current !== undefined) {
+        const e = this.sent.get(wire.handle) ?? { caller: this.current, fn: to.kind === "function", base: 0, wires: [] }
+        const numbered = { ...wire, n: e.base + e.wires.length } as Wire
+        e.wires.push(numbered)
+        this.sent.set(wire.handle, e)
+        return later(undefined, () => { this.queue.push([to, numbered]) })
+      }
+      // (a request its caller ends itself: its element count goes once the turn is saved; kept, every request a
+      // long-running provider ever made stayed in memory, adversarial pass 108)
+      if (wire.t === "end" && !wire.toCaller) { const hd = wire.handle; later(undefined, () => { this.got.delete(hd) }) }
+      // a created actor's init is recorded in the store inside its creator's turn, before its snapshot
+      if (wire.t === "init" && to.kind === "actor") {
+        const k = INIT + keyOf({ actor: to.actor, key: to.key } as ActorId<string>)
+        return later(() => { if (!this.stopped) { this.store?.save(k, JSON.stringify({ argument: wire.argument })); held?.undo.push(k) } }, () => { this.queue.push([to, wire]) })
+      }
+      // a forgotten request (no caller waits on it, so no recovery re-sends it) is kept in the store, inside its
+      // sender's turn, until its actor has applied it: a crash between the sender's snapshot and the receiver's lost
+      // it (adversarial pass 103); a restart sends it again (at least once, with its key and handle); the entry names
+      // its sender and the turn that made it, so a restart drops one whose turn was never saved (adversarial pass 107)
+      // (so is an interruption of a request to an actor, the end its caller sends: its caller no longer holds the
+      // request, so nothing else sends it again, and a crash between the caller's snapshot and the send left the callee
+      // serving it for ever, adversarial pass 110; sent again, an end of an invocation the callee no longer serves is
+      // ignored)
+      if (((wire.t === "invoke" && wire.replyTo.kind === "void") || (wire.t === "end" && !wire.toCaller)) && to.kind === "actor" && this.store) {
+        const id = fresh()
+        const store = this.store
+        return later(() => {
+          if (this.stopped) return
+          if (this.perKey) { store.save(FORGOT + id, JSON.stringify([to, wire, ...(held?.meta ? [held.meta.sender, held.meta.turn] : [])])); held?.undo.push(FORGOT + id) }
+          else {
+            // (with its sender and turn, as a per-key entry: a restart drops one whose turn was never saved; sent again, an
+            // interruption of a turn never saved ended a request its caller still waits on, adversarial pass 110)
+            this.forgotten.set(id, held?.meta ? [to, wire, held.meta.sender, held.meta.turn] : [to, wire]); try { this.saveForgotten() } catch (e) { this.forgotten.delete(id); throw e }
+            // (a turn refused after this write: the request leaves memory and the one entry, or it stayed in both for
+            // good, never sent, and a restart applied the request of a turn never applied, pass 109)
+            held?.undoFns.push(() => { this.forgotten.delete(id); this.drop(FORGOTTEN) })
+          }
+        }, () => { if (!this.forgotten.has(id)) this.forgotten.set(id, [to, wire]); this.queue.push([to, wire, id]) })
+      }
+      later(undefined, () => { this.queue.push([to, wire]) })
+    },
+    schedule: (to, wire, at) => { this.schedule(to, wire, at) },
+    // (an interrupted sleep: its timer leaves memory and the store once the turn that interrupted it is saved; one
+    // already firing is left to fire, its end ignored)
+    cancel: (to, handle) => {
+      const forget = () => {
+        for (const t of this.timers.values()) {
+          if (t.wire.t !== "end" || t.wire.handle !== handle || t.to.kind !== "actor" || to.kind !== "actor" || t.to.actor !== to.actor || t.to.key !== to.key) continue
+          this.timers.delete(t.id)
+          const h = this.handles.get(t.id)
+          if (h !== undefined) { clearTimeout(h); this.handles.delete(t.id) }
+          this.drop(this.perKey ? TIMER + t.id : TIMERS)
+          return
+        }
+      }
+      if (this.holding) this.holding.sends.push(forget); else forget()
+    },
+    defect: (message) => { this.defect(message) },
+    // (one time for a delivery burst: two timers of one length set in one burst fall due together, whichever
+    // millisecond the clock reached between them, so they end together, as on TestRuntime; but read again after
+    // anything in the burst that took real time, a function's answer, or once more than SLOW_DELIVERY has passed
+    // since it was last read (many short deliveries add up), so a sleep started after it counts from then and
+    // lasts its length, adversarial passes 78 and 79)
+    now: () => this.burstNow ?? Date.now()
+  }
+  /** The time the delivery burst running now began. */
+  private burstNow: number | undefined
+
+  register(impl: Impl): void {
+    this.impls.set(impl.definition.name, impl)
+    // what arrived for this type before it was hosted (as a resend during another type's recovery)
+    const parked = this.parked.get(impl.definition.name)
+    if (parked) { this.parked.delete(impl.definition.name); this.queue.push(...parked) }
+    // (and what a restart re-sends: submitted invocations whose invoke had not reached its actor)
+    if (this.queue.length > 0) this.run()
+  }
+  /** Wires for actor types not hosted yet, by type: delivered when the type is. */
+  private readonly parked = new Map<string, Array<readonly [Address, Wire, string?]>>()
+
+  /** The host of an actor: running, restored from the store, or started (upsert, or a created actor's init). */
+  private host(given: ActorId<string>): ActorHost | undefined {
+    // the key as deliveries spell it (respelled through the definition), whoever asks
+    const id = { actor: given.actor, key: respelled(this.impls.get(given.actor)?.definition, given.key) } as ActorId<string>
+    // an actor whose constructor (init) or restore throws is a defect: it does not exist, and callers hear interruption
+    try { return this.hostOrThrow(id) } catch (e) { this.defect(`starting ${keyOf(id)}: ${e instanceof Error ? e.message : String(e)}`); return undefined }
+  }
+  /** Actors restored once in this process (a store that cannot list its ids: their pending requests re-sent then). */
+  private readonly resumed = new Set<string>()
+  private hostOrThrow(id: ActorId<string>): ActorHost | undefined {
+    const k = keyOf(id)
+    const running = this.hosts.get(k)
+    if (running) return running
+    const impl = this.impls.get(id.actor)
+    if (!impl) return undefined
+    const saved = this.store?.load(k)
+    if (saved !== undefined) {
+      const snap = JSON.parse(saved) as Saved
+      // (what the system keeps with an actor's snapshot: the elements it sent its callers and has not seen held, the
+      // elements its own requests have had)
+      for (const [hd, e] of Object.entries(snap.emitted ?? {})) this.emitted.set(hd, { callee: k, base: e.base, wires: e.wires })
+      for (const [hd, n] of Object.entries(snap.got ?? {})) this.got.set(hd, n)
+      for (const [hd, n] of Object.entries(snap.gotIn ?? {})) this.gotIn.set(hd, { callee: k, n })
+      // (what it sent submitted invocations that their records may not hold: sent again, the records drop what they have)
+      for (const [hd, e] of Object.entries(snap.toClients ?? {})) {
+        if (!this.toClients.has(hd)) this.toClients.set(hd, { callee: k, base: e.base, wires: [...e.wires] })
+        for (const w of e.wires) this.queue.push([{ kind: "client", id: hd }, w])
+      }
+      const h = ActorHost.restore(impl, id, this.transport, snap)
+      this.hosts.set(k, h)
+      const callees = new Map(h.pendingCalls())
+      for (const [hd, e] of Object.entries(snap.sent ?? {})) this.sent.set(hd, { caller: k, fn: callees.get(hd)?.callee.kind === "function", base: e.base, wires: e.wires })
+      // a sleep's timer it no longer waits on (interrupted in a turn whose snapshot was saved, the process dying before
+      // the timer's entry was removed, or set in a turn whose snapshot never was): forgotten, not kept until it falls
+      // due (adversarial pass 108)
+      for (const t of [...this.timers.values()]) if (t.wire.t === "end" && t.wire.toCaller && t.to.kind === "actor" && t.to.actor === id.actor && t.to.key === id.key && !h.waits(t.wire.handle)) this.transport.cancel!(t.to, t.wire.handle)
+      // a store that cannot list its ids: `resume` found no actor as the system started, so an actor's pending requests
+      // are re-sent as it is first restored in this process (at least once, as `resume` does; left, a function call
+      // running when the process ended was never answered, and its invocation waited for ever, adversarial pass 110)
+      if (this.store?.ids === undefined && !this.resumed.has(k)) {
+        this.resumed.add(k)
+        const holding = this.holding, current = this.current
+        this.holding = undefined; this.current = undefined
+        try { for (const [handle, o] of h.pendingCalls()) if (!this.functionPorts.has(handle)) this.resend(h, handle, o.callee) }
+        finally { this.holding = holding; this.current = current }
+      }
+      return h
+    }
+    let start: (() => ActorHost) | undefined
+    if (id.key.startsWith("upsert:")) start = () => ActorHost.start(impl, id, this.transport)
+    else if (this.pendingInit.has(k)) { const a = this.pendingInit.get(k); start = () => ActorHost.start(impl, id, this.transport, a) }
+    else {
+      // a creation recorded before a crash, whose init never arrived
+      const init = id.key.startsWith("create:") ? this.store?.load(INIT + k) : undefined
+      if (init === undefined) return undefined
+      start = () => ActorHost.start(impl, id, this.transport, (JSON.parse(init) as { argument: unknown }).argument)
+    }
+    // its start is a turn: held until its first snapshot is saved, refused (it does not start) if the store refuses it
+    const held = this.hold(k)
+    let h: ActorHost
+    try { h = start() } finally { this.holding = undefined; this.current = undefined }
+    if (!this.commit(h, held)) { this.refused = true; throw new Error("the store refused its first snapshot") }
+    this.pendingInit.delete(k)
+    this.hosts.set(k, h)
+    return h
+  }
+  /** A turn's effects, held while it runs: its store writes, made just before its snapshot is saved, and its sends,
+   *  made once it is. A store that refuses any of it refuses the turn (adversarial pass 107: the caller heard success
+   *  of a turn whose snapshot the store refused, the running actor kept it, and a restart lost it). */
+  private holding: { readonly writes: Array<() => void>; readonly sends: Array<() => void>; readonly undo: Array<string>; readonly undoFns: Array<() => void>; readonly timers: Array<Timer>; meta?: { readonly sender: string; readonly turn: number } } | undefined
+  /** The actor whose turn is running (the sender of what it sends). */
+  private current: string | undefined
+  /** Whether the last start was refused by the store (its delivery is refused, not taken for a missing actor). */
+  private refused = false
+  private hold(k: string) {
+    const held = { writes: [] as Array<() => void>, sends: [] as Array<() => void>, undo: [] as Array<string>, undoFns: [] as Array<() => void>, timers: [] as Array<Timer> }
+    this.holding = held
+    this.current = k
+    return held as NonNullable<LocalSystem["holding"]>
+  }
+  /** Save a turn: its writes, then its snapshot; then its sends. False, with nothing of it kept, if the store refused. */
+  private commit(h: ActorHost, held: NonNullable<LocalSystem["holding"]>): boolean {
+    try {
+      const snap = h.snapshot()
+      held.meta = { sender: keyOf(h.id), turn: snap.turn }
+      for (const w of held.writes) w()
+      this.save(h, snap)
+    } catch (e) {
+      for (const k of held.undo) { try { if (this.store?.remove) this.store.remove(k); else this.store?.save(k, "") } catch { /* left: applied at least once */ } }
+      for (const f of held.undoFns) { try { f() } catch { /* left: applied at least once */ } }
+      this.hosts.delete(keyOf(h.id))
+      // (the elements it numbered go with it: the actor, reloaded, sends them again)
+      for (const [hd, e] of this.emitted) if (e.callee === keyOf(h.id)) this.emitted.delete(hd)
+      for (const [hd, e] of this.sent) if (e.caller === keyOf(h.id)) this.sent.delete(hd)
+      for (const [hd, e] of this.toClients) if (e.callee === keyOf(h.id)) this.toClients.delete(hd)
+      this.defect(`the store refused a turn of ${keyOf(h.id)} (the turn is not applied): ${e instanceof Error ? e.message : String(e)}`)
+      return false
+    }
+    for (const s of held.sends) s()
+    return true
+  }
+  private save(h: ActorHost, snap: HostSnapshot = h.snapshot()): void {
+    if (this.stopped || !this.store) return
+    const k = keyOf(h.id)
+    const pending = h.pendingCalls().map(([hd]) => hd)
+    const got = Object.fromEntries(pending.flatMap((hd) => { const n = this.got.get(hd); return n === undefined ? [] : [[hd, n]] }))
+    // (elements of an invocation this actor no longer serves are no longer needed: its caller ended it, interrupting
+    // it; kept, they stayed in the snapshot for good, adversarial pass 108)
+    for (const [hd, e] of this.emitted) if (e.callee === k && !h.serves(hd)) this.emitted.delete(hd)
+    // (one whose elements its caller holds is kept too, while it is served, for its count: left out, an actor reloaded,
+    // after a refused turn or a restart, numbered its next element from 0 again, and the caller dropped it as one it
+    // had, adversarial pass 108)
+    const emitted = Object.fromEntries([...this.emitted].filter(([, e]) => e.callee === k && (e.wires.length > 0 || e.base > 0)).map(([hd, e]) => [hd, { base: e.base, wires: e.wires }]))
+    // (the elements it sent requests it no longer waits on, and the counts of invocations it no longer serves, go)
+    for (const [hd, e] of this.sent) if (e.caller === k && !h.waits(hd)) this.sent.delete(hd)
+    for (const [hd, e] of this.gotIn) if (e.callee === k && !h.serves(hd)) this.gotIn.delete(hd)
+    // (one whose elements its callee holds is kept too, while it waits on it, for its count: left out, the caller,
+    // reloaded after a restart or a refused turn, numbered its next element from 0 again, and the callee dropped it as
+    // one it had had, adversarial pass 113)
+    const sent = Object.fromEntries([...this.sent].filter(([, e]) => e.caller === k && (e.wires.length > 0 || e.base > 0)).map(([hd, e]) => [hd, { base: e.base, wires: e.wires }]))
+    const gotIn = Object.fromEntries([...this.gotIn].filter(([, e]) => e.callee === k).map(([hd, e]) => [hd, e.n]))
+    // (one whose elements its record holds is kept too, while it is served, for its count: left out, an actor reloaded,
+    // after a restart or a refused turn, numbered its next element from 0 again, and the record dropped it as one it had,
+    // adversarial pass 113; one it no longer serves, with nothing left to send, goes)
+    for (const [hd, e] of this.toClients) if (e.callee === k && e.wires.length === 0 && !h.serves(hd)) this.toClients.delete(hd)
+    const toClients = Object.fromEntries([...this.toClients].filter(([, e]) => e.callee === k && (e.wires.length > 0 || e.base > 0)).map(([hd, e]) => [hd, { base: e.base, wires: e.wires }]))
+    this.store.save(k, JSON.stringify({ ...snap,
+      ...(Object.keys(got).length > 0 ? { got } : {}), ...(Object.keys(emitted).length > 0 ? { emitted } : {}),
+      ...(Object.keys(sent).length > 0 ? { sent } : {}), ...(Object.keys(gotIn).length > 0 ? { gotIn } : {}),
+      ...(Object.keys(toClients).length > 0 ? { toClients } : {}) } satisfies Saved))
+    // (the elements this actor's snapshot now holds leave their senders: a replay starts after them)
+    for (const [hd, n] of Object.entries(got)) {
+      const e = this.emitted.get(hd)
+      if (e && n > e.base) { e.wires = e.wires.filter((w) => ((w as { n?: number }).n ?? 0) >= n); e.base = n }
+    }
+    // (and the elements its callers sent it that it now holds leave them; a function's stay until its request ends)
+    for (const [hd, n] of Object.entries(gotIn)) {
+      const e = this.sent.get(hd)
+      if (e && !e.fn && n > e.base) { e.wires = e.wires.filter((w) => ((w as { n?: number }).n ?? 0) >= n); e.base = n }
+    }
+  }
+  /** Elements sent to actors' requests, by handle: their sender, and those from `base` on (numbered `n`). */
+  private readonly emitted = new Map<string, { readonly callee: string; base: number; wires: Array<Wire> }>()
+  /** Elements and ends sent to submitted invocations, by handle: their sender, and those its record may not hold. */
+  private readonly toClients = new Map<string, { readonly callee: string; base: number; wires: Array<Wire> }>()
+  /** The next element number each of an actor's requests expects, by handle. */
+  private readonly got = new Map<string, number>()
+  /** Elements actors sent their requests (`send`), by handle: their sender, and those from `base` on (numbered `n`). */
+  private readonly sent = new Map<string, { readonly caller: string; readonly fn: boolean; base: number; wires: Array<Wire> }>()
+  /** The next element number each invocation an actor serves expects from its caller, by handle. */
+  private readonly gotIn = new Map<string, { readonly callee: string; readonly n: number }>()
+  /** Deliveries to an actor whose turn the store refused, held (in order) until a retry. */
+  private readonly blocked = new Map<string, Array<readonly [Address, Wire, string?]>>()
+  private retryBlocked(k: string): void {
+    const t = setTimeout(() => {
+      const list = this.blocked.get(k)
+      this.blocked.delete(k)
+      if (!list || this.stopped) return
+      this.queue.unshift(...list)
+      this.run()
+    }, 200)
+    ;(t as { unref?: () => void }).unref?.()
+  }
+  private saveClients(): void { if (!this.stopped) this.store?.saveClients?.(JSON.stringify([...this.clients].filter(([, r]) => r.durable))) }
+  /** Save the client records from a delivery: a save the store refuses is retried later (only logged, an element or an
+   *  outcome it held was lost if the process ended before the next save, adversarial pass 112; until then, the
+   *  invocation's invoke, kept with the stored record, is re-sent by a restart, and its callee keeps its elements). */
+  private saveClientsLater(): void {
+    try { this.saveClients(); this.trimClientElements() }
+    catch (e) {
+      if (this.clientsRetry !== undefined) return
+      this.defect(`saving the client records (retried later): ${e instanceof Error ? e.message : String(e)}`)
+      this.clientsRetry = setTimeout(() => { this.clientsRetry = undefined; if (!this.stopped) this.saveClientsLater() }, 100)
+      ;(this.clientsRetry as { unref?: () => void }).unref?.()
+    }
+  }
+  private clientsRetry: ReturnType<typeof setTimeout> | undefined
+  /** A wire for a submitted call whose outcome its record holds (replayed by a restored sender, or arriving after the
+   *  end): what the sender kept for the record goes, once the record is saved (left, a restored sender's replay was
+   *  dropped and its entry kept in memory and in its snapshot for good, re-sent at every restart; decision 307). */
+  private settled(handle: string): void { if (this.clientsRetry === undefined) this.toClients.delete(handle) }
+  /** What the saved client records hold leaves its senders: an ended record's all, otherwise the elements it has. */
+  private trimClientElements(): void {
+    for (const [hd, e] of this.toClients) {
+      const r = this.clients.get(hd)
+      if (!r || r.outcome !== undefined) { this.toClients.delete(hd); continue }
+      const n = r.elements.length
+      if (n > e.base) { e.wires = e.wires.filter((w) => w.t !== "element" || ((w as { n?: number }).n ?? 0) >= n); e.base = n }
+    }
+  }
+
+  /** Deliver queued wires until none are left. */
+  run(): void {
+    if (this.draining || this.stopped) return
+    this.draining = true
+    this.burstNow = Date.now()
+    try {
+      let steps = 0
+      while (this.queue.length > 0) {
+        // a long burst yields to the event loop (and says so), rather than starving it
+        if (++steps > 100_000) { this.defect("100000 deliveries without a pause: continuing later"); setTimeout(() => this.run(), 0); break }
+        const [to, wire, timer] = this.queue.shift()!
+        // whatever goes wrong delivering one wire is a defect, never the problem of whoever started this drain
+        const began = Date.now()
+        let parked = false
+        try { parked = this.deliver(to, wire, timer) } catch (e) { this.defect(`delivering ${wire.t} to ${JSON.stringify(to)}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`) }
+        // (a fired timer, or a forgotten request, leaves the store once its wire is applied, its receiver saved)
+        if (timer !== undefined && !parked) {
+          // (a store refusing the rewrite of the one entry is a defect here, never an exception out of a timer's callback)
+          try {
+            if (this.firing.delete(timer)) this.drop(this.perKey ? TIMER + timer : TIMERS)
+            else if (this.forgotten.delete(timer)) this.drop(this.perKey ? FORGOT + timer : FORGOTTEN)
+          } catch (e) { this.defect(`removing ${timer} from the store: ${e instanceof Error ? e.message : String(e)}`) }
+        }
+        // (a delivery that took real time moves the burst's clock on: what is set after it counts from now)
+        const after = Date.now()
+        if (after - (this.burstNow ?? began) > SLOW_DELIVERY) this.burstNow = after
+      }
+    } finally { this.draining = false; this.burstNow = undefined }
+    this.notify()
+  }
+  /**
+   * What callers hear (elements, ends), told after the drain, never inside it: a listener resumes the caller's
+   * code, which may call again, submit, or stop the provider; inside the drain its requests would only be queued,
+   * and a stop would drop them (a submitted invocation, its receipt already given, lost).
+   */
+  private readonly notices: Array<() => void> = []
+  private notify(): void {
+    while (this.notices.length > 0 && !this.draining) {
+      const n = this.notices.shift()!
+      try { n() } catch (e) { this.defect(`telling a caller: ${e instanceof Error ? e.stack ?? e.message : String(e)}`) }
+    }
+  }
+  /** Deliver one wire (`kept`: the id under which the store keeps it until applied); true if it was parked. */
+  private deliver(to: Address, wire: Wire, kept?: string): boolean {
+    switch (to.kind) {
+      case "actor": {
+        // the key respelled through its definition (an id may come in an argument, spelled as its sender spelled it)
+        const id = { actor: to.actor, key: respelled(this.impls.get(to.actor)?.definition, to.key) } as ActorId<string>
+        if (wire.t === "init") { if (!this.hosts.has(keyOf(id)) && this.store?.load(keyOf(id)) === undefined) this.pendingInit.set(keyOf(id), wire.argument); this.host(id); return false }
+        const k = keyOf(id)
+        // (behind a delivery the store refused: held, in order, until it is retried)
+        const blocked = this.blocked.get(k)
+        if (blocked) { blocked.push([to, wire, kept]); return true }
+        /** A delivery whose turn the store refused: a call's caller hears interruption; anything else (an element, an
+         *  end, a timer, a forgotten request) is held and retried, the actor reloaded from what the store holds. */
+        // (an invoke re-sent after a restart for an invocation the actor already serves is held and retried too, not
+        // answered interrupted: the actor goes on serving it, and its caller heard interruption of a request still
+        // running, whose outcome was then dropped, adversarial pass 115)
+        let served = false
+        const refuse = (): boolean => {
+          if (wire.t === "invoke" && wire.replyTo.kind !== "void" && !served) { this.queue.push([wire.replyTo, { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true }]); return false }
+          this.blocked.set(k, [[to, wire, kept]]); this.retryBlocked(k); return true
+        }
+        this.refused = false
+        const h = this.host(id)
+        if (!h && this.refused) return refuse()
+        if (!h && !this.impls.has(id.actor)) {
+          const p = this.parked.get(id.actor) ?? []
+          // usually a sibling Layer hosting it in a moment (a restart resuming one type before
+          // another); worth a warning only if it is still not hosted a second later
+          if (p.length === 0) {
+            const t = setTimeout(() => { if (!this.impls.has(id.actor)) Effect.runFork(Effect.logWarning(`actor type ${id.actor} is not hosted (ShemProvider.host): wires for it are held until it is`)) }, 1000)
+            ;(t as { unref?: () => void }).unref?.()
+          }
+          p.push([to, wire, kept]); this.parked.set(id.actor, p); return true
+        }
+        if (!h) {
+          this.defect(`no actor ${keyOf(id)}`)
+          // its caller hears interruption rather than waiting for ever
+          if (wire.t === "invoke") this.queue.push([wire.replyTo, { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true }])
+          return false
+        }
+        this.observer?.({ actor: keyOf(id), wire: wire.t, ...("handle" in wire ? { handle: wire.handle } : {}), ...(wire.t === "invoke" ? { method: wire.method } : {}) })
+        // a request re-sent (a restart) that this actor still serves: the elements it sent and its caller's snapshot
+        // does not hold are sent again (the caller drops those it has, by number)
+        served = wire.t === "invoke" && h.serves(wire.handle)
+        if (wire.t === "invoke" && h.serves(wire.handle)) for (const w of this.emitted.get(wire.handle)?.wires ?? []) this.queue.push([wire.replyTo, w])
+        // an element of a stream whose end has arrived (a request this actor no longer waits on, an invocation it no
+        // longer serves) is dropped here, before any count is kept, as the host would drop it (decision 307: counted, a
+        // late element's number stayed in `got` for good)
+        if (wire.t === "element" && (wire.toCaller ? !h.waits(wire.handle) : !h.serves(wire.handle))) return false
+        // an element its request already had (a replay): dropped
+        // (the count before this delivery is put back if the store refuses its turn: kept, the element, retried, was
+        // taken for one already had and dropped, adversarial pass 108)
+        const gotBefore = wire.t === "element" || wire.t === "end" ? this.got.get(wire.handle) : undefined
+        if (wire.t === "element" && wire.toCaller) {
+          const n = (wire as { n?: number }).n
+          if (n !== undefined) {
+            if (n < (this.got.get(wire.handle) ?? 0)) return false
+            this.got.set(wire.handle, n + 1)
+          }
+        }
+        if (wire.t === "end" && wire.toCaller) this.got.delete(wire.handle)
+        // an element its caller sent that it already had (a replay after a restart): dropped
+        const gotInBefore = wire.t === "element" && !wire.toCaller ? this.gotIn.get(wire.handle) : undefined
+        if (wire.t === "element" && !wire.toCaller) {
+          const n = (wire as { n?: number }).n
+          if (n !== undefined) {
+            if (n < (gotInBefore?.n ?? 0)) return false
+            this.gotIn.set(wire.handle, { callee: k, n: n + 1 })
+          }
+        }
+        const held = this.hold(k)
+        try { h.receive(wire) } finally { this.holding = undefined; this.current = undefined }
+        if (!this.commit(h, held)) {
+          if (wire.t === "element" || wire.t === "end") { if (gotBefore === undefined) this.got.delete(wire.handle); else this.got.set(wire.handle, gotBefore) }
+          if (wire.t === "element" && !wire.toCaller) { if (gotInBefore === undefined) this.gotIn.delete(wire.handle); else this.gotIn.set(wire.handle, gotInBefore) }
+          return refuse()
+        }
+        // a submitted invocation's invoke has reached its actor (now in the actor's snapshot): no more to re-send
+        if (wire.t === "invoke" && wire.replyTo.kind === "client") {
+          const r = this.clients.get(wire.replyTo.id)
+          if (r?.invoke) { delete r.invoke; this.saveClientsLater() }
+        }
+        return false
+      }
+      case "function": {
+        if (wire.t === "call") {
+          let over = false
+          const port = this.executor?.(wire, (answer) => {
+            // (a function's answer comes after real time, even within a burst: the burst's clock is read again)
+            if (this.draining) this.burstNow = Date.now()
+            if (answer.t === "end") { over = true; this.functionPorts.delete(wire.handle) }   // the call is over
+            this.queue.push([wire.replyTo, answer]); this.run()
+          })
+          // (one that ended before its executor returned, failing or dying at once, is not kept: kept, its port stayed
+          // in memory for good, one per such call, pass 109)
+          // (and one that ended so is no missing implementation: that defect was logged for every call answered at once,
+          // adversarial pass 112; the executor reports a missing one itself)
+          if (!port) this.defect(`no implementation for function ${wire.name}`)
+          else if (!over) this.functionPorts.set(wire.handle, port)
+        } else if (wire.t === "element") this.functionPorts.get(wire.handle)?.send(wire.value)
+        else if (wire.t === "end") { this.functionPorts.get(wire.handle)?.interrupt(); this.functionPorts.delete(wire.handle) }
+        return false
+      }
+      case "client": {
+        const r = this.clients.get(to.id)
+        if (!r) return false
+        if (wire.t === "element") {
+          // (one that arrives after its call's end: dropped, decision 307; kept, a submitted record stored it after its
+          // outcome, and every re-attach replayed it)
+          if (r.outcome !== undefined) { this.settled(to.id); return false }
+          // (one the record has, replayed after a restart, numbered by its sender: dropped)
+          const n = (wire as { n?: number }).n
+          if (r.durable && n !== undefined && n < r.elements.length) return false
+          if (r.durable) { r.elements.push(wire.value); this.saveClientsLater() }
+          const l = this.listeners.get(to.id)
+          if (l) this.notices.push(() => l.element(wire.value))
+        }
+        if (wire.t === "end") {
+          const outcome: Exit = wire.exit ?? { _tag: "Interrupt" }
+          // (a second end, replayed by its restored sender: the first is the outcome)
+          if (r.outcome !== undefined) { this.settled(to.id); return false }
+          r.outcome = outcome
+          delete r.invoke
+          if (r.durable) this.saveClientsLater(); else this.clients.delete(to.id)
+          const l = this.listeners.get(to.id)
+          this.listeners.delete(to.id)
+          if (l) this.notices.push(() => l.end(outcome))
+        }
+        return false
+      }
+      case "void": return false
+    }
+    return false
+  }
+
+  /** Recovery: restore the stored actors of a type and re-send their pending requests. */
+  resume(actorType: string): void {
+    for (const k of this.store?.ids?.() ?? []) {
+      // creations recorded before a crash start too (their init never arrived)
+      if (k.startsWith(`${INIT}${actorType}/`)) { this.host({ actor: actorType, key: k.slice(INIT.length + actorType.length + 1) } as ActorId<string>); continue }
+      if (!k.startsWith(`${actorType}/`)) continue
+      const h = this.host({ actor: actorType, key: k.slice(actorType.length + 1) } as ActorId<string>)
+      if (!h) continue
+      // its pending requests (the forgotten requests it left are re-sent as the system starts)
+      for (const [handle, o] of h.pendingCalls()) if (!this.functionPorts.has(handle)) this.resend(h, handle, o.callee)
+    }
+    this.run()
+  }
+
+  /** Re-send a pending request (recovery), then the elements its caller sent it that its callee may not hold. */
+  private resend(h: ActorHost, handle: string, callee: Address): void {
+    h.resend(handle)
+    for (const w of this.sent.get(handle)?.wires ?? []) this.queue.push([callee, w])
+  }
+  /** Create an actor: a fresh key, its constructor argument delivered first. */
+  // (`by`: the caller's definition, whose constructor Schema encodes the argument, as a call's argument is encoded with
+  // the caller's; encoded with the hosted one, a value of another definition that agrees with it on JSON was refused,
+  // a number carried as a string dying as "Expected string", adversarial pass 127)
+  create(name: string, argument: unknown, by?: ActorDefinitionBase<any, any, any>): ActorId<string> {
+    const id = { actor: name, key: `create:${fresh()}` } as ActorId<string>
+    const impl = this.impls.get(name)
+    const ctor = (by ?? impl?.definition)?.constructorSchema
+    const encoded = ctor ? encode(ctor, argument) : argument
+    this.pendingInit.set(keyOf(id), encoded) // as an init wire carries it
+    // recorded in the store as an actor's creation is (`send`), so a restart knows it was created
+    // (not by a stopped system: a provider that went must not write to the store a new one uses)
+    if (!this.stopped) this.store?.save(INIT + keyOf(id), JSON.stringify({ argument: encoded }))
+    this.host(id)
+    this.run() // what its start sent
+    return id
+  }
+  /** Whether an actor exists (running, stored, or an upsert id). */
+  ensure(id: ActorId<string>): boolean { const h = this.host(id); this.run(); return h !== undefined }
+  /** Whether a created id was created (its init recorded), whether or not its actor could start. */
+  created(id: ActorId<string>): boolean { const k = keyOf(id); return this.hosts.has(k) || this.pendingInit.has(k) || this.store?.load(INIT + k) !== undefined }
+
+  /** A trigger from Effect code: an invocation no caller waits on (a refused turn holds and retries it, as any wire no
+   *  caller waits on; opened as a call, a refused turn answered its handle "interrupted" and it was lost, adversarial
+   *  pass 110). */
+  fire(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string): void {
+    if (this.stopped) { this.defect(`a trigger of ${keyOf(id)} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`); return }
+    const m = methodOf(d, method)
+    // (sent as a forgotten request is: kept in the store until its actor has applied it, so a restart sends it again;
+    // only queued, a trigger held behind a refused turn, or parked for a type not yet hosted, was acknowledged and then
+    // lost with the process, adversarial pass 111; a store refusing that write fails the trigger)
+    this.transport.send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" } })
+    this.run()
+  }
+  /** A call from Effect code: open an invocation whose answers reach `events`. */
+  open(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string, durable: boolean, events?: Events): string {
+    const handle = `c-${fresh()}`
+    const m = methodOf(d, method)
+    if (this.stopped) {
+      // a provider used after its scope closed (a Layer provided to one Effect, its clients kept): say so, and end the call
+      this.defect(`a call to ${keyOf(id)} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`)
+      events?.end({ _tag: "Interrupt" })
+      return handle
+    }
+    const to: Address = { kind: "actor", actor: id.actor, key: id.key }
+    const wire: Wire = { t: "invoke", handle, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }
+    // (a submitted one keeps its invoke with its record, durably, until its actor has it: a restart re-sends it)
+    this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire } } : {}) })
+    if (events) this.listeners.set(handle, this.decoding(m, events))
+    // (a submission whose record the store refuses fails, and is forgotten: kept in memory, the next record saved held
+    // it, and a restart applied the invocation its caller had heard fail, adversarial pass 111)
+    if (durable) {
+      try { this.saveClients() } catch (e) { this.clients.delete(handle); this.listeners.delete(handle); throw e }
+    }
+    this.queue.push([to, wire])
+    this.run()
+    return handle
+  }
+  private decoding(m: Definition<Signature>, events: Events): Events {
+    return {
+      element: (v) => events.element(decode(m.schemas.yields, v)),
+      // (an end that does not decode ends the call interrupted, as an actor's request hears it (host.ts), and is a
+      // defect: thrown here, the caller was never told, and waited for ever, pass 114)
+      end: (exit) => {
+        let mapped: Exit
+        try { mapped = mapExit(exit, m.schemas, decode) }
+        catch (e) { this.defect(`the end of ${m.name} does not decode: ${e instanceof Error ? e.message : String(e)}`); mapped = { _tag: "Interrupt" } }
+        events.end(mapped)
+      }
+    }
+  }
+  /** Re-attach to a submitted invocation: its elements so far, then the rest and its end. */
+  // (`method`: the receipt's, which types the call: a receipt holding the handle of another method's invocation, rebuilt
+  // from its parts, is not that invocation, as a handle never submitted is not; it was decoded by the handle's method and
+  // answered that method's outcome, typed as the receipt's, adversarial pass 114)
+  attach(d: ActorDefinitionBase<any, any, any>, method: string, handle: string, events: Events): boolean {
+    // (after stop, as `open`: a defect, and the re-attached call interrupted, not left waiting)
+    if (this.stopped) { this.defect(`a re-attach to ${handle} after its provider stopped (its Layer's scope closed)`); events.end({ _tag: "Interrupt" }); return true }
+    const r = this.clients.get(handle)
+    if (!r?.durable || r.method !== method || r.actor.slice(0, r.actor.indexOf("/")) !== d.name) return false
+    const e = this.decoding(methodOf(d, r.method), events)
+    for (const v of r.elements) e.element(v)
+    if (r.outcome) e.end(r.outcome)
+    else {
+      // several attachments of one receipt each hear the rest and the end
+      const before = this.listeners.get(handle)
+      this.listeners.set(handle, before ? { element: (v) => { before.element(v); e.element(v) }, end: (x) => { before.end(x); e.end(x) } } : e)
+    }
+    return true
+  }
+  /** Send an element to an invocation a client opened (its `receives`). */
+  send(d: ActorDefinitionBase<any, any, any>, handle: string, value: unknown): void {
+    const r = this.clients.get(handle)
+    if (!r) return
+    const [actor, ...rest] = r.actor.split("/")
+    this.queue.push([{ kind: "actor", actor: actor!, key: rest.join("/") }, { t: "element", handle, value: encode(methodOf(d, r.method).schemas.receives, value), toCaller: false }])
+    this.run()
+  }
+  /** Interrupt an invocation a client opened. */
+  interrupt(handle: string): void {
+    const r = this.clients.get(handle)
+    if (!r || r.outcome) return
+    const [actor, ...rest] = r.actor.split("/")
+    this.queue.push([{ kind: "actor", actor: actor!, key: rest.join("/") }, { t: "end", handle, toCaller: false }])
+    this.run()
+  }
+
+  /** A message client for an actor: each message an invocation, seen as a call. */
+  messageClient<D extends ActorDefinitionBase<any, any, any>>(d: D, id: ActorId<string>): MessageClient<MessageOf<D>> {
+    return ((m: AnyMessage) => {
+      const method = methodOf(d, m._tag)
+      let handle: string | undefined
+      const port: InvocationPort = {
+        start: (events, key) => { handle = this.open(d, id, m._tag, m.argument, key ?? fresh(), false, events) },
+        send: (v) => { if (handle) this.send(d, handle, v) },
+        interrupt: () => { if (handle) this.interrupt(handle) }
+      }
+      const streams = method.schemas.yields.ast._tag !== "Never" || method.schemas.receives.ast._tag !== "Never"   // (by the AST: an annotated Schema.Never is another object)
+      return streams ? channelCall(port) : effectCall(port)
+    }) as never
+  }
+  /** The engine tree of a running actor (tests, tools). */
+  tree(id: ActorId<string>) { return this.hosts.get(keyOf(id))?.tree() }
+  /** The ids of the actors running here. */
+  ids(): ReadonlyArray<string> { return [...this.hosts.keys()] }
+}
+void showId

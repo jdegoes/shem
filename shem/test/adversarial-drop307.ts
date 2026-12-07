@@ -1,0 +1,312 @@
+/**
+ * Decision 307: a stream's elements are delivered at least once until its end arrives; an element that arrives after
+ * its end is dropped, on every provider. Each case delivers a stream's end before its last element, the reordering
+ * injected at the transport (a test hook on the in-process system's delivery, on TestRuntime's queue, or on the HTTP
+ * response's lines), never through the public API's types, and checks that the element is dropped: no handler runs for
+ * it, `done` (or the caller's end) runs exactly once, no defect is logged, and nothing of it is left stored (snapshots,
+ * the system's element counts `got`/`gotIn`, its kept elements `emitted`/`sent`/`toClients`, client records).
+ *
+ * Generation (decision 289): the dimensions are the direction (an element yielded to a parent actor, to an Effect
+ * call, to a receipt, or sent to a request), the provider (memory, memory-durable, SQLite, TestRuntime, Http) and
+ * whether the provider restarts between the end and the late element; every applicable combination runs (the product
+ * is small), and coverage is reported per shape. Not applicable: a restart without a store (memory, TestRuntime,
+ * Http); receipts on TestRuntime and Http (neither has them); Http's actors other than through a call (they run on
+ * the memory provider behind it); TestRuntime's calls (a client hears its elements at once, not through the queue).
+ *
+ * Before decision 307 the in-process system counted a late element yielded to an actor's request (`got`, internal/
+ * local.ts) and kept the count for good, and stored a late element in a submitted call's record after its outcome,
+ * so every re-attach replayed it.
+ */
+import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
+import * as Ch from "effect/Channel"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Actor, Child, Http, Invocation, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { SYSTEM } from "../src/shem/internal/launch.js"
+import type { LocalSystem } from "../src/shem/internal/local.js"
+import type { Address, Wire } from "../src/shem/internal/host.js"
+import { Coverage, dimension, product } from "./properties/shapes-core.js"
+
+let failed = false
+const quiet = Logger.layer([])
+
+// ---------------------------------------------------------------- the actors
+
+/** The values Sink's `received` handler ran for (a handler that runs after its invocation's end would add 2; a set, as
+ *  the engine may run a handler more than once in a turn). */
+const RECEIVED = new Set<number>()
+const Src = Actor.define("drop307src", { methods: { feed: { argument: Schema.Number, yields: Schema.Number, result: Schema.Number }, poke: {} } })
+const src = Actor.implement(Src)({
+  methods: {
+    // (every element and the end in one turn: they leave together, the last element just before the end)
+    feed: ({ argument, emit, succeed }) => [...Array.from({ length: argument }, (_, i) => emit(i + 1)), succeed(argument)],
+    // (a later turn: its snapshot is saved again, without what it kept for streams that have ended)
+    poke: ({ succeed }) => [succeed()]
+  }
+})
+const Par = Actor.define("drop307par", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
+const par = Actor.implement(Par)({
+  state: Schema.Array(Schema.String), init: () => [],
+  children: { w: Child.one(Src.methods.feed) },
+  on: {
+    yielded: { w: ({ state, input }) => ({ state: [...state, `yielded ${input.value}`] }) },
+    done: { w: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] }) }
+  },
+  methods: { go: ({ call }) => [call("w", 2, Actor.upsert(Src)())], report: ({ state, succeed }) => [succeed(state)] }
+})
+const Sink = Actor.define("drop307sink", { methods: { take: { receives: Schema.Number, result: Schema.Number } } })
+const sink = Actor.implement(Sink)({
+  methods: {
+    // (it ends on the first element it receives: the second arrives after the end)
+    take: Child.invocation(Sink.methods.take, { on: { received: ({ input, succeed }) => { RECEIVED.add(input.value); return [succeed(input.value)] } } })
+  }
+})
+const Snd = Actor.define("drop307snd", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
+const snd = Actor.implement(Snd)({
+  state: Schema.Array(Schema.String), init: () => [],
+  children: { s: Child.one(Sink.methods.take), t: Child.one(Timer.Sleep) },
+  on: {
+    done: {
+      // (once the request is open: both elements in one turn)
+      t: ({ children, send }) => children.s ? [send(children.s, 1), send(children.s, 2)] : [],
+      s: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] })
+    }
+  },
+  methods: { go: ({ call }) => [call("s", undefined, Actor.upsert(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
+})
+
+// ---------------------------------------------------------------- the shapes
+
+const DIRECTIONS = ["yield to a parent", "yield to a call", "yield to a receipt", "send to a request"] as const
+const PROVIDERS = ["memory", "memory-durable", "SQLite", "TestRuntime", "Http"] as const
+const RESTARTS = ["no restart", "restart between the end and the element"] as const
+type Direction = typeof DIRECTIONS[number]
+type Prov = typeof PROVIDERS[number]
+type Restart = typeof RESTARTS[number]
+const dims = [dimension("direction", DIRECTIONS), dimension("provider", PROVIDERS), dimension("restart", RESTARTS)]
+const applicable = (d: Direction, p: Prov, r: Restart): boolean => {
+  if (r !== "no restart" && p !== "memory-durable" && p !== "SQLite") return false
+  if (p === "Http") return d === "yield to a call"
+  if (p === "TestRuntime") return d === "yield to a parent" || d === "send to a request"
+  return true
+}
+
+// ---------------------------------------------------------------- the reordering (a test hook on the in-process system)
+
+type Item = readonly [Address, Wire, string?]
+interface Hold { held: Item | undefined; released: boolean; heldHandle?: string }
+/** Hold the last element (value 2) of the direction's stream when the system delivers it, and deliver it right after
+ *  the end of its invocation (the same handle) is delivered; `keep`: hold it past the end (a restart delivers it). */
+const reorder = (sys: LocalSystem, d: Direction, keep: boolean): Hold => {
+  const s = sys as unknown as { deliver: (to: Address, wire: Wire, kept?: string) => boolean; queue: Array<Item> }
+  const original = s.deliver.bind(sys)
+  const hold: Hold = { held: undefined, released: false }
+  const late = (to: Address, w: Wire): boolean => w.t === "element" && w.value === 2 && (
+    d === "yield to a parent" ? w.toCaller && to.kind === "actor"
+      : d === "send to a request" ? !w.toCaller && to.kind === "actor"
+        : w.toCaller && to.kind === "client")
+  s.deliver = (to, wire, kept) => {
+    if (hold.held === undefined && !hold.released && late(to, wire)) { hold.held = [to, wire, kept]; hold.heldHandle = wire.t === "element" ? wire.handle : undefined; return false }
+    const parked = original(to, wire, kept)
+    // (the end of that invocation, toward its caller: the held element follows it)
+    if (wire.t === "end" && wire.toCaller && hold.held !== undefined && wire.handle === hold.heldHandle && !hold.released) {
+      hold.released = true
+      if (!keep) { s.queue.push(hold.held); hold.held = undefined }
+    }
+    return parked
+  }
+  return hold
+}
+/** Deliver a held element on a (restarted) system. */
+const inject = (sys: LocalSystem, item: Item): void => {
+  const s = sys as unknown as { queue: Array<Item>; run: () => void }
+  s.queue.push(item)
+  s.run()
+}
+
+// ---------------------------------------------------------------- what is left
+
+type StoreSvc = ShemProvider.Store["Service"]
+const mapStore = (): StoreSvc => {
+  const m = new Map<string, string>()
+  let clients: string | undefined
+  return { save: (k, v) => { m.set(k, v) }, load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => { m.delete(k) }, saveClients: (j) => { clients = j }, loadClients: () => clients }
+}
+/** What the system and its store still hold of streams that have all ended: should be nothing. */
+const leftovers = (sys: LocalSystem, store: StoreSvc | undefined): Array<string> => {
+  const out: Array<string> = []
+  const s = sys as unknown as Record<string, Map<string, unknown>>
+  for (const k of ["got", "gotIn", "emitted", "sent", "toClients", "listeners", "functionPorts"]) {
+    const m = s[k]
+    if (m && m.size > 0) out.push(`the system's ${k} holds ${JSON.stringify([...m.keys()])}`)
+  }
+  if (sys.defects.length > 0) out.push(`defects: ${sys.defects.join(" | ").slice(0, 400)}`)
+  if (!store) return out
+  for (const id of store.ids?.() ?? []) {
+    const v = store.load(id)
+    if (v === undefined || v === "") continue
+    if (id.startsWith("~timer/") || id.startsWith("~forgotten/")) { out.push(`the store keeps ${id}`); continue }
+    if (id.startsWith("~") || id.startsWith("shem-init:")) continue
+    const saved = JSON.parse(v) as Record<string, unknown>
+    for (const k of ["got", "gotIn", "emitted", "sent", "toClients"]) if (saved[k] !== undefined) out.push(`${id}'s snapshot keeps ${k}: ${JSON.stringify(saved[k])}`)
+    for (const k of ["outgoing", "incoming"]) if (Object.keys(saved[k] as object).length > 0) out.push(`${id}'s snapshot keeps ${k}: ${Object.keys(saved[k] as object).join(", ")}`)
+  }
+  return out
+}
+/** A submitted call's stored record: the elements it holds. */
+const storedRecords = (store: StoreSvc): Array<{ elements: Array<unknown>; outcome?: unknown }> => {
+  const j = store.loadClients?.()
+  return j ? (JSON.parse(j) as Array<[string, { elements: Array<unknown>; outcome?: unknown }]>).map(([, r]) => r) : []
+}
+
+// ---------------------------------------------------------------- one case on memory, memory-durable or SQLite
+
+const dir = mkdtempSync(join(tmpdir(), "shem-drop307-"))
+let files = 0
+const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>> => Effect.gen(function* () {
+  const restart = r !== "no restart"
+  const storeScope = yield* Scope.make()
+  const store: StoreSvc | undefined = p === "memory" ? undefined
+    : p === "memory-durable" ? mapStore()
+      : Context.get(yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, `s${++files}.db`)), storeScope), ShemProvider.Store)
+  const layer = () => ShemProvider.host(src, par, sink, snd).pipe(
+    Layer.provideMerge(store ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, store))) : ShemProvider.memory), Layer.provide(quiet))
+  let scope = yield* Scope.make()
+  let ctx = yield* Layer.buildWithScope(layer(), scope)
+  const sysOf = () => (Context.get(ctx, ShemProvider.ShemProvider) as unknown as Record<symbol, LocalSystem>)[SYSTEM]!
+  const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
+  const wrong: Array<string> = []
+  RECEIVED.clear()
+  const hold = reorder(sysOf(), d, restart)
+  let heard: ReadonlyArray<unknown> = []
+  let attachLater: Effect.Effect<ReadonlyArray<unknown>, unknown, any> | undefined
+  const body = Effect.gen(function* () {
+    if (d === "yield to a parent") yield* inCtx(Effect.flatMap(Actor.client(Par)(), (c) => c.go()))
+    if (d === "send to a request") yield* inCtx(Effect.flatMap(Actor.client(Snd)(), (c) => c.go()))
+    if (d === "yield to a call") heard = yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => Ch.runCollect(c.feed(2))))
+    if (d === "yield to a receipt") {
+      const receipt = yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => c.feed.submit(2)))
+      attachLater = Effect.flatMap(Invocation.attach(Src)(receipt), (call) => Ch.runCollect(call))
+    }
+    yield* Effect.sleep(50)
+    if (!hold.released) wrong.push("the control: the end of the stream was never delivered after its held element")
+    if (restart) {
+      yield* Scope.close(scope, Exit.void)
+      scope = yield* Scope.make()
+      ctx = yield* Layer.buildWithScope(layer(), scope)
+      yield* Effect.sleep(20)
+      if (hold.held) inject(sysOf(), hold.held); else wrong.push("the control: nothing was held for the restart")
+      yield* Effect.sleep(20)
+    }
+    if (attachLater) heard = yield* inCtx(attachLater)
+    yield* Effect.sleep(30)
+    const report = d === "yield to a parent" ? yield* inCtx(Effect.flatMap(Actor.client(Par)(), (c) => c.report()))
+      : d === "send to a request" ? yield* inCtx(Effect.flatMap(Actor.client(Snd)(), (c) => c.report())) : []
+    yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => c.poke()))
+    yield* Effect.sleep(30)
+    // the element is dropped, and the end heard exactly once
+    if (d === "yield to a parent" && JSON.stringify(report) !== JSON.stringify(["yielded 1", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(report)}, not ["yielded 1","done 2"]`)
+    if (d === "send to a request") {
+      if (JSON.stringify(report) !== JSON.stringify(["done 1"])) wrong.push(`the sender heard ${JSON.stringify(report)}, not ["done 1"]`)
+      if (JSON.stringify([...RECEIVED]) !== "[1]") wrong.push(`the request's received handler ran for ${JSON.stringify([...RECEIVED])}, not [1]`)
+    }
+    if ((d === "yield to a call" || d === "yield to a receipt") && JSON.stringify(heard) !== "[1]") wrong.push(`the caller heard ${JSON.stringify(heard)}, not [1]`)
+    if (d === "yield to a receipt" && store) {
+      const recs = storedRecords(store)
+      if (recs.length !== 1 || JSON.stringify(recs[0]!.elements) !== "[1]" || recs[0]!.outcome === undefined) wrong.push(`the stored record: ${JSON.stringify(recs)}`)
+    }
+    wrong.push(...leftovers(sysOf(), store))
+  })
+  const exit = yield* Effect.exit(Effect.timeout(body, "20 seconds"))
+  if (Exit.isFailure(exit)) wrong.push(`ended ${String(exit.cause).split("\n")[0]}`)
+  yield* Scope.close(scope, Exit.void)
+  yield* Scope.close(storeScope, Exit.void)
+  return wrong
+}) as Effect.Effect<Array<string>>
+
+// ---------------------------------------------------------------- one case on TestRuntime (the reordering on its queue)
+
+const onTestRuntime = (d: Direction): Array<string> => {
+  const wrong: Array<string> = []
+  RECEIVED.clear()
+  const rt = new TestRuntime().register(src).register(par).register(sink).register(snd)
+  // (its queue's entries are enqueued through `deliver`: the last element, value 2, held, and enqueued after the next
+  // end; the queue's guard then drops it, as a provider's host does)
+  const q = rt as unknown as { deliver: (to: string, message: { _tag: string; value?: unknown }, front?: boolean, guard?: string) => void }
+  const original = q.deliver.bind(rt)
+  let held: Parameters<typeof original> | undefined, released = false
+  q.deliver = (to, message, front, guard) => {
+    if (!released && held === undefined && message._tag === "Element" && message.value === 2) { held = [to, message, front, guard]; return }
+    original(to, message, front, guard)
+    if (!released && held !== undefined && message._tag === "Ended") { released = true; original(...held) }
+  }
+  const id = d === "yield to a parent" ? Actor.upsert(Par)() : Actor.upsert(Snd)()
+  if (d === "yield to a parent") rt.invoke(Actor.upsert(Par)(), Par.methods.go, undefined)
+  else rt.invoke(Actor.upsert(Snd)(), Snd.methods.go, undefined)
+  rt.run()
+  rt.advance(0)
+  rt.run()
+  if (!released) wrong.push("the control: the end was never enqueued after the held element")
+  const state = rt.state(id).state
+  if (d === "yield to a parent" && JSON.stringify(state) !== JSON.stringify(["yielded 1", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(state)}`)
+  if (d === "send to a request") {
+    if (JSON.stringify(state) !== JSON.stringify(["done 1"])) wrong.push(`the sender heard ${JSON.stringify(state)}`)
+    if (JSON.stringify([...RECEIVED]) !== "[1]") wrong.push(`the request's received handler ran for ${JSON.stringify([...RECEIVED])}`)
+  }
+  for (const a of rt.ids()) if (rt.paths(a).length > 0) wrong.push(`${a.actor} keeps nodes ${rt.paths(a).join(", ")}`)
+  const open = [...rt.routes].filter(([, r]) => r.open && r.callee.kind !== "void")
+  if (open.length > 0) wrong.push(`open routes: ${open.map(([h]) => h).join(", ")}`)
+  if (rt.defects.length > 0) wrong.push(`defects: ${rt.defects.join(" | ")}`)
+  return wrong
+}
+
+// ---------------------------------------------------------------- one case on Http (the reordering on the response's lines)
+
+const onHttp = (): Effect.Effect<Array<string>> => Effect.gen(function* () {
+  const wrong: Array<string> = []
+  const scope = yield* Scope.make()
+  const server = yield* Layer.buildWithScope(ShemProvider.host(src).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)), scope)
+  const handle = yield* Effect.provide(Http.handler(Src), server)
+  let swapped = false
+  // (the NDJSON body read whole, and the end line moved before the last element's line)
+  const fetchReordered = async (input: string, init: RequestInit): Promise<Response> => {
+    const res = await handle(new Request(input, init))
+    const lines = (await res.text()).split("\n").filter((l) => l !== "")
+    const lastElement = lines.map((l, i) => [l, i] as const).filter(([l]) => l.startsWith("{\"element\"")).pop()
+    if (lastElement !== undefined && lastElement[1] === lines.length - 2) { lines.splice(lastElement[1], 1); lines.push(lastElement[0]); swapped = true }
+    return new Response(lines.map((l) => l + "\n").join(""), { status: res.status, headers: res.headers })
+  }
+  const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Src] }).pipe(Layer.provideMerge(Http.provider("http://drop307.test", { fetch: fetchReordered as typeof fetch }))), scope)
+  const exit = yield* Effect.exit(Effect.timeout(Effect.provide(Effect.flatMap(Actor.client(Src)(), (c) => Ch.runCollect(c.feed(2))), client), "10 seconds"))
+  if (!swapped) wrong.push("the control: the response's lines were not reordered")
+  if (Exit.isFailure(exit)) wrong.push(`the call ended ${String(exit.cause).split("\n")[0]}`)
+  else if (JSON.stringify(exit.value) !== "[1]") wrong.push(`the caller heard ${JSON.stringify(exit.value)}, not [1]`)
+  wrong.push(...leftovers((Context.get(server, ShemProvider.ShemProvider) as unknown as Record<symbol, LocalSystem>)[SYSTEM]!, undefined))
+  yield* Scope.close(scope, Exit.void)
+  return wrong
+}) as Effect.Effect<Array<string>>
+
+// ---------------------------------------------------------------- the pass
+
+const silently = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.suspend(() => {
+  const saved = { log: console.log, error: console.error }
+  console.log = () => {}; console.error = () => {}
+  return Effect.ensuring(e, Effect.sync(() => { Object.assign(console, saved) }))
+})
+await Effect.runPromise(Effect.gen(function* () {
+  const coverage = new Coverage("drop307", dims, () => { failed = true })
+  const rows = product(dims).filter((row) => applicable(row["direction"] as Direction, row["provider"] as Prov, row["restart"] as Restart))
+  const failures: Array<string> = []
+  for (const row of rows) {
+    coverage.saw(row)
+    const d = row["direction"] as Direction, p = row["provider"] as Prov, r = row["restart"] as Restart
+    const wrong = p === "TestRuntime" ? onTestRuntime(d) : p === "Http" ? yield* silently(onHttp()) : yield* silently(onLocal(d, p, r))
+    if (wrong.length > 0) failures.push(`${d} / ${p} / ${r}:\n    ${wrong.join("\n    ")}`)
+  }
+  if (failures.length === 0) console.log(`ok - DROP306 an element that arrives after its stream's end is dropped: no handler after done, done once, no defect, nothing stored (every applicable shape: ${rows.length} cases)`)
+  else { failed = true; console.log(`not ok - DROP306 an element after its stream's end is dropped (${failures.length} of ${rows.length} cases fail)\n  ${failures.join("\n  ")}`) }
+  coverage.report()
+}))
+rmSync(dir, { recursive: true, force: true })
+process.exit(failed ? 1 : 0)

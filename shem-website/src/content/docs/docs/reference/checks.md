@@ -1,0 +1,122 @@
+---
+title: Compile-time checks
+description: What the TypeScript compiler refuses in a Shem program, grouped by topic, and how to read the errors it prints.
+---
+
+Shem infers every type from values, so most mistakes surface when you
+compile, not when you run. This page groups what the compiler rejects and
+explains how to read its errors.
+
+```ts
+const Counter = Actor.define("counter", {
+  methods: { next: { reslt: Schema.Number } }
+  //                 ^ "reslt" is not a key here (a misspelling?)
+})
+```
+
+## Reading TypeScript errors
+
+TypeScript prints the whole type it was checking, so an error can run to
+hundreds of characters. Its last lines say what is wrong:
+
+- `"sell" is not assignable to type "buy"`: a `Child.invocation` built for
+  another method.
+- `NotInChildren<"price">`: declare the function in `children`.
+- `Unrouted` is not assignable to `Out`: no child awaits this actor request;
+  `.forget()` it, or declare a child.
+- `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
+  `never`: provide that implementation where the program runs.
+- `"reslt" is not a key here (a misspelling?)`: a key a definition does not
+  have.
+- `"nxt" is not a method of counter`: an implementation's method key the
+  definition does not have.
+
+## Definitions and values
+
+- A wrong argument, element, result or error type.
+- A misspelled key in a definition.
+- A Schema that needs services to decode or encode, in a definition or an
+  implementation. Annotate `Schema.Codec<T, E>`, not `Schema.Schema<T>`.
+- A function named `shem.…` or `create:…`, which are Shem's own names.
+
+## Implementations
+
+- An implementation's method key that names no method.
+- A `state` that is not a Schema, a `state` Schema without `init` (unless
+  null is one of its values), and an `init` without a `state`.
+- An output not built by an operation.
+- `fail` on an invocation that declares no error.
+- `succeed` at the actor itself, which has no invocation to end, and a
+  handle (`caller`, `callee`) a node does not have.
+- An `Actor.Implementation<D, ST, S>` annotation on an implementation whose
+  invocation children make requests, since it would erase them. Bound a
+  helper's argument by `Actor.AnyImplementation<D>` instead.
+
+## Children and requests
+
+- A request to an actor's method without an actor id, or with the id of
+  another actor; a function request with an id.
+- `client(id)` with an id whose actor type is unknown: it offers no
+  methods.
+- A request through `client` to a child built for another definition of
+  that name.
+- A missing or wrong `startWith` for a linked child.
+- A children record, or `Child.modes` cases, whose keys are not all string
+  literals: a pattern such as `` `c${string}` ``, a number, or `string`.
+  Use `Child.many` under one key for any number of children.
+- A linked child that is not a request, or a `Child.modes` case that is an
+  invocation node.
+- A child's scope that its ancestors do not provide, and a `uses` the actor
+  does not provide.
+
+## Running and hosting
+
+- Running a program whose actors need a function or actor that is not
+  available, or running it without a provider. Availability is by
+  definition: a different definition of the same name does not count.
+- Hosting two implementations of one actor type.
+- Hosting what `Actor.implement` did not make, such as a spread copy, and a
+  union of implementations.
+- A provider's `serve` (Cloudflare, Golem) whose actors call a function its
+  `functions` Layer does not implement.
+
+## Functions, policies and tools
+
+- A function given where an actor's method is expected, or a method where a
+  function is (`Fn.implement`, `Fn.client`, `Http.handler`, `Actor.tool`).
+- A policy on a streaming function, or a retry schedule written for another
+  error type than the function's.
+- A tool name used twice.
+
+## Checked when built
+
+Some mistakes are visible only to the run time, and Shem refuses them when
+the implementation, Layer or node is built. Among them:
+
+- a different definition hosted under a name already hosted;
+- two children awaiting one name with different signatures;
+- a handler that could never run.
+
+## Limits of the checks
+
+:::note[Generic helpers]
+Helpers generic in a name get the same checks once used, but TypeScript
+cannot tell whether a name constrained only as `string` is another name
+in a list, so the duplicate checks do not reduce. Constrain such a name to
+a pattern of its own, such as `` `reviewer.${string}` ``.
+:::
+
+- Give definitions literal names. Definitions whose names are not one
+  literal share evidence, so one's implementation satisfies another's
+  requirement in the types.
+- A definition typed as a union is one of its members at run time. Its
+  clients offer only the methods every member has, and
+  `Actor.attach`, `Invocation.attach` and `Actor.tools` give nothing for
+  it.
+- The types read children twelve levels deep.
+
+## See also
+
+- [Definitions](/docs/concepts/definitions/) and
+  [Implementations](/docs/concepts/implementations/) show correct code.
+- [Names](/docs/reference/names/) lists the naming rules `define` enforces.

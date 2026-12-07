@@ -1,0 +1,241 @@
+# Shem on Golem
+
+The Golem provider for Shem, as a Golem application: Shem actors and
+functions run inside a Golem component built with the Golem Effect SDK.
+
+## How Shem maps onto Golem
+
+Golem runs one invocation per agent at a time and recovers agents itself,
+so (see `src/shem-golem.ts` and decision 145):
+
+| Shem | Golem |
+| --- | --- |
+| an actor (definition `D`, id key `k`) | agent `Shem<D>` with id `{ key: k }` |
+| one input to an actor | a `deliver(wire)` invocation that never blocks |
+| the actor's state and routes | the agent's snapshot (every invocation) |
+| a request to another actor | a trigger of its `deliver` |
+| a function call | a `ShemFunction` worker agent, answering by trigger |
+| a timer (`Timer.Sleep`) | a scheduled `deliver` (ties kept in order) |
+| a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
+| a streaming method, from outside | `ShemCall.stream`, live |
+| `Budget` | quota tokens (`budget`: reserve, then commit) |
+| an actor in another component | the same agent shape, reached by name |
+| recovery, retries | Golem's own |
+
+## Use
+
+```ts
+// src/main.ts
+import { serve } from "./shem-golem.js"
+import { counter, desk, price } from "./app.js"
+
+serve({ actors: [counter, desk], functions: price })
+```
+
+`serve`'s types check that `functions` implements every function the
+actors call and needs at most Golem's host services (`RetryClient`,
+`QuotaClient`, ...; provide others, such as `budget`, first). Actors they
+create may live in another component (`src/serve-types.ts` holds the
+checks), and that a native harness's tool checks hold (no name used
+twice, no tool bound to an actor whose method is not the tool's).
+
+Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
+`install-links`); effect is pinned to the Golem Effect SDK's version
+(4.0.0), which Shem accepts as a peer.
+
+## Permission cards
+
+Each actor agent type runs under a least-privilege card derived from the
+whole application (`src/cards.ts`): it may read `GOLEM_AGENT_ID`, invoke
+`deliver` on exactly the actor types it requests, creates or is requested
+by (and itself, for timers), invoke the function worker only if it calls
+functions, and push to inboxes only if it streams. One actor cannot know
+who will call it, but the application can: its callers are the
+implementations that request or create it. A forgotten call
+(`.forget()`, with no child to await it) is not among an actor's
+requirements: a component lists the types such calls reach (`reaches` in
+`scripts/cards.ts`), or Golem denies them. `npm run cards` prints the
+cards for `golem.yaml`; `test.sh` fails if they are stale. Verified on a
+local server: with the cards, every check passes; with the meter's
+function grant removed, Golem denies its call to the worker (`Denied` in
+the agent's oplog). Helper agents keep Golem's default card. That
+includes `ShemFunction`, which runs function implementations: model calls
+and tools do their I/O there, so restricting it is the application's
+call (a card per worker, in `golem.yaml`), not one Shem can derive.
+
+## Several components
+
+Every Shem actor agent has the same shape (`Shem<Name>`, id `{ key }`,
+`deliver`), so a component reaches actors of types served elsewhere by
+name, and ids stay location transparent. Each component serving Shem
+names its helper agents with a `scope` (`serve({ actors, scope: "other" })`
+gives `ShemOtherCall`, `ShemOtherFunction`, `ShemOtherInbox`). This app's
+`other/` component serves a `relay` that calls the main component's
+`counter`; the `cross-component` check covers it. It also serves a
+`poker`, which writes to a workspace given its id in an argument: a
+component without a type's definition spells its keys by sorting their
+JSON, so the serving component respells a key through the definition and
+passes the wire to the agent so named (`other-component-key`). Its
+`otick` streams: the main component's router answers it as NDJSON, as it
+does its own (`other-component-stream`), and answers 404 for an actor
+type no component serves (`unknown-actor-type`). A
+multi-component Golem app keeps one source directory and `tsconfig.json`
+per component and shares the root `package.json`.
+
+## Functions
+
+Each function call runs in its own `ShemFunction` worker agent (Effects and
+streaming functions alike, through Shem's `executeCall`), so its `functions`
+Layer is built per call: keep state in actors or Golem services, not in a
+function's Layer. Its build may not fail (`serve` takes a Layer with no
+error, where Cloudflare's and Cluster's take one that may fail): provide a
+failing one's error before. Through a helper generic over the whole actor
+list (`<As extends ReadonlyArray<AnyActorImpl>>`) `serve`'s checks read
+nothing (TypeScript reads the list's needs through its constraint): call
+`serve` with the list itself (Cloudflare's and Cluster's refuse such a
+helper outright). A harness runs here: its model turns are streaming
+function calls (the `harness` check). A harness with a workspace uses
+`Workspace.files`, whose files are the workspace agent's state (no shell
+runs in a component): the `scribe` and `workspace` checks.
+
+What a caller sends a running function (its `receives`) goes to a
+`ShemFunctionInput` agent per call (`push`, `cancel`, `read`): the worker
+polls it every 50 ms for new elements and for interruption, since an agent
+cannot be called while it is busy (the `receives` check).
+
+## Policies
+
+Shem's own policies (`Policy.retry`, timeouts) run inside the function
+worker, as Effects. A function definition may also name a Golem host
+retry policy in its metadata; its calls run under it (`Retry.withPolicy`):
+
+```ts
+const Price = Fn.define("price", {
+  argument: { item: Schema.String }, result: Schema.Number,
+  meta: { golem: { retry: Retry.NamedPolicy.named("price-transient",
+    Retry.Policy.exponential(Duration.millis(100), 2).maxRetries(3)) } }
+})
+```
+
+The policy is a function's only (`Meta.Function`): an actor's methods
+run in its agent, so a method's `meta` refuses it.
+
+Timers that tie end in the order set (the `pairtwo` and `ptrio`
+checks), and a sleep lost to a race, or a creation removed or crashed
+before it began, sends nothing to cancel (the `racer`, `pmaker` and
+`pcrash` checks); a fractional sleep ends (`timer-frac`). Golem keeps
+no order between deliveries due at one millisecond, so each agent keeps
+its timers in its state and fires those due by time, then arrival.
+Decision 293 makes no order a guarantee, so `xorder` checks only that
+timers set by different senders all end. Golem refuses an
+agent's call to itself, so what an agent sends itself (a call to its own
+method, say) is delivered in the same invocation (`selfcall`), at most
+1000 per invocation, so an actor driving itself still lets callers in
+(`spin-stop-lands`). An argument left out (no body) goes as its Schema
+writes undefined, so one whose values include null too arrives as
+undefined, not null (`void-member-no-body`), through a waiter of another
+component too, which sends no argument at all for the serving agent to
+write (`void-member-other-waiter`).
+
+The end-to-end `function` check proves the policy is in force inside the
+call. It governs what Golem retries: traps, such as a failure to answer
+the caller, which make Golem replay the worker. An implementation's own
+failure or crash is the call's outcome (spec §7): an error the caller
+handles, or a defect that ends the call as interrupted. To retry those,
+use `Policy.retry`.
+
+`budget` provides Shem's `Budget` over Golem quota tokens: give it to
+function implementations (`charge.pipe(Layer.provide(budget))`) and declare
+the resource in `golem.yaml` (`resourceDefaults`; this app declares
+`credits`, capacity 10, `reject`). A rejected reservation is
+`BudgetExceeded`; the `over-budget` and `budget` checks cover both.
+
+## Test
+
+```sh
+golem server run --clean -Y   # in another terminal
+./test.sh                     # build, deploy, and check each mapping
+```
+
+`test.sh` needs the other packages' dependencies installed
+(`../shem-cloudflare` for the `esbuild` the cards
+script uses). It forces a full build (the copied Shem changes without the
+components' sources changing). Start the server with `--clean` after
+changing the application: an agent keeps the component revision it was
+created at, so a singleton (`upsert:`) from an earlier run would keep
+running old code. Agents keyed by the run (counters, relays, harness
+sessions) are fresh every run.
+
+```sh
+golem agent invoke -L 'ShemCall("c1")' \
+  invoke counter 'upsert:{"start":5}' next ''
+# "{\"_tag\":\"Success\",\"value\":6}"
+golem agent invoke -L 'ShemCall("c2")' \
+  stream ticker 'upsert:' count '{"to":3}'
+# one line per element as it arrives, then the exit
+```
+
+## Calls from outside, over HTTP
+
+`serve({ ..., http: "/shem" })` adds the `ShemHttp` router, serving
+Shem's `Http.handler` routes (`POST /shem/<actor>/<key>/<method>`). A
+literal mount path is checked when compiled, as Golem's `Http.mount`
+checks it, without `{variable}` segments, which a router cannot mount; a
+`string` path (as a helper over paths takes) is checked when the
+component loads. This
+app deploys it at `localhost:9006` (`httpApi` in `golem.yaml`). Effect
+code anywhere then calls these actors with Shem's client API through
+`Http.provider("http://localhost:9006/shem")`; the `http-client` check
+runs `scripts/http-client.mjs` against it. A streaming method's elements
+come with its end there: Golem does not pass a durable agent's stream to
+an ephemeral router (`golem agent invoke ... stream` is live).
+
+## Behaviour worth knowing
+
+- A wire an actor agent cannot handle is a defect: it is logged and
+  dropped, and the agent keeps its state and callers (the `bad-wire`
+  check).
+- A running function polls its input agent every 50 ms while elements
+  arrive, backing off to once a second when none do. Each poll is a
+  durable host call in the worker's oplog.
+- A stream element that arrives after its stream's end is dropped, as on
+  every provider (decision 307): the actor's host no longer holds the
+  request, and an outside caller has stopped reading its inbox. Here
+  none is known to arrive so: an actor's elements and its end are
+  triggers from one agent, sent in its oplog's order and replayed, not
+  sent again, after a restart; an outside caller reads its inbox only
+  after the end, behind the pushes that preceded it. An element pushed
+  to a call's input or inbox agent after the end stays in that agent's
+  state, unread.
+- Keys from outside are respelled canonically, using the definition for
+  actor types served here and the key's JSON for types served by
+  another component.
+
+## Not yet
+
+- Outside callers (`invoke`, `stream`, and the `ShemHttp` router) cannot
+  pass their own idempotency key, interrupt, or send elements; a bad key
+  or argument is answered as `{"error": ...}` (400 from the router, which
+  also answers 405 and 404 as `Http.handler` does: the `http-statuses`
+  check). The router checks method, argument and key only for actor types
+  its component serves, and cannot tell whether a created id exists: for
+  another component's actors, and for a `create:` id never created, what
+  `Http.handler` answers 404 or 400 comes back 409 (interrupted).
+- Two actor types whose agent names are one cannot be served by one app.
+  Golem compares agent names in kebab-case, a run of capitals one word, so
+  `counter` and `Counter`, `my-x` and `myX`, and `abc`, `ABC` and `a-b-c`
+  are each one name. `serve` refuses them in one component, and refuses an
+  actor type whose agent name is a helper agent's (`call`, `function`,
+  `inbox`, `function-input`, `http`; `other-call` under `scope: "other"`).
+  The router answers 404 for a name it does not serve whose agent name is
+  a served type's or a helper's. `scripts/names-check.ts` checks these
+  when `test.sh` runs, before deploying. Across components, nothing checks.
+- Golem takes agent ids of at most 512 bytes. An actor whose key would make
+  a longer one (a constructor argument of a few hundred characters, such as
+  a harness's instructions) is served by an agent keyed `h:` and the key's
+  SHA-256; every wire to it carries the whole key, which the agent keeps in
+  its state. Shorter keys are agent keys as they are (the `long-key` checks).
+  A wire Golem still refuses is logged and dropped, and an invocation it
+  carried ends interrupted, rather than trapping the agent that sent it.
+- Each call leaves its helper agents (`ShemFunction`, `ShemFunctionInput`,
+  `ShemCall`, `ShemInbox`) behind; nothing deletes them yet.

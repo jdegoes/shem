@@ -1,0 +1,7 @@
+---
+// Starlight's LinkCard with the site's base path prefixed to a root-relative href.
+import { LinkCard } from "@astrojs/starlight/components"
+import { withBase } from "../site"
+const { href, ...rest } = Astro.props
+---
+<LinkCard href={withBase(href)} {...rest} />

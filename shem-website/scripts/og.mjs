@@ -1,0 +1,34 @@
+// Render the social card (public/og.png, 1200x630) from HTML in the site's style.
+import { chromium } from "playwright"
+import { readFileSync } from "node:fs"
+
+const font = (p) => readFileSync(new URL(`../node_modules/${p}`, import.meta.url)).toString("base64")
+const serif = font("@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2")
+const serifI = font("@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2")
+const sans = font("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+const logo = readFileSync(new URL("../src/assets/logo.svg", import.meta.url), "utf8")
+
+const html = `<!doctype html><html><head><style>
+@font-face { font-family: S; src: url(data:font/woff2;base64,${serif}); }
+@font-face { font-family: S; font-style: italic; src: url(data:font/woff2;base64,${serifI}); }
+@font-face { font-family: I; src: url(data:font/woff2;base64,${sans}); font-weight: 100 900; }
+html, body { margin: 0; width: 1200px; height: 630px; }
+body { background: #0e0c0a; color: #f3ede4; font-family: I; position: relative; overflow: hidden; }
+.glow { position: absolute; inset: 0; background: radial-gradient(55% 60% at 30% 10%, rgba(240,120,70,.28), transparent 70%); }
+.grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(255,236,214,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,236,214,.07) 1px, transparent 1px); background-size: 60px 60px; -webkit-mask-image: radial-gradient(70% 80% at 30% 20%, #000 10%, transparent 75%); }
+.inner { position: absolute; inset: 80px 90px; display: flex; flex-direction: column; }
+.brand { display: flex; align-items: center; gap: 18px; font-family: S; font-size: 46px; }
+.brand svg { width: 52px; height: 52px; }
+h1 { font-family: S; font-weight: 400; font-size: 116px; line-height: .95; letter-spacing: -2px; margin: auto 0 0; }
+h1 em { color: #ffb48f; }
+p { margin: 28px 0 0; font-size: 28px; color: #c9c0b4; }
+</style></head><body><div class="glow"></div><div class="grid"></div><div class="inner">
+<div class="brand">${logo}Shem</div>
+<h1>Agents that keep<br><em>their word.</em></h1>
+<p>Durable, typed agents on Effect.</p></div></body></html>`
+
+const b = await chromium.launch()
+const p = await b.newPage({ viewport: { width: 1200, height: 630 } })
+await p.setContent(html, { waitUntil: "networkidle" })
+await p.screenshot({ path: new URL("../public/og.png", import.meta.url).pathname })
+await b.close()

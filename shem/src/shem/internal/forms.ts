@@ -1,0 +1,176 @@
+/**
+ * The two forms of an actor's interface, and translations between them.
+ *
+ * **Message form** (a sum): one type, the union of the actor's messages.
+ * Each message carries its method's signature as a phantom index (as
+ * Effect's `Request<A, E>` carries its success and error types), so a
+ * message knows the result it expects (`Message.Result<M>`).
+ *
+ * **Method form** (a record): one field per method.
+ *
+ * The forms appear three times, and translate losslessly each time:
+ *
+ * | Thing | Message form | Method form |
+ * | --- | --- | --- |
+ * | the interface | `MessageOf<D>`, the union | `Messages<D>`: `input => message` |
+ * | a running actor's client | `MessageClient<D>`: `message => call` | `MethodClient<D>`: `input => call` |
+ * | (driver side, next) | one handler over the union | one handler per method |
+ *
+ * A **call** is how Effect code sees one invocation, typed by its
+ * signature: an `Effect<result, error>` when it streams nothing, and
+ * otherwise a `Channel` whose output elements are what it yields, whose
+ * input elements are what it receives, and whose done value is its result.
+ *
+ * Names: message, messages, message form and method form won cold reads;
+ * a running actor's client has both forms, named by form: a message client
+ * and a method client (research/shem-actor-forms.md).
+ */
+import { Cause, Effect, Queue, Scope } from "effect"
+import { IdempotencyKey } from "../Idempotency.js"
+import type { Channel, Pull, Schema } from "effect"
+import * as Ch from "effect/Channel"
+import { Schema as S } from "effect"
+import type { ActorDefinitionBase, ArgsAll, MarkNever } from "./actor.js"
+import type { Definition, Signature, SignatureOf } from "./function.js"
+import type { Client as ClientOf } from "./launch.js"
+
+declare const SIG: unique symbol
+/** One message of an actor: the method's tag and input, indexed by its signature. */
+export interface Message<Sg extends Signature> {
+  readonly _tag: Sg["name"]
+  readonly argument: Sg["argument"]
+  readonly [SIG]?: Sg
+}
+export type AnyMessage = Message<Signature>
+/** The signature a message is indexed by. */
+export type SignatureOfMessage<M> = M extends Message<infer Sg> ? Sg : never
+/** The result a message expects (cf. Effect's `Request.Success`). */
+export type Result<M> = SignatureOfMessage<M>["result"]
+/** The error a message may end with (cf. Effect's `Request.Error`). */
+export type Error<M> = SignatureOfMessage<M>["error"]
+
+type Methods<D> = D extends ActorDefinitionBase<any, any, any> ? D["methods"] : never
+
+// ---- The interface: message form and method form.
+
+/** Message form: the union of `D`'s messages. */
+// (each member of a definition typed as a union by itself: a method both have is then a union of messages,
+// so a client's call takes an argument fitting both, as either may be the one at runtime)
+export type MessageOf<D> = D extends unknown ? { [K in keyof Methods<D>]: Message<SignatureOf<Methods<D>[K]>> }[keyof Methods<D>] : never
+
+/** From any union of messages to its method form, and back: an isomorphism. */
+export type RecordOf<U extends AnyMessage> = { readonly [M in U as M["_tag"]]: EachConstructor<M, MessageArguments<Extract<U, { readonly _tag: M["_tag"] }>>> }
+type MessageArguments<M> = M extends { readonly argument: infer A } ? MarkNever<A> : never
+type EachConstructor<M extends AnyMessage, All> = M extends unknown ? (...argument: ArgsAll<M["argument"], All>) => M : never
+export type SumOf<R extends Record<string, (...argument: never) => AnyMessage>> = { [K in keyof R]: ReturnType<R[K]> }[keyof R]
+
+/** Method form: one message constructor per method, `input => message`. */
+// (only the methods every member of a union definition has)
+export type Messages<D> = { readonly [K in keyof RecordOf<MessageOf<D>> & keyof Methods<D>]: RecordOf<MessageOf<D>>[K] }
+
+/** `D`'s message constructors: `Actor.messages(Bookings).book(300)`. */
+export const messages = <D extends ActorDefinitionBase<any, any, any>>(d: D): Messages<D> =>
+  Object.fromEntries(Object.keys(d.methods).map((tag) => [tag, (argument: unknown) => ({ _tag: tag, argument })])) as never
+
+/** The Schema of `D`'s messages, for the wire and the log. */
+// (none for a definition typed as a union: the Schema built is one member's)
+// (the mark in the value type, not around the Codec: a helper generic over D reads a field holding it)
+export const messageSchema = <D extends ActorDefinitionBase<any, any, any>>(d: D): Schema.Codec<MessageOf<D> & UnionMark<D>, unknown> =>
+  S.Union(Object.values(d.methods as Record<string, Definition<Signature>>).map((m) =>
+    S.Struct({ _tag: S.Literal(m.name), argument: m.schemas.argument }))) as never
+
+// ---- A running actor, from Effect code.
+
+/** Whether invocations of `Sg` stream (yield or receive elements). */
+export type Streams<Sg extends Signature> = [Sg["yields"]] extends [never] ? ([Sg["receives"]] extends [never] ? false : true) : true
+/** What a Channel call takes in: the elements it receives, or anything if
+ *  it receives none (so `Channel.runDrain` and friends accept it). */
+export type InputOf<Sg extends Signature> = [Sg["receives"]] extends [never] ? unknown : Sg["receives"]
+/** One invocation as Effect code sees it: an Effect, or a Channel if it streams. */
+export type Call<Sg extends Signature> = Sg extends Signature ? (Streams<Sg> extends true   // per signature: a union of messages is a union of calls
+  ? Channel.Channel<Sg["yields"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown>
+  : Effect.Effect<Sg["result"], Sg["error"]>) : never
+
+/** A client in message form: one function over all messages, each answered at its own type. */
+// (answered per the definition's message of that tag: a literal message carries no signature itself)
+// (the tag matched as its string: a message tagged with a string enum's member is the method of that name;
+// decision 284)
+export type MessageClient<U extends AnyMessage> = <M extends U>(message: M) => Call<SignatureOfMessage<Extract<U, { readonly _tag: `${M["_tag"] & (string | number)}` }>>>
+/** A client in method form: one function per method (Golem's clients). */
+export type MethodClient<U extends AnyMessage> = { readonly [M in U as M["_tag"]]: EachCall<M, MessageArguments<Extract<U, { readonly _tag: M["_tag"] }>>> }
+// (per message: two members' messages of one tag are a union of calls, whose argument must fit each)
+type EachCall<M extends AnyMessage, All> = M extends unknown ? (...argument: ArgsAll<M["argument"], All>) => Call<SignatureOfMessage<M>> : never
+
+/** A definition typed as a union gives no client form (`methodClient`, `messageClient`, `attach`,
+ *  `Invocation.attach`, `Actor.tools`): at runtime it is one member, so a call or id fit for another would
+ *  go to it. */
+export type NotUnion<D, T> = [D] extends [UnionToIntersectionOf<D>] ? T : never
+/** The same check on what an applied call gives, so a helper generic over a whole definition, where
+ *  `NotUnion` is undecided, carries it to its callers: `unknown` for one definition, `never` for a union
+ *  (on a result), or a requirement no Layer provides (on an Effect's requirements). */
+export type UnionMark<D> = [D] extends [UnionToIntersectionOf<D>] ? unknown : never
+export type UnionDefinition<D> = [D] extends [UnionToIntersectionOf<D>] ? never : { readonly "a definition typed as a union gives no client form": D }
+type UnionToIntersectionOf<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never
+/** Method client from message client: `methods.book(300)` is `messages(Actor.messages(D).book(300))`. */
+export const methodClient = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, (client: MessageClient<MessageOf<D>>) => MethodClient<MessageOf<D>> & UnionMark<D>> =>
+  ((client: MessageClient<MessageOf<D>>) =>
+    Object.fromEntries(Object.keys(d.methods).map((tag) => [tag, (argument: unknown) => client({ _tag: tag, argument } as never)]))) as never
+
+/** Message client from method client: `client(m)` is `methods[m._tag](m.input)`. */
+// (from a method client, or an actor's client, `Client<D>`, which a helper over a definition's parts holds)
+export const messageClient = <D extends ActorDefinitionBase<any, any, any>>(_d: D): NotUnion<D, (c: MethodClient<MessageOf<D>> | ClientOf<D>) => MessageClient<MessageOf<D>> & UnionMark<D>> =>
+  ((c: unknown) =>
+    ((m: AnyMessage) => (c as Record<string, (i: unknown) => unknown>)[m._tag]!(m.argument))) as never
+
+// ---- Building calls from invocations (for drivers).
+
+/** What a driver offers to turn one invocation into a call. */
+export interface InvocationPort {
+  /** Start the invocation; report its elements and its one end. */
+  readonly start: (events: { readonly element: (v: unknown) => void; readonly end: (exit: import("./function.js").Exit) => void }, idempotencyKey?: string) => void
+  /** Send an element to the invocation (what it receives). */
+  readonly send: (v: unknown) => void
+  /** Interrupt the invocation. */
+  readonly interrupt: () => void
+}
+
+/** A non-streaming call: the invocation's Exit is the Effect's. Interrupting
+ *  the Effect interrupts the invocation. */
+export const effectCall = (port: InvocationPort): Effect.Effect<unknown, unknown> =>
+  Effect.flatMap(Effect.service(IdempotencyKey), (key) => Effect.callback<unknown, unknown>((resume, signal) => {
+    let ended = false
+    signal.addEventListener("abort", () => { if (!ended) port.interrupt() })
+    port.start({
+      element: () => {},
+      end: (exit) => {
+        ended = true
+        resume(exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : Effect.interrupt)
+      }
+    }, key)
+  }))
+
+/** A streaming call: a Channel. Output elements are the invocation's yields
+ *  and its done value is its result; input elements are sent to it. Closing
+ *  the Channel's scope early interrupts the invocation. */
+export const channelCall = (port: InvocationPort): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
+  Ch.unwrap(Effect.map(Effect.service(IdempotencyKey), (key) => channelOf(port, key))) as never
+const channelOf = (port: InvocationPort, key: string | undefined): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
+  Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
+    const out = yield* Queue.unbounded<unknown, unknown>()
+    let ended = false
+    port.start({
+      // (an element after the end is dropped, decision 307)
+      element: (v) => { if (!ended) Queue.offerUnsafe(out, v) },
+      end: (exit) => {
+        ended = true
+        Queue.failCauseUnsafe(out, exit._tag === "Success" ? Cause.fail(Cause.Done(exit.value)) : exit._tag === "Failure" ? Cause.fail(exit.error) : Cause.interrupt())
+      }
+    }, key)
+    yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended) port.interrupt() }))
+    // Feed what the caller sends; stop quietly when its input ends.
+    yield* Effect.forkIn(
+      Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => port.send(v)))).pipe(Effect.catchCause(() => Effect.void)),
+      scope
+    )
+    return Queue.take(out) as Pull.Pull<unknown, unknown, unknown>
+  }))

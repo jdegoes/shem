@@ -1,0 +1,152 @@
+---
+title: Harnesses
+description: Run an agent loop as a durable actor with Harness.native, a model, a workspace and tools; prompt, steer, abort and compact it.
+---
+
+A **harness** runs the agent loop (model turn, tool calls, model turn
+again) as an actor. Because it is an actor, its conversation is state that
+survives restarts, and any process can call it. This page covers the
+native harness over Effect AI; the [Claude Agent](/docs/guides/claude-agent/)
+page covers the same definition over the Claude Agent SDK.
+
+```ts
+import * as LanguageModel from "effect/ai/LanguageModel"
+
+declare const languageModel: Layer.Layer<LanguageModel.LanguageModel>
+
+const env = Layer.mergeAll(
+  ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)),
+  ShemProvider.host(Harness.native({ tools: [Price] }))
+    .pipe(Layer.provide(Layer.mergeAll(Model.languageModel, price)))
+).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(languageModel))
+```
+
+## Creating and prompting
+
+`Harness.Harness` is an actor definition. Its constructor takes
+`instructions`, a `workspace` (an actor id, or `null`), and optional
+`bindings`. Its methods are `prompt`, `steer`, `compact`, `abort` and
+`history`.
+
+```ts
+const ws = yield* Actor.create(Workspace.Workspace)({ name: "repo" })
+const h = yield* Actor.create(Harness.Harness)({
+  instructions: "You maintain this repository.", workspace: Actor.idOf(ws) })
+
+const reply = yield* Ch.runForEach(h.prompt({ text: "Fix the README" }),
+  (e: Harness.Event) => Effect.log(e))
+```
+
+A prompt streams `Harness.Event`s and ends with a `Harness.Reply`:
+
+| Event `type` | Carries |
+| --- | --- |
+| `"text"` | `text` from the model |
+| `"tool"` | a tool call: `id`, `name`, `params` |
+| `"result"` | what the tool answered: `id`, `name`, `failed`, `result` |
+
+The reply holds the final `text`, the `turns` it took, and the
+`transcript` it added. A prompt fails with `"model failed"`, `"turn limit"`
+(see `maxTurns`) or `"budget exceeded"`.
+
+## Models
+
+Model turns are requests to the function `Model.Turn`. You choose its
+implementation like any other function's:
+
+- `Model.languageModel` runs turns over any Effect AI provider's
+  `LanguageModel`.
+- `Model.scripted(reply)` is for tests. `reply` is a function from the
+  turn's argument (`messages`, `tools`) to `{ text, calls? }`, each call
+  `{ id, name, params }`, or an Effect of one, for a slow or failing model.
+
+```ts
+// in place of Model.languageModel
+const model = Model.scripted(({ messages, tools }) => ({ text: "Done." }))
+```
+
+A tool's result reaches the model encoded by its Schema.
+
+## Steering, aborting and compacting
+
+```ts
+yield* h.steer.trigger({ text: "Be brief." })  // joins the next turn
+yield* h.compact()                             // summarize the history
+yield* h.abort()                               // end the open prompts
+```
+
+- **`steer`** adds guidance to the next model turn of each open prompt.
+  Given during a prompt's last turn, it joins the next prompt's first.
+  Steering is never given twice.
+- **`abort`** interrupts the open prompts: their callers see an
+  interruption, and their steering is dropped. An aborted prompt adds
+  nothing to the history, though work its tools did stays done.
+- **`compact`** replaces the history it summarized with the summary. What
+  prompts add while it runs stays after the summary.
+
+## Structured results
+
+`Harness.structured(h, schema)` asks for a result that decodes with a
+Schema. The harness gives the model its own `finish` tool for the result:
+
+```ts
+const Report = Schema.Struct({
+  summary: Schema.String, issues: Schema.Array(Schema.String) })
+const { data } = yield* Harness.structured(h, Report)("Review it.")
+```
+
+It adds `SchemaError` to the prompt's errors, for a result that does not
+decode.
+
+## Options of `Harness.native`
+
+| Option | Meaning |
+| --- | --- |
+| `tools` | Shem functions, and actors' methods through `Actor.tool` |
+| `workspaceTools` | workspace tools: `true` (default), `false`, `{ exclude }` |
+| `contextFiles` | workspace files put in the system prompt (`["AGENTS.md"]`) |
+| `skills` | `{ name, description, path }`, read by the model when needed |
+| `maxTurns` | the most model turns one prompt may take (default 16) |
+| `as` | a named harness type, from `Harness.named` |
+
+Tool names are unique. A clash with a workspace method or with `finish` is
+refused when the harness is built. Like every Shem options object, these
+refuse a key they do not read.
+
+A method tool given without `to` is bound per instance, so harnesses of one
+type can ask different actors:
+
+```ts
+Actor.create(Harness.Harness)({ instructions, workspace,
+  bindings: { approve: approverId } })
+```
+
+See [Tools](/docs/guides/tools/) for building tool lists.
+
+## Several harnesses
+
+`Harness.named(name)` gives the harness definition under another actor
+type's name. Each named type is hosted separately, with its own model,
+tools and implementation, because functions are provided per hosted type:
+
+```ts
+const Reviewer = Harness.named("reviewer")
+const reviewers = ShemProvider.host(
+  Harness.native({ as: Reviewer, tools: [Lint] })
+).pipe(Layer.provide(Layer.merge(reviewModel, lint)))
+
+const r = yield* Actor.create(Reviewer)({
+  instructions: "Review.", workspace: null })
+```
+
+:::tip[Budgets]
+Wrap the model with `Model.withBudget({ resource, perTurn })` so each turn
+spends from a `Budget`; a prompt that runs out fails with
+`"budget exceeded"`. See [Policies](/docs/guides/policies/).
+:::
+
+## See also
+
+- [Workspaces](/docs/guides/workspaces/)
+- [Claude Agent](/docs/guides/claude-agent/)
+- [Durability](/docs/guides/durability/): keep a harness's id across restarts

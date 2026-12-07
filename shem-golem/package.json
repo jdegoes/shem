@@ -1,0 +1,27 @@
+{
+  "name": "shem-golem",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@golemcloud/effect-golem": "2.0.1",
+    "effect": "4.0.0",
+    "shem": "file:../shem"
+  },
+  "devDependencies": {
+    "@rollup/plugin-node-resolve": "^16.0.1",
+    "@rollup/plugin-typescript": "^12.1.4",
+    "@rollup/plugin-commonjs": "^28.0.6",
+    "@rollup/plugin-json": "^6.1.0",
+    "@types/node": "^24.3.1",
+    "rollup": "^4.50.1",
+    "tslib": "^2.8.1",
+    "typescript": "^5.9.2"
+  },
+  "overrides": {
+    "effect": "4.0.0"
+  },
+  "scripts": {
+    "properties": "node scripts/properties-timers.mjs",
+    "cards": "../shem-cloudflare/node_modules/.bin/esbuild scripts/cards.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --outfile=golem-temp/cards.mjs --log-level=warning && node golem-temp/cards.mjs"
+  }
+}

@@ -1,0 +1,120 @@
+/**
+ * One function call, as every provider runs it: decode the argument, run
+ * the implementation (an Effect, or a Channel whose elements are answered
+ * as they are yielded and which is fed what the caller sends), and answer
+ * the end, encoded through the function's Schemas.
+ *
+ * A defect (the implementation crashed) is reported, not delivered as an
+ * error: the call ends as interrupted and `defect` hears why (spec §7).
+ * Interrupting the returned fiber interrupts the implementation.
+ */
+import { Cause, Effect, Exit, Option, Queue, Schema } from "effect"
+import type { Channel } from "effect"
+import * as Ch from "effect/Channel"
+import * as Pull from "effect/Pull"
+import { IdempotencyKey } from "../Idempotency.js"
+import type { Exit as WireExit } from "./function.js"
+import type { Wire } from "./host.js"
+import { mapExit } from "./host.js"
+import type { FunctionService } from "./launch.js"
+
+const encode = toJson
+const decode = fromJson
+import { fromJson, toJson } from "./json.js"
+
+/** How a call ended, on the wire (a defect ends it as interrupted). */
+export const wireExitOf = (exit: Exit.Exit<unknown, unknown>, defect: (message: string) => void): WireExit => {
+  if (Exit.isSuccess(exit)) return { _tag: "Success", value: exit.value }
+  const error = Exit.findErrorOption(exit)
+  if (Option.isSome(error)) return { _tag: "Failure", error: error.value }
+  if (!Exit.hasInterrupts(exit)) defect(Cause.pretty(exit.cause))
+  return { _tag: "Interrupt" }
+}
+
+/** What a running call is sent by its caller (its `receives`): made with
+ *  the call, it keeps elements that arrive before the call starts. */
+export interface CallInput {
+  readonly offer: (value: unknown) => void
+  /** (the executor) take what arrived, and what arrives from now on */
+  readonly attach: (to: (value: unknown) => void) => void
+}
+export const callInput = (): CallInput => {
+  let target: ((value: unknown) => void) | undefined
+  const early: Array<unknown> = []
+  return {
+    offer: (v) => { if (target) target(v); else early.push(v) },
+    attach: (to) => { target = to; for (const v of early.splice(0)) to(v) }
+  }
+}
+
+/**
+ * Run one call (`wire` is its `call` wire): `answer` carries its elements
+ * and its end to the caller; `defect` hears crashes. The Effect never
+ * fails, except when answering fails (the provider's to retry); it ends
+ * when the call has answered its end.
+ */
+export const executeCall = (
+  f: FunctionService | undefined,
+  wire: Extract<Wire, { t: "call" }>,
+  answer: (w: Wire) => Effect.Effect<void>,
+  defect: (message: string) => void,
+  input?: CallInput
+): Effect.Effect<void> => {
+  // a failure to answer is the provider's, not the implementation's: it is not reported as
+  // the call's defect but fails this Effect, so the provider can retry (Golem traps)
+  let answerFailed = false
+  const say = (w: Wire) => Effect.tapCause(answer(w), () => Effect.sync(() => { answerFailed = true }))
+  const end = (exit: WireExit) => say({ t: "end", handle: wire.handle, exit, toCaller: true })
+  if (!f) return Effect.suspend(() => { defect(`no implementation of ${wire.name}`); return end({ _tag: "Interrupt" }) })
+  const sc = f.definition.schemas
+  return Effect.gen(function* () {
+    const raw = f.call(decode(sc.argument, wire.argument))
+    if (Effect.isEffect(raw)) {
+      const exit = yield* Effect.exit(Effect.provideService(raw, IdempotencyKey, wire.key))
+      return yield* end(mapExit(wireExitOf(exit, defect), sc, encode))
+    }
+    // A streaming function: feed what the caller sends; answer each element as it is yielded.
+    const inbox = yield* Queue.unbounded<unknown, unknown>()
+    input?.attach((v) => { Queue.offerUnsafe(inbox, decode(sc.receives, v)) })
+    const channel = Ch.pipeTo(Ch.fromQueue(inbox as never), Ch.provideService(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, wire.key))
+    const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
+      const pull = yield* Ch.toPull(channel)
+      while (true) {
+        const step = yield* Effect.exit(pull)
+        if (Exit.isSuccess(step)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.yields, step.value), toCaller: true }); continue }
+        const done = Pull.doneExitFromCause(step.cause)
+        return yield* (Exit.isSuccess(done) ? Effect.succeed(done.value) : Effect.failCause(done.cause))
+      }
+    })))
+    return yield* end(mapExit(wireExitOf(exit, defect), sc, encode))
+  }).pipe(Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) || answerFailed ? Effect.failCause(cause) : Effect.suspend(() => { defect(Cause.pretty(cause)); return end({ _tag: "Interrupt" }) })))
+}
+
+/** A function called with JSON on both sides: its implementation's
+ *  Schemas decode the argument and encode the result, error and elements
+ *  (what a provider's `call` takes and gives). */
+export const callJson = (f: FunctionService, argument: unknown): Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> => {
+  const sc = f.definition.schemas
+  const c = f.call(decode(sc.argument, argument))
+  return Effect.isEffect(c)
+    ? Effect.mapBoth(c, { onSuccess: (v) => encode(sc.result, v), onFailure: (e) => encode(sc.error, e) })
+    // (what the caller sends decoded too, as `executeCall` decodes it: the caller's side sent it as its JSON, adversarial
+    // pass 127)
+    : receiving(sc.receives, c.pipe(Ch.map((v: unknown) => encode(sc.yields, v)), Ch.mapError((e: unknown) => encode(sc.error, e)), Ch.mapDone((v: unknown) => encode(sc.result, v))), decode) as never
+}
+/** A Channel call whose input elements (what its caller sends, its `receives`) pass through `code` with the Schema. */
+// (only where it receives: a call that receives nothing ignores what it is sent, and `receives` is never there)
+const receiving = (receives: Schema.Top, c: Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, code: (s: Schema.Top, v: unknown) => unknown) =>
+  receives.ast._tag === "Never" ? c : Ch.mapInput(c, (v: unknown) => Effect.sync(() => code(receives, v)))
+/** The caller's side of a JSON call: encode the argument with the caller's
+ *  definition and decode what comes back with it, so two definitions agree
+ *  on the encoded form only (which resolution compares). */
+export const viaJson = (signature: { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top; readonly yields: Schema.Top; readonly receives: Schema.Top },
+  call: (json: unknown) => Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>) => (argument: unknown) => {
+  const c = call(encode(signature.argument, argument))
+  return Effect.isEffect(c)
+    ? Effect.mapBoth(c, { onSuccess: (v) => decode(signature.result, v), onFailure: (e) => decode(signature.error, e) })
+    // (and what the caller sends encoded with the caller's definition, as the argument is: sent as it was, the callee read
+    // a value of the caller's type as one of its own, a number where its Schema says a string, adversarial pass 127)
+    : receiving(signature.receives, c.pipe(Ch.map((v: unknown) => decode(signature.yields, v)), Ch.mapError((e: unknown) => decode(signature.error, e)), Ch.mapDone((v: unknown) => decode(signature.result, v))), encode) as never
+}

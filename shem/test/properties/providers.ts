@@ -1,0 +1,354 @@
+/**
+ * Property suite: providers against each other. Random sequences of
+ * operations over a small fixed actor set (a counter with a streaming
+ * method, timers, modes, a hanging method; a parent that creates children)
+ * run on memory, on SQLite (with restarts), on TestRuntime, and through
+ * `Http.provider` in front of `Http.handler`; each provider's observable
+ * outcomes and final state must be the reference model's (a few lines of
+ * plain code), so they agree with each other. A failing sequence is shrunk
+ * (operations removed, values simplified).
+ *
+ * Operations a provider documents it does not offer are left out on it, not
+ * failed: `Http.provider` cannot create actors or submit (the guide's
+ * "Providers": "not `create`, receipts or receiving methods"); TestRuntime
+ * has no receipts or schedules ("Durability lives in providers, not here");
+ * a restart is SQLite's.
+ */
+import { Arbitrary, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import * as Ch from "effect/Channel"
+import { rmSync, mkdtempSync, mkdirSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Actor, Child, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { elementOf, fail, finish, int, oneOf, property, runs, same, show } from "./common.js"
+
+// ---------------------------------------------------------------- the actors
+
+const Double = Fn.define("pdouble", { argument: { n: Schema.Number }, result: Schema.Number })
+const Negate = Fn.define("pnegate", { argument: { n: Schema.Number }, result: Schema.Number })
+const Counter = Actor.define("pcounter", {
+  make: { k: Schema.String },
+  methods: {
+    add: { argument: { by: Schema.Number }, result: Schema.Number },
+    bump: { argument: { by: Schema.Number } },
+    get: { result: Schema.Struct({ value: Schema.Number, ops: Schema.Number }) },
+    hang: { result: Schema.Number },
+    open: { result: Schema.Number },
+    ticks: { argument: { n: Schema.Number }, yields: Schema.Number, result: Schema.String },
+    nap: { argument: { ms: Schema.Number }, result: Schema.Number },
+    pick: { argument: { which: Schema.Literals(["dbl", "neg"]), n: Schema.Number }, result: Schema.Number }
+  }
+})
+const State = Schema.Struct({ value: Schema.Number, ops: Schema.Number })
+const counter = Actor.implement(Counter)({
+  state: State,
+  init: () => ({ value: 0, ops: 0 }),
+  methods: {
+    add: ({ state, argument, succeed }) => ({ state: { value: state.value + argument.by, ops: state.ops + 1 }, do: [succeed(state.value + argument.by)] }),
+    bump: ({ state, argument }) => ({ state: { value: state.value + argument.by, ops: state.ops + 1 } }),
+    get: ({ state, succeed }) => [succeed(state)],
+    hang: Child.invocation(Counter.methods.hang, {}),
+    open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)],
+    ticks: Child.invocation(Counter.methods.ticks, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.n }, (_, i) => emit(i + 1)), succeed("done")] } }),
+    nap: Child.invocation(Counter.methods.nap, {
+      children: { wait: Child.one(Timer.Sleep) },
+      on: { start: ({ state, client }) => [client(Timer.Sleep)({ millis: state.ms })], done: { wait: ({ state, succeed }) => [succeed(state.ms)] } }
+    }),
+    pick: Child.invocation(Counter.methods.pick, {
+      children: { m: Child.modes({ dbl: Double, neg: Negate }) },
+      on: {
+        start: ({ state, enter }) => [state.which === "dbl" ? enter("m", "dbl", { n: state.n }) : enter("m", "neg", { n: state.n })],
+        done: { m: ({ input, succeed }) => [succeed(input.ok ? input.result : Number.NaN)] }
+      }
+    })
+  }
+})
+const Kid = Actor.define("pkid", { make: { start: Schema.Number }, methods: { value: { result: Schema.Number } } })
+const kid = Actor.implement(Kid)({ state: Schema.Number, init: ({ start }) => start, methods: { value: ({ state, succeed }) => [succeed(state * 10)] } })
+const Parent = Actor.define("pparent", { make: { k: Schema.String }, methods: { spawn: { argument: { start: Schema.Number }, result: Schema.Number } } })
+const parent = Actor.implement(Parent)({
+  methods: {
+    spawn: Child.invocation(Parent.methods.spawn, {
+      children: { mk: Child.one(Actor.create(Kid)), val: Child.one(Kid.methods.value) },
+      on: {
+        start: ({ state, call }) => [call("mk", { start: state.start })],
+        done: {
+          mk: ({ input, client, succeed }) => input.ok ? [client(input.result).value()] : [succeed(-1)],
+          val: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
+        }
+      }
+    })
+  }
+})
+const double = Fn.implement(Double)(({ n }) => Effect.succeed(2 * n))
+const negate = Fn.implement(Negate)(({ n }) => Effect.succeed(-n))
+const hosted = Layer.mergeAll(ShemProvider.host(counter).pipe(Layer.provide(Layer.merge(double, negate))), ShemProvider.host(parent), ShemProvider.host(kid))
+
+// ---------------------------------------------------------------- operations and the model
+
+type K = "a" | "b"
+type Op =
+  | { readonly op: "add"; readonly k: K; readonly by: number }
+  | { readonly op: "bump"; readonly k: K; readonly by: number }
+  | { readonly op: "get"; readonly k: K }
+  | { readonly op: "create"; readonly start: number }
+  | { readonly op: "spawn"; readonly k: K; readonly start: number }
+  | { readonly op: "ticks"; readonly k: K; readonly n: number; readonly take: number }
+  | { readonly op: "nap"; readonly k: K; readonly ms: number }
+  | { readonly op: "pick"; readonly k: K; readonly which: "dbl" | "neg"; readonly n: number }
+  | { readonly op: "hang"; readonly k: K }
+  | { readonly op: "restart" }
+  /** `add` submitted (a receipt), a restart between or not, then re-attached by its receipt */
+  | { readonly op: "submit"; readonly k: K; readonly by: number; readonly restart: boolean }
+  /** `bump` scheduled a little later, a restart between or not, then awaited until it shows */
+  | { readonly op: "schedule"; readonly k: K; readonly by: number; readonly restart: boolean }
+const key = elementOf<K>(["a", "b"])
+const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
+  Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5) }), (x): Op => ({ op: "add", ...x })),
+  Arbitrary.map(key, (k): Op => ({ op: "get", k })),
+  Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5) }), (x): Op => ({ op: "bump", ...x })),
+  Arbitrary.map(int(0, 3), (start): Op => ({ op: "create", start })),
+  Arbitrary.map(Arbitrary.all({ k: key, start: int(0, 3) }), (x): Op => ({ op: "spawn", ...x })),
+  Arbitrary.map(Arbitrary.all({ k: key, n: int(0, 4), take: int(1, 5) }), (x): Op => ({ op: "ticks", ...x })),
+  Arbitrary.map(Arbitrary.all({ k: key, ms: int(0, 20) }), (x): Op => ({ op: "nap", ...x })),
+  Arbitrary.map(Arbitrary.all({ k: key, which: elementOf(["dbl", "neg"] as const), n: int(-3, 3) }), (x): Op => ({ op: "pick", ...x })),
+  Arbitrary.map(key, (k): Op => ({ op: "hang", k })),
+  Arbitrary.Constant<Op>({ op: "restart" }),
+  Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5), restart: elementOf([false, true]) }), (x): Op => ({ op: "submit", ...x })),
+  Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5), restart: elementOf([false, true]) }), (x): Op => ({ op: "schedule", ...x })))
+const sequences = Arbitrary.array(opArb, { minLength: 1, maxLength: 12 })
+
+/** What an operation answers, and the final state, as plain JSON-able values. */
+type Outcome = unknown
+/** The reference: a few lines of plain code. */
+const modelRun = (ops: ReadonlyArray<Op>): { readonly outcomes: ReadonlyArray<Outcome>; readonly final: Outcome } => {
+  const st: Record<K, { value: number; ops: number }> = { a: { value: 0, ops: 0 }, b: { value: 0, ops: 0 } }
+  const outcomes = ops.map((o): Outcome => {
+    switch (o.op) {
+      case "add": case "submit": st[o.k] = { value: st[o.k].value + o.by, ops: st[o.k].ops + 1 }; return st[o.k].value
+      case "schedule": st[o.k] = { value: st[o.k].value + o.by, ops: st[o.k].ops + 1 }; return "fired"
+      case "bump": st[o.k] = { value: st[o.k].value + o.by, ops: st[o.k].ops + 1 }; return "sent"
+      case "get": return { ...st[o.k] }
+      case "create": case "spawn": return o.start * 10
+      case "ticks": return o.take > o.n ? { elements: Array.from({ length: o.n }, (_, i) => i + 1), result: "done" } : { elements: Array.from({ length: o.take }, (_, i) => i + 1), result: "stopped" }
+      case "nap": return o.ms
+      case "pick": return o.which === "dbl" ? 2 * o.n : -o.n
+      case "hang": return { open: 0 }
+      case "restart": return "restarted"
+    }
+  })
+  return { outcomes, final: { a: { ...st.a }, b: { ...st.b } } }
+}
+/** The ops count each counter should show after the operations so far (a trigger is awaited until it shows). */
+const opsAfter = (ops: ReadonlyArray<Op>, k: K) => ops.filter((o) => (o.op === "add" || o.op === "bump" || o.op === "submit" || o.op === "schedule") && o.k === k).length
+
+// ---------------------------------------------------------------- drivers
+
+/** A provider, as the suite drives it: run an operation (the ones before it, for what a trigger awaits). */
+interface Driver {
+  readonly name: string
+  readonly run: (op: Op, before: ReadonlyArray<Op>) => Effect.Effect<Outcome | typeof SKIP>
+  /** Whether it offers an operation (one it documents it does not is left out of the sequence, and the model's) */
+  readonly offers: (op: Op) => boolean
+  readonly close: Effect.Effect<void>
+}
+const SKIP = Symbol("skip")
+const STOP = { stop: true } as const
+const failure = (e: unknown) => `failed: ${String(e).split("\n")[0]!.slice(0, 200)}`
+
+type CounterClient = {
+  add: ((a: { by: number }) => Effect.Effect<number>) & { submit: (a: { by: number }) => Effect.Effect<unknown> }
+  bump: ((a: { by: number }) => Effect.Effect<void>) & { trigger: (a: { by: number }) => Effect.Effect<void> }
+  get: () => Effect.Effect<{ value: number; ops: number }>; hang: () => Effect.Effect<number>; open: () => Effect.Effect<number>
+  ticks: (a: { n: number }) => Ch.Channel<number, never, string>; nap: (a: { ms: number }) => Effect.Effect<number>; pick: (a: { which: "dbl" | "neg"; n: number }) => Effect.Effect<number>
+}
+/** Operations through Effect clients (memory, SQLite, Http.provider), given how to reach each actor. */
+const clientOps = (reach: {
+  readonly counter: (k: K) => Effect.Effect<CounterClient>
+  readonly spawn: (k: K, start: number) => Effect.Effect<number>
+  readonly create?: (start: number) => Effect.Effect<number>
+  readonly trigger: (k: K, by: number) => Effect.Effect<void>
+  readonly sleep: (ms: number) => Effect.Effect<void>
+  readonly restart?: Effect.Effect<void>
+  /** submit, and re-attach by the receipt (absent where the provider has no receipts) */
+  readonly submit?: (k: K, by: number) => Effect.Effect<unknown>
+  readonly attach?: (receipt: unknown) => Effect.Effect<number>
+  /** schedule a call (absent where the provider cannot) */
+  readonly schedule?: (k: K, by: number, at: Date) => Effect.Effect<void>
+}) => Object.assign((o: Op, before: ReadonlyArray<Op>): Effect.Effect<Outcome | typeof SKIP> => Effect.gen(function* () {
+  switch (o.op) {
+    case "add": return yield* (yield* reach.counter(o.k)).add({ by: o.by })
+    case "bump": {
+      yield* reach.trigger(o.k, o.by)
+      // (fire and forget: awaited until the counter shows it, or 3 seconds)
+      const want = opsAfter([...before, o], o.k)
+      const c = yield* reach.counter(o.k)
+      for (let i = 0; i < 300 && (yield* c.get()).ops < want; i++) yield* reach.sleep(10)
+      return "sent"
+    }
+    case "get": return yield* (yield* reach.counter(o.k)).get()
+    case "create": return reach.create ? yield* reach.create(o.start) : SKIP
+    case "spawn": return yield* reach.spawn(o.k, o.start)
+    case "ticks": {
+      const got: Array<number> = []
+      const r = yield* Effect.exit(Ch.runForEach((yield* reach.counter(o.k)).ticks({ n: o.n }), (x: number) => { got.push(x); return got.length >= o.take ? Effect.fail(STOP) : Effect.void }))
+      if (Exit.isSuccess(r)) return { elements: got, result: "done" }
+      return Exit.findErrorOption(r)._tag === "Some" && (Exit.findErrorOption(r) as { value: unknown }).value === STOP ? { elements: got, result: "stopped" } : failure(r.cause)
+    }
+    case "nap": return yield* (yield* reach.counter(o.k)).nap({ ms: o.ms })
+    case "pick": return yield* (yield* reach.counter(o.k)).pick({ which: o.which, n: o.n })
+    case "hang": {
+      const c = yield* reach.counter(o.k)
+      const f = yield* Effect.forkChild(c.hang())
+      yield* reach.sleep(10)
+      yield* Fiber.interrupt(f)
+      // (the invocation ends in the actor too: awaited, or 3 seconds)
+      let open = yield* c.open()
+      for (let i = 0; i < 300 && open !== 0; i++) { yield* reach.sleep(10); open = yield* c.open() }
+      return { open }
+    }
+    case "restart": if (reach.restart) yield* reach.restart; return "restarted"
+    case "submit": {
+      if (!reach.submit || !reach.attach) return SKIP
+      const receipt = yield* reach.submit(o.k, o.by)
+      if (o.restart && reach.restart) yield* reach.restart
+      // (its end is long recorded or comes at once: a second is plenty)
+      return yield* Effect.timeout(reach.attach(receipt), "1 second")
+    }
+    case "schedule": {
+      if (!reach.schedule) return SKIP
+      yield* reach.schedule(o.k, o.by, new Date(Date.now() + 30))
+      if (o.restart && reach.restart) yield* reach.restart
+      const want = opsAfter([...before, o], o.k)
+      const c = yield* reach.counter(o.k)
+      let n = (yield* c.get()).ops
+      for (let i = 0; i < 300 && n < want; i++) { yield* reach.sleep(10); n = (yield* c.get()).ops }
+      return n === want ? "fired" : `not fired after 3 seconds (ops ${n}, want ${want})`
+    }
+  }
+}).pipe(Effect.timeout("3 seconds"), Effect.catchCause((cause) => Effect.succeed(failure(cause)))), {
+  offers: (o: Op) => o.op === "create" ? reach.create !== undefined : o.op === "submit" ? reach.submit !== undefined && reach.attach !== undefined
+    : o.op === "schedule" ? reach.schedule !== undefined : true
+})
+
+/** A provider over a Layer of the hosted actors (memory or SQLite), rebuilt for a restart. */
+const layered = (name: string, platform: () => Layer.Layer<ShemProvider.ShemProvider>, restarts: boolean): Effect.Effect<Driver> => Effect.gen(function* () {
+  let scope = yield* Scope.make()
+  const build = () => Layer.buildWithScope(hosted.pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>, scope)
+  let ctx = yield* build()
+  const inCtx = <A>(e: Effect.Effect<A, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<A>
+  const run = clientOps({
+    counter: (k) => inCtx(Actor.client(Counter)({ k })) as never,
+    spawn: (k, start) => inCtx(Effect.flatMap(Actor.client(Parent)({ k }), (p) => p.spawn({ start }))),
+    create: (start) => inCtx(Effect.flatMap(Actor.create(Kid)({ start }), (c) => c.value())),
+    trigger: (k, by) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.trigger({ by }))),
+    submit: (k, by) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.add.submit({ by }))),
+    attach: (receipt) => inCtx(Effect.flatMap(Invocation.attach(Counter)(receipt as never), (call) => call as Effect.Effect<number>)),
+    schedule: (k, by, at) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.schedule(at, { by }))),
+    sleep: (ms) => Effect.sleep(ms),
+    ...(restarts ? { restart: Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() }) } : {})
+  })
+  return { name, run, offers: run.offers, close: Effect.suspend(() => Scope.close(scope, Exit.void)) }
+})
+const memoryDriver = layered("memory", () => ShemProvider.memory, false)
+const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
+const sqliteDriver = Effect.suspend(() => {
+  const dir = mkdtempSync(join(scratch, "shem-sqlite-"))
+  return Effect.map(layered("SQLite", () => ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db")))), true),
+    (d): Driver => ({ ...d, close: Effect.andThen(d.close, Effect.sync(() => rmSync(dir, { recursive: true, force: true }))) }))
+})
+/** Http.provider in front of Http.handler (served on memory). */
+const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
+  const scope = yield* Scope.make()
+  const server = yield* Layer.buildWithScope(hosted.pipe(Layer.provideMerge(ShemProvider.memory)) as unknown as Layer.Layer<never>, scope)
+  const handle = yield* Effect.provide(Http.handler(Counter, Parent) as Effect.Effect<(r: Request) => Promise<Response>, never, any>, server) as Effect.Effect<(r: Request) => Promise<Response>>
+  const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Counter, Parent] }).pipe(
+    Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never }))) as unknown as Layer.Layer<never>, scope)
+  const inClient = <A>(e: Effect.Effect<A, unknown, any>) => Effect.provide(e, client) as Effect.Effect<A>
+  const run = clientOps({
+    counter: (k) => inClient(Actor.client(Counter)({ k })) as never,
+    spawn: (k, start) => inClient(Effect.flatMap(Actor.client(Parent)({ k }), (p) => p.spawn({ start }))),
+    // (no create, no receipts: Http.provider cannot create actors or submit, as the guide says; its schedule
+    // waits in this process)
+    trigger: (k, by) => inClient(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.trigger({ by }))),
+    schedule: (k, by, at) => inClient(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.schedule(at, { by }))),
+    sleep: (ms) => Effect.sleep(ms)
+  })
+  return { name: "Http.provider", run, offers: run.offers, close: Scope.close(scope, Exit.void) }
+})
+/** TestRuntime: synchronous, its clock advanced by hand (a nap advances it by the nap). */
+const testDriver: Effect.Effect<Driver> = Effect.sync(() => {
+  const rt = new TestRuntime().register(counter).register(parent).register(kid)
+    .provide(Double, ({ n }) => ({ ok: true, result: 2 * n })).provide(Negate, ({ n }) => ({ ok: true, result: -n }))
+  const counterOf = (k: K) => Actor.methodClient(Counter)(rt.messageClient(Counter, Actor.upsert(Counter)({ k }))) as unknown as CounterClient
+  const run = clientOps({
+    counter: (k) => Effect.succeed(counterOf(k)),
+    spawn: (k, start) => (Actor.methodClient(Parent)(rt.messageClient(Parent, Actor.upsert(Parent)({ k }))) as unknown as { spawn: (a: { start: number }) => Effect.Effect<number> }).spawn({ start }),
+    create: (start) => Effect.suspend(() => {
+      const id = rt.create(Kid)({ start }); rt.run()
+      return (Actor.methodClient(Kid)(rt.messageClient(Kid, id)) as unknown as { value: () => Effect.Effect<number> }).value()
+    }),
+    trigger: (k, by) => Effect.sync(() => { rt.invoke(Actor.upsert(Counter)({ k }), Counter.methods.bump, { by }); rt.run() }),
+    // (time passes only when advanced)
+    sleep: (ms) => Effect.sync(() => rt.advance(ms))
+  })
+  return {
+    name: "TestRuntime",
+    offers: run.offers,
+    run: (o, before) => o.op !== "nap" ? run(o, before) : Effect.gen(function* () {
+      // a nap waits on a timer: started, the clock advanced past it, then heard
+      const f = yield* Effect.forkChild(run(o, before))
+      yield* Effect.yieldNow
+      rt.advance(o.ms + 1)
+      return yield* Fiber.join(f)
+    }),
+    close: Effect.void
+  }
+})
+
+// ---------------------------------------------------------------- the property
+
+/** Run a sequence on a provider: each operation's outcome, then the final state. */
+const runOn = (make: Effect.Effect<Driver>, all: ReadonlyArray<Op>) => Effect.gen(function* () {
+  const d = yield* make
+  const ops = all.filter(d.offers)
+  const outcomes: Array<Outcome | typeof SKIP> = []
+  for (let i = 0; i < ops.length; i++) outcomes.push(yield* d.run(ops[i]!, ops.slice(0, i)))
+  const final = { a: yield* d.run({ op: "get", k: "a" }, ops), b: yield* d.run({ op: "get", k: "b" }, ops) }
+  yield* d.close
+  // (SHEM_PROPERTY_DEBUG: each run, on stderr)
+  if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${d.name}: ${showOps(ops)}\n#   ${outcomes.map((x) => x === SKIP ? "(skipped)" : show(x)).join(" | ")}\n#   final ${show(final)}`)
+  return { ops, outcomes, final }
+})
+const check = (make: Effect.Effect<Driver>) => (all: ReadonlyArray<Op>) => Effect.map(runOn(make, all), ({ ops, outcomes, final }) => {
+  const want = modelRun(ops)
+  for (let i = 0; i < ops.length; i++) {
+    if (outcomes[i] === SKIP) continue
+    const o = ops[i]!, got = outcomes[i]
+    // (-0 as 0: JSON text writes -0 as 0, the guide's limit, src/shem/README.md, "Definitions")
+    if (!same(got, want.outcomes[i], { zero: true })) return fail(`operation ${i + 1} (${show(o)}) gave ${show(got)}, the model ${show(want.outcomes[i])}`)
+  }
+  return same(final, want.final) ? undefined : fail(`the final state is ${show(final)}, the model's ${show(want.final)}`)
+})
+/** Simpler sequences: one operation fewer, or one operation's values simplified. */
+const shrinkOps = (ops: ReadonlyArray<Op>): ReadonlyArray<ReadonlyArray<Op>> => [
+  ...ops.map((_, i) => [...ops.slice(0, i), ...ops.slice(i + 1)]).filter((x) => x.length > 0),
+  ...ops.flatMap((o, i) => {
+    const simpler: Array<Op> = []
+    if ("by" in o && o.by !== 1) simpler.push({ ...o, by: 1 })
+    if ("k" in o && o.k !== "a") simpler.push({ ...o, k: "a" } as Op)
+    if ("n" in o && o.n !== 1) simpler.push({ ...o, n: 1 } as Op)
+    if ("ms" in o && o.ms !== 0) simpler.push({ ...o, ms: 0 })
+    return simpler.map((s) => [...ops.slice(0, i), s, ...ops.slice(i + 1)])
+  })
+]
+const showOps = (ops: ReadonlyArray<Op>) => ops.map((o) => JSON.stringify(o)).join(", ")
+
+const RUNS = runs(60)
+const options = { runs: RUNS, size: 40, display: showOps, shrink: shrinkOps, limit: "300 seconds" }
+finish(Effect.gen(function* () {
+  yield* property("memory gives the model's outcomes and final state", sequences, check(memoryDriver), options)
+  yield* property("SQLite, with restarts, gives the model's outcomes and final state", sequences, check(sqliteDriver), options)
+  yield* property("TestRuntime gives the model's outcomes and final state", sequences, check(testDriver), options)
+  yield* property("Http.provider in front of Http.handler gives the model's outcomes and final state", sequences, check(httpDriver), options)
+}))

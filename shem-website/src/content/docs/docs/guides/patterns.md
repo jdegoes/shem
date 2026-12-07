@@ -1,0 +1,137 @@
+---
+title: Patterns
+description: Worked actor patterns - a self-starting schedule, an approval that waits for a decision, a shop that buys through children, and handles kept in state.
+---
+
+Most actors are built from a few recurring shapes. This page collects
+them: a schedule that runs on durable timers, an invocation that waits for
+another method to end it, a multi-step method built from child requests,
+and invocation handles kept in state.
+
+## A schedule that starts itself
+
+An actor's `on.start` runs once, when the actor is created (not when it is
+restored). Each wait is a `Timer.Sleep` request, which is a durable timer,
+so the schedule survives restarts:
+
+```ts
+const Ticker = Actor.define("ticker", { make: { every: Schema.Number },
+  methods: { ticks: { result: Schema.Number } } })
+
+const ticker = Actor.implement(Ticker)({
+  state: Schema.Struct({ every: Schema.Number, ticks: Schema.Number }),
+  init: ({ every }) => ({ every, ticks: 0 }),
+  children: { wait: Child.one(Timer.Sleep) },
+  on: {
+    start: ({ state, client }) => [client(Timer.Sleep)({ millis: state.every })],
+    done: { wait: ({ state, client }) => ({
+      state: { ...state, ticks: state.ticks + 1 },
+      do: [client(Timer.Sleep)({ millis: state.every })] }) }
+  },
+  methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }
+})
+```
+
+Each time the sleep ends, `done.wait` counts a tick and starts the next
+sleep. The `ticks` method reads the count in one turn.
+
+## An approval
+
+An invocation can wait for something outside it. Here `approve` is an
+invocation child with no handlers, so it stays open. The `decide` method
+ends every open `approve` invocation with `succeedFor`:
+
+```ts
+const Approver = Actor.define("approver", { methods: {
+  approve: { argument: { what: Schema.String }, result: Schema.Boolean },
+  decide: { argument: { yes: Schema.Boolean } } } })
+
+const approver = Actor.implement(Approver)({ methods: {
+  approve: Child.invocation(Approver.methods.approve, {}),
+  decide: ({ serving, argument, succeedFor }) =>
+    Object.values(serving.approve).map((h) => succeedFor(h, argument.yes)) } })
+```
+
+`serving.approve` holds the handles of the open `approve` invocations,
+keyed by invocation id. Give `approve` to a harness as a tool and the
+agent waits, durably, until a person calls `decide`:
+
+```ts
+const tool = Actor.tool(Approver.methods.approve, { to: approverId })
+```
+
+## A shop that buys through children
+
+A method that takes several steps is an invocation child actor: one per
+call, which makes requests and ends when it decides. Here `buy` prices the
+item, adds the price to a counter, then succeeds:
+
+```ts
+const Shop = Actor.define("shop", {
+  methods: { buy: { argument: { item: Schema.String }, result: Schema.Number,
+    error: Schema.Literal("unknown item") } }
+})
+
+const shop = Actor.implement(Shop)({
+  methods: {
+    buy: Child.invocation(Shop.methods.buy, {
+      children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+      on: {
+        start: ({ state, client }) => [client(Price)({ item: state.item })],
+        done: {
+          price: ({ input, client, fail }) => {
+            const counter = client(Actor.upsert(Counter)({ start: 0 }))
+            return input.ok ? [counter.add({ by: input.result })]
+              : input.interrupted ? [] : [fail(input.error)]
+          },
+          add: ({ succeed }) => [succeed(1)]
+        }
+      }
+    })
+  }
+})
+```
+
+Points to notice:
+
+- Without a `state` of its own, the invocation holds its argument as its
+  state, so `state.item` is the item.
+- Each request's outcome arrives at the child slot that awaits it:
+  `done.price`, then `done.add`.
+- An outcome is `{ ok: true, result }`, `{ ok: false, error }` or
+  `{ ok: false, interrupted: true }`. Test `ok`, then `interrupted`.
+- `Actor.upsert(Counter)({ start: 0 })` gives the counter's id without
+  calling it, so `client(id)` is typed from its definition.
+
+## Handles kept in state
+
+Sometimes an actor must remember an invocation to end it later, across
+turns. Keep its handle in state, with a Schema taken from its definition:
+
+| Schema | For |
+| --- | --- |
+| `Fn.incomingSchema(Approver.methods.approve)` | a handle the callee serves |
+| `Fn.outgoingSchema(d)` | a handle a caller holds |
+
+A bare `{ id }` is not a handle, so `succeedFor` checks the result against
+the method the handle belongs to. A handle holds its method invariantly:
+it does not widen to another signature, so a list of callers of several
+methods keeps each method's handles apart.
+
+:::note[Handlers are pure]
+The engine may run a handler more than once for a turn, to replay or to
+compute effects. Put side effects in functions, which run once per call.
+:::
+
+## Order
+
+Shem keeps no order between messages: requests in flight at once,
+triggers, timers and replies may arrive in any order. Where order matters,
+let the receiver's state say what comes next, or await one call before
+making the next, as `buy` does.
+
+## See also
+
+- [Child actors](/docs/concepts/child-actors/)
+- [Handlers](/docs/reference/handlers/)
+- [Durability](/docs/guides/durability/)

@@ -1,0 +1,158 @@
+// Adversarial regressions for the Cloudflare provider, pass 79, on Miniflare
+// (as test/adversarial78.mjs). Each check prints `ok - <name>` or
+// `not ok - <name>`; any failure exits non-zero.
+import assert from "node:assert/strict"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { build } from "esbuild"
+import { Miniflare } from "miniflare"
+
+const source = `
+import { Effect, Layer, Schema } from "effect"
+import { Actor, Child, Fn, Timer } from "shem"
+import { serve } from "./shem-cloudflare.js"
+// ADV79-CF1: a timer is stored only when the object's outbox is flushed, after the snapshot that holds its sleep
+// (shem-cloudflare.ts: transport.schedule pushes onto \`outbox\`, flushed outside the lock behind the turn's other
+// sends). Here the turn also calls a function whose Layer takes 1.5 s to build (\`send\` awaits \`functionContext()\`),
+// so the sleep's timer waits behind it. An eviction then (the object reset; the snapshot already saved) loses the
+// timer: the restored object re-runs the function call, but its sleep never ends, and the invocation waits for ever.
+const Warm = Fn.define("warm79cf", { argument: Schema.Number, result: Schema.Number })
+const warm = Layer.unwrap(Effect.as(Effect.sleep("1500 millis"), Fn.implement(Warm)((n) => Effect.succeed(n))))
+const Napper = Actor.define("napper79cf", { methods: { go: { result: Schema.String }, peek: { result: Schema.String } } })
+const napper = Actor.implement(Napper)({
+  state: Schema.Array(Schema.String), init: () => [],
+  methods: {
+    go: Child.invocation(Napper.methods.go, {
+      children: { f: Child.one(Warm), t: Child.one(Timer.Sleep) },
+      on: {
+        start: ({ call }) => [call("f", 1), call("t", { millis: 300 })],
+        done: { f: () => [], t: ({ succeed }) => [succeed("slept")] }
+      }
+    }),
+    peek: ({ state, succeed }) => [succeed(JSON.stringify(state))]
+  },
+  on: { served: { go: ({ state, input }) => ({ state: [...state, input.ok ? String(input.result) : "ended"] }) } }
+})
+// ADV79-CF2: a timer set, as the alarm that just fired ends, for that alarm's own millisecond is lost: a sleep of 0 ms
+// (or less, read as 0) started when an alarm's timer ends falls due at once (\`at = now\`, the clock still at the
+// alarm's time), its timer is stored and \`setAlarm(Math.ceil(at))\` asks for the very time of the alarm being
+// handled (\`schedule\`: \`getAlarm()\` is null by then), which the runtime drops as that alarm completes. No alarm
+// runs again, and the sleep never ends. A loop of zero-length sleeps (a recurring schedule catching up) hangs.
+const Loop = Actor.define("loop79cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
+const loop = Actor.implement(Loop)({
+  methods: {
+    go: Child.invocation(Loop.methods.go, {
+      state: Schema.Struct({ n: Schema.Number, left: Schema.Number }), init: (left) => ({ n: 0, left }),
+      children: { t: Child.one(Timer.Sleep) },
+      on: {
+        start: ({ call }) => [call("t", { millis: 0 })],
+        done: { t: ({ state, call, succeed }) => state.n + 1 >= state.left ? [succeed(state.n + 1)] : { state: { ...state, n: state.n + 1 }, do: [call("t", { millis: 0 })] } }
+      }
+    })
+  }
+})
+// ADV79-CF3: as ADV79-CF1, for a request to another actor made in that turn: it waited in memory behind the function
+// call, and an eviction lost it (a restored object re-sent only its function calls); kept with the snapshot, it goes
+// once the object is restored, and once only.
+const Tally = Actor.define("tally79cf", { methods: { bump: { result: Schema.Number }, count: { result: Schema.Number } } })
+const tally = Actor.implement(Tally)({
+  state: Schema.Number, init: () => 0,
+  methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }), count: ({ state, succeed }) => [succeed(state)] }
+})
+const Bumper = Actor.define("bumper79cf", { methods: { go: { result: Schema.Number }, peek: { result: Schema.Number } } })
+const bumper = Actor.implement(Bumper)({
+  methods: {
+    go: Child.invocation(Bumper.methods.go, {
+      children: { f: Child.one(Warm), b: Child.one(Tally.methods.bump) },
+      on: { start: ({ call }) => [call("f", 1), call("b", undefined, Actor.upsert(Tally)())], done: { f: () => [], b: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    }),
+    peek: ({ succeed }) => [succeed(0)]
+  }
+})
+const { ShemActor, worker } = serve({ actors: [napper, loop, tally, bumper], functions: warm })
+export { ShemActor }
+export default worker
+`
+const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv79-")), "worker.mjs")
+await build({
+  stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
+  bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
+  outfile: out, external: ["cloudflare:*"], logLevel: "error"
+})
+const make = (persist) => new Miniflare({
+  modules: true, scriptPath: out, modulesRoot: join(out, ".."), compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
+  durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist
+})
+let failed = false
+const check = async (name, f) => {
+  try { await f(); console.log(`ok - ${name}`) }
+  catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.message ?? e).split("\n").join("\n  ")}`) }
+}
+const post = async (mf, path, ms = 5000) => {
+  const ac = new AbortController()
+  const t = setTimeout(() => ac.abort(), ms)
+  try {
+    const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", signal: ac.signal })
+    return `${r.status} ${await r.text()}`
+  } catch (e) { return "waiting" } finally { clearTimeout(t) }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is still building survives an eviction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
+  const key = encodeURIComponent("upsert:")
+  const first = make(dir)
+  // (the caller of go goes with the first process; served records the invocation's end)
+  void post(first, `/napper79cf/${key}/go`, 1500)
+  await sleep(700)
+  await first.dispose()
+  const second = make(dir)
+  try {
+    await post(second, `/napper79cf/${key}/peek`)   // the object is restored (it re-runs the function call)
+    await sleep(3500)
+    assert.equal(await post(second, `/napper79cf/${key}/peek`), `200 "[\\"slept\\"]"`, "the invocation's sleep never ended after the eviction")
+  } finally { await second.dispose() }
+})
+await check("ADV79-CF2 a loop of zero-length sleeps ends (each timer set as the alarm before it ends)", async () => {
+  const mf = make(mkdtempSync(join(tmpdir(), "shem-cf-adv79-loop-")))
+  try {
+    const ac = new AbortController()
+    const t = setTimeout(() => ac.abort(), 8000)
+    let got = "waiting"
+    try {
+      const r = await mf.dispatchFetch(`http://shem/loop79cf/${encodeURIComponent("upsert:")}/go`, { method: "POST", body: "40", signal: ac.signal })
+      got = `${r.status} ${await r.text()}`
+    } catch { /* still waiting */ } finally { clearTimeout(t) }
+    assert.equal(got, "200 40", "40 sleeps of 0 ms in a row did not end in 8 seconds")
+  } finally { await mf.dispose() }
+})
+await check("ADV79-CF3 a request to another actor made in a turn whose function call's Layer is still building survives an eviction, and arrives once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
+  const key = encodeURIComponent("upsert:")
+  const first = make(dir)
+  void post(first, `/bumper79cf/${key}/go`, 1500)
+  await sleep(700)
+  await first.dispose()
+  const second = make(dir)
+  try {
+    await post(second, `/bumper79cf/${key}/peek`)   // the object is restored (it sends again what had not gone)
+    await sleep(3000)
+    assert.equal(await post(second, `/tally79cf/${key}/count`), "200 1", "the bump was lost, or arrived twice")
+  } finally { await second.dispose() }
+})
+await check("ADV79-CF4 a numbered wire sent again (a restored sender's outbox) is applied once", async () => {
+  const mf = make(mkdtempSync(join(tmpdir(), "shem-cf-adv79-dup-")))
+  try {
+    const ns = await mf.getDurableObjectNamespace("SHEM")
+    const name = "tally79cf/upsert:"
+    const deliver = (handle, seq) => ns.get(ns.idFromName(name)).fetch("https://shem/deliver", { method: "POST",
+      body: JSON.stringify({ name, from: "bumper79cf/upsert:", seq, wire: { t: "invoke", handle, method: "bump", argument: null, key: handle, replyTo: { kind: "void" } } }) }).then((r) => r.text())
+    await deliver("h1", 1)
+    await deliver("h1-again", 1)   // the same send again (its handle aside): dropped
+    await deliver("h2", 2)
+    await deliver("h1-late", 1)    // an earlier one, after a later one: dropped
+    assert.equal(await post(mf, `/tally79cf/${encodeURIComponent("upsert:")}/count`), "200 2")
+  } finally { await mf.dispose() }
+})
+process.exit(failed ? 1 : 0)

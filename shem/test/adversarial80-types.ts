@@ -1,0 +1,87 @@
+// Adversarial compile-time checks, pass 80: type-safety holes an adversarial read found (decision 263).
+// Type-only: every check is inside a function never called. Each `@ts-expect-error` names a wrong program that
+// compiled before the fix; each line marked "rejects a correct program" failed to compile before it. Lines marked
+// "(refused at run time, decision 263)" are examples of a documented limit: the types cannot say it, and
+// adversarial80.ts checks the refusal.
+import { Schema } from "effect"
+import { Actor, Child, Fn } from "../src/shem/index.js"
+
+// 1. A handler's reaction is outputs, or `{ state, do }`. Handlers are always typed through `Actor.implement`'s and
+//    `Child.invocation`'s inferred type parameters, where TypeScript does not check a returned object literal for
+//    excess keys, so `{ state, does: [...] }` (a misspelled `do`) compiles. At run time `evolve` takes its `state`
+//    and `effects` reads `do ?? []`: the outputs are silently dropped (here `succeed` never reaches the caller, so
+//    the one-turn method is a defect, "did not end its invocation", and the invocation ends interrupted; in an
+//    invocation child it hangs). The same object outside an inferred context is refused (TS2353). A documented
+//    limit: such a reaction is that turn's defect at run time, as a handler that throws (decision 263).
+const Tally80 = Actor.define("tally80", { methods: { bump: { result: Schema.Number } } })
+export const misspelledDo80 = () =>
+  Actor.implement(Tally80)({
+    state: Schema.Number,
+    init: () => 0,
+    methods: {
+      bump: ({ state, succeed }) => ({ state: state + 1,
+        // (refused at run time, decision 263) `does` is not a key of a reaction (a misspelling of `do`)
+        does: [succeed(state + 1)] })
+    }
+  })
+export const misspelledDoInvocation80 = () =>
+  Child.invocation(Tally80.methods.bump, {
+    state: Schema.Number,
+    init: () => 0,
+    on: { start: ({ state, succeed }) => ({ state: state + 1,
+      // (refused at run time, decision 263) `does` is not a key of a reaction (a misspelling of `do`)
+      does: [succeed(state + 1)] }) }
+  })
+
+// 2. An inline Schema case of `Child.modes` is a mode that only holds data: it has no handlers and no children, so
+//    it never ends (it is only removed, by `enter` of another mode or with its parent, and a removal reports no
+//    `Done`). A modes slot whose every case is such a mode never reaches `done`, yet the types offer `done.<slot>`
+//    (its outcome typed `{ ok: true, result: never } | { ok: false, interrupted: true }`), and, unlike `yielded`
+//    for the same slot (decision 262), nothing refuses it when the actor is built. Unlike decision 262's cases this
+//    is decidable in the types, generic Schemas included: `Norm` of a Schema is always a `ModeDef` (result and
+//    error never). Now the `done` keys leave such a slot out, and it is refused when built (decision 263).
+const Lamp80 = Actor.define("lamp80", { methods: { toggle: {}, lit: { result: Schema.Boolean } } })
+export const deadModesDone80 = (log: Array<string>) =>
+  Actor.implement(Lamp80)({
+    children: { m: Child.modes({ off: Schema.Null, on: Schema.Number }) },
+    on: {
+      start: ({ enter }) => [enter("m", "off", null)],
+      done: {
+        // @ts-expect-error a modes slot of inline Schema modes never ends: done.m never runs
+        m: ({ input }) => { log.push(`ended ${input.ok}`); return [] }
+      }
+    },
+    methods: {
+      toggle: ({ children, enter }) => [children.m?.mode === "on" ? enter("m", "off", null) : enter("m", "on", 1)],
+      lit: ({ children, succeed }) => [succeed(children.m?.mode === "on")]
+    }
+  })
+
+// 3. Decision 253 made `Child.request` one node type again "so a helper generic over a signature hosts it". An
+//    inline child (`Child.one(f)`, `Child.many(f)`, the form the guide uses) still goes through `Norm`'s
+//    distributive `RelayOf<Sg>`, which a helper's generic signature leaves unresolved: `UsedBy` cannot read its
+//    `uses`, so `ProvidesField` demands a `provides` the node cannot give, and a helper generic over a whole
+//    signature cannot even declare the child (no handler, no call). `Child.one(Child.request(f, {}))` builds.
+//    Now `Norm` gives one `RelayDef<Sg>` (decision 263); a union signature is still refused where it is called
+//    (adversarial23-types.ts 2).
+const Relay80 = Actor.define("relay80", { methods: { ping: {} } })
+export const inlineChildInHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
+  // rejects a correct program: an inline child of a function given to a helper generic over its signature
+  Actor.implement(Relay80)({ children: { f: Child.many(f) }, methods: { ping: () => [] } })
+export const inlineChildInInvocationHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
+  // rejects a correct program: the same in an invocation child
+  Child.invocation(Relay80.methods.ping, { children: { f: Child.one(f) } })
+export const requestChildInHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
+  // (builds today: the request node form)
+  Actor.implement(Relay80)({ children: { f: Child.many(Child.request(f, {})) }, methods: { ping: () => [] } })
+
+// 4. `Actor.tool(method, { to })` binds the tool to `to`, or leaves it unbound (for each harness instance's
+//    `bindings`) when `to` is undefined: `methodTool` reads `options.to ? { to } : {}`. Decision 187 lets `name`
+//    be `string | undefined` for the same reason, but no overload takes `to: ActorId | undefined`, so a tool bound
+//    to an approver that may not be configured (bound per instance otherwise) is refused; its type would be
+//    `MethodTool<Sg, N, boolean, D>`, which `Harness.native` takes and `Fn.toolkit` refuses when built. Now it is
+//    (decision 263).
+const Approver80 = Actor.define("approver80", { methods: { approve: { argument: { what: Schema.String }, result: Schema.Boolean } } })
+export const maybeBoundTool80 = (approver: Actor.Id<"approver80", typeof Approver80> | undefined) =>
+  // rejects a correct program: a `to` that may be undefined (the tool is then unbound)
+  Actor.tool(Approver80.methods.approve, { to: approver })

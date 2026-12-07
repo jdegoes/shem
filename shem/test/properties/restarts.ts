@@ -1,0 +1,492 @@
+/**
+ * Property suite: durable actor programs across restarts. Random actor
+ * programs run on memory, on SQLite restarted at random points while they
+ * run, and on TestRuntime; what each actor heard once everything settled
+ * must be what a reference interpreter (a few lines of plain code) says,
+ * so the three agree.
+ *
+ * A program is data, the argument of actor A's `go` method, an invocation
+ * that runs its steps one at a time (each waiting for what it started):
+ *
+ * - `fn x`: a function call (F answers 2x+1, fails for x ≡ 4 mod 5, dies
+ *   for x ≡ 6 mod 7; on memory and SQLite it takes a few milliseconds);
+ * - `sleep ms`: a durable timer (`Timer.Sleep`);
+ * - `work x`: a call to B's `work` (an invocation of its own, calling F,
+ *   then sleeping), B keyed by the program;
+ * - `note x`, `read`: one-turn calls to B (a note B keeps, deduplicated by
+ *   its caller's handle, as a resend after a restart carries it; its log);
+ * - `mode x`: a modes child entering a function mode (Double or Negate);
+ * - `many xs`: calls to F at once (`Child.many`), all awaited;
+ * - `spawn x`: an actor created (`Child.one(Actor.create(Kid))`), then
+ *   called;
+ * - `cancel x`: a long timer started beside a call to F, interrupted when
+ *   F answers (a parent hears nothing of a child it ends itself);
+ * - `tell x`: a fire-and-forget send to the Sink actor (deduplicated by
+ *   its caller's handle), within the turn;
+ * - and an end: `fail`, `crash` (the handler throws: the turn is undone,
+ *   its sends with it, and the invocation removed, no `served` running,
+ *   decision 167), `hold` (a timer that never ends, after telling the Sink
+ *   what it holds), or the end of the steps (succeed with the log).
+ *
+ * The caller's script triggers the programs (fire and forget), waits, and,
+ * on SQLite, restarts the provider (closes its Layer, builds a new one on
+ * the same store) at random points, while calls, timers, sends, creations
+ * and children are in flight. Once A's `served` and the Sink hold what the
+ * interpreter says they will (or 8 seconds pass), A's root interrupts every
+ * invocation still held, and the run checks:
+ *
+ * - (a) A's `served` heard exactly the interpreter's ends (each program's
+ *   log, in order), and the Sink exactly its tells, once each;
+ * - (b) nothing stays open: A serves no invocation after the interrupts
+ *   (and TestRuntime holds no timer: an interrupted timer is gone);
+ * - (c) on SQLite, a last restart reads back the same (state is durable);
+ *   on TestRuntime, every actor's encoded log replays to the state it holds.
+ *
+ * Exclusions (behaviour the guide or DECISIONS intend): requests are
+ * re-sent after a restart at least once with the same handle and key
+ * (decision 166), so B and the Sink deduplicate by handle, and F is pure;
+ * no order between different programs is compared (their entries are
+ * sorted).
+ *
+ * Environment: `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` (common.ts);
+ * `SHEM_PROPERTY_SCRATCH` (the SQLite files' folder); `SHEM_PROPERTY_DEBUG`
+ * prints each run on stderr; `SHEM_RESTARTS_CASE=<case JSON>` runs one case.
+ */
+import { Arbitrary, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import type { Failure } from "./common.js"
+import { elementOf, fail, finish, property, runs, show } from "./common.js"
+
+// ---------------------------------------------------------------- programs
+
+type StepKind = "fn" | "sleep" | "work" | "note" | "read" | "mode" | "many" | "spawn" | "cancel" | "tell" | "crash" | "fail" | "hold"
+interface Step { readonly t: StepKind; readonly x: number; readonly xs: ReadonlyArray<number> }
+interface Prog { readonly n: number; readonly steps: ReadonlyArray<Step> }
+type Item = { readonly s: "go"; readonly prog: Prog } | { readonly s: "wait"; readonly ms: number } | { readonly s: "restart" }
+interface Case { readonly script: ReadonlyArray<Item> }
+
+const StepS = Schema.Struct({ t: Schema.String, x: Schema.Number, xs: Schema.Array(Schema.Number) })
+const ProgS = Schema.Struct({ n: Schema.Number, steps: Schema.Array(StepS) })
+
+// ---------------------------------------------------------------- the actors
+
+const F = Fn.define("rsf", { argument: { x: Schema.Number }, result: Schema.Number, error: Schema.String })
+const Double = Fn.define("rsdbl", { argument: { x: Schema.Number }, result: Schema.Number })
+const Negate = Fn.define("rsneg", { argument: { x: Schema.Number }, result: Schema.Number })
+const Kid = Actor.define("rskid", { make: { start: Schema.Number }, methods: { value: { result: Schema.Number } } })
+const Sink = Actor.define("rssink", { methods: { note: { argument: { s: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
+const B = Actor.define("rsb", {
+  make: { k: Schema.String },
+  methods: {
+    note: { argument: { s: Schema.String } },
+    read: { result: Schema.String },
+    work: { argument: { x: Schema.Number }, result: Schema.Number, error: Schema.String }
+  }
+})
+const A = Actor.define("rsa", {
+  methods: {
+    go: { argument: ProgS, result: Schema.String, error: Schema.String },
+    status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+    stopAll: { result: Schema.Number },
+    log: { result: Schema.Array(Schema.String) }
+  }
+})
+
+/** What F answers for x: its result, `e<error>`, or `i` (it dies: the call ends interrupted). */
+const fOf = (x: number): string => x % 5 === 4 ? `ef${x}` : x % 7 === 6 ? "i" : `${2 * x + 1}`
+const outcome = (input: { readonly ok: boolean; readonly result?: unknown; readonly error?: unknown; readonly interrupted?: boolean }): string =>
+  input.ok ? (input.result === undefined ? "u" : String(input.result)) : input.interrupted ? "i" : `e${String(input.error)}`
+
+const Logged = Schema.Struct({ seen: Schema.Array(Schema.String), log: Schema.Array(Schema.String) })
+/** A one-turn note, applied once per caller handle (a resend after a restart carries the same handle). */
+const noted = ({ state, argument, caller }: any) => state.seen.includes(caller.id) ? [] : { state: { seen: [...state.seen, caller.id], log: [...state.log, argument.s] } }
+const sink = (Actor.implement(Sink) as any)({
+  state: Logged, init: () => ({ seen: [], log: [] }),
+  methods: { note: noted, log: ({ state, succeed }: any) => [succeed(state.log)] }
+})
+const kid = (Actor.implement(Kid) as any)({ state: Schema.Number, init: ({ start }: { start: number }) => start, methods: { value: ({ state, succeed }: any) => [succeed(state * 10)] } })
+const b = (Actor.implement(B) as any)({
+  state: Logged, init: () => ({ seen: [], log: [] }),
+  methods: {
+    note: noted,
+    read: ({ state, succeed }: any) => [succeed(state.log.join(","))],
+    work: (Child.invocation as any)(B.methods.work, {
+      state: Schema.Struct({ x: Schema.Number, r: Schema.Number }),
+      init: ({ x }: { x: number }) => ({ x, r: 0 }),
+      children: { f: Child.one(F), z: Child.one(Timer.Sleep) },
+      on: {
+        start: ({ state, call }: any) => [call("f", { x: state.x })],
+        done: {
+          f: ({ state, input, call, fail }: any) => input.ok ? { state: { x: state.x, r: input.result }, do: [call("z", { millis: state.x % 4 })] } : [fail(`bw${state.x}`)],
+          z: ({ state, succeed }: any) => [succeed(state.r)]
+        }
+      }
+    })
+  }
+})
+
+const GoState = Schema.Struct({ n: Schema.Number, steps: Schema.Array(StepS), pc: Schema.Number, log: Schema.Array(Schema.String), got: Schema.Array(Schema.String), pending: Schema.Number })
+type GoSt = { n: number; steps: ReadonlyArray<Step>; pc: number; log: ReadonlyArray<string>; got: ReadonlyArray<string>; pending: number }
+const NEVER = 1e9
+/** The interpreter, in the actor: runs steps from `pc` until one waits, or the program ends. */
+const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: ReadonlyArray<unknown> = []) => {
+  const st: GoSt = { ...st0, log: [...st0.log, ...entries] }
+  const out: Array<unknown> = [...first]
+  const bId = Actor.upsert(B)({ k: String(st.n) })
+  const tell = (s: string) => ctx.client(Actor.upsert(Sink)()).note({ s }).forget()
+  while (st.pc < st.steps.length) {
+    const s = st.steps[st.pc]!
+    st.pc++
+    switch (s.t) {
+      case "fn": out.push(ctx.call("f", { x: s.x })); return { state: st, do: out }
+      case "sleep": out.push(ctx.call("z", { millis: s.x })); return { state: st, do: out }
+      case "work": out.push(ctx.call("w", { x: s.x }, bId)); return { state: st, do: out }
+      case "note": out.push(ctx.call("nt", { s: `s${s.x}` }, bId)); return { state: st, do: out }
+      case "read": out.push(ctx.call("r", undefined, bId)); return { state: st, do: out }
+      case "mode": out.push(s.x % 2 === 0 ? ctx.enter("m", "dbl", { x: s.x }) : ctx.enter("m", "neg", { x: s.x })); return { state: st, do: out }
+      case "many": {
+        if (s.xs.length === 0) { st.log = [...st.log, "M:"]; continue }
+        for (const x of s.xs) out.push(ctx.call("many", { x }))
+        st.pending = s.xs.length; st.got = []
+        return { state: st, do: out }
+      }
+      case "spawn": out.push(ctx.call("mk", { start: s.x })); return { state: st, do: out }
+      case "cancel": out.push(ctx.call("l", { millis: NEVER }), ctx.call("cf", { x: s.x })); return { state: st, do: out }
+      case "tell": out.push(tell(`${st.n}:t${s.x}`)); continue
+      case "crash": throw new Error("planned crash")
+      case "fail": out.push(ctx.fail(`${st.n}|${st.log.join(" ")}`)); return { state: st, do: out }
+      case "hold": out.push(tell(`${st.n}:held:${st.log.join(" ")}`), ctx.call("z", { millis: NEVER })); return { state: st, do: out }
+    }
+  }
+  out.push(ctx.succeed(`${st.n}|${st.log.join(" ")}`))
+  return { state: st, do: out }
+}
+const go = (Child.invocation as any)(A.methods.go, {
+  state: GoState,
+  init: (p: Prog) => ({ n: p.n, steps: p.steps, pc: 0, log: [], got: [], pending: 0 }),
+  children: {
+    f: Child.one(F), z: Child.one(Timer.Sleep), w: Child.one(B.methods.work), nt: Child.one(B.methods.note), r: Child.one(B.methods.read),
+    m: Child.modes({ dbl: Double, neg: Negate }), many: Child.many(F), mk: Child.one(Actor.create(Kid)), kv: Child.one(Kid.methods.value),
+    l: Child.one(Timer.Sleep), cf: Child.one(F)
+  },
+  on: {
+    start: (ctx: any) => proceed(ctx, ctx.state, []),
+    done: {
+      f: (ctx: any) => proceed(ctx, ctx.state, [`f:${outcome(ctx.input)}`]),
+      z: (ctx: any) => proceed(ctx, ctx.state, ["z"]),
+      w: (ctx: any) => proceed(ctx, ctx.state, [`w:${outcome(ctx.input)}`]),
+      nt: (ctx: any) => proceed(ctx, ctx.state, [`n:${outcome(ctx.input)}`]),
+      r: (ctx: any) => proceed(ctx, ctx.state, [`r:${outcome(ctx.input)}`]),
+      m: (ctx: any) => proceed(ctx, ctx.state, [`m:${outcome(ctx.input)}`]),
+      many: (ctx: any) => {
+        const st = ctx.state as GoSt
+        const got = [...st.got, outcome(ctx.input)]
+        if (st.pending > 1) return { state: { ...st, got, pending: st.pending - 1 } }
+        return proceed(ctx, { ...st, got: [], pending: 0 }, [`M:${[...got].sort().join(",")}`])
+      },
+      mk: (ctx: any) => ctx.input.ok ? [ctx.call("kv", undefined, ctx.input.result)] : proceed(ctx, ctx.state, [`k:${outcome(ctx.input)}`]),
+      kv: (ctx: any) => proceed(ctx, ctx.state, [`k:${outcome(ctx.input)}`]),
+      // (the long timer is interrupted by its parent, which then hears nothing of it: heard, it is logged as `L`)
+      l: (ctx: any) => ({ state: { ...ctx.state, log: [...ctx.state.log, `L:${outcome(ctx.input)}`] } }),
+      cf: (ctx: any) => proceed(ctx, ctx.state, [`c:${outcome(ctx.input)}`], ctx.children.l ? [ctx.interrupt(ctx.children.l)] : [])
+    }
+  }
+})
+const a = (Actor.implement(A) as any)({
+  state: Schema.Struct({ served: Schema.Array(Schema.String) }), init: () => ({ served: [] }),
+  methods: {
+    go,
+    status: ({ state, serving, succeed }: any) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+    stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
+    log: ({ state, succeed }: any) => [succeed(state.served)]
+  },
+  on: { served: { go: ({ state, input }: any) => ({ state: { served: [...state.served, outcome(input)] } }) } }
+})
+
+const functions = Layer.mergeAll(
+  (Fn.implement(F) as any)(({ x }: { x: number }) => x % 5 === 4 ? Effect.fail(`f${x}`) : x % 7 === 6 ? Effect.die(new Error("planned defect")) : Effect.as(Effect.sleep(`${(x % 3) * 2} millis`), 2 * x + 1)),
+  (Fn.implement(Double) as any)(({ x }: { x: number }) => Effect.succeed(2 * x)),
+  (Fn.implement(Negate) as any)(({ x }: { x: number }) => Effect.succeed(-x))) as unknown as Layer.Layer<never>
+
+// ---------------------------------------------------------------- the reference interpreter
+
+interface Expected { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly holds: number }
+const reference = (progs: ReadonlyArray<Prog>): Expected => {
+  const served: Array<string> = [], sink: Array<string> = []
+  let holds = 0
+  for (const p of progs) {
+    const log: Array<string> = [], blog: Array<string> = []
+    let turn: Array<string> = []
+    const commit = () => { sink.push(...turn); turn = [] }
+    let ended = false
+    for (const s of p.steps) {
+      // (a step that waits ends its turn, committing its sends; a tell, a crash, and `many` of nothing go on in it)
+      if (s.t !== "tell" && s.t !== "crash" && !(s.t === "many" && s.xs.length === 0)) commit()
+      switch (s.t) {
+        case "fn": log.push(`f:${fOf(s.x)}`); break
+        case "sleep": log.push("z"); break
+        case "work": { const r = fOf(s.x); log.push(`w:${r.startsWith("e") || r === "i" ? `ebw${s.x}` : r}`); break }
+        case "note": blog.push(`s${s.x}`); log.push("n:u"); break
+        case "read": log.push(`r:${blog.join(",")}`); break
+        case "mode": log.push(`m:${s.x % 2 === 0 ? 2 * s.x : -s.x}`); break
+        case "many": log.push(`M:${s.xs.map(fOf).sort().join(",")}`); break
+        case "spawn": log.push(`k:${s.x * 10}`); break
+        case "cancel": log.push(`c:${fOf(s.x)}`); break
+        case "tell": turn.push(`${p.n}:t${s.x}`); break
+        case "crash": turn = []; ended = true; break
+        case "fail": served.push(`e${p.n}|${log.join(" ")}`); ended = true; break
+        case "hold": sink.push(`${p.n}:held:${log.join(" ")}`); holds++; ended = true; break
+      }
+      if (ended) break
+    }
+    if (!ended) { commit(); served.push(`${p.n}|${log.join(" ")}`) }
+  }
+  return { served: [...served].sort(), sink: [...sink].sort(), holds }
+}
+const progsOf = (c: Case): ReadonlyArray<Prog> => c.script.flatMap((i) => i.s === "go" ? [i.prog] : [])
+
+// ---------------------------------------------------------------- generating (a seeded PRNG: the case is data)
+
+const rng = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+const generate = (seed: number): Case => {
+  const r = rng(seed)
+  const n = (k: number) => Math.floor(r() * k)
+  const pick = <T>(xs: ReadonlyArray<T>): T => xs[n(xs.length)]!
+  const progs: Array<Prog> = []
+  const count = 1 + n(4)
+  for (let i = 0; i < count; i++) {
+    const steps: Array<Step> = []
+    let cancelled = false
+    const len = n(8)
+    for (let j = 0; j < len; j++) {
+      const t = pick<StepKind>(["fn", "fn", "sleep", "sleep", "work", "note", "note", "read", "mode", "many", "spawn", "cancel", "tell", "tell"])
+      // (one cancel per program: its slot is reused only after the interrupt has landed)
+      if (t === "cancel" && cancelled) continue
+      if (t === "cancel") cancelled = true
+      steps.push({ t, x: t === "sleep" ? n(25) : n(30), xs: t === "many" ? Array.from({ length: n(4) }, () => n(30)) : [] })
+    }
+    const end = pick<StepKind | "end">(["end", "end", "end", "fail", "crash", "hold"])
+    if (end !== "end") steps.push({ t: end, x: 0, xs: [] })
+    progs.push({ n: i + 1, steps })
+  }
+  const script: Array<Item> = []
+  for (const prog of progs) {
+    script.push({ s: "go", prog })
+    const extra = n(4)
+    for (let k = 0; k < extra; k++) script.push(r() < 0.5 ? { s: "wait", ms: n(20) } : { s: "restart" })
+  }
+  // (and while they run)
+  const tail = n(6)
+  for (let k = 0; k < tail; k++) script.push(r() < 0.5 ? { s: "wait", ms: n(30) } : { s: "restart" })
+  return { script }
+}
+const cases: Arbitrary.Arbitrary<Case> = Arbitrary.map(Arbitrary.array(elementOf(Array.from({ length: 256 }, (_, i) => i)), { minLength: 4, maxLength: 4 }),
+  (bs) => generate(((bs[0]! << 24) | (bs[1]! << 16) | (bs[2]! << 8) | bs[3]!) >>> 0))
+const showStep = (s: Step) => s.t === "many" ? `many[${s.xs.join(",")}]` : ["read", "crash", "fail", "hold"].includes(s.t) ? s.t : `${s.t} ${s.x}`
+const showCase = (c: Case) => `${c.script.map((i) => i.s === "go" ? `go#${i.prog.n}(${i.prog.steps.map(showStep).join("; ")})` : i.s === "wait" ? `wait ${i.ms}` : "restart").join(", ")}\n    as JSON: ${JSON.stringify(c)}`
+/** Simpler cases: an item fewer, a step fewer, a value simplified. */
+const shrinkCase = (c: Case): ReadonlyArray<Case> => {
+  const out: Array<Case> = []
+  c.script.forEach((it, i) => { if (it.s !== "go" || progsOf(c).length > 1) out.push({ script: [...c.script.slice(0, i), ...c.script.slice(i + 1)] }) })
+  c.script.forEach((it, i) => {
+    if (it.s !== "go") return
+    it.prog.steps.forEach((s, j) => {
+      const with_ = (steps: ReadonlyArray<Step>): Case => ({ script: c.script.map((x, k) => k === i ? { s: "go", prog: { n: it.prog.n, steps } } : x) })
+      out.push(with_([...it.prog.steps.slice(0, j), ...it.prog.steps.slice(j + 1)]))
+      if (s.x !== 0 && s.t !== "many") out.push(with_(it.prog.steps.map((y, k) => k === j ? { ...y, x: 0 } : y)))
+      if (s.t === "many" && s.xs.length > 1) out.push(with_(it.prog.steps.map((y, k) => k === j ? { ...y, xs: s.xs.slice(1) } : y)))
+    })
+  })
+  return out
+}
+
+// ---------------------------------------------------------------- running a case
+
+interface Driver {
+  readonly go: (p: Prog) => Effect.Effect<void>
+  readonly status: () => Effect.Effect<{ served: number; open: number }>
+  readonly stopAll: () => Effect.Effect<number>
+  readonly log: () => Effect.Effect<ReadonlyArray<string>>
+  readonly sink: () => Effect.Effect<ReadonlyArray<string>>
+  readonly wait: (ms: number) => Effect.Effect<void>
+  readonly restart?: Effect.Effect<void>
+  readonly timers?: () => number
+}
+interface Run { readonly replayed?: string; readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly settled: boolean; readonly open: number; readonly timers?: number; readonly afterRestart?: { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string> }; readonly troubles: ReadonlyArray<string> }
+
+const sorted = (xs: ReadonlyArray<string>) => [...xs].sort()
+const script = (c: Case, d: Driver, deadline: number): Effect.Effect<Run> => Effect.gen(function* () {
+  const troubles: Array<string> = []
+  const safe = <X>(e: Effect.Effect<X, unknown>, otherwise: X, what: string): Effect.Effect<X> => Effect.map(Effect.exit(Effect.timeout(e, "3 seconds")), (x) => {
+    if (Exit.isSuccess(x)) return x.value
+    troubles.push(`${what} ended ${String(x.cause).split("\n")[0]!.slice(0, 200)}`)
+    return otherwise
+  })
+  for (const it of c.script) {
+    if (it.s === "go") yield* safe(d.go(it.prog), undefined, `go#${it.prog.n}`)
+    else if (it.s === "wait") yield* d.wait(it.ms)
+    else if (d.restart) yield* d.restart
+  }
+  const want = reference(progsOf(c))
+  // settle: served and the Sink as the interpreter says, and only held invocations open (or the deadline)
+  let settled = false
+  for (let t = 0; t < deadline; t += 10) {
+    const st = yield* safe(d.status(), { served: -1, open: -1 }, "status")
+    const sk = yield* safe(d.sink(), [], "the Sink's log")
+    if (st.served >= want.served.length && sk.length >= want.sink.length && st.open <= want.holds) { settled = true; break }
+    yield* d.wait(10)
+  }
+  // (a little longer: anything heard twice, or late, shows)
+  yield* d.wait(20)
+  yield* safe(d.stopAll(), 0, "stopAll")
+  let open = -1
+  for (let t = 0; t < 2000; t += 10) { open = (yield* safe(d.status(), { served: -1, open: -1 }, "status")).open; if (open === 0) break; yield* d.wait(10) }
+  const served = sorted(yield* safe(d.log(), ["<log failed>"], "log"))
+  const sk = sorted(yield* safe(d.sink(), ["<log failed>"], "the Sink's log"))
+  let afterRestart: Run["afterRestart"]
+  if (d.restart) {
+    yield* d.restart
+    afterRestart = { served: sorted(yield* safe(d.log(), ["<log failed>"], "log")), sink: sorted(yield* safe(d.sink(), ["<log failed>"], "the Sink's log")) }
+  }
+  return { served, sink: sk, settled, open, ...(d.timers ? { timers: d.timers() } : {}), ...(afterRestart ? { afterRestart } : {}), troubles }
+})
+
+/** Console output (the providers' defect lines) kept, not printed, while a case runs. */
+const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.suspend(() => {
+  const saved = { log: console.log, error: console.error, warn: console.warn, info: console.info }
+  const keep = () => {}
+  console.log = keep; console.error = keep; console.warn = keep; console.info = keep
+  return Effect.ensuring(body, Effect.sync(() => { Object.assign(console, saved) }))
+})
+
+const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
+const app = Layer.mergeAll((ShemProvider.host as any)(a).pipe(Layer.provide(functions)), (ShemProvider.host as any)(b).pipe(Layer.provide(functions)),
+  (ShemProvider.host as any)(sink), (ShemProvider.host as any)(kid)) as unknown as Layer.Layer<never, never, ShemProvider.ShemProvider>
+/** memory, or SQLite (restarted by the script). */
+const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Run> => quiet(Effect.gen(function* () {
+  const dir = sqlite ? mkdtempSync(join(scratch, "shem-restarts-")) : undefined
+  const platform = (): Layer.Layer<ShemProvider.ShemProvider> => sqlite ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir!, "shem.db")))) as never : ShemProvider.memory
+  let scope = yield* Scope.make()
+  const build = () => Layer.buildWithScope(app.pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>, scope)
+  let ctx = yield* build()
+  const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
+  const ca = () => inCtx(Actor.client(A)()) as Effect.Effect<any, unknown>
+  const d: Driver = {
+    go: (p) => Effect.flatMap(ca(), (x) => x.go.trigger(p)) as Effect.Effect<void>,
+    status: () => Effect.flatMap(ca(), (x) => inCtx(x.status())) as never,
+    stopAll: () => Effect.flatMap(ca(), (x) => inCtx(x.stopAll())) as never,
+    log: () => Effect.flatMap(ca(), (x) => inCtx(x.log())) as never,
+    sink: () => Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())) as never,
+    wait: (ms) => Effect.sleep(ms),
+    ...(sqlite ? { restart: Effect.gen(function* () {
+      // (counted: a restart while A serves invocations, cutting off what they wait on)
+      const st = yield* Effect.exit(Effect.timeout(Effect.flatMap(ca(), (x) => inCtx(x.status())), "1 second"))
+      stats.restarts++
+      if (Exit.isSuccess(st) && (st.value as { open: number }).open > 0) stats.midFlight++
+      yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build()
+    }) } : {})
+  }
+  return yield* Effect.ensuring(script(c, d, 8000), Effect.suspend(() => Effect.andThen(Scope.close(scope, Exit.void), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
+}))
+/** TestRuntime: its clock advanced by hand. */
+const onTestRuntime = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* () {
+  const rt = new TestRuntime().register(a).register(b).register(sink).register(kid)
+    .provide(F, ((p: { x: number }) => { if (p.x % 5 !== 4 && p.x % 7 === 6) throw new Error("planned defect"); return p.x % 5 === 4 ? { ok: false, error: `f${p.x}` } : { ok: true, result: 2 * p.x + 1 } }) as never)
+    .provide(Double, ((p: { x: number }) => ({ ok: true, result: 2 * p.x })) as never)
+    .provide(Negate, ((p: { x: number }) => ({ ok: true, result: -p.x })) as never)
+  const aid = Actor.upsert(A)()
+  const ca = Actor.methodClient(A)(rt.messageClient(A, aid)) as any
+  const cs = Actor.methodClient(Sink)(rt.messageClient(Sink, Actor.upsert(Sink)())) as any
+  const d: Driver = {
+    go: (p) => Effect.sync(() => { rt.invoke(aid, A.methods.go as never, p as never); rt.run() }),
+    status: () => ca.status(), stopAll: () => ca.stopAll(), log: () => ca.log(), sink: () => cs.log(),
+    wait: (ms) => Effect.sync(() => rt.advance(ms)),
+    timers: () => rt.timers.size
+  }
+  const r = yield* script(c, d, 3000)
+  // (c) every actor's state rebuilt from its encoded log (`replay`) is the state it holds
+  let replayed: string | undefined
+  for (const id of rt.ids()) {
+    stats.replays++
+    let back: unknown
+    try { back = rt.replay(id) } catch (e) { replayed = `${id.actor}/${id.key}: its log does not replay: ${String(e).split("\n")[0]}`; break }
+    if (JSON.stringify(back) !== JSON.stringify(rt.state(id))) { replayed = `${id.actor}/${id.key}: replayed ${JSON.stringify(back).slice(0, 300)}, holds ${JSON.stringify(rt.state(id)).slice(0, 300)}`; break }
+  }
+  return replayed === undefined ? r : { ...r, replayed }
+}))
+
+const stats = { restarts: 0, midFlight: 0, replays: 0 }
+type ProviderName = "memory" | "SQLite" | "TestRuntime"
+const memo = new Map<string, Promise<Run>>()
+const runOf = (c: Case, p: ProviderName): Effect.Effect<Run> => Effect.suspend(() => {
+  const key = `${p}:${JSON.stringify(c)}`
+  let t = memo.get(key)
+  if (!t) {
+    t = Effect.runPromise(p === "TestRuntime" ? onTestRuntime(c) : onLayer(c, p === "SQLite"))
+    memo.set(key, t)
+    if (memo.size > 600) memo.delete(memo.keys().next().value!)
+  }
+  if (process.env.SHEM_PROPERTY_DEBUG) t.then((x) => console.error(`# ${p}: ${showCase(c)}\n# ${show(x)}`))
+  return Effect.promise(() => t!)
+})
+const PROVIDERS: ReadonlyArray<ProviderName> = ["memory", "SQLite", "TestRuntime"]
+
+// ---------------------------------------------------------------- the checks
+
+const sameList = (x: ReadonlyArray<string>, y: ReadonlyArray<string>) => x.length === y.length && x.every((v, i) => v === y[i])
+const firstDiff = (got: ReadonlyArray<string>, want: ReadonlyArray<string>): string => {
+  const extra = got.filter((g, i) => got.indexOf(g) === i && got.filter((x) => x === g).length > want.filter((x) => x === g).length)
+  const missing = want.filter((w, i) => want.indexOf(w) === i && want.filter((x) => x === w).length > got.filter((x) => x === w).length)
+  return `${extra.length > 0 ? `extra ${show(extra)}` : ""}${extra.length > 0 && missing.length > 0 ? "; " : ""}${missing.length > 0 ? `missing ${show(missing)}` : ""}`
+}
+const over = (check: (c: Case, r: Run, p: ProviderName) => Failure | undefined) => (c: Case) =>
+  Effect.map(Effect.forEach(PROVIDERS, (p) => Effect.map(runOf(c, p), (r) => check(c, r, p))), (fs) => fs.find((f) => f !== undefined))
+// (a) what A's served and the Sink heard
+const heard = (c: Case, r: Run, p: ProviderName): Failure | undefined => {
+  const want = reference(progsOf(c))
+  if (!sameList(r.served, want.served)) return fail(`${p}: A's served heard ${show(r.served)}, the interpreter says ${show(want.served)} (${firstDiff(r.served, want.served)})${r.settled ? "" : "; it never settled"}${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`)
+  if (!sameList(r.sink, want.sink)) return fail(`${p}: the Sink heard ${show(r.sink)}, the interpreter says ${show(want.sink)} (${firstDiff(r.sink, want.sink)})${r.settled ? "" : "; it never settled"}${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`)
+  return undefined
+}
+// (b) nothing open
+const closed = (_c: Case, r: Run, p: ProviderName): Failure | undefined => {
+  if (r.open !== 0) return fail(`${p}: A still serves ${r.open} invocation(s) after its root interrupted every one${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`)
+  if (r.timers !== undefined && r.timers !== 0) return fail(`${p}: ${r.timers} timer(s) still set once every invocation ended`)
+  return undefined
+}
+// (c) durable
+const durable = (_c: Case, r: Run, p: ProviderName): Failure | undefined => {
+  if (r.replayed !== undefined) return fail(`${p}: ${r.replayed}`)
+  if (!r.afterRestart) return undefined
+  if (!sameList(r.afterRestart.served, r.served)) return fail(`${p}: after a last restart A's served reads ${show(r.afterRestart.served)}, before it ${show(r.served)}`)
+  if (!sameList(r.afterRestart.sink, r.sink)) return fail(`${p}: after a last restart the Sink reads ${show(r.afterRestart.sink)}, before it ${show(r.sink)}`)
+  return undefined
+}
+
+// ---------------------------------------------------------------- the suite
+
+const one = process.env.SHEM_RESTARTS_CASE
+const RUNS = runs(30)
+const options = { runs: RUNS, maxShrinks: 0, display: showCase, shrink: shrinkCase, limit: "900 seconds" }
+const started = Date.now()
+if (one !== undefined) Effect.runPromise(Effect.gen(function* () {
+  const c = JSON.parse(one) as Case
+  console.log(showCase(c))
+  console.log(`# the interpreter: ${show(reference(progsOf(c)))}`)
+  for (const p of PROVIDERS) console.log(`# ${p}: ${show(yield* runOf(c, p))}`)
+  for (const [name, f] of [["a", heard], ["b", closed], ["c", durable]] as const) console.log(`(${name}): ${show(yield* over(f)(c))}`)
+})).then(() => process.exit(0))
+else finish(Effect.gen(function* () {
+  yield* property("(a) memory, SQLite restarted at random points, and TestRuntime: A's served and the Sink hear exactly what the interpreter says, once each", cases, over(heard), options)
+  yield* property("(b) once A's root interrupts what it holds, nothing stays open (no invocation; on TestRuntime, no timer)", cases, over(closed), options)
+  yield* property("(c) on SQLite, a last restart reads back the same state; on TestRuntime, each actor's log replays to its state", cases, over(durable), options)
+  console.log(`# ${stats.restarts} SQLite restarts, ${stats.midFlight} of them while A served invocations; ${stats.replays} TestRuntime replays; restarts ran in ${Date.now() - started} ms`)
+}))

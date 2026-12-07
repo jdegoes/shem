@@ -1,0 +1,60 @@
+/**
+ * Least-privilege Golem permission cards for Shem actors, derived from the
+ * whole application's implementations.
+ *
+ * One actor's requirements say which actor types it requests and creates,
+ * but a callee also answers its callers; across the application those are
+ * known too: the implementations that request or create it. So each actor
+ * type's agent may invoke `deliver` on exactly the types it requests,
+ * creates or is requested by (and itself, for timers), the function worker
+ * and its input agent (what it sends a running call, and interruption) only
+ * if it calls functions, and the inboxes only if it streams. Helper
+ * agents keep the default card. Pure: no Golem SDK, so it runs at build
+ * time. A forgotten call (`.forget()`, with no child to await it) is not in
+ * an actor's requirements: declare the types such calls reach (`reaches`).
+ */
+import { Actor } from "shem"
+import type { ActorImpl } from "shem/provider"
+
+const pascal = (s: string) => s.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("")
+
+/** One component of the application: its name in `golem.yaml`, its Shem
+ *  `scope` (as given to `serve`), and the actors it serves. */
+export interface Component {
+  readonly component: string
+  readonly scope?: string
+  readonly actors: ReadonlyArray<ActorImpl<any, any, any, any>>
+  /** Actor types an actor reaches by calls it forgets (`.forget()`, with no child to await them),
+   *  which its requirements cannot show: by actor type, the types it reaches so. */
+  readonly reaches?: Readonly<Record<string, ReadonlyArray<string>>>
+}
+export interface Card { readonly lowerBound: { readonly positive: ReadonlyArray<string> } }
+
+/** The `initialCard` of every actor agent type in the application, by agent type name. */
+export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly initialCard: Card }> => {
+  const where = new Map<string, string>()                    // actor type -> component
+  for (const c of app) for (const a of c.actors) where.set(a.definition.name, c.component)
+  // what each actor reaches: its requirements, and the types its forgotten calls reach (as declared)
+  const req = new Map(app.flatMap((c) => c.actors.map((a) => {
+    const r = Actor.requirements(a)
+    return [a.definition.name, { ...r, calls: [...r.calls, ...(c.reaches?.[a.definition.name] ?? [])] }] as const
+  })))
+  const agent = (component: string, type: string, verb: string) => `agent(?env/${component}/${type}(*)) @ ?agent : invoke : ${verb}`
+  const prefix = (c: Component) => "Shem" + pascal(c.scope ?? "")
+  const out: Record<string, { readonly initialCard: Card }> = {}
+  for (const c of app) for (const a of c.actors) {
+    const name = a.definition.name
+    const r = req.get(name)!
+    const callers = [...req].filter(([, x]) => x.calls.includes(name) || x.creates.includes(name)).map(([n]) => n)
+    const peers = [...new Set([name, ...r.calls, ...r.creates, ...callers])].sort()
+    const streams = Object.values(a.definition.methods as Record<string, { schemas: { yields: { ast: { _tag: string } } } }>).some((m) => m.schemas.yields.ast._tag !== "Never")
+    const positive = [
+      "env(?agent) @ ?agent : read : GOLEM_AGENT_ID",
+      ...peers.filter((p) => where.has(p)).map((p) => agent(where.get(p)!, "Shem" + pascal(p), "deliver")),
+      ...(r.functions.length > 0 ? ["run", "push", "cancel"].map((v, i) => agent(c.component, `${prefix(c)}${i === 0 ? "Function" : "FunctionInput"}`, v)) : []),
+      ...(streams ? app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "push")) : [])
+    ]
+    out["Shem" + pascal(name)] = { initialCard: { lowerBound: { positive } } }
+  }
+  return out
+}

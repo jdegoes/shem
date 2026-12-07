@@ -1,0 +1,102 @@
+---
+title: Invocations
+description: The one model behind every call in Shem, with one argument, streamed elements both ways and exactly one end.
+---
+
+Every call in Shem, to a function or to an actor's method, opens an
+**invocation**. It is the one model for request and reply, for streams, and
+for two-way conversations, so once you know it you know how every call
+behaves.
+
+```ts
+const Upto = Fn.define("upto",
+  { argument: { to: Schema.Number }, yields: Schema.Number })
+const upto = Fn.implement(Upto)(({ to }) =>
+  Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
+
+yield* Ch.runCollect((yield* Fn.client(Upto))({ to: 3 }))   // [1, 2, 3]
+```
+
+## The shape of an invocation
+
+An invocation has:
+
+- one **argument**, the value it starts with;
+- zero or more **elements** each way: those it **yields** to its caller,
+  and those it **receives** from its caller;
+- exactly one end: a **result**, an **error**, or an **interruption**.
+
+The two sides are the **caller** and the **callee**. The signature in the
+definition gives the Schema of each part. **Call** and **invoke** name the
+act; the invocation is the thing from start to end.
+
+## Exactly one end
+
+Every invocation ends, and ends once. Success gives the result, failure
+gives the error, and interruption means it was stopped before either. A
+signature without `error` cannot fail, so its only ends are a result and an
+interruption.
+
+Inside an actor, the end of a request arrives as an **outcome**:
+
+| Outcome | Meaning |
+| --- | --- |
+| `{ ok: true, result }` | It succeeded |
+| `{ ok: false, error }` | It failed with its declared error |
+| `{ ok: false, interrupted: true }` | It was interrupted |
+
+A crashed implementation is reported as a defect, and its call ends as
+interrupted. So does a handler that throws.
+
+## Streaming in both directions
+
+A call that streams nothing is an Effect. A call that streams is a Channel:
+`Channel<yields, error, result, receives>`. Run it with `effect/Channel`.
+
+A caller sends no end of input. A receiving callee decides when it has
+heard enough, here at a 0:
+
+```ts
+const Sum = Fn.define("sum", { receives: Schema.Number, result: Schema.Number })
+const sum = Fn.implement(Sum)(() =>
+  Fn.fold(0, (total, n: number) => n === 0 ? Cause.Done(total) : total + n))
+
+yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
+  (yield* Fn.client(Sum))()))                                // 3
+```
+
+Actor methods stream the same way. An invocation child yields with `emit`
+and hears its caller's elements in its `received` handler.
+
+## Interruption
+
+Interruption is an outcome, not a lost reply. An actor interrupts an
+invocation it made, or one it serves, with `interrupt(h)`. A client that
+goes away over HTTP, by cancelling the stream or aborting the request,
+interrupts its invocation. When a provider's scope ends, its running calls
+are interrupted.
+
+## Arguments are checked
+
+Calls check their argument against the definition when they run. One that
+does not conform, such as 1.5 for a `Schema.Int`, is a defect. So is a
+result, error or element that does not conform, whether the implementation
+is local or remote.
+
+## Receipts
+
+An invocation started with `submit` is durable: its receipt is data, and
+any process sharing the provider can attach to it again.
+
+```ts
+const receipt = yield* c.add.submit({ by: 5 })
+const call = yield* Invocation.attach(Counter)(receipt)
+```
+
+The attached call hears each element once and its end. See
+[Durability](/docs/guides/durability/).
+
+## See also
+
+- [Streaming](/docs/guides/streaming/) works through streaming calls.
+- [Clients](/docs/concepts/clients/) shows each kind of call.

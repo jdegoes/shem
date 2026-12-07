@@ -1,0 +1,67 @@
+---
+// Starlight's page title, with the page's description as a subtitle and
+// links to its Markdown source (for people and for coding agents).
+import Default from "@astrojs/starlight/components/PageTitle.astro"
+import { withBase } from "../site"
+const { entry } = Astro.locals.starlightRoute
+const md = withBase(`/${entry.id}.md`)
+const isSplash = entry.data.template === "splash"
+---
+<Default />
+{!isSplash && (
+  <div class="page-meta">
+    {entry.data.description && <p class="page-sub">{entry.data.description}</p>}
+    <div class="page-actions">
+      <a href={md}>View as Markdown</a>
+      <button type="button" data-copy-md={md}>Copy page</button>
+    </div>
+  </div>
+)}
+
+<script>
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy-md]")) {
+    b.addEventListener("click", async () => {
+      const text = await (await fetch(b.dataset.copyMd!)).text()
+      await navigator.clipboard.writeText(text)
+      b.textContent = "Copied"
+      setTimeout(() => (b.textContent = "Copy page"), 1600)
+    })
+  }
+</script>
+
+<style>
+  .page-meta {
+    margin-top: 1rem;
+  }
+  .page-sub {
+    margin: 0;
+    font-size: 1.15rem;
+    line-height: 1.6;
+    color: var(--sl-color-gray-2);
+    max-width: 40rem;
+  }
+  .page-actions {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.5rem;
+  }
+  .page-actions a,
+  .page-actions button {
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--sl-color-gray-3);
+    text-decoration: none;
+    background: transparent;
+    border: 1px solid var(--shem-line);
+    border-radius: 999px;
+    padding: 0.25rem 0.75rem;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s;
+  }
+  .page-actions a:hover,
+  .page-actions button:hover {
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-gray-4);
+  }
+</style>
