@@ -31,6 +31,27 @@ components use `withBase` from `src/site.ts`. `llms.txt` and the Markdown
 twins carry absolute URLs. `npm run links` reports any root-relative link
 that misses the base.
 
+## The talk
+
+`/talk/` (<https://degoes.net/shem/talk/>) is the Effect Days 2026 talk,
+deployed with the site but not linked from it (`noindex`). It is a deck
+built into the site: `src/pages/talk/index.astro` lists the slides,
+`src/components/talk/` holds the shell (`Deck.astro`, `Slide.astro`,
+`Cue.astro`), and `src/components/talk/demos/` the interactive demos (Vue
+islands, simulated, not real Shem). `src/styles/talk.css` is its look.
+
+- Keys: `→`, `↓`, `Space` or `PageDown` go forward a step or a slide; `←`,
+  `↑`, `PageUp` or `Backspace` go back; `Home` and `End`; `O` the
+  overview (click a slide to go there); `F` full screen; `T` a timer
+  against the 25-minute slot and the slide number.
+- The URL keeps the place: `#/4/2` is slide 4, step 2.
+- A slide's children with `data-step="n"` appear at step n. A demo
+  that drives its own steps sets `steps` on its `Slide` and listens for
+  `talk:step` (and `talk:enter`) events on the slide; a demo that wants a
+  key handles it on `document` and calls `preventDefault()`.
+- `npm run talk:pdf` writes `talk.pdf` (every step shown, one page per
+  slide) as a fallback; build first.
+
 ## Layout
 
 | Path | Contents |
@@ -45,7 +66,7 @@ that misses the base.
 | `src/pages/[...slug].md.ts` | each docs page as Markdown, at `<path>.md` |
 | `src/site.ts` | the source repository's address, `withBase`, `absolute` |
 | `rehype-base.mjs` | prefixes the base path to Markdown links |
-| `scripts/` | screenshots, link check, social card |
+| `scripts/` | screenshots, link check, social card, the talk's PDF |
 
 The sidebar lives in `astro.config.mjs`. A sidebar entry whose page does
 not exist is left out with a warning in the build log, and

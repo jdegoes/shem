@@ -1,6 +1,7 @@
 // @ts-check
 import { defineConfig } from "astro/config"
 import starlight from "@astrojs/starlight"
+import vue from "@astrojs/vue"
 import { existsSync } from "node:fs"
 import rehypeBase from "./rehype-base.mjs"
 
@@ -22,6 +23,8 @@ export default defineConfig({
   markdown: { rehypePlugins: [rehypeBase(base)] },
   devToolbar: { enabled: false },
   integrations: [
+    // Vue islands for the talk's interactive demos (src/components/talk/).
+    vue(),
     starlight({
       title: "Shem",
       description:
