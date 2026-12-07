@@ -687,6 +687,26 @@ not fit, inline or piped, and streaming parts; composites nest. The laws
 (associativity, identities, `orElse(f, f)` calling f twice) are checked
 in `test/compose.ts` and `test/compose-more.ts`.
 
+Actors' methods compose as functions. `Actor.fn(D, "m")` is method `m`
+seen as the function `d.m`, whose argument is `{ to, argument }` (the
+actor's id, and the method's argument) and whose result and error are
+the method's; `Fn.implement(Actor.fn(D, "m"))()` needs a provider and the
+actor. Every `Fn` operator then takes it: `Fn.mapInput` fixes the actor,
+`Fn.zip` asks two. `Actor.provide(F, D, "m", to)` implements function `F`
+by the method, at one actor or at one chosen from the argument; the types
+require that the method serves `F` (`F`'s argument is one it takes; its
+result and error are ones `F` may answer):
+
+```ts
+const AddToA = Fn.mapInput(Actor.fn(Counter, "add"), Schema.Number,
+  (n) => ({ to: a, argument: { n } }), { name: "add-to-a" })
+const deposit = Actor.provide(Deposit, Counter, "add",
+  (x) => (x.who === "a" ? a : b))
+```
+
+Both behave as the actor's client does (`test/compose-actors.ts`); a
+streaming method is refused.
+
 A sleep that would end past the start of 2189 (as far as Cloudflare's
 alarms reach), `Infinity` included, never ends. A recurring schedule is an
 actor that waits on `Timer.Sleep` and repeats:
@@ -1158,7 +1178,7 @@ The names follow a few rules, so one can be guessed from another:
 | File | Contents |
 | --- | --- |
 | `Fn.ts` | `define`, `implement`, `andThen`, `orElse`, `intercept`, ... |
-| `Actor.ts` | `define`, `implement`, `client`, `create`, `attach`, `tool` |
+| `Actor.ts` | `define`, `implement`, `client`, `attach`, `fn`, `provide`, ... |
 | `Child.ts` | `one`, `linked`, `many`, `modes`; `invocation`, ... |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |
 | `Meta.ts` | provider metadata, extended by declaration merging |

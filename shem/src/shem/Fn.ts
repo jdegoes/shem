@@ -17,8 +17,8 @@ export type { Composite, CompositeOptions, NamedOptions, TaggedArgument } from "
  * and requires each to be available.
  */
 export const implement: {
-  <Sg extends Signature, P extends Signature>(f: Composite<Sg, P>): {
-    (): Layer.Layer<ProvidedFn<Sg>, never, PartsAvailable<P>>
+  <Sg extends Signature, P extends Signature, R = never>(f: Composite<Sg, P, R>): {
+    (): Layer.Layer<ProvidedFn<Sg>, never, PartsAvailable<P> | R>
     <Env = never>(run: Implementation<Sg, Env>, policy?: Policy.Options<Sg["error"]>): Layer.Layer<ProvidedFn<Sg>, never, Env>
   }
 } & typeof implementOne = ((f: FnOf<Signature>) => {

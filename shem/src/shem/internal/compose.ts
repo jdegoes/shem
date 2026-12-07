@@ -20,11 +20,17 @@
  * All take functions that answer one value (no `yields`, no `receives`).
  */
 import { Cause, Effect, Option, Schema } from "effect"
+import type { Layer } from "effect"
 import { dual } from "effect/Function"
 import type { Definition, Fn, Sig, Signature, SignatureOf } from "./function.js"
 import { define, isDefinition } from "./function.js"
 import type { ProvidedFn } from "./launch.js"
-import { fnClient } from "./launch.js"
+import { attach, fnClient, implement } from "./launch.js"
+import type { ActorAvailableOf } from "./launch.js"
+import type { ActorDefinitionBase, ActorId } from "./actor.js"
+import { idSchema } from "./actor.js"
+import type { NotUnion } from "./forms.js"
+import type { ShemProvider } from "./launch.js"
 
 /** A function that answers one value: it streams nothing either way. */
 export type OneValue = Signature & { readonly yields: never; readonly receives: never }
@@ -33,8 +39,10 @@ type Recipe =
   | { readonly op: "andThen" | "orElse" | "race" | "zip"; readonly first: Fn<any>; readonly second: Fn<any> }
   | { readonly op: "map" | "mapInput"; readonly first: Fn<any>; readonly f: (a: unknown) => unknown }
   | { readonly op: "taggedUnion"; readonly cases: Readonly<Record<string, Fn<any>>> }
-/** A composite's definition: a function whose parts are the signatures `Parts`. */
-export type Composite<Sg extends Signature, Parts extends Signature> = Fn<Sg> & { readonly "~recipe": Recipe; readonly "~parts"?: Parts }
+  | { readonly op: "method"; readonly definition: ActorDefinitionBase<any, any, any>; readonly method: string }
+/** A composite's definition: a function whose parts are the signatures `Parts`, and which needs `R` besides
+ *  (an actor's method as a function needs the actor: `ShemProvider` and its `Actor.Available`). */
+export type Composite<Sg extends Signature, Parts extends Signature, R = never> = Fn<Sg> & { readonly "~recipe": Recipe; readonly "~parts"?: Parts; readonly "~needs"?: () => R }
 /** The evidence that every part of a composite is available. */
 export type PartsAvailable<P extends Signature> = P extends unknown ? ProvidedFn<P> : never
 /** Options: the composite's name (by default, from the operator and its parts' names). */
@@ -54,10 +62,10 @@ const errorOf = (...es: ReadonlyArray<Schema.Top>): Schema.Top => {
   const can = es.filter((e) => !never(e))
   return can.length === 0 ? Schema.Never : can.length === 1 ? can[0]! : Schema.Union(can)
 }
-const refuseStreams = (op: string, f: Definition<Signature>) => {
-  if (!isDefinition(f) || (f as { kind?: string }).kind !== "function") throw new Error(`Fn.${op}: ${String((f as { name?: unknown })?.name)} is not a function's definition`)
+const refuseStreams = (op: string, f: Definition<Signature>, where = `Fn.${op}`) => {
+  if (!isDefinition(f) || (f as { kind?: string }).kind !== "function") throw new Error(`Fn.${op}: ${String((f as { name?: unknown })?.name)} is not a function's definition`.replace(`Fn.${op}`, where))
   if (!never(f.schemas.yields) || !never(f.schemas.receives))
-    throw new Error(`Fn.${op}: ${String(f.name)} streams; ${op} takes functions that answer one value`)
+    throw new Error(`${where}: ${String(f.name)} streams; ${op} takes functions that answer one value`)
 }
 const named = (op: string, options: NamedOptions<string> | undefined): string => {
   if (typeof options?.name !== "string") throw new Error(`Fn.${op}: give the composite a { name }: its parts' names do not determine what it does`)
@@ -225,6 +233,87 @@ export const compositeRun = (c: Composite<Signature, Signature>) => {
         const { _tag, argument: inner } = argument as { readonly _tag: string; readonly argument: unknown }
         return yield* (yield* clientOf(recipe.cases[_tag]!))(inner)
       }
+      case "method": {
+        const { to, argument: inner } = argument as { readonly to: ActorId<string>; readonly argument: unknown }
+        const client = yield* (attach(recipe.definition) as unknown as (id: ActorId<string>) => Effect.Effect<Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>>)(to)
+        return yield* client[recipe.method]!(inner)
+      }
     }
   })
+}
+
+// ---- Actors' methods as functions (decision 337).
+
+type MethodSig<D extends ActorDefinitionBase<any, any, any>, K extends keyof D["methods"]> = SignatureOf<D["methods"][K]>
+/** The argument of a method seen as a function: the actor it goes `to`, and the method's argument. */
+export interface MethodArgument<To, A> { readonly to: To; readonly argument: A }
+/** A method's signature as a function's: named `actor.method`, its argument carrying the actor. */
+export type MethodFn<D extends ActorDefinitionBase<any, any, any>, K extends keyof D["methods"] & string> =
+  MethodSig<D, K> extends infer M extends Signature
+    ? Composite<Sig<`${D["name"]}.${K}`, "", MethodArgument<ActorId<D["name"], D>, M["argument"]>, M["result"], M["error"], never, never>, never, ShemProvider | ActorAvailableOf<D>>
+    : never
+/** The methods of `D` that answer one value. */
+type OneValueMethods<D extends ActorDefinitionBase<any, any, any>> =
+  { [K in keyof D["methods"] & string]: [MethodSig<D, K>["yields"], MethodSig<D, K>["receives"]] extends [never, never] ? K : never }[keyof D["methods"] & string]
+
+const refuseMethod = (where: string, d: ActorDefinitionBase<any, any, any>, method: string): Definition<Signature> => {
+  if ((d as { kind?: string })?.kind !== "actor") throw new Error(`${where}: ${String((d as { name?: unknown })?.name)} is not an actor's definition`)
+  const m = Object.hasOwn(d.methods, method) ? (d.methods as Record<string, Definition<Signature>>)[method] : undefined
+  if (m === undefined) throw new Error(`${where}: ${d.name} has no method ${String(method)}`)
+  if (!never(m.schemas.yields) || !never(m.schemas.receives)) throw new Error(`${where}: ${d.name}.${method} streams; a function answers one value`)
+  return m
+}
+
+/**
+ * An actor's method as a function: `Actor.fn(Desk, "quote")` is the function
+ * `desk.quote`, whose argument is `{ to, argument }` (the actor's id, and the
+ * method's argument), and whose result and error are the method's. A
+ * composite, so `Fn.implement(F)()` derives it, needing `ShemProvider` and the
+ * actor; every `Fn` operator then composes actors' methods with functions:
+ *
+ *     const quoteAt = Fn.mapInput(Actor.fn(Desk, "quote"), Schema.String,
+ *       (text) => ({ to: deskId, argument: text }), { name: "quote-at-desk" })
+ *
+ * Law: `Fn.client(Actor.fn(D, "m"))({ to, argument })` behaves as
+ * `Actor.attach(D)(to).m(argument)`. A streaming method is refused.
+ */
+export const methodFn = <D extends ActorDefinitionBase<any, any, any>, const K extends OneValueMethods<D>>(d: D, method: K): NotUnion<D, MethodFn<D, K>> => {
+  const m = refuseMethod("Actor.fn", d, method)
+  return make({ op: "method", definition: d, method }, `${d.name}.${method}`,
+    { argument: Schema.Struct({ to: idSchema(d), argument: m.schemas.argument }), result: m.schemas.result, error: m.schemas.error },
+    `${d.name}.${method}, as a function`) as never
+}
+
+/** Whether method `M` may serve function `F`: `F`'s argument is one `M` takes (arguments contravariant), and `M`'s
+ *  result and error are ones `F` may answer (covariant). */
+type Serves<F extends Signature, M extends Signature> =
+  [F["argument"]] extends [M["argument"]] ? ([M["result"]] extends [F["result"]] ? ([M["error"]] extends [F["error"]] ? unknown
+    : { readonly "the method's error is not the function's": [M["error"], F["error"]] })
+    : { readonly "the method's result is not the function's": [M["result"], F["result"]] })
+    : { readonly "the function's argument is not the method's": [F["argument"], M["argument"]] }
+/** The actor a call goes to: one id, or one chosen from the call's argument (as for sharding). */
+export type Route<D extends ActorDefinitionBase<any, any, any>, A> = ActorId<D["name"], unknown> | ((argument: A) => ActorId<D["name"], unknown>)
+
+/**
+ * Implement function `F` by an actor's method, as `Layer.provide` provides a
+ * service: each call of `F` is a call of `m` on the actor `to` names (an id,
+ * or a function of the argument choosing one). The types require that `m`
+ * serves `F`: `F`'s argument is one `m` takes, and `m`'s result and error
+ * are ones `F` may answer.
+ *
+ *     const price = Actor.provide(Price, Pricer, "price", pricerId)
+ *
+ * Law: a call of `F` behaves as `Actor.attach(D)(to).m(argument)`. It is
+ * `Fn.implement(F)` of a call of `Actor.fn(D, "m")`, under `F`'s own name.
+ */
+export const provide = <F extends Signature, D extends ActorDefinitionBase<any, any, any>, const K extends OneValueMethods<D>>(
+  f: Fn<F> & NoInfer<Answers<F>>, d: D, method: K & NoInfer<Serves<F, MethodSig<D, K>>>, to: Route<D, NoInfer<F["argument"]>>
+): NotUnion<D, Layer.Layer<ProvidedFn<F>, never, ShemProvider | ActorAvailableOf<D>>> => {
+  refuseStreams("provide", f as never, "Actor.provide")
+  refuseMethod("Actor.provide", d, method)
+  if (typeof to !== "function" && (typeof to !== "object" || to === null)) throw new Error(`Actor.provide: to is an actor's id, or a function of the argument giving one`)
+  const route = typeof to === "function" ? to : () => to
+  const call = attach(d) as unknown as (id: ActorId<string>) => Effect.Effect<Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>>
+  return (implement(f as Fn<Signature>) as unknown as (run: (a: unknown) => Effect.Effect<unknown, unknown, any>) => unknown)(
+    (argument) => Effect.flatMap(call(route(argument) as ActorId<string>), (client) => client[method]!(argument))) as never
 }

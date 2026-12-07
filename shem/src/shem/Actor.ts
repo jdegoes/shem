@@ -8,3 +8,6 @@ export { messages, messageSchema, methodClient, messageClient } from "./internal
 export type { Message, MessageOf, Messages, RecordOf, SumOf, Call, MethodClient, MessageClient, Result as ResultOf, Error as ErrorOf } from "./internal/forms.js"
 export type { ActorAvailable as Available, ProvidedActor as AvailableOf, NeedsOf, Client, Create, Requirements } from "./internal/launch.js"
 export { methodTool as tool, methodTools as tools } from "./internal/tools.js"
+/** Actors' methods composed as functions (decision 337). */
+export { methodFn as fn, provide } from "./internal/compose.js"
+export type { MethodArgument, MethodFn, Route } from "./internal/compose.js"
