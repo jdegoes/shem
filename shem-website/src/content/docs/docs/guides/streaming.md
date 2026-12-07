@@ -117,7 +117,8 @@ function calls too, so harnesses run on every provider. See
 
 - A stream's elements and its end are messages like any other: Shem keeps
   no order between messages, so where order matters, let the receiver's
-  state say what comes next.
+  state say what comes next. An element that arrives after its end is
+  dropped, on every provider.
 - Calls that are one value have `trigger` and `schedule`; streaming calls
   do not.
 - Policies (`Policy.retry`, timeouts) apply only to functions that answer

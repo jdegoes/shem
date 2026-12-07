@@ -82,6 +82,7 @@ export default defineConfig({
           label: "Guides",
           items: pages([
             { label: "Streaming functions", slug: "docs/guides/streaming" },
+            { label: "Composing functions", slug: "docs/guides/composing-functions" },
             { label: "Running a program", slug: "docs/guides/running" },
             { label: "Agents and harnesses", slug: "docs/guides/harnesses" },
             { label: "Claude Agent SDK", slug: "docs/guides/claude-agent" },

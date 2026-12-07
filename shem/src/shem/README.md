@@ -650,6 +650,43 @@ const counted = Fn.intercept(Model.Turn, (_argument, next) =>
   Ch.unwrap(Effect.as(Effect.log("a turn"), next)))(model)
 ```
 
+Functions compose. Each operator takes definitions and gives a new
+definition, dual as Effect's operators are (`Fn.race(f, g)` or
+`pipe(f, Fn.race(g))`); its implementation, `Fn.implement(C)()`, calls
+the parts through their clients, so it needs each to be available, local
+or remote:
+
+```ts
+const Quote = Fn.andThen(Parse, Price)        // or pipe(Parse, Fn.andThen(Price))
+const Best = Fn.orElse(Shop, Wholesale, { name: "best" })
+const quote = Fn.implement(Quote)()           // needs Parse and Price
+const Shown = Fn.map(Price, Schema.String, (n) => `$${n}`, { name: "shown" })
+const Lookup = Fn.taggedUnion({ price: Price, stock: Stock }, { name: "lookup" })
+```
+
+| Operator | Like | Does |
+| --- | --- | --- |
+| `andThen(f, g)` | `Effect.andThen` | f, then g on its result |
+| `orElse(f, g)` | `Option.orElse` | f; on its error, g on the same argument |
+| `race(f, g)` | `Effect.race` | both; the first success answers |
+| `zip(f, g)` | `Effect.zip` | both at once; `[a, b]` |
+| `map(f, schema, h)` | `Effect.map` | f, then a pure `h` |
+| `mapInput(f, schema, h)` | `Sink.mapInput` | a pure `h`, then f |
+| `taggedUnion({ k: f })` | `Schema.TaggedUnion` | `{ _tag, argument }` routes |
+| `cases(u)` | | a tagged union's parts |
+
+`andThen` fails with either's error; `orElse` falls back on an error, not
+an interruption; `race` answers with the first success, interrupting the
+other, and when both fail the last failure is the error; `zip` ends at
+its first failure, interrupting the other. A composite is named after its
+parts (`andThen(parse,price)`, typed as that literal) unless given a
+`name`; `map`, `mapInput` and `taggedUnion` need one (a function has no
+name, so a derived one could give two composites one name), and carry
+code, so they run where they are defined. The types refuse parts that do
+not fit, inline or piped, and streaming parts; composites nest. The laws
+(associativity, identities, `orElse(f, f)` calling f twice) are checked
+in `test/compose.ts` and `test/compose-more.ts`.
+
 A sleep that would end past the start of 2189 (as far as Cloudflare's
 alarms reach), `Infinity` included, never ends. A recurring schedule is an
 actor that waits on `Timer.Sleep` and repeats:
@@ -1120,7 +1157,7 @@ The names follow a few rules, so one can be guessed from another:
 
 | File | Contents |
 | --- | --- |
-| `Fn.ts` | `define`, `implement`, `intercept`, `client`, `fold`, `toolkit` |
+| `Fn.ts` | `define`, `implement`, `andThen`, `orElse`, `intercept`, ... |
 | `Actor.ts` | `define`, `implement`, `client`, `create`, `attach`, `tool` |
 | `Child.ts` | `one`, `linked`, `many`, `modes`; `invocation`, ... |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |

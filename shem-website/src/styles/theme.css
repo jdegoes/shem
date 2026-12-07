@@ -89,6 +89,9 @@ h1#_top {
   border: 1px solid var(--shem-line);
   background: var(--sl-color-gray-6);
   color: var(--sl-color-accent-high);
+  /* a wrapped code span keeps its padding and border on every line */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 :root[data-theme="light"] .sl-markdown-content :not(pre) > code {

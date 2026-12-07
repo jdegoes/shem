@@ -40,7 +40,7 @@ long they live:
 | --- | --- |
 | `Child.one(x)` | at most one child, started with `call` |
 | `Child.linked(x)` | exactly one, lives and dies with its parent |
-| `Child.many(x)` | any number, keyed by invocation id |
+| `Child.many(x)` | any number, keyed by invocation id: fan-out |
 | `Child.modes({ a: x, b: y })` | a state machine's modes: one at a time |
 
 `x` is a node type, built with `Child.invocation`, `Child.request` or
@@ -48,11 +48,18 @@ long they live:
 is a request that passes elements up and ends with its callee, and in
 `modes`, a Schema is a mode that only holds data.
 
-Each slot's key is a string literal. A pattern key such as
-`` `c${string}` ``, a number, or `string` is a compile error where the
-record is given: such keys exist only at run time, so no check could see
-what they hold. For any number of children, use one `Child.many` slot and
-key each request with `call(slot, argument, { key })`.
+Each slot's key is a string literal; a pattern, a number or `string` is a
+compile error. For any number of children, use one `Child.many` slot and
+key each request:
+
+```ts
+children: { search: Child.many(Search) },
+on: {
+  start: ({ call }) =>
+    ["tea", "milk"].map((q) => call("search", q, { key: q })),
+  done: { search: ({ input }) => [] }  // input.key names the request
+}
+```
 
 ## Kinds of child
 
@@ -84,7 +91,10 @@ on: {
 definition; `client(F)` gives a function. A request no child awaits is
 allowed only with `.forget()`, which sends it and drops the outcome.
 `call(child, argument, to?)` names the child explicitly. Creating an actor
-is a request too: `Child.one(Actor.create(Counter))`.
+is a request too: `Child.one(Actor.create(Counter))`. A call to a `one`
+slot that holds an open request, or to a `Child.many` key that holds one,
+replaces it: the earlier request is interrupted and its `done` does not
+run.
 
 ## Linked children and startWith
 

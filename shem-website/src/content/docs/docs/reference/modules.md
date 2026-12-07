@@ -46,7 +46,7 @@ The package is private and unpublished. Build it from `shem` as the
 
 | File | Contents |
 | --- | --- |
-| `Fn.ts` | `define`, `implement`, `intercept`, `client`, `fold`, `toolkit` |
+| `Fn.ts` | `define`, `implement`, composition operators, `client`, ... |
 | `Actor.ts` | `define`, `implement`, `client`, `create`, `attach`, `tool` |
 | `Child.ts` | `one`, `linked`, `many`, `modes`; `invocation`, ... |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |

@@ -14,7 +14,7 @@ const sidebar = [
   "docs", "docs/quickstart", "docs/why-shem", "docs/the-model",
   "docs/concepts/definitions", "docs/concepts/implementations", "docs/concepts/invocations",
   "docs/concepts/clients", "docs/concepts/child-actors", "docs/concepts/turns", "docs/concepts/values",
-  "docs/guides/streaming", "docs/guides/running", "docs/guides/harnesses", "docs/guides/claude-agent",
+  "docs/guides/streaming", "docs/guides/composing-functions", "docs/guides/running", "docs/guides/harnesses", "docs/guides/claude-agent",
   "docs/guides/workspaces", "docs/guides/tools", "docs/guides/durability", "docs/guides/idempotency",
   "docs/guides/policies", "docs/guides/http", "docs/guides/cli", "docs/guides/patterns",
   "docs/providers", "docs/providers/memory-sqlite", "docs/providers/cluster",

@@ -86,6 +86,9 @@ compile error.
 
 A request built with `client` is an output too. A request no child awaits
 must end in `.forget()`, which sends it and drops the outcome.
+A `call` to a busy `one` slot, or to a `Child.many` key that holds an open
+request, replaces that request: it is interrupted, and its `done` does not
+run.
 
 ## Child constructors
 
@@ -93,7 +96,7 @@ must end in `.forget()`, which sends it and drops the outcome.
 | --- | --- |
 | `Child.one(x)` | at most one child, started with `call` |
 | `Child.linked(x)` | exactly one, lives and dies with its parent |
-| `Child.many(x)` | any number, keyed by invocation id |
+| `Child.many(x)` | any number, keyed by invocation id: fan-out |
 | `Child.modes({ a: x, b: y })` | a state machine's modes: one at a time |
 
 `x` is a node type, `Child.invocation`, `Child.request` or `Child.mode`, or

@@ -64,6 +64,9 @@ hundreds of characters. Its last lines say what is wrong:
 - A children record, or `Child.modes` cases, whose keys are not all string
   literals: a pattern such as `` `c${string}` ``, a number, or `string`.
   Use `Child.many` under one key for any number of children.
+- A key `__proto__` in a children record, `Child.modes` cases, a `uses`
+  record or an actor's methods: an object literal takes it as the record's
+  prototype, not an entry.
 - A linked child that is not a request, or a `Child.modes` case that is an
   invocation node.
 - A child's scope that its ancestors do not provide, and a `uses` the actor

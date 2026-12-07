@@ -43,8 +43,17 @@ Every wire carries an id. The message storage drops a second message with
 the same id, and an entity drops an id it applied lately. What an input
 makes an actor send is saved with its state and sent after; a restored
 actor sends again what the cluster may not have taken, under the same
-ids. So a runner killed at any point loses nothing and sends nothing
-twice.
+ids. Hosting an actor type wakes each stored actor whose outbox still
+holds sends, as memory and SQLite restore a type's actors. So a runner
+killed at any point loses nothing and sends nothing twice.
+
+From Effect code, a creation and a trigger due now return once the actor
+has applied them. A `submit`, and a `schedule(at)` or trigger due later,
+return once the invocation is saved in the message storage, so a runner
+that ends right after still has it delivered; one that a stop cuts off is
+interrupted, never answered as if kept. Every other send is tried again,
+backing off up to five seconds apart, while the message storage refuses
+it.
 
 Messages are fire-and-forget sends, so entities never wait on each other:
 two actors calling each other do not deadlock. Shem still keeps no order
@@ -118,6 +127,8 @@ needs nothing more.
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
 - A receipt whose handle was never submitted waits rather than failing.
+- A `Store` without `ids` cannot list its actors: one with unsent sends
+  sends them only when a message next reaches it.
 - Methods that receive are not served over HTTP.
 - The store and the message storage keep what they hold for ever.
 

@@ -20,9 +20,11 @@ const harness = Harness.native({ tools: [Price, approve] }) // for a harness
 
 ## Functions as tools
 
-Any function definition is a tool. Its name, `description` and argument
-Schema tell the model what it is and what to send. Calling it runs the
-function's implementation, so the harness host needs that implementation:
+Any function definition is a tool, and so is a creation, `Actor.create(D)`,
+which lets the model start an actor. A tool's name, `description` and
+argument Schema tell the model what it is and what to send. Calling it runs
+the function's implementation, so the harness host needs that
+implementation:
 
 ```ts
 ShemProvider.host(Harness.native({ tools: [Price] }))
