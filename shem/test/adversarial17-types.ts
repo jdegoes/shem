@@ -63,7 +63,7 @@ export const implementUnionSignature = () => {
 
 // 4. (Over-tight, decision 193: a loop harness keys its slots by place.)
 //    Method tools are still keyed by name (`tool:${T["name"]}` in
-//    `NativeSlots`), so a helper that names a method tool with its own generic
+//    `LoopSlots`), so a helper that names a method tool with its own generic
 //    name, even a pattern and even for a concrete actor, cannot host the
 //    harness: its requirements (`ChildDefs` over a generic key) do not reduce.
 const model = Model.scripted(() => ({ text: "done" }))

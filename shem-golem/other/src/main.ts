@@ -1,4 +1,4 @@
-// A second component serving Shem: the relay, which calls the counter
+// A second component hosting Shem: the relay, which calls the counter
 // hosted by the main component, the poker, which writes to its
 // workspaces (actors across components, by id), and otick, which streams.
 import { host } from "../../src/shem-golem.js"

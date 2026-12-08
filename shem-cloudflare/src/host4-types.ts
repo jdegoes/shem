@@ -7,7 +7,7 @@ import { host } from "./shem-cloudflare.js"
 
 // CF-C. `ActorTypesCalled` compares actor types by name only, though
 //       creations (`ActorsRequired`) and `Actor.Available` compare whole
-//       definitions: a Worker serving another definition named "b" passes
+//       definitions: a Worker hosting another definition named "b" passes
 //       for an actor that calls B1's method `m`, which B2 does not have.
 const B1 = Actor.define("b", { methods: { m: { result: Schema.Number } } })
 const B2 = Actor.define("b", { methods: { other: { argument: Schema.String } } })
@@ -24,7 +24,7 @@ const caller = Actor.implement(Caller)({
 
 // CF-D. A loop harness calls the workspace actor type (its workspace
 //       tools, `ws:<method>`, and its context files, `ctx:read`), but
-//       `NativeSlots` lists only the model, function tools and method
+//       `LoopSlots` lists only the model, function tools and method
 //       tools, so `ActorTypesCalled` does not see "workspace".
 const model = Model.scripted(() => ({ text: "done" }))
 

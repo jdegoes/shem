@@ -92,7 +92,7 @@ const adv242 = check("ADV24-2 TestRuntime delivers a replaced Child.one request'
 // The guide: "A turn is atomic: a handler that throws ... changes nothing and
 // is a defect, and the invocation it belongs to ends as interrupted." Every
 // provider does so (`ActorHost.turnOnce` catches, `crashed`); TestRuntime's
-// `step` (runtime.ts) has no catch, so the handler's exception escapes
+// `process` (runtime.ts) has no catch, so the handler's exception escapes
 // `run()` (and `messageClient`'s calls), the rest of the queue is left
 // undelivered, the caller never hears an end, and nothing is in `defects`.
 const Boom = Actor.define("boom243", { methods: { boom: { result: Schema.Number }, ok: { result: Schema.Number } } })
@@ -115,10 +115,10 @@ const adv243 = check("ADV24-3 TestRuntime: a handler that throws is a defect and
 }) as never)
 
 // ---------------------------------------------------------------- ADV24-4
-// `TestRuntime.advance(t)` sets `now` to the end of the step before firing
+// `TestRuntime.advance(t)` sets `now` to the end of the processing before firing
 // the timers due in it (runtime.ts `advance`), and runs their actors only
 // after; so a sleep a fired timer's handler starts is measured from the end
-// of the step, not from when its timer fired. Sleeps of 20 then 30 ms: after
+// of the processing, not from when its timer fired. Sleeps of 20 then 30 ms: after
 // advance(60) a provider (real time) has fired both by 50 ms; TestRuntime has
 // fired one, and the second is due at 90.
 const Chain = Actor.define("chain244", { methods: { go: { result: Schema.String } } })

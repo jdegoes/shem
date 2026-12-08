@@ -110,7 +110,7 @@ more than what the runner gives them: its `Store`, which
 `ClaudeAgent.storeSessions` uses, its `Sharding`, and this provider, for
 `ShemProvider.registry`; not `ShemProvider.remote({ actors })`, as the
 functions are built before the actors are hosted), and every actor type they
-create or call must be among `actors`, since every runner serves every actor
+create or call must be among `actors`, since every runner hosts every actor
 type of the cluster; an actor type listed twice makes the result something
 other than a Layer (`src/host-types.ts` holds the checks). The Layer gives
 Effect code on the runner the hosted actors (`Actor.client` of one of them
@@ -175,7 +175,7 @@ HTTP, and removes everything after. It checks:
 
 ## Limits
 
-- Every runner serves the same actor types and functions: an actor's
+- Every runner hosts the same actor types and functions: an actor's
   entity, or a function call's, runs on whichever runner holds its shard.
 - Shem's `Store` is synchronous, so it is a SQLite file the runners share:
   one machine, or a shared filesystem SQLite trusts. Across machines,

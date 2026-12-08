@@ -2,7 +2,7 @@
  * Property suite: timer schedules (pattern TM of the bug-pattern plan,
  * decision 284: about 20 bugs were a timer edge: the setTimeout limit,
  * `Infinity`, NaN, past 2189, fractional milliseconds, ties, one clock
- * reading per step, the clock after slow work, zero-length loops).
+ * reading per input processed, the clock after slow work, zero-length loops).
  *
  * A program is a tree of durable sleeps (`Timer.Sleep`, one `Child.many`
  * slot keyed by timer): the invocation's opening turn sets the top-level
@@ -29,7 +29,7 @@
  *   pending): every timer due within the run ends exactly once, none
  *   other does, in any order (decision 293: no order between messages,
  *   timers included); no timer ends before its duration has passed
- *   since the turn that set it (6 ms allowed: one clock reading per step).
+ *   since the turn that set it (6 ms allowed: one clock reading per input processed).
  *   A wall-clock failure is checked again with every duration ×10 (as
  *   lifetimes does), and only one that holds then too is reported.
  * - (c) `triggerAt(at)`: calls triggered from Effect code at a past time,

@@ -59,10 +59,10 @@ const adv401 = check("ADV40-1 ClaudeAgent: a result naming only `user_message_uu
 }) as never)
 
 // ---------------------------------------------------------------- ADV40-2
-// The loop harness answers every tool call of a turn before the next model step (settle), as providers
+// The loop harness answers every tool call of a step before the next one (settle), as providers
 // require: an assistant tool call with no tool result after it is refused by the Anthropic and OpenAI APIs
 // (a 400: "tool_use ids were found without tool_result blocks"). The `finish` call of a structured prompt is
-// the exception: (a) a finish that does not match its Schema is answered, but the turn's other calls are
+// the exception: (a) a finish that does not match its Schema is answered, but the step's other calls are
 // neither run nor answered, so the very next model step of the prompt carries a dangling call; (b) a finish
 // that matches ends the prompt with that call unanswered in the transcript, which joins the history, so every
 // later prompt sends it. Checked here as the provider would: each call in what the model is sent has its result.
@@ -81,7 +81,7 @@ const harnessWith = (reply: (a: Model.StepArgument, n: number) => Model.StepRepl
   return { env, unanswered }
 }
 const Verdict = Schema.Struct({ score: Schema.Number })
-const adv402a = check("ADV40-2a Harness.loop: a `finish` that does not match its Schema leaves no other call of its turn unanswered (the retry turn's messages answer every call)", Effect.gen(function* () {
+const adv402a = check("ADV40-2a Harness.loop: a `finish` that does not match its Schema leaves no other call of its step unanswered (the retry step's messages answer every call)", Effect.gen(function* () {
   const { env, unanswered } = harnessWith((_a, n) => n === 0
     ? { text: "", calls: [{ id: "c1", name: "echo", params: { text: "hi" } }, { id: "c2", name: "finish", params: { score: "high" } }] }
     : { text: "", calls: [{ id: "c3", name: "finish", params: { score: 1 } }] })

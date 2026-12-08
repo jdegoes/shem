@@ -16,10 +16,10 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 
 // ---------------------------------------------------------------- ADV56-1
 // Decision 237's TestRuntime fix is incomplete. A provider's host runs a creation's answer as a turn within the
-// step (host.ts `step`/`turnOnce`): what that turn requests joins the END of the step's openings
-// (`opened.push(o)`), after the openings the step still holds. TestRuntime now answers the creation at the front
+// processing (host.ts `process`/`turnOnce`): what that turn requests joins the END of the processing's openings
+// (`opened.push(o)`), after the openings the processing still holds. TestRuntime now answers the creation at the front
 // (runtime.ts `begin` -> `endFrom(..., true)`), but the `done` turn's own openings are then delivered at the
-// front too (runtime.ts `step`: `this.deliver(f.to, f.message, true)`), AHEAD of the step's remaining openings.
+// front too (runtime.ts `process`: `this.deliver(f.to, f.message, true)`), AHEAD of the processing's remaining openings.
 // So the requests are begun in another order: here the creating turn opens [mk (a creation), s1 (a sleep)],
 // and `done.mk` opens s2 (a sleep of the same length). On every provider s1 is set first (memory, Cloudflare by
 // its timer sequence, Golem by its placement), so s1 ends first; on TestRuntime s2 is set first and ends first.
@@ -44,7 +44,7 @@ const timed = Actor.implement(Timed)({
     } as never)
   }
 } as never)
-const adv1 = check("ADV56-1 TestRuntime: what a creation's done turn requests is begun after the step's other openings, as a provider's host begins it", Effect.gen(function* () {
+const adv1 = check("ADV56-1 TestRuntime: what a creation's done turn requests is begun after the processing's other openings, as a provider's host begins it", Effect.gen(function* () {
   const rt = new TestRuntime().register(made as never).register(timed as never)
   const fiber = Effect.runFork((rt.messageClient(Timed as never, Actor.idFor(Timed)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<string, unknown>)
   rt.run()
@@ -59,10 +59,10 @@ const adv1 = check("ADV56-1 TestRuntime: what a creation's done turn requests is
 }) as never)
 
 // ---------------------------------------------------------------- ADV56-2
-// The same order, without a creation: the root cause is general. A provider's host runs a step's openings
-// breadth-first (host.ts `stepOnce`: what an opening turn requests is pushed after the openings still queued);
-// TestRuntime runs them depth-first (runtime.ts `step` delivers each turn's openings at the queue's front, ahead
-// of the step's remaining ones). Here the invocation opens [r, s1], r a request node whose start (run in its
+// The same order, without a creation: the root cause is general. A provider's host runs one processing's openings
+// breadth-first (host.ts `processOnce`: what an opening turn requests is pushed after the openings still queued);
+// TestRuntime runs them depth-first (runtime.ts `process` delivers each turn's openings at the queue's front, ahead
+// of the processing's remaining ones). Here the invocation opens [r, s1], r a request node whose start (run in its
 // opening turn) opens its own sleep t. On memory s1 is set before t (s1 ends first); on TestRuntime t is set
 // first, ahead of s1, and ends first.
 const Waiter = Actor.define("adv56waiter", { methods: { wait: {} } })
@@ -86,7 +86,7 @@ const nested = Actor.implement(Nested)({
     } as never)
   }
 } as never)
-const adv2 = check("ADV56-2 TestRuntime: a step's openings run breadth-first, as a provider's host runs them, so what an opening turn requests is begun after the step's other openings", Effect.gen(function* () {
+const adv2 = check("ADV56-2 TestRuntime: one processing's openings run breadth-first, as a provider's host runs them, so what an opening turn requests is begun after the processing's other openings", Effect.gen(function* () {
   const rt = new TestRuntime().register(waiter as never).register(nested as never)
   const fiber = Effect.runFork((rt.messageClient(Nested as never, Actor.idFor(Nested)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<string, unknown>)
   rt.run()

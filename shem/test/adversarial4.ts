@@ -20,19 +20,19 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // `taken` moves only when a prompt ends, so a prompt that starts while the
 // prompt that took the steering is still open reads it again from 0.
 let steerNow: (() => void) | undefined
-let aSecondTurn: (() => void) | undefined
-const turnsOfB: Array<ReadonlyArray<Model.Entry>> = []
+let aSecondStep: (() => void) | undefined
+const stepsOfB: Array<ReadonlyArray<Model.Entry>> = []
 const model1 = Model.scripted((a) => {
   const prompt = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
   const text = prompt && prompt.role === "user" ? prompt.text : ""
   if (text === "A") {
-    const turn = a.messages.filter((m) => m.role === "assistant").length
-    // A's first turn: steering arrives while it runs; a tool call makes A take a second turn
-    if (turn === 0) return Effect.as(Effect.andThen(Effect.sync(() => steerNow?.()), Effect.sleep("30 millis")), { text: "", calls: [{ id: "x", name: "nope", params: {} }] })
-    // A's second turn has taken the steering; B starts while it runs
-    return Effect.as(Effect.andThen(Effect.sync(() => aSecondTurn?.()), Effect.sleep("150 millis")), { text: "a" })
+    const step = a.messages.filter((m) => m.role === "assistant").length
+    // A's first step: steering arrives while it runs; a tool call makes A take a second step
+    if (step === 0) return Effect.as(Effect.andThen(Effect.sync(() => steerNow?.()), Effect.sleep("30 millis")), { text: "", calls: [{ id: "x", name: "nope", params: {} }] })
+    // A's second step has taken the steering; B starts while it runs
+    return Effect.as(Effect.andThen(Effect.sync(() => aSecondStep?.()), Effect.sleep("150 millis")), { text: "a" })
   }
-  turnsOfB.push(a.messages)
+  stepsOfB.push(a.messages)
   return { text: "b" }
 })
 const adv41 = check("ADV4-1 steering a prompt took does not join a prompt started after the take", Effect.gen(function* () {
@@ -41,14 +41,14 @@ const adv41 = check("ADV4-1 steering a prompt took does not join a prompt starte
   steerNow = () => { steerNow = undefined; Effect.runFork(Effect.provide(h.steer.trigger({ text: "s1" }), ctx)) }
   let started!: () => void
   const secondTurn = new Promise<void>((r) => { started = r })
-  aSecondTurn = () => { aSecondTurn = undefined; started() }
+  aSecondStep = () => { aSecondStep = undefined; started() }
   const a = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "A" })))
   yield* Effect.promise(() => secondTurn)
   yield* Ch.runDrain(h.prompt({ text: "B" }))
   const ra = (yield* Fiber.join(a)) as Harness.Reply
   assert.equal(ra.transcript.filter((e) => e.role === "user" && e.text === "[steering] s1").length, 1, "A took the steering")
-  const seen = (turnsOfB[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] s1").length
-  assert.equal(seen, 0, `B (started after A took s1) saw it ${seen} times: ${JSON.stringify(turnsOfB[0])}`)
+  const seen = (stepsOfB[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] s1").length
+  assert.equal(seen, 0, `B (started after A took s1) saw it ${seen} times: ${JSON.stringify(stepsOfB[0])}`)
 }).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV4-2

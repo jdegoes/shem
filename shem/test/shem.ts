@@ -354,7 +354,7 @@ const world = () => {
   ok("A7 foundation, stopping, and one-turn methods that must end")
 }
 
-// A8. Lexical scope and linked children: a request node deeper down emits
+// A8. Provided values and linked children: a request node deeper down emits
 //     to the conversation's caller, using what the conversation provides;
 //     when the linked request fails, the conversation ends (interrupted).
 {
@@ -381,7 +381,7 @@ const world = () => {
   rt.send(a, { op: "write", chunk: "%%%" }); rt.run()
   assert.deepEqual(rt.inbox, [`${a.id} "hi you"`, `${a.id} interrupted`])
   replays(rt, [v, Actor.idFor(Transcriber)(null)])
-  ok("A8 scope and linked children: a linked request's end ends its parent")
+  ok("A8 provided values and linked children: a linked request's end ends its parent")
 }
 
 // A9. The log really is Schema-encoded: a non-JSON state round-trips.

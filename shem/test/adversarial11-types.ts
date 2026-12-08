@@ -93,7 +93,7 @@ export const registerHarnessOf = <D extends Harness.HarnessDefinition<any>>(d: D
 }
 
 // 5. A loop harness keys its function tools' slots by name
-//    (`fn:${SignatureOf<F>["name"]}`, Harness.ts NativeSlots); with a generic
+//    (`fn:${SignatureOf<F>["name"]}`, Harness.ts LoopSlots); with a generic
 //    name the mapped type's keys are generic, `ChildDefs` defers, and the
 //    harness's requirements never reduce: a generic helper cannot run a harness with
 //    a tool it defines, though `Fn.toolkit` and `Mcp.serve` accept that tool.

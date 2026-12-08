@@ -46,7 +46,7 @@ A function call runs in the calling actor's object. A restored object
 re-runs an unanswered call from the start, at least once, with the same
 idempotency key.
 
-## Serving
+## Hosting
 
 `host` takes `actors` and `functions`, and refuses any other key. It
 returns the Durable Object class `ShemActor` and the `worker` to export.
@@ -58,7 +58,7 @@ namespace.
 
 :::caution[Calls the types cannot see]
 A call an actor triggers (`.trigger()`) leaves no trace in its types, and
-neither does a harness's workspace. Serve the actor types such calls reach
+neither does a harness's workspace. Host the actor types such calls reach
 yourself: `Workspace.files` beside a harness whose instances have a
 workspace.
 :::

@@ -45,7 +45,7 @@ const adv1 = check("ADV61-1 Http.handler and shem run: a method whose argument i
 
 // ---------------------------------------------------------------- ADV61-2
 // Decision 207 (pass 25): TestRuntime's sleeps are "clamped and capped as the host's (past 2189, never)". The host
-// caps the due time against the wall clock (host.ts `begin`: `at = stepNow + millis`, `stepNow` from
+// caps the due time against the wall clock (host.ts `begin`: `at = processNow + millis`, `processNow` from
 // `transport.now()`, Date.now(), and `if (!(at < LAST_TIMER)) return`: never scheduled), but TestRuntime's clock
 // starts at 0, the epoch (runtime.ts `now = 0`), and caps `this.now + millis` against the same absolute date
 // (runtime.ts:461-462). So a sleep ending after 2189 counted from today, but before 2189 counted from 1970 (any

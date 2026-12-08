@@ -19,20 +19,20 @@ void Schema
 // ---------------------------------------------------------------- ADV3-1
 // Steering a prompt took survives when another open prompt, which took none
 // of it, ends last: the trim counts only the last prompt's steering, so the
-// steering prompt A took joins prompt C's first turn a second time.
-const turnsOfC: Array<ReadonlyArray<Model.Entry>> = []
+// steering prompt A took joins prompt C's first step a second time.
+const stepsOfC: Array<ReadonlyArray<Model.Entry>> = []
 let steerNow: (() => void) | undefined
 const model1 = Model.scripted((a) => {
   const prompt = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
   const text = prompt && prompt.role === "user" ? prompt.text : ""
   if (text === "B") return Effect.as(Effect.sleep("200 millis"), { text: "b" })
   if (text === "A") {
-    const turn = a.messages.filter((m) => m.role === "assistant").length
-    // A's first turn: steering arrives while it runs; it asks for a tool, so A takes a second turn
-    if (turn === 0) return Effect.as(Effect.andThen(Effect.sync(() => steerNow?.()), Effect.sleep("30 millis")), { text: "", calls: [{ id: "x", name: "nope", params: {} }] })
+    const step = a.messages.filter((m) => m.role === "assistant").length
+    // A's first step: steering arrives while it runs; it asks for a tool, so A takes a second step
+    if (step === 0) return Effect.as(Effect.andThen(Effect.sync(() => steerNow?.()), Effect.sleep("30 millis")), { text: "", calls: [{ id: "x", name: "nope", params: {} }] })
     return { text: "a" }
   }
-  turnsOfC.push(a.messages)
+  stepsOfC.push(a.messages)
   return { text: "c" }
 })
 const adv31 = check("ADV3-1 steering one prompt took does not join a later prompt again", Effect.gen(function* () {
@@ -45,9 +45,9 @@ const adv31 = check("ADV3-1 steering one prompt took does not join a later promp
   assert.equal(a.transcript.filter((e) => e.role === "user" && e.text === "[steering] s1").length, 1, "A took the steering")
   yield* Fiber.join(b) // B ends last, having taken no steering
   yield* Ch.runDrain(h.prompt({ text: "C" }))
-  const all = (turnsOfC[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] s1").length
-  // once in the history (A's transcript); a second time means it joined C's turn again
-  assert.equal(all, 1, `C's first turn saw the steering ${all} times: ${JSON.stringify(turnsOfC[0])}`)
+  const all = (stepsOfC[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] s1").length
+  // once in the history (A's transcript); a second time means it joined C's step again
+  assert.equal(all, 1, `C's first step saw the steering ${all} times: ${JSON.stringify(stepsOfC[0])}`)
 }).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV3-2

@@ -33,15 +33,15 @@ const prog1 = Effect.gen(function* () {
   const c = yield* Actor.create(Thr1)({ n: 1 })
   const direct = kind(yield* Effect.exit(Effect.timeout(c.get(), "2 seconds")))
   const id = Actor.idOf(c)
-  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.fromId(Thr1)(id).get(), "2 seconds")))
+  const fromId = kind(yield* Effect.exit(Effect.timeout(Actor.fromId(Thr1)(id).get(), "2 seconds")))
   const handle = yield* (Http.handler(Thr1) as unknown as Effect.Effect<Http.Handler>)
   const http = yield* Effect.promise(() => handle(new Request(`http://shem/thr351/${encodeURIComponent(id.key)}/get`, { method: "POST" })).then((r) => r.status))
-  return { direct, attached, http }
+  return { direct, fromId, http }
 })
-const adv351 = check("ADV35-1 memory: a created actor that cannot start is answered interrupted when attached by its id (409 over Http.handler), as its own client's call is and as on Cluster, not a die or a 404", Effect.gen(function* () {
+const adv351 = check("ADV35-1 memory: a created actor that cannot start is answered interrupted when reached by `Actor.fromId` on its id (409 over Http.handler), as its own client's call is and as on Cluster, not a die or a 404", Effect.gen(function* () {
   const onMemory = yield* (prog1.pipe(Effect.provide(ShemProvider.host(thr1).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<unknown>)
   const onCluster = yield* (prog1.pipe(Effect.provide(ShemProvider.host(thr1).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore)))) as Effect.Effect<unknown>)
-  assert.deepEqual({ onCluster, onMemory }, { onCluster: { direct: "interrupted", attached: "interrupted", http: 409 }, onMemory: { direct: "interrupted", attached: "interrupted", http: 409 } })
+  assert.deepEqual({ onCluster, onMemory }, { onCluster: { direct: "interrupted", fromId: "interrupted", http: 409 }, onMemory: { direct: "interrupted", fromId: "interrupted", http: 409 } })
 }) as never)
 
 Effect.runPromise(Effect.gen(function* () {

@@ -149,7 +149,7 @@ export const upper = Fn.implement(Upper)(() => Ch.fromTransform((input: Pull.Pul
   return Effect.flatMap(Effect.orDie(input), (word) => word === "." ? Cause.done(heard) : Effect.sync(() => { heard++; return word.toUpperCase() }))
 })) as never)
 /** A shouter: its request to `upper` sends the words once open (reading
- *  them from the shouter's scope) and passes each answer up. */
+ *  them from what the shouter provides) and passes each answer up. */
 export const Shouter = Actor.define("shouter", { methods: { shout: { argument: { words: Schema.Array(Schema.String) }, result: Schema.String } } })
 const words = {} as Fn.Token<ReadonlyArray<string>>
 export const shouter = Actor.implement(Shouter)({
@@ -245,7 +245,7 @@ export const alarmrun = Actor.implement(AlarmRun)({
   }
 })
 
-/** A timer set in an earlier step and N ties set in a later step all end, in any order (decision 293 keeps no order between timers). */
+/** A timer set in an earlier turn and N ties set in a later turn all end, in any order (decision 293 keeps no order between timers). */
 export const Xorder = Actor.define("xorder", { make: { run: Schema.Number }, methods: { order: { argument: { n: Schema.Number, x: Schema.Number, t: Schema.Number }, result: Schema.String }, pong: {} } })
 export const xorder = Actor.implement(Xorder)({
   methods: {

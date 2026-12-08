@@ -226,7 +226,7 @@ const check = (kind: Kind) => (ops: ReadonlyArray<Op>): Effect.Effect<Failure | 
     if (all.has(st.text)) continue
     if (r.interruptsAt.some((a) => a > st.at)) continue
     if (r.failedReadable.some((x) => x.has(st.text))) continue
-    return fail(`no turn saw the steering ${st.text}: ${JSON.stringify(Object.fromEntries([...r.seen].map(([k, v]) => [k, [...v]])))}`)
+    return fail(`no step saw the steering ${st.text}: ${JSON.stringify(Object.fromEntries([...r.seen].map(([k, v]) => [k, [...v]])))}`)
   }
   // steering a prompt took is not given again to one that started after it ended
   for (const e of r.ended) {

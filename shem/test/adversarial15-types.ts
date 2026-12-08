@@ -43,7 +43,7 @@ export const toolkitStreamingUnknownMethod = () => {
 declare const configuredName: string
 const StreamsByName = Fn.define(configuredName, { argument: { x: Schema.Number }, result: Schema.Number, yields: Schema.Number })
 // (since decision 251 the harness takes its list as given, refusing a streaming tool in its requirements: where it is hosted)
-export const nativeStreamingNamedString = () => {
+export const loopStreamingNamedString = () => {
   const harness = Harness.loop({ tools: [StreamsByName], workspaceTools: false })
   // @ts-expect-error the function streams: it is not a tool
   const hosted: Layer.Layer<any, never, ShemProvider.ShemProvider> = ShemProvider.host(harness)

@@ -393,9 +393,9 @@ const caseRows = (): ReadonlyArray<Case> => {
   return out
 }
 
-/** The tools and system prompt of a loop harness's first turn, per options: what each option, and each default, says. */
+/** The tools and system prompt of a loop harness's first step, per options: what each option, and each default, says. */
 const HPing = Fn.define("optsping", { argument: { n: Schema.Number }, result: Schema.Number })
-const nativeHonoured = async (): Promise<ReadonlyArray<string>> => {
+const loopHonoured = async (): Promise<ReadonlyArray<string>> => {
   const ws = ["upload", "read", "write", "edit", "list", "exec"]
   const cases: ReadonlyArray<readonly [string, unknown, (tools: ReadonlyArray<string>, system: string) => string | undefined]> = [
     ["defaults", undefined, (t, sys) => ws.every((w) => t.includes(w)) && sys.includes("AGENTS-TEXT") ? undefined : "default: every workspace tool and AGENTS.md"],
@@ -422,7 +422,7 @@ const nativeHonoured = async (): Promise<ReadonlyArray<string>> => {
       yield* Ch.runDrain(h.prompt({ text: "go" }))
     }).pipe(Effect.provide(env), Effect.timeout("10 seconds")) as Effect.Effect<void, unknown>))
     if (r._tag === "Failure") { out.push(`${label}: the prompt failed: ${String(r.cause).slice(0, 200)}`); continue }
-    const why = seen ? check(seen.tools, seen.system) : "no turn"
+    const why = seen ? check(seen.tools, seen.system) : "no step"
     if (why) out.push(`${label}: ${why} (tools ${seen?.tools.join(",")}; system ${JSON.stringify(seen?.system.slice(0, 200))})`)
   }
   return out
@@ -478,8 +478,8 @@ export const optionsObjects = Effect.promise(async () => {
     const okOther = await Effect.runPromise(Http.hmacSha256({ ...o, secret: "other" })(req, body))
     if (!okSame || okOther) add("honoured: an HMAC signature verifies with the options it was made with, and only those", `prefix ${JSON.stringify(prefix)}: same ${okSame}, another secret ${okOther}`)
   }
-  // honoured: a loop harness's options decide its first turn (the tools offered, the system prompt), defaults applied
-  for (const h of await nativeHonoured()) add("honoured: a loop harness's options (and their defaults) decide its first turn", h)
+  // honoured: a loop harness's options decide its first step (the tools offered, the system prompt), defaults applied
+  for (const h of await loopHonoured()) add("honoured: a loop harness's options (and their defaults) decide its first step", h)
   coverage.report()
   const name = "options objects: tsc takes exactly the documented keys and value types; the run time refuses every unknown key and unusable value (naming it), takes the rest, and honours them"
   const unknown = [...groups].filter(([g]) => !KNOWN.some((k) => k.test(g)))

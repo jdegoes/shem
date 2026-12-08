@@ -13,7 +13,7 @@
  *   delay), and a call retried with its idempotency key; a `Harness.loop` prompt over a scripted model with a tool;
  *   a `Model.Step` under `Model.withBudget`; `Budget.spend`;
  * - the point: before it starts, after its first step, mid-way, at its last step, and after it completed (a step is
- *   what the operation does in order: a file of an upload, a line of a command, an element of a stream, a turn of a
+ *   what the operation does in order: a file of an upload, a line of a command, an element of a stream, a model step of a
  *   prompt; where an operation has one step, the points are reached by yielding to its fiber a number of times, a
  *   representative of the shape);
  * - the starting state: empty, or holding what the operation overwrites.
@@ -396,19 +396,19 @@ const Tool = Fn.define("inttool", { argument: { x: Schema.Number }, result: Sche
 const harnessDims = [
   dimension("point", POINTS),
   dimension("history", ["empty", "holding an exchange"] as const),
-  dimension("tool", ["no tool call", "a tool call", "two tool calls in one turn"] as const)
+  dimension("tool", ["no tool call", "a tool call", "two tool calls in one step"] as const)
 ]
 interface HarnessCase { readonly point: Point; readonly history: string; readonly tool: string; readonly delay: number }
 const checkHarness = (c: HarnessCase): Effect.Effect<Failure | undefined> => Effect.scoped(Effect.gen(function* () {
   const scope = yield* Effect.scope
-  let turns = 0, toolCalls = 0
+  let modelSteps = 0, toolCalls = 0
   const model = Model.scripted((a) => Effect.gen(function* () {
-    turns++
+    modelSteps++
     yield* Effect.sleep(c.delay)
     const last = a.messages[a.messages.length - 1]
-    const calls = c.tool === "no tool call" || last?.role === "tool" ? [] : c.tool === "a tool call" ? [{ id: `c${turns}`, name: "inttool", params: { x: 1 } }]
-      : [{ id: `c${turns}a`, name: "inttool", params: { x: 1 } }, { id: `c${turns}b`, name: "inttool", params: { x: 2 } }]
-    return { text: `reply ${turns}`, calls }
+    const calls = c.tool === "no tool call" || last?.role === "tool" ? [] : c.tool === "a tool call" ? [{ id: `c${modelSteps}`, name: "inttool", params: { x: 1 } }]
+      : [{ id: `c${modelSteps}a`, name: "inttool", params: { x: 1 } }, { id: `c${modelSteps}b`, name: "inttool", params: { x: 2 } }]
+    return { text: `reply ${modelSteps}`, calls }
   }))
   const tool = Fn.implement(Tool)(({ x }: any) => Effect.as(Effect.andThen(Effect.sync(() => { toolCalls++ }), Effect.sleep(c.delay)), x + 1))
   const ctx = yield* Layer.buildWithScope(ShemProvider.host(Harness.loop({ tools: [Tool] } as never) as never).pipe(Layer.provide(Layer.merge(model, tool)), Layer.provideMerge(ShemProvider.memory), Layer.provide(quietLogs)) as unknown as Layer.Layer<never>, scope)
@@ -418,14 +418,14 @@ const checkHarness = (c: HarnessCase): Effect.Effect<Failure | undefined> => Eff
   const before = (yield* inCtx(h.history())) as ReadonlyArray<Model.Entry>
   const steps = c.tool === "no tool call" ? 1 : 3
   const fiber = yield* Effect.forkChild(inCtx(Ch.runDrain(h.prompt({ text: "second" }))), { startImmediately: false } as never)
-  const startTurns = turns
-  const { acked, exit } = yield* interruptAt(fiber, c.point, steps, () => (turns - startTurns) + (toolCalls > 0 ? 1 : 0))
+  const startSteps = modelSteps
+  const { acked, exit } = yield* interruptAt(fiber, c.point, steps, () => (modelSteps - startSteps) + (toolCalls > 0 ? 1 : 0))
   if (!acked) return fail("(a) the interruption was not acknowledged in 10 s")
   const completed = exit !== undefined && Exit.isSuccess(exit)
   const settled = (yield* settle(() => inCtx(h.history()))) as ReadonlyArray<Model.Entry>
-  const turnsSettled = turns
+  const stepsSettled = modelSteps
   yield* Effect.sleep("200 millis")
-  if (turns !== turnsSettled) return fail(`(c) the model was called after the interrupted prompt settled (${turnsSettled} then ${turns} turns)`)
+  if (modelSteps !== stepsSettled) return fail(`(c) the model was called after the interrupted prompt settled (${stepsSettled} then ${modelSteps} steps)`)
   const added = settled.slice(before.length)
   if (!sameJson(settled.slice(0, before.length), before)) return fail(`(b) the history before the prompt changed: ${show(before)} then ${show(settled)}`)
   // an interrupted prompt adds nothing; a completed one adds its whole exchange (the user's text, then the model's last reply without calls)

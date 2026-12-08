@@ -48,7 +48,7 @@ const adv1 = check("ADV62-1 Harness.loop: a tool whose argument is void | undefi
 // Decision 243: "TestRuntime caps a sleep as the host does, from the wall clock's now (its own clock starts at 0, so
 // sleeps past 2189 from today fired)". The fix (runtime.ts:463) caps `Date.now() + millis`, the wall clock at the
 // moment of the sleep, ignoring how far the test has advanced its own clock (`this.now`); the timer itself is due at
-// `this.now + millis`. A host caps `stepNow + millis` where `stepNow` is the time the sleep starts, so on a provider a
+// `this.now + millis`. A host caps `processNow + millis` where `processNow` is the time the sleep starts, so on a provider a
 // sleep started 120 years from now that lasts 60 more (ending past 2189) is never scheduled; on TestRuntime, after
 // `advance(120 years)`, the same sleep is scheduled (2026 + 60 < 2189) and fires on the next `advance`: a test passes
 // that the program, run that long, would fail.

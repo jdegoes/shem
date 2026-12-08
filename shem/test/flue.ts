@@ -207,16 +207,16 @@ const recurring = Effect.gen(function* () {
 })
 // F10. Interceptors: around a tool (see its argument, change its answer) and
 // around the model's steps (count them), by wrapping their implementations.
-let turns = 0
+let steps = 0
 const seenTexts: Array<string> = []
 const interceptedLint = Fn.intercept(Lint, ({ text }, next) =>
   Effect.map(Effect.andThen(Effect.sync(() => { seenTexts.push(text) }), next), (r) => `${r} (checked)`))(lint)
-const countedModel = Fn.intercept(Model.Step, (_argument, next) => Ch.unwrap(Effect.sync(() => { turns++; return next })))(reviewModel)
+const countedModel = Fn.intercept(Model.Step, (_argument, next) => Ch.unwrap(Effect.sync(() => { steps++; return next })))(reviewModel)
 const Checker = Harness.named("checker")
 const intercepted = Effect.gen(function* () {
   const c = yield* Actor.create(Checker)({ instructions: "Review.", workspace: null })
   assert.equal((yield* drain(c.prompt({ text: "Go." }))).text, "review: too long (checked)")
-  assert.deepEqual([seenTexts, turns], [["draft"], 2])
+  assert.deepEqual([seenTexts, steps], [["draft"], 2])
   ok("F10 interceptors: around a tool's calls and a model's steps")
 })
 

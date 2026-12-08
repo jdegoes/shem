@@ -136,7 +136,7 @@ export class ActorHost {
     // an argument id carries its input; a created actor's comes encoded on its `init` wire
     const arg = argument === undefined ? (id.key.startsWith("arg:") ? argumentOf(impl.definition, id) : undefined) : decodeWith(impl.definition.constructorSchema, argument)
     const host = new ActorHost(impl, id, transport, undefined, arg)
-    host.step({ _tag: "Began" })
+    host.process({ _tag: "Began" })
     return host
   }
   /** An actor restored from its snapshot. */
@@ -198,19 +198,19 @@ export class ActorHost {
         }
         if (this.incoming[wire.handle]) return   // a resent invocation this actor already serves
         this.incoming[wire.handle] = { path: [wire.method, wire.handle], caller: wire.replyTo }
-        return this.step({ _tag: "Invoked", message, handle: { id: wire.handle }, idempotencyKey: wire.key }, wire.key)
+        return this.process({ _tag: "Invoked", message, handle: { id: wire.handle }, idempotencyKey: wire.key }, wire.key)
       }
       case "element": {
         if (wire.toCaller) {
           const o = this.outgoing[wire.handle]
           if (!o) return
           const value = this.decoded(() => decodeWith(this.target(o).schemas.yields, wire.value), `an element of ${o.request.name}`)
-          return value === BAD ? undefined : this.step({ _tag: "Element", path: o.path, value: value })
+          return value === BAD ? undefined : this.process({ _tag: "Element", path: o.path, value: value })
         }
         const i = this.incoming[wire.handle]
         if (!i) return
         const value = this.decoded(() => decodeWith(this.method(i).schemas.receives, wire.value), `an element sent to ${i.path[0]}`)
-        return value === BAD ? undefined : this.step({ _tag: "Element", path: i.path, value })
+        return value === BAD ? undefined : this.process({ _tag: "Element", path: i.path, value })
       }
       case "end": {
         if (wire.toCaller) {
@@ -219,32 +219,32 @@ export class ActorHost {
           delete this.outgoing[wire.handle]
           // an end that does not decode (another revision's definition, say) ends the request as interrupted
           const exit = this.decoded(() => mapExit(wire.exit ?? INTERRUPT, this.target(o).schemas, decodeWith), `the end of ${o.request.name}`)
-          return this.step({ _tag: "Closed", path: o.path, exit: exit === BAD ? INTERRUPT : exit as Exit })
+          return this.process({ _tag: "Closed", path: o.path, exit: exit === BAD ? INTERRUPT : exit as Exit })
         }
         const i = this.incoming[wire.handle]
         if (!i) return
         delete this.incoming[wire.handle]
-        return this.step({ _tag: "Closed", path: i.path })
+        return this.process({ _tag: "Closed", path: i.path })
       }
       case "call": return this.transport.defect(`${showId(this.id)}: a function call reached an actor`)
     }
   }
 
   /** One turn, then the `Opened` turns of the requests it made (ahead of anything else). */
-  /** The time a step began: every sleep it starts counts from it, so two set in one step end by their lengths alone,
+  /** The time processing an input began: every sleep it starts counts from it, so two set in one go end by their lengths alone,
    *  whichever millisecond the clock reached between them. */
-  private stepNow: number | undefined
-  /** The openings the step still holds: a turn within it (a creation answered as it begins) joins them, so a
-   *  request it makes supersedes, and a node it removes purges, those of the step, not of a step of its own. */
-  private stepOpened: Array<Opening> | undefined
-  private step(input: ActorIn, turnKey?: string): void {
-    if (this.stepOpened !== undefined) return this.turnOnce(input, turnKey, this.stepOpened)
-    this.stepNow = this.transport.now()
-    try { this.stepOnce(input, turnKey) } finally { this.stepNow = undefined; this.stepOpened = undefined }
+  private processNow: number | undefined
+  /** The openings this processing still holds: a turn within it (a creation answered as it begins) joins them, so a
+   *  request it makes supersedes, and a node it removes purges, those of this processing, not of one of its own. */
+  private processOpened: Array<Opening> | undefined
+  private process(input: ActorIn, turnKey?: string): void {
+    if (this.processOpened !== undefined) return this.turnOnce(input, turnKey, this.processOpened)
+    this.processNow = this.transport.now()
+    try { this.processOnce(input, turnKey) } finally { this.processNow = undefined; this.processOpened = undefined }
   }
-  private stepOnce(input: ActorIn, turnKey?: string): void {
+  private processOnce(input: ActorIn, turnKey?: string): void {
     const opened: Array<Opening> = []
-    this.stepOpened = opened
+    this.processOpened = opened
     this.turnOnce(input, turnKey, opened)
     while (opened.length > 0) {
       const next = opened.shift()!
@@ -448,7 +448,7 @@ export class ActorHost {
       const millis = (request.argument as { millis: number }).millis
       // a sleep ending past what every platform's timers reach (Cloudflare's alarms stop in 2189) never
       // ends: it is never scheduled (Infinity included, which no store can keep)
-      const at = (this.stepNow ?? this.transport.now()) + (millis > 0 ? millis : 0)
+      const at = (this.processNow ?? this.transport.now()) + (millis > 0 ? millis : 0)
       if (!(at < LAST_TIMER)) return
       return this.transport.schedule(this.self, { t: "end", handle, exit: { _tag: "Success", value: encodeWith(Schema.Void, undefined) }, toCaller: true }, at)
     }

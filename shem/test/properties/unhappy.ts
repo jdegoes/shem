@@ -17,7 +17,7 @@
  * | a function that dies, throws when called, or answers a result its Schema refuses | a defect | interrupted | 500 |
  * | an actor for an argument whose init throws | interrupted | interrupted | 409 |
  * | a created actor whose init throws | interrupted on use | the creation's id, then interrupted on use | |
- * | a created id never created | a defect at `attach` | interrupted | 404 |
+ * | a created id never created | a defect at `fromId` | interrupted | 404 |
  * | a call interrupted by its caller | interrupted, the actor's invocation ended | | |
  *
  * Operations a provider documents it does not offer are left out on it, not
@@ -239,7 +239,7 @@ const testDriver: Effect.Effect<Driver> = Effect.sync(() => {
       case "orphan": return timed(Effect.suspend(() => boxC().orphan!()))
       case "arg": return timed(Effect.suspend(() => badC(Actor.idFor(Bad)({ bad: o.bad })).hi!()))
       case "create": return timed(Effect.suspend(() => { const id = rt.create(Bad)({ bad: o.bad }); rt.run(); return badC(id).hi!() }))
-      // (TestRuntime's message client of an id never created: a defect, as attach is)
+      // (TestRuntime's message client of an id never created: a defect, as `fromId` is)
       case "fromIdNever": return timed(Effect.suspend(() => badC(NEVER_MADE).hi!()))
       case "interrupt": return Effect.gen(function* () {
         const b = boxC()

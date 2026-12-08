@@ -5,7 +5,7 @@
 //
 // Generated operations on a few actors whose argument keys are padded around 2 KiB, one of them of a type named with
 // 300 characters: states grown by many keys and by large values (one-byte and two-byte characters, and numbers, which
-// V8 serializes as 9 bytes each, around 60,000 characters and 128 KiB), one step calling 1 to 300 actors, 1 to 300
+// V8 serializes as 9 bytes each, around 60,000 characters and 128 KiB), one turn calling 1 to 300 actors, 1 to 300
 // sleeps due together, and calls carrying a large argument (strings, or arrays of fractional numbers).
 //
 // The oracle is refuse-or-exact, never a hang: each call answers its exact result, or is refused (interrupted, or a

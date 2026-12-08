@@ -16,7 +16,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 
 // ---------------------------------------------------------------- ADV45-1
 // A request is begun at its opening "and not at all if its node is gone by then" (decisions 225, 226). Both
-// TestRuntime (runtime.ts `open`, `there()`) and the host (host.ts `step`) test only that SOME node is at the
+// TestRuntime (runtime.ts `open`, `there()`) and the host (host.ts `process`) test only that SOME node is at the
 // requesting path. A mode entered twice in one turn (`enter("m", "x", 1), enter("m", "x", 2)`) is removed and
 // replaced at the same path ([m, x]); the first one's start made a request on a `many` slot (keyed by its
 // handle, so the second's request does not supersede it). That request is still sent (its callee runs it), and
@@ -56,7 +56,7 @@ const adv1 = check("ADV45-1 a request made by a mode replaced in the same turn i
 // (`Schema.UndefinedOr`, encoded as null) is dropped, so the callee's decode reports a missing key and the
 // call is dropped (it runs on TestRuntime, which encodes the message through the
 // callee's Schema); and a BigInt makes JSON.stringify throw, crashing the SENDER's turn (its own call ends
-// interrupted, its other effects lost), where TestRuntime runs it.
+// interrupted, its other outputs lost), where TestRuntime runs it.
 const Notes = Actor.define("adv45notes", {
   methods: { opt: { argument: { a: Schema.UndefinedOr(Schema.Number) } }, big: { argument: { n: Schema.BigInt } }, seen: { result: Schema.Array(Schema.String) } }
 })

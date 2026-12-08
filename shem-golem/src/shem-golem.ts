@@ -153,7 +153,7 @@ const actorAgent = (name: string, description?: string) => defineAgent({
   snapshotting: Snapshot.define({ schema: State, policy: Snapshot.policy.everyN(1) }),
   methods: { deliver: method({ input: Deliver, success: Schema.Void, description: "Deliver one Shem wire" }) }
 })
-/** An inbox agent's definition, by type name (one per serving component). */
+/** An inbox agent's definition, by type name (one per hosting component). */
 const inboxAgent = (typeName: string) => defineAgent({
   name: typeName,
   description: "The elements a Shem invocation streams to an external caller",
@@ -195,21 +195,9 @@ const State = Schema.Struct({ key: Schema.String, host: Schema.NullOr(Schema.Str
 const LOCAL_BATCH = 1000
 type State = typeof State.Type
 
-
-/**
- * Serve Shem actors and functions from this Golem component: defines one
- * agent type per actor type, plus the function worker and the waiter.
- * Call it once, at module load (Golem discovers agent types then).
- *
- * `functions`: the function implementations (`Fn.implement` Layers) for the
- * worker agent: every function the actors call (the types check it),
- * needing at most Golem's host services, provided per call (provide
- * others, `budget` say, before passing them). Actors they create may be
- * hosted by another component.
- */
 /** The host services Golem's dispatcher provides to agent code (`RetryClient`,
  *  `QuotaClient`, ...): the SDK does not export their union, but its router's
- *  types carry it. A function Layer may need these and nothing else. */
+ *  types carry it. A function Layer may require these and nothing else. */
 export type GolemHostServices = Exclude<Effect.Services<NonNullable<HttpRouter.Options["openApi"]>>, Principal.Principal | Scope.Scope>
 
 /** A router mount path, checked when it is a literal: each path of a union as Golem's `Http.mount`
@@ -217,8 +205,20 @@ export type GolemHostServices = Exclude<Effect.Services<NonNullable<HttpRouter.O
  *  A plain `string` is checked when the component loads. */
 export type MountPath<H extends string> = string extends H ? H
   : H extends unknown ? H extends `${string}{${string}` ? { readonly "a router's mount path takes no {variable} segment": H } : Http.ValidMountPath<H> : never
+
+/**
+ * Host Shem actors and functions from this Golem component: defines one
+ * agent type per actor type, plus the function worker and the waiter.
+ * Call it once, at module load (Golem discovers agent types then).
+ *
+ * `functions`: the function implementations (`Fn.implement` Layers) for the
+ * worker agent: every function the actors call (the types check it),
+ * requiring at most Golem's host services, provided per call (provide
+ * others, `budget` say, before passing them). Actors they create may be
+ * hosted by another component.
+ */
 export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H extends string = never>(options: HostOptions<As, GolemHostServices> & {
-  /** This component's name among several serving Shem (it scopes the
+  /** This component's name among several hosting Shem (it scopes the
    *  helper agents: `ShemCall` becomes `Shem<Scope>Call`). */
   readonly scope?: string
   /** Serve `Http.handler`'s routes (`POST /<actor>/<key>/<method>`) at this
@@ -261,7 +261,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   // (an argument left out goes as its Schema writes undefined, as Cloudflare's router sends it: for one whose values
   // include null too, `{"$undefined":true}`, not null, decision 257)
   const prepare = (actor: string, key: string, method: string, argument: string): { readonly key: string; readonly argument: unknown } | { readonly error: string } => {
-    // (an actor type not hosted here: no argument at all, which the serving agent's host writes through its own
+    // (an actor type not hosted here: no argument at all, which the hosting agent's host writes through its own
     // Schema, decision 258)
     const leftOut = () => { const d = hosted.get(actor); return d && Object.hasOwn(d.methods, method) ? encodeJson(methodOf(d, method).schemas.argument, undefined) : undefined }
     try { return { key: keyOf(actor, key), argument: argument === "" ? leftOut() : JSON.parse(argument) } }
@@ -635,7 +635,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         try { if (!none && !(argument.trim() === "" && mayBeLeftOut(sc.argument))) decodeJson(sc.argument, argument.trim() === "" ? undefined : JSON.parse(argument)) } catch { return respond(400, { error: "the argument does not match the method's Schema" }) }
       }
       const waiter = yield* ShemCall.client.get({ handle: `http-${Idempotency.fresh()}` })
-      // (an actor type no component serves cannot be reached: 404, as Http.handler answers, not the agent's failure)
+      // (an actor type no component hosts cannot be reached: 404, as Http.handler answers, not the agent's failure)
       const invoked = yield* Effect.exit(waiter.invoke({ actor, key, method: m, argument }))
       if (invoked._tag === "Failure") { if (!d) return respond(404, { error: "no such actor method" }); return yield* Effect.die(invoked.cause) }
       const answer = JSON.parse(invoked.value as string) as { error?: string; _tag?: string; value?: unknown; elements?: ReadonlyArray<unknown> }

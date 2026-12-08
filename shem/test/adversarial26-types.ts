@@ -33,14 +33,14 @@ const attachInvocationVia = <D extends Actor.Definition<string, any, any>>(d: D,
 const testMessageClientApplied = <D extends Actor.Definition<string, any, any>>(d: D, id: Actor.Id<D["name"]>, m: Actor.MessageOf<D>) => runtime.messageClient(d, id)(m)
 
 // (Decision 208: the check is now carried by what the applied call gives: an
-// Effect's requirement no Layer provides (attach, Invocation.attach), or a
+// Effect's requirement no Layer provides (fromId, Invocation.attach), or a
 // `never` result (method and message clients), refused where used. `Actor.tools`
 // and `TestRuntime.messageClient` applied inside such a helper are a documented
 // limit: their results carry no requirement to hold it.)
 type Evidence = ShemProvider.ShemProvider | Actor.Available<"d1u26", typeof D1> | Actor.Available<"g2u26", typeof G2>
 export const notUnionThroughHelpers = (c: boolean, mc: Actor.MessageClient<Actor.MessageOf<typeof D1 | typeof D2>>) => Effect.gen(function* () {
   // @ts-expect-error the definition may be g2u26; the id names d1u26 (a requirement no Layer provides)
-  const attached: Effect.Effect<unknown, unknown, Evidence> = fromIdVia(c ? D1 : G2, id1).only1()
+  const viaFromId: Effect.Effect<unknown, unknown, Evidence> = fromIdVia(c ? D1 : G2, id1).only1()
   const ts = toolsVia(c ? D1 : G2, id1)   // (the limit: compiles)
   const meth = methodClientVia(c ? D1 : D2, mc)
   // @ts-expect-error a union definition gives no method client
@@ -52,9 +52,9 @@ export const notUnionThroughHelpers = (c: boolean, mc: Actor.MessageClient<Actor
   const reattached: Effect.Effect<unknown, unknown, Evidence> = attachInvocationVia(c ? D1 : G2, receipt1)
   yield* testMessageClientApplied(c ? D1 : D2, id1, { _tag: "only1", argument: undefined })   // (the limit: compiles)
   // (controls: one definition, the same annotation, builds)
-  const attachedOne: Effect.Effect<unknown, unknown, Evidence> = fromIdVia(D1, id1).only1()
+  const viaFromIdOne: Effect.Effect<unknown, unknown, Evidence> = fromIdVia(D1, id1).only1()
   const reattachedOne: Effect.Effect<unknown, unknown, Evidence> = attachInvocationVia(D1, receipt1)
-  return [ts, attached, reattached, attachedOne, reattachedOne]
+  return [ts, viaFromId, reattached, viaFromIdOne, reattachedOne]
 })
 
 // 2. `TestRuntime.create` infers the constructor argument `C` from

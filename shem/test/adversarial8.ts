@@ -140,7 +140,7 @@ const adv84 = check("ADV8-4 a function called through the registry has an idempo
 // `ctx:<file>`. `onTool` routes any outcome whose key starts with `ctx:` to
 // `onContext` (Harness.ts), so a tool call whose id the model spelled
 // `ctx:...` is taken for a context file: its answer becomes "context", never a
-// tool entry, and the model is asked again without it (here until the turn
+// tool entry, and the model is asked again without it (here until the step
 // limit). Tool call ids are the model's to choose.
 const Echo5 = Fn.define("echo85", { argument: { text: Schema.String }, result: Schema.String })
 const echo5 = Fn.implement(Echo5)(({ text }) => Effect.succeed(text))

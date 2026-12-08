@@ -80,9 +80,9 @@ export const executeCall = (
     const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
       const pull = yield* Ch.toPull(channel)
       while (true) {
-        const step = yield* Effect.exit(pull)
-        if (Exit.isSuccess(step)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.yields, step.value), toCaller: true }); continue }
-        const done = Pull.doneExitFromCause(step.cause)
+        const pulled = yield* Effect.exit(pull)
+        if (Exit.isSuccess(pulled)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.yields, pulled.value), toCaller: true }); continue }
+        const done = Pull.doneExitFromCause(pulled.cause)
         return yield* (Exit.isSuccess(done) ? Effect.succeed(done.value) : Effect.failCause(done.cause))
       }
     })))

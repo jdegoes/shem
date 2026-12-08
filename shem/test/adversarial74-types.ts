@@ -67,7 +67,7 @@ export const harnessAsAnyDefinition74 = () => {
   const sdk = ClaudeAgent.run.pipe(Layer.provide(Layer.merge(ClaudeAgent.layer(query74), ClaudeAgent.memorySessions)))
   // @ts-expect-error the SDK harness's compact answers any summary: hosting it gives no evidence for Narrow74
   const ranCompact: Effect.Effect<"ok", "model failed"> = compacted.pipe(Effect.provide(ShemProvider.host(narrow).pipe(Layer.provide(sdk), Layer.provideMerge(ShemProvider.memory))))
-  // a harness made by `Harness.named` still serves under its own name
+  // a harness made by `Harness.named` is still hosted under its own name
   const Named74 = Harness.named("named74")
   const named: Effect.Effect<string, "model failed"> = Effect.flatMap(Actor.create(Named74)({ instructions: "x", workspace: null }), (h) => h.compact())
     .pipe(Effect.provide(ShemProvider.host(Harness.loop({ as: Named74 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))))

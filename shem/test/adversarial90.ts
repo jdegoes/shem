@@ -49,9 +49,9 @@ const gates = () => {
 // state stored before pass 88 decodes, a prompt's missing `from` read as 0 (Harness.ts: `from: s.from ?? 0` in the
 // reply; ClaudeAgent.ts the same). A prompt that started while another ran began past the steering given so far
 // (decision 186), not at 0: its reply then marks `[0, seen)` taken, steering it never had included, and once the last
-// prompt ends that steering is dropped though no turn ever saw it. Here: P1 is in its one (last) turn when `a` is
+// prompt ends that steering is dropped though no step ever saw it. Here: P1 is in its one (last) step when `a` is
 // given; P2 starts while P1 runs (past `a`); the state is stored (as before pass 88: no `from`, no `starts`/`took`,
-// `taken: 0`); after the restart P2 and P1 end, and P3's first turn does not get `a` (with the state as stored now, it
+// `taken: 0`); after the restart P2 and P1 end, and P3's first step does not get `a` (with the state as stored now, it
 // does: the control below).
 const adv1 = (old: boolean) => Effect.gen(function* () {
   const g = gates()
@@ -69,7 +69,7 @@ const adv1 = (old: boolean) => Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "P1" })))
     yield* Effect.sleep("30 millis")
-    yield* h.steer({ text: "a" })                                      // during P1's one (last) turn
+    yield* h.steer({ text: "a" })                                      // during P1's one (last) step
     yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "P2" })))    // starts while P1 runs: past `a`
     yield* Effect.sleep("30 millis")
     return Actor.idOf(h)

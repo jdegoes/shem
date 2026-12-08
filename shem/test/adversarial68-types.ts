@@ -13,7 +13,7 @@ import { Fn, Harness, Model, ShemProvider } from "../src/shem/index.js"
 const Price68 = Fn.define("price68", { argument: { item: Schema.String }, result: Schema.Number })
 const price68 = Fn.implement(Price68)(() => Effect.succeed(1))
 const model68 = Model.scripted(() => ({ text: "ok" }))
-export const nativeToolsHelper68 = () => {
+export const loopToolsHelper68 = () => {
   const forwarding = <const Ts extends ReadonlyArray<Fn.AnyTool>>(...tools: Ts) => Harness.loop<Ts>({ tools, workspaceTools: false })
   const single = <F extends Fn.Fn<any>>(f: F) => Harness.loop({ tools: [f], workspaceTools: false })
   const inferred = <const Ts extends ReadonlyArray<Fn.AnyTool>>(...tools: Ts) => Harness.loop({ tools, workspaceTools: false })

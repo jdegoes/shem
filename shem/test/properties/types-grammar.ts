@@ -7,7 +7,7 @@
  * - A4, context validity (with argument optionality): a handler placed in
  *   one node kind (the actor, an invocation, a request, a mode) and turn
  *   (a one-turn method, start, done, ended, received, stopping) does one
- *   operation (emit, succeed, fail, call, enter, client, interrupt, send,
+ *   operation (emit, succeed, fail, call, enter, request, interrupt, send,
  *   the `...For` forms, a self-call), with an argument given, left out or
  *   undefined, over signatures whose parts are numbers, void, undefined,
  *   never, null, unknown or unions of them. Each program is compiled, then
@@ -26,8 +26,9 @@
  *   one axis (argument, result, constructor, method set, streaming, error,
  *   name), and slots (`c ? Child.one(G) : Child.many(G)`, linked, optional,
  *   `Child.one(c ? G : H)`), at a position (clients, constructors,
- *   messages, attach, tools, TestRuntime, handlers' requests, provider
- *   evidence, slots' call, client, startWith and handlers). A union is
+ *   messages, fromId, Invocation.attach, tools, TestRuntime, handlers'
+ *   requests, provider evidence, slots' call, request, startWith and
+ *   handlers). A union is
  *   accepted only if each member is accepted alone (a void member takes
  *   any value, decision 245; a handler table needs one member to have the
  *   slot); a union provides no evidence; an accepted program that runs is
@@ -309,7 +310,7 @@ const hasValue = (p: Part) => p !== "never"
  * be of its part's type; `succeed`, `fail`, `emit` and the `...For` forms
  * take their value unconditionally, so it is left out only where its type
  * has a void member (decisions 212, 254: "`undefined` alone still does
- * not"); a call's, client's or mode's argument is left out where it is
+ * not"); a call's, request's or mode's argument is left out where it is
  * voidish or has a void member (`ArgsOf`, `ArgsAll`, `ModeArgs`, decision
  * 255); a node has only its own handles (`caller`: an invocation, `callee`:
  * a request; `succeed` at the actor itself is refused); `serving` is the

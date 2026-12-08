@@ -23,7 +23,7 @@ export const retryForeignError = () =>
 const Shop = Actor.define("shop", { methods: { quote: { result: Schema.Number } } })
 declare const markup: Fn.Token<{ readonly markup: number }>
 // @ts-expect-error quote's invocation uses { shop }, which the actor does not provide
-export const unprovidedMethodScope = () => Actor.implement(Shop)({
+export const unprovidedMethodUses = () => Actor.implement(Shop)({
   state: Schema.Struct({ markup: Schema.Number }),
   init: () => ({ markup: 2 }),
   methods: { quote: Child.callee(Shop.methods.quote, { uses: { shop: markup }, on: { start: ({ provided, succeed }) => [succeed(10 * provided.shop.markup)] } }) }

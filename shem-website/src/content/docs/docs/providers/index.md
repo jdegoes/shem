@@ -47,7 +47,7 @@ deduplicated. Shem keeps no order between messages.
 
 Effect programs (clients, `create`, `trigger`, `submit`, receiving
 methods) run on memory and SQLite, the same program on either; Effect
-Cluster's `provider` runs them too. The other providers serve actors to
+Cluster's `provider` runs them too. The other providers host actors for
 their platform's callers:
 
 - **Effect Cluster** keeps every wire as a persisted cluster message, so

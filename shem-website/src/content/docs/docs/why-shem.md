@@ -33,7 +33,7 @@ when a call fails in production.
 
 ## Pure actors
 
-An actor processes one input per **turn**, in three steps: decide, then
+An actor processes one input per **turn**, in three parts: decide, then
 evolve the state, then outputs. A handler sees the state from before the
 turn and returns its new state and the operations it requests. It performs
 no side effects itself.

@@ -506,8 +506,8 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
     on: {
       ended: {
         // steering is dropped once no prompt is open (each open prompt keeps its place in it), but
-        // only what the ended prompt took: steering given during its last turn joins the next prompt's
-        // first (a failed prompt's steering, from its recorded start, goes with it)
+        // only what the ended prompt took: steering given during its last step joins the next prompt's
+        // first step (a failed prompt's steering, from its recorded start, goes with it)
         prompt: ({ state, input, serving }: { state: RootState; input: Outcome<Reply>; serving: Serving }) =>
           ({ state: endedPrompt(state, input, serving) }),
         // (each compaction keeps after its summary what prompts added while it ran, its own list: decision 185)

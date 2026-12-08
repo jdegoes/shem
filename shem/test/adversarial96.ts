@@ -23,9 +23,9 @@ const trip = (s: Schema.Top, v: unknown): unknown => fromJson(s, JSON.parse(JSON
 // ---------------------------------------------------------------- ADV96-1
 // Decision 278 tries a union's struct members first exactly (`exactFirst`, internal/json.ts:232), but only the
 // struct members `structsOf` (json.ts:207) finds: those at the union's own top, plain `Objects`. A struct member one
-// step away is missed, and the union is carried as Effect's default carries it (the first member that fits, its
+// level down is missed, and the union is carried as Effect's default carries it (the first member that fits, its
 // unknown keys dropped): here `{ b: "x" }` is written as `{}` and read back as `{}`, while memory's direct call
-// receives `{ b: "x" }`. The step may be a nested union (`Union([Union([A, C]), B])`), a suspended member
+// receives `{ b: "x" }`. The level may be a nested union (`Union([Union([A, C]), B])`), a suspended member
 // (`Union([A, suspend(() => B)])`) or a struct with a rest (`StructWithRest(B, [Record])`, which has an index
 // signature, so `structsOf` skips it).
 const nested = Schema.Union([Schema.Union([A, Schema.Struct({ k: Schema.Literal("z") })]), B])

@@ -1,4 +1,4 @@
-/** The actors the main component serves: `main.ts` serves them and
+/** The actors the main component hosts: `main.ts` hosts them and
  *  `npm run cards` derives their permission cards from the same list. */
 import { Harness, Workspace } from "shem"
 import { gate, alarm, alarmrun, caller83, counter, selfy, spin, target83, voidarg, xorder, desk, front, meter, pairtwo, pcrash, pmaker, ptrio, pworker, racer, shouter, ticker } from "./app.js"

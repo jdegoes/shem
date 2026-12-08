@@ -18,9 +18,9 @@ import { serializedSize } from "./limits-shim.mjs"
 // delete of 300 keys pass there, on SQLite- and KV-backed objects alike), so the worker below wraps each object's
 // storage in that documented limit, throwing as the platform refuses such a call. ShemActor writes, in one
 // `put(entries)`, every due timer moved to its outbox (`alarmRun`), and every send a wire made with its snapshot's
-// chunks (`deliver`), and deletes the due timers in one `delete(keys)`: 200 sleeps due together, or one step calling
+// chunks (`deliver`), and deletes the due timers in one `delete(keys)`: 200 sleeps due together, or one turn calling
 // 200 actors, exceed it, so in production the alarm's write is refused (and retried, refused again: the sleeps never
-// end) and the step's write is refused (the wire dropped, its caller interrupted).
+// end) and the processing's write is refused (the wire dropped, its caller interrupted).
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
@@ -136,7 +136,7 @@ try {
   await check("ADV94-CF1a 200 sleeps due at one time all end within Cloudflare's 128 keys per storage call", async () => {
     assert.equal(await post(`/many94cf/${encodeURIComponent("arg:")}/go`, JSON.stringify({ n: 200, t: 1000 })), "200 200")
   })
-  await check("ADV94-CF1b one step calling 200 actors stays within Cloudflare's 128 keys per storage call", async () => {
+  await check("ADV94-CF1b one turn calling 200 actors stays within Cloudflare's 128 keys per storage call", async () => {
     assert.equal(await post(`/fan94cf/${encodeURIComponent("arg:")}/go`, "200"), "200 200")
   })
   // ADV94-CF2: KV-backed objects (the ones whose 128 KiB value limit CHUNK is sized for) take keys of at most 2 KiB

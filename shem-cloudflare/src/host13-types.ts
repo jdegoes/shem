@@ -9,7 +9,7 @@ import { host } from "./shem-cloudflare.js"
 // CF-13a. `ActorTypesCalled` compares called and hosted methods through
 //         `Wrapped<Sg>` (`Sg extends Signature`, the narrowing decision 193
 //         removed elsewhere) and `Exclude`, which defer for an actor type a
-//         helper defines, even under a pattern of its own: a helper serving a
+//         helper defines, even under a pattern of its own: a helper hosting a
 //         caller beside the very actor type it calls is refused.
 export const hostCallerAndHelperActor = <const N extends `svc.${string}`>(name: N) => {
   const Svc = Actor.define(name, { methods: { get: { result: Schema.Number } } })

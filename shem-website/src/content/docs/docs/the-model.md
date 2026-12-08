@@ -103,7 +103,7 @@ do not name it.
 | result, error, interruption | The three ways an invocation ends |
 | turn | One input processed: decide, evolve, outputs |
 | message, signal | The two kinds of input a turn processes |
-| request | What an actor emits in a turn to invoke something outside it |
+| request | What an actor outputs in a turn to invoke something outside it |
 | child actor | Part of an actor's state that is itself an actor |
 | mode | One state of an actor's state machine; one is active at a time |
 | actor id | The name of one concrete actor, local or remote |

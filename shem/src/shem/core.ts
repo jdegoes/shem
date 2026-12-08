@@ -2,7 +2,7 @@
  * The foundation: node types written directly as decide / evolve / outputs,
  * with a Schema for every decision. The handler API (implement.ts) compiles
  * to this; use it when an actor's decisions should be domain values in the
- * log rather than handler steps.
+ * log rather than handler runs.
  */
 import { Schema } from "effect"
 import type { Method } from "./internal/actor.js"

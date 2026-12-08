@@ -10,7 +10,7 @@
  * itself) or observably honoured by a probe:
  *
  * - `Harness.loop`'s `maxSteps`: a model that keeps calling a tool fails
- *   with "step limit" after exactly that many turns;
+ *   with "step limit" after exactly that many steps;
  * - `Fn.implement`'s `timeout`: a 30 ms call ends interrupted iff the
  *   timeout is shorter;
  * - `Model.withBudget`'s `perStep` (and `resource`): prompts spend it until
@@ -62,7 +62,7 @@ const threw = (f: () => unknown): string | undefined => { try { f(); return unde
 const exitText = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? `ok ${JSON.stringify(e.value)}` : Exit.findErrorOption(e)._tag === "Some" ? `error ${JSON.stringify((Exit.findErrorOption(e) as { value: unknown }).value)}`
   : Cause.hasDies(e.cause) ? `defect ${String(Cause.squash(e.cause)).split("\n")[0]!.slice(0, 120)}` : Exit.hasInterrupts(e) ? "interrupted" : `other ${String(e.cause).slice(0, 80)}`
 
-/** Harness.loop's maxSteps: a model that calls a tool for 8 turns, then answers. */
+/** Harness.loop's maxSteps: a model that calls a tool for 8 steps, then answers. */
 const Ping = Fn.define("hoping", { argument: { n: Schema.Number }, result: Schema.Number })
 const ping = Fn.implement(Ping)(({ n }) => Effect.succeed(n))
 const maxStepsProbe = (c: Case) => Effect.gen(function* () {
@@ -75,16 +75,16 @@ const maxStepsProbe = (c: Case) => Effect.gen(function* () {
   if (c.misspelled) {
     // (refused, or honoured: a limit of 2)
   } else if (!valid && v != null) return fail(`Harness.loop accepted maxSteps ${show(v)}, which is no step limit`)
-  let turns = 0
-  const model = Model.scripted((a) => { turns++; return a.messages.filter((m) => m.role === "tool").length < 8 ? { text: "", calls: [{ id: `c${turns}`, name: Ping.name, params: { n: turns } }] } : { text: "done" } })
+  let steps = 0
+  const model = Model.scripted((a) => { steps++; return a.messages.filter((m) => m.role === "tool").length < 8 ? { text: "", calls: [{ id: `c${steps}`, name: Ping.name, params: { n: steps } }] } : { text: "done" } })
   const exit = yield* Effect.exit(Effect.timeout(Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "go" }))
   }).pipe(Effect.provide(ShemProvider.host(loop as never).pipe(Layer.provide(Layer.merge(model, ping)), Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)) as Layer.Layer<never>), Effect.scoped), "10 seconds"))
   // (null, as undefined, leaves the default: an option not given)
   const limit = c.misspelled ? 2 : v == null ? 16 : (v as number)
-  const want = limit <= 8 ? `error "step limit" after ${limit} turns` : "ok after 9 turns"
-  const got = `${Exit.isSuccess(exit) ? "ok" : exitText(exit)} after ${turns} turns`
+  const want = limit <= 8 ? `error "step limit" after ${limit} steps` : "ok after 9 steps"
+  const got = `${Exit.isSuccess(exit) ? "ok" : exitText(exit)} after ${steps} steps`
   if (got === want) return undefined
   return fail(`maxSteps ${c.misspelled ? "misspelled maxStep: 2" : show(v)}: the prompt ended ${got}, not ${want}`)
 })
@@ -137,7 +137,7 @@ const perStepProbe = (c: Case) => Effect.gen(function* () {
     return honoured ? undefined : fail(`Model.withBudget({ resourc: "steps", perStep: 2 }) (misspelled) was accepted and ignored: the prompts answered ${a}, ${b}`)
   }
   if (!valid) {
-    // (refused when used: each turn's spend dies, a defect, not a spend)
+    // (refused when used: each step's spend dies, a defect, not a spend)
     return a !== "ok" && b !== "ok" && !a!.includes("budget exceeded") ? undefined : fail(`perStep ${show(v)} is no amount, yet the prompts answered ${a}, ${b}`)
   }
   const want = [(v as number) <= 2 ? "ok" : 'error "budget exceeded"', 2 * (v as number) <= 2 ? "ok" : 'error "budget exceeded"']

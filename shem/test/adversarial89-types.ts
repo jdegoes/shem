@@ -1,8 +1,8 @@
 // Adversarial compile-time checks, pass 89: type-safety holes an adversarial read found (decision 272).
 // Type-only: every check is inside a function never called. Each line marked "rejects a correct program" fails to
 // compile while the hole is open; each `@ts-expect-error` is unused while it is open.
-// (1: the harness bookkeeping helpers decision 271 exports from `Harness` (`endedPrompt`, `endedCompact`,
-// `aborted`) return their argument's own type `S`, though they delete its steering marks and compaction lists
+// (1: the harness bookkeeping helpers of decision 271 (`internal/bookkeeping.ts`) (`endedPrompt`, `endedCompact`,
+// `interruptedAll`) return their argument's own type `S`, though they delete its steering marks and compaction lists
 // (`withoutMarks`, `withoutLists`, cast `as S`), and `endedPrompt` takes `{ ok: true }` without the `result` it
 // reads (`input.result!.transcript`): a state whose `taken` is required reads a number that is gone, and a
 // success without its reply compiles and throws a TypeError.

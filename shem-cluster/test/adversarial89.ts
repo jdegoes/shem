@@ -19,13 +19,13 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 
 // ---------------------------------------------------------------- ADV89-1
 // A failed prompt marks every steering index taken (`Harness.endedPrompt`: `from` is 0 for a failure), those given
-// before it started too: P1 is in its one (last) turn when `s1` arrives; P2 starts while P1 runs (past `s1`) and
+// before it started too: P1 is in its one (last) step when `s1` arrives; P2 starts while P1 runs (past `s1`) and
 // fails; P1 ends last and `s1` is dropped, so no model step ever sees it. Cluster runs the same harness.
-const turns1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
+const steps1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
 const model1 = Model.scripted((a) => {
   const last = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
   const prompt = last && last.role === "user" ? last.text : undefined
-  turns1.push({ prompt, steering: a.messages.flatMap((m) => m.role === "user" && m.text.startsWith("[steering]") ? [m.text] : []) })
+  steps1.push({ prompt, steering: a.messages.flatMap((m) => m.role === "user" && m.text.startsWith("[steering]") ? [m.text] : []) })
   if (prompt === "P2") return Effect.fail("model failed" as const)
   return Effect.as(Effect.sleep(prompt === "P1" ? "600 millis" : "1 millis"), { text: prompt ?? "" })
 })
@@ -38,10 +38,10 @@ const adv1 = check("ADV89-1 Cluster: a failed prompt does not drop steering give
   const p2 = yield* Effect.exit(Ch.runDrain(h.prompt({ text: "P2" })))
   assert.ok(Exit.isFailure(p2), "P2 fails")
   yield* Fiber.join(p1)
-  assert.deepEqual(turns1.find((t) => t.prompt === "P1")?.steering, [], `P1's one turn saw no steering: ${JSON.stringify(turns1)}`)
+  assert.deepEqual(steps1.find((t) => t.prompt === "P1")?.steering, [], `P1's one step saw no steering: ${JSON.stringify(steps1)}`)
   yield* Ch.runDrain(h.prompt({ text: "P3" }))
-  const given = turns1.filter((t) => t.steering.includes("[steering] s1")).length
-  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(turns1)}`)
+  const given = steps1.filter((t) => t.steering.includes("[steering] s1")).length
+  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(steps1)}`)
 }).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemCluster.provider),
   Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore)))) as never)
 

@@ -7,14 +7,14 @@
 import { Effect, Schema } from "effect"
 import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
 
-// (1: T1. The guide, Checked at compile time, lists among the refusals "a child's scope that its ancestors do not
-// provide". Children keyed by `string` (`Record<string, Child.one(R)>`, a pattern the guide names beside
+// (1: T1. The guide, Checked at compile time, lists among the refusals "a `uses` that the child's ancestors do
+// not provide". Children keyed by `string` (`Record<string, Child.one(R)>`, a pattern the guide names beside
 // `` `c${string}` `` and a number index) whose child `R` uses `cfg` compiled with no `provides`, at the actor and in
 // an invocation child alike, and a `provides` given was refused as an unknown key. On `TestRuntime` the child then
 // read `provided.cfg`, typed `{ readonly k: number }`, as undefined: `provided.cfg.k` threw. `UsedBy` in internal/node.ts
 // read children keyed by `string` as using nothing (it stood for children not declared, `Slots` itself); it now reads
 // the index slot's child's `uses`, and nothing only for `Slots`, whose child is `any`. A pattern key, a number index
-// and a literal key were refused already. Every shape: `properties/types-slots.ts`, `scopes` (144 programs; 16 holes
+// and a literal key were refused already. Every shape: `properties/types-slots.ts`, `provided` (144 programs; 16 holes
 // and 16 over-refusals against the old types, none after). Since decision 313 every such record is refused where it
 // is given, with or without `provides`.)
 const G119 = Fn.define("g119", { argument: Schema.Number, result: Schema.Number })

@@ -24,7 +24,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // crashes: the whole prompt ends interrupted. Here the argument is `Union([Date, NumberFromString])`, which checkJson
 // accepts; the model sends `{ value: "" }`, which the tool's JSON Schema allows (a string) and which decodes as the
 // number 0, whose JSON, "0", would read back as a Date, so encoding refuses it. The model should hear a failed tool
-// entry and go on (its next turn answers in text), the function never called with a garbled value.
+// entry and go on (its next step answers in text), the function never called with a garbled value.
 const Pick = Fn.define("adv101pick", { argument: Schema.Union([Schema.Date, Schema.NumberFromString]), result: Schema.String })
 const adv1 = Effect.gen(function* () {
   const heard: Array<unknown> = []

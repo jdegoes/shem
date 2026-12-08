@@ -54,8 +54,8 @@ const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(fu
 // A provider's host (host.ts `crashed`) first runs the Remove turn, whose outputs interrupt the removed subtree's
 // requests in post-order (engine.ts `outputs`, `del`: `postOrder` = the subtree's nodes reversed, so the request
 // opened last is told first), and only then the requests left over. TestRuntime's `crashed` (runtime.ts) tells the
-// callees itself BEFORE its Remove step, walking `this.routes` in insertion order (the request opened first is told
-// first); its own Remove step, as a normal removal (an invocation that succeeds with its requests open), keeps the
+// callees itself BEFORE its Remove processing, walking `this.routes` in insertion order (the request opened first is told
+// first); its own Remove processing, as a normal removal (an invocation that succeeds with its requests open), keeps the
 // providers' order. Here `go` opens [b1 (B.waitA), b2 (B.waitB), s (a sleep)] and its `done.s` throws: memory
 // interrupts waitB then waitA (log ["B","A"]); TestRuntime waitA then waitB (["A","B"]).
 const A1 = Actor.define("adv58a1", { methods: { go: {} } })
@@ -76,7 +76,7 @@ const adv1 = check("ADV58-1 TestRuntime: a crash interrupts the invocation's req
 // The same, for a crash in a request's opening turn. The host (host.ts `crashed`) runs the Remove turn first
 // (interrupting the invocation's other requests), and tells the crashed request's own callee last (its loop over
 // `outgoing`, `handle === input.handle.id`); TestRuntime tells that callee first (runtime.ts `crashed`:
-// `if (input._tag === "Opened") this.endFrom(me, input.handle, ...)` before the Remove step). Here `go` opens
+// `if (input._tag === "Opened") this.endFrom(me, input.handle, ...)` before the Remove processing). Here `go` opens
 // [b (B.waitB), c (a request node to B.waitA whose start throws)]: memory interrupts waitB then waitA (["B","A"]);
 // TestRuntime waitA then waitB (["A","B"]).
 const A2 = Actor.define("adv58a2", { methods: { go: {} } })

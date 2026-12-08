@@ -16,12 +16,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // ---------------------------------------------------------------- ADV78-1
 // Decision 260 freezes the memory and SQLite clock for a whole delivery burst (internal/local.ts `run`:
 // `this.burstNow = Date.now()`, and `transport.now` reads it), and the host counts every sleep from it
-// (host.ts `begin`: `at = stepNow + millis`, `stepNow` from `transport.now()`). A burst is not one moment: a
+// (host.ts `begin`: `at = processNow + millis`, `processNow` from `transport.now()`). A burst is not one moment: a
 // function whose Effect runs synchronously answers inside it (launch.ts `executor`: `Effect.runFork`, and
 // local.ts pushes the answer and `run()` returns at once, the drain going on), so a sleep started after a slow
 // call counts from before the call: here a 200 ms sleep started after a 400 ms call ends at once. Before the
-// change (`stepNow` per step) and on every other provider (Cluster, Cloudflare and Golem read `Date.now()` per
-// step), and on TestRuntime (whose clock only `advance` moves), it lasts its 200 ms.
+// change (`processNow` per input processed) and on every other provider (Cluster, Cloudflare and Golem read `Date.now()` per
+// input processed), and on TestRuntime (whose clock only `advance` moves), it lasts its 200 ms.
 const Slow = Fn.define("adv78slow", { argument: Schema.Number, result: Schema.Number })
 const slow = Fn.implement(Slow)((ms) => Effect.sync(() => { const t = Date.now(); while (Date.now() - t < ms) { /* busy */ } return ms }))
 const Nap = Actor.define("adv78nap", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })

@@ -21,9 +21,9 @@ const counter = Actor.implement(Counter)({
 
 ## Decide, evolve, outputs
 
-A turn has three steps. **Decide** chooses what to do with the input and
+A turn has three parts. **Decide** chooses what to do with the input and
 records it as a **decision**. **Evolve** applies the decision to the state.
-**Effects** computes the requests and other outputs, from the decision and
+**Outputs** computes the requests and other outputs, from the decision and
 the state before it.
 
 With handlers you write all three at once. A handler sees the state from

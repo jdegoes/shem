@@ -200,20 +200,20 @@ type ExtraCalls<I> = Exclude<I["~shem/calls" & keyof I], undefined> extends infe
 export type FunctionsRequired<As extends ReadonlyArray<AnyActorImpl>> = FnAvailableOf<FunctionRequirements<AllRequests<As[number]>>> | EachExtraCalls<As[number]>
 /** The actor types implementations `As` create that are not among them. */
 // (element by element: an implementation's requirement of its own actor type is met wherever it is in the list, so even a
-// list typed as an array, which surely holds nothing, serves a self-creating or self-calling actor)
+// list typed as an array, which surely holds nothing, hosts a self-creating or self-calling actor)
 export type ActorsRequired<As extends ReadonlyArray<AnyActorImpl>> = EachActorsRequired<As[number], DefinitionsOf<As>>
 type EachActorsRequired<I, Ds> = I extends unknown ? Exclude<Extract<RequirementsOf<I>, ActorEvidence<any, any>>, ActorAvailableOf<Ds | OwnDefinition<I>>> : never
 type OwnDefinition<I> = I["definition" & keyof I]
 /** The actor types implementations `As` call (by name) that are not among them. */
 export type ActorTypesCalled<As extends ReadonlyArray<AnyActorImpl>> = EachTypeCalled<As[number], DefinitionsOf<As>>
-type EachTypeCalled<I, Ds> = I extends unknown ? MethodName<NotServed<CalledMethod<AllRequests<I>>, ServedMethod<Ds | OwnDefinition<I>>>> : never
+type EachTypeCalled<I, Ds> = I extends unknown ? MethodName<NotHosted<CalledMethod<AllRequests<I>>, HostedMethod<Ds | OwnDefinition<I>>>> : never
 // each called method against the hosted ones, by signature (invariantly: one answering or failing more
 // is not the one called), with no narrowing, so it decides on a helper's generic names
-type NotServed<Called, Served> = Called extends unknown ? (true extends SameAsOne<Called, Served> ? never : Called) : never
-type SameAsOne<C, Served> = Served extends unknown ? ([(x: C) => C] extends [(x: Served) => Served] ? true : false) : never
+type NotHosted<Called, Hosted> = Called extends unknown ? (true extends SameAsOne<Called, Hosted> ? never : Called) : never
+type SameAsOne<C, Hosted> = Hosted extends unknown ? ([(x: C) => C] extends [(x: Hosted) => Hosted] ? true : false) : never
 // (told by kind, or for a signature without one, by its owner, as requirements are)
 type CalledMethod<Sg> = Sg extends unknown ? (IsMethod<Sg> extends true ? Sg : never) : never
-type ServedMethod<D> = D extends ActorDefinitionBase<any, any, any> ? { [K in keyof D["methods"]]: SignatureOf<D["methods"][K]> }[keyof D["methods"]] : never
+type HostedMethod<D> = D extends ActorDefinitionBase<any, any, any> ? { [K in keyof D["methods"]]: SignatureOf<D["methods"][K]> }[keyof D["methods"]] : never
 type MethodName<Sg> = Sg extends { readonly owner: infer O extends string; readonly name: infer N extends string } ? `${O}.${N}` : never
 /**
  * A provider's `host` options, checked: `functions` is a Layer providing
@@ -611,7 +611,7 @@ export const sameFunction = (svc: FunctionService, d: Definition<Signature>): vo
 
 /** For providers that look functions up by name (Cloudflare, Golem): the names whose implementation in
  *  `ctx` is of a different definition than one these actors request, each with its reason (a provider
- *  serves those names as unimplemented, as `host` refuses them). */
+ *  treats those names as unimplemented, as `host` refuses them). */
 export const otherFunctions = (impls: ReadonlyArray<AnyActorImpl>, ctx: Context.Context<never>): ReadonlyMap<string, string> => {
   const out = new Map<string, string>()
   for (const impl of impls) for (const [name, ds] of functionDefinitions(impl)) {
@@ -760,7 +760,7 @@ export const fromId = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotU
  * previous one sharing the store): its elements so far, then the rest and
  * its end, as the call would have been (an Effect, or a Channel).
  */
-// (none for a definition typed as a union, as `attach`)
+// (none for a definition typed as a union, as `Actor.fromId`)
 export const attachInvocation = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, AttachReceipt<D>> =>
   // the call is D's method of that name (a receipt of another definition's is decoded by D's Schemas)
   (<Sg extends Signature>(receipt: Receipt<Sg>) =>

@@ -1,6 +1,6 @@
 // The guide's examples (src/shem/README.md), compiled and run, so the guide
 // stays true: definitions, a one-turn method, a streaming invocation, a
-// multi-step invocation holding its argument, clients, Channels without
+// multi-turn invocation holding its argument, clients, Channels without
 // casts, function Layers merged into the environment, a loop harness.
 import assert from "node:assert/strict"
 import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect"
@@ -126,7 +126,7 @@ const program = Effect.gen(function* () {
   assert.equal(yield* s.buy({ item: "tea" }), 1)
   assert.equal(yield* Effect.flip(s.buy({ item: "gold" })), "unknown item")
   assert.equal(yield* c.next(), 5)                                 // 1 + 3 added + 1
-  ok("G2 a multi-step invocation holds its argument; outcomes narrow")
+  ok("G2 a multi-turn invocation holds its argument; outcomes narrow")
 
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Answer.", workspace: null })
   const reply = yield* Ch.runDrain(h.prompt({ text: "What does tea cost?" }))
@@ -146,7 +146,7 @@ const program = Effect.gen(function* () {
   const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
   const h2 = Actor.fromId(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
   assert.equal((yield* h2.history()).length, 4)
-  ok("G5 an actor id saved as JSON and attached again")
+  ok("G5 an actor id saved as JSON and given back to fromId")
 
   const counted = Fn.client(Upto)
   assert.deepEqual(Array.from(yield* Ch.runCollect(counted({ to: 3 }))), [1, 2, 3])

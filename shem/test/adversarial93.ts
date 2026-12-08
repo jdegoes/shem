@@ -21,7 +21,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // garbled (`checkJson`: a union of null, undefined and a value whose JSON may be `{"$undefined":true}`): a definition's
 // parts, a state, a `Child.modes` case, a `Core` decision. Three inline Schemas a node is given are still not checked,
 // though what they carry is logged too: a `Child.mode`'s `result` and `emit`, and a request node's `emit`
-// (`Child.caller`'s, `Core.caller`'s). The parent's `done` / `yielded` turn is a handler-API `Step` whose input is
+// (`Child.caller`'s, `Core.caller`'s). The parent's `done` / `yielded` turn is a handler-API `HandlerRun` whose input is
 // encoded through that child's Schema (implement.ts `messageSchema`, `decisions`), and TestRuntime replays it from
 // that JSON: `{ v: { $undefined: true } }` reads back as `{ v: undefined }`, so the replay evolves another state than
 // the run did (node.ts `make` takes `result` / `emit` as they are; implement.ts checks only `state`; core.ts

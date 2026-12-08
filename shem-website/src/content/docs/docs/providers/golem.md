@@ -33,15 +33,15 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | an actor in another component | the same agent shape, reached by name |
 | recovery, retries | Golem's own |
 
-## Serving
+## Hosting
 
 `host` takes:
 
 | Option | Meaning |
 | --- | --- |
-| `actors` | the actor implementations this component serves |
+| `actors` | the actor implementations this component hosts |
 | `functions` | a Layer implementing every function the actors call |
-| `scope` | this component's name among several serving Shem |
+| `scope` | this component's name among several hosting Shem |
 | `http` | a mount path (say `/shem`) for an HTTP router |
 
 `host`'s types check that `functions` implements every function the

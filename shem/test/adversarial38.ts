@@ -54,7 +54,7 @@ const erring = (part: unknown) => Layer.effect(LanguageModel.LanguageModel, Lang
   generateText: () => Effect.succeed([]),
   streamText: () => Stream.make({ type: "text-delta", id: "t1", delta: "Partial" } as never, part as never)
 }))
-const adv384 = check("ADV38-4 Model.languageModel: a turn whose stream reports the model's error (an error part) fails \"model failed\", not a successful prompt with partial text", Effect.gen(function* () {
+const adv384 = check("ADV38-4 Model.languageModel: a step whose stream reports the model's error (an error part) fails \"model failed\", not a successful prompt with partial text", Effect.gen(function* () {
   const outcome = (part: unknown) => Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     const exit = yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))

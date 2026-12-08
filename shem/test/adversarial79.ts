@@ -18,8 +18,8 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // longer than SLOW_DELIVERY (5 ms) (internal/local.ts `run`: `if (after - began > SLOW_DELIVERY) this.burstNow =
 // after`). Many deliveries each under 5 ms add up unseen: a burst of 150 calls to a one-turn method taking about
 // 2.5 ms each runs for some 400 ms on one clock reading, and a sleep started at its end (host.ts `begin`:
-// `at = stepNow + millis`, `stepNow` from `transport.now()`, the stale `burstNow`) counts from the burst's start, so
-// a 200 ms sleep ends at once. On Cluster, Cloudflare and Golem (`Date.now()` per step) and on TestRuntime (its
+// `at = processNow + millis`, `processNow` from `transport.now()`, the stale `burstNow`) counts from the burst's start, so
+// a 200 ms sleep ends at once. On Cluster, Cloudflare and Golem (`Date.now()` per input processed) and on TestRuntime (its
 // clock moves only by `advance`) it lasts its 200 ms.
 const busy = (ms: number) => { const t = performance.now(); while (performance.now() - t < ms) { /* busy */ } }
 const Worker79 = Actor.define("adv79worker", { methods: { work: { argument: Schema.Number, result: Schema.Number } } })

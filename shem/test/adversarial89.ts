@@ -21,15 +21,15 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // prompt's steering goes with it. Decision 186: a prompt that starts while others run starts past the steering given
 // so far. `Harness.endedPrompt` (now internal/bookkeeping.ts) marked a failed prompt's steering as `[0, steers.length)` (`from` is 0 for a failure:
 // the failure carries no reply), so it also marks steering given BEFORE the failed prompt started, which it never had.
-// P1 is in its one (last) model step when `s1` arrives (no turn of P1 takes it); P2 starts while P1 runs, so it starts
+// P1 is in its one (last) model step when `s1` arrives (no step of P1 takes it); P2 starts while P1 runs, so it starts
 // past `s1`; P2's model fails: `s1` is marked taken. P1 ends last, and `s1` is dropped: no model step ever sees it
-// (without P2, P3's first turn gets it). Found by the new property suite `test/properties/harness.ts`, shrunk to
+// (without P2, P3's first step gets it). Found by the new property suite `test/properties/harness.ts`, shrunk to
 // `prompt steer prompt step(1,fail)`.
-const turns1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
+const steps1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
 const model1 = Model.scripted((a) => {
   const last = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
   const prompt = last && last.role === "user" ? last.text : undefined
-  turns1.push({ prompt, steering: a.messages.flatMap((m) => m.role === "user" && m.text.startsWith("[steering]") ? [m.text] : []) })
+  steps1.push({ prompt, steering: a.messages.flatMap((m) => m.role === "user" && m.text.startsWith("[steering]") ? [m.text] : []) })
   if (prompt === "P2") return Effect.fail("model failed" as const)
   return Effect.as(Effect.sleep(prompt === "P1" ? "100 millis" : "1 millis"), { text: prompt ?? "" })
 })
@@ -37,14 +37,14 @@ const adv1 = check("ADV89-1 a failed prompt does not drop steering given before 
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
   const p1 = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "P1" })))
   yield* Effect.sleep("30 millis")
-  yield* h.steer({ text: "s1" })                                         // during P1's one (last) turn
+  yield* h.steer({ text: "s1" })                                         // during P1's one (last) step
   yield* Effect.sleep("10 millis")
   const p2 = yield* Effect.exit(Ch.runDrain(h.prompt({ text: "P2" })))  // starts while P1 runs (past s1), and fails
   assert.ok(Exit.isFailure(p2), "P2 fails")
   yield* Fiber.join(p1)
   yield* Ch.runDrain(h.prompt({ text: "P3" }))
-  const given = turns1.filter((t) => t.steering.includes("[steering] s1")).length
-  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(turns1)}`)
+  const given = steps1.filter((t) => t.steering.includes("[steering] s1")).length
+  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(steps1)}`)
 }).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV89-2

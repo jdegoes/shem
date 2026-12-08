@@ -23,9 +23,9 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // "A tool name means one tool": `Harness.loop` refuses a function or actor
 // tool named like a workspace method or another tool (Harness.ts, `twice`).
 // It does not check the name of its own `finish` tool, which it adds to a
-// turn's tools when a prompt asks for a result (`turnSpecs`). A function tool
+// step's tools when a prompt asks for a result (`stepSpecs`). A function tool
 // named "finish" is accepted: the model is then offered two tools named
-// "finish" (an API that requires unique names refuses the turn; Effect AI's
+// "finish" (an API that requires unique names refuses the step; Effect AI's
 // `Toolkit.make` keeps one of them), and `onModel` takes any call of
 // "finish" for the result, so the function never runs.
 const Finish1 = Fn.define("finish", { argument: { note: Schema.String }, result: Schema.String })

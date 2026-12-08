@@ -15,7 +15,8 @@ shem run ./dist/app.js counter 'arg:{"start":0}' next
 ## The application module
 
 `shem run` loads a module whose default export is `Cli.app(definitions,
-layer)`: the actor definitions to serve, and the Layer that runs them.
+layer)`: the actor definitions it exposes (over `Http.handler`), and the
+Layer that runs them.
 
 ```ts title="app.ts"
 import * as Cli from "shem/cli"

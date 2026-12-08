@@ -75,12 +75,12 @@ const program = Effect.gen(function* () {
   assert.deepEqual((yield* h.history()).map((e) => e.role), ["summary"])
   ok("H4 compaction rewrites the conversation")
 
-  // H5. Abort: interrupting stops the exchange in flight.
+  // H5. Interrupt: interrupting stops the exchange in flight.
   yield* ws.write({ path: "README.md", content: "# Demo\n" })
   const h2 = yield* Actor.create(Harness.Harness)({ instructions: "You fix files.", workspace: Actor.idOf(ws) })
-  const aborted = yield* run(h2.prompt({ text: "Fix the README title." }),
+  const interrupted = yield* run(h2.prompt({ text: "Fix the README title." }),
     (e) => (e.type === "tool" ? h2.interrupt.trigger() : Effect.void))
-  assert.ok(Exit.hasInterrupts(aborted.exit))
+  assert.ok(Exit.hasInterrupts(interrupted.exit))
   ok("H5 interrupt interrupts the exchange")
 
   // H7. Structured output: described with Effect Schema; the harness insists
@@ -106,7 +106,7 @@ const budget = Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Loop.", workspace: Actor.idOf(ws) })
   const { exit } = yield* run(h.prompt({ text: "go" }))
   assert.ok(Exit.isFailure(exit) && JSON.stringify(exit).includes("step limit"))
-  ok("H6 the turn budget ends a runaway exchange with an error")
+  ok("H6 the step limit ends a runaway exchange with an error")
 })
 
 Effect.runPromise(program.pipe(Effect.provide(env), Effect.andThen(budget.pipe(Effect.provide(budgetEnv)))))

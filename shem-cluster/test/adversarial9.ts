@@ -68,10 +68,10 @@ const clusterEnv1 = ShemProvider.host(day1, fwd1 as never).pipe(Layer.provideMer
 // Decision 190 stops a sleep of `Infinity` from being scheduled; any other
 // sleep is scheduled at `now + millis`. A finite sleep past the end of
 // JavaScript dates (`Number.MAX_SAFE_INTEGER` millis, a natural "for ever")
-// is fine on memory (a stored number; the wait loop steps by MAX_WAIT), but
+// is fine on memory (a stored number; the wait loop advances by MAX_WAIT), but
 // Cluster's transport makes it a `DateTime` (`DateTime.makeUnsafe(at)`,
 // ClusterProvider.ts `schedule`), which throws "Invalid date" from inside
-// host.ts `begin`, in the middle of `step`: the requests opened after the
+// host.ts `begin`, in the middle of `process`: the requests opened after the
 // sleep in that turn are never opened or sent, and the wire's snapshot is
 // never saved. Here the invocation's other request (a ping) never goes out,
 // so `go` never answers.

@@ -3,7 +3,7 @@
 // (`HostOptions` in shem's internal/launch.ts says `functions` may be left out only when the actors call no
 // function, with `{ readonly functions: unknown }`, which `undefined` satisfies (and the optional `functions?:
 // Layer` takes it too, without exactOptionalPropertyTypes), so `functions: undefined`, or `c ? price : undefined`,
-// serves actors whose functions nothing implements: `host` reads `options.functions ?? Layer.empty`.)
+// hosts actors whose functions nothing implements: `host` reads `options.functions ?? Layer.empty`.)
 import { host } from "./shem-cloudflare.js"
 import { counter, desk, price } from "./app.js"
 

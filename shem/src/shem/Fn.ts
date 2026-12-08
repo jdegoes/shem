@@ -8,8 +8,8 @@ export { andThen, orElse, race, zip, map, mapInput, taggedUnion, cases, provide 
 export type { OneValueClient, SignatureOfClient, RequirementsOfClient, TaggedArgument, TaggedUnionClient } from "./internal/compose.js"
 /**
  * Implement a function locally, as a Layer providing `Fn.Available<F>`; services the implementation uses become the
- * Layer's requirements. A client is an implementation: `Fn.implement(F)(client)` implements `F` with a composite,
- * needing what its calls need.
+ * Layer's requirements. A function client can implement a function's definition: `Fn.implement(F)(client)` implements `F` with a composite,
+ * requiring what its calls require.
  */
 export { implement } from "./internal/launch.js"
 export type { FnAvailable as Available, ProvidedFn as AvailableOf, Implementation, FnClient as Client, AnyClient, ClientSignature } from "./internal/launch.js"

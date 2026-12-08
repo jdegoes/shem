@@ -40,10 +40,10 @@ const adv371 = check("ADV37-1 persistent: a creation through a provider whose sc
   inits1 = 0
   const after = yield* (Effect.gen(function* () {
     const resumedInits = inits1
-    const attached = kind(yield* Effect.exit(Effect.timeout(Actor.fromId(C1)(id as Actor.Id<"c371">).get(), "2 seconds")))
-    return { resumedInits, attached }
+    const fromId = kind(yield* Effect.exit(Effect.timeout(Actor.fromId(C1)(id as Actor.Id<"c371">).get(), "2 seconds")))
+    return { resumedInits, fromId }
   }).pipe(Effect.provide(boot())) as Effect.Effect<unknown>)
-  assert.deepEqual({ stored: [...disk.saved.keys()].filter((k) => k.includes(id.key)), after }, { stored: [], after: { resumedInits: 0, attached: "died" } })
+  assert.deepEqual({ stored: [...disk.saved.keys()].filter((k) => k.includes(id.key)), after }, { stored: [], after: { resumedInits: 0, fromId: "died" } })
 }) as never)
 
 Effect.runPromise(Effect.gen(function* () {

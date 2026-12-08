@@ -111,7 +111,7 @@ const program = Effect.gen(function* () {
   assert.equal((yield* Fiber.join(slow)).reply.text, "heard: [steering] use metric units")
   ok("CA3 steering reaches the running session")
 
-  // CA4. Abort interrupts the run, which interrupts the query.
+  // CA4. Interrupt interrupts the run, which interrupts the query.
   const hang = yield* Effect.forkChild(collect(h.prompt({ text: "Hang." })))
   for (let i = 0; i < 200 && calls.length < 5; i++) yield* Effect.sleep(2)
   yield* Effect.sleep(10)

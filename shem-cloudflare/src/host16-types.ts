@@ -13,7 +13,7 @@ const model = Model.scripted(() => ({ text: "done" }))
 //         (`I extends { "~shem/requirements"?: infer X }`), which defers when a
 //         bound tool's id carries a helper's generic definition (the slots'
 //         mapped types are then generic): `HostedTogether<…>` does not reduce, and a
-//         helper serving the harness beside the very actor type its tool calls
+//         helper hosting the harness beside the very actor type its tool calls
 //         is refused, though the tool's method is the definition's own.
 export const hostHarnessWithHelperActorTool = <const N extends `svc.${string}`>(name: N) => {
   const D = Actor.define(name, { methods: { go: { result: Schema.Number } } })

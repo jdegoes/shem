@@ -64,12 +64,12 @@ const model = Model.scripted((a) => {
   if (text === "one") {
     if (!a.messages.some((m) => m.role === "tool")) return { text: "", calls: [{ id: "s1", name: "slow", params: {} }] }
     secondStep.push(a.messages)
-    return Effect.never                                  // the second turn hangs: it is aborted
+    return Effect.never                                  // the second step hangs: it is interrupted
   }
   firstOfTwo.push(a.messages)
   return { text: "fine" }
 })
-const adv2 = check("ADV2 steering an aborted prompt took is not given again to the next prompt", Effect.gen(function* () {
+const adv2 = check("ADV2 steering an interrupted prompt took is not given again to the next prompt", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
   const one = yield* Effect.forkChild(Effect.exit(Ch.runForEach(h.prompt({ text: "one" }),
     (e: Harness.Event) => e.type === "tool" ? h.steer.trigger({ text: "be brief" }) : Effect.void)))
@@ -79,7 +79,7 @@ const adv2 = check("ADV2 steering an aborted prompt took is not given again to t
   assert.ok(Exit.hasInterrupts(yield* Fiber.join(one)))
   yield* Ch.runDrain(h.prompt({ text: "two" }))
   const steering = firstOfTwo[0]!.filter((m) => m.role === "user" && m.text.startsWith("[steering]"))
-  assert.deepEqual(steering, [], `the next prompt's first turn: ${JSON.stringify(firstOfTwo[0])}`)
+  assert.deepEqual(steering, [], `the next prompt's first step: ${JSON.stringify(firstOfTwo[0])}`)
 }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Slow] })).pipe(
   Layer.provide(Layer.mergeAll(model, slow)), Layer.provideMerge(ShemProvider.memory)))))
 

@@ -576,10 +576,10 @@ export class LocalSystem {
     this.draining = true
     this.burstNow = Date.now()
     try {
-      let steps = 0
+      let delivered = 0
       while (this.queue.length > 0) {
         // a long burst yields to the event loop (and says so), rather than starving it
-        if (++steps > 100_000) { this.defect("100000 deliveries without a pause: continuing later"); setTimeout(() => this.run(), 0); break }
+        if (++delivered > 100_000) { this.defect("100000 deliveries without a pause: continuing later"); setTimeout(() => this.run(), 0); break }
         const [to, wire, timer] = this.queue.shift()!
         // whatever goes wrong delivering one wire is a defect, never the problem of whoever started this drain
         const began = Date.now()

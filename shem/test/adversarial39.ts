@@ -48,7 +48,7 @@ const adv391 = check("ADV39-1 ClaudeAgent: an SDK result reporting an API error 
 
 // ---------------------------------------------------------------- ADV39-2
 // Effect AI's finish part carries the reason generation ended; "error" is "the model encountered an error"
-// (Response.ts FinishReason). Decision 220 made an `error` part fail the turn; a stream that reports the
+// (Response.ts FinishReason). Decision 220 made an `error` part fail the step; a stream that reports the
 // error as its finish reason (no error part) still succeeds with the partial text before it.
 const finishing = (reason: string) => Layer.effect(LanguageModel.LanguageModel, LanguageModel.make({
   generateText: () => Effect.succeed([]),
@@ -56,7 +56,7 @@ const finishing = (reason: string) => Layer.effect(LanguageModel.LanguageModel, 
     { type: "text-delta", id: "t1", delta: "Partial" } as never,
     { type: "finish", reason, usage: new Response.Usage({ inputTokens: { total: 1 }, outputTokens: { total: 1 } }) } as never)
 }))
-const adv392 = check("ADV39-2 Model.languageModel: a turn whose stream finishes with reason \"error\" fails \"model failed\" (as an error part does, decision 220), not a success with partial text", Effect.gen(function* () {
+const adv392 = check("ADV39-2 Model.languageModel: a step whose stream finishes with reason \"error\" fails \"model failed\" (as an error part does, decision 220), not a success with partial text", Effect.gen(function* () {
   const outcome = (reason: string) => Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     const exit = yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))

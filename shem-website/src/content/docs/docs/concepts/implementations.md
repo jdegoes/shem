@@ -77,7 +77,7 @@ A one-turn method ends in its turn, unless it parks its invocation
 
 ## Invocation child actors
 
-A method that takes several steps, streams, or waits for something is an
+A method that takes several turns, streams, or waits for something is an
 **invocation child actor**: `Child.callee(D.methods.m, { ... })`.
 Shem starts one child per call. It makes requests, hears their outcomes,
 and ends when it decides.

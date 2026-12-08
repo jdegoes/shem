@@ -23,7 +23,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // an invocation that has not ended (forms.ts `channelOf`). shem-cluster.ts `awaitEnd` builds the stream with
 // `Ch.fromPull` and sends the actor `end` only from `Effect.onInterrupt` around a poll in flight: a consumer that
 // closes the channel between polls (the element already buffered) interrupts no poll, so nothing tells the actor,
-// and it keeps streaming (and calling functions) to the end. Each step here calls a function that counts its runs.
+// and it keeps streaming (and calling functions) to the end. Each element here calls a function that counts its runs.
 let naps = 0
 const Nap = Fn.define("adv65nap", { argument: { millis: Schema.Number }, result: Schema.Number })
 const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++naps))

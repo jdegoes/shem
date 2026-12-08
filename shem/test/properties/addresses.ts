@@ -371,7 +371,7 @@ finish(Effect.gen(function* () {
       diagonal(dims), (row) => ({ actor: JSON.parse(row["actor"]!), actor2: JSON.parse(row["actor2"]!), method: JSON.parse(row["method"]!), fn: JSON.parse(row["fn"]!) }) as NameCase, namesExact)
     coverage.report()
   }
-  yield* property("equal constructor arguments, however their key is spelled, reach one actor through the client, attach, Http.handler (both segment forms), Http.provider and Cli.run", keyCases, keysReachOne,
+  yield* property("equal constructor arguments, however their key is spelled, reach one actor through the client, fromId, Http.handler (both segment forms), Http.provider and Cli.run", keyCases, keysReachOne,
     { runs: runs(120), size: 20, shrink: shrinkKey, known: KEY_KNOWN, limit: "600 seconds" })
   yield* property("a mounted handler's prefix, spelled as a client spells it, reaches the handler (or the prefix is refused); another prefix gets 404", prefixArb, mountsExact,
     { runs: runs(150), known: MOUNT_KNOWN, limit: "300 seconds" })

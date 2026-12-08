@@ -105,7 +105,7 @@ const adv233 = check("ADV23-3 TestRuntime fires Timer.Sleep (shem.sleep, { milli
 // ---------------------------------------------------------------- ADV23-4
 // TestRuntime starts an actor with `started: true` (runtime.ts `start`) and
 // never delivers `Began`, so an actor's `on.start` never runs and its linked
-// children never open, while every provider (`ActorHost.start` steps
+// children never open, while every provider (`ActorHost.start` processes
 // `Began`) runs them. Here the start records itself in the state: memory
 // answers 1, TestRuntime 0.
 const Starter = Actor.define("starter234", { methods: { starts: { result: Schema.Number } } })

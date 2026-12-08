@@ -219,5 +219,5 @@ export const keeper = Actor.implement(Keeper)({
   }
 })
 
-/** Every actor of the application, and its functions (each runner serves them all). */
+/** Every actor of the application, and its functions (each runner hosts them all). */
 export const actors = [counter, desk, front, alarm, ticker, shouter, selfy, spin, trio, job, keeper] as const

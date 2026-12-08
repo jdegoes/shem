@@ -103,7 +103,7 @@ await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is 
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
   const key = encodeURIComponent("arg:")
   const first = make(dir)
-  // (the caller of go goes with the first process; served records the invocation's end)
+  // (the caller of go goes with the first process; `ended` records the invocation's end)
   void post(first, `/napper79cf/${key}/go`, 1500)
   await sleep(700)
   await first.dispose()

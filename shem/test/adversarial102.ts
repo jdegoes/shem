@@ -102,7 +102,7 @@ const adv5 = Effect.promise(async () => {
 // ---------------------------------------------------------------- ADV102-6
 // `Fn.implement(F)(run, { timeout })` takes any `timeout` and applies it on each call (Policy.apply,
 // `Effect.timeoutOption`): NaN (or a negative number, or `{}`) is read as no time at all, so every call ends interrupted
-// at once, with nothing said; "nope" or null dies on every call. `Harness.loop` refuses a `maxSteps` that is no turn
+// at once, with nothing said; "nope" or null dies on every call. `Harness.loop` refuses a `maxSteps` that is no step
 // limit and `Budget.memory` a limit that is no count (decisions 278, 280); a timeout that is no duration should be
 // refused when the implementation is built (the options property).
 const Slow = Fn.define("adv102slow", { result: Schema.Number })
@@ -116,7 +116,7 @@ const adv6 = Effect.gen(function* () {
 // ---------------------------------------------------------------- ADV102-7
 // Option objects are read key by key and never checked for keys they do not read. A misspelled key in an object
 // literal is a compile error, but one in a variable (or built by a helper) passes TypeScript's excess-key check and is
-// silently ignored at run time: `Harness.loop({ maxStep: 2 })` runs 16 turns, `Fn.implement`'s `{ timeot }` never
+// silently ignored at run time: `Harness.loop({ maxStep: 2 })` runs 16 steps, `Fn.implement`'s `{ timeot }` never
 // times out, `Model.withBudget({ resourc, perStep })` spends nothing, and `Http.provider`'s `{ fetchh }` or
 // `{ header }` falls back to the global fetch or sends no headers. Decision 263 refuses a reaction's misspelled key at
 // run time for this reason; these should be refused when built (the options property).
@@ -124,8 +124,8 @@ const Ping = Fn.define("adv102ping", { result: Schema.Number })
 const adv7 = Effect.gen(function* () {
   const unread: Array<string> = []
   // Harness.loop
-  const nativeOptions = { tools: [Ping], workspaceTools: false as const, maxStep: 2 }
-  if (refusal(() => Harness.loop(nativeOptions)) === undefined) unread.push("Harness.loop's maxStep")
+  const loopOptions = { tools: [Ping], workspaceTools: false as const, maxStep: 2 }
+  if (refusal(() => Harness.loop(loopOptions)) === undefined) unread.push("Harness.loop's maxStep")
   // Fn.implement's policy
   const policy = { timeot: "1 millis" }
   if (refusal(() => Fn.implement(Ping)(() => Effect.succeed(1), policy as never)) === undefined) unread.push("Fn.implement's timeot")

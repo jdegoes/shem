@@ -43,7 +43,7 @@ const adv321 = check("ADV32-1 TestRuntime.create: init sees the constructor argu
 // client encodes it before anything is sent (local.ts `open`: `encode(m.schemas.argument, argument)`
 // throws inside the port's start): a defect at the caller, and the actor never sees it. TestRuntime's
 // message client delivers the raw value (runtime.ts `invokeFor` -> `Invoked`), and the actor's turn
-// encodes it (`step`: `r.engine.messages.encode`), which throws: the actor's turn "crashed" (a defect
+// encodes it (`process`: `r.engine.messages.encode`), which throws: the actor's turn "crashed" (a defect
 // blamed on the actor) and the caller hears interruption instead of the defect.
 const Put2 = Actor.define("put322", { methods: { put: { argument: Schema.Int, result: Schema.Number } } })
 const put2 = Actor.implement(Put2)({ methods: { put: ({ argument, succeed }) => [succeed(argument)] } })

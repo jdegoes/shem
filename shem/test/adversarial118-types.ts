@@ -46,7 +46,7 @@ export const unionBeside118 = (c: boolean) => Actor.implement(D118)({ children: 
 export const plainString118 = () => Actor.implement(D118)({ children: patS(Child.many(Y118.methods.s)), methods: { go: ({ succeed }) => [succeed("x")] } })
 
 // (2: T1, and G6. "a different definition of the same name does not count, for actors as for functions" (the guide,
-// Checked at compile time), and on a provider `Actor.client`, `create` and `attach` die so ("the actor … available here
+// Checked at compile time), and on a provider `Actor.client`, `create` and `fromId` die so ("the actor … available here
 // was built from a different definition", `sameDefinition` in internal/launch.ts). TestRuntime's `create`,
 // `messageClient` and `invoke` keep no actor types in their types, and did not check: a message client of `R1`
 // (`go` answers a string) over the registered implementation of `R2` (another definition named `r118`, whose `go`

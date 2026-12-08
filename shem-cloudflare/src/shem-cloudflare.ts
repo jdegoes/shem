@@ -417,7 +417,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /**
      * Write `puts` and delete `deletes`, together: in one `put` and one `delete` with no await between (the runtime
      * commits them together) where each is within `MAX_KEYS`, else in one transaction of batches of at most
-     * `MAX_KEYS` each (adversarial pass 94: a step's many sends, or many timers due at once, were one call over it).
+     * `MAX_KEYS` each (adversarial pass 94: one input's many sends, or many timers due at once, were one call over it).
      * The two must not share a key.
      */
     private async commit(puts: Record<string, unknown>, deletes: ReadonlyArray<string> = []): Promise<void> {

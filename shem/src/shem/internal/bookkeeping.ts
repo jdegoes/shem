@@ -99,7 +99,7 @@ const kept = (k: { history: ReadonlyArray<Model.Entry>; steers: ReadonlyArray<st
  * started since its last turn recorded. Between two root turns the state does not change, so a prompt that started
  * then began where `steeringStart` read that state: past `steers` if a prompt recorded before was still open,
  * else at the start (if several started with none open before, the first of them began at the start and gives its
- * first turn all that steering; each is recorded there, and its failure drops only what that first turn takes).
+ * first step all that steering; each is recorded there, and its failure drops only what that first step takes).
  * `ending`: the invocation this turn hears end (no longer in `serving`).
  */
 export const observe = (s: Bookkeeping, serving: Serving, ending?: { readonly prompt?: string; readonly compact?: string }): Kept => {

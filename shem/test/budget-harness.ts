@@ -6,14 +6,14 @@ import { Effect, Exit, Layer } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Budget, Harness, Model, ShemProvider } from "../src/shem/index.js"
 
-const model = Model.scripted((a) => ({ text: `turn for ${a.messages.length}` })).pipe(
+const model = Model.scripted((a) => ({ text: `step for ${a.messages.length}` })).pipe(
   Model.withBudget({ resource: "steps", perStep: 1 }),
   Layer.provide(Budget.memory({ steps: 1 })))
 const env = ShemProvider.host(Harness.loop()).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
 
 Effect.runPromise(Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Answer.", workspace: null })
-  assert.equal((yield* Ch.runDrain(h.prompt({ text: "one" }))).text, "turn for 1")
+  assert.equal((yield* Ch.runDrain(h.prompt({ text: "one" }))).text, "step for 1")
   const second = yield* Effect.exit(Ch.runDrain(h.prompt({ text: "two" })))
   assert.ok(Exit.isFailure(second) && JSON.stringify(second.cause).includes("budget exceeded"))
   console.log("ok - B1 a harness under a budget fails with 'budget exceeded' when it runs out")

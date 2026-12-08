@@ -53,7 +53,7 @@ for i in 1 2; do check "trio-$i" "bcL" ptrio "arg:{\"run\":$((run * 10 + i))}" o
 check timer-frac "rang" alarmrun "arg:{\"run\":$run}" ring '{"millis":500.5}'
 check timer-frac-after "rang" alarmrun "arg:{\"run\":$run}" ring '{"millis":200}'
 check budget-negative "interrupted" meter 'arg:' charge '{"amount":-1}'
-# 300 timers tied in one step, due before a timer set in an earlier step, all end first (decision 244)
+# 300 timers tied in one turn, due before a timer set in an earlier turn, all end first (decision 244)
 check xorder "x and 300 ties ended" xorder "arg:{\"run\":$run}" order '{"n":300,"x":2150,"t":2000}'
 # a call to the actor's own method, and a forged timer wire, leave the agent working (decision 245)
 check selfcall "\\\"value\\\":7" selfy "arg:{\"run\":$run}" go ''
@@ -109,7 +109,7 @@ check respelled-key "from the scribe" workspace "arg:{\"name\":\"x$run\",\"extra
 check other-component-key "written" poker 'arg:' poke "{\"target\":{\"actor\":\"workspace\",\"key\":\"arg:{\\\"name\\\":\\\"p$run\\\",\\\"extra\\\":1}\"}}" ShemOtherCall
 check other-component-read "poked" workspace "arg:{\"name\":\"p$run\",\"extra\":1}" read '{"path":"note.md"}'
 # the router streams another component's streaming method as NDJSON, elements and all (decision 201),
-# and answers 404 for an actor type no component serves, as Http.handler does
+# and answers 404 for an actor type no component hosts, as Http.handler does
 os=$(curl -s -m 60 -X POST -d '{"to":3}' "http://localhost:9006/shem/otick/arg%3A%7B%22run%22%3A%22r$run%22%7D/count")
 if [[ "$os" == *'{"element":1}'*'{"element":3}'*'"result":"done"'* ]]; then echo "ok - other-component-stream"; else echo "not ok - other-component-stream: $os"; fail=1; fi
 # an argument whose values include null and void, sent as no body, arrives as undefined, not null (decision 257)

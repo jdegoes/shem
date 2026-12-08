@@ -15,10 +15,10 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // ---------------------------------------------------------------- ADV55-1
-// A provider's host completes a creation inside its own step, re-entrantly: host.ts `begin` answers it with
-// `this.receive({ t: "end", ... })`, which runs `step` again with a fresh queue of openings. The turns of that
-// nested step (the creation's `done` handler, and what it requests) are purged and superseded only against the
-// nested queue (`turnOnce`), never against the openings the outer step still holds. So a request made in one
+// A provider's host completes a creation inside its own processing, re-entrantly: host.ts `begin` answers it with
+// `this.receive({ t: "end", ... })`, which runs `process` again with a fresh queue of openings. The turns of that
+// nested processing (the creation's `done` handler, and what it requests) are purged and superseded only against the
+// nested queue (`turnOnce`), never against the openings the outer processing still holds. So a request made in one
 // turn with a creation, and superseded by the creation's `done` handler (`call("f", …)` again) before it
 // opened, still opens and is sent afterwards, and its answer reaches the node that replaced it (the engine
 // routes an `Ended` by path): here `done.f` sees f1's result, not f2's. (f2 answers later than f1.)

@@ -145,7 +145,7 @@ export class Runtime {
   private start(id: ActorId<string>, input: unknown): boolean {
     const impl = this.impls.get(id.actor)
     if (!impl) throw new Error(`no implementation registered for ${id.actor}`)
-    // not yet started: its first delivery is `Began` (its `on.start`, its linked children), as a provider's host steps it
+    // not yet started: its first delivery is `Began` (its `on.start`, its linked children), as a provider's host processes it
     // an `init` that throws starts nothing: a defect (the caller hears interruption, as on a provider)
     let state: unknown
     try { state = impl.init ? impl.init(input as never) : null } catch (e) { this.defects.push(`${showId(id)}: its init crashed: ${String(e)}`); return false }
@@ -274,13 +274,13 @@ export class Runtime {
     this.run()
   }
   private draining = false
-  run(maxSteps = 10_000): void {
+  run(maxDeliveries = 10_000): void {
     if (this.draining) return // re-entered from a synchronous completion: the outer loop drains
     this.draining = true
     try {
-      let steps = 0
+      let delivered = 0
       while (this.queue.length > 0) {
-        if (++steps > maxSteps) throw new Error("runaway")
+        if (++delivered > maxDeliveries) throw new Error("runaway")
         const { to, message, guard, call } = this.queue.shift()!
         if (call) { call(); continue }
         // an outcome or element for a request the node no longer holds (replaced since) is not delivered to its replacement
@@ -289,11 +289,11 @@ export class Runtime {
           if (r && get(r.state, message.path)?.handle?.id !== guard) continue
         }
         if (message._tag === "Opened") { this.open(to, message); continue }
-        this.step(to, message)
+        this.process(to, message)
       }
     } finally { this.draining = false }
   }
-  /** Requests waiting for their opening turn: begun there (see `step`). */
+  /** Requests waiting for their opening turn: begun there (see `process`). */
   private readonly opening = new Map<string, { readonly early: boolean; readonly begin: () => void }>()
   /** A request's opening turn, with its begin: before it (a call), after it (a creation, a sleep), or not at all. */
   private open(to: string, message: Extract<ActorIn, { _tag: "Opened" }>): void {
@@ -302,7 +302,7 @@ export class Runtime {
     const r = this.running.get(to)
     const there = (): boolean => r !== undefined && get(r.state, message.path) !== undefined
     if (op?.early && there()) op.begin()
-    this.step(to, message)
+    this.process(to, message)
     if (op && !op.early && r && get(r.state, [...message.path, message.slot, message.key])?.handle?.id === message.handle.id) op.begin()
   }
   /** A request opening a place another request still waits to open supersedes it: that one never opens, nor is sent. */
@@ -326,7 +326,7 @@ export class Runtime {
     if (front) this.queue.unshift(entry)
     else this.queue.push(entry)
   }
-  private step(key: string, message: ActorIn): void {
+  private process(key: string, message: ActorIn): void {
     // (an input for an actor not running, one never started, is no turn)
     const r = this.running.get(key)
     if (r === undefined) return
@@ -427,8 +427,8 @@ export class Runtime {
         }
       }
     }
-    // (breadth first, as a provider's host opens a step's requests: after this actor's openings still waiting, not
-    // ahead of them, so what an opening turn, or a creation's answer, requests is begun after the step's others)
+    // (breadth first, as a provider's host opens the requests of one processing: after this actor's openings still waiting, not
+    // ahead of them, so what an opening turn, or a creation's answer, requests is begun after its others)
     for (const f of front) this.supersede(f.to, f.message)
     // (after the last of them, wherever it is: a callee started meanwhile may stand ahead, which a provider starts
     // apart, later)
@@ -493,7 +493,7 @@ export class Runtime {
     // purges it before telling the callees of those it sent; the node's removal first, which ends its requests in
     // post-order, as the host's Remove turn does, then any left over)
     const waiting = new Set(this.queue.flatMap((q) => q.to === key && q.message._tag === "Opened" ? [q.message.handle.id] : []))
-    this.step(key, { _tag: "Remove", path: target })
+    this.process(key, { _tag: "Remove", path: target })
     for (const [id, rt] of this.routes) {
       if (!rt.open || rt.caller.kind !== "actor" || rt.caller.id !== key || !under(rt.callerPath)) continue
       if (waiting.has(id)) { rt.open = false; this.opening.delete(id); continue }
@@ -543,7 +543,7 @@ export class Runtime {
         catch (e) { decoded = false; this.defects.push(`${actor}: a constructor argument that does not decode: ${String(e)}`) }
       }
       const id = (decoded ? this.make(actor, input) : undefined) ?? this.refusedCreation(actor)
-      // (at once, ahead of the step's other openings, as a provider's host answers it within the step)
+      // (at once, ahead of the other openings, as a provider's host answers it within the same processing)
       return this.endFrom({ kind: "function" }, h, { _tag: "Success", value: id }, undefined, true)
     }
     // the call waits its turn in the queue, as a provider's call wire does (one delivery, then it runs and answers)

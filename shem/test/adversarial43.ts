@@ -18,8 +18,8 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // ---------------------------------------------------------------- ADV43-1
 // A creation (`Child.one(Actor.create(D))`) is a core request: a provider's host completes it only when the
 // request opens, and only if the requesting node still holds it (host.ts `begin`: "the requesting node was
-// removed meanwhile"; `step` sends a core request after its opening turn). TestRuntime begins every request
-// at the end of the turn that made it (runtime.ts `step`, `later`), so it creates the actor (whose start
+// removed meanwhile"; `process` sends a core request after its opening turn). TestRuntime begins every request
+// at the end of the turn that made it (runtime.ts `process`, `later`), so it creates the actor (whose start
 // runs) even when the opening turn crashes, or the requester is gone before the request opens.
 const Ping = Fn.define("adv43.ping", { argument: { who: Schema.String } })
 const Made = Actor.define("adv43made", { make: { n: Schema.Number }, methods: {} })
@@ -83,8 +83,8 @@ const adv1b = check("ADV43-1b TestRuntime: a creation whose requester is gone be
 
 // ---------------------------------------------------------------- ADV43-2
 // A request for a place another request still waiting to open holds supersedes it: the older one is never
-// sent (host.ts `turnOnce`, across the openings of one step). TestRuntime supersedes only within one turn
-// (runtime.ts `step`, `superseded`) and has already begun the older one, so its function runs.
+// sent (host.ts `turnOnce`, across the openings of one processing). TestRuntime supersedes only within one turn
+// (runtime.ts `process`, `superseded`) and has already begun the older one, so its function runs.
 const Maker3 = Actor.define("adv43maker3", { methods: { go: {} } })
 const maker3 = Actor.implement(Maker3)({
   methods: {

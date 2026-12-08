@@ -6,7 +6,7 @@ import { host } from "./shem-golem.js"
 
 // GO-10a. (Over-tight, decision 191.) `TwiceHosted<As>` sits in `host`'s
 //        rest parameter (`HostedTogether<…>`), deferred while an implementation's
-//        name is generic: a generic helper serving a named harness beside
+//        name is generic: a generic helper hosting a named harness beside
 //        its workspace (the guide's pairing; `host` accepts it since
 //        decision 191, adversarial9-types.ts 2) is refused. One
 //        implementation alone passes.

@@ -4,7 +4,7 @@
 //
 // - `alarmrun.ring({ millis })`: one durable sleep of a generated duration (0, fractional, negative, "NaN" and
 //   "-Infinity", which Shem's JSON spells so and the host reads as 0) ends, and not before its time;
-// - `xorder.order({ n, x, t })`: a sleep of x ms set first, then n sleeps of t ms set together in a later step (after a
+// - `xorder.order({ n, x, t })`: a sleep of x ms set first, then n sleeps of t ms set together in a later turn (after a
 //   round trip to another agent): every one of them ends, in any order (decision 293 keeps no order between timers),
 //   and the answer is "x and n ties ended".
 //
@@ -55,7 +55,7 @@ for (let i = 0; i < runs; i++) {
     if (!text.includes(want)) failures.push(`xorder.order(${JSON.stringify({ n: c.n, x: c.x, t: c.t })}) answered ${text}, the model says "${want}"`)
   }
 }
-const name = "Golem: generated sleeps end, not early, and a sleep set in an earlier step and ties set in a later step all end"
+const name = "Golem: generated sleeps end, not early, and a sleep set in an earlier turn and ties set in a later turn all end"
 if (failures.length === 0) console.log(`ok - ${name}`)
 else console.log(`not ok - ${name}\n  ${failures.join("\n  ")}`)
 console.log(`# ${cases} cases on the local Golem server, ${failures.length} failing`)

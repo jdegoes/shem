@@ -60,13 +60,13 @@ two actors calling each other do not deadlock. Shem still keeps no order
 between messages, and each actor runs one turn at a time over its own
 state.
 
-## Serving
+## Hosting
 
 `host` takes:
 
 | Option | Meaning |
 | --- | --- |
-| `actors` | the actor implementations every runner serves |
+| `actors` | the actor implementations every runner hosts |
 | `functions` | a Layer implementing every function the actors call |
 | `sqlite` | the SQLite file all runners share |
 | `runner` | this runner's address: `{ port, host?, listenHost? }` |
@@ -87,7 +87,7 @@ node dist/src/main.js --sqlite cluster.db --port 34432 --http 8432
 
 `host`'s types check that the program is whole: `functions` implements
 every function the actors call, and every actor type they create or call
-is among `actors`, since every runner serves every actor type.
+is among `actors`, since every runner hosts every actor type.
 
 ## Composing by hand
 
@@ -119,7 +119,7 @@ needs nothing more.
 
 ## Limits
 
-- Every runner serves the same actor types and functions.
+- Every runner hosts the same actor types and functions.
 - Shem's `Store` is synchronous, so it is a SQLite file the runners share:
   one machine, or a shared filesystem SQLite trusts.
 - A function call cut off by its runner's end runs again from the start,

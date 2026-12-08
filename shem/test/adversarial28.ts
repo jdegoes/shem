@@ -19,7 +19,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // TestRuntime only: a turn that calls twice into one `one` slot (the second
 // call replaces the first). The host supersedes the first request before it
 // is sent (`ActorHost.turnOnce`: `samePlace` -> splice, delete outgoing), so
-// the callee never sees it. TestRuntime's `step` begins every Request of the
+// the callee never sees it. TestRuntime's `process` begins every Request of the
 // turn (`later`), so the replaced request's invocation reaches the callee
 // actor, runs, and changes its state; the replacement then sees that state.
 const Tgt1 = Actor.define("tgt281", { methods: { add: { argument: Schema.Number, result: Schema.Number }, total: { result: Schema.Number } } })
@@ -60,7 +60,7 @@ const adv281 = check("ADV28-1 TestRuntime: a request replaced by a later one in 
 // TestRuntime only: a turn whose new state does not encode through the
 // state Schema (here `Schema.Int`, given 0.5). The host makes it a crash
 // (`ActorHost.plan`: `this.engine.snapshot(state)` before anything commits):
-// a defect, the state kept, the invocation interrupted. TestRuntime's `step`
+// a defect, the state kept, the invocation interrupted. TestRuntime's `process`
 // encodes the log (inputs) but never the state, so it commits it and answers.
 // So does an `init` whose state does not encode: every provider turn crashes
 // (the actor answers nothing but interruption); TestRuntime answers 0.5.

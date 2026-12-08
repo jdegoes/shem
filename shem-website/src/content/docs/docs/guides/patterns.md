@@ -5,7 +5,7 @@ description: Worked actor patterns - a self-starting schedule, an approval that 
 
 Most actors are built from a few recurring shapes. This page collects
 them: a schedule that runs on durable timers, an invocation that waits for
-another method to end it, a multi-step method built from child requests,
+another method to end it, a multi-turn method built from child requests,
 and invocation handles kept in state.
 
 ## A schedule that starts itself
@@ -82,7 +82,7 @@ const tool = Actor.tool(Approver.methods.approve, { to: approverId })
 
 ## A shop that buys through children
 
-A method that takes several steps is an invocation child actor: one per
+A method that takes several turns is an invocation child actor: one per
 call, which makes requests and ends when it decides. Here `buy` prices the
 item, adds the price to a counter, then succeeds:
 

@@ -30,14 +30,14 @@
  *   `Core.callee`'s, and `Child.modes`' cases. The rule: tsc refuses exactly the forms that are not literal, with
  *   decision 313's message naming the key; it accepts every literal form, which builds (and, at an actor or an
  *   invocation, runs on `TestRuntime`, its child called) without a defect.
- * - `scopes` (pass 119): a child that `uses` a value. The slot (`one`, `many`, a `Child.modes` case, a union slot
+ * - `provided` (pass 119): a child that `uses` a value. The slot (`one`, `many`, a `Child.modes` case, a union slot
  *   `c ? one(R) : many(R)`) × what the node `provides` (nothing, the used value, a value of another type) × where the
  *   children are given (`Actor.implement`, `Child.callee`) × the key it is used under (`cfg`, or, pass 121,
  *   `__proto__` written as a key, which an object literal takes as the record's prototype: refused by its own
  *   message, whatever is provided). The rule (the guide, Checked at compile time: "a
- *   child's scope that its ancestors do not provide"): without `provides`, or with a value of another type, tsc
+ *   `uses` that the child's ancestors do not provide"): without `provides`, or with a value of another type, tsc
  *   refuses it; with the used value it is accepted, and on `TestRuntime` the child, started, reads that value from
- *   its scope, without a defect.
+ *   its `provided`, without a defect.
  * - `dones` (pass 120): a `done` handler for a slot. The slot (a `Child.modes` whose every case is an inline Schema,
  *   one with a mode node beside an inline Schema, one of a mode node, `one`, `many`) × where the children are given
  *   (`Actor.implement`, `Child.callee`, `Child.caller`, `Child.mode`). The rule (decision 263: "`done` for a modes
@@ -83,15 +83,15 @@ const litForm = dimension("keys", ["a literal", "a union of literals", "two lite
 const litSite = dimension("given at", ["Actor.implement", "Child.callee", "Child.caller", "Child.mode", "Core.caller", "Core.callee", "Child.modes cases"] as const)
 type LitForm = typeof litForm.shapes[number]; type LitSite = typeof litSite.shapes[number]
 const LITERAL_FORMS: ReadonlyArray<LitForm> = ["a literal", "a union of literals", "two literal records joined", "Partial of a literal record", "a computed constant"]
-// (scopes, pass 119)
-const scopeSlot = dimension("slot", ["one", "many", "modes case", "union slot"] as const)
-const scopeProvides = dimension("provides", ["nothing", "the used value", "a value of another type"] as const)
-const scopeSite = dimension("given at", ["Actor.implement", "Child.callee"] as const)
+// (provided, pass 119)
+const providedSlot = dimension("slot", ["one", "many", "modes case", "union slot"] as const)
+const providedProvides = dimension("provides", ["nothing", "the used value", "a value of another type"] as const)
+const providedSite = dimension("given at", ["Actor.implement", "Child.callee"] as const)
 // (pass 121: a `uses` key written `__proto__`, which an object literal takes as the record's prototype)
-const scopeKey = dimension("used under", ["cfg", "`__proto__` written as a key"] as const)
-type ScopeKey = typeof scopeKey.shapes[number]
-type ScopeSlot = typeof scopeSlot.shapes[number]
-type ScopeProvides = typeof scopeProvides.shapes[number]; type ScopeSite = typeof scopeSite.shapes[number]
+const providedKey = dimension("used under", ["cfg", "`__proto__` written as a key"] as const)
+type ProvidedKey = typeof providedKey.shapes[number]
+type ProvidedSlot = typeof providedSlot.shapes[number]
+type ProvidedProvides = typeof providedProvides.shapes[number]; type ProvidedSite = typeof providedSite.shapes[number]
 // (dones, pass 120)
 const doneSlot = dimension("slot", ["modes of inline Schemas", "modes of an inline Schema and a mode node", "modes of a mode node", "one", "many"] as const)
 const doneSite = dimension("given at", ["Actor.implement", "Child.callee", "Child.caller", "Child.mode"] as const)
@@ -143,10 +143,10 @@ const preamble = [
   "const C1 = \"c1\"",
   `const either = <A, B>(a: A, b: B): A | B => [a, b][0]!`,
   "const cfgT: Fn.Token<{ readonly k: number }> = {}",
-  "const scopeSeen: Array<unknown> = []",
-  "const usesR = Child.caller(G, { uses: { cfg: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.cfg); return [] } } })",
-  "const usesM = Child.mode({ uses: { cfg: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.cfg); return [] } } })",
-  `export { F, G, K, Self, yr, zr, scopeSeen }`,
+  "const providedSeen: Array<unknown> = []",
+  "const usesR = Child.caller(G, { uses: { cfg: cfgT }, on: { start: ({ provided }) => { providedSeen.push(provided.cfg); return [] } } })",
+  "const usesM = Child.mode({ uses: { cfg: cfgT }, on: { start: ({ provided }) => { providedSeen.push(provided.cfg); return [] } } })",
+  `export { F, G, K, Self, yr, zr, providedSeen }`,
   `void [gL, fL, kL, pat, patS, patSE, patN, patT, lits, partialPat, partialLit, readonlyPat, C1, either, Core, usesR, usesM]`
 ]
 
@@ -257,13 +257,13 @@ const litProgram = (c: LitCase, i: number): Program => {
   return { key: name, text: lines.join("\n"), show: `literal-only: children keyed by ${c.form}, at ${c.site}` }
 }
 
-/** A scopes case (pass 119): a child that uses a value, under a key form, and what its node provides. */
-interface ScopeCase { readonly row: Row; readonly slot: ScopeSlot; readonly provides: ScopeProvides; readonly site: ScopeSite; readonly key: ScopeKey }
-const scopeProgram = (c: ScopeCase, i: number): Program => {
+/** A provided case (pass 119): a child that uses a value, under a key form, and what its node provides. */
+interface ProvidedCase { readonly row: Row; readonly slot: ProvidedSlot; readonly provides: ProvidedProvides; readonly site: ProvidedSite; readonly key: ProvidedKey }
+const providedProgram = (c: ProvidedCase, i: number): Program => {
   // (the `__proto__` children inline, so their refusal is the program's)
   const [r, m, k] = c.key === "cfg" ? ["usesR", "usesM", "cfg"]
-    : ["Child.caller(G, { uses: { __proto__: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.__proto__); return [] } } })",
-      "Child.mode({ uses: { __proto__: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.__proto__); return [] } } })", "__proto__"]
+    : ["Child.caller(G, { uses: { __proto__: cfgT }, on: { start: ({ provided }) => { providedSeen.push(provided.__proto__); return [] } } })",
+      "Child.mode({ uses: { __proto__: cfgT }, on: { start: ({ provided }) => { providedSeen.push(provided.__proto__); return [] } } })", "__proto__"]
   const slot = { one: `Child.one(${r})`, many: `Child.many(${r})`, "modes case": `Child.modes({ a: ${m} })`, "union slot": `either(Child.one(${r}), Child.many(${r}))` }[c.slot]
   const children = `{ c1: ${slot} }`
   const start = c.slot === "modes case" ? `enter("c1", "a")` : `call("c1", 1)`
@@ -273,7 +273,7 @@ const scopeProgram = (c: ScopeCase, i: number): Program => {
     : `Actor.implement(Self)({ methods: { go: Child.callee(Self.methods.go, { children: ${children}${provides}, on: { start: (cx) => [cx.${start}] } }) } })`
   const name = `u${i}`
   const lines = [`export const ${name} = () => {`, `  const self = ${node}`, `  return { self }`, `}`]
-  return { key: name, text: lines.join("\n"), show: `scopes: a child using a value under ${c.key}, in a ${c.slot} slot, provides ${c.provides}, at ${c.site}` }
+  return { key: name, text: lines.join("\n"), show: `provided: a child using a value under ${c.key}, in a ${c.slot} slot, provides ${c.provides}, at ${c.site}` }
 }
 
 /** A dones case (pass 120): a `done` handler for a slot under a key form. */
@@ -383,14 +383,14 @@ const runBuilt = (mod: Record<string, any>, key: string, site: string, calls?: n
   return calls !== undefined && gCalls !== calls ? `g was called ${gCalls} times, not ${calls}` : undefined
 }
 
-/** Build a scopes case and run its `go`: a defect, or what the child read from its scope. */
-const runScope = (mod: Record<string, any>, key: string): { readonly defect?: string; readonly seen: ReadonlyArray<unknown> } => {
-  mod.scopeSeen.length = 0
+/** Build a provided case and run its `go`: a defect, or what the child read from its `provided`. */
+const runProvided = (mod: Record<string, any>, key: string): { readonly defect?: string; readonly seen: ReadonlyArray<unknown> } => {
+  mod.providedSeen.length = 0
   let built: any
   try { built = mod[key]() } catch (e) { return { defect: `the build threw: ${String(e).slice(0, 200)}`, seen: [] } }
   const rt = new mod.TestRuntime().register(built.self).provide(mod.G, (n: number) => ({ ok: true, result: n }))
   try { rt.invoke({ actor: "self", key: "arg:" }, mod.Self.methods.go, undefined); rt.run() } catch (e) { return { defect: `the run threw: ${String(e).slice(0, 200)}`, seen: [] } }
-  return rt.defects.length > 0 ? { defect: rt.defects.join("; ").slice(0, 300), seen: [] } : { seen: [...mod.scopeSeen] }
+  return rt.defects.length > 0 ? { defect: rt.defects.join("; ").slice(0, 300), seen: [] } : { seen: [...mod.providedSeen] }
 }
 
 // ---------------------------------------------------------------- the suite
@@ -415,13 +415,13 @@ const program = Effect.gen(function* () {
     lits.push({ row, form: row["keys"] as LitForm, site: row["given at"] as LitSite })
     litCoverage.saw(row)
   }
-  const scopeDims = [scopeSlot, scopeProvides, scopeSite, scopeKey]
-  const scopeCoverage = new Coverage("types-slots/scopes", scopeDims)
-  const scopes: Array<ScopeCase> = []
+  const providedDims = [providedSlot, providedProvides, providedSite, providedKey]
+  const providedCoverage = new Coverage("types-slots/provided", providedDims)
+  const providedCases: Array<ProvidedCase> = []
   // (every combination: 48 rows)
-  for (const row of combinations(scopeDims, 200)) {
-    scopes.push({ row, slot: row["slot"] as ScopeSlot, provides: row["provides"] as ScopeProvides, site: row["given at"] as ScopeSite, key: row["used under"] as ScopeKey })
-    scopeCoverage.saw(row)
+  for (const row of combinations(providedDims, 200)) {
+    providedCases.push({ row, slot: row["slot"] as ProvidedSlot, provides: row["provides"] as ProvidedProvides, site: row["given at"] as ProvidedSite, key: row["used under"] as ProvidedKey })
+    providedCoverage.saw(row)
   }
   const doneDims = [doneSlot, doneSite]
   const doneCoverage = new Coverage("types-slots/dones", doneDims)
@@ -431,7 +431,7 @@ const program = Effect.gen(function* () {
     dones.push({ row, slot: row["slot"] as DoneSlot, site: row["given at"] as DoneSite })
     doneCoverage.saw(row)
   }
-  const programs = [...reqs.map(reqProgram), ...lits.map(litProgram), ...scopes.map(scopeProgram), ...dones.map(doneProgram)]
+  const programs = [...reqs.map(reqProgram), ...lits.map(litProgram), ...providedCases.map(providedProgram), ...dones.map(doneProgram)]
   const compiled = yield* Effect.promise(() => compile(dir, programs))
   // (the requests' module exports the definitions too, for the runs)
   const mod = compiled.modules
@@ -491,21 +491,21 @@ const program = Effect.gen(function* () {
     if (defect !== undefined) { tally["run time"]++; add("accepted, but the run time refuses it: literal keys", `${p.show}: ${defect}`); return }
     tally.agree++
   })
-  scopes.forEach((c, j) => {
+  providedCases.forEach((c, j) => {
     const i = reqs.length + lits.length + j
     const errors = compiled.errors[i]!
     const p = programs[i]!
     const accepted = errors.length === 0
     if (debug) console.error(`# ${p.show}: tsc ${accepted ? "accepted" : errors[0]!.text}`)
     // (pass 121: a `uses` key `__proto__` is refused by its own message, whatever is provided: the child would use
-    // nothing, and read its scope's prototype)
+    // nothing, and read its `provided`'s prototype)
     if (c.key !== "cfg") {
       if (errors.some((e) => e.text.includes("uses: the key __proto__ names the record's prototype"))) { tally.agree++; return }
       tally[accepted ? "hole" : "over-refusal"]++
       add(accepted ? "hole: a uses key __proto__ accepted" : "refused, but not by the __proto__ message", `${p.show}; tsc: ${accepted ? "accepted" : errors.map((e) => e.text).join(" | ").slice(0, 300)}`)
       return
     }
-    // (a child's scope its ancestors do not provide, or provide at another type, is refused: the guide)
+    // (a `uses` the child's ancestors do not provide, or provide at another type, is refused: the guide)
     if (c.provides !== "the used value") {
       // (the program differs from the accepted one, with the used value, only there: any refusal is for it)
       if (!accepted) { tally.agree++; return }
@@ -513,15 +513,15 @@ const program = Effect.gen(function* () {
       add(`hole: a used value ${c.provides === "nothing" ? "not provided" : "provided at another type"} accepted`, `${p.show}; tsc: accepted`)
       return
     }
-    if (!accepted) { tally["over-refusal"]++; add("over-refusal: scopes", `${p.show}; tsc: ${errors[0]!.text.slice(0, 300)}`); return }
+    if (!accepted) { tally["over-refusal"]++; add("over-refusal: provided", `${p.show}; tsc: ${errors[0]!.text.slice(0, 300)}`); return }
     // (the run-time oracle: the child started and read the value provided, every time a handler ran)
-    const run = runScope(mod, p.key)
-    if (run.defect !== undefined) { tally["run time"]++; add("accepted, but the run time refuses it: scopes", `${p.show}: ${run.defect}`); return }
+    const run = runProvided(mod, p.key)
+    if (run.defect !== undefined) { tally["run time"]++; add("accepted, but the run time refuses it: provided", `${p.show}: ${run.defect}`); return }
     if (run.seen.length === 0 || run.seen.some((v) => JSON.stringify(v) !== JSON.stringify({ k: 1 }))) { tally["run time"]++; add("accepted, but the child did not read the value provided", `${p.show}: read ${JSON.stringify(run.seen.slice(0, 3))}`); return }
     tally.agree++
   })
   dones.forEach((c, j) => {
-    const i = reqs.length + lits.length + scopes.length + j
+    const i = reqs.length + lits.length + providedCases.length + j
     const errors = compiled.errors[i]!
     const p = programs[i]!
     const accepted = errors.length === 0
@@ -539,13 +539,13 @@ const program = Effect.gen(function* () {
     if (defect !== undefined) { tally["run time"]++; add("accepted, but the run time refuses it: dones", `${p.show}: ${defect}`); return }
     tally.agree++
   })
-  console.log(`# types-slots: ${programs.length} programs (${reqs.length} requests, ${lits.length} literal-only, ${scopes.length} scopes, ${dones.length} dones); ${tally.agree} agree, ${tally.hole} holes, ${tally["over-refusal"]} over-refusals, ${tally["run time"]} where the run time disagrees`)
+  console.log(`# types-slots: ${programs.length} programs (${reqs.length} requests, ${lits.length} literal-only, ${providedCases.length} provided, ${dones.length} dones); ${tally.agree} agree, ${tally.hole} holes, ${tally["over-refusal"]} over-refusals, ${tally["run time"]} where the run time disagrees`)
   const name = "types-slots: each slot shape takes exactly the requests and calls the run time takes, children keyed by string literals only, no child whose used value is not provided, and no done for a slot that never ends"
   if (groups.size === 0) ok(name)
   else notOk(name, [...groups].map(([g, ls]) => `${g} (${ls.length})\n  e.g. ${(debug ? ls : ls.slice(0, 1)).join("\n  e.g. ")}`).join("\n"))
   if (!reqCoverage.report()) failures++
   if (!litCoverage.report()) failures++
-  if (!scopeCoverage.report()) failures++
+  if (!providedCoverage.report()) failures++
   if (!doneCoverage.report()) failures++
   console.log(`# summary: ${programs.length} programs, ${Date.now() - started} ms (in ${dir})`)
 })

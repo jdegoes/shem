@@ -18,7 +18,7 @@ export const typeOnly = () => {
   host({ actors: [desk], functions: Layer.empty, ...at })
   // a maker creates counters: fine when counters are hosted too ...
   host({ actors: [maker, counter], ...at })
-  // @ts-expect-error EC2 ... not when they are not (every runner serves every actor type of the cluster)
+  // @ts-expect-error EC2 ... not when they are not (every runner hosts every actor type of the cluster)
   host({ actors: [maker], ...at })
   // @ts-expect-error EC3 front calls counter's next, and counter is not hosted
   host({ actors: [front], ...at })

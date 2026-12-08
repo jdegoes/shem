@@ -12,7 +12,7 @@ const source = `
 import { Schema } from "effect"
 import { Actor, Child } from "shem"
 import { host } from "./shem-cloudflare.js"
-// ADV46-CF1: a request still waiting to open (host.ts \`step\`'s queue) is sent if SOME node is at its requester's
+// ADV46-CF1: a request still waiting to open (host.ts \`process\`'s queue) is sent if SOME node is at its requester's
 // path. One turn makes request a and enters mode x (1), whose start makes request r. a's opening turn emits, and
 // the parent re-enters x (2): x (1) is replaced at the same path, yet its request r (n = 1) is still sent, and opens
 // under x (2), which never made it.

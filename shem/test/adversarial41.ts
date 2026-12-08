@@ -22,7 +22,7 @@ const envOf = (query: ClaudeAgent.QueryFunction) => ShemProvider.host(ClaudeAgen
   Layer.provideMerge(ShemProvider.memory))
 
 // ---------------------------------------------------------------- ADV41-1
-// "Steering joins the next model step of each open prompt; given during a prompt's last turn, it joins the
+// "Steering joins the next model step of each open prompt; given during a prompt's last step, it joins the
 // next prompt's first" (guide). ClaudeAgent's harness forwards steering to the run on each event it yields
 // and counts it as seen at once; the run, meanwhile, keeps pulling the SDK: the result that follows the last
 // event (as the SDK sends it, right after) ends the run and closes its inbox before the forwarded steering

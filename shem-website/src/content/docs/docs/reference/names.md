@@ -8,10 +8,10 @@ can guess the rest. This page states those rules, then the rules for the
 names you give your own definitions.
 
 ```ts
-Harness.Harness          // a definition: a noun in PascalCase
+Harness.Harness        // a definition: a noun in PascalCase
 Harness.loop({ ... })  // an implementation, named by what backs it
-Model.scripted(turn)     // takes an argument: a function
-Workspace.files          // takes none: a value
+Model.scripted(reply)  // takes an argument: a function
+Workspace.files        // takes none: a value
 ```
 
 ## Definitions and implementations

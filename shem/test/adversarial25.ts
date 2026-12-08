@@ -19,7 +19,7 @@ const interrupted = (e: Exit.Exit<unknown, unknown>) => Exit.isFailure(e) && Exi
 
 // ---------------------------------------------------------------- ADV25-1
 // Decision 206 made TestRuntime's turn atomic, but its catch (runtime.ts
-// `step`) only handles `Began` and `Invoked`. A handler that throws on any
+// `process`) only handles `Began` and `Invoked`. A handler that throws on any
 // other input (here `done.p` of a multi-turn invocation) is recorded as a
 // defect and nothing else: the invocation stays in the tree and its caller
 // never hears an end. Providers (`ActorHost.crashed`, host.ts) remove the
@@ -53,7 +53,7 @@ const adv251 = check("ADV25-1 TestRuntime: a handler that throws in a multi-turn
 
 // ---------------------------------------------------------------- ADV25-2
 // An actor's request to a created id that names no actor: TestRuntime's
-// `calleeOf` records a defect and `step` drops the request (`if (!callee)
+// `calleeOf` records a defect and `process` drops the request (`if (!callee)
 // break`), so the requesting child never opens or ends and its invocation
 // hangs. Memory (LocalSystem.deliver: "its caller hears interruption rather
 // than waiting for ever") ends the request interrupted: done.p runs.
@@ -87,7 +87,7 @@ const adv252 = check("ADV25-2 TestRuntime: an actor's request to a never-created
 
 // ---------------------------------------------------------------- ADV25-3
 // An actor for an argument whose `init` throws: TestRuntime's `start` calls
-// `impl.init` unguarded, reached from `calleeOf` -> `ensure` inside `step`'s
+// `impl.init` unguarded, reached from `calleeOf` -> `ensure` inside `process`'s
 // outputs loop, outside its try: the exception escapes `run()` after the
 // caller's turn committed, and the rest of the queue is not delivered.
 // Memory (LocalSystem.host) makes it a defect and the request ends interrupted.
@@ -123,7 +123,7 @@ const adv253 = check("ADV25-3 TestRuntime: a request to an actor whose init thro
 
 // ---------------------------------------------------------------- ADV25-4
 // A function stand-in that throws: TestRuntime's `begin` calls it unguarded
-// (outside `step`'s try), so the exception escapes `run()`. A function that
+// (outside `process`'s try), so the exception escapes `run()`. A function that
 // defects on a provider ends its request interrupted (decision 202).
 const Thrower4 = Fn.define("thrower254", { argument: Schema.Number, result: Schema.Number })
 const Caller4 = Actor.define("caller254", { methods: { go: { result: Schema.String } } })
@@ -155,7 +155,7 @@ const adv254 = check("ADV25-4 TestRuntime: a function stand-in that throws (a de
 // The guide: "a handler that throws (or an output that does not encode)
 // changes nothing and is a defect, and the invocation it belongs to ends as
 // interrupted". Providers encode every element when the turn is planned
-// (`ActorHost.elementOn`, inside `turnOnce`'s try); TestRuntime's `step` passes
+// (`ActorHost.elementOn`, inside `turnOnce`'s try); TestRuntime's `process` passes
 // an element (`Send` from `outputs`) raw: `emit(1.5)` on `yields: Schema.Int`
 // reaches the client and the invocation succeeds.
 const Strm5 = Actor.define("strm255", { methods: { go: { yields: Schema.Int, result: Schema.Number } } })
@@ -241,7 +241,7 @@ const adv258 = check("ADV25-8 TestRuntime.state/paths/replay respell an argument
 
 // ---------------------------------------------------------------- ADV25-9
 // A start that throws: TestRuntime's catch sets `started: true` on the state
-// (runtime.ts `step`) but logs nothing, so `replay(id)` (the log from
+// (runtime.ts `process`) but logs nothing, so `replay(id)` (the log from
 // `initial`) has `started: false` and no longer equals `state(id)`: the
 // round-trip check TestRuntime exists for (test/shem.ts) fails. A provider's
 // snapshot is the state itself.

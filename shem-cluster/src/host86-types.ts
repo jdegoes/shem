@@ -4,7 +4,7 @@
 // (1: `HostOptions` in shem's internal/launch.ts says `functions` may be left out only when the actors call no
 // function, with `{ readonly functions: unknown }`, which `undefined` satisfies (and the optional `functions?:
 // Layer` takes it too, without exactOptionalPropertyTypes), so `functions: undefined`, or `c ? price : undefined`,
-// serves actors whose functions nothing implements: `host` reads `options.functions ?? Layer.empty`.
+// hosts actors whose functions nothing implements: `host` reads `options.functions ?? Layer.empty`.
 // 2: `host` types its functions' requirements as at most the runner's `Store`, but its Layer gives them the
 // runner's `Sharding` and the `ShemProvider` too (`Layer.provide(functions)` under `provideMerge(provider)` and
 // `provideMerge(runner(options))`), so a function calling an Effect Cluster entity, or reading the provider's

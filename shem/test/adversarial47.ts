@@ -15,10 +15,10 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 })
 
 // ---------------------------------------------------------------- ADV47-1
-// Pass 46 purges a request still waiting to open whose maker a later turn of the same step removed (host.ts
-// `turnOnce`, runtime.ts `step`), matching the removed path against the request's maker (`q.path`). A request
+// Pass 46 purges a request still waiting to open whose maker a later turn of the same processing removed (host.ts
+// `turnOnce`, runtime.ts `process`), matching the removed path against the request's maker (`q.path`). A request
 // MODE's maker is its parent, which stays: what a later `enter` of another mode removes is the mode's placeholder
-// at [...path, slot, mode]. So the request is still sent at its opening (host.ts `step`, early; runtime.ts
+// at [...path, slot, mode]. So the request is still sent at its opening (host.ts `process`, early; runtime.ts
 // `open`, `there()` checks only the parent), then orphaned and interrupted: a function with a side effect runs.
 // Entering the same mode again (a superseding request) or in the same turn (engine `lastEnter`) sends nothing.
 const Ping = Fn.define("adv47.ping", { argument: { n: Schema.Number } })
@@ -32,7 +32,7 @@ const shift = Actor.implement(Shift)({
   methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "r", { n: 1 })] },
   on: { yielded: { a: ({ enter, input }: any) => [enter("m", "y", input.value)] } }
 } as never)
-const adv1 = check("ADV47-1 a request mode replaced by another mode before it opens (a later turn of the same step) is not sent (TestRuntime and memory)", Effect.gen(function* () {
+const adv1 = check("ADV47-1 a request mode replaced by another mode before it opens (a later turn of the same processing) is not sent (TestRuntime and memory)", Effect.gen(function* () {
   const pings: Array<number> = []
   const rt = new TestRuntime().register(shift as never)
     .provide(Ping as never, ((a: { n: number }) => { pings.push(a.n); return { ok: true, result: undefined } }) as never)
@@ -51,7 +51,7 @@ const adv1 = check("ADV47-1 a request mode replaced by another mode before it op
 }) as never)
 
 // ---------------------------------------------------------------- ADV47-2
-// TestRuntime resolves a request's callee when the request is MADE (runtime.ts `step` -> `calleeOf` ->
+// TestRuntime resolves a request's callee when the request is MADE (runtime.ts `process` -> `calleeOf` ->
 // `ensure`), which starts a callee for an argument then and there, though since decision 225 the request itself is begun
 // only at its opening, and since decision 228 not at all if its maker is removed before. On a provider's host a
 // callee starts only when the request's wire reaches it, so a request never sent starts nothing. Here mode x's

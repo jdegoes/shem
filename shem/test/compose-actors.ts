@@ -89,7 +89,7 @@ const program = Effect.gen(function* () {
   assert.equal(yield* r({ n: 1, who: "b" }), 8)
   assert.equal(yield* r({ n: 1, who: "a" }), 17)
   assert.equal(yield* cb.get(), 8)
-  ok("C4 Fn.implement(F)(a method's client) serves a function by a method: same outcomes, at the actor routed to")
+  ok("C4 Fn.implement(F)(a method's client) implements a function by a method: same outcomes, at the actor routed to")
 
   // C5. What the types cannot see is refused when the operator is called.
   const Feed = Actor.define("feed", { methods: { feed: { yields: Schema.Number } } })

@@ -61,7 +61,8 @@ It is not kept in the store.
 ## Keeping an actor's id
 
 An **actor id** is data, and `Actor.idSchema(D)` is its Schema. Encode the
-id to save it anywhere, then decode it and `attach` after a restart:
+id to save it anywhere, then decode it and pass it to `Actor.fromId` after a
+restart:
 
 ```ts
 const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))

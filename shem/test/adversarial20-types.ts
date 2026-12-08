@@ -137,7 +137,7 @@ export const claudeWithoutAs = () => {
   const l: Layer.Layer<Actor.AvailableOf<typeof Reviewer>, never, unknown> = ShemProvider.host(ClaudeAgent.harness<typeof Reviewer>())
   return l
 }
-export const nativeWithoutAs = () => {
+export const loopWithoutAs = () => {
   // @ts-expect-error without `as`, the implementation is Harness's, not reviewer20's
   const l: Layer.Layer<Actor.AvailableOf<typeof Reviewer>, never, unknown> = ShemProvider.host(Harness.loop<[], typeof Reviewer>({ workspaceTools: false }))
   return l

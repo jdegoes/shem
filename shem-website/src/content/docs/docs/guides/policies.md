@@ -127,8 +127,8 @@ const counted = Fn.intercept(Model.Step, (_argument, next) =>
   Ch.unwrap(Effect.as(Effect.log("a step"), next)))(model)
 ```
 
-A client-side interceptor keeps the client's type. Its calls need what the
-client's requirement, plus what the interceptor's own Effects need:
+A client-side interceptor keeps the client's type. Its calls require what the
+client's calls require, plus what the interceptor's own Effects require:
 
 ```ts
 const logged = Fn.intercept(Fn.client(Price), (argument, next) =>

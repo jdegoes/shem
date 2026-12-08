@@ -10,5 +10,5 @@ import { host } from "./shem-cloudflare.js"
 //        cannot host a loop harness for any harness definition.
 const model = Model.scripted(() => ({ text: "done" }))
 export const hostHarnessOf = <D extends Harness.HarnessDefinition<any>>(d: D) =>
-  // rejects a correct program: serving a loop harness implementing D
+  // rejects a correct program: hosting a loop harness implementing D
   host({ actors: [Harness.loop({ as: d })], functions: model })

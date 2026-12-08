@@ -89,7 +89,7 @@ const upper = Fn.implement(Upper)(() => Ch.fromTransform((input: Pull.Pull<strin
   return Effect.flatMap(Effect.orDie(input), (word) => word === "." ? Cause.done(heard) : Effect.sync(() => { heard++; return word.toUpperCase() }))
 })) as never)
 /** A shouter: its request to `upper` sends the words once open (reading
- *  them from the shouter's scope) and passes each answer up. */
+ *  them from what the shouter provides) and passes each answer up. */
 const Shouter = Actor.define("shouter", { methods: { shout: { argument: { words: Schema.Array(Schema.String) }, result: Schema.String } } })
 const words = {} as Fn.Token<ReadonlyArray<string>>
 const shouter = Actor.implement(Shouter)({

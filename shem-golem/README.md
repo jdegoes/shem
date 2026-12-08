@@ -53,7 +53,7 @@ functions, and push to inboxes only if it streams. One actor cannot know
 who will call it, but the application can: its callers are the
 implementations that request or create it. A triggered call
 (`.trigger()`, with no child to await it) is not among an actor's
-requirements: a component lists the types such calls reach (`reaches` in
+permissions: a component lists the types such calls reach (`reaches` in
 `scripts/cards.ts`), or Golem denies them. `npm run cards` prints the
 cards for `golem.yaml`; `test.sh` fails if they are stale. Verified on a
 local server: with the cards, every check passes; with the meter's
@@ -67,18 +67,18 @@ call (a card per worker, in `golem.yaml`), not one Shem can derive.
 
 Every Shem actor agent has the same shape (`Shem<Name>`, id `{ key }`,
 `deliver`), so a component reaches actors of types hosted elsewhere by
-name, and ids stay location transparent. Each component serving Shem
+name, and ids stay location transparent. Each component hosting Shem
 names its helper agents with a `scope` (`host({ actors, scope: "other" })`
 gives `ShemOtherCall`, `ShemOtherFunction`, `ShemOtherInbox`). This app's
-`other/` component serves a `relay` that calls the main component's
-`counter`; the `cross-component` check covers it. It also serves a
+`other/` component hosts a `relay` that calls the main component's
+`counter`; the `cross-component` check covers it. It also hosts a
 `poker`, which writes to a workspace given its id in an argument: a
 component without a type's definition spells its keys by sorting their
-JSON, so the serving component respells a key through the definition and
+JSON, so the hosting component respells a key through the definition and
 passes the wire to the agent so named (`other-component-key`). Its
 `otick` streams: the main component's router answers it as NDJSON, as it
 does its own (`other-component-stream`), and answers 404 for an actor
-type no component serves (`unknown-actor-type`). A
+type no component hosts (`unknown-actor-type`). A
 multi-component Golem app keeps one source directory and `tsconfig.json`
 per component and shares the root `package.json`.
 
@@ -134,7 +134,7 @@ method, say) is delivered in the same invocation (`selfcall`), at most
 (`spin-stop-lands`). An argument left out (no body) goes as its Schema
 writes undefined, so one whose values include null too arrives as
 undefined, not null (`void-member-no-body`), through a waiter of another
-component too, which sends no argument at all for the serving agent to
+component too, which sends no argument at all for the hosting agent to
 write (`void-member-other-waiter`).
 
 The end-to-end `function` check proves the policy is in force inside the
@@ -218,7 +218,7 @@ an ephemeral router (`golem agent invoke ... stream` is live).
   or argument is answered as `{"error": ...}` (400 from the router, which
   also answers 405 and 404 as `Http.handler` does: the `http-statuses`
   check). The router checks method, argument and key only for actor types
-  its component serves, and cannot tell whether a created id exists: for
+  its component hosts, and cannot tell whether a created id exists: for
   another component's actors, and for a `create:` id never created, what
   `Http.handler` answers 404 or 400 comes back 409 (interrupted).
 - Two actor types whose agent names are one cannot be hosted by one app.

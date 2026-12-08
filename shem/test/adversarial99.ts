@@ -122,7 +122,7 @@ const adv4 = Effect.gen(function* () {
 // so `toJson` and `jsonCodec` (internal/json.ts:720, :739) answer a class instance, not a JSON value. Text paths
 // (`JSON.stringify`) hide it, but Effect AI's MCP server checks that a tool's encoded result is JSON, so a function
 // returning such an instance (a marker, `Ack`) failed through `Mcp.serve` ("Tool execution failed due to an internal
-// server error"; the server logs "Expected JSON value"), so also one nested in a struct or array; and a native
+// server error"; the server logs "Expected JSON value"), so also one nested in a struct or array; and a loop
 // harness, whose tool-result event declares the result `Schema.Json` (Harness.ts:387), crashed on it, its caller
 // hearing an interruption. Found by the grammar property's provider paths.
 class Ack99 extends Schema.Class<Ack99>("Ack99")({}) {}

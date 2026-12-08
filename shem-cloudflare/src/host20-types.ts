@@ -14,7 +14,7 @@ const x = Actor.implement(X)({ methods: { go: ({ succeed }) => [succeed(1)] } })
 
 // CF-20. `Sure` reads a tuple's fixed elements from its head only, so the fixed
 //        elements after a spread (`[...xs, a, b]`) do not count as hosted: b
-//        creates a20cf, which the list surely serves.
+//        creates a20cf, which the list surely hosts.
 export const tailServed = (xs: ReadonlyArray<typeof x>) => {
   // rejected: a20cf is hosted (a fixed element of the tuple)
   return host({ actors: [...xs, a, b] })

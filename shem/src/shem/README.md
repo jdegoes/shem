@@ -147,7 +147,7 @@ yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
   Fn.client(Sum)()))                                     // 3
 ```
 
-A method that takes several steps is an **invocation**: a child actor per
+A method that takes several turns is an **invocation**: a child actor per
 call, which makes requests and ends when it decides. Without a `state` of
 its own it holds its argument as its state:
 
@@ -630,10 +630,10 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
   Layer.provideMerge(Http.provider("https://shem.example.com")))
 ```
 
-Golem and Cloudflare serve actors to their platforms' callers, with the exit and,
+Golem and Cloudflare host actors for their platforms' callers, with the exit and,
 for streaming methods, the elements in order. Effect Cluster keeps every
 wire as a persisted cluster message, so actors, function calls and
-timers move to another runner when theirs ends; every runner serves the
+timers move to another runner when theirs ends; every runner hosts the
 same actor types and functions, and a receipt whose handle was never
 submitted waits rather than failing (`code/shem-cluster/README.md` has
 the rest).
@@ -1264,7 +1264,7 @@ signature); key it by `string`, or by its literal keys.
 
 `import * as Core from "shem/core"`: `Core.callee` and `Core.caller`
 take `decide` (returning a decision with a `decision` Schema), `evolve`
-and `outputs`. The handler API compiles to it: its decision is a `Step`
+and `outputs`. The handler API compiles to it: its decision is a `HandlerRun`
 (the handler and the input), whose codec is derived from Schemas the
 actor already has.
 

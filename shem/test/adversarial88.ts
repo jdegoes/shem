@@ -21,30 +21,30 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // ---------------------------------------------------------------- ADV88-1
 // Decision 184: steering that no step took survives the end of its prompt and joins the next prompt's first step.
 // Decision 186: a prompt that starts while others run starts after the steering given so far (theirs). Together
-// they lose steering: P1 is in its last model step when `s1` arrives, so no turn of P1 takes it; P2 starts while P1
+// they lose steering: P1 is in its last model step when `s1` arrives, so no step of P1 takes it; P2 starts while P1
 // runs, so it starts past `s1` (Harness.ts `steeringStart`: `open > 1 ? steers.length`), and its reply's `steered`
-// is its `seen`, which began at `steers.length`: P2 reports `s1` as read though no turn of it took it. When P2 ends
+// is its `seen`, which began at `steers.length`: P2 reports `s1` as read though no step of it took it. When P2 ends
 // last, `ended.prompt` drops the steering up to `max(taken, steered)`, `s1` included, so no model step ever sees
-// it: not P1's, not P2's, not P3's (without P2, P3's first turn gets it).
-const turns1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
+// it: not P1's, not P2's, not P3's (without P2, P3's first step gets it).
+const steps1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
 const model1 = Model.scripted((a) => {
   const last = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
   const prompt = last && last.role === "user" ? last.text : undefined
-  turns1.push({ prompt, steering: a.messages.flatMap((m) => m.role === "user" && m.text.startsWith("[steering]") ? [m.text] : []) })
+  steps1.push({ prompt, steering: a.messages.flatMap((m) => m.role === "user" && m.text.startsWith("[steering]") ? [m.text] : []) })
   return Effect.as(Effect.sleep(prompt === "P1" ? "100 millis" : prompt === "P2" ? "300 millis" : "1 millis"), { text: prompt ?? "" })
 })
 const adv1 = check("ADV88-1 steering no step took is not lost when a prompt that started after it ends last", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
   const p1 = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "P1" })))
   yield* Effect.sleep("30 millis")
-  yield* h.steer({ text: "s1" })                                              // during P1's one (last) turn
+  yield* h.steer({ text: "s1" })                                              // during P1's one (last) step
   yield* Effect.sleep("10 millis")
   const p2 = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "P2" })))  // starts while P1 runs: past s1
   yield* Fiber.join(p1)
   yield* Fiber.join(p2)                                                       // P2 ends last
   yield* Ch.runDrain(h.prompt({ text: "P3" }))
-  const given = turns1.filter((t) => t.steering.includes("[steering] s1")).length
-  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(turns1)}`)
+  const given = steps1.filter((t) => t.steering.includes("[steering] s1")).length
+  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(steps1)}`)
 }).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV88-2

@@ -15,14 +15,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // ---------------------------------------------------------------- ADV57-1
-// A crash in a step interrupts, on TestRuntime, the requests the step still waits to open, though they were never
+// A crash while processing an input interrupts, on TestRuntime, the requests the processing still waits to open, though they were never
 // sent. TestRuntime's `crashed` (runtime.ts) ends every open route under the removed invocation
 // (`this.endFrom(me, { id }, Interrupt, false)`) BEFORE its Remove turn purges the queued openings, and a queued
 // opening's route is open from the moment it was requested. A provider's host purges those openings first
 // (host.ts `crashed` -> `turnOnce(Remove, opened)` deletes their `outgoing`), so it tells their callees nothing.
 // Here the invocation opens [c, b]: c's opening turn (its request node's start) throws, and b, a call to an actor for an
 // argument that is not running (TestRuntime starts it only at b's opening), gets an `Ended` delivered to an actor that
-// does not exist: `step` reads `this.running.get(key)!` as undefined and reports two spurious crashes
+// does not exist: `process` reads `this.running.get(key)!` as undefined and reports two spurious crashes
 // ("p57b/arg:: a handler crashed: TypeError ..."). Memory reports only the real crash.
 const W = Actor.define("p57w", { methods: { wait: {} } })
 const w = Actor.implement(W)({ methods: { wait: Child.callee(W.methods.wait, {} as never) } } as never)
@@ -42,7 +42,7 @@ const adv1 = check("ADV57-1 TestRuntime: a crash interrupts no request still wai
   const rt = new TestRuntime().register(a as never).register(b as never).register(w as never)
   rt.invoke(Actor.idFor(A)() as never, A.methods.go as never, undefined as never)
   rt.run()
-  // memory: the same step; its defects are logged (captured here)
+  // memory: the same processing; its defects are logged (captured here)
   const logged: Array<string> = []
   const orig = { error: console.error, log: console.log }
   console.error = console.log = (...x: Array<unknown>) => { logged.push(x.map(String).join(" ")) }

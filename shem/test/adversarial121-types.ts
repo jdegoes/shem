@@ -51,10 +51,10 @@ export const constructor121 = () => Actor.define("c121", { methods: { constructo
 
 // (2: T1, the same class. A `uses` record written `{ __proto__: token }` used nothing at run time, while the types had
 // the node use a value under `__proto__`, asked its ancestors to provide it (`provides: () => ({ __proto__: … })`,
-// which lost it too) and typed `provided.__proto__` as that value: the child read its scope's prototype, and
+// which lost it too) and typed `provided.__proto__` as that value: the child read its `provided`'s prototype, and
 // `provided.__proto__.k`, typed number, was undefined. `UsesKeys` in internal/node.ts refuses the key at
 // `Child.callee`, `Child.caller`, `Child.mode`, `Core.caller` and `Core.callee`. Every shape:
-// `properties/types-slots.ts`, `scopes` (the key it is used under × slot × provides × site).)
+// `properties/types-slots.ts`, `provided` (the key it is used under × slot × provides × site).)
 const cfg121: Fn.Token<{ readonly k: number }> = {}
 // @ts-expect-error refused: a uses key __proto__ in a mode node
 export const usesMode121 = () => Child.mode({ uses: { __proto__: cfg121 }, on: { start: ({ provided }) => { void provided; return [] } } })

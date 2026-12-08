@@ -117,9 +117,9 @@ export const initWithoutState = () =>
   Child.callee(Named.methods.go, { init: () => null, on: { start: ({ state, succeed }) => [succeed(state.item.length)] } })
 
 // 8. `on.ended` is keyed by every method (RootSpec's serving is all of
-//    MethodSigs<D>), but `Served` is raised only when an invocation child
+//    MethodSigs<D>), but `Ended` is raised only when an invocation child
 //    ends (engine `end`): a handler for a one-turn method never runs.
-export const servedOneTurn = () => Actor.implement(Root1)({
+export const endedOneTurn = () => Actor.implement(Root1)({
   // (refused when built, not in the types: its contextual typing would suffer) go is a one-turn method: no invocation child serves it, so ended.go never runs
   on: { ended: { go: () => [] } },
   methods: { go: ({ succeed }) => [succeed(1)] }

@@ -102,7 +102,7 @@ export type MethodClient<U extends AnyMessage> = { readonly [M in U as M["_tag"]
 // (per message: two members' messages of one tag are a union of calls, whose argument must fit each)
 type EachCall<M extends AnyMessage, All> = M extends unknown ? (...argument: ArgsAll<M["argument"], All>) => Call<SignatureOfMessage<M>> : never
 
-/** A definition typed as a union gives no client form (`methodClient`, `messageClient`, `attach`,
+/** A definition typed as a union gives no client form (`methodClient`, `messageClient`, `Actor.fromId`,
  *  `Invocation.attach`, `Actor.tools`): at runtime it is one member, so a call or id fit for another would
  *  go to it. */
 export type NotUnion<D, T> = [D] extends [UnionToIntersectionOf<D>] ? T : never

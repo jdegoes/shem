@@ -52,12 +52,12 @@ try {
     const key = "arg:" + JSON.stringify({ instructions: `x-${Date.now()}`, workspace: null })
     const p1 = call("harness", key, "prompt", { text: "P1" })        // its one model step takes 1.5 s
     await sleep(500)
-    assert.match(await call("harness", key, "steer", { text: "s1" }), /^200/)   // during P1's one (last) turn
+    assert.match(await call("harness", key, "steer", { text: "s1" }), /^200/)   // during P1's one (last) step
     await sleep(100)
     const p2 = await call("harness", key, "prompt", { text: "P2" })  // starts while P1 runs (past s1), and fails
     assert.match(p2, /model failed/, `P2 fails: ${p2}`)
     const first = await p1
-    assert.match(first, /P1 saw \[\]/, `P1's one turn saw no steering: ${first}`)
+    assert.match(first, /P1 saw \[\]/, `P1's one step saw no steering: ${first}`)
     const p3 = await call("harness", key, "prompt", { text: "P3" })
     assert.match(p3, /\[steering\] s1/, `no model step saw the steering s1: P3 answered ${p3}`)
   })

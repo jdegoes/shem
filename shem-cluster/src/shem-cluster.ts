@@ -804,7 +804,7 @@ const listen = (handle: (request: Request) => Promise<Response>, options: HttpOp
  *     Layer.launch(ShemCluster.host({ actors: [counter, desk], functions: price,
  *       sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8080 } })).pipe(NodeRuntime.runMain)
  *
- * Every runner of a cluster serves the same actors and functions: an
+ * Every runner of a cluster hosts the same actors and functions: an
  * actor type, or a function, is reached on whichever runner the cluster
  * places it. So `host` refuses, at the type level, actors whose functions
  * `functions` does not implement, or that create or call an actor type not

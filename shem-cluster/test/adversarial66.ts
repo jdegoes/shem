@@ -81,8 +81,8 @@ const maker = Actor.implement(Maker)({
 } as never)
 const adv2 = check("ADV66-2 an id an actor created and answered is usable at once from another runner, as on memory", Effect.scoped(Effect.gen(function* () {
   const sqlite = join(dir, "adv2.db")
-  const serving = { actors: [made, maker] as never, sqlite }
-  const other = yield* Effect.forkScoped(Layer.launch(ShemCluster.host({ ...serving, runner: { port: base + 10 } }) as never))
+  const hosting = { actors: [made, maker] as never, sqlite }
+  const other = yield* Effect.forkScoped(Layer.launch(ShemCluster.host({ ...hosting, runner: { port: base + 10 } }) as never))
   const results = yield* (Effect.gen(function* () {
     yield* Effect.sleep("6 seconds")   // (both runners hold shards by then)
     const out: Array<number | string> = []
@@ -93,7 +93,7 @@ const adv2 = check("ADV66-2 an id an actor created and answered is usable at onc
       out.push(Exit.isSuccess(r) ? r.value : String(r.cause).split("\n")[0]!.slice(0, 80))
     }
     return out
-  }).pipe(Effect.provide(ShemCluster.host({ ...serving, runner: { port: base + 11 } }) as never)) as Effect.Effect<Array<number | string>>)
+  }).pipe(Effect.provide(ShemCluster.host({ ...hosting, runner: { port: base + 11 } }) as never)) as Effect.Effect<Array<number | string>>)
   yield* Fiber.interrupt(other)
   assert.deepEqual(results.filter((r) => typeof r === "string"), [], `${results.filter((r) => typeof r === "string").length} of 40 failed`)
 })) as never)

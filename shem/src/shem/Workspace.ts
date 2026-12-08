@@ -21,7 +21,7 @@ import type { Definition, Signature } from "./internal/function.js"
 import { implement as implementActor, callee } from "./internal/implement.js"
 import { one } from "./internal/node.js"
 import type { Def, MkSpec, Norm, One } from "./internal/node.js"
-import type { Step } from "./internal/implement.js"
+import type { HandlerRun } from "./internal/implement.js"
 
 const Path = Schema.String
 export const Files = Schema.Record(Schema.String, Schema.String)
@@ -57,7 +57,7 @@ export const Sandbox = {
 /** An invocation child relaying to function `Fg`: its type keeps the request, so
  *  the workspace's requirements include every sandbox function. */
 type Relay<Sg extends Signature, Fg extends Signature> =
-  Def<MkSpec<"invocation", Sg, Sg["argument"], Step, Sg["result"], Sg["error"], Sg["yields"], {}, never>, { readonly op: One<Norm<Definition<Fg>>, false> }>
+  Def<MkSpec<"invocation", Sg, Sg["argument"], HandlerRun, Sg["result"], Sg["error"], Sg["yields"], {}, never>, { readonly op: One<Norm<Definition<Fg>>, false> }>
 /** A method handled by requesting its sandbox function for this workspace, relaying
  *  the outcome. (The casts only move values through; the result type is exact.) */
 const relay = <Sg extends Signature, Fg extends Signature>(m: Method<Sg>, f: Definition<Fg>): Relay<Sg, Fg> =>

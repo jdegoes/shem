@@ -13,9 +13,9 @@
  * A handler is a pure function of what its actor sees and the message. It
  * returns the outputs, or `{ state, do }` to change state as well, or
  * `undefined` to ignore the message. Compiled to the foundation (node.ts):
- * decide logs a `Step` (which handler, which message); evolve re-runs the
+ * decide logs a `HandlerRun` (which handler, which message); evolve re-runs the
  * handler for its state; outputs re-runs it for its outputs. Both see the
- * state from before the turn. The Step's codec is derived from Schemas the
+ * state from before the turn. The HandlerRun's codec is derived from Schemas the
  * actor already has, so the log is serializable with nothing declared.
  */
 import { Schema } from "effect"
@@ -27,7 +27,7 @@ import { checkJson } from "./json.js"
 import type { MethodDefs, RequestsOf } from "./requirements.js"
 
 /** The decision a handler-style node logs: the handler it ran, and the message. */
-export interface Step { readonly on: string; readonly key?: string; readonly input: unknown }
+export interface HandlerRun { readonly on: string; readonly key?: string; readonly input: unknown }
 
 type InOf<C extends Spec, S, T extends string> = Extract<In<C, S>, { readonly _tag: T }>
 type By<I, F extends string, K> = Extract<I, { readonly [f in F]: K }>
@@ -51,7 +51,7 @@ type DoneChildren<S> = S extends unknown ? Exclude<UnlinkedChildren<S>, InlineMo
 type InlineModesSlots<S> = { [K in keyof S]-?: NonNullable<S[K]> extends Modes<infer Cs> ? (false extends AllInline<Cs> ? never : KeyString<K>) : never }[keyof S]
 // (member by member: cases typed as a union of records have no shared key, which read as every case inline)
 type AllInline<Cs> = Cs extends unknown ? ([{ [c in keyof Cs]-?: IsInlineMode<NonNullable<Cs[c]>> extends true ? never : c }[keyof Cs]] extends [never] ? true : false) : never
-// (an inline Schema mode is the one node type whose decision is never: `Child.mode` logs a `Step`)
+// (an inline Schema mode is the one node type whose decision is never: `Child.mode` logs a `HandlerRun`)
 type IsInlineMode<C> = SpecOf<C> extends infer Sp extends Spec ? (Sp["role"] extends "mode" ? ([Sp["decision"]] extends [never] ? true : false) : false) : false
 /** Handlers shared by every node. */
 export interface Handlers<C extends Spec, S> {
@@ -159,7 +159,7 @@ type MethodSlots<MI> = { readonly [K in keyof MI as [Extract<MI[K], Def<any, any
 
 type EachInvariant<R> = R extends unknown ? (requirements: R) => R : never
 type RequirementsMarker<R> = [R] extends [never] ? { readonly none: true } : { readonly some: EachInvariant<R> }
-/** Any implemented actor, for what takes implementations (hosting, serving): structural, so one
+/** Any implemented actor, for what takes implementations (hosting, Http.handler): structural, so one
  *  whose definition is generic (a helper's `Harness.named(name)`) fits too, where `ActorImpl<any, …>`
  *  would compare its handlers' contexts against the general case. */
 export type AnyActorImpl = { readonly role: "actor"; readonly definition: ActorDefinitionBase<any, any, any>; readonly "~shem/implements": (definition: never) => unknown } & Implemented
@@ -176,7 +176,7 @@ export declare class Implemented { #implemented: true }
  *  argument's own type `I` keeps them (an `Actor.Implementation<D, ST, S>` annotation means "requests nothing"). */
 export type AnyImplementation<D extends ActorDefinitionBase<any, any, any>> = AnyActorImpl & { readonly definition: D; readonly "~shem/implements": (definition: D) => D }
 /** An implemented actor: what a runtime runs, and how actors of it are created. */
-export type ActorImpl<D extends ActorDefinitionBase<any, any, any>, ST, S extends Slots, MI = unknown> = Def<MkSpec<"actor", NoSig, V0<ST>, Step, never, never, never, {}, {}, MethodSigs<D>, MethodSigs<D>>, S> & Implemented & {
+export type ActorImpl<D extends ActorDefinitionBase<any, any, any>, ST, S extends Slots, MI = unknown> = Def<MkSpec<"actor", NoSig, V0<ST>, HandlerRun, never, never, never, {}, {}, MethodSigs<D>, MethodSigs<D>>, S> & Implemented & {
   readonly definition: D
   /** The methods' implementations, as types: what the actor may request is computed from them. */
   readonly _methods?: MI
@@ -275,8 +275,8 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, extra: Record<str
   }
   const codec = (on: string, key?: string): Codec => schemaCodec(messageSchema(node, on, key))
   const decisions: Codec = {
-    encode: (x) => { const s = x as Step; return { ...s, input: codec(s.on, s.key).encode(s.input) } },
-    decode: (x) => { const s = x as Step; return { ...s, input: codec(s.on, s.key).decode(s.input) } }
+    encode: (x) => { const s = x as HandlerRun; return { ...s, input: codec(s.on, s.key).encode(s.input) } },
+    decode: (x) => { const s = x as HandlerRun; return { ...s, input: codec(s.on, s.key).decode(s.input) } }
   }
   // In a one-turn method, emit / succeed / fail act on the method's invocation.
   const turnOps = (caller: { id: string }) => ({
@@ -285,41 +285,41 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, extra: Record<str
     fail: (e: unknown) => (ops.failFor as (h: unknown, e: unknown) => Out)(caller, e),
     park: parkOut
   })
-  const run = (ctx: Record<string, unknown>, step: Step): Reaction<unknown> => {
-    const h = pick(step.on, step.key)
+  const run = (ctx: Record<string, unknown>, handlerRun: HandlerRun): Reaction<unknown> => {
+    const h = pick(handlerRun.on, handlerRun.key)
     if (!h) return undefined
-    if (step.on === "methods") {
-      const m = step.input as { argument: unknown; caller: { id: string } }
+    if (handlerRun.on === "methods") {
+      const m = handlerRun.input as { argument: unknown; caller: { id: string } }
       return h({ ...ctx, ...ops, ...turnOps(m.caller), input: m, argument: m.argument, caller: m.caller })
     }
-    return h({ ...ctx, ...ops, input: step.input })
+    return h({ ...ctx, ...ops, input: handlerRun.input })
   }
   // a reaction object has `state` and `do` only: another key (a misspelled `do`) would drop its outputs silently, and
   // the types cannot say so (handlers are typed through inferred parameters, where TypeScript checks no excess keys),
   // so that turn is a defect, as a handler that throws (decision 263)
-  const reacted = (r: Reaction<unknown>, step: Step): Reaction<unknown> => {
+  const reacted = (r: Reaction<unknown>, handlerRun: HandlerRun): Reaction<unknown> => {
     if (r !== undefined && r !== null && typeof r === "object" && !Array.isArray(r)) {
       const extra = Object.keys(r).filter((k) => k !== "state" && k !== "do")
-      if (extra.length > 0) throw new Error(`${where}: the ${step.on}${step.key === undefined ? "" : `.${step.key}`} handler answered ${extra.map((k) => `"${k}"`).join(", ")}; a reaction is outputs, or { state, do }`)
+      if (extra.length > 0) throw new Error(`${where}: the ${handlerRun.on}${handlerRun.key === undefined ? "" : `.${handlerRun.key}`} handler answered ${extra.map((k) => `"${k}"`).join(", ")}; a reaction is outputs, or { state, do }`)
     }
     return r
   }
-  const runChecked = (ctx: Record<string, unknown>, step: Step): Reaction<unknown> => reacted(run(ctx, step), step)
+  const runChecked = (ctx: Record<string, unknown>, handlerRun: HandlerRun): Reaction<unknown> => reacted(run(ctx, handlerRun), handlerRun)
   return {
     ...node,
     decisions,
-    decide: (ctx: Record<string, unknown> & { input: { _tag: string } & Record<string, unknown> }): Step | undefined => {
+    decide: (ctx: Record<string, unknown> & { input: { _tag: string } & Record<string, unknown> }): HandlerRun | undefined => {
       const [on, key] = route(ctx.input)
-      const step: Step = { on, ...(key === undefined ? {} : { key }), input: ctx.input }
+      const handlerRun: HandlerRun = { on, ...(key === undefined ? {} : { key }), input: ctx.input }
       // a one-turn method always takes its turn, so the invocation ends (void ends by itself)
-      if (on === "methods") return turnHandlers[key!] ? step : undefined
-      return runChecked(ctx, step) === undefined ? undefined : step
+      if (on === "methods") return turnHandlers[key!] ? handlerRun : undefined
+      return runChecked(ctx, handlerRun) === undefined ? undefined : handlerRun
     },
-    evolve: (state: unknown, step: Step, ctx: Record<string, unknown>) => {
-      const r = runChecked(ctx, step)
+    evolve: (state: unknown, handlerRun: HandlerRun, ctx: Record<string, unknown>) => {
+      const r = runChecked(ctx, handlerRun)
       return r !== undefined && !Array.isArray(r) && "state" in (r as object) ? (r as { state: unknown }).state : state
     },
-    outputs: (ctx: Record<string, unknown> & { decision: Step }) => {
+    outputs: (ctx: Record<string, unknown> & { decision: HandlerRun }) => {
       const r = runChecked(ctx, ctx.decision)
       return r === undefined ? [] : Array.isArray(r) ? r : ((r as { do?: ReadonlyArray<Out> }).do ?? [])
     }
@@ -391,7 +391,7 @@ export const isImplementation = (impl: unknown): boolean =>
 /** A child actor that handles each invocation of `m`, for as long as it lasts. */
 export const callee = <Sg extends Signature, ST extends PureSchema | undefined = undefined, S extends Slots = {}, U = {}>(
   m: Method<Sg>, cfg: NodeConfig<Cx<"invocation", Sg, InvocationState<ST, Sg>, Sg["result"], Sg["error"], Sg["yields"], U>, Sg, ST, S, U>
-): Def<MkSpec<"invocation", Sg, InvocationState<ST, Sg>, Step, Sg["result"], Sg["error"], Sg["yields"], UsesOf<U, S>, never>, NoInferU<S>> =>
+): Def<MkSpec<"invocation", Sg, InvocationState<ST, Sg>, HandlerRun, Sg["result"], Sg["error"], Sg["yields"], UsesOf<U, S>, never>, NoInferU<S>> =>
   // without a state of its own, an invocation holds its argument
   compile("invocation", cfg.state === undefined && cfg.init === undefined ? { ...cfg, state: (m as unknown as Definition<Signature>).schemas.argument, init: (a: unknown) => a } : cfg, { target: m }) as never
 /** An invocation's state: its own, or else its argument. */
@@ -415,7 +415,7 @@ export const caller: {
 type SignatureOfU<D> = D extends Definition<infer Sg> ? Sg : never
 // (one node type, its signature as given, so a helper generic over a signature decides its `uses`; a definition
 // typed as a union is read across its members where it is called: `call`, `request` and `startWith`)
-type RequestDef<Sg extends Signature, V, E, U, S extends Slots> = Def<MkSpec<"request", Sg, V, Step, Sg["result"], Sg["error"], E, U, never>, S>
+type RequestDef<Sg extends Signature, V, E, U, S extends Slots> = Def<MkSpec<"request", Sg, V, HandlerRun, Sg["result"], Sg["error"], E, U, never>, S>
 
 type ModeSig<IS> = { readonly name: ""; readonly owner: ""; readonly argument: TypeOf<IS, undefined>; readonly result: never; readonly error: never; readonly yields: never; readonly receives: never }
 /** A mode with behavior of its own; written inline in `modes` as a Schema
@@ -424,7 +424,7 @@ export const mode = <IS extends PureSchema | undefined = undefined, ST extends P
   // a mode without a `result` ends with none (void)
   // (no `received`: a mode is entered without a handle, so no element ever reaches it, decision 261)
   cfg: { readonly argument?: IS; readonly result?: XS; readonly emit?: ES } & NodeConfig<Cx<"mode", ModeSig<IS>, V0<ST>, TypeOf<XS, void>, never, TypeOf<ES>, U>, ModeSig<IS>, ST, S, U> & { readonly on?: { readonly received?: never } }
-): Def<MkSpec<"mode", ModeSig<IS>, V0<ST>, Step, TypeOf<XS, void>, never, TypeOf<ES>, UsesOf<U, S>, never>, NoInferU<S>> => {
+): Def<MkSpec<"mode", ModeSig<IS>, V0<ST>, HandlerRun, TypeOf<XS, void>, never, TypeOf<ES>, UsesOf<U, S>, never>, NoInferU<S>> => {
   if ((cfg as { on?: Record<string, unknown> }).on?.["received"] !== undefined) throw new Error("Child.mode: on.received would never run (a mode is entered without a handle: no element reaches it)")
   return compile("mode", cfg) as never
 }

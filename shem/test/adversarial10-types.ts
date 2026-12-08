@@ -46,7 +46,7 @@ const Approver = Actor.define("approver10", { methods: { approve: { argument: { 
 export const mcpServeTwo = <const N extends `tool.${string}`>(name: N) =>
   // rejects a correct program: a function of a helper's name, and another
   Mcp.serve(Fn.define(name, { argument: { x: Schema.Number }, result: Schema.Number }), Other)
-export const nativeTwo = <const N extends `tool.${string}`>(name: N) =>
+export const loopTwo = <const N extends `tool.${string}`>(name: N) =>
   // rejects a correct program: a method tool named by the helper, and a function
   Harness.loop({ tools: [Actor.tool(Approver.methods.approve, { name }), Other] })
 export const toolkitTwo = <const N extends `tool.${string}`>(name: N, id: Actor.Id<"approver10", typeof Approver>) =>
@@ -64,7 +64,7 @@ export const toolkitTwo = <const N extends `tool.${string}`>(name: N, id: Actor.
 const Clock = Actor.define("clock10", { methods: { wait: { result: Schema.String } } })
 const Clock2 = Actor.define("clock10", { methods: { wait: { argument: { n: Schema.Number }, result: Schema.Number } } })
 const clock2 = Actor.implement(Clock2)({ methods: { wait: ({ succeed, argument }) => [succeed(argument.n)] } })
-export const nativeToolOfAnotherDefinition = (clock: Actor.Id<"clock10", typeof Clock2>) => {
+export const loopToolOfAnotherDefinition = (clock: Actor.Id<"clock10", typeof Clock2>) => {
   // @ts-expect-error the id names Clock2, whose wait is not the tool's (Clock's)
   const layer: Layer.Layer<Actor.Available<"harness", typeof Harness.Harness> | Actor.Available<"clock10", typeof Clock2>, never, never> = ShemProvider.host(Harness.loop({ tools: [Actor.tool(Clock.methods.wait, { to: clock })], workspaceTools: false }), clock2).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
   return layer

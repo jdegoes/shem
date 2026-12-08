@@ -113,30 +113,30 @@ const adv113 = check("ADV11-3 Harness.structured with a Date field accepts the m
 }) as never)
 
 // ---------------------------------------------------------------- ADV11-4
-// The loop harness checks a turn's tool calls itself (Harness.ts
+// The loop harness checks a step's tool calls itself (Harness.ts
 // `onModel`): an unknown tool, or params that do not decode, is answered to
 // the model ("unknown tool ...", "invalid arguments for ..."), and params
 // are read as JSON through the tool's Schema (`fromJson`). But
 // `Model.languageModel` hands Effect AI a toolkit of `Tool.dynamic` tools
 // whose parameters are the rebuilt Schemas' type side
 // (`fromRepresentation(t.parameters)`), so Effect AI validates every tool
-// call first: a call to a tool not in the turn, params of the wrong type,
+// call first: a call to a tool not in the step, params of the wrong type,
 // and any params whose JSON form differs from their type (a `Date` sent as
 // an ISO string: "Expected a valid Date") fail the stream's decoding, and the
 // whole prompt fails "model failed". The harness's handling never runs on
 // the production model (Model.scripted, which the tests use, skips Effect AI).
 const At4 = Fn.define("at114", { argument: { when: Schema.Date }, result: Schema.String })
 const at4 = Fn.implement(At4)(({ when }) => Effect.succeed(when.toISOString()))
-const turn4 = (call: { name: string; params: unknown }) => Layer.effect(LanguageModel.LanguageModel, LanguageModel.make({
+const step4 = (call: { name: string; params: unknown }) => Layer.effect(LanguageModel.LanguageModel, LanguageModel.make({
   generateText: () => Effect.succeed([]),
   streamText: (options) => JSON.stringify(options.prompt).includes("tool-result")
     ? Stream.make({ type: "text-delta", id: "t2", delta: "ok" } as never)
     : Stream.make({ type: "tool-call", id: "c1", ...call } as never)
 }))
-const adv114 = check("ADV11-4 Model.languageModel leaves a turn's tool calls to the harness: unknown tools, bad params and JSON-form params", Effect.gen(function* () {
+const adv114 = check("ADV11-4 Model.languageModel leaves a step's tool calls to the harness: unknown tools, bad params and JSON-form params", Effect.gen(function* () {
   const cases = [
     { what: "a tool taking a Date, its ISO string", call: { name: "at114", params: { when: "2026-01-02T03:04:05.000Z" } }, expect: /^2026-01-02T03:04:05\.000Z$/ },
-    { what: "a tool the turn does not have", call: { name: "nope", params: {} }, expect: /unknown tool/ },
+    { what: "a tool the step does not have", call: { name: "nope", params: {} }, expect: /unknown tool/ },
     { what: "params of the wrong type", call: { name: "at114", params: { when: 5 } }, expect: /invalid arguments/ }
   ]
   const wrong: Array<string> = []
@@ -145,7 +145,7 @@ const adv114 = check("ADV11-4 Model.languageModel leaves a turn's tool calls to 
       const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
       return yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))
     }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [At4], workspaceTools: false, contextFiles: [], maxSteps: 3 })).pipe(
-      Layer.provide(Layer.merge(Model.languageModel, at4)), Layer.provideMerge(ShemProvider.memory), Layer.provide(turn4(c.call)))))
+      Layer.provide(Layer.merge(Model.languageModel, at4)), Layer.provideMerge(ShemProvider.memory), Layer.provide(step4(c.call)))))
     const tool = Exit.isSuccess(exit) ? exit.value.transcript.find((e) => e.role === "tool") as { result: unknown } | undefined : undefined
     if (!c.expect.test(String(tool?.result))) wrong.push(`${c.what}: ${Exit.isSuccess(exit) ? `the model heard ${JSON.stringify(tool?.result)}` : `the prompt ended ${String(exit.cause).slice(0, 80)}`}`)
   }

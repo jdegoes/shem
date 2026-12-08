@@ -104,4 +104,4 @@ API and may change at any time.
 
 The Effect Cluster, Golem and Cloudflare providers live beside Shem, in
 `shem-cluster`, `shem-golem` and `shem-cloudflare`. Each
-serves actors through its own `host`. See [Providers](/docs/providers/).
+hosts actors through its own `host`. See [Providers](/docs/providers/).

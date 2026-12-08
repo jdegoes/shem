@@ -64,10 +64,10 @@ const memEnv1 = ShemProvider.host(day1, fwd1 as never).pipe(Layer.provideMerge(S
 // Decision 190 stops a sleep of `Infinity` from being scheduled; any other
 // sleep is scheduled at `now + millis`. A finite sleep past the end of
 // JavaScript dates (`Number.MAX_SAFE_INTEGER` millis, a natural "for ever")
-// is fine on memory (a stored number; the wait loop steps by MAX_WAIT), but
+// is fine on memory (a stored number; the wait loop advances by MAX_WAIT), but
 // Cluster's transport makes it a `DateTime` (`DateTime.makeUnsafe(at)`,
 // ClusterProvider.ts `schedule`), which throws "Invalid date" from inside
-// host.ts `begin`, in the middle of `step`: the requests opened after the
+// host.ts `begin`, in the middle of `process`: the requests opened after the
 // sleep in that turn are never opened or sent, and the wire's snapshot is
 // never saved. Here the invocation's other request (a ping) never goes out,
 // so `go` never answers.
@@ -125,7 +125,7 @@ const adv93 = check("ADV9-3 an MCP tool named like a Shem core function is the s
 
 // ---------------------------------------------------------------- ADV9-4
 // "A tool call is answered whatever id the model gives it" (decision 190,
-// ADV8-5). Some models give every call of a turn the same id (an empty one,
+// ADV8-5). Some models give every call of a step the same id (an empty one,
 // from some OpenAI-compatible servers). The loop harness keys each call's
 // request `tool:<id>` and matches answers by id (Harness.ts `onTool`,
 // `settle`): the first answer to arrive is taken as the answer of every call

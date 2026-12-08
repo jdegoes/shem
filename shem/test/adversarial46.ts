@@ -16,7 +16,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 
 // ---------------------------------------------------------------- ADV46-1
 // Pass 45 drops a removed node's requests only when it is removed in the SAME turn that made them (engine.ts
-// `outputs`, case "del"). A request still waiting in the opening queue of one step (host.ts `step`;
+// `outputs`, case "del"). A request still waiting in the opening queue of one processing (host.ts `process`;
 // runtime.ts `opening`) is begun if SOME node is at its requester's path. Here one turn makes request `a` and
 // enters mode x (1), whose start makes request r. `a`'s opening turn emits, and the parent re-enters x (2): the
 // first mode is replaced at the same path. Its request r (n = 1) is still sent and opens under the second mode,
@@ -37,7 +37,7 @@ const again = Actor.implement(Again)({
   methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "x", 1)] },
   on: { yielded: { a: ({ enter, input }: any) => [enter("m", "x", input.value)] } }
 } as never)
-const adv1 = check("ADV46-1 a request made by a mode replaced before the request opens (a later turn of the same step) is not sent (TestRuntime and memory)", Effect.gen(function* () {
+const adv1 = check("ADV46-1 a request made by a mode replaced before the request opens (a later turn of the same processing) is not sent (TestRuntime and memory)", Effect.gen(function* () {
   const pings: Array<number> = []
   const rt = new TestRuntime().register(again as never)
     .provide(Ping as never, ((a: { n: number }) => { pings.push(a.n); return { ok: true, result: undefined } }) as never)
@@ -98,7 +98,7 @@ const adv2 = check("ADV46-2 persistent: a triggered call through an argument id 
 // ---------------------------------------------------------------- ADV46-3
 // Pass 45 encodes a triggered request's argument through the Schema its client knew (`request(F)`), on a
 // provider's host (host.ts `plan`): one that does not encode is a defect, and the request is dropped. TestRuntime
-// (runtime.ts `step`) passes a triggered request's argument through only a child's target Schema, which a
+// (runtime.ts `process`) passes a triggered request's argument through only a child's target Schema, which a
 // triggered request has none of, so it ignores `argumentSchema`: its function stand-in runs with an argument the
 // Schema refuses (1.5 for a `Schema.Int`), and with undeclared keys a provider's wire drops.
 const Count = Fn.define("adv46.count", { argument: { n: Schema.Int } })
