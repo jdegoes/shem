@@ -657,7 +657,7 @@ object; null reads as an option not given where it has a default. A
 policy's `timeout` is any `Duration.Input`, a `DurationObject` (`{
 seconds: 1 }`) among them, whose keys are checked.
 
-An interceptor applies to what it is given (decision 348): to an
+An interceptor applies to what it is given (decision 347): to an
 implementation's Layer, `Fn.intercept(F, around)(impl)`, it is physical,
 seen by every caller; to a client, `Fn.intercept(F, around)(client)` or
 `Fn.intercept(client, around)`, it is virtual, a client seen only by

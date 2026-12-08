@@ -1,5 +1,5 @@
 /**
- * Virtual actor unions (decisions 332, 338 and 347): `Actor.taggedUnion({ a: ca, b: cb })` joins actors' clients
+ * Virtual actor unions (decisions 332, 338 and 346): `Actor.taggedUnion({ a: ca, b: cb })` joins actors' clients
  * into one, the coproduct of their messages, `a.m` for each part `a` and each of its methods `m`, so its method form
  * is the product of theirs. It is virtual and anonymous: no actor of its own, no name, no id of its own; its parts,
  * routed, each at the actor its client names. Each part stays itself (a part that hands out its own id hands out its

@@ -1,7 +1,7 @@
 /** Functions: definitions, implementations, handles. */
 export { define, incoming, incomingSchema, outgoing, outgoingSchema } from "./internal/function.js"
 export { fnClient as client } from "./internal/launch.js"
-/** Interception: physical on an implementation, virtual on a client (decision 348). */
+/** Interception: physical on an implementation, virtual on a client (decision 347). */
 export { fnIntercept as intercept } from "./internal/intercept.js"
 /** Composition operators: each composes clients into a client (decision 340). */
 export { andThen, orElse, race, zip, map, mapInput, taggedUnion, cases, provide } from "./internal/compose.js"

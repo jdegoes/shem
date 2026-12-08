@@ -1,0 +1,17 @@
+---
+// One slide of the talk: a 1920×1080 frame. Children marked data-step="n"
+// appear at build-out step n; `steps` sets the count when a demo drives its
+// own steps (it hears `talk:step` events on the slide).
+interface Props {
+  layout?: "center" | "top" | "full"
+  steps?: number
+  tone?: "dark" | "clay" | "ink"
+  class?: string
+}
+const { layout = "top", steps, tone = "dark", class: extra } = Astro.props
+---
+<div class="frame">
+  <section class:list={["slide", `layout-${layout}`, `tone-${tone}`, extra]} data-steps={steps}>
+    <slot />
+  </section>
+</div>

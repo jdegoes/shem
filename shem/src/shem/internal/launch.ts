@@ -665,7 +665,7 @@ const sameDefinition = (evidence: ActorDefinitionBase<any, any, any>, d: ActorDe
   if (evidence !== d && printOf(evidence) !== printOf(d)) throw new Error(`the actor ${d.name} available here was built from a different definition`)
 }
 /**
- * An actor's client, a value (decision 347): each call starts the actor through the provider in its context
+ * An actor's client, a value (decision 346): each call starts the actor through the provider in its context
  * (`start`: an upsert's created if absent, an existing one reached), once per provider, then sends. The id is known
  * now; one that does not decode is a defect of each call.
  */

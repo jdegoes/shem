@@ -146,7 +146,7 @@ export const same = (a: unknown, b: unknown, ignoring: { readonly nullish?: bool
 
 /**
  * A client whose calls each run through `run`, which provides a context (read when each call is made, so a
- * restart's new context serves later calls). Clients are values whose calls need the provider (decision 347); a test that
+ * restart's new context serves later calls). Clients are values whose calls need the provider (decision 346); a test that
  * holds one outside that provider's scope binds it here.
  */
 export const inContext = <C extends object>(client: C, run: (e: Effect.Effect<any, any, any>) => Effect.Effect<any, any>): C => {

@@ -620,7 +620,7 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
     lines.push(`  return { d, d2, fL, f2L, SC, call, prog: undefined }`, `}`)
   } else {
     lines.push(`  const prog = Effect.gen(function* () {`)
-    // (clients are values, decisions 340 and 347)
+    // (clients are values, decisions 340 and 346)
     lines.push(`    const cl${annotation} = ${clientExpr}`)
     body("cl", a !== undefined ? `return yield* RUN(x, ${streams})` : "return undefined")
     lines.push(`  })`)

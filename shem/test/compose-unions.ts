@@ -1,4 +1,4 @@
-// Virtual unions of actors (decisions 332, 338 and 347): Actor.taggedUnion
+// Virtual unions of actors (decisions 332, 338 and 346): Actor.taggedUnion
 // joins actors' clients; each call `a.m` is part a's `m`, at the actor its
 // client names. The laws are checked by comparing each union call with the
 // same call through the part's own client: outcome and state left.

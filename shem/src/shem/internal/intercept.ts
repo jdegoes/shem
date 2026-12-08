@@ -1,5 +1,5 @@
 /**
- * Interception (decisions 333, 340 and 348). An interceptor applies to what it is given: an implementation gives an
+ * Interception (decisions 333, 340 and 347). An interceptor applies to what it is given: an implementation gives an
  * implementation (physical: installed with it, seen by every caller), a client gives a client (virtual: seen by those
  * who call through it, deploying nothing).
  *
@@ -18,7 +18,7 @@
  *
  * Physical interception of an actor (installed with its implementation, catching messages sent from inside turns) is
  * not offered: an actor's implementation is a pure turn machine, so an effectful interceptor there needs the engine
- * to log its answer (decision 348).
+ * to log its answer (decision 347).
  */
 import { Effect, Layer, Schema } from "effect"
 import type { Channel } from "effect"
@@ -101,7 +101,7 @@ const ID_KEY = Symbol.for("shem/actor-id")
 const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, aroundOf: (tag: string) => ((argument: unknown, next: unknown, call: Call1) => unknown) | undefined) =>
   (client: unknown): unknown => {
     if (Layer.isLayer(client) || (client as { role?: string } | null)?.role === "actor")
-      throw new Error(`${where}: an actor's implementation cannot be intercepted (physical actor interception is not offered, decision 348); intercept a client`)
+      throw new Error(`${where}: an actor's implementation cannot be intercepted (physical actor interception is not offered, decision 347); intercept a client`)
     if (typeof client !== "object" || client === null || !(ID_KEY in client)) throw new Error(`${where}: give an actor's client (Actor.client, Actor.attach or Actor.create)`)
     const out: Record<string | symbol, unknown> = { [ID_KEY]: (client as Record<symbol, unknown>)[ID_KEY] }
     for (const [tag, m] of Object.entries(d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top> & { yields: Schema.Top; receives: Schema.Top }; description?: string }>)) {

@@ -1,4 +1,4 @@
-// Clients as tools (decision 346): Fn.tool names a client, a composite
+// Clients as tools (decision 345): Fn.tool names a client, a composite
 // included, and Fn.toolkit and Mcp.serve take it. A tool call through the
 // toolkit behaves as the client's call, on success and on error, and the
 // tool's Schemas are the client's. Harness.native refuses a client tool: a

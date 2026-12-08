@@ -1,4 +1,4 @@
-// Virtual interception (decision 348): Fn.intercept and Actor.intercept /
+// Virtual interception (decision 347): Fn.intercept and Actor.intercept /
 // interceptAll applied to a client give a client. The laws: the identity
 // interceptor changes nothing; two interceptors compose into one; intercept
 // agrees with interceptAll on its methods and leaves the rest alone; the

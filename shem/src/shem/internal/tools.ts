@@ -12,7 +12,7 @@
  * handlers). A tool's name must be unique in its list, which the types
  * check. Failures go back to the model (`failureMode: "return"`).
  *
- * A client is a tool once named (decision 346): `Fn.tool(client, { name })`,
+ * A client is a tool once named (decision 345): `Fn.tool(client, { name })`,
  * a composite included, its Schemas its own. Such a tool is virtual, so
  * `Fn.toolkit` and `Mcp.serve` take it; `Harness.native` does not, since a
  * durable turn calls functions by address (give it a definition, or
