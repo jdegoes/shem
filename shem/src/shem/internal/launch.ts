@@ -178,7 +178,7 @@ type DefinitionOfImpl<I> = [I] extends [{ readonly "~shem/implements": (definiti
 type Unwrap<T> = T extends infer U ? U : never
 /** What an implementation needs: each function it may call and each actor
  *  it may create, available (computed from its types, transitively). */
-export type NeedsOf<I> = FnAvailableOf<FunctionNeeds<AllRequests<I>>> | ActorAvailableOf<CreationNeeds<AllRequests<I>>> | EachExtraNeeds<I>
+export type NeedsOf<I> = FnAvailableOf<FunctionNeeds<AllRequests<I>>> | ActorAvailableOf<CreationNeeds<AllRequests<I>>> | EachExtraNeeds<I> | EachExtraCalls<I>
 /** The needs implementations declare beyond their requests (a native harness's tool checks): for a `serve`. */
 export type DeclaredNeeds<As extends ReadonlyArray<unknown>> = { [K in keyof As]: ExtraNeeds<As[K]> }[number]
 /** Needs an implementation declares beyond its requests (`"~shem/needs"`, declared only): a native
@@ -188,11 +188,16 @@ type EachExtraNeeds<I> = I extends unknown ? ExtraNeeds<I> : never
 // (read by indexed access, not a conditional on the whole implementation, which waits on a helper's
 // generic slots; an implementation without the field declares nothing)
 type ExtraNeeds<I> = Exclude<I["~shem/needs" & keyof I], undefined> extends infer X ? (unknown extends X ? never : X) : never
+/** Functions an implementation calls beyond its requests (`"~shem/calls"`, declared only, each `Fn.Available`):
+ *  an intercepted implementation's `before` and `after` (decision 349). Unlike `"~shem/needs"`, functions a
+ *  provider's Layer provides, so they are among `FunctionsNeeded`. */
+type EachExtraCalls<I> = I extends unknown ? ExtraCalls<I> : never
+type ExtraCalls<I> = Exclude<I["~shem/calls" & keyof I], undefined> extends infer X ? (unknown extends X ? never : X) : never
 
 /** The functions implementations `As` call (each `Fn.Available`). */
 // (from the function requests themselves: filtering all needs would wait on actor evidence, which a
 // helper's generic actor names leave unreduced)
-export type FunctionsNeeded<As extends ReadonlyArray<AnyActorImpl>> = FnAvailableOf<FunctionNeeds<AllRequests<As[number]>>>
+export type FunctionsNeeded<As extends ReadonlyArray<AnyActorImpl>> = FnAvailableOf<FunctionNeeds<AllRequests<As[number]>>> | EachExtraCalls<As[number]>
 /** The actor types implementations `As` create that are not among them. */
 // (element by element: an implementation's need of its own actor type is met wherever it is in the list, so even a
 // list typed as an array, which surely holds nothing, serves a self-creating or self-calling actor)

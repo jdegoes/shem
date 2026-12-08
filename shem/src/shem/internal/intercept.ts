@@ -150,7 +150,7 @@ const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, ar
  * intercepted): `Actor.intercept(Desk, { quote: around })(client)` is the client with `quote` intercepted (virtual).
  */
 export const actorIntercept = <D extends ActorDefinitionBase<any, any, any>, A extends RecordArounds<D, any>>(d: D, arounds: A): NotUnion<D, AllBeforeAfter<A> extends true ? {
-  <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/needs"?: SpecNeeds<A> }
+  <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/calls"?: SpecNeeds<A> }
   (client: ActorClientLike<D>): InterceptedClient<D, ClientNeeds<D> | SpecNeeds<A>>
 } : (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | SpecNeeds<A> | Exclude<AroundNeeds<A>, ClientNeeds<D>>>> => {
   if ((d as { kind?: string })?.kind !== "actor") throw new Error(`Actor.intercept: give an actor's definition`)
@@ -199,7 +199,7 @@ export const actorAfter = <D extends ActorDefinitionBase<any, any, any>, K exten
 export const actorInterceptAll: {
   <D extends ActorDefinitionBase<any, any, any>, R2 = never>(d: D, around: AroundAll<D, R2>): NotUnion<D, (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | R2>>
   <D extends ActorDefinitionBase<any, any, any>, B extends Fn<BeforeAllSig<D, any>> | undefined = undefined, F extends Fn<AfterAllSig<D, any>> | undefined = undefined>(d: D, spec: { readonly before?: B; readonly after?: F }): NotUnion<D, {
-    <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/needs"?: FnNeed<B> | FnNeed<F> }
+    <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/calls"?: FnNeed<B> | FnNeed<F> }
     (client: ActorClientLike<D>): InterceptedClient<D, ClientNeeds<D> | FnNeed<B> | FnNeed<F>>
   }>
 } = (d: ActorDefinitionBase<any, any, any>, around: unknown): never => {

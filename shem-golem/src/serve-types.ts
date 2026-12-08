@@ -18,3 +18,9 @@ export const typeOnly = () => {
   // @ts-expect-error GO2 ... nor Budget, unless it is provided (as main.ts does with `budget`)
   serve({ actors: [meter], functions: charge })
 }
+// GO-349: an intercepted implementation's before and after functions are among the functions serve needs
+import { gate as gate349, gateCheck as gateCheck349 } from "./app.js"
+export const go349 = () => {
+  // @ts-expect-error GO-349 the after function is not served
+  serve({ actors: [gate349], functions: gateCheck349 })
+}

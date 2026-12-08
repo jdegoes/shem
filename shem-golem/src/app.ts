@@ -314,3 +314,36 @@ export const caller83 = Actor.implement(Caller83)({
     })
   }
 })
+
+/** A one-turn method's `park()` (decision 348), and physical interception
+ *  built on it (decision 349): `go` calls its own `wait`, which parks, and
+ *  `open`, which ends it; `quote` runs between `before` and `after`
+ *  functions hosted as worker agents. */
+export const Gate = Actor.define("gate", {
+  make: { run: Schema.Number },
+  methods: {
+    quote: { argument: { item: Schema.String }, result: Schema.Number, error: Schema.Literal("unknown item") },
+    wait: { result: Schema.String },
+    open: { result: Schema.Number },
+    go: { result: Schema.String }
+  }
+})
+export const GateCheck = Actor.before(Gate, "quote", "gate.quote.check")
+export const GateShow = Actor.after(Gate, "quote", "gate.quote.show")
+export const gateCheck = Fn.implement(GateCheck)(({ item }) => item.trim() === "secret" ? Effect.fail("unknown item" as const) : Effect.succeed({ item: item.trim() }))
+export const gateShow = Fn.implement(GateShow)((o) => Effect.succeed(o.ok ? o.result * 10 : 0))
+const gateInner = Actor.implement(Gate)({
+  methods: {
+    quote: ({ argument, succeed, fail }) => [argument.item === "tea" ? succeed(3) : fail("unknown item")],
+    wait: ({ park }) => [park()],
+    open: ({ serving, succeedFor, succeed }) => [...Object.values(serving.wait).map((h) => succeedFor(h, "opened")), succeed(Object.keys(serving.wait).length)],
+    go: Child.invocation(Gate.methods.go, {
+      children: { w: Child.one(Gate.methods.wait), o: Child.one(Gate.methods.open) },
+      on: {
+        start: ({ call, self }) => [call("w", undefined, self), call("o", undefined, self)],
+        done: { w: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")], o: () => [] }
+      }
+    })
+  }
+})
+export const gate = Actor.intercept(Gate, { quote: { before: GateCheck, after: GateShow } })(gateInner)

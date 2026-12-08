@@ -1,7 +1,7 @@
 import { Layer } from "effect"
 import { Model } from "shem"
 import { budget, serve } from "./shem-golem.js"
-import { charge, price, upper } from "./app.js"
+import { charge, gateCheck, gateShow, price, upper } from "./app.js"
 import { mainActors } from "./actors.js"
 
 /** The harnesses' model: scripted (a streaming function, run in worker
@@ -11,4 +11,4 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
   : { text: `heard: ${a.messages.length}` })
 
 // http: Http.handler's routes at /shem, so Effect code elsewhere reaches these actors with Http.provider
-serve({ actors: mainActors, functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper), http: "/shem" })
+serve({ actors: mainActors, functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow), http: "/shem" })

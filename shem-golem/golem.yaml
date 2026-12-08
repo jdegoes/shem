@@ -228,6 +228,15 @@ agents:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
           - "agent(?env/shemgolem:effect-main/ShemCaller83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemTarget83(*)) @ ?agent : invoke : deliver"
+  ShemGate:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?env/shemgolem:effect-main/ShemGate(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
+          - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
   ShemRelay:
     initialCard:
       lowerBound:

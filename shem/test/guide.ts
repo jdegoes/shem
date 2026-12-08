@@ -154,4 +154,38 @@ const program = Effect.gen(function* () {
   assert.equal(yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), total())), 3)
   ok("G6 a function that yields, and one that receives until it has heard enough")
 })
-Effect.runPromise(program.pipe(Effect.provide(env))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
+
+// G7: the guide's and the website's examples of park() and physical interception (decisions 348, 349), as written there
+const Approver = Actor.define("approver-g7", { methods: {
+  approve: { argument: { what: Schema.String }, result: Schema.Boolean },
+  decide: { argument: { yes: Schema.Boolean } } } })
+const approver = Actor.implement(Approver)({
+  state: Schema.Record(Schema.String, Schema.String), init: () => ({}),
+  methods: {
+    approve: ({ state, argument, caller, park }) =>
+      ({ state: { ...state, [caller.id]: argument.what }, do: [park()] }),
+    decide: ({ serving, argument, succeedFor }) =>
+      Object.values(serving.approve).map((h) => succeedFor(h, argument.yes)) } })
+const GDesk = Actor.define("desk-g7", { methods: {
+  quote: { argument: { item: Schema.String }, result: Schema.Number, error: Schema.Literal("unknown item") } } })
+const gdesk = Actor.implement(GDesk)({ methods: { quote: ({ succeed }) => [succeed(3)] } })
+const Check = Actor.before(GDesk, "quote", "desk-g7.quote.check")
+const Show = Actor.after(GDesk, "quote", "desk-g7.quote.show")
+const guarded = Actor.intercept(GDesk, { quote: { before: Check, after: Show } })(gdesk)
+const app7 = ShemProvider.host(guarded).pipe(Layer.provideMerge(Layer.mergeAll(
+  Fn.implement(Check)(({ item }) => item === "secret"
+    ? Effect.fail("unknown item" as const)
+    : Effect.succeed({ item: item.trim() })),
+  Fn.implement(Show)((o) => Effect.succeed(o.ok ? o.result : 0)))))
+const g7 = Effect.gen(function* () {
+  const a = Actor.client(Approver)()
+  const waiting = yield* Effect.forkChild(a.approve({ what: "deploy" }))
+  yield* Effect.sleep("50 millis")
+  yield* a.decide({ yes: true })
+  assert.equal(yield* Fiber.join(waiting), true)
+  const d = Actor.client(GDesk)()
+  assert.equal(yield* d.quote({ item: " tea" }), 3)
+  assert.equal(yield* Effect.flip(d.quote({ item: "secret" })), "unknown item")
+  ok("G7 the docs' park() and physical interception examples run as written")
+}).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(approver), app7).pipe(Layer.provideMerge(ShemProvider.memory))))
+Effect.runPromise(Effect.andThen(program.pipe(Effect.provide(env)), g7)).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
