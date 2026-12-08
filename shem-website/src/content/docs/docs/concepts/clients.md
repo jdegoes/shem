@@ -1,11 +1,17 @@
 ---
 title: Clients
-description: How Effect code reaches actors and functions in Shem, through client factories, calls, triggers, schedules and actor ids.
+description: What a client is in Shem, a value you call that carries its Schemas and composes, and how to get one for an actor or a function.
 ---
 
-A **client** is how Effect code calls a running actor or a function. You get
-one from a definition, and its calls are typed from that definition: each
-method is an Effect, or a Channel if it streams.
+A **client** is a value you call. Each of its calls is typed from a
+definition: an Effect, or a Channel if it streams. A call reaches an actor
+or a function where it is implemented, here or in another process, and
+needs it to be available where the call runs. Making a client does
+nothing until a call is made, except `Actor.create`, which makes an actor.
+
+There are two kinds. A **function client** is itself a call: `Fn.client(F)`,
+or one built from others. An **actor client** has one call per method of
+an actor: `Actor.client`, `Actor.attach`, `Actor.create`.
 
 ```ts
 const program = Effect.gen(function* () {
@@ -19,47 +25,58 @@ const program = Effect.gen(function* () {
 })
 ```
 
-## Client factories
+Because a client is a value, it can be passed around and composed:
+
+- a function client carries its Schemas (`client.schemas`) and
+  description, which is what a model needs to use it as a tool once it
+  is named (`Fn.tool`);
+- function clients compose into new function clients, **composites**,
+  with `Fn.andThen`, `Fn.zip` and the other function operators;
+  `Actor.fn(D, "m")` makes a function client of an actor's method, so
+  methods compose too;
+- a function client can implement a function's definition, which gives a
+  composite an address (**materializing**);
+- actor clients join in unions, with `Actor.taggedUnion`;
+- a function client, or one actor's client, can be intercepted.
+
+[How the pieces fit](/docs/concepts/pieces/) relates clients to
+definitions and implementations.
+
+## Getting a client
 
 | I want | Call | Gives |
 | --- | --- | --- |
-| the one actor for an argument | `Actor.client(D)(argument)` | a client |
-| a new actor | `Actor.create(D)(argument)` | an Effect of a client |
-| an actor whose id I have | `Actor.attach(D)(id)` | a client |
+| the actor for an argument | `Actor.client(D)(argument)` | an actor client |
+| a new actor | `Actor.create(D)(argument)` | an Effect of one |
+| an actor whose id I have | `Actor.attach(D)(id)` | an actor client |
 | the id for an argument (no call) | `Actor.upsert(D)(argument)` | an id |
-| a function | `Fn.client(F)` | a client |
-| a submitted invocation back | `Invocation.attach(D)(receipt)` | a call |
+| a function | `Fn.client(F)` | a function client |
+| an actor's method, as a function | `Actor.fn(D, "m")` | a function client |
+| function clients composed | `Fn.andThen`, `Fn.zip`, ... | a function client |
+| actors' clients, joined | `Actor.taggedUnion({ a, b })` | a union of them |
+| a client, intercepted | `Fn.intercept`, `Actor.intercept` | the same kind |
+| a submitted call | `Invocation.attach(D)(receipt)` | an Effect of a call |
 
 `Actor.client` is an **upsert**: it gives the one actor of `D` for that
-constructor argument, created on first use. Equal arguments give the same
-actor, however their JSON is spelled. `Actor.create` makes a fresh actor
-each time. A singleton, an actor without `make`, is `Actor.client(D)()`.
-
-Clients are values: `Actor.client` and `Actor.attach` need no `yield*`,
-because they do nothing until a call is made. A call needs the provider
-and the actor to be available (`Actor.ClientNeeds<D>`), so the
-requirement appears where the call is made, and the actor is started (an
-upsert's created) on its first call. `Actor.create` stays an Effect,
-because it makes an actor. A client made in one place may be called in
-another, as long as the call runs where the provider is.
-
-A function's client, `Fn.client(F)`, is a value: it needs no `yield*`.
-Its calls need `F` to be available (`Effect<result, error,
-Fn.Available<F>>`), so the requirement appears where a call is made. It
-carries `F`'s Schemas (`client.schemas`) and description, which is what
-a model needs to use it as a tool. Clients compose into new clients
-(`Fn.andThen`, `Fn.zip`, ...), and a client implements a definition:
-see [Composing functions](/docs/guides/composing-functions/).
+constructor argument, created on its first call. Equal arguments give the
+same actor, however their JSON is spelled. `Actor.create` makes a fresh
+actor each time, so it is an Effect you `yield*`, as is
+`Invocation.attach`.
+A singleton, an actor without `make`, is `Actor.client(D)()`.
 
 ## Calls
 
-A client has one call per method:
+A client has one call per method (a function's client is itself the
+call):
 
-- an `Effect<result, error>` for a method that streams nothing;
-- a `Channel<yields, error, result, receives>` for one that streams.
+- an `Effect<result, error, R>` for a method that streams nothing;
+- a Channel of its yields, error, result and receives for one that
+  streams, with the same `R` as its environment (Effect's seventh
+  Channel parameter).
 
-Run a streaming call with `effect/Channel`, for example
-`Ch.runForEach(c.watch(), show)`, `Ch.runCollect` or `Ch.runDrain`.
+`R` is what the call needs, below. Run a streaming call with
+`effect/Channel`, for example `Ch.runForEach(c.watch(), show)`,
+`Ch.runCollect` or `Ch.runDrain`.
 
 Calls that are one value also have:
 
@@ -68,10 +85,31 @@ Calls that are one value also have:
 
 Every actor method's call, streaming or not, has `submit(argument)`: it
 starts a durable invocation and gives its receipt, which
-`Invocation.attach` turns back into a call.
+`Invocation.attach` turns back into a call. An intercepted client's calls
+have no `submit`, since the interceptor is not part of the invocation.
 
 A trigger is kept in the store until its actor has applied it, so one
 acknowledged before a restart is applied after it.
+
+## What a call needs
+
+The client itself needs nothing; its calls do, so the requirement
+appears where a call is made:
+
+- a function's call needs the function to be **available**:
+  `Fn.AvailableOf<Fn.SignatureOf<typeof F>>`;
+- an actor's call needs the provider and the actor to be available:
+  `Actor.ClientNeeds<typeof D>`, which is
+  `ShemProvider | Actor.AvailableOf<typeof D>`. The actor is started (an
+  upsert's created) on its first call.
+
+Availability is **evidence** that an implementation backs the
+definition where the call runs. Local implementations provide it
+(`ShemProvider.host`, `Fn.implement`), and so does the provider for
+definitions implemented elsewhere (`ShemProvider.remote`). A program
+with an unmet need does not compile. A client made in one place may be
+called in another, as long as the call runs where its needs are met; a
+function client's needs can be bound first with `Fn.provide`.
 
 ## Actor ids
 
@@ -89,15 +127,6 @@ const saved = Schema.encodeSync(IdJson)(Actor.idOf(c))
 const c2 = Actor.attach(Counter)(Schema.decodeSync(IdJson)(saved))
 ```
 
-## Requirements
-
-A client needs its definition **available**: a requirement in the
-program's type, `Actor.Available<D>` or `Fn.Available<F>`. Local
-implementations meet it (`ShemProvider.host`, `Fn.implement`), and so does
-the provider for definitions implemented elsewhere
-(`ShemProvider.remote`). A program with an unmet requirement does not
-compile.
-
 ## Two forms
 
 An actor's interface has two equivalent forms. The **method form** is a
@@ -111,11 +140,24 @@ translate losslessly.
 [Turns](/docs/concepts/turns/#two-forms).
 
 :::note
+Inside an actor's handlers, `client(...)` is something else: it builds
+requests, which are outputs of a turn, not client values. See
+[Child actors](/docs/concepts/child-actors/#making-requests).
+:::
+
+:::note
 A call checks its argument against the definition when it runs. A call
 scheduled at an Invalid Date is a defect.
 :::
 
 ## See also
 
+- [How the pieces fit](/docs/concepts/pieces/) for composites, virtual
+  and physical, and materializing.
+- [Composing functions](/docs/guides/composing-functions/) and
+  [Composing actors](/docs/guides/composing-actors/) for the operators.
+- [Tools](/docs/guides/tools/) for a client given to a model.
+- [Policies and interception](/docs/guides/policies/) for intercepting a
+  client.
 - [Running](/docs/guides/running/) covers hosting and the provider.
 - [HTTP](/docs/guides/http/) calls actors from outside Effect.

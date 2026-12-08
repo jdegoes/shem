@@ -4,12 +4,13 @@ description: Turn Shem functions and actor methods into tools for a native harne
 ---
 
 A **tool** is something a model may call. In Shem, a tool is a function's
-definition, or an actor's method bound to an actor. One list of tools
+definition, a named client (`Fn.tool(client, { name })`, a composite
+included), or an actor's method bound to an actor. One list of tools
 serves both a native harness and Effect AI, and MCP servers plug in as
 functions too.
 
 ```ts
-// a tool: a function's definition, or an actor's method (bound here)
+// a tool: a function's definition, a named client, or a bound method
 const approve = Actor.tool(Approver.methods.approve, { to: approverId })
 const wsTools = Actor.tools(Workspace.Workspace)(Actor.idOf(ws),
   { exclude: ["upload"] })
@@ -48,7 +49,8 @@ The tool's Schemas are the client's. Its description is the one given,
 or else the client's. A call to the tool is a call of the client, and
 the handlers need what the client's calls need.
 
-A client tool is virtual, so `Fn.toolkit` and `Mcp.serve` take it but
+A client tool is [virtual](/docs/concepts/pieces/), so `Fn.toolkit` and
+`Mcp.serve` take it but
 `Harness.native` does not. A native harness is a durable actor, and its
 turns call functions by address so that each request can be logged and
 replayed. To give it a composite, materialize the composite first,

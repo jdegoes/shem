@@ -46,6 +46,22 @@ A list as the only argument is variadic: `Http.handler(A, B)`,
 `Fn.toolkit(F, G)`. Beside other arguments it is an array:
 `Cli.app([A, B], layer)`, `ShemProvider.remote({ actors: [A] })`.
 
+## When you name something
+
+A name is needed only where something enters a namespace that others look
+it up in:
+
+- a definition: `Fn.define(name, …)`, `Actor.define(name, …)`;
+- a tool given to a model: `Fn.tool(client, { name })`;
+- `before` and `after` functions: `Actor.before(D, "m", name)`,
+  `Actor.after(D, "m", name)`, `Actor.beforeAll(D, name)` and
+  `Actor.afterAll(D, name)`, which define functions.
+
+Composites (`Fn.andThen`, `Fn.zip`, ...), unions of actors
+(`Actor.taggedUnion`) and `Actor.fn` stay anonymous; materialize a
+composite to give it a definition's name. See
+[How the pieces fit](/docs/concepts/pieces/).
+
 ## Ending an invocation
 
 One verb per meaning, with a `For` form for invocations you serve rather

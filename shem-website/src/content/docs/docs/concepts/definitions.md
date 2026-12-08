@@ -8,6 +8,11 @@ actor: its name and the Schemas of the values it takes and gives. It says
 nothing about how the work is done, so callers depend on the definition
 alone.
 
+A definition is also an **address**: its name is how every process finds
+the same function or actor. So definitions do not compose. Clients do,
+and a composite of clients gets an address only when it implements a
+definition. See [How the pieces fit](/docs/concepts/pieces/).
+
 ```ts
 import { Schema } from "effect"
 import { Actor, Fn } from "shem"
@@ -99,3 +104,4 @@ declare module "shem/meta" {
 - [Implementations](/docs/concepts/implementations/) give definitions
   behavior.
 - [Clients](/docs/concepts/clients/) call them.
+- [How the pieces fit](/docs/concepts/pieces/) relates the three.

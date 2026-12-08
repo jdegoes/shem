@@ -68,6 +68,24 @@ yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
 Actor methods stream the same way. An invocation child yields with `emit`
 and hears its caller's elements in its `received` handler.
 
+## Handles and serving
+
+An actor **serves** the invocations of its methods: it is their callee.
+Each one it serves has a **handle**, a value that names it. A node's
+`serving` field holds the handles of its open invocations, by method and
+keyed by invocation id. With a handle, a later turn, or another method,
+can stream to the invocation or end it: `emitFor(h, v)`,
+`succeedFor(h, v)`, `failFor(h, e)` or `interrupt(h)`. When one ends
+in a way the actor did not make (not by its own `succeedFor`, `failFor`
+or `interrupt`), because its invocation child ended it or its caller
+interrupted it, the actor hears `served`.
+
+An invocation stays open past its first turn when an invocation child
+handles it, or when a one-turn method parks it with `park()`; see
+[Implementations](/docs/concepts/implementations/#parking). A handle kept
+in state takes its Schema from its method, `Fn.incomingSchema(D.methods.m)`,
+so `succeedFor` checks the result against that method.
+
 ## Interruption
 
 Interruption is an outcome, not a lost reply. An actor interrupts an

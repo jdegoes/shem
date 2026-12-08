@@ -31,6 +31,7 @@ export const Counter = Actor.define("counter", {
 
 const implement = `import { Effect, Schema } from "effect"
 import { Actor, Child, Fn } from "shem"
+import { Counter, Price } from "./define.js"
 
 // pure: a turn returns the next state and what to do
 export const counter = Actor.implement(Counter)({
@@ -46,12 +47,14 @@ export const counter = Actor.implement(Counter)({
   }
 })
 
-// effects live in functions, which run once per call
+// effects live in functions, outside the turn; keys make retries safe
 export const price = Fn.implement(Price)(({ item }) =>
   item === "tea" ? Effect.succeed(3) : Effect.fail("unknown item" as const))`
 
 const run = `import { Effect, Layer } from "effect"
 import { Actor, ShemProvider } from "shem"
+import { Counter } from "./define.js"
+import { counter } from "./implement.js"
 
 // every turn is saved; restart and pick up where you left off
 const env = ShemProvider.host(counter).pipe(
@@ -127,13 +130,13 @@ const pains = [
 
 const more = [
   { icon: "▢", title: "Workspaces", body: "Files and a shell for every agent: in memory, on disk, or in a remote sandbox.", href: withBase("/docs/guides/workspaces/") },
-  { icon: "⌥", title: "Tools and MCP", body: "Functions and actors' methods become tools. MCP servers become functions.", href: withBase("/docs/guides/tools/") },
+  { icon: "⌥", title: "Tools and MCP", body: "Functions, clients and actors' methods become tools. MCP servers become functions.", href: withBase("/docs/guides/tools/") },
   { icon: "↗", title: "HTTP and webhooks", body: "Serve actors and functions as endpoints, stream as NDJSON, and verify HMAC-signed webhooks.", href: withBase("/docs/guides/http/") },
   { icon: "❯", title: "Command line", body: "shem run calls an actor's method from a shell, with the meaning of an HTTP call.", href: withBase("/docs/guides/cli/") },
   { icon: "◎", title: "Receipts", body: "Submit an invocation, keep its receipt as data, attach to it from any process.", href: withBase("/docs/guides/durability/") },
   { icon: "◷", title: "Timers and schedules", body: "Durable timers that fire after a restart, and schedules built from them.", href: withBase("/docs/guides/policies/") },
   { icon: "⟲", title: "Policies and budgets", body: "Retries with derived keys, timeouts, and budgets that model turns spend.", href: withBase("/docs/guides/policies/") },
-  { icon: "⧉", title: "Interceptors", body: "Wrap any function, a model's turns included, to log, redact or answer.", href: withBase("/docs/guides/policies/") },
+  { icon: "⧉", title: "Composition", body: "Compose clients into new ones, with laws, and intercept functions, actors and clients.", href: withBase("/docs/concepts/pieces/") },
   { icon: "≋", title: "Two forms", body: "Every actor speaks a message form and a method form, translated losslessly.", href: withBase("/docs/concepts/turns/") }
 ]
 
@@ -152,7 +155,7 @@ const faqs = [
   },
   {
     q: "Do I need to know Effect?",
-    a: "It helps. Shem's programs are Effects, its implementations are Layers, and its values are Effect Schemas. If you know Effect.gen and Layer, you know enough to start."
+    a: "It helps. Shem's programs are Effects, its function implementations are Layers, and its values are Effect Schemas. If you know Effect.gen and Layer, you know enough to start."
   },
   {
     q: "How is an agent an actor?",

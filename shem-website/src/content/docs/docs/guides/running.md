@@ -22,12 +22,14 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
 
 ## Availability
 
-Typed code needs only definitions. When a program calls a function's
-client, `Fn.client(Price)(…)`, or gets an actor's, `Actor.client(Counter)`,
-its type gains a requirement:
-`Fn.Available<F>` for a function, `Actor.Available<D>` for an actor. A
-requirement is **evidence** that an implementation backs the definition
-where the program runs.
+Typed code needs only definitions. Getting a client adds nothing; when a
+program calls one, `Fn.client(Price)(…)` or `Actor.client(Counter)(…).next()`,
+the call's type gains a requirement:
+`Fn.AvailableOf<Fn.SignatureOf<typeof Price>>` for a function, and
+`Actor.ClientNeeds<typeof Counter>` (the provider and
+`Actor.AvailableOf<typeof Counter>`) for an actor. Availability is
+**evidence** that an implementation backs the definition where the call
+runs.
 
 Three kinds of Layer provide that evidence:
 

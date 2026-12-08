@@ -1,5 +1,5 @@
 ---
-title: Policies
+title: Policies and interception
 description: Retries, timeouts, budgets, timers, interceptors and permissions for functions and model turns.
 ---
 
@@ -93,7 +93,9 @@ past the start of 2189, `Infinity` included, never ends.
 
 ## Interceptors
 
-An **interceptor** applies to what it is given:
+An **interceptor** applies to what it is given
+([How the pieces fit](/docs/concepts/pieces/) defines physical and
+virtual):
 
 - `Fn.intercept(F, around)(implementation)` wraps an implementation's
   Layer and returns a new one. This is **physical**: every caller of
@@ -138,17 +140,22 @@ at once:
 
 ```ts
 const doubled = Actor.intercept(Counter, {
-  add: (argument, _next, call) => call({ n: argument.n * 2 }) })(client)
-const traced = Actor.interceptAll(Counter, (message, next) =>
-  Effect.andThen(Effect.log(message._tag), next))(client)
+  add: (argument, _next, call) => call({ by: argument.by * 2 }) })(client)
+const made: Array<string> = []
+const tagged = Actor.interceptAll(Counter, (message, next) => {
+  made.push(message._tag)   // when a call is made, not each time it runs
+  return next
+})(client)
 ```
 
 `Actor.intercept` takes a partial record, and a method left out passes
 through. `Actor.interceptAll`'s interceptor is parametric in the
-message, so each message keeps its own result type. An intercepted call
-that answers one value keeps `trigger` and `schedule`, which run the
-intercepted call in this process. It has no `submit`, because a receipt
-names an invocation of the actor, and the interceptor is not one.
+message, so each message keeps its own result type: it may observe the
+message, as above, but changes an answer only by its tag, with a cast.
+An intercepted call that answers one value keeps `trigger` and
+`schedule`, which run the intercepted call in this process. It has no
+`submit`, because a receipt names an invocation of the actor, and the
+interceptor is not one.
 
 The laws, checked in `test/intercept-clients.ts`:
 

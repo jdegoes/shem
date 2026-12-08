@@ -73,11 +73,12 @@ export default defineConfig({
           label: "Concepts",
           items: pages([
             { label: "Definitions", slug: "docs/concepts/definitions" },
-            { label: "Implementations", slug: "docs/concepts/implementations" },
             { label: "Invocations", slug: "docs/concepts/invocations" },
             { label: "Clients", slug: "docs/concepts/clients" },
-            { label: "Child actors", slug: "docs/concepts/child-actors" },
             { label: "Turns and consistency", slug: "docs/concepts/turns" },
+            { label: "Implementations", slug: "docs/concepts/implementations" },
+            { label: "How the pieces fit", slug: "docs/concepts/pieces" },
+            { label: "Child actors", slug: "docs/concepts/child-actors" },
             { label: "Values and Schemas", slug: "docs/concepts/values" }
           ])
         },
@@ -94,7 +95,7 @@ export default defineConfig({
             { label: "Tools and MCP", slug: "docs/guides/tools" },
             { label: "Durability and receipts", slug: "docs/guides/durability" },
             { label: "Idempotency keys", slug: "docs/guides/idempotency" },
-            { label: "Policies, timers, budgets", slug: "docs/guides/policies" },
+            { label: "Policies and interception", slug: "docs/guides/policies" },
             { label: "HTTP and webhooks", slug: "docs/guides/http" },
             { label: "The command line", slug: "docs/guides/cli" },
             { label: "Patterns", slug: "docs/guides/patterns" }

@@ -7,7 +7,8 @@ An actor reaches the world by making requests, and each request is handled
 by a **child actor**: a part of the actor's state that is itself an actor,
 with its own state, handlers and outcome. Children are how an actor waits
 for a function, calls another actor, runs one invocation per call, or moves
-between modes.
+between modes. To hold a call open without a child, a one-turn method can
+[park](/docs/concepts/implementations/#parking) its invocation instead.
 
 ```ts
 const shop = Actor.implement(Shop)({
@@ -61,6 +62,10 @@ on: {
 }
 ```
 
+An actor's methods are slots too: each holds the invocations it serves.
+So a child may not share its name with a method; `Actor.implement`
+refuses one that does.
+
 ## Kinds of child
 
 - An **invocation child** handles one invocation of the actor's method,
@@ -73,7 +78,9 @@ on: {
 
 ## Making requests
 
-In a handler, `client` builds requests. The outcome arrives at the child
+In a handler, `client` builds requests. These are outputs of the turn,
+descriptions of invocations, not the [client values](/docs/concepts/clients/)
+that Effect code calls. The outcome arrives at the child
 that requests that method or function:
 
 ```ts

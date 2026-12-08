@@ -33,6 +33,11 @@ Channel if the function streams. The result is a **Layer**: provide it to
 each host that calls the function, or merge it into the whole environment
 so plain Effect code can call it too.
 
+A client can be an implementation too, since it takes an argument and
+gives an Effect: `Fn.implement(Quote)(quote)` gives a composite of
+clients the address `Quote`. This is **materializing**; see
+[How the pieces fit](/docs/concepts/pieces/).
+
 A function that yields returns a Channel of its elements. One that
 receives reads what its caller sends. A caller sends no end of input, so a
 receiving function decides when it has heard enough. `Fn.fold` covers the
@@ -59,16 +64,16 @@ is a compile error: `"nxt" is not a method of counter`.
 
 ## One-turn methods
 
-A plain handler in `methods` is a **one-turn method**: it is invoked,
-handled and ended in a single turn. It sees `state`, `argument` and
+A plain handler in `methods` is a **one-turn method**: it is invoked
+and handled in a single turn. It sees `state`, `argument` and
 `caller`, and returns its outputs, or `{ state, do }` to change state too.
 
 ```ts
 next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] })
 ```
 
-A one-turn method always ends in its turn. A void method, such as `add`,
-ends by itself, with no `succeed`.
+A one-turn method ends in its turn, unless it parks its invocation
+(below). A void method, such as `add`, ends by itself, with no `succeed`.
 
 ## Invocation child actors
 
@@ -93,8 +98,36 @@ buy: Child.invocation(Shop.methods.buy, {
 
 Without a `state` of its own, an invocation child holds its argument as its
 state. An invocation child with no handlers stays open until another method
-ends it with `succeedFor`. A one-turn method does the same with `park()`:
-its invocation goes on exactly as such a child would hold it.
+ends it with `succeedFor`.
+
+## Parking
+
+A one-turn method may output `park()` to keep its invocation open past
+its turn. The invocation goes on exactly as an invocation child with no
+handlers would hold it: its **handle** is in `serving[m]`, a later turn
+ends it or streams to it with `succeedFor` or `emitFor`, and an end the
+actor did not make (its caller interrupting) is heard by `on.served[m]`.
+The turn that parks may change state too, so a call can be remembered
+and parked at once, for batching, coalescing or rate limits:
+
+```ts
+approve: ({ state, argument, caller, park }) =>
+  ({ state: { ...state, [caller.id]: argument.what }, do: [park()] })
+```
+
+Parking and ending one invocation in the same turn is a defect, and the
+end stands. A parked invocation is durable, as an invocation child's is.
+[Invocations](/docs/concepts/invocations/#handles-and-serving) explains
+handles.
+
+## Interception
+
+An implementation can be wrapped without changing it. `Fn.intercept(F,
+around)(implementation)` wraps a function's Layer, and
+`Actor.intercept(D, { m: { before, after } })(implementation)` runs
+functions before and after an actor's method. Both are **physical**:
+every caller sees them. See [Policies and
+interception](/docs/guides/policies/#interceptors).
 
 ## Outcomes
 
@@ -104,7 +137,10 @@ first, then `interrupted`.
 
 :::caution[Handlers are pure]
 The engine may run a handler more than once for a turn, to replay or to
-compute effects. Put side effects in functions, which run once per call.
+compute effects. Put side effects in functions: they run outside the
+turn and are not replayed. A request may still be delivered more than
+once, so a function makes its side effects happen once with its
+[idempotency key](/docs/guides/idempotency/).
 :::
 
 ## See also
@@ -113,3 +149,5 @@ compute effects. Put side effects in functions, which run once per call.
   and operation.
 - [Child actors](/docs/concepts/child-actors/) explains `Child.one`,
   `linked`, `many` and `modes`.
+- [How the pieces fit](/docs/concepts/pieces/) relates implementations to
+  definitions and clients.

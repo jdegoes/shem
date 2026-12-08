@@ -76,7 +76,8 @@ To send elements to a receiving call, pipe a Channel of them into it with
 `Ch.runForEach`:
 
 ```ts
-yield* Ch.runForEach(counter.watch(), (n) => Effect.log(n))
+yield* Ch.runForEach(Actor.client(Counter)({ start: 0 }).watch(),
+  (n) => Effect.log(n))
 ```
 
 ## Streaming methods

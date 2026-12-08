@@ -40,7 +40,9 @@ about itself and its children:
 - it started (`start`);
 - an element arrived on its own invocation (`received`);
 - a child yielded an element (`yielded`);
-- a child ended (`done`), or an invocation it serves ended (`served`);
+- a child ended (`done`), or an invocation it
+  [serves](/docs/concepts/invocations/#handles-and-serving) ended in a
+  way it did not make (`served`);
 - it is stopping (`stopping`).
 
 The handler context's `input` field holds it.
@@ -56,8 +58,11 @@ saved with the open routes, so a restart resumes from the last turn.
 
 Handlers are pure. The engine may run one more than once for a turn, to
 replay or to compute effects, so a side effect in a handler could happen
-twice or never. Side effects belong in functions, which run once per call.
-A request in `do` describes an invocation; it happens outside the actor.
+twice or never. Side effects belong in functions, which run outside the
+turn and are not replayed. A request is delivered at least once, so a
+function with side effects uses its
+[idempotency key](/docs/guides/idempotency/) to make them happen once. A
+request in `do` describes an invocation; it happens outside the actor.
 
 ## Per-actor consistency
 

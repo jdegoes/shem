@@ -46,8 +46,8 @@ The package is private and unpublished. Build it from `shem` as the
 
 | File | Contents |
 | --- | --- |
-| `Fn.ts` | `define`, `implement`, composition operators, `client`, ... |
-| `Actor.ts` | `define`, `implement`, `attach`, `fn`, `taggedUnion`, ... |
+| `Fn.ts` | functions: define, implement, call, compose, intercept |
+| `Actor.ts` | actors: define, implement, call, compose, intercept |
 | `Child.ts` | `one`, `linked`, `many`, `modes`; `invocation`, ... |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |
 | `Meta.ts` | provider metadata, extended by declaration merging |
@@ -66,6 +66,19 @@ The package is private and unpublished. Build it from `shem` as the
 | `Cli.ts` | `shem run` (`shem/cli`, the `shem` command) |
 | `Mcp.ts` | MCP both ways, through Effect AI |
 | `index.ts`, `core.ts` | the main and foundation entry points |
+
+### `Fn` and `Actor` at a glance
+
+- `Fn`: `define`, `implement`, `client`; the composition operators
+  `andThen`, `orElse`, `race`, `zip`, `map`, `mapInput`, `taggedUnion`,
+  `cases`, `provide`; `intercept`; `tool` and `toolkit`; `fold`; and the
+  handle Schemas `incomingSchema` and `outgoingSchema`.
+- `Actor`: `define`, `implement`; `client`, `create`, `attach`, `upsert`,
+  `idOf`, `idSchema`; `fn`, `taggedUnion`, `cases`; `intercept`,
+  `interceptAll`, `before`, `after`, `beforeAll`, `afterAll`; `tool` and
+  `tools`; `messages`, `messageSchema`, `messageClient`, `methodClient`;
+  `requirements`.
+- `Invocation`: `attach` and `receiptSchema`, for receipts.
 
 ## Internal modules
 

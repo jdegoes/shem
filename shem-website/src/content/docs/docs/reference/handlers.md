@@ -31,13 +31,15 @@ defect, and the invocation it belongs to ends as interrupted.
 | `received` | (invocation, request) an element arrived on my own invocation |
 | `yielded.<child>` | a child yielded an element |
 | `done.<child>` | an unlinked child ended |
-| `served.<method>` | (actor) an invocation of my method ended |
+| `served.<method>` | (actor) one I serve ended in a way I did not make |
 | `stopping` | (not the actor) I am being removed: my last turn |
 | `methods.<method>` | (actor) a one-turn method was invoked |
 
 `done` and `served` carry `ok` with `result`, or `ok: false` with `error`
-or `interrupted`. An actor's `on.start` runs once, when it is created, not
-when it is restored.
+or `interrupted`. `served` is heard when an invocation the actor serves
+ends in a way it did not make (not by its own `succeedFor`, `failFor` or
+`interrupt`): by its invocation child, or by its caller interrupting. An
+actor's `on.start` runs once, when it is created, not when it is restored.
 
 A handler that could never run is refused when the implementation is
 built: `received` where nothing is received, an actor's own `stopping` or
@@ -57,7 +59,7 @@ one-turn method's invocations are served too, once parked.
 | `serving` | (actor) handles of my open invocations, by method |
 | `scope` | What my ancestors provide |
 | `self` | My actor's id |
-| `client` | Builds requests: `client(id).m(argument)`, `client(F)(argument)` |
+| `client` | Builds requests, outputs of the turn (not [client values](/docs/concepts/clients/)): `client(id).m(argument)`, `client(F)(argument)` |
 
 An invocation gets its argument through `init`, or, without a `state`, as
 its state. The context also holds the operations below.

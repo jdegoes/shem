@@ -18,7 +18,7 @@ import { Schema } from "effect"
 import { Actor, Fn } from "shem"
 
 const add = Actor.fn(Counter, "add")    // a client: { to, argument } in
-yield* add({ to: counterId, argument: { n: 2 } })   // needs a provider and Counter
+yield* add({ to: counterId, argument: { by: 2 } })  // needs a provider and Counter
 ```
 
 `Actor.fn(D, "m")` is a client whose argument is `{ to, argument }`:
@@ -27,13 +27,16 @@ method's, and its Schemas are built from the method's and the actor's
 id Schema. Its calls need `ShemProvider` and the actor to be available,
 hosted here or reached remotely.
 
-Because the argument names the actor, the client is anonymous, like any
+Because the argument names the actor, the client is anonymous, like a
 composite. To fix the actor, compose with `Fn.mapInput`:
 
 ```ts
 const addToA = Fn.mapInput(add, Schema.Number,
-  (n) => ({ to: a, argument: { n } }))
-const both = Fn.zip(getA, getB)         // two actors' counts, asked at once
+  (n) => ({ to: a, argument: { by: n } }))
+const next = Actor.fn(Counter, "next")
+const nextOf = (id: typeof a) =>
+  Fn.mapInput(next, Schema.Void, () => ({ to: id, argument: undefined }))
+const both = Fn.zip(nextOf(a), nextOf(b))   // two actors' counts, at once
 ```
 
 ## A function by a method
@@ -42,9 +45,9 @@ A method's client, composed, is an implementation of a function:
 
 ```ts
 const deposit = Fn.implement(Deposit)(Fn.mapInput(add,
-  Schema.Struct({ n: Schema.Number }), (x) => ({ to: counterId, argument: x })))
+  Schema.Struct({ by: Schema.Number }), (x) => ({ to: counterId, argument: x })))
 const routed = Fn.implement(Routed)(Fn.mapInput(add, RoutedArgument,
-  (x) => ({ to: x.who === "a" ? a : b, argument: { n: x.n } })))
+  (x) => ({ to: x.who === "a" ? a : b, argument: { by: x.n } })))
 ```
 
 Each call of `Deposit` is a call of `add` on the actor the argument

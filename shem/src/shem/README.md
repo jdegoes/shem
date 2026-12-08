@@ -202,8 +202,10 @@ const program = Effect.gen(function* () {
   that does not conform (1.5 for a `Schema.Int`) is a defect; so is a
   result, error or element that does not, local implementation or remote.
   A call scheduled at an Invalid Date is a defect too.
-- A client has one call per method: an `Effect<result, error>`, or a
-  `Channel<yields, error, result, receives>` if the method streams. Calls
+- A client has one call per method: an `Effect<result, error, R>`, or a
+  `Channel` of its yields, error, result and receives (its environment
+  `R`, the seventh parameter) if the method streams; `R` is what the call
+  needs. Calls
   that are one value also have `trigger` and `schedule`. A `yields` or
   `receives` typed never streams nothing: `Schema.Never`, an empty union
   or enum, a template with a part that is never, or a suspension of one
@@ -217,7 +219,8 @@ const program = Effect.gen(function* () {
   actor, stays an Effect of a client. A malformed id is a defect of each
   call.
 - `Fn.client(F)` is a value: no `yield*`. Its calls need `F` available
-  (`Effect<result, error, Fn.Available<F>>`), so the requirement shows
+  (`Effect<result, error, R>` with `R` being
+  `Fn.AvailableOf<Fn.SignatureOf<typeof F>>`), so the requirement shows
   where a call is made, and a client may be made anywhere. It carries
   `F`'s Schemas (`client.schemas`) and description.
 - `Actor.idOf(client)` is its actor id; `Actor.messageClient(D)(client)`
@@ -232,7 +235,11 @@ const program = Effect.gen(function* () {
 | an actor whose id I have | `Actor.attach(D)(id)` | a client |
 | the id for an argument (no call) | `Actor.upsert(D)(argument)` | an id |
 | a function | `Fn.client(F)` | a client |
-| a submitted invocation back | `Invocation.attach(D)(receipt)` | a call |
+| a method, as a function | `Actor.fn(D, "m")` | a function client |
+| function clients composed | `Fn.andThen`, `Fn.zip`, ... | a function client |
+| actors' clients, joined | `Actor.taggedUnion({ a, b })` | a union of them |
+| a client, intercepted | `Fn.intercept`, `Actor.intercept` | a client |
+| a submitted call | `Invocation.attach(D)(receipt)` | an Effect of a call |
 
 ## Running: availability and the provider
 
@@ -247,8 +254,9 @@ const env = Layer.mergeAll(
 Effect.runPromise(program.pipe(Effect.provide(env)))
 ```
 
-- Typed code needs only definitions. `Fn.Available<F>` and
-  `Actor.Available<D>` are requirements, met by local implementations
+- Typed code needs only definitions. A function's availability,
+  `Fn.AvailableOf<Fn.SignatureOf<typeof F>>`, and an actor's,
+  `Actor.AvailableOf<typeof D>`, are requirements, met by local implementations
   (`Fn.implement`, `ShemProvider.host`) or by the provider for
   definitions implemented elsewhere (`ShemProvider.remote`), which finds
   the implementation backing each definition or fails the Layer with
@@ -767,9 +775,9 @@ the argument:
 ```ts
 const add = Actor.fn(Counter, "add")
 const addToA = Fn.mapInput(add, Schema.Number,
-  (n) => ({ to: a, argument: { n } }))
+  (n) => ({ to: a, argument: { by: n } }))
 const deposit = Fn.implement(Deposit)(Fn.mapInput(add, DepositArgument,
-  (x) => ({ to: x.who === "a" ? a : b, argument: { n: x.n } })))
+  (x) => ({ to: x.who === "a" ? a : b, argument: { by: x.n } })))
 ```
 
 Both behave as the actor's client does (`test/compose-actors.ts`); a
@@ -1057,7 +1065,9 @@ end, or interrupt, a handle its ancestors hold.
 
 Handlers are pure: the engine may run one more than once for a turn (to
 replay, to compute effects), so side effects belong in functions, which
-run once per call. Calls to other actors by id are not needs (an actor
+run outside the turn and are not replayed (a request is delivered at
+least once, so a function with side effects uses its idempotency key).
+Calls to other actors by id are not needs (an actor
 may live in another process or component); an actor type that is never
 hosted holds its wires, and the provider warns.
 

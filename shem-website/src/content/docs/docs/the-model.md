@@ -33,6 +33,23 @@ computation outside actors; a **function implementation** executes it.
 Callers need only definitions. Implementations are supplied where the
 program runs, and a missing one is a compile error.
 
+## Clients and composition
+
+A **client** is a value you call, typed from a definition. Its calls need
+what they reach to be available where they run. A definition is an
+address and does not compose; clients do. Function clients compose with
+operators such as `Fn.andThen` into a **composite**, and actor clients
+join with `Actor.taggedUnion` into a **union**. Both are **virtual**,
+with no name and nothing deployed. Implementing a function's
+definition with a composite, `Fn.implement(F)(composite)`,
+**materializes** it: it becomes a named function, **physical**, deployed
+like any other.
+
+An **interceptor** wraps calls without changing what they reach:
+virtually on a function client or one actor's client, physically on an
+implementation. See
+[How the pieces fit](/docs/concepts/pieces/).
+
 ## Invocations
 
 Calling a method or a function opens an **invocation**. It has one
@@ -90,7 +107,11 @@ do not name it.
 | child actor | Part of an actor's state that is itself an actor |
 | mode | One state of an actor's state machine; one is active at a time |
 | actor id | The name of one concrete actor, local or remote |
-| client | How Effect code calls an actor or function |
+| client | A value you call, typed from a definition; clients compose |
+| composite | A function client built from function clients |
+| virtual, physical | Seen through one client, or deployed for all callers |
+| materialize | Give a composite an address: `Fn.implement(F)(client)` |
+| interceptor | Wraps calls: on a client, or on an implementation |
 | provider | The platform that hosts actors and keeps their state |
 
 The [glossary](/docs/reference/glossary/) has the full list.

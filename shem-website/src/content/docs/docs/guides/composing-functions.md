@@ -20,7 +20,9 @@ const piped = pipe(parse, Fn.andThen(price))  // the same, piped
 yield* quote({ text: "tea" })                 // needs Parse and Price available
 ```
 
-A composite is **virtual**: nothing is deployed and nothing is named.
+A composite is **virtual**: nothing is deployed and nothing is named
+([How the pieces fit](/docs/concepts/pieces/) defines virtual and
+physical).
 It runs where it is called, and each part runs wherever it is
 implemented, here or in another process.
 
@@ -92,8 +94,8 @@ success, on each error and on interruption.
   the composed functions. `mapInput` keeps the same laws, applied in
   reverse order.
 - `Fn.cases(Fn.taggedUnion(r))` gives back `r`'s clients.
-- Materializing changes nothing: `Fn.client(Fn.implement(F)(c))`'s calls
-  behave as `c`'s.
+- Materializing changes nothing: with `Fn.implement(F)(c)` provided,
+  `Fn.client(F)`'s calls behave as `c`'s.
 
 ## Choosing among functions
 
@@ -148,5 +150,5 @@ const bound = Fn.provide(price, ctx)          // its calls need nothing
 - [Composing actors](/docs/guides/composing-actors/) for `Actor.fn`,
   which makes a client of an actor's method.
 - [Tools and MCP](/docs/guides/tools/) to give a function to a model.
-- [Policies, timers, budgets](/docs/guides/policies/) for
+- [Policies and interception](/docs/guides/policies/) for
   `Fn.intercept`, which wraps one function rather than combining two.

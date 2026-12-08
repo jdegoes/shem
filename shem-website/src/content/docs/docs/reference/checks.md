@@ -91,6 +91,22 @@ hundreds of characters. Its last lines say what is wrong:
   error type than the function's.
 - A tool name used twice.
 
+## Composition and interception
+
+- A definition given where a client is expected:
+  `Fn.andThen(Parse, Price)`; compose `Fn.client(Parse)` instead.
+- Parts that do not fit: in `andThen`, a first result the second does not
+  take; in `orElse` and `race`, different arguments or results; in `zip`,
+  different arguments; a streaming part.
+- A composite's call run without its parts available.
+- A client that does not fit the definition it implements: an argument
+  it does not take, or a result or error the definition may not give.
+- A client tool (`Fn.tool`) given to `Harness.native`, which calls
+  functions by address: materialize it and list the definition instead.
+- A child that shares its name with a method (refused when built too).
+- An `around` given an actor's implementation, which is intercepted by
+  `before` and `after` functions instead (refused when built too).
+
 ## Checked when built
 
 Some mistakes are visible only to the run time, and Shem refuses them when
@@ -98,7 +114,9 @@ the implementation, Layer or node is built. Among them:
 
 - a different definition hosted under a name already hosted;
 - two children awaiting one name with different signatures;
-- a handler that could never run.
+- a handler that could never run;
+- a method handled by an invocation child, intercepted on the
+  implementation (its turn is the child's).
 
 ## Limits of the checks
 
