@@ -16,19 +16,24 @@
  * which fork it in this process, as a composite's do; an intercepted actor call has no `submit` (a receipt names an
  * invocation of the actor, and the interceptor is not one).
  *
- * Physical interception of an actor (installed with its implementation, catching messages sent from inside turns) is
- * not offered: an actor's implementation is a pure turn machine, so an effectful interceptor there needs the engine
- * to log its answer (decision 347).
+ * An actor's methods intercepted on its implementation (physical: installed with it, catching messages sent from
+ * inside turns too) run between two functions, `before` and `after` (`Actor.before`, `Actor.after`): see
+ * intercept-physical.ts (decision 349). `{ before, after }` intercepts a client too; an `around` intercepts a client
+ * only, since a method's turn changes the actor's state and cannot be run again as `next` may be.
  */
-import { Effect, Layer, Schema } from "effect"
+import { Cause, Effect, Layer, Schema } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import type { ActorDefinitionBase, ActorId } from "./actor.js"
-import type { Fn, Signature, SignatureOf } from "./function.js"
+import type { Fn, Sig, Signature, SignatureOf } from "./function.js"
 import type { ArgsAll, ArgsOf, ArgumentsOfSigs } from "./actor.js"
 import type { Call, MessageOf, NotUnion, SignatureOfMessage, Streams } from "./forms.js"
 import type { AnyClient, Client, ClientNeeds, FnClient, Implementation as _I, ProvidedFn } from "./launch.js"
 import { intercept as interceptImplementation, oneValueClient } from "./launch.js"
+import { fnClient } from "./launch.js"
+import type { FnAvailableOf } from "./launch.js"
+import { after as afterDef, afterAll as afterAllDef, before as beforeDef, beforeAll as beforeAllDef, interceptImplementation as interceptActorImplementation, oneValueMethods } from "./intercept-physical.js"
+import type { AnyActorImpl } from "./implement.js"
 
 type Around<Sg extends Signature, R, R2> = (argument: Sg["argument"], next: Call<Sg, R>, call: (...argument: ArgsOf<Sg["argument"]>) => Call<Sg, R>) => Call<Sg, R | R2>
 const never = (s: Schema.Top) => s.ast._tag === "Never"
@@ -93,15 +98,40 @@ type MethodCallV<Sg extends Signature, R> = ((...argument: ArgsAll<Sg["argument"
 export type InterceptedClient<D extends ActorDefinitionBase<any, any, any>, R = ClientNeeds<D>> =
   { readonly [K in keyof D["methods"] & string]: MethodCallV<MethodSig<D, K>, R> } & { readonly [ID]: ActorId<D["name"], D> }
 type ActorClientLike<D extends ActorDefinitionBase<any, any, any>> = Client<D> | InterceptedClient<D, any>
-type RecordArounds<D extends ActorDefinitionBase<any, any, any>, R2> = { readonly [K in keyof D["methods"] & string]?: Around<MethodSig<D, K>, any, R2> }
+/** A method's `before`: a function from its argument to its argument, failing as it fails (`Actor.before`). */
+export type BeforeSig<D extends ActorDefinitionBase<any, any, any>, K, N extends string = string> = Sig<N, "", MethodSig<D, K>["argument"], MethodSig<D, K>["argument"], MethodSig<D, K>["error"], never, never>
+/** What a method's `after` is given: the argument it ran with, and its outcome. */
+export type AfterArgument<Sg extends Signature> =
+  | { readonly argument: Sg["argument"]; readonly ok: true; readonly result: Sg["result"] }
+  | { readonly argument: Sg["argument"]; readonly ok: false; readonly error: Sg["error"] }
+/** A method's `after`: a function from its argument and outcome to its answer (`Actor.after`). */
+export type AfterSig<D extends ActorDefinitionBase<any, any, any>, K, N extends string = string> = Sig<N, "", AfterArgument<MethodSig<D, K>>, MethodSig<D, K>["result"], MethodSig<D, K>["error"], never, never>
+/** A method intercepted by functions, on an implementation (physical) or a client (virtual). */
+export interface BeforeAfter<D extends ActorDefinitionBase<any, any, any>, K> {
+  readonly before?: Fn<BeforeSig<D, K, any>>
+  readonly after?: Streams<MethodSig<D, K>> extends true ? never : Fn<AfterSig<D, K, any>>
+}
+type MethodSpec<D extends ActorDefinitionBase<any, any, any>, K, R2> = Around<MethodSig<D, K>, ClientNeeds<D>, R2> | BeforeAfter<D, K>
+type RecordArounds<D extends ActorDefinitionBase<any, any, any>, R2> = { readonly [K in keyof D["methods"] & string]?: MethodSpec<D, K, R2> }
+/** The functions a record of `{ before, after }` calls, as an implementation's needs. */
+type SpecNeeds<A> = { [K in keyof A]: A[K] extends { readonly before?: infer B; readonly after?: infer F } ? FnNeed<B> | FnNeed<F> : never }[keyof A]
+type FnNeed<F> = F extends Fn<infer Sg> ? FnAvailableOf<Sg> : never
+/** What a record's `around`s need beyond the calls they wrap. */
+type AroundNeeds<A> = { [K in keyof A]: A[K] extends (...a: never) => infer C ? (C extends Effect.Effect<any, any, infer R> ? R : C extends Channel.Channel<any, any, any, any, any, any, infer R> ? R : never) : never }[keyof A]
+/** Whether every method's interception is `{ before, after }`: then an implementation may be intercepted too. */
+type AllBeforeAfter<A> = { [K in keyof A]: A[K] extends (...a: never) => unknown ? false : true }[keyof A] extends true ? true : [keyof A] extends [never] ? true : false
 /** An interceptor of every message: parametric in the message, so each answers at its own type. */
 export type AroundAll<D extends ActorDefinitionBase<any, any, any>, R2> = <M extends MessageOf<D>>(message: M, next: Call<SignatureOfMessage<M>, any>) => Call<SignatureOfMessage<M>, any | R2>
 
 const ID_KEY = Symbol.for("shem/actor-id")
-const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, aroundOf: (tag: string) => ((argument: unknown, next: unknown, call: Call1) => unknown) | undefined) =>
+const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, aroundOf: (tag: string) => ((argument: unknown, next: unknown, call: Call1) => unknown) | undefined,
+  physical?: () => Readonly<Record<string, { readonly before?: never; readonly after?: never }>>) =>
   (client: unknown): unknown => {
-    if (Layer.isLayer(client) || (client as { role?: string } | null)?.role === "actor")
-      throw new Error(`${where}: an actor's implementation cannot be intercepted (physical actor interception is not offered, decision 347); intercept a client`)
+    if ((client as { role?: string } | null)?.role === "actor") {
+      if (physical === undefined) throw new Error(`${where}: an around intercepts a client; an implementation is intercepted by { before, after } functions (a method's turn changes the actor's state, so it cannot be run again as next may be, decision 349)`)
+      return interceptActorImplementation(where, d, physical(), client)
+    }
+    if (Layer.isLayer(client)) throw new Error(`${where}: give an actor's client, or its implementation (not a Layer)`)
     if (typeof client !== "object" || client === null || !(ID_KEY in client)) throw new Error(`${where}: give an actor's client (Actor.client, Actor.attach or Actor.create)`)
     const out: Record<string | symbol, unknown> = { [ID_KEY]: (client as Record<symbol, unknown>)[ID_KEY] }
     for (const [tag, m] of Object.entries(d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top> & { yields: Schema.Top; receives: Schema.Top }; description?: string }>)) {
@@ -119,20 +149,99 @@ const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, ar
  * Intercept an actor's methods, each by its own interceptor (the record form; a method left out is not
  * intercepted): `Actor.intercept(Desk, { quote: around })(client)` is the client with `quote` intercepted (virtual).
  */
-export const actorIntercept = <D extends ActorDefinitionBase<any, any, any>, R2 = never>(d: D, arounds: RecordArounds<D, R2>): NotUnion<D, (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | R2>> => {
+export const actorIntercept = <D extends ActorDefinitionBase<any, any, any>, A extends RecordArounds<D, any>>(d: D, arounds: A): NotUnion<D, AllBeforeAfter<A> extends true ? {
+  <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/needs"?: SpecNeeds<A> }
+  (client: ActorClientLike<D>): InterceptedClient<D, ClientNeeds<D> | SpecNeeds<A>>
+} : (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | SpecNeeds<A> | Exclude<AroundNeeds<A>, ClientNeeds<D>>>> => {
   if ((d as { kind?: string })?.kind !== "actor") throw new Error(`Actor.intercept: give an actor's definition`)
-  for (const k of Object.keys(arounds ?? {})) {
+  const specs = (arounds ?? {}) as Record<string, unknown>
+  for (const k of Object.keys(specs)) {
     if (!Object.hasOwn(d.methods, k)) throw new Error(`Actor.intercept: ${d.name} has no method ${k}`)
-    if (typeof (arounds as Record<string, unknown>)[k] !== "function") throw new Error(`Actor.intercept: the interceptor of ${k} is not a function`)
+    const v = specs[k]
+    if (typeof v === "function") continue
+    if (typeof v !== "object" || v === null) throw new Error(`Actor.intercept: the interceptor of ${k} is neither a function nor { before, after }`)
+    for (const key of Object.keys(v)) if (key !== "before" && key !== "after") throw new Error(`Actor.intercept: the interceptor of ${k} has ${key}; give before, after`)
+    for (const kind of ["before", "after"] as const) {
+      const f = (v as Record<string, unknown>)[kind]
+      if (f !== undefined && (typeof f !== "object" || f === null || (f as { kind?: string }).kind !== "function")) throw new Error(`Actor.intercept: ${k}.${kind} is not a function's definition (Actor.${kind}(${d.name}, "${k}", name))`)
+    }
   }
-  return interceptActor("Actor.intercept", d, (tag) => Object.hasOwn(arounds, tag) ? (arounds as unknown as Record<string, never>)[tag] : undefined) as never
+  const allSpecs = Object.values(specs).every((v) => typeof v !== "function")
+  return interceptActor("Actor.intercept", d, (tag) => {
+    if (!Object.hasOwn(specs, tag)) return undefined
+    const v = specs[tag]
+    return typeof v === "function" ? v as never : beforeAfterAround(v as { before?: Fn<any>; after?: Fn<any> })
+  }, allSpecs ? () => specs as never : undefined) as never
 }
+/** `{ before, after }` on a client (virtual): before, the call with what it answers, then after on its outcome. */
+const beforeAfterAround = (spec: { before?: Fn<any>; after?: Fn<any> }) => (argument: unknown, _next: unknown, call: Call1): unknown => {
+  const before = spec.before === undefined ? undefined : fnClient(spec.before as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>
+  const after = spec.after === undefined ? undefined : fnClient(spec.after as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>
+  const run = (a: unknown) => after === undefined ? call(a) : Effect.flatMap(Effect.exit(call(a) as Effect.Effect<unknown, unknown, any>), (exit) =>
+    exit._tag === "Success" ? after({ argument: a, ok: true, result: exit.value })
+      : Cause.findErrorOption(exit.cause)._tag === "Some" ? after({ argument: a, ok: false, error: (Cause.findErrorOption(exit.cause) as { value: unknown }).value })
+      : Effect.failCause(exit.cause))
+  if (before === undefined) return run(argument)
+  const first = Effect.flatMap(before(argument), run as (a: unknown) => Effect.Effect<unknown, unknown, any>)
+  return streamsOfCall(call) ? Ch.unwrap(Effect.map(before(argument), (a) => call(a) as never)) : first
+}
+const streamsOfCall = (call: Call1) => (call as { "~streams"?: boolean })["~streams"] === true
+/** A method's `before` (decision 349): a function named `name` from its argument to its argument, failing as the
+ *  method fails. Its success is the argument the method runs with; its failure answers the call. */
+export const actorBefore = <D extends ActorDefinitionBase<any, any, any>, K extends keyof D["methods"] & string, const N extends string>(d: D, method: K, name: N): Fn<BeforeSig<D, K, N>> => beforeDef(d, method, name) as never
+/** A method's `after` (decision 349): a function named `name` from the argument the method ran with and its outcome
+ *  to its answer, which answers the call in the method's place. */
+export const actorAfter = <D extends ActorDefinitionBase<any, any, any>, K extends keyof D["methods"] & string, const N extends string>(d: D, method: K, name: N): Streams<MethodSig<D, K>> extends true ? never : Fn<AfterSig<D, K, N>> => afterDef(d, method, name) as never
 /**
  * Intercept every message of an actor (the sum form): `around(message, next)` is parametric in the message, so it
  * suits logging, metrics, retries, authorization by tag. `Actor.interceptAll(Desk, around)(client)` (virtual).
  */
-export const actorInterceptAll = <D extends ActorDefinitionBase<any, any, any>, R2 = never>(d: D, around: AroundAll<D, R2>): NotUnion<D, (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | R2>> => {
+export const actorInterceptAll: {
+  <D extends ActorDefinitionBase<any, any, any>, R2 = never>(d: D, around: AroundAll<D, R2>): NotUnion<D, (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | R2>>
+  <D extends ActorDefinitionBase<any, any, any>, B extends Fn<BeforeAllSig<D, any>> | undefined = undefined, F extends Fn<AfterAllSig<D, any>> | undefined = undefined>(d: D, spec: { readonly before?: B; readonly after?: F }): NotUnion<D, {
+    <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/needs"?: FnNeed<B> | FnNeed<F> }
+    (client: ActorClientLike<D>): InterceptedClient<D, ClientNeeds<D> | FnNeed<B> | FnNeed<F>>
+  }>
+} = (d: ActorDefinitionBase<any, any, any>, around: unknown): never => {
   if ((d as { kind?: string })?.kind !== "actor") throw new Error(`Actor.interceptAll: give an actor's definition`)
-  if (typeof around !== "function") throw new Error(`Actor.interceptAll: the interceptor is not a function`)
-  return interceptActor("Actor.interceptAll", d, (tag) => (argument, next) => (around as (m: unknown, n: unknown) => unknown)({ _tag: tag, argument }, next)) as never
+  if (typeof around === "function") return interceptActor("Actor.interceptAll", d, (tag) => (argument, next) => (around as (m: unknown, n: unknown) => unknown)({ _tag: tag, argument }, next)) as never
+  if (typeof around !== "object" || around === null) throw new Error(`Actor.interceptAll: the interceptor is neither a function nor { before, after }`)
+  for (const key of Object.keys(around)) if (key !== "before" && key !== "after") throw new Error(`Actor.interceptAll: the interceptor has ${key}; give before, after`)
+  const spec = around as { readonly before?: Fn<any>; readonly after?: Fn<any> }
+  for (const kind of ["before", "after"] as const) {
+    const f = spec[kind]
+    if (f !== undefined && (typeof f !== "object" || f === null || (f as { kind?: string }).kind !== "function")) throw new Error(`Actor.interceptAll: ${kind} is not a function's definition (Actor.${kind}All(${d.name}, name))`)
+  }
+  const ones = new Set(oneValueMethods(d))
+  const specs = Object.fromEntries(Object.keys(d.methods).map((m) => [m, { ...(spec.before ? { before: spec.before } : {}), ...(spec.after && ones.has(m) ? { after: spec.after } : {}), sum: true as const }]))
+  return interceptActor("Actor.interceptAll", d, (tag) => sumAround(tag, spec, ones.has(tag)), () => specs as never) as never
 }
+/** `{ before, after }` of every message, on a client (virtual): as on an implementation, through the message. */
+const sumAround = (tag: string, spec: { before?: Fn<any>; after?: Fn<any> }, oneValue: boolean) => (argument: unknown, _next: unknown, call: Call1): unknown => {
+  const before = spec.before === undefined ? undefined : fnClient(spec.before as never) as unknown as (a: unknown) => Effect.Effect<{ _tag: string; argument: unknown }, unknown, any>
+  const after = spec.after === undefined || !oneValue ? undefined : fnClient(spec.after as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>
+  const argOf = before === undefined ? Effect.succeed(argument)
+    : Effect.flatMap(before({ _tag: tag, argument }), (m) => m._tag === tag ? Effect.succeed(m.argument) : Effect.interrupt)
+  const run = (a: unknown) => after === undefined ? call(a) : Effect.flatMap(Effect.exit(call(a) as Effect.Effect<unknown, unknown, any>), (exit) =>
+    exit._tag === "Success" ? after({ message: { _tag: tag, argument: a }, ok: true, result: exit.value })
+      : Cause.findErrorOption(exit.cause)._tag === "Some" ? after({ message: { _tag: tag, argument: a }, ok: false, error: (Cause.findErrorOption(exit.cause) as { value: unknown }).value })
+      : Effect.failCause(exit.cause))
+  return oneValue ? Effect.flatMap(argOf, run as (a: unknown) => Effect.Effect<unknown, unknown, any>) : Ch.unwrap(Effect.map(argOf, (a) => call(a) as never))
+}
+type Methods<D extends ActorDefinitionBase<any, any, any>> = keyof D["methods"] & string
+type OneValueMethods<D extends ActorDefinitionBase<any, any, any>> = { [K in Methods<D>]: Streams<MethodSig<D, K>> extends true ? never : K }[Methods<D>]
+type MessageOfK<D extends ActorDefinitionBase<any, any, any>, K> = K extends string ? { readonly _tag: K; readonly argument: MethodSig<D, K>["argument"] } : never
+/** Every message's `before` (the sum form): from a message to a message of the same method (`Actor.beforeAll`). */
+export type BeforeAllSig<D extends ActorDefinitionBase<any, any, any>, N extends string = string> = Sig<N, "", MessageOfK<D, Methods<D>>, MessageOfK<D, Methods<D>>, MethodSig<D, Methods<D>>["error"], never, never>
+/** What every one-value message's `after` is given: the message and its outcome. */
+export type AfterAllArgument<D extends ActorDefinitionBase<any, any, any>> = { [K in OneValueMethods<D>]:
+  | { readonly message: MessageOfK<D, K>; readonly ok: true; readonly result: MethodSig<D, K>["result"] }
+  | { readonly message: MessageOfK<D, K>; readonly ok: false; readonly error: MethodSig<D, K>["error"] } }[OneValueMethods<D>]
+/** Every one-value message's `after` (the sum form): to the method's answer (`Actor.afterAll`). */
+export type AfterAllSig<D extends ActorDefinitionBase<any, any, any>, N extends string = string> = Sig<N, "", AfterAllArgument<D>, MethodSig<D, OneValueMethods<D>>["result"], MethodSig<D, OneValueMethods<D>>["error"], never, never>
+/** Every message's `before` (decision 349): a function named `name` from a message to a message of the same method,
+ *  failing as any method fails; a message of another method interrupts the call. */
+export const actorBeforeAll = <D extends ActorDefinitionBase<any, any, any>, const N extends string>(d: D, name: N): Fn<BeforeAllSig<D, N>> => beforeAllDef(d, name) as never
+/** Every one-value message's `after` (decision 349): a function named `name` from a message and its outcome to the
+ *  method's answer. */
+export const actorAfterAll = <D extends ActorDefinitionBase<any, any, any>, const N extends string>(d: D, name: N): Fn<AfterAllSig<D, N>> => afterAllDef(d, name) as never

@@ -58,7 +58,9 @@ const shrinkCase = (c: Case): ReadonlyArray<Case> =>
 
 let made = 0
 /** One program over the case's names (each type's name made unique per case, as a process keeps the latest). */
-const programOf = (c: Case) => {
+const programOf = (c0: Case) => {
+  // (a child may not share its name with a method, decision 348: a slot named like one takes a suffix)
+  const c = [c0.method, "enter", "log", "mm"].includes(c0.slot) ? { ...c0, slot: `${c0.slot}-slot` } : c0
   const n = ++made
   const F = Fn.define(`${c.tool}`, { argument: { x: Schema.String }, result: Schema.String })
   const fLayer = Fn.implement(F)(({ x }) => Effect.succeed(`f(${x})`))

@@ -14,7 +14,7 @@ export type { ActorAvailable as Available, ProvidedActor as AvailableOf, NeedsOf
 export { methodTool as tool, methodTools as tools } from "./internal/tools.js"
 /** Actors' methods composed as functions (decision 337). */
 export { methodFn as fn } from "./internal/compose.js"
-/** Interception of actors' clients (virtual; decision 347). */
-export { actorIntercept as intercept, actorInterceptAll as interceptAll } from "./internal/intercept.js"
-export type { InterceptedClient, AroundAll } from "./internal/intercept.js"
+/** Interception of actors: of clients (virtual, decision 347) and implementations (physical, decision 349). */
+export { actorAfter as after, actorAfterAll as afterAll, actorBefore as before, actorBeforeAll as beforeAll, actorIntercept as intercept, actorInterceptAll as interceptAll } from "./internal/intercept.js"
+export type { AfterAllArgument, AfterAllSig, AfterArgument, AfterSig, AroundAll, BeforeAfter, BeforeAllSig, BeforeSig, InterceptedClient } from "./internal/intercept.js"
 export type { MethodArgument, MethodFn } from "./internal/compose.js"

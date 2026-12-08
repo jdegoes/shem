@@ -418,6 +418,8 @@ export type RawOut =
   | { readonly _tag: "Call"; readonly child: string; readonly argument: unknown; readonly to?: ActorId<string>; readonly key?: string }
   | { readonly _tag: "Forget"; readonly request: { readonly name: string; readonly owner: string; readonly argument: unknown; readonly to?: ActorId<string>; readonly argumentSchema?: Schema.Top } }
   | { readonly _tag: "Enter"; readonly child: string; readonly mode: string; readonly argument: unknown; readonly to?: ActorId<string> }
+  // (a one-turn method's: its invocation stays open, parked, as an invocation child that handles nothing would hold it)
+  | { readonly _tag: "Park" }
 /** An output. Opaque: only the operations build one, so every output is typed. */
 export type Out = RawOut & { readonly [OUT]: true }
 
@@ -490,6 +492,8 @@ export interface Ops<Sp extends Spec, S> {
   enter<K extends ModeChildren<S>, C extends SureCases<CasesOf<Keyed<S>[K]>> & string>(child: K, mode: C, ...args: EnterArgs<CasesOf<Keyed<S>[K]>[C]>): Out
 }
 const out = (o: RawOut): Out => o as Out
+/** A one-turn method's `park()`: its invocation stays open (see `TurnOps`). */
+export const parkOut = (): Out => out({ _tag: "Park" })
 export const ops: Ops<any, any> = {
   emit: (...v: unknown[]) => out({ _tag: "Emit", value: v[0] }),
   succeed: (...v: unknown[]) => out({ _tag: "End", exit: { _tag: "Success", value: v[0] } }),

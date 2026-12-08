@@ -41,7 +41,8 @@ when it is restored.
 
 A handler that could never run is refused when the implementation is
 built: `received` where nothing is received, an actor's own `stopping` or
-`received`, and an `on.served` handler for a method handled in one turn.
+`received`, and an `on.served` handler for what is not a method. A
+one-turn method's invocations are served too, once parked.
 
 ## Context fields
 
@@ -83,6 +84,7 @@ compile error.
 | `emitFor(h, v)` | yield an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
 | `interrupt(h)` | interrupt one I made (its child goes: no `done`) or serve |
+| `park()` | (a one-turn method) keep my invocation open past the turn |
 
 A request built with `client` is an output too. A request no child awaits
 must end in `.forget()`, which sends it and drops the outcome.

@@ -53,8 +53,28 @@ const approver = Actor.implement(Approver)({ methods: {
 ```
 
 `serving.approve` holds the handles of the open `approve` invocations,
-keyed by invocation id. Give `approve` to a harness as a tool and the
-agent waits, durably, until a person calls `decide`:
+keyed by invocation id.
+
+A one-turn method can wait the same way with `park()`. Its invocation
+goes on exactly as the empty invocation child would hold it, and the turn
+that parks it may also change state, for example to remember what each
+caller asked:
+
+```ts
+approve: ({ state, argument, caller, park }) =>
+  ({ state: { ...state, [caller.id]: argument.what }, do: [park()] })
+```
+
+A parked invocation is durable. A later turn ends it with `succeedFor` or
+`failFor`, or streams to it with `emitFor`. `on.served.approve` hears an
+end the actor did not make, such as the caller interrupting. Parking and
+ending one invocation in one turn is a defect, and the end stands.
+
+Parking suits any call answered later: batching (park the callers, answer
+them all on a tick), coalescing equal requests, and rate limits.
+
+Give `approve` to a harness as a tool and the agent waits, durably, until
+a person calls `decide`:
 
 ```ts
 const tool = Actor.tool(Approver.methods.approve, { to: approverId })

@@ -31,11 +31,11 @@ const gUses57 = Child.one(Child.request(G57, { uses: { cfg: cfg57 }, on: { start
 export const usedByOptional57 = (c: boolean) =>
   // @ts-expect-error g uses { cfg }, which the actor does not provide
   Actor.implement(Self57)({
-    children: { g: gUses57, ...(c ? { h: hOne57 } : {}) },
+    children: { g: gUses57, ...(c ? { k: hOne57 } : {}) },
     methods: { run: ({ succeed }) => [succeed(1)], h: ({ succeed }) => [succeed(2)] }
   })
 export const usedByOptionalProvided57 = (c: boolean) => Actor.implement(Self57)({
-  children: { g: gUses57, ...(c ? { h: hOne57 } : {}) },
+  children: { g: gUses57, ...(c ? { k: hOne57 } : {}) },
   // rejects a correct program: provides exactly what g uses
   provides: () => ({ cfg: { k: 1 } }),
   methods: { run: ({ succeed }) => [succeed(1)], h: ({ succeed }) => [succeed(2)] }

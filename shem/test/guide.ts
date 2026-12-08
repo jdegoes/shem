@@ -82,7 +82,7 @@ export const clash = () => {
 }
 // @ts-expect-error a misspelled key in a definition names itself: '"reslt" is not a key here'
 export const Misspelt = Fn.define("misspelt", { argument: { item: Schema.String }, reslt: Schema.Number })
-export const misspelled = Actor.implement(Counter)({
+export const misspelled = () => Actor.implement(Counter)({
   state: Schema.Number,
   init: ({ start }) => start,
   methods: {

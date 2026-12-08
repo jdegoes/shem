@@ -373,7 +373,7 @@ const probesOf = (c: Case, d: Delivered): ReadonlyArray<Probe> => {
       if (c.err === "none") neg(`{ ${head}, ok: false, error: "e1" }`, "an error where none is declared")
       if (c.err === "union" && !second) neg(`{ ${head}, ok: false, error: "e3" }`, "an error no member declares")
       neg(h === "done" ? `{ _tag: "Done", child: "zz", key: "k", ok: false, interrupted: true }` : `{ _tag: "Served", method: "v", key: "k", ok: false, interrupted: true }`,
-        h === "done" ? "another child's name" : "a method handled in one turn (never served)")
+        h === "done" ? "another child's name" : "another method's name")
       neg(h === "done" ? `{ _tag: "Yielded", child: ${child}, key: "k", value: 1 }` : `{ _tag: "Done", child: ${child}, key: "k", ok: false, interrupted: true }`, "another message's tag")
       break
     }

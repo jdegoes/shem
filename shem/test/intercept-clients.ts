@@ -84,9 +84,9 @@ const program = Effect.gen(function* () {
 
   // I6. What the types cannot see is refused when called.
   assert.throws(() => (Actor.intercept as any)(Counter, { nope: (_a: unknown, n: unknown) => n }), /has no method nope/)
-  assert.throws(() => (Actor.intercept(Counter, {}) as any)(counter), /physical actor interception is not offered/)
+  assert.throws(() => (Actor.intercept(Counter, { get: (_a: unknown, n: unknown) => n } as never) as any)(counter), /an around intercepts a client; an implementation is intercepted by \{ before, after \}/)
   assert.throws(() => (Fn.intercept(Price, (_a, n) => n) as any)(42), /give an implementation \(a Layer\) or a client/)
-  ok("I6 an unknown method, an actor's implementation, and a target that is neither Layer nor client are refused")
+  ok("I6 an unknown method, an around given an implementation, and a target that is neither Layer nor client are refused")
 })
 
 // I7: the physical form, on an implementation, still applies.

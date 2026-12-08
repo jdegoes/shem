@@ -36,8 +36,7 @@ export const unionBesideMethod115 = () => Actor.implement(P115)({
   children: either({ k: Child.one(F115.methods.m) }, patW(Child.one(F115.methods.m))),
   methods: { go: () => [], wait: Child.invocation(P115.methods.wait, {}), 0: () => [] }
 })
-// (controls before decision 313, which refuses them too: a method handled in one turn is no slot; a pattern that does
-// not cover the name)
+// (controls before decision 313, which refuses them too: a pattern that does not cover the name)
 // @ts-expect-error children: the key `w${string}` is not a string literal (decision 313)
 export const oneTurnBesidePattern115 = () => Actor.implement(P115)({
   children: patW(Child.one(F115.methods.m)),

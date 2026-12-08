@@ -682,9 +682,39 @@ whose interceptor is parametric in the message. Both are virtual and keep
 the client's id; an intercepted call that answers one value keeps
 `trigger` and `schedule` (run here) and has no `submit`. The laws
 (identity, composition, `intercept` agreeing with `interceptAll`) are
-checked in `test/intercept-clients.ts`. An actor's implementation cannot
-be intercepted yet: it is a pure turn machine, and an effectful
-interceptor there needs the engine to log its answer.
+checked in `test/intercept-clients.ts`.
+
+An actor's implementation is intercepted by two functions (decision 349):
+`before`, from a method's argument to its argument (failing as the method
+fails), and `after`, from the argument and the method's outcome to its
+answer. `Actor.before(D, "m", name)` and `Actor.after(D, "m", name)`
+define them, `Fn.implement` implements them, and they are hosted beside
+the actor as any function is, on any provider:
+
+```ts
+const Check = Actor.before(Desk, "quote", "desk.quote.check")
+const guarded = Actor.intercept(Desk, { quote: { before: Check } })(desk)
+const app = ShemProvider.host(guarded).pipe(Layer.provideMerge(
+  Fn.implement(Check)(({ item }) => item === "secret"
+    ? Effect.fail("unknown item" as const) : Effect.succeed({ item }))))
+```
+
+This is physical: every caller goes through them, a turn's request
+included. While one runs the call is parked, and its answer is logged as
+any request's is, so a restart replays it. `after` sees the answer the
+method gives, in its turn or a later one (a parked invocation's). The
+implementation sees nothing of it: its state, children and `serving` are
+its own. `Actor.interceptAll(D, { before, after })` is the sum form, with
+`Actor.beforeAll(D, name)` (from a message to a message of the same
+method; another method's interrupts the call) and `Actor.afterAll(D,
+name)` (for the methods answering one value). `{ before, after }`
+intercepts a client too, and agrees with the same on the implementation;
+an `around` intercepts a client only, since a method's turn changes state
+and cannot be run again as `next` may be. A method handled by an
+invocation child is not intercepted on the implementation (its turn is
+the child's). Laws: the identity functions change nothing, and an
+implementation intercepted twice runs the outer `before` first and the
+outer `after` last (`test/intercept-physical.ts`).
 
 Clients compose (decision 340). Each operator takes clients and gives a
 client, a composite: an anonymous value, virtual (nothing is deployed or
@@ -899,6 +929,7 @@ signature's read as present, so check one read by a key before using it.
 | `emitFor(h, v)` | yield an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
 | `interrupt(h)` | interrupt one I made (its child goes: no `done`) or serve |
+| `park()` | (a one-turn method) keep my invocation open past the turn |
 
 ## Child actors
 
@@ -1000,6 +1031,21 @@ const approver = Actor.implement(Approver)({ methods: {
   decide: ({ serving, argument, succeedFor }) =>
     Object.values(serving.approve).map((h) => succeedFor(h, argument.yes)) } })
 ```
+
+A one-turn method may do the same with `park()` (decision 348): its
+invocation then goes on exactly as `Child.invocation(m, {})` would hold
+it. Its handle is in `serving[m]`, a later turn ends it or streams to it,
+and an end the actor did not make (its caller interrupting) is heard by
+`on.served[m]`. The turn that parks may change state too, so a call can
+be parked and remembered at once (batching, coalescing, rate limits):
+
+```ts
+approve: ({ state, argument, caller, park }) =>
+  ({ state: { ...state, [caller.id]: argument.what }, do: [park()] })
+```
+
+Parking and ending one invocation in one turn is a defect; the end
+stands. A parked invocation is durable, as an invocation child's is.
 
 A handle kept in state takes its Schema from its definition
 (`Fn.incomingSchema(Approver.methods.approve)`, or `Fn.outgoingSchema(d)`

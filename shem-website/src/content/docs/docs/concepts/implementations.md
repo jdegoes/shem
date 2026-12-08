@@ -93,7 +93,8 @@ buy: Child.invocation(Shop.methods.buy, {
 
 Without a `state` of its own, an invocation child holds its argument as its
 state. An invocation child with no handlers stays open until another method
-ends it with `succeedFor`.
+ends it with `succeedFor`. A one-turn method does the same with `park()`:
+its invocation goes on exactly as such a child would hold it.
 
 ## Outcomes
 

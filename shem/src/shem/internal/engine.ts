@@ -144,7 +144,6 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         : sl.kind === "modes" ? (kids[0] ? { mode: kids[0][0], handle: kids[0][1].handle } : undefined)
         : kids[0]?.[1].handle
     }
-    if (served) for (const m of Object.keys(d.turns)) out[m] = {} // one-turn methods have no open invocations
     return out
   }
   const ctxAt = (s: NodeState, path: Path): AnyCtx => {
@@ -190,7 +189,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     const slotName = (path: Path) => path[path.length - 2]!
     const keyOf = (path: Path) => path[path.length - 1]!
     const isLinked = (path: Path) => { const sl = slotOf(path); return sl.kind === "one" && sl.required }
-    let turn: { method: string; handle: { id: string }; ended: boolean } | undefined
+    let turn: { method: string; handle: { id: string }; ended: boolean; parked: boolean } | undefined
 
     const react = (path: Path, m: In<any, any>): void => {
       const n = get(cur, path)
@@ -260,6 +259,13 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
           if (defAt(p).role === "request") return apply({ k: "put", path: p, node: { state: initial(p, o.argument), started: false, children: {} } })
           return create(p, { state: initial(p, o.argument as never), started: false, children: {} })
         }
+        case "Park":
+          // (a one-turn method's own invocation, in its turn: `park` is offered there only)
+          if (turn && path.length === 0) {
+            if (turn.ended || turn.parked) apply({ k: "defect", message: `method ${turn.method} ${turn.ended ? "parked an invocation it ended" : "parked its invocation twice"}` })
+            else turn.parked = true
+          } else apply({ k: "defect", message: `park outside a one-turn method's turn, at /${path.join("/")}` })
+          return
         case "Emit":
           if (path.length > 0 && defAt(path).role !== "invocation") react(parentOf(path), { _tag: "Yielded", child: slotName(path), key: keyOf(path), value: o.value } as never)
           return
@@ -424,9 +430,14 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         // (own turns only: a method named like an Object member, `toString`, handled by an invocation child, decision 264)
         const m = Object.hasOwn(root.turns, method) ? root.turns[method] : undefined
         if (m) {
-          turn = { method, handle: input.handle, ended: false }
+          turn = { method, handle: input.handle, ended: false, parked: false }
           react([], { _tag: "Invoked", method, key: input.handle.id, argument: value, caller: input.handle } as never)
-          if (!turn.ended) {
+          if (turn.parked) {
+            // (parked, then ended in the same turn: the end stands, and the park is a defect)
+            if (turn.ended) apply({ k: "defect", message: `method ${method} ended an invocation it parked` })
+            // it goes on as an invocation that handles nothing (its slot is the method's, decision 348)
+            else { const p = [method, input.handle.id]; create(p, { handle: input.handle, ...(input.idempotencyKey ? { ikey: input.idempotencyKey } : {}), state: initial(p, value as never), started: false, children: {} }) }
+          } else if (!turn.ended) {
             // (by the AST: an annotated `Schema.Void` is another object, and is void; so is a union of void beside
             // members with no values, or a suspension of void, as the types read it, decision 253)
             // (any result with a void member: `succeed()` takes no argument for it, decision 255)

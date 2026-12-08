@@ -157,9 +157,61 @@ The laws, checked in `test/intercept-clients.ts`:
 - `Actor.intercept` agrees with `Actor.interceptAll` on the methods it
   names, and leaves the rest alone.
 
-An actor's implementation cannot be intercepted yet. It is a pure turn
-machine, so a physical interceptor there would need the engine to log
-the interceptor's effectful answer for replay. Intercept its clients.
+### Physical actor interception
+
+An actor's implementation is intercepted by two functions:
+
+- `before`, from a method's argument to its argument, failing as the
+  method fails. Its success is the argument the method runs with, and
+  its failure answers the call.
+- `after`, from the argument and the method's outcome to its answer,
+  which answers the call in the method's place.
+
+`Actor.before` and `Actor.after` define them with the method's Schemas.
+They are ordinary functions: implement them with `Fn.implement` and host
+them beside the actor, on any provider.
+
+```ts
+const Check = Actor.before(Desk, "quote", "desk.quote.check")
+const Show = Actor.after(Desk, "quote", "desk.quote.show")
+const guarded = Actor.intercept(Desk,
+  { quote: { before: Check, after: Show } })(desk)
+
+const app = ShemProvider.host(guarded).pipe(Layer.provideMerge(Layer.mergeAll(
+  Fn.implement(Check)(({ item }) => item === "secret"
+    ? Effect.fail("unknown item" as const)
+    : Effect.succeed({ item: item.trim() })),
+  Fn.implement(Show)((o) => Effect.succeed(o.ok ? o.result : 0)))))
+```
+
+This is physical: every caller goes through the functions, including a
+request made from inside another actor's turn. While one runs, the call
+is parked, and its answer is logged as any request's is, so a restart
+replays it. `after` sees the answer the method gives, in its own turn or
+in a later one if the method parked its invocation. The implementation
+sees none of this: its state, its children and its `serving` are its
+own.
+
+The sum form is `Actor.interceptAll(Desk, { before, after })`, with:
+
+- `Actor.beforeAll(Desk, name)`, from a message to a message of the same
+  method (one of another method interrupts the call);
+- `Actor.afterAll(Desk, name)`, for the methods that answer one value.
+
+`{ before, after }` intercepts a client too, and agrees with the same on
+the implementation. An `around` intercepts a client only, because a
+method's turn changes the actor's state and cannot be run again as
+`next` may be. A method handled by an invocation child is not
+intercepted on the implementation, since its turn is the child's.
+
+The laws, checked in `test/intercept-physical.ts`:
+
+- the identity functions (`before` answering its argument, `after`
+  answering the outcome) change nothing;
+- an implementation intercepted twice runs the outer `before` first and
+  the outer `after` last;
+- `{ before, after }` on a client agrees with the same on the
+  implementation.
 
 ## Permissions
 

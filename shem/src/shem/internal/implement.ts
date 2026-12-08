@@ -22,7 +22,7 @@ import { Schema } from "effect"
 import type { ActorDefinitionBase, ConstructorOf, Method } from "./actor.js"
 import type { Definition, Incoming, PureSchema, Signature, SignatureOf, Token } from "./function.js"
 import type { ChildrenKeys, UsesKeys, NoInferU, AnyDef, Codec, Ctx, Def, In, KeyString, MemberKeys, MkSpec, UsesOf, Modes, One, Ops, Out, ProvidesField, Slot, Slots, Spec, SpecOf, StartWithField, StoppingChildren, TypeOf, UnlinkedChildren } from "./node.js"
-import { isInlineMode, make, ops, refusePrototypeKey, schemaCodec, servedSlot } from "./node.js"
+import { isInlineMode, make, ops, parkOut, refusePrototypeKey, schemaCodec, servedSlot } from "./node.js"
 import { checkJson } from "./json.js"
 import type { MethodDefs, RequestsOf } from "./needs.js"
 
@@ -96,11 +96,19 @@ type Optional<T> = [result: T]
 type FailArgs<E> = [error: E]
 /** `emit` where nothing is yielded cannot be called (its one argument is never). */
 type EmitArgs<T> = [element: T]
-/** In a one-turn method, `emit`, `succeed` and `fail` act on that method's invocation. */
+/** In a one-turn method, `emit`, `succeed` and `fail` act on that method's invocation, and `park` keeps it open. */
 export type TurnOps<C extends Spec, S, Sg extends Signature> = Omit<Ops<C, S>, "emit" | "succeed" | "fail"> & {
   emit(...element: EmitArgs<Sg["yields"]>): Out
   succeed(...result: Optional<Sg["result"]>): Out
   fail(...error: FailArgs<Sg["error"]>): Out
+  /**
+   * Keeps this invocation open past the turn, parked: it goes on exactly as if the method were implemented by
+   * `Child.invocation(method, {})`, an invocation that handles nothing. Its handle is in `serving[method]`; a later
+   * turn ends it (`succeedFor`, `failFor`), or streams to it (`emitFor`); an end the actor did not make (its caller
+   * interrupting it) is heard by `on.served[method]`, as for an invocation child's. Parking and ending one
+   * invocation in one turn is a defect (decision 348).
+   */
+  park(): Out
 }
 export type TurnHandler<C extends Spec, S, Sg extends Signature> =
   (ctx: Omit<Ctx<C, S>, "caller"> & { readonly argument: Sg["argument"]; readonly caller: Incoming<Sg> } & TurnOps<C, S, Sg>) => Reaction<C["state"]>
@@ -140,8 +148,8 @@ export type ImplementConfig<D extends ActorDefinitionBase<any, any, any>, ST, S 
 /** Children named like methods handled by invocation children (none while the children are not known). */
 // (each member's children, of children typed as a union of records: a child one member holds counts)
 // (compared as the strings the keys name, `1` and "1" alike: both are the actor's slot "1" at run time)
-type SharedNames<S, MI> = string extends keyof S ? never : Extract<MemberKeys<S>, KeyString<InvocationKeys<MI>>>
-type SharedKey<S, MI> = [SharedNames<S, MI>] extends [never] ? never : "a child shares its name with a method handled by an invocation child"
+type SharedNames<S, MI> = string extends keyof S ? never : [MI] extends [never] ? never : 0 extends 1 & MI ? never : Extract<MemberKeys<S>, KeyString<keyof MI>>
+type SharedKey<S, MI> = [SharedNames<S, MI>] extends [never] ? never : "a child shares its name with a method"
 /** The methods handled by invocation children. */
 type InvocationKeys<MI> = { [K in keyof MI]: [Extract<MI[K], Def<any, any>>] extends [never] ? never : K }[keyof MI]
 /** The invocation children given in `methods`, as slots: what they use the actor provides too. */
@@ -274,7 +282,8 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, extra: Record<str
   const turnOps = (caller: { id: string }) => ({
     emit: (v: unknown) => (ops.emitFor as (h: unknown, v: unknown) => Out)(caller, v),
     succeed: (...v: unknown[]) => (ops.succeedFor as (h: unknown, ...v: unknown[]) => Out)(caller, ...v),
-    fail: (e: unknown) => (ops.failFor as (h: unknown, e: unknown) => Out)(caller, e)
+    fail: (e: unknown) => (ops.failFor as (h: unknown, e: unknown) => Out)(caller, e),
+    park: parkOut
   })
   const run = (ctx: Record<string, unknown>, step: Step): Reaction<unknown> => {
     const h = pick(step.on, step.key)
@@ -346,15 +355,21 @@ export const implement = <D extends ActorDefinitionBase<any, any, any>>(definiti
   const children: Record<string, Slot> = { ...(cfg.children as Slots | undefined) }
   const served: string[] = [], turns: Record<string, Definition<Signature>> = {}, turnHandlers: Record<string, H> = {}
   for (const [k, impl] of Object.entries(methods)) {
-    if (typeof impl === "function") { turns[k] = (definition.methods as Record<string, Definition<Signature>>)[k]!; turnHandlers[k] = impl as H }
-    else {
-      if (Object.hasOwn(children, k)) throw new Error(`Actor.implement(${definition.name}): the child ${k} shares its name with a method handled by an invocation child`)
-      children[k] = servedSlot(impl as AnyDef); served.push(k)
-    }
+    // (every method is a slot of the actor: its invocation children, or a one-turn method's parked invocations)
+    // (a key that names no method is refused by the types; at run time too, as every method is a slot)
+    if (!Object.hasOwn(definition.methods, k)) throw new Error(`Actor.implement(${definition.name}): ${k} is not a method of ${definition.name}`)
+    if (Object.hasOwn(children, k)) throw new Error(`Actor.implement(${definition.name}): the child ${k} shares its name with a method`)
+    const m = (definition.methods as Record<string, Definition<Signature>>)[k]!
+    if (typeof impl === "function") {
+      turns[k] = m; turnHandlers[k] = impl as H
+      // a one-turn method's invocation parked (`park()`) goes on as one an invocation child that handles nothing holds
+      children[k] = servedSlot(invocation(m as never, {} as never) as AnyDef)
+    } else children[k] = servedSlot(impl as AnyDef)
+    served.push(k)
   }
-  // `served` hears an invocation child end: a one-turn method has none, so a handler for one would never run
+  // `served` hears an invocation of a method end (an invocation child's, or a parked one's): not one of another name
   for (const k of Object.keys((cfg as { on?: { served?: object } }).on?.served ?? {}))
-    if (!served.includes(k)) throw new Error(`Actor.implement(${definition.name}): on.served.${k} would never run (${k} is ${Object.hasOwn(turns, k) ? "handled in one turn" : "not a method"}; served hears invocation children end)`)
+    if (!served.includes(k)) throw new Error(`Actor.implement(${definition.name}): on.served.${k} would never run (${k} is not a method)`)
   // the actor itself is never removed and has no invocation of its own: stopping and received would never run
   for (const k of ["stopping", "received"] as const)
     if ((cfg as { on?: Record<string, unknown> }).on?.[k] !== undefined) throw new Error(`Actor.implement(${definition.name}): on.${k} would never run (the actor itself ${k === "stopping" ? "is never removed" : "has no invocation of its own"})`)
