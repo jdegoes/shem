@@ -75,8 +75,8 @@ const adv2 = Effect.gen(function* () {
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV107-3
-// A callee's invocation turn that sends its caller a forgotten request and then an element and its end
-// (`[client(caller).mark(...).forget(), emit(1), succeed(1)]`). Pass 107 made them arrive in the order listed;
+// A callee's invocation turn that sends its caller a triggered request and then an element and its end
+// (`[request(caller).mark(...).trigger(), emit(1), succeed(1)]`). Pass 107 made them arrive in the order listed;
 // decision 293 dropped order between messages, so the oracle is now delivery: each is applied once, none lost
 // (TestRuntime and memory). Found by delivery.ts's callee-to-caller kinds.
 const A = Actor.define("adv107a", { make: { r: Schema.String }, methods: { start: { argument: Schema.String }, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
@@ -85,7 +85,7 @@ const a = Actor.implement(A)({
   state: Schema.Array(Schema.String), init: () => [],
   children: { b: Child.many(B.methods.serve) },
   methods: {
-    start: ({ self, call, argument }) => { const r = JSON.parse(self.key.slice("upsert:".length)).r as string; return [call("b", { kind: argument, r }, Actor.upsert(B)({ r }))] },
+    start: ({ self, call, argument }) => { const r = JSON.parse(self.key.slice("arg:".length)).r as string; return [call("b", { kind: argument, r }, Actor.idFor(B)({ r }))] },
     mark: ({ state, argument }) => ({ state: [...state, argument.label] }),
     log: ({ state, succeed }) => [succeed(state)]
   },
@@ -93,8 +93,8 @@ const a = Actor.implement(A)({
 })
 const b = Actor.implement(B)({
   methods: {
-    serve: ({ argument, client, succeed, emit }) => {
-      const note = client(Actor.upsert(A)({ r: argument.r })).mark({ label: "a forgotten request" }).forget()
+    serve: ({ argument, request, succeed, emit }) => {
+      const note = request(Actor.idFor(A)({ r: argument.r })).mark({ label: "a triggered request" }).trigger()
       return argument.kind === "element" ? [note, emit(1), succeed(1)] : [note, succeed(1)]
     }
   }
@@ -102,9 +102,9 @@ const b = Actor.implement(B)({
 const adv3 = Effect.gen(function* () {
   const onRuntime = (kind: string) => Effect.gen(function* () {
     const rt = new TestRuntime().register(a).register(b)
-    rt.invoke(Actor.upsert(A)({ r: "t" }), A.methods.start, kind)
+    rt.invoke(Actor.idFor(A)({ r: "t" }), A.methods.start, kind)
     rt.run()
-    const f = Effect.runFork(Actor.methodClient(A)(rt.messageClient(A, Actor.upsert(A)({ r: "t" }))).log())
+    const f = Effect.runFork(Actor.methodClient(A)(rt.messageClient(A, Actor.idFor(A)({ r: "t" }))).log())
     rt.run()
     return yield* Fiber.join(f)
   })
@@ -116,12 +116,12 @@ const adv3 = Effect.gen(function* () {
   const got = { runtimeEnd: yield* onRuntime("end"), memoryEnd: yield* onMemory("end"), memoryElement: yield* onMemory("element") }
   const sorted = (l: ReadonlyArray<string>) => [...l].sort()
   assert.deepEqual({ runtimeEnd: sorted(got.runtimeEnd), memoryEnd: sorted(got.memoryEnd), memoryElement: sorted(got.memoryElement) }, {
-    runtimeEnd: ["a forgotten request", "the end of serve"], memoryEnd: ["a forgotten request", "the end of serve"],
-    memoryElement: ["a forgotten request", "an element", "the end of serve"]
-  }, "a callee's forgotten request, element and end, made in one turn, were not each applied once")
+    runtimeEnd: ["a triggered request", "the end of serve"], memoryEnd: ["a triggered request", "the end of serve"],
+    memoryElement: ["a triggered request", "an element", "the end of serve"]
+  }, "a callee's triggered request, element and end, made in one turn, were not each applied once")
 }) as unknown as Effect.Effect<void, unknown, never>
 
-// ---------------------------------------------------------------- ADV107-4, ADV107-5, ADV107-6: a store refusing a timer's or a forgotten request's entry
+// ---------------------------------------------------------------- ADV107-4, ADV107-5, ADV107-6: a store refusing a timer's or a triggered request's entry
 // (a store whose writes to keys matching `refuse` throw once, as a full or busy SQLite does: SQLITE_FULL, SQLITE_BUSY)
 const refusingStore = (refuse: { test?: (k: string) => boolean }) => {
   const m = new Map<string, string>()
@@ -133,10 +133,10 @@ const refusingStore = (refuse: { test?: (k: string) => boolean }) => {
 }
 const capEnv = (store: ReturnType<typeof refusingStore>) => ShemProvider.host(cap, fwd).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
 const Fwd = Actor.define("adv107fwd", { methods: { go: { argument: { s: Schema.String } } } })
-const fwd = Actor.implement(Fwd)({ methods: { go: ({ argument, client }) => [client(Actor.upsert(C)()).add({ s: argument.s }).forget()] } })
+const fwd = Actor.implement(Fwd)({ methods: { go: ({ argument, request }) => [request(Actor.idFor(C)()).add({ s: argument.s }).trigger()] } })
 
-// ADV107-4: `schedule(at)` on memory/SQLite (internal/local.ts `schedule`) arms the timer in memory (`this.arm(t)`) and
-// then saves it (`this.store!.save(TIMER + t.id, ...)`). When the save throws, the caller's `schedule` fails, but the
+// ADV107-4: `triggerAt(at)` on memory/SQLite (internal/local.ts `schedule`) arms the timer in memory (`this.arm(t)`) and
+// then saves it (`this.store!.save(TIMER + t.id, ...)`). When the save throws, the caller's `triggerAt` fails, but the
 // timer stays armed and fires: a call its caller heard refused is applied (and, as it was never stored, it is lost if
 // the process restarts first: neither refused nor durable). Found by limits.ts ("a timer's entry", refused once).
 const adv4 = Effect.gen(function* () {
@@ -146,17 +146,17 @@ const adv4 = Effect.gen(function* () {
     const a = Actor.client(C)()
     yield* a.add({ s: "kept" })
     refuse.test = (k) => k.startsWith("~timer/")
-    const scheduled = yield* Effect.exit(a.add.schedule(new Date(Date.now() + 50), { s: "scheduled" }))
+    const sent = yield* Effect.exit(a.add.triggerAt(new Date(Date.now() + 50), { s: "triggered at" }))
     yield* Effect.sleep("300 millis")
-    return { heard: Exit.isSuccess(scheduled) ? "success" : "a failure", log: yield* a.log() }
+    return { heard: Exit.isSuccess(sent) ? "success" : "a failure", log: yield* a.log() }
   }), capEnv(store)))
-  assert.ok(got.heard === "success" || !got.log.includes("scheduled"), `a schedule its caller heard refused was applied: ${JSON.stringify(got)}`)
+  assert.ok(got.heard === "success" || !got.log.includes("triggered at"), `a triggerAt its caller heard refused was applied: ${JSON.stringify(got)}`)
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ADV107-5: a fired timer leaves the store once its wire is applied (internal/local.ts `run`: `this.drop(TIMER + timer)`),
 // outside the `try` that guards each delivery. `run` is called from the timer's `setTimeout` callback, so a store that
 // refuses that removal (SQLITE_BUSY, SQLITE_FULL, an I/O error) throws out of a timer callback: an uncaught exception,
-// which ends the Node process. A forgotten request's removal (`this.drop(FORGOT + id)`) is the same. Found by
+// which ends the Node process. A triggered request's removal (`this.drop(TRIGGERED_PREFIX + id)`) is the same. Found by
 // limits.ts ("a timer's entry", refused until the restart: its removal refused too).
 const adv5 = Effect.gen(function* () {
   const uncaught: Array<string> = []
@@ -169,7 +169,7 @@ const adv5 = Effect.gen(function* () {
     const store = refusingStore(refuse)
     yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
       const a = Actor.client(C)()
-      yield* a.add.schedule(new Date(Date.now() + 50), { s: "scheduled" })
+      yield* a.add.triggerAt(new Date(Date.now() + 50), { s: "triggered at" })
       // (only its removal, once fired and applied, is refused)
       refuse.test = (k) => k.startsWith("~timer/")
       yield* Effect.sleep("300 millis")
@@ -178,28 +178,28 @@ const adv5 = Effect.gen(function* () {
   assert.deepEqual(uncaught, [], "a store refusing a fired timer's removal threw out of the provider's timer callback (an uncaught exception ends the process)")
 }) as unknown as Effect.Effect<void, unknown, never>
 
-// ADV107-6: a forgotten request is kept in the store inside its sender's turn (internal/local.ts transport `send`:
-// `this.store.save(FORGOT + id, ...)`, decision 286), so it is applied at least once. When that save throws, the throw
+// ADV107-6: a triggered request is kept in the store inside its sender's turn (internal/local.ts transport `send`:
+// `this.store.save(TRIGGERED_PREFIX + id, ...)`, decision 286), so it is applied at least once. When that save throws, the throw
 // leaves `h.receive` part way (the turn's state and its reply already committed, its later sends not made, its
-// snapshot not saved): the sender's caller hears success, and the forgotten request is never sent nor stored. Found by
-// limits.ts ("a forgotten request's entry").
+// snapshot not saved): the sender's caller hears success, and the triggered request is never sent nor stored. Found by
+// limits.ts ("a triggered request's entry").
 const adv6 = Effect.gen(function* () {
   const refuse: { test?: (k: string) => boolean } = {}
   const store = refusingStore(refuse)
   const got = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
     const a = Actor.client(C)()
     yield* a.add({ s: "kept" })
-    refuse.test = (k) => k.startsWith("~forgotten/")
-    const sent = yield* Effect.exit(Effect.timeout(Actor.client(Fwd)().go({ s: "forgotten" }), "2 seconds"))
+    refuse.test = (k) => k.startsWith("~triggered/")
+    const sent = yield* Effect.exit(Effect.timeout(Actor.client(Fwd)().go({ s: "triggered" }), "2 seconds"))
     yield* Effect.sleep("200 millis")
     return { heard: Exit.isSuccess(sent) ? "success" : "a failure", log: yield* a.log() }
   }), capEnv(store)))
-  assert.ok(got.heard !== "success" || got.log.includes("forgotten"), `the sender's caller heard success, but its forgotten request was lost: ${JSON.stringify(got)}`)
+  assert.ok(got.heard !== "success" || got.log.includes("triggered"), `the sender's caller heard success, but its triggered request was lost: ${JSON.stringify(got)}`)
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV107-7
-// Delivery across a restart: a turn makes a request and then a forgotten request to one actor
-// (`[call("req", first, to), client(to).mark(second).forget()]`), and the process dies once the receiver's first
+// Delivery across a restart: a turn makes a request and then a triggered request to one actor
+// (`[call("req", first, to), request(to).mark(second).trigger()]`), and the process dies once the receiver's first
 // snapshot is written, before it applied either. On recovery both must be applied (at least once), whichever first:
 // pass 107 also kept them in the order made, which decision 293 dropped. Found by delivery.ts's restart points
 // ("after deliver before ack", "before persist"), on SQLite and memory-durable.
@@ -212,9 +212,9 @@ const S7 = Actor.define("adv107s7", { make: { r: Schema.String }, methods: { go:
 const s7 = Actor.implement(S7)({
   children: { req: Child.many(R7.methods.mark) },
   methods: {
-    go: ({ self, call, client }) => {
-      const to = Actor.upsert(R7)({ r: JSON.parse(self.key.slice("upsert:".length)).r as string })
-      return [call("req", { label: "first: a request" }, to), client(to).mark({ label: "second: forgotten" }).forget()]
+    go: ({ self, call, request }) => {
+      const to = Actor.idFor(R7)({ r: JSON.parse(self.key.slice("arg:".length)).r as string })
+      return [call("req", { label: "first: a request" }, to), request(to).mark({ label: "second: triggered" }).trigger()]
     }
   }
 })
@@ -240,7 +240,7 @@ const adv7 = Effect.gen(function* () {
     return yield* Actor.client(R7)({ r: "x" }).log()
   }), env()))
   const firsts = log.filter((l, i) => log.indexOf(l) === i)
-  assert.deepEqual([...firsts].sort(), ["first: a request", "second: forgotten"], `after the restart the request or the forgotten request was lost (log ${JSON.stringify(log)})`)
+  assert.deepEqual([...firsts].sort(), ["first: a request", "second: triggered"], `after the restart the request or the triggered request was lost (log ${JSON.stringify(log)})`)
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV107-8
@@ -256,14 +256,14 @@ const a8 = Actor.implement(A8)({
   state: Schema.Array(Schema.String), init: () => [],
   children: { b: Child.many(B8.methods.feed) },
   methods: {
-    start: ({ self, call }) => [call("b", undefined as never, Actor.upsert(B8)({ r: JSON.parse(self.key.slice("upsert:".length)).r as string }))],
+    start: ({ self, call }) => [call("b", undefined as never, Actor.idFor(B8)({ r: JSON.parse(self.key.slice("arg:".length)).r as string }))],
     log: ({ state, succeed }) => [succeed(state)]
   },
   on: { yielded: { b: ({ state }) => ({ state: [...state, "an element"] }) }, done: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
 })
 const b8 = Actor.implement(B8)({
   methods: {
-    feed: Child.invocation(B8.methods.feed, {
+    feed: Child.callee(B8.methods.feed, {
       children: { t: Child.many(Timer.Sleep) },
       on: { start: ({ emit, call }: any) => [emit(1), call("t", { millis: 50 })], done: { t: ({ succeed }: any) => [succeed(1)] } }
     } as never)
@@ -296,10 +296,10 @@ const adv8 = Effect.gen(function* () {
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV107-1 WorkspaceMemory: a write refused for room (ENOSPC) leaves no directory it made", adv1)
   yield* check("ADV107-2 memory/SQLite providers: a turn whose snapshot the store refuses is refused to its caller, and the running actor keeps what the store keeps", adv2)
-  yield* check("ADV107-3 a callee's forgotten request, element and end to its caller, made in one turn, are each applied once (TestRuntime and memory)", adv3)
-  yield* check("ADV107-4 memory/SQLite providers: a schedule(at) whose timer the store refuses is not applied", adv4)
+  yield* check("ADV107-3 a callee's triggered request, element and end to its caller, made in one turn, are each applied once (TestRuntime and memory)", adv3)
+  yield* check("ADV107-4 memory/SQLite providers: a triggerAt(at) whose timer the store refuses is not applied", adv4)
   yield* check("ADV107-5 memory/SQLite providers: a store refusing a fired timer's removal does not throw out of a timer callback", adv5)
-  yield* check("ADV107-6 memory/SQLite providers: a forgotten request whose entry the store refuses is not lost behind its sender's success", adv6)
-  yield* check("ADV107-7 memory-durable/SQLite: after a restart, a request and a forgotten request from one turn are both applied", adv7)
+  yield* check("ADV107-6 memory/SQLite providers: a triggered request whose entry the store refuses is not lost behind its sender's success", adv6)
+  yield* check("ADV107-7 memory-durable/SQLite: after a restart, a request and a triggered request from one turn are both applied", adv7)
   yield* check("ADV107-8 memory-durable/SQLite: an element a callee emitted before a restart reaches its caller before the end", adv8)
 }) as Effect.Effect<void>).then(() => { rmSync(root, { recursive: true, force: true }); process.exit(failed ? 1 : 0) }, (e) => { console.error(e); process.exit(1) })

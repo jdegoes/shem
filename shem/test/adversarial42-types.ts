@@ -8,7 +8,7 @@ const Host42 = Actor.define("host42", { methods: { go: {}, wait: { argument: Sch
 /** A Layer hosting Host42 that needs only the provider: what a host of an actor calling price42 must not be. */
 type HostedAlone42 = Layer.Layer<Actor.AvailableOf<typeof Host42>, never, ShemProvider.ShemProvider>
 /** `wait` handled by an invocation child that calls price42. */
-const waitByPrice42 = Child.invocation(Host42.methods.wait, { children: { p: Child.many(Price42) }, on: { start: ({ state, call }) => [call("p", state)] } })
+const waitByPrice42 = Child.callee(Host42.methods.wait, { children: { p: Child.many(Price42) }, on: { start: ({ state, call }) => [call("p", state)] } })
 /** An implementation whose method's invocation child calls price42. */
 const byMethod42 = Actor.implement(Host42)({ methods: { go: () => [], wait: waitByPrice42 } })
 /** An implementation whose own child calls price42. */

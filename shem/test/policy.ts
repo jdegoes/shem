@@ -14,12 +14,12 @@ const approve = Fn.implement(Approve)(() => Effect.never)
 const Desk = Actor.define("desk", { methods: { escalate: { argument: { amount: Schema.Number }, result: Schema.String } } })
 const desk = Actor.implement(Desk)({
   methods: {
-    escalate: Child.invocation(Desk.methods.escalate, {
+    escalate: Child.callee(Desk.methods.escalate, {
       state: Schema.Number,
       init: ({ amount }) => amount,
       children: { approval: Child.one(Approve), timeout: Child.one(Timer.Sleep) },
       on: {
-        start: ({ state, client }) => [client(Approve)({ amount: state }), client(Timer.Sleep)({ millis: 20 })],
+        start: ({ state, request }) => [request(Approve)({ amount: state }), request(Timer.Sleep)({ millis: 20 })],
         done: {
           approval: ({ input, succeed }) => [succeed(input.ok ? (input.result ? "approved" : "denied") : "no answer")],
           timeout: ({ succeed }) => [succeed("timed out")]
@@ -74,9 +74,9 @@ const program = Effect.gen(function* () {
   assert.equal(yield* g({ tokens: 400 }), 0)
   ok("P4 budgets: spend or fail without spending")
 
-  // P5. Requirements: what an implementation may request, for permissions.
-  assert.deepEqual(Actor.requirements(desk), { functions: ["approve"], calls: [], creates: [], core: ["shem.sleep"] })
-  ok("P5 requirements: functions, actor calls, creations, core capabilities")
+  // P5. Permissions: what an implementation may request.
+  assert.deepEqual(Actor.permissions(desk), { functions: ["approve"], calls: [], creates: [], core: ["shem.sleep"] })
+  ok("P5 permissions: functions, actor calls, creations, core capabilities")
 })
 
 const env = Layer.mergeAll(
@@ -85,7 +85,7 @@ const env = Layer.mergeAll(
 ).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(Budget.memory({ "llm-tokens": 1000 })))
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })
 
-// P6 (type-only): the timer is not a need; the approval is.
+// P6 (type-only): the timer is not a requirement; the approval is.
 export const typeOnly = () => {
   // @ts-expect-error the desk needs approve (not the timer, which the provider supplies)
   Effect.runPromise(Actor.client(Desk)().pipe(Effect.provide(ShemProvider.host(desk).pipe(Layer.provideMerge(ShemProvider.memory)))))

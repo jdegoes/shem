@@ -26,7 +26,7 @@ const Echo = Actor.define("echo231", { make: { name: Schema.String }, methods: {
 const echo = Actor.implement(Echo)({ state: Schema.String, init: ({ name }) => name, methods: { name: ({ state, succeed }) => [succeed(state)] } })
 const adv231 = check("ADV23-1 Http.mounted under a prefix spelled with a dot segment or percent-encoded (./api, /v1/../api, /my%20api) reaches its handler", Effect.gen(function* () {
   const handle = yield* Effect.provide(Http.handler(Echo), yield* Layer.build(ShemProvider.host(echo).pipe(Layer.provideMerge(ShemProvider.memory))))
-  const tail = "/echo231/upsert%3A%7B%22name%22%3A%22x%22%7D/name?q=1"
+  const tail = "/echo231/arg%3A%7B%22name%22%3A%22x%22%7D/name?q=1"
   const wrong: Array<string> = []
   for (const [prefix, at] of [["./api", "/api"], ["/v1/../api", "/api"], ["/my%20api", "/my%20api"]] as const) {
     const r = yield* Effect.promise(() => Http.mounted(prefix)(handle)(new Request(`http://shem.test${at}${tail}`, { method: "POST" })))
@@ -78,7 +78,7 @@ const adv232 = check("ADV23-2 a function or method named \"\" is refused where d
 const Waiter = Actor.define("waiter233", { methods: { wait: { result: Schema.String } } })
 const waiter = Actor.implement(Waiter)({
   methods: {
-    wait: Child.invocation(Waiter.methods.wait, {
+    wait: Child.callee(Waiter.methods.wait, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ call }) => [call("t", { millis: 10 })], done: { t: ({ input, succeed }) => [succeed(input.ok ? "woke" : "failed")] } }
     })
@@ -88,7 +88,7 @@ const MySleep = Fn.define("sleep", { argument: Schema.Struct({ after: Schema.Num
 const Napper = Actor.define("napper233", { methods: { nap: { result: Schema.String } } })
 const napper = Actor.implement(Napper)({
   methods: {
-    nap: Child.invocation(Napper.methods.nap, {
+    nap: Child.callee(Napper.methods.nap, {
       children: { s: Child.one(MySleep) },
       on: { start: ({ call }) => [call("s", { after: 1000 })], done: { s: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
     })
@@ -96,8 +96,8 @@ const napper = Actor.implement(Napper)({
 })
 const adv233 = check("ADV23-3 TestRuntime fires Timer.Sleep (shem.sleep, { millis }) and treats a user function named sleep as a function", Effect.sync(() => {
   const rt = new TestRuntime().register(waiter).register(napper).provide(MySleep, () => ({ ok: true, result: "mine" }))
-  const w = rt.invoke(Actor.upsert(Waiter)(), Waiter.methods.wait, undefined); rt.run()
-  const n = rt.invoke(Actor.upsert(Napper)(), Napper.methods.nap, undefined); rt.run()
+  const w = rt.invoke(Actor.idFor(Waiter)(), Waiter.methods.wait, undefined); rt.run()
+  const n = rt.invoke(Actor.idFor(Napper)(), Napper.methods.nap, undefined); rt.run()
   rt.advance(10)
   assert.deepEqual({ inbox: [...rt.inbox].sort(), defects: rt.defects }, { inbox: [`${n.id} = "mine"`, `${w.id} = "woke"`].sort(), defects: [] })
 }) as never)
@@ -121,8 +121,8 @@ const adv234 = check("ADV23-4 TestRuntime runs an actor's on.start, as every pro
     Effect.provide(ShemProvider.host(starter).pipe(Layer.provide(Fn.implement(Ping)(() => Effect.succeed(1))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(starter).provide(Ping, () => ({ ok: true, result: 1 }))
   // (a read once everything has settled: the first may come before the start's call is answered, in either)
-  rt.invoke(Actor.upsert(Starter)(), Starter.methods.starts, undefined); rt.run()
-  const h = rt.invoke(Actor.upsert(Starter)(), Starter.methods.starts, undefined); rt.run()
+  rt.invoke(Actor.idFor(Starter)(), Starter.methods.starts, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Starter)(), Starter.methods.starts, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, test: rt.inbox.at(-1), defects: rt.defects }, { memory: 1, test: `${h.id} = 1`, defects: [] })
 }) as never)
 

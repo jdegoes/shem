@@ -12,11 +12,11 @@
  *   `Actor.define`'s constructor (as a Schema and as a named field) and a
  *   method's five parts (a tool's parameters, `Http.handler`'s bodies and
  *   `Mcp.serve`'s tools are these parts);
- * - states: `Actor.implement`, `Child.invocation`, `Child.request`,
- *   `Child.mode`, `Core.invocation`, `Core.request`;
+ * - states: `Actor.implement`, `Child.callee`, `Child.caller`,
+ *   `Child.mode`, `Core.callee`, `Core.caller`;
  * - `Core` decisions; `Child.modes` cases given as a Schema;
  * - inline parts: `Child.mode`'s argument, result and emit;
- *   `Child.request`'s and `Core.request`'s emit;
+ *   `Child.caller`'s and `Core.caller`'s emit;
  * - `Harness.structured`.
  *
  * Oracle: each site refuses (throws when built) every Schema `checkJson`
@@ -28,7 +28,7 @@
  * each grammar Schema (`Schema.toJsonSchemaDocument`), as an MCP tool's
  * input, must import as an argument Schema `checkJson` accepts (or the tool
  * be refused): its definitions skip `define`, so nothing else checks them,
- * and a native harness, `Fn.toolkit`, `Mcp.serve` and `Http.handler` take
+ * and a loop harness, `Fn.toolkit`, `Mcp.serve` and `Http.handler` take
  * them as they come. An imported Schema holds only plain JSON (no class,
  * declaration instance or undefined), so it always crosses exactly: a
  * refusal here is `checkJson` refusing too much.
@@ -197,19 +197,19 @@ const SITES: ReadonlyArray<Site> = [
   { name: "Actor.define: a constructor field", build: (s) => Actor.define(nm("a"), any({ make: { f: s }, methods: {} })) },
   ...(["argument", "result", "error", "yields", "receives"] as const).map((part): Site => ({ name: `Actor.define: a method's ${part}`, build: (s) => Actor.define(nm("a"), any({ methods: { m: { [part]: s } } })) })),
   { name: "Actor.implement: the state", build: (s) => Actor.implement(Host)(any({ state: s, init: () => null, methods: { m: ({ succeed }: any) => [succeed("x")] } })) },
-  { name: "Child.invocation: the state", build: (s) => Child.invocation(Host.methods.m, any({ state: s, init: () => null })) },
-  { name: "Child.request: the state", build: (s) => Child.request(F0, any({ state: s, init: () => null })) },
-  { name: "Child.request: the emit", build: (s) => Child.request(F0, any({ emit: s })) },
+  { name: "Child.callee: the state", build: (s) => Child.callee(Host.methods.m, any({ state: s, init: () => null })) },
+  { name: "Child.caller: the state", build: (s) => Child.caller(F0, any({ state: s, init: () => null })) },
+  { name: "Child.caller: the emit", build: (s) => Child.caller(F0, any({ emit: s })) },
   { name: "Child.mode: the state", build: (s) => Child.mode(any({ state: s, init: () => null })) },
   { name: "Child.mode: the argument", build: (s) => Child.mode(any({ argument: s })) },
   { name: "Child.mode: the result", build: (s) => Child.mode(any({ result: s })) },
   { name: "Child.mode: the emit", build: (s) => Child.mode(any({ emit: s })) },
   { name: "Child.modes: a case given as a Schema", build: (s) => Child.modes(any({ idle: Schema.Null, c: s })) },
-  { name: "Core.invocation: the state", build: (s) => Core.invocation(Host.methods.m, any({ state: s, init: () => null })) },
-  { name: "Core.invocation: the decision", build: (s) => Core.invocation(Host.methods.m, any({ decision: s })), ownRule: admitsUndefined },
-  { name: "Core.request: the state", build: (s) => Core.request(F0, any({ state: s, init: () => null })) },
-  { name: "Core.request: the decision", build: (s) => Core.request(F0, any({ decision: s })), ownRule: admitsUndefined },
-  { name: "Core.request: the emit", build: (s) => Core.request(F0, any({ emit: s })) },
+  { name: "Core.callee: the state", build: (s) => Core.callee(Host.methods.m, any({ state: s, init: () => null })) },
+  { name: "Core.callee: the decision", build: (s) => Core.callee(Host.methods.m, any({ decision: s })), ownRule: admitsUndefined },
+  { name: "Core.caller: the state", build: (s) => Core.caller(F0, any({ state: s, init: () => null })) },
+  { name: "Core.caller: the decision", build: (s) => Core.caller(F0, any({ decision: s })), ownRule: admitsUndefined },
+  { name: "Core.caller: the emit", build: (s) => Core.caller(F0, any({ emit: s })) },
   { name: "Harness.structured: the schema", build: (s) => Harness.structured(any({}), s as never) }
 ]
 

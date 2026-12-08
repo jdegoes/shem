@@ -20,7 +20,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 })
 
 // ---------------------------------------------------------------- ADV10-1
-// "A tool name means one tool": `Harness.native` refuses a function or actor
+// "A tool name means one tool": `Harness.loop` refuses a function or actor
 // tool named like a workspace method or another tool (Harness.ts, `twice`).
 // It does not check the name of its own `finish` tool, which it adds to a
 // turn's tools when a prompt asks for a result (`turnSpecs`). A function tool
@@ -33,7 +33,7 @@ const finish1 = Fn.implement(Finish1)(({ note }) => Effect.succeed(`noted ${note
 const seen1: Array<ReadonlyArray<string>> = []
 const model1 = Model.scripted((a) => { seen1.push(a.tools.map((t) => t.name)); return { text: "", calls: [] } })
 const adv101 = check("ADV10-1 a tool named finish is refused, or the model is offered each tool name once", Effect.gen(function* () {
-  const built = yield* Effect.exit(Effect.sync(() => Harness.native({ tools: [Finish1], workspaceTools: false, maxTurns: 1 })))
+  const built = yield* Effect.exit(Effect.sync(() => Harness.loop({ tools: [Finish1], workspaceTools: false, maxSteps: 1 })))
   if (Exit.isFailure(built)) return   // refused, as a name used twice is
   yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
@@ -44,7 +44,7 @@ const adv101 = check("ADV10-1 a tool named finish is refused, or the model is of
 }) as never)
 
 // ---------------------------------------------------------------- ADV10-2
-// Decision 191: `host`, `serve` and `TestRuntime.register` refuse what
+// Decision 191: `ShemProvider.host`, a provider's `host` and `TestRuntime.register` refuse what
 // `Actor.implement` did not make, by looking the implementation up in a
 // module-level `WeakMap` (implement.ts `implementations`, `isImplementation`).
 // A second copy of shem (a library that bundles its own, a nested install,
@@ -90,7 +90,7 @@ const Day3 = Actor.define("day103", { make: { day: Schema.Date }, methods: { add
 const day3 = Actor.implement(Day3)({
   state: Schema.Number, init: () => 0,
   children: { s: Child.one(Started3) },
-  on: { start: ({ client }) => [client(Started3)()] },
+  on: { start: ({ request }) => [request(Started3)()] },
   methods: {
     add: ({ state, succeed }) => ({ state: state + 1, do: [succeed()] }),
     value: ({ state, succeed }) => [succeed(state)]
@@ -100,15 +100,15 @@ const adv103 = check("ADV10-3 a method tool's call through Fn.toolkit starts no 
   const saved = new Map<string, string>()
   const store = Layer.succeed(ShemProvider.Store, { save: (id: string, snap: string) => { saved.set(id, snap) }, load: (id: string) => saved.get(id), ids: () => [...saved.keys()] })
   // the constructor argument { day: 2026-01-01 }, as a person (or a URL) spells it
-  const target = { actor: "day103", key: `upsert:{"day":"2026-01-01"}` }
+  const target = { actor: "day103", key: `arg:{"day":"2026-01-01"}` }
   const { toolkit, handlers } = Fn.toolkit(Actor.tool(Day3.methods.add, { to: target as never }))
   const v = yield* Effect.gen(function* () {
     const tk = yield* (toolkit as any)
     yield* Effect.flatMap(tk.handle("add", {}), (s: any) => Stream.runDrain(s))   // models send {} for no arguments (decision 194)
     yield* Effect.sleep("20 millis")
-    return yield* Actor.attach(Day3)(target as never).value()
+    return yield* Actor.fromId(Day3)(target as never).value()
   }).pipe(Effect.provide(Layer.provideMerge(handlers as never, ShemProvider.host(day3).pipe(Layer.provide(started3), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store)))))
-  assert.equal(v, 1, "the add did not reach the actor Actor.attach reaches")
+  assert.equal(v, 1, "the add did not reach the actor Actor.fromId reaches")
   const actors = [...saved.keys()].filter((k) => k.startsWith("day103/"))
   assert.deepEqual([actors.length, starts3], [1, 1], `actors stored for one constructor argument: ${JSON.stringify(actors)}; starts run: ${starts3}`)
 }) as never)

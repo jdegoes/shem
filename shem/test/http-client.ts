@@ -1,5 +1,5 @@
 /**
- * Http.provider: Effect code calling actors served elsewhere, through the
+ * Http.provider: Effect code calling actors hosted elsewhere, through the
  * ordinary client API, over an Http.handler endpoint (here in-process: its
  * fetch is the handler).
  */
@@ -26,9 +26,9 @@ const counter = Actor.implement(Counter)({
 const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String }, hang: { result: Schema.Number }, drip: { yields: Schema.Number }, open: { result: Schema.Number } } })
 const ticker = Actor.implement(Ticker)({
   methods: {
-    count: Child.invocation(Ticker.methods.count, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }),
-    hang: Child.invocation(Ticker.methods.hang, {}),
-    drip: Child.invocation(Ticker.methods.drip, { on: { start: ({ emit }) => [emit(1)] } }),   // never ends
+    count: Child.callee(Ticker.methods.count, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }),
+    hang: Child.callee(Ticker.methods.hang, {}),
+    drip: Child.callee(Ticker.methods.drip, { on: { start: ({ emit }) => [emit(1)] } }),   // never ends
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length + Object.keys(serving.drip).length)]
   }
 })
@@ -69,7 +69,7 @@ const program = Effect.gen(function* () {
     yield* Effect.sleep(20)
     assert.equal(yield* t.open(), 0)
     // a method name from Object.prototype is not a method
-    assert.equal((yield* Effect.promise(() => handle(new Request("http://x/ticker/upsert%3A/constructor", { method: "POST" })))).status, 404)
+    assert.equal((yield* Effect.promise(() => handle(new Request("http://x/ticker/arg%3A/constructor", { method: "POST" })))).status, 404)
     assert.ok(Exit.isFailure(yield* Effect.exit(Actor.create(Counter)({ start: 0 }))), "it cannot create")
   }).pipe(Effect.provide(client))
   ok("HC1 Http.provider: calls, errors, Dates, streams, keys, triggers and interruption over an Http.handler endpoint")
@@ -81,7 +81,7 @@ const program = Effect.gen(function* () {
   const signedClient = ShemProvider.remote({ actors: [Counter] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: (i, init) => verified(new Request(i as string, init)), headers: Http.signHmacSha256(signing) })))
   assert.equal(yield* Actor.client(Counter)({ start: 50 }).next().pipe(Effect.provide(signedClient)), 51)
-  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/counter/upsert%3A%7B%22start%22%3A50%7D/next", { method: "POST", body: "null" })))).status, 200)
+  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/counter/arg%3A%7B%22start%22%3A50%7D/next", { method: "POST", body: "null" })))).status, 200)
   const htmlClient = ShemProvider.remote({ actors: [Ticker] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: async () => new Response("<html>ok</html>", { status: 200 }) })))
   const bad = yield* Effect.exit(Ch.runCollect(Actor.client(Ticker)().count({ to: 1 })).pipe(Effect.provide(htmlClient)))
@@ -91,8 +91,8 @@ const program = Effect.gen(function* () {
 
   // HC3. A handler under a prefix; a streaming call with an idempotency key of its own.
   const api = Http.mounted("/api")(handle)
-  assert.equal((yield* Effect.promise(() => api(new Request("http://x/api/counter/upsert%3A%7B%22start%22%3A0%7D/next", { method: "POST" })))).status, 200)
-  assert.equal((yield* Effect.promise(() => api(new Request("http://x/hooks/counter/upsert%3A/next", { method: "POST" })))).status, 404)
+  assert.equal((yield* Effect.promise(() => api(new Request("http://x/api/counter/arg%3A%7B%22start%22%3A0%7D/next", { method: "POST" })))).status, 200)
+  assert.equal((yield* Effect.promise(() => api(new Request("http://x/hooks/counter/arg%3A/next", { method: "POST" })))).status, 404)
   const mountedClient = ShemProvider.remote({ actors: [Ticker] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test/api", { fetch: (i, init) => { const r = new Request(i as string, init); keys.push(r.headers.get("idempotency-key")); return api(r) } })))
   const ticks = yield* Ch.runCollect(Actor.client(Ticker)().count({ to: 2 }).pipe(Idempotency.withIdempotencyKey("s-1"))).pipe(Effect.provide(mountedClient))

@@ -101,7 +101,7 @@ export const rootLinkedHandle112 = () => Actor.implement(P112)({
 })
 export const stoppingLinkedHandle112 = () => Actor.implement(P112)({
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-  methods: { go: Child.invocation(P112.methods.go, {
+  methods: { go: Child.callee(P112.methods.go, {
     children: Object.assign({ c0: Child.linked(F112) }, pat112(Child.many(F112))), startWith: { c0: () => 5 },
     on: { stopping: ({ children, succeed }) => {
       const h = children[viaPattern112("c0")]

@@ -46,7 +46,7 @@ const program = Effect.gen(function* () {
   const tk = yield* Effect.provide(tools.toolkit, tools.handlers)
   assert.deepEqual(Object.keys(tk.tools).sort(), ["edit", "exec", "list", "read", "write"])
   assert.deepEqual(yield* results(yield* tk.handle("read", { path: "README.md" })), ["# Shem"])
-  ok("W2 a running actor's methods as Effect AI tools")
+  ok("W2 an actor's methods as Effect AI tools")
 
   // W3. Shem functions as an Effect AI toolkit (with a method tool, one list); failures go back to the model.
   const fns = Fn.toolkit(Price, Actor.tool(Workspace.Workspace.methods.read, { to: Actor.idOf(ws), name: "readFile" }))
@@ -97,7 +97,7 @@ const inState = Effect.gen(function* () {
   assert.equal((yield* Ch.runDrain(h.prompt({ text: "Note it." }))).text, "written")
   assert.equal(yield* ws.read({ path: "notes/todo.md" }), "- ship")
   ok("W5 a workspace whose files are its state: no adapter, any provider; a harness writes through it")
-}).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(Workspace.files), ShemProvider.host(Harness.native()).pipe(Layer.provide(writer))).pipe(Layer.provideMerge(ShemProvider.memory))))
+}).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(Workspace.files), ShemProvider.host(Harness.loop()).pipe(Layer.provide(writer))).pipe(Layer.provideMerge(ShemProvider.memory))))
 
 // W6. The same rules on every workspace implementation: concurrent edits all land,
 // replacements are text, paths are relative to the workspace, listings agree.

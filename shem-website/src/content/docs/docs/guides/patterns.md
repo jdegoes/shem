@@ -23,10 +23,10 @@ const ticker = Actor.implement(Ticker)({
   init: ({ every }) => ({ every, ticks: 0 }),
   children: { wait: Child.one(Timer.Sleep) },
   on: {
-    start: ({ state, client }) => [client(Timer.Sleep)({ millis: state.every })],
-    done: { wait: ({ state, client }) => ({
+    start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
+    done: { wait: ({ state, request }) => ({
       state: { ...state, ticks: state.ticks + 1 },
-      do: [client(Timer.Sleep)({ millis: state.every })] }) }
+      do: [request(Timer.Sleep)({ millis: state.every })] }) }
   },
   methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }
 })
@@ -47,7 +47,7 @@ const Approver = Actor.define("approver", { methods: {
   decide: { argument: { yes: Schema.Boolean } } } })
 
 const approver = Actor.implement(Approver)({ methods: {
-  approve: Child.invocation(Approver.methods.approve, {}),
+  approve: Child.callee(Approver.methods.approve, {}),
   decide: ({ serving, argument, succeedFor }) =>
     Object.values(serving.approve).map((h) => succeedFor(h, argument.yes)) } })
 ```
@@ -66,7 +66,7 @@ approve: ({ state, argument, caller, park }) =>
 ```
 
 A parked invocation is durable. A later turn ends it with `succeedFor` or
-`failFor`, or streams to it with `emitFor`. `on.served.approve` hears an
+`failFor`, or streams to it with `emitFor`. `on.ended.approve` hears an
 end the actor did not make, such as the caller interrupting. Parking and
 ending one invocation in one turn is a defect, and the end stands.
 
@@ -94,13 +94,13 @@ const Shop = Actor.define("shop", {
 
 const shop = Actor.implement(Shop)({
   methods: {
-    buy: Child.invocation(Shop.methods.buy, {
+    buy: Child.callee(Shop.methods.buy, {
       children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
       on: {
-        start: ({ state, client }) => [client(Price)({ item: state.item })],
+        start: ({ state, request }) => [request(Price)({ item: state.item })],
         done: {
-          price: ({ input, client, fail }) => {
-            const counter = client(Actor.upsert(Counter)({ start: 0 }))
+          price: ({ input, request, fail }) => {
+            const counter = request(Actor.idFor(Counter)({ start: 0 }))
             return input.ok ? [counter.add({ by: input.result })]
               : input.interrupted ? [] : [fail(input.error)]
           },
@@ -120,8 +120,8 @@ Points to notice:
   `done.price`, then `done.add`.
 - An outcome is `{ ok: true, result }`, `{ ok: false, error }` or
   `{ ok: false, interrupted: true }`. Test `ok`, then `interrupted`.
-- `Actor.upsert(Counter)({ start: 0 })` gives the counter's id without
-  calling it, so `client(id)` is typed from its definition.
+- `Actor.idFor(Counter)({ start: 0 })` gives the counter's id without
+  calling it, so `request(id)` is typed from its definition.
 
 ## Handles kept in state
 

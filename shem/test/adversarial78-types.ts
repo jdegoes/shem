@@ -7,7 +7,7 @@ import { Actor, Child } from "../src/shem/index.js"
 // 1. Decision 260 took `stopping` and `received` out of an actor's own `on` table by omitting them, so only a fresh
 //    object literal is refused (excess-property checking). A table held in a variable, or typed as the exported
 //    `Handlers`, keeps them: they compile, are never run, and nothing refuses them when the actor is built (unlike
-//    `on.served` for a one-turn method, which `Actor.implement` refuses).
+//    `on.ended` for a one-turn method, which `Actor.implement` refuses).
 const Svc78 = Actor.define("svc78", { methods: { ping: { result: Schema.Number } } })
 export const rootStoppingHeld78 = (log: Array<string>) => {
   const on = { start: () => { log.push("started"); return [] }, stopping: () => { log.push("stopped"); return [] } }

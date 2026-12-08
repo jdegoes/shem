@@ -18,7 +18,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // The model (research/shem-actor-function-model.md, "Lifetimes" 2): "Each started node gets one stopping turn, which
 // may send and end invocations but may not start requests; then removal is forced, and every open invocation in the
 // subtree is interrupted." The engine's `remove` (internal/engine.ts) applies a Stopping decision as an `ev` op with
-// `stop: true` and never runs `structural` on its outputs, and `effects` skips an `End` of a stopping op
+// `stop: true` and never runs `structural` on its outputs, and `outputs` skips an `End` of a stopping op
 // (`else if (op.stop) continue`): a `succeed`/`fail` (or `succeedFor`) given in `stopping` is dropped silently, with no
 // defect (a `call` there is one), and the caller hears interruption. A `send` or an `emit` there does reach its
 // invocation, so only ending is lost. Here an invocation whose linked child ends answers -1 from its stopping turn.
@@ -27,11 +27,11 @@ const q = Actor.implement(Q)({ methods: { work: ({ argument, succeed }) => [succ
 const P = Actor.define("p75r", { methods: { go: { argument: { n: Schema.Number }, result: Schema.Number, yields: Schema.String } } })
 const p = Actor.implement(P)({
   methods: {
-    go: Child.invocation(P.methods.go, {
+    go: Child.callee(P.methods.go, {
       children: { w: Child.linked(Q.methods.work) },
-      startWith: { w: (s) => ({ argument: { n: s.n }, to: Actor.upsert(Q)() }) },
+      startWith: { w: (s) => ({ argument: { n: s.n }, to: Actor.idFor(Q)() }) },
       // the linked child ended, so I end too: my last turn answers my caller
-      on: { stopping: ({ input, succeed, emit }) => input.cause.kind === "child" ? [emit("stopping"), succeed(-1)] : [] }
+      on: { stopping: ({ input, succeed, emit }) => input.reason.kind === "child" ? [emit("stopping"), succeed(-1)] : [] }
     })
   }
 })
@@ -43,7 +43,7 @@ const adv1 = check("ADV75-1 an invocation's stopping turn ends its invocation wi
     return { elements, end: Exit.isSuccess(exit) ? `= ${exit.value}` : Exit.hasInterrupts(exit) ? "interrupted" : String(exit.cause) }
   }).pipe(Effect.provide(ShemProvider.host(p).pipe(Layer.provideMerge(ShemProvider.host(q)), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(p).register(q)
-  const h = rt.invoke(Actor.upsert(P)(), P.methods.go, { n: 3 }); rt.run()
+  const h = rt.invoke(Actor.idFor(P)(), P.methods.go, { n: 3 }); rt.run()
   const testRuntime = rt.inbox.filter((l) => l.startsWith(h.id)).map((l) => l.slice(h.id.length + 1))
   assert.deepEqual({ memory, testRuntime, defects: rt.defects },
     { memory: { elements: ["stopping"], end: "= -1" }, testRuntime: ['"stopping"', "= -1"], defects: [] })

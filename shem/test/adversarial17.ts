@@ -31,11 +31,11 @@ const Twin171b = Fn.define("twin171", { argument: Schema.String, result: Schema.
 const twins171 = Layer.mergeAll(Fn.implement(Twin171a)((s) => Effect.succeed(`twin a answered ${s}`)), Fn.implement(Twin171b)((s) => Effect.succeed(`twin b answered ${s}`)))
 const nested171 = (first: "ask" | "other") => {
   const D = Actor.define(`nested171${first}`, { methods: { ask: { argument: Schema.String, result: Schema.String }, other: { argument: Schema.String } } })
-  const ask = Child.invocation(D.methods.ask, {
+  const ask = Child.callee(D.methods.ask, {
     children: { f: Child.one(Twin171a) },
     on: { start: ({ state, call }) => [call("f", state)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "not ok")] } }
   })
-  const other = Child.invocation(D.methods.other, {
+  const other = Child.callee(D.methods.other, {
     children: { g: Child.one(Twin171b) },
     on: { start: ({ state, call }) => [call("g", state)], done: { g: ({ succeed }) => [succeed()] } }
   })
@@ -75,7 +75,7 @@ const offeredFields = (inputSchema: unknown) => Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Echo.", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "echo" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: mcp.definitions, workspaceTools: false }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: mcp.definitions, workspaceTools: false }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)), Layer.provideMerge(ShemProvider.memory))))
   return { offered, fields: (Harness.fromRepresentation(offered as never).ast as { propertySignatures?: ReadonlyArray<{ name: PropertyKey }> }).propertySignatures?.map((p) => String(p.name)) }
 })

@@ -19,14 +19,14 @@ export const retryForeignError = () =>
   })
 
 // 2. An invocation child given in `methods` may `use` what its actor never
-//    `provides`: only `children` are checked, so `scope.shop` is undefined.
+//    `provides`: only `children` are checked, so `provided.shop` is undefined.
 const Shop = Actor.define("shop", { methods: { quote: { result: Schema.Number } } })
 declare const markup: Fn.Token<{ readonly markup: number }>
 // @ts-expect-error quote's invocation uses { shop }, which the actor does not provide
 export const unprovidedMethodScope = () => Actor.implement(Shop)({
   state: Schema.Struct({ markup: Schema.Number }),
   init: () => ({ markup: 2 }),
-  methods: { quote: Child.invocation(Shop.methods.quote, { uses: { shop: markup }, on: { start: ({ scope, succeed }) => [succeed(10 * scope.shop.markup)] } }) }
+  methods: { quote: Child.callee(Shop.methods.quote, { uses: { shop: markup }, on: { start: ({ provided, succeed }) => [succeed(10 * provided.shop.markup)] } }) }
 })
 
 // 3. A user function whose name starts with "shem." (or "create:") is taken
@@ -37,7 +37,7 @@ export const unprovidedMethodScope = () => Actor.implement(Shop)({
 const Lookup = Fn.define("shem.lookup", { argument: Schema.String, result: Schema.Number })
 const MakeThing = Fn.define("create:thing", { argument: Schema.String, result: Schema.Number })
 export const reservedName = () => {
-  // @ts-expect-error a user function may not take a reserved name (shem.: Shem's own; it would drop out of the needs)
+  // @ts-expect-error a user function may not take a reserved name (shem.: Shem's own; it would drop out of the requirements)
   const lookup: Fn.Fn<any> = Lookup
   // @ts-expect-error ... nor create: (a creation's)
   const makeThing: Fn.Fn<any> = MakeThing
@@ -53,12 +53,12 @@ export const stateWithoutInit = () => Actor.implement(Tally)({
   methods: { add: ({ state, succeed }) => ({ state: { n: state.n + 1 }, do: [succeed(state.n + 1)] }) }
 })
 // @ts-expect-error ... likewise for a child actor
-export const invocationStateWithoutInit = () => Child.invocation(Tally.methods.add, {
+export const invocationStateWithoutInit = () => Child.callee(Tally.methods.add, {
   state: Schema.Struct({ n: Schema.Number }),
   on: { start: ({ state, succeed }) => [succeed(state.n)] }
 })
 
-// 5. client(id) with an id of unknown actor type (ActorId<string>: `self`,
+// 5. request(id) with an id of unknown actor type (ActorId<string>: `self`,
 //    or any id not built from a definition) offers every actor's method
 //    slots, so a request typed for the clock is sent to this actor and lost
 //    (no `done`, no defect). `call(child, argument, self)` rejects the same.
@@ -66,8 +66,8 @@ const Waiter = Actor.define("waiter2", { methods: { go: {} } })
 export const untypedIdRouted = () => Actor.implement(Waiter)({
   children: { w: Child.one(Clock.methods.wait) },
   methods: {
-    // @ts-expect-error self is not a clock: client(self) should not offer the clock's wait
-    go: ({ client, self }) => [client(self).wait()]
+    // @ts-expect-error self is not a clock: request(self) should not offer the clock's wait
+    go: ({ request, self }) => [request(self).wait()]
   }
 })
 

@@ -13,7 +13,7 @@
  * | Thing | Message form | Method form |
  * | --- | --- | --- |
  * | the interface | `MessageOf<D>`, the union | `Messages<D>`: `input => message` |
- * | a running actor's client | `MessageClient<D>`: `message => call` | `MethodClient<D>`: `input => call` |
+ * | an actor's client | `MessageClient<D>`: `message => call` | `MethodClient<D>`: `input => call` |
  * | (driver side, next) | one handler over the union | one handler per method |
  *
  * A **call** is how Effect code sees one invocation, typed by its
@@ -22,7 +22,7 @@
  * input elements are what it receives, and whose done value is its result.
  *
  * Names: message, messages, message form and method form won cold reads;
- * a running actor's client has both forms, named by form: a message client
+ * an actor's client has both forms, named by form: a message client
  * and a method client (research/shem-actor-forms.md).
  */
 import { Cause, Effect, Queue, Scope } from "effect"
@@ -79,7 +79,7 @@ export const messageSchema = <D extends ActorDefinitionBase<any, any, any>>(d: D
   S.Union(Object.values(d.methods as Record<string, Definition<Signature>>).map((m) =>
     S.Struct({ _tag: S.Literal(m.name), argument: m.schemas.argument }))) as never
 
-// ---- A running actor, from Effect code.
+// ---- An actor, from Effect code.
 
 /** Whether invocations of `Sg` stream (yield or receive elements). */
 export type Streams<Sg extends Signature> = [Sg["yields"]] extends [never] ? ([Sg["receives"]] extends [never] ? false : true) : true

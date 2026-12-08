@@ -1,10 +1,10 @@
 /**
- * A harness root's steering and compaction bookkeeping, shared by `Harness.native` and `ClaudeAgent.harness`
+ * A harness root's steering and compaction bookkeeping, shared by `Harness.loop` and `ClaudeAgent.harness`
  * (decisions 184, 185, 186, 271, and pass 89). Internal: not API.
  *
  * Steering: `steers` keeps what `steer` added; a prompt reads it from where it began (`steeringStart`). While
  * prompts are open nothing is removed (each open prompt holds indices into it): an ended prompt's steering is
- * marked (`took`), and once no prompt is open the marked steering is dropped, and steering no turn took stays for
+ * marked (`took`), and once no prompt is open the marked steering is dropped, and steering no step took stays for
  * the next prompt. A prompt's start is recorded by the root (`starts`, by invocation key) at its next turn, so a
  * failed prompt, whose failure carries no reply, marks only the steering from its own start.
  *
@@ -26,7 +26,7 @@ export const bookkeepingFields = {
   steers: Schema.Array(Schema.String),
   /** (before pass 88) how far into `steers` ended prompts read: migrated as every index below it taken */
   taken: Schema.optionalKey(Schema.Number),
-  /** which of `steers` some turn of an ended prompt took, while other prompts are open (dropped once none is) */
+  /** which of `steers` some step of an ended prompt took, while other prompts are open (dropped once none is) */
   took: Schema.optionalKey(Schema.Array(Schema.Number)),
   /** where each open prompt began reading `steers`, by its invocation's key (recorded at the root's next turn) */
   starts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
@@ -67,11 +67,11 @@ export interface Took {
   readonly steered?: number | undefined
   readonly from?: number | undefined
 }
-/** How an invocation of the root ended (`served`): with its result, or not. */
+/** How an invocation of the root ended (`ended`): with its result, or not. */
 export type Outcome<A> = { readonly ok: true; readonly key: string; readonly result: A } | { readonly ok: false; readonly key: string }
 
 /** Where a starting prompt begins reading steering: past what other open prompts were given (theirs), else at
- *  the start (once no prompt is open, only steering no turn took is left; an old state's `taken`, until migrated). */
+ *  the start (once no prompt is open, only steering no step took is left; an old state's `taken`, until migrated). */
 export const steeringStart = (h: Bookkeeping & { readonly open: number }): number => h.open > 1 ? h.steers.length : h.taken ?? 0
 /** The history a starting compaction summarizes: all of it, but, in a state stored before pass 88 and not yet
  *  migrated, without its one list's tail (what prompts added while the compactions open then ran), which the
@@ -131,12 +131,12 @@ export const steered = <S extends Bookkeeping>(state: S, text: string, serving: 
 }
 
 /**
- * A prompt ended (`served.prompt`): its exchange joins the history, and each open compaction's list; the steering
+ * A prompt ended (`ended.prompt`): its exchange joins the history, and each open compaction's list; the steering
  * it took is marked taken: `[from, steered)` of its reply, or, if it failed, all steering from its recorded start
  * (a failed prompt's steering goes with it; steering given before it started is not its). Once no prompt is open,
- * the taken steering is dropped, and steering no turn took stays for the next prompt (decision 184).
+ * the taken steering is dropped, and steering no step took stays for the next prompt (decision 184).
  */
-export const servedPrompt = <S extends Bookkeeping>(state: S, input: Outcome<Took>, serving: Serving): Rewritten<S> => {
+export const endedPrompt = <S extends Bookkeeping>(state: S, input: Outcome<Took>, serving: Serving): Rewritten<S> => {
   const k = observe(state, serving, { prompt: input.key })
   const open = keysOf(serving.prompt).filter((x) => x !== input.key).length
   const added = input.ok ? input.result.transcript : []
@@ -153,17 +153,17 @@ export const servedPrompt = <S extends Bookkeeping>(state: S, input: Outcome<Too
     : kept({ history, steers: k.steers.filter((_, i) => !took.has(i)), sinceCompacts: lists })) }
 }
 
-/** A compaction ended (`served.compact`): its summary replaces the history it summarized, followed by what prompts
+/** A compaction ended (`ended.compact`): its summary replaces the history it summarized, followed by what prompts
  *  added while it ran (its own list: what it did not see); the other compactions keep theirs. */
-export const servedCompact = <S extends Bookkeeping>(state: S, input: Outcome<string>, serving: Serving): Rewritten<S> => {
+export const endedCompact = <S extends Bookkeeping>(state: S, input: Outcome<string>, serving: Serving): Rewritten<S> => {
   const k = observe(state, serving, { compact: input.key })
   const own = k.sinceCompacts?.[input.key] ?? []
   const lists = Object.fromEntries(Object.entries(k.sinceCompacts ?? {}).filter(([c]) => c !== input.key))
   return { ...others(state), ...kept({ ...k, history: input.ok ? [{ role: "summary" as const, text: input.result }, ...own] : k.history, sinceCompacts: lists }) }
 }
 
-/** `abort`: the open prompts end (interrupted, with no `served` turn), and the steering goes. */
-export const aborted = <S extends Bookkeeping>(state: S, serving: Serving): Rewritten<S> => {
+/** `interrupt`: the open prompts end (interrupted, with no `ended` turn), and the steering goes. */
+export const interruptedAll = <S extends Bookkeeping>(state: S, serving: Serving): Rewritten<S> => {
   const k = observe(state, serving)
   return { ...others(state), ...kept({ history: k.history, steers: [], sinceCompacts: k.sinceCompacts }) }
 }

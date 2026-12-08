@@ -32,7 +32,7 @@
  *   since the turn that set it (6 ms allowed: one clock reading per step).
  *   A wall-clock failure is checked again with every duration ×10 (as
  *   lifetimes does), and only one that holds then too is reported.
- * - (c) `schedule(at)`: calls scheduled from Effect code at a past time,
+ * - (c) `triggerAt(at)`: calls triggered from Effect code at a past time,
  *   now, soon, at one Date for two calls (a tie), 4e12 ms ahead, past 2189
  *   and at the latest Date (8.64e15), on memory, SQLite (restarted between
  *   and after) and `Http.provider` (which waits in its process, the guide
@@ -99,7 +99,7 @@ type GoSt = { n: number; expect: number; scale: number; t0: number; run: string;
 const T = Actor.define("tmrs", {
   methods: {
     go: { argument: GoArg, result: Schema.String },
-    status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+    status: { result: Schema.Struct({ endLog: Schema.Number, open: Schema.Number }) },
     stopAll: { result: Schema.Number },
     log: { result: Schema.Array(Schema.String) }
   }
@@ -112,7 +112,7 @@ const setAll = (ctx: any, st: GoSt, specs: ReadonlyArray<TSpec>, now: number): {
   return { pending, out }
 }
 const busy = (ms: number) => { const until = Date.now() + ms; while (Date.now() < until) { /* real time inside the turn */ } }
-const go = (Child.invocation as any)(T.methods.go, {
+const go = (Child.callee as any)(T.methods.go, {
   state: GoState,
   init: (a: GoArgT) => ({ n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }),
   children: { s: Child.many(Timer.Sleep) },
@@ -153,17 +153,17 @@ const go = (Child.invocation as any)(T.methods.go, {
   }
 })
 const tmrs = (Actor.implement(T) as any)({
-  state: Schema.Struct({ served: Schema.Array(Schema.String) }), init: () => ({ served: [] }),
+  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }), init: () => ({ endLog: [] }),
   methods: {
     go,
-    status: ({ state, serving, succeed }: any) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+    status: ({ state, serving, succeed }: any) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
     stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
-    log: ({ state, succeed }: any) => [succeed(state.served)]
+    log: ({ state, succeed }: any) => [succeed(state.endLog)]
   },
-  on: { served: { go: ({ state, input }: any) => ({ state: { served: [...state.served, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] } }) } }
+  on: { ended: { go: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] } }) } }
 })
 
-/** A scheduled call's target: it notes each label, with when it landed. */
+/** The target of calls triggered at a time: it notes each label, with when it landed. */
 const M = Actor.define("tmrsmark", { methods: { mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })) } } })
 const mark = (Actor.implement(M) as any)({
   state: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })), init: () => [],
@@ -294,7 +294,7 @@ const shrinkCase = (c: Case): ReadonlyArray<Case> => {
 // ---------------------------------------------------------------- running a case
 
 interface Run {
-  /** Each program's ends heard, by program (the served outcome, parsed), or why there is none. */
+  /** Each program's ends heard, by program (the outcome ended heard, parsed), or why there is none. */
   readonly heard: ReadonlyMap<number, ReadonlyArray<Heard> | string>
   readonly open: number
   readonly timers?: number
@@ -307,18 +307,18 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.s
   return Effect.ensuring(body, Effect.sync(() => { Object.assign(console, saved) }))
 })
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
-/** The served outcomes, by program (each one's log holds its program's keys). */
-const byProgram = (served: ReadonlyArray<string>, progs: ReadonlyArray<Prog>): Map<number, ReadonlyArray<Heard> | string> => {
+/** The outcomes ended heard, by program (each one's log holds its program's keys). */
+const byProgram = (endLog: ReadonlyArray<string>, progs: ReadonlyArray<Prog>): Map<number, ReadonlyArray<Heard> | string> => {
   const m = new Map<number, ReadonlyArray<Heard> | string>()
-  for (const s of served) {
+  for (const s of endLog) {
     let h: ReadonlyArray<Heard> | undefined, n = NaN
     try { const o = JSON.parse(s) as { n: number; heard: ReadonlyArray<Heard> }; h = o.heard; n = o.n } catch { /* not a log */ }
     const run = runIds.get(n)
     if (h) h = h.map((x) => ({ k: x.k, set: firstSeen.get(`${run}:set:${x.k}`) ?? x.set, end: firstSeen.get(`${run}:end:${x.k}`) ?? x.end }))
-    if (h && Number.isFinite(n)) m.set(n, m.has(n) ? `served twice: ${show(m.get(n))} and ${s}` : h)
-    else m.set(-1 - m.size, `served ${s}`)
+    if (h && Number.isFinite(n)) m.set(n, m.has(n) ? `heard ended twice: ${show(m.get(n))} and ${s}` : h)
+    else m.set(-1 - m.size, `heard ended ${s}`)
   }
-  for (const p of progs) if (!m.has(p.n)) m.set(p.n, "never served")
+  for (const p of progs) if (!m.has(p.n)) m.set(p.n, "never heard ended")
   return m
 }
 let runs_ = 0
@@ -349,27 +349,27 @@ const onLayer = (c: Case, sqlite: boolean, scale: number): Effect.Effect<Run> =>
     }
     const progs = progsOf(c)
     for (let t = 0; t < 3000 * scale; t += 10) {
-      const st = yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")
-      if (st.served >= progs.length) break
+      const st = yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")
+      if (st.endLog >= progs.length) break
       yield* Effect.sleep(10)
     }
     // (a little longer: anything heard twice, or late, shows)
     yield* Effect.sleep(20 * scale)
     yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.stopAll())), 0, "stopAll")
     let open = -1
-    for (let t = 0; t < 2000; t += 10) { open = (yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
-    const served = yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>
-    return { heard: byProgram(served, progs), open, troubles } satisfies Run
+    for (let t = 0; t < 2000; t += 10) { open = (yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
+    const endLog = yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>
+    return { heard: byProgram(endLog, progs), open, troubles } satisfies Run
   })
   return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Scope.close(scope, Exit.void), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
 }))
 /** TestRuntime: its clock advanced by hand (waits advance it; restarts are not offered). */
 const onTestRuntime = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* () {
   const rt = new TestRuntime().register(tmrs)
-  const ca = Actor.methodClient(T)(rt.messageClient(T, Actor.upsert(T)())) as any
+  const ca = Actor.methodClient(T)(rt.messageClient(T, Actor.idFor(T)())) as any
   const troubles: Array<string> = []
   for (const it of c.script) {
-    if (it.s === "go") { rt.invoke(Actor.upsert(T)(), T.methods.go as never, { ...it.prog, expect: expectOf(it.prog, 1, Infinity), scale: 1, t0: Date.now(), run: runId(it.prog.n) } as never); rt.run() }
+    if (it.s === "go") { rt.invoke(Actor.idFor(T)(), T.methods.go as never, { ...it.prog, expect: expectOf(it.prog, 1, Infinity), scale: 1, t0: Date.now(), run: runId(it.prog.n) } as never); rt.run() }
     else if (it.s === "wait") rt.advance(it.ms)
   }
   rt.advance(WINDOW)
@@ -383,12 +383,12 @@ const onTestRuntime = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function
     return otherwise
   })
   yield* call(ca.stopAll(), 0, "stopAll")
-  const st = yield* call(ca.status(), { served: -1, open: -1 }, "status") as Effect.Effect<{ open: number }>
-  const served = yield* call(ca.log(), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>
-  return { heard: byProgram(served, progsOf(c)), open: st.open, timers: rt.timers.size, troubles }
+  const st = yield* call(ca.status(), { endLog: -1, open: -1 }, "status") as Effect.Effect<{ open: number }>
+  const endLog = yield* call(ca.log(), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>
+  return { heard: byProgram(endLog, progsOf(c)), open: st.open, timers: rt.timers.size, troubles }
 }))
 
-const stats = { restarts: 0, cases: 0, timers: 0, special: 0, ties: 0, cancels: 0, slow: 0, rerunsAt10x: 0, schedules: 0 }
+const stats = { restarts: 0, cases: 0, timers: 0, special: 0, ties: 0, cancels: 0, slow: 0, rerunsAt10x: 0, triggerAts: 0 }
 type ProviderName = "TestRuntime" | "memory" | "SQLite"
 const memo = new Map<string, Promise<Run>>()
 const runOf = (c: Case, p: ProviderName, scale = 1): Effect.Effect<Run> => Effect.suspend(() => {
@@ -472,7 +472,7 @@ const tally = (c: Case) => {
   for (const p of progsOf(c)) walk(p.timers)
 }
 
-// ---------------------------------------------------------------- (c) schedule(at)
+// ---------------------------------------------------------------- (c) triggerAt(at)
 
 type When = "past" | "now" | "soon" | "tie" | "far" | "past2189" | "max" | "trigger"
 interface SOp { readonly when: When; readonly ms: number }
@@ -523,9 +523,9 @@ const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> 
       const labels = it.op.when === "tie" ? [`s${i}a`, `s${i}b`] : [`s${i}`]
       i++
       for (const label of labels) {
-        stats.schedules++
+        stats.triggerAts++
         const issued = Date.now()
-        const r = yield* Effect.exit(Effect.timeout(Effect.suspend(() => { const m: any = Actor.client(M)(); return inCtx(date === undefined ? m.mark.trigger({ label }) : m.mark.schedule(date, { label })) }), "3 seconds"))
+        const r = yield* Effect.exit(Effect.timeout(Effect.suspend(() => { const m: any = Actor.client(M)(); return inCtx(date === undefined ? m.mark.trigger({ label }) : m.mark.triggerAt(date, { label })) }), "3 seconds"))
         if (Exit.isFailure(r)) troubles.push(`${label} (${it.op.when}) was refused: ${String(r.cause).split("\n")[0]}`)
         const due = date === undefined ? issued : date.getTime() > 1e14 || date.getTime() - now > WINDOW ? undefined : Math.max(issued, date.getTime())
         planned.push({ label, due, at: date?.getTime(), issued, returned: Date.now(), ...(it.op.when === "tie" && labels.length === 2 && label.endsWith("b") ? { tieOf: labels[0]! } : {}) })
@@ -545,13 +545,13 @@ const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> 
   })
   return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Scope.close(scope, Exit.void), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
 }))
-const scheduled = (p: SProvider, scale: number) => (r: SRun): Failure | undefined => {
+const triggeredAt = (p: SProvider, scale: number) => (r: SRun): Failure | undefined => {
   const t = r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""
   const labels = r.landed.map((x) => x.label)
   const want = r.planned.filter((x) => x.due !== undefined)
   for (const x of r.planned) {
     const n = labels.filter((l) => l === x.label).length
-    if (x.due === undefined && n > 0) return fail(`${p}: ${x.label}, scheduled ${x.label} beyond the run, landed (${show(labels)})${t}`)
+    if (x.due === undefined && n > 0) return fail(`${p}: ${x.label}, triggered for beyond the run, landed (${show(labels)})${t}`)
     if (x.due !== undefined && n !== 1) return fail(`${p}: ${x.label} landed ${n} times (${show(labels)}), once expected${t}`)
   }
   for (const x of r.landed) {
@@ -569,10 +569,10 @@ const srunOf = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> => E
   if (process.env.SHEM_PROPERTY_DEBUG) t.then((x) => console.error(`# ${p} ×${scale}: ${showS(c)}\n# ${show(x)}`))
   return Effect.promise(() => t!)
 })
-const scheduleCheck = (c: SCase) => Effect.gen(function* () {
+const triggerAtCheck = (c: SCase) => Effect.gen(function* () {
   for (const p of ["memory", "SQLite", "Http.provider"] as const) {
-    let f = scheduled(p, 1)(yield* srunOf(c, p, 1))
-    if (f !== undefined && f.bucket === undefined) { stats.rerunsAt10x++; if (process.env.SHEM_TIMERS_RERUNS) console.error(`# re-run at 10x after: ${f.reason}`); f = scheduled(p, 10)(yield* srunOf(c, p, 10)) }
+    let f = triggeredAt(p, 1)(yield* srunOf(c, p, 1))
+    if (f !== undefined && f.bucket === undefined) { stats.rerunsAt10x++; if (process.env.SHEM_TIMERS_RERUNS) console.error(`# re-run at 10x after: ${f.reason}`); f = triggeredAt(p, 10)(yield* srunOf(c, p, 10)) }
     if (f !== undefined) return f
   }
   return undefined
@@ -610,7 +610,7 @@ else finish(Effect.gen(function* () {
   }
   yield* property("(b) memory and SQLite (restarted while timers are pending): each timer due ends once, in any order, none early", cases,
     (c: Case) => Effect.gen(function* () { tally(c); return (yield* clockCheck("memory")(c)) ?? (yield* clockCheck("SQLite")(c)) }), options)
-  yield* property("(c) schedule(at) on memory, SQLite (restarted) and Http.provider: past and now land at once, far ones never in the run, each once, in any order", scases, scheduleCheck,
+  yield* property("(c) triggerAt(at) on memory, SQLite (restarted) and Http.provider: past and now land at once, far ones never in the run, each once, in any order", scases, triggerAtCheck,
     { runs: RUNS, maxShrinks: 0, display: showS, shrink: shrinkS, limit: "900 seconds", known: KNOWN_SCHEDULE })
-  console.log(`# ${stats.cases} cases, ${stats.timers} timers (${stats.special} of special durations, ${stats.ties} tied with a sibling, ${stats.cancels} cancelling one, ${stats.slow} slow), ${stats.restarts} SQLite restarts, ${stats.schedules} scheduled calls, ${stats.rerunsAt10x} re-runs at 10x; ran in ${Date.now() - started} ms`)
+  console.log(`# ${stats.cases} cases, ${stats.timers} timers (${stats.special} of special durations, ${stats.ties} tied with a sibling, ${stats.cancels} cancelling one, ${stats.slow} slow), ${stats.restarts} SQLite restarts, ${stats.triggerAts} calls triggered at a time, ${stats.rerunsAt10x} re-runs at 10x; ran in ${Date.now() - started} ms`)
 }))

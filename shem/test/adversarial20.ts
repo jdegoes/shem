@@ -15,13 +15,13 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 })
 
 // ---------------------------------------------------------------- ADV20-1
-// The ambient registry's `call` (registry.ts, `settle`) reads every failed
+// The registry's `call` (registry.ts, `settle`) reads every failed
 // Exit that is not an interruption as a typed failure, and encodes
 // `Exit.findErrorOption(exit)`'s value through the function's error Schema.
 // A defect has no error: it encodes `undefined`. With an error Schema that
 // refuses it (here `Literal("nope")`) the encode throws, and the call dies
 // with a SchemaError (`Expected "nope"`), the implementation's own defect
-// lost; so does an MCP tool's (`Mcp.publish`: its error is `Schema.Unknown`,
+// lost; so does an MCP tool's (`Mcp.register`: its error is `Schema.Unknown`,
 // whose JSON codec refuses `undefined`: `Expected JSON value`), whose
 // transport failure is a defect. Every provider ends a function call that defects as interrupted
 // (execute.ts, `wireExitOf`), which `DynamicError` has: `Interrupted`.
@@ -39,14 +39,14 @@ const defectOk = (exit: Exit.Exit<unknown, unknown>, what: string) => {
   else assert.ok(!String(Cause.squash(exit.cause)).includes("SchemaError") && !String(Cause.squash(exit.cause)).includes("Expected"),
     `${what}: died with ${String(Cause.squash(exit.cause))}, not the implementation's defect`)
 }
-const adv201 = check("ADV20-1 an ambient call of a function that defects is not answered as a typed failure or a Schema error (Registry.call)", Effect.gen(function* () {
-  const registry = yield* ShemProvider.ambient
+const adv201 = check("ADV20-1 a registry call of a function that defects is not answered as a typed failure or a Schema error (Registry.call)", Effect.gen(function* () {
+  const registry = yield* ShemProvider.registry
   const failure = yield* Effect.exit(registry.call("boom20", { x: 0 }))
   assert.deepEqual(Exit.isFailure(failure) ? Option.getOrUndefined(Exit.findErrorOption(failure)) : undefined, { _tag: "Failure", error: "nope" })   // (control)
   defectOk(yield* Effect.exit(registry.call("boom20", { x: 1 })), "a typed function's defect")
-  yield* Mcp.publish(crashing)
-  defectOk(yield* Effect.exit((yield* ShemProvider.ambient).call("flaky20", {})), "an MCP tool's defect")
-}).pipe(Effect.provide(ShemProvider.publish(Boom).pipe(Layer.provide(boom), Layer.provideMerge(ShemProvider.memory)))) as never)
+  yield* Mcp.register(crashing)
+  defectOk(yield* Effect.exit((yield* ShemProvider.registry).call("flaky20", {})), "an MCP tool's defect")
+}).pipe(Effect.provide(ShemProvider.register(Boom).pipe(Layer.provide(boom), Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV20-2
 // (Decision 202.) Golem's gateway refuses a path holding "/", "\" or a control

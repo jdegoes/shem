@@ -1,11 +1,11 @@
 /**
- * Property suite: the harnesses' steering and compaction bookkeeping (decisions 184, 185, 186, 271), over the native
- * harness and `ClaudeAgent.harness` (a scripted SDK) on memory. A generated program interleaves prompts, model turns (another turn, the end, a failure),
- * steering, compactions (ending or failing) and aborts; the model is scripted and gated, so each turn answers only
+ * Property suite: the harnesses' steering and compaction bookkeeping (decisions 184, 185, 186, 271), over the loop
+ * harness and `ClaudeAgent.harness` (a scripted SDK) on memory. A generated program interleaves prompts, model steps (another step, the end, a failure),
+ * steering, compactions (ending or failing) and interrupts; the model is scripted and gated, so each step answers only
  * when the program says so. The outcome is checked against a reference reading of the rules:
  *
- * - steering no turn took survives its prompt's end and reaches the next prompt (184): steering no turn ever saw is
- *   lost only to an abort after it, or to a failed prompt that could have read it (one open when it was given, or
+ * - steering no step took survives its prompt's end and reaches the next prompt (184): steering no step ever saw is
+ *   lost only to an interrupt after it, or to a failed prompt that could have read it (one open when it was given, or
  *   one that started with no other prompt open, after it was given);
  * - steering a prompt took is not given again (186): a prompt never sees steering a prompt that ended before it
  *   started saw;
@@ -22,30 +22,30 @@ import { fail, finish, int, property, runs } from "./common.js"
 
 type Op =
   | { readonly o: "prompt" }
-  | { readonly o: "turn"; readonly i: number; readonly how: "more" | "end" | "fail" }
+  | { readonly o: "step"; readonly i: number; readonly how: "more" | "end" | "fail" }
   | { readonly o: "steer" }
   | { readonly o: "compact" }
   | { readonly o: "summary"; readonly i: number; readonly ok: boolean }
-  | { readonly o: "abort" }
+  | { readonly o: "interrupt" }
 const op: Arbitrary.Arbitrary<Op> = Arbitrary.map(Arbitrary.all([int(0, 9), int(0, 3), int(0, 2)]), ([k, i, h]): Op =>
-  k <= 1 ? { o: "prompt" } : k <= 4 ? { o: "turn", i, how: (["more", "end", "fail"] as const)[h]! } : k <= 6 ? { o: "steer" } :
-  k === 7 ? { o: "compact" } : k === 8 ? { o: "summary", i, ok: h !== 2 } : { o: "abort" })
-const programs = (aborts: boolean, failures: boolean) => Arbitrary.map(Arbitrary.array(op, { minLength: 4, maxLength: 16 }),
-  (ops) => ops.filter((x) => (aborts || x.o !== "abort") && (failures || !((x.o === "turn" && x.how === "fail") || (x.o === "summary" && !x.ok)))))
-const showOps = (ops: ReadonlyArray<Op>) => ops.map((x) => x.o === "turn" ? `turn(${x.i},${x.how})` : x.o === "summary" ? `summary(${x.i},${x.ok ? "ok" : "fail"})` : x.o).join(" ")
+  k <= 1 ? { o: "prompt" } : k <= 4 ? { o: "step", i, how: (["more", "end", "fail"] as const)[h]! } : k <= 6 ? { o: "steer" } :
+  k === 7 ? { o: "compact" } : k === 8 ? { o: "summary", i, ok: h !== 2 } : { o: "interrupt" })
+const programs = (interrupts: boolean, failures: boolean) => Arbitrary.map(Arbitrary.array(op, { minLength: 4, maxLength: 16 }),
+  (ops) => ops.filter((x) => (interrupts || x.o !== "interrupt") && (failures || !((x.o === "step" && x.how === "fail") || (x.o === "summary" && !x.ok)))))
+const showOps = (ops: ReadonlyArray<Op>) => ops.map((x) => x.o === "step" ? `step(${x.i},${x.how})` : x.o === "summary" ? `summary(${x.i},${x.ok ? "ok" : "fail"})` : x.o).join(" ")
 const shrinkOps = (ops: ReadonlyArray<Op>): ReadonlyArray<ReadonlyArray<Op>> => ops.map((_, i) => [...ops.slice(0, i), ...ops.slice(i + 1)])
 
 // ---------------------------------------------------------------- running one
 
-type How = "more" | "end" | "fail" | "ok" | "abort"
+type How = "more" | "end" | "fail" | "ok" | "interrupt"
 interface Pending { readonly who: string; readonly release: (how: How) => void }
-type Kind = "native" | "claude"
+type Kind = "loop" | "claude"
 /** The prompt a user entry is (the ClaudeAgent harness records the text its session was given, steering joined). */
 const promptOf = (text: string): string | undefined => /^P\d+/.exec(text)?.[0]
 
 const runProgram = (kind: Kind, ops: ReadonlyArray<Op>) => Effect.gen(function* () {
   const pending: Array<Pending> = []
-  const seen = new Map<string, Set<string>>()             // prompt → steering its own turns saw
+  const seen = new Map<string, Set<string>>()             // prompt → steering its own steps saw
   const covered = new Map<string, Set<string>>()          // summary → prompt texts it summarized (through summaries too)
   const coverOf = (messages: ReadonlyArray<Model.Entry>): Set<string> => {
     const out = new Set<string>()
@@ -81,7 +81,7 @@ const runProgram = (kind: Kind, ops: ReadonlyArray<Op>) => Effect.gen(function* 
     const how = yield* Effect.callback<How>((resume) => {
       void wait(who).then((h) => resume(Effect.succeed(h)))
       release = pending.at(-1)
-      return Effect.sync(() => release?.release("abort"))
+      return Effect.sync(() => release?.release("interrupt"))
     })
     if (how === "fail") return yield* Effect.fail("model failed" as const)
     if (who.startsWith("S")) return { text: who }
@@ -105,16 +105,16 @@ const runProgram = (kind: Kind, ops: ReadonlyArray<Op>) => Effect.gen(function* 
       for (;;) {
         if (stopped) return
         const how = await wait(who)
-        if (how === "abort") return
+        if (how === "interrupt") return
         if (how === "fail") { yield { type: "result", subtype: "error_during_execution", session_id: session, user_message_uuids: [...uuids] }; return }
         if (how === "more") { yield { type: "assistant", session_id: session, message: { content: [{ type: "text", text: "." }] } }; continue }
         yield { type: "result", subtype: "success", session_id: session, num_turns: 1, user_message_uuids: [...uuids], result: who }
       }
     }
-    return Object.assign(run(), { interrupt: async () => { stopped = true; for (const q of pending.filter((q) => q.who === who)) q.release("abort") } })
+    return Object.assign(run(), { interrupt: async () => { stopped = true; for (const q of pending.filter((q) => q.who === who)) q.release("interrupt") } })
   }
-  const hosted = kind === "native"
-    ? ShemProvider.host(Harness.native()).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
+  const hosted = kind === "loop"
+    ? ShemProvider.host(Harness.loop()).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
     : ShemProvider.host(ClaudeAgent.harness()).pipe(Layer.provide(ClaudeAgent.run),
       Layer.provide(Layer.merge(ClaudeAgent.layer(query), ClaudeAgent.memorySessions)), Layer.provideMerge(ShemProvider.memory))
 
@@ -130,7 +130,7 @@ const runProgram = (kind: Kind, ops: ReadonlyArray<Op>) => Effect.gen(function* 
     const ended: Array<{ name: string; ok: boolean; at: number }> = []
     const failedReadable: Array<Set<string>> = []
     const steering: Array<{ text: string; at: number }> = []
-    const abortsAt: Array<number> = []
+    const interruptsAt: Array<number> = []
     let clock = 0, n = 0, s = 0
     const startedAt = new Map<string, number>()
     const settledPrompt = (name: string, fiber: Fiber.Fiber<unknown, unknown>) =>
@@ -158,7 +158,7 @@ const runProgram = (kind: Kind, ops: ReadonlyArray<Op>) => Effect.gen(function* 
     for (const x of ops) {
       reap()
       if (x.o === "prompt") yield* startPrompt(`P${++n}`)
-      else if (x.o === "turn") {
+      else if (x.o === "step") {
         const open = prompts.filter((p) => pending.some((q) => q.who === p.name))
         if (open.length === 0) continue
         const p = open[x.i % open.length]!
@@ -185,8 +185,8 @@ const runProgram = (kind: Kind, ops: ReadonlyArray<Op>) => Effect.gen(function* 
         yield* until(() => !pending.includes(q))
         yield* Effect.sleep("2 millis")
       } else {
-        abortsAt.push(++clock)
-        yield* h.abort()
+        interruptsAt.push(++clock)
+        yield* h.interrupt()
         yield* until(() => prompts.every((p) => p.fiber.pollUnsafe() !== undefined))
       }
     }
@@ -208,7 +208,7 @@ const runProgram = (kind: Kind, ops: ReadonlyArray<Op>) => Effect.gen(function* 
     yield* Fiber.join(last)
     reap()
     const history = yield* h.history()
-    return { seen, covered, ended, failedReadable, steering, abortsAt, startedAt, history }
+    return { seen, covered, ended, failedReadable, steering, interruptsAt, startedAt, history }
   }).pipe(Effect.provide(hosted as never))
 })
 
@@ -220,11 +220,11 @@ const check = (kind: Kind) => (ops: ReadonlyArray<Op>): Effect.Effect<Failure | 
   const exit = yield* Effect.exit(Effect.timeout(runProgram(kind, ops) as unknown as Effect.Effect<Result>, "20 seconds"))
   if (Exit.isFailure(exit)) return fail(`the program did not run: ${String(exit.cause).slice(0, 400)}`)
   const r = exit.value
-  // steering no turn saw: lost only to an abort after it, or to a failed prompt that could read it
+  // steering no step saw: lost only to an interrupt after it, or to a failed prompt that could read it
   const all = new Set([...r.seen.values()].flatMap((x) => [...x]))
   for (const st of r.steering) {
     if (all.has(st.text)) continue
-    if (r.abortsAt.some((a) => a > st.at)) continue
+    if (r.interruptsAt.some((a) => a > st.at)) continue
     if (r.failedReadable.some((x) => x.has(st.text))) continue
     return fail(`no turn saw the steering ${st.text}: ${JSON.stringify(Object.fromEntries([...r.seen].map(([k, v]) => [k, [...v]])))}`)
   }
@@ -249,12 +249,12 @@ const check = (kind: Kind) => (ops: ReadonlyArray<Op>): Effect.Effect<Failure | 
 })
 
 finish(Effect.gen(function* () {
-  for (const kind of ["native", "claude"] as const) {
-    yield* property(`${kind} harness bookkeeping: prompts, steering, compactions (no aborts, no failures)`, programs(false, false), check(kind),
+  for (const kind of ["loop", "claude"] as const) {
+    yield* property(`${kind} harness bookkeeping: prompts, steering, compactions (no interrupts, no failures)`, programs(false, false), check(kind),
       { runs: runs(30), display: showOps, shrink: shrinkOps, limit: "900 seconds", size: 50 })
     yield* property(`${kind} harness bookkeeping: with failures`, programs(false, true), check(kind),
       { runs: runs(30), display: showOps, shrink: shrinkOps, limit: "900 seconds", size: 50 })
-    yield* property(`${kind} harness bookkeeping: with aborts and failures`, programs(true, true), check(kind),
+    yield* property(`${kind} harness bookkeeping: with interrupts and failures`, programs(true, true), check(kind),
       { runs: runs(30), display: showOps, shrink: shrinkOps, limit: "900 seconds", size: 50 })
   }
 }))

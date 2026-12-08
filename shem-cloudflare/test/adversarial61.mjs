@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV61-CF1: decision 242 reads an argument typed as a union of void and undefined as taking nothing at runtime
 // (internal/tools.ts \`nothingAst\`), but the Worker's HTTP route keeps its own test (shem-cloudflare.ts:294,
 // \`none = ast._tag === "Void" || ast._tag === "Undefined"\`): with no body the argument is \`undefined\`, which
@@ -20,7 +20,7 @@ import { serve } from "./shem-cloudflare.js"
 // argument is answered 200. (Shem's Http.handler has the same copy: shem/test/adversarial61.ts ADV61-1.)
 const Bell = Actor.define("bell61cf", { methods: { ring: { argument: Schema.Union([Schema.Void, Schema.Undefined]), result: Schema.String }, ding: { result: Schema.String } } })
 const bell = Actor.implement(Bell)({ methods: { ring: ({ succeed }) => [succeed("rang")], ding: ({ succeed }) => [succeed("dinged")] } })
-const { ShemActor, worker } = serve({ actors: [bell] })
+const { ShemActor, worker } = host({ actors: [bell] })
 export { ShemActor }
 export default worker
 `
@@ -50,7 +50,7 @@ const post = async (path, body) => {
 
 try {
   await check("ADV61-CF1 the Worker's HTTP route: a method whose argument is void | undefined takes no body, as a void one does", async () => {
-    const key = encodeURIComponent("upsert:")
+    const key = encodeURIComponent("arg:")
     assert.deepEqual({ ding: await post(`/bell61cf/${key}/ding`), ring: await post(`/bell61cf/${key}/ring`) },
       { ding: `200 "dinged"`, ring: `200 "rang"` })
   })

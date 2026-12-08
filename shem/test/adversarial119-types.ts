@@ -11,7 +11,7 @@ import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
 // provide". Children keyed by `string` (`Record<string, Child.one(R)>`, a pattern the guide names beside
 // `` `c${string}` `` and a number index) whose child `R` uses `cfg` compiled with no `provides`, at the actor and in
 // an invocation child alike, and a `provides` given was refused as an unknown key. On `TestRuntime` the child then
-// read `scope.cfg`, typed `{ readonly k: number }`, as undefined: `scope.cfg.k` threw. `UsedBy` in internal/node.ts
+// read `provided.cfg`, typed `{ readonly k: number }`, as undefined: `provided.cfg.k` threw. `UsedBy` in internal/node.ts
 // read children keyed by `string` as using nothing (it stood for children not declared, `Slots` itself); it now reads
 // the index slot's child's `uses`, and nothing only for `Slots`, whose child is `any`. A pattern key, a number index
 // and a literal key were refused already. Every shape: `properties/types-slots.ts`, `scopes` (144 programs; 16 holes
@@ -20,8 +20,8 @@ import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
 const G119 = Fn.define("g119", { argument: Schema.Number, result: Schema.Number })
 const D119 = Actor.define("d119", { methods: { go: { result: Schema.String } } })
 const cfg119: Fn.Token<{ readonly k: number }> = {}
-const usesR119 = Child.request(G119, { uses: { cfg: cfg119 }, on: { start: ({ scope }) => { scope.cfg.k.toFixed(); return [] } } })
-const usesM119 = Child.mode({ uses: { cfg: cfg119 }, on: { start: ({ scope }) => { scope.cfg.k.toFixed(); return [] } } })
+const usesR119 = Child.caller(G119, { uses: { cfg: cfg119 }, on: { start: ({ provided }) => { provided.cfg.k.toFixed(); return [] } } })
+const usesM119 = Child.mode({ uses: { cfg: cfg119 }, on: { start: ({ provided }) => { provided.cfg.k.toFixed(); return [] } } })
 const patS119 = <S,>(s: S): Record<string, S> => ({ x1: s })
 const patSE119 = <S,>(s: S): Record<string & {}, S> => ({ x1: s })
 // @ts-expect-error refused: the child under `string` uses cfg, which the actor does not provide
@@ -33,10 +33,10 @@ export const unprovidedModes119 = () => Actor.implement(D119)({ children: patS11
 // @ts-expect-error refused: under `string & {}`
 export const unprovidedBranded119 = () => Actor.implement(D119)({ children: patSE119(Child.one(usesR119)), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused: in an invocation child
-export const unprovidedInvocation119 = () => Actor.implement(D119)({ methods: { go: Child.invocation(D119.methods.go, { children: patS119(Child.one(usesR119)) }) } })
+export const unprovidedInvocation119 = () => Actor.implement(D119)({ methods: { go: Child.callee(D119.methods.go, { children: patS119(Child.one(usesR119)) }) } })
 // @ts-expect-error refused: cfg provided at another type
 export const wrongType119 = () => Actor.implement(D119)({ children: patS119(Child.one(usesR119)), provides: () => ({ cfg: { k: "1" } }), methods: { go: ({ succeed }) => [succeed("x")] } })
-// (controls: provided, at the actor and in an invocation child, which runs with `scope.cfg` as given; a `string`
+// (controls: provided, at the actor and in an invocation child, which runs with `provided.cfg` as given; a `string`
 // record of a child using nothing, and no children at all, need no `provides`)
 export const provided119 = () => {
   // @ts-expect-error children: the key `string` is not a string literal (decision 313)
@@ -45,7 +45,7 @@ export const provided119 = () => {
   return rt.messageClient(D119, rt.create(D119)())(Actor.messages(D119).go())
 }
 // @ts-expect-error children: the key `string` is not a string literal (decision 313)
-export const providedInvocation119 = () => Actor.implement(D119)({ methods: { go: Child.invocation(D119.methods.go, { children: patS119(Child.many(usesR119)), provides: () => ({ cfg: { k: 1 } }), on: { start: ({ call }) => [call("x1", 1)] } }) } })
+export const providedInvocation119 = () => Actor.implement(D119)({ methods: { go: Child.callee(D119.methods.go, { children: patS119(Child.many(usesR119)), provides: () => ({ cfg: { k: 1 } }), on: { start: ({ call }) => [call("x1", 1)] } }) } })
 // @ts-expect-error children: the key `string` is not a string literal (decision 313)
 export const usingNothing119 = () => Actor.implement(D119)({ children: patS119(Child.one(G119)), methods: { go: ({ succeed }) => [succeed("x")] } })
 export const noChildren119 = () => Actor.implement(D119)({ methods: { go: ({ succeed }) => [succeed("x")] } })

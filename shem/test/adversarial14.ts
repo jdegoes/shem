@@ -49,7 +49,7 @@ const adv141 = check("ADV14-1 Workspace.files answers edit of the workspace root
 // twice). `Mcp.tools` rebuilds a tool's argument with
 // `fromJsonSchemaDocument({ schema: inputSchema, definitions: {} })`, so every
 // `$ref` is missing, the rebuild throws, and the argument falls back to
-// `Schema.Unknown`. Since pass 13, the native harness offers an argument
+// `Schema.Unknown`. Since pass 13, the loop harness offers an argument
 // whose JSON is not an object as `{ value }` (`wrapsValue`; Unknown has no
 // `type`), so the model is told the tool takes `{ value: unknown }`, and a
 // call with the arguments the server actually takes is unwrapped to `null`
@@ -58,7 +58,7 @@ const adv141 = check("ADV14-1 Workspace.files answers edit of the workspace root
 const Item2 = Schema.Struct({ n: Schema.Number }).annotate({ identifier: "Item" })
 const Pick2 = Fn.define("pick142", { description: "Pick an item's number", argument: { item: Item2, other: Item2 }, result: Schema.Number })
 const pick2 = Fn.implement(Pick2)(({ item }) => Effect.succeed(item.n))
-const adv142 = check("ADV14-2 an MCP tool whose input schema has $defs (as Mcp.serve publishes) works as a native harness's tool through Mcp.tools", Effect.scoped(Effect.gen(function* () {
+const adv142 = check("ADV14-2 an MCP tool whose input schema has $defs (as Mcp.serve publishes) works as a loop harness's tool through Mcp.tools", Effect.scoped(Effect.gen(function* () {
   const client = yield* McpTest.makeClient(Mcp.serve(Pick2).pipe(Layer.provide(pick2)), { protocols: [McpProtocol.v2025_11_25] })
   const mcp = yield* Mcp.tools(client)
   let offered: unknown
@@ -70,7 +70,7 @@ const adv142 = check("ADV14-2 an MCP tool whose input schema has $defs (as Mcp.s
   const reply = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Pick.", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "pick" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: mcp.definitions, workspaceTools: false }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: mcp.definitions, workspaceTools: false }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)), Layer.provideMerge(ShemProvider.memory))))
   const fields = (Harness.fromRepresentation(offered as never).ast as { propertySignatures?: ReadonlyArray<{ name: PropertyKey }> }).propertySignatures?.map((p) => String(p.name))
   assert.equal(reply.text, "answered 5", `the model was offered the fields ${JSON.stringify(fields)}`)

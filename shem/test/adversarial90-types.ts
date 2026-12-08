@@ -19,7 +19,7 @@ const Commands90 = Actor.define("commands90", {
       yields: Harness.Event, result: Harness.Reply, error: Harness.Failure },
     steer: { argument: { text: Schema.String } },
     compact: { result: Schema.String, error: Schema.Literal("model failed") },
-    abort: {},
+    interrupt: {},
     history: { result: Schema.Array(Model.Entry) }
   }
 })

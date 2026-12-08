@@ -66,7 +66,7 @@ const adv2 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
 // Mcp.ts's `ToolSource` says "Effect AI's `McpClient` and `McpTest` clients fit". Effect AI's real client
 // (`effect/ai/McpClient`, 4.1.2) does not: its `listTools()` answers the tools as an array (every page, followed by
 // cursor), not `{ tools }`, and its `callTool` takes `{ tool, arguments }` (the discovered descriptor), not
-// `{ name, arguments }`. So `Mcp.tools(client)` (and `Mcp.publish`) over a connected McpClient dies with "Cannot read
+// `{ name, arguments }`. So `Mcp.tools(client)` (and `Mcp.register`) over a connected McpClient dies with "Cannot read
 // properties of undefined (reading 'map')" (it was also a type error, which the tests hid with `as never`); only
 // McpTest's raw RPC client worked. Here an McpClient over Streamable HTTP reaches a minimal in-process MCP server (a
 // fetch handler answering initialize, tools/list and tools/call); its one tool must import and answer a call.
@@ -114,8 +114,8 @@ const adv2b = Effect.gen(function* () {
 // ---------------------------------------------------------------- ADV91-4
 // Decision 257: a state is kept as its Schema's JSON, so one whose values cannot cross JSON exactly (a union with
 // null, undefined and a record, whose `{"$undefined": true}` reads back as undefined) is refused when the node is
-// built: `Child.invocation` refuses it (`compile` runs `checkJson`). The foundation's `Core.invocation` and
-// `Core.request` build through `make`, and `Child.modes` builds a case written as its data's Schema through `make`
+// built: `Child.callee` refuses it (`compile` runs `checkJson`). The foundation's `Core.callee` and
+// `Core.caller` build through `make`, and `Child.modes` builds a case written as its data's Schema through `make`
 // too (`modeOf`), so none of them checked: such a state was taken, and a snapshot restored it garbled. Each must be
 // refused when built.
 const Bad = Schema.Union([Schema.Null, Schema.Undefined, Schema.Record(Schema.String, Schema.Unknown)])
@@ -126,11 +126,11 @@ const adv4 = Effect.sync(() => {
   let garbled: unknown = "refused"
   try { garbled = fromJson(Bad, JSON.parse(JSON.stringify(toJson(Bad, { $undefined: true })))) } catch (e) { assert.match(String(e), /cannot cross JSON exactly/) }
   assert.ok(garbled === undefined || garbled === "refused", `read back as ${String(garbled)}`)
-  assert.throws(() => Child.invocation(Holder.methods.hold, { state: Bad, init: () => null, on: {} } as never), /the state/, "control: Child.invocation refuses it")
+  assert.throws(() => Child.callee(Holder.methods.hold, { state: Bad, init: () => null, on: {} } as never), /the state/, "control: Child.callee refuses it")
   const built: Array<string> = []
   const attempt = (name: string, f: () => unknown) => { try { f(); built.push(name) } catch { /* refused */ } }
-  attempt("Core.invocation", () => Core.invocation(Holder.methods.hold, { state: Bad, init: () => null } as never))
-  attempt("Core.request", () => Core.request(Holder.methods.hold, { state: Bad, init: () => null } as never))
+  attempt("Core.callee", () => Core.callee(Holder.methods.hold, { state: Bad, init: () => null } as never))
+  attempt("Core.caller", () => Core.caller(Holder.methods.hold, { state: Bad, init: () => null } as never))
   attempt("Child.modes", () => Child.modes({ data: Bad }))
   assert.deepEqual(built, [], `these took a state that cannot cross JSON: ${built.join(", ")}`)
 })
@@ -141,6 +141,6 @@ Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV91-2 (control) WorkspaceMemory: a read concurrent with writes sees the old text or the new", adv2(onMemory))
   yield* check("ADV91-2 WorkspaceLocal: a read concurrent with writes sees the old text or the new, never a torn file", adv2(onLocal("ws2")))
   yield* check("ADV91-2 WorkspaceLocal: an atomic write replaces a link's target, keeps a file's mode, and lists or leaves no temporary file", adv2b)
-  yield* check("ADV91-4 Core.invocation, Core.request and Child.modes refuse a state that cannot cross JSON (decision 257)", adv4)
+  yield* check("ADV91-4 Core.callee, Core.caller and Child.modes refuse a state that cannot cross JSON (decision 257)", adv4)
   yield* check("ADV91-3 Mcp.tools imports the tools of Effect AI's McpClient (as its ToolSource says it fits)", adv3)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

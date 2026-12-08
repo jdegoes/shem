@@ -6,7 +6,7 @@
  * own), and no message spans two parts, so each turn is as atomic as the part's. Its calls need what its parts'
  * calls need.
  *
- *     const desk = Actor.taggedUnion({ till: Actor.attach(Till)(tillId), stock: Actor.attach(Stock)(stockId) })
+ *     const desk = Actor.taggedUnion({ till: Actor.fromId(Till)(tillId), stock: Actor.fromId(Stock)(stockId) })
  *     yield* desk["till.pay"]({ amount: 3 })        // Till's pay, at tillId
  *
  * Laws: the union's `a.m` behaves as part `a`'s `m`; `Actor.cases(Actor.taggedUnion(r))` is `r`; nesting is
@@ -40,7 +40,7 @@ export const taggedUnion = <const R extends UnionParts>(parts: R & KeysOk<R>): U
   for (const [k, part] of Object.entries(parts as UnionParts)) {
     if (k === "" || k.includes(".")) throw new Error(`Actor.taggedUnion: a part's key may not be empty or hold "." (${JSON.stringify(k)})`)
     if (typeof part !== "object" || part === null || (part as { kind?: unknown }).kind !== undefined || Object.values(part).some((c) => typeof c !== "function"))
-      throw new Error(`Actor.taggedUnion: ${k} is not an actor's client${(part as { kind?: unknown })?.kind === "actor" ? " (attach it: Actor.attach(D)(id))" : ""}`)
+      throw new Error(`Actor.taggedUnion: ${k} is not an actor's client${(part as { kind?: unknown })?.kind === "actor" ? " (make its client: Actor.fromId(D)(id))" : ""}`)
     for (const [m, c] of Object.entries(part)) out[`${k}.${m}`] = c
   }
   return Object.defineProperty(out, PARTS, { value: { ...(parts as R) }, enumerable: false }) as never

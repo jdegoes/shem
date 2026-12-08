@@ -1,6 +1,6 @@
 /**
  * The engine: turns an actor implementation (a tree of child actors) into
- * one pure decide / evolve / effects over a tree-shaped state, plus Schema
+ * one pure decide / evolve / outputs over a tree-shaped state, plus Schema
  * codecs for its log. Semantics (research/shem-actor-function-model.md):
  *
  *   - Linked children start with their parent; a parent starts once they
@@ -10,7 +10,7 @@
  *     forced, and every open invocation in the subtree is interrupted.
  *   - Every invocation ends exactly once, with an Exit: success (result),
  *     failure (error), or interruption. A child's end reaches its parent
- *     once: `Done` (or `Served`) if unlinked; if linked, the parent ends too.
+ *     once: `Done` (or `Ended`) if unlinked; if linked, the parent ends too.
  *   - A request whose parent vanished is interrupted (the orphan rule).
  */
 import { fromJson, toJson } from "./json.js"
@@ -18,8 +18,8 @@ import { Schema } from "effect"
 import type { ActorId } from "./actor.js"
 import type { Exit } from "./function.js"
 import { voidMember } from "./function.js"
-import type { AnyDef, Cause, Codec, In, Out, Slot, Slots } from "./node.js"
-import { clientFor, ops, schemaCodec } from "./node.js"
+import type { AnyDef, StopReason, Codec, In, Out, Slot, Slots } from "./node.js"
+import { requestFor, ops, schemaCodec } from "./node.js"
 import type { AnyMessage } from "./forms.js"
 import { messageSchema } from "./forms.js"
 
@@ -36,7 +36,7 @@ export interface NodeState {
 /** A request on the wire: a function (owner "") or an actor's method (owner, to). */
 export interface Request {
   readonly name: string; readonly owner: string; readonly argument: unknown; readonly to?: ActorId<string>
-  /** A forgotten request's argument Schema, where the client knew it (a function's, an id's definition's method). */
+  /** A triggered request's argument Schema, where the client knew it (a function's, an id's definition's method). */
   readonly argumentSchema?: Schema.Top
 }
 
@@ -47,7 +47,7 @@ export type ActorIn<U extends AnyMessage = AnyMessage> =
   | { readonly _tag: "Invoked"; readonly message: U; readonly handle: { readonly id: string }; readonly idempotencyKey?: string }
   | { readonly _tag: "Opened"; readonly path: Path; readonly slot: string; readonly key: string; readonly handle: { readonly id: string }; readonly argument: unknown }
   | { readonly _tag: "Element"; readonly path: Path; readonly value: unknown }
-  | { readonly _tag: "Ended"; readonly path: Path; readonly exit?: Exit } // exit: how a requested invocation ended
+  | { readonly _tag: "Closed"; readonly path: Path; readonly exit?: Exit } // the other end ended it (exit: how a requested invocation ended)
   /** Forced removal, running no handler (theirs crashed): every open
    *  invocation in the subtree is interrupted. */
   | { readonly _tag: "Remove"; readonly path: Path }
@@ -58,7 +58,7 @@ export type ActorOut =
   // (`toCaller`: whether it travels to the caller (an invocation I serve) or to the callee (a request I made);
   // on a call to my own actor both ends hold one handle, so the side must be said)
   | { readonly _tag: "Send"; readonly to: { readonly id: string }; readonly value: unknown; readonly toCaller?: boolean }
-  | { readonly _tag: "Request"; readonly path: Path; readonly slot: string; readonly key?: string; readonly request: Request; readonly forget?: true }
+  | { readonly _tag: "Request"; readonly path: Path; readonly slot: string; readonly key?: string; readonly request: Request; readonly trigger?: true }
   | { readonly _tag: "End"; readonly handle: { readonly id: string }; readonly exit: Exit; readonly toCaller?: boolean }
   | { readonly _tag: "Defect"; readonly message: string }
 /** What an actor logs: tree operations, so replay rebuilds the tree. */
@@ -110,7 +110,7 @@ export interface Engine {
   /** The codec of the actor's messages (`messageSchema` of its definition), for providers. */
   readonly messages: Codec
   readonly evolve: (ops: ReadonlyArray<Op>, s: NodeState) => NodeState
-  readonly effects: (s: NodeState, ops: ReadonlyArray<Op>) => ReadonlyArray<ActorOut>
+  readonly outputs: (s: NodeState, ops: ReadonlyArray<Op>) => ReadonlyArray<ActorOut>
   /** Encode and decode logged ops through each node's Schemas. */
   readonly encode: (op: Op) => unknown
   readonly decode: (x: unknown) => Op
@@ -123,7 +123,7 @@ export interface Engine {
 }
 
 type Reason = { readonly kind: "exit"; readonly exit: Exit; readonly own: boolean } | { readonly kind: "ended" } | { readonly kind: "child"; readonly child: string }
-type AnyCtx = { state: unknown; caller: unknown; callee: unknown; children: Record<string, unknown>; serving: Record<string, unknown>; scope: Record<string, unknown>; client: unknown; self: ActorId<string> | undefined }
+type AnyCtx = { state: unknown; caller: unknown; callee: unknown; children: Record<string, unknown>; serving: Record<string, unknown>; provided: Record<string, unknown>; request: unknown; self: ActorId<string> | undefined }
 
 export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   const defAt = (path: Path): AnyDef => {
@@ -147,16 +147,16 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     return out
   }
   const ctxAt = (s: NodeState, path: Path): AnyCtx => {
-    let n = s, d = root, scope: Record<string, unknown> = {}
+    let n = s, d = root, provided: Record<string, unknown> = {}
     const mk = (): AnyCtx => ({
       state: n.state,
       caller: d.role === "invocation" ? n.handle : undefined,
       callee: d.role === "request" ? n.handle : undefined,
-      children: views(n, d, false), serving: views(n, d, true), scope,
-      client: clientFor(d.children), self
+      children: views(n, d, false), serving: views(n, d, true), provided,
+      request: requestFor(d.children), self
     })
     for (let i = 0; i < path.length; i += 2) {
-      scope = { ...scope, ...(d.provides?.(mk() as never) ?? {}) }
+      provided = { ...provided, ...(d.provides?.(mk() as never) ?? {}) }
       n = n.children[path[i]!]![path[i + 1]!]!
       d = defAt(path.slice(0, i + 2))
     }
@@ -164,7 +164,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   }
   const decideAt = (path: Path, ctx: AnyCtx, input: unknown) => defAt(path).decide({ ...ctx, input } as never)
   const evolveAt = (path: Path, d: unknown, v: unknown, ctx: () => AnyCtx) => { const f = defAt(path).evolve; return f ? f(v, d, ctx() as never) : v }
-  const effectsAt = (path: Path, ctx: AnyCtx, d: unknown): ReadonlyArray<Out> => defAt(path).effects?.({ ...ctx, decision: d, ...ops } as never) ?? []
+  const outputsAt = (path: Path, ctx: AnyCtx, d: unknown): ReadonlyArray<Out> => defAt(path).outputs?.({ ...ctx, decision: d, ...ops } as never) ?? []
   const requestOf = (d: AnyDef, argument: unknown, to?: ActorId<string>) => ({ name: d.target!.name, owner: d.target!.owner, argument, ...(to ? { to } : {}) })
   const applyOp = (s: NodeState, op: Op): NodeState => {
     switch (op.k) {
@@ -197,7 +197,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
       const ctx = ctxAt(cur, path)
       const d = decideAt(path, ctx, m)
       if (d === undefined) return
-      const outs = effectsAt(path, ctx, d)
+      const outs = outputsAt(path, ctx, d)
       apply({ k: "ev", path, d })
       for (const o of outs) structural(path, o)
     }
@@ -254,7 +254,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
           // there is nothing to enter, and the mode's request, made by this turn, is purged with it)
           if (!get(cur, path)) return
           const p = [...path, o.child, o.mode]
-          // a request mode is opened by the runtime (see effects); meanwhile its place is held, so the
+          // a request mode is opened by the runtime (see outputs); meanwhile its place is held, so the
           // latest Enter is the mode: another Enter removes the placeholder, and its Opened is an orphan
           if (defAt(p).role === "request") return apply({ k: "put", path: p, node: { state: initial(p, o.argument), started: false, children: {} } })
           return create(p, { state: initial(p, o.argument as never), started: false, children: {} })
@@ -344,7 +344,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     }
     // (it returns the end the node's own stopping turn gave itself, which its parent hears in place of an interruption;
     // and invocations a stopping turn ended outside the removed subtree end, as outside a stopping turn, decision 259)
-    const remove = (path: Path, cause: Cause, stopSelf: boolean): Exit | undefined => {
+    const remove = (path: Path, reason: StopReason, stopSelf: boolean): Exit | undefined => {
       const n = get(cur, path)
       if (!n) return undefined
       let ownExit: Exit | undefined
@@ -358,10 +358,10 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         // turn that removes it (a root's one-turn method interrupting it was undone, and the node stayed, adversarial pass 77)
         let d: unknown, outs: ReadonlyArray<Out>
         try {
-          d = decideAt(p, ctx, { _tag: "Stopping", cause: self ? cause : { kind: "parent" } })
+          d = decideAt(p, ctx, { _tag: "Stopping", reason: self ? reason : { kind: "parent" } })
           if (d === undefined) continue
           defAt(p).decisions.encode(d)
-          outs = effectsAt(p, ctx, d)
+          outs = outputsAt(p, ctx, d)
           // (what it sends must encode too, through the Schemas the host encodes it with: an end or an element its
           // Schema refuses is that node's defect, not a crash of the turn removing it, adversarial pass 78)
           for (const o of outs) wireCheck(p, o)
@@ -420,7 +420,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
       // while its linked children opened, is: its caller heard an end, so does its parent, adversarial pass 77)
       if (!wasStarted && answered === undefined) return
       const served = defAt(parent).served.includes(slotName(path))
-      const m = served ? { _tag: "Served", method: slotName(path) } : { _tag: "Done", child: slotName(path) }
+      const m = served ? { _tag: "Ended", method: slotName(path) } : { _tag: "Done", child: slotName(path) }
       react(parent, { ...m, key: keyOf(path), ...outcomeOf(heard) } as never)
     }
 
@@ -466,7 +466,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         break
       }
       case "Element": react(input.path, { _tag: "Received", value: input.value as never }); break
-      case "Ended": if (get(cur, input.path)) end(input.path, input.exit ? { kind: "exit", exit: input.exit, own: false } : { kind: "ended" }); break
+      case "Closed": if (get(cur, input.path)) end(input.path, input.exit ? { kind: "exit", exit: input.exit, own: false } : { kind: "ended" }); break
       case "Remove": if (input.path.length > 0 && get(cur, input.path)) apply({ k: "del", path: input.path }); break
       // a new actor begins: its own linked children open, then its Start (once, never on restore)
       case "Began": if (!cur.started) begin([], cur); break
@@ -476,9 +476,9 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
 
   const evolve = (log: ReadonlyArray<Op>, s: NodeState): NodeState => log.reduce(applyOp, s)
 
-  // Replays the ops on the pre-state, so each node's effects see the view
+  // Replays the ops on the pre-state, so each node's outputs see the view
   // its decide saw; removals interrupt every open invocation in the subtree.
-  const effects = (s: NodeState, log: ReadonlyArray<Op>): ReadonlyArray<ActorOut> => {
+  const outputs = (s: NodeState, log: ReadonlyArray<Op>): ReadonlyArray<ActorOut> => {
     let cur = s
     const res: ActorOut[] = []
     // (handles ended in this turn: a removal after does not interrupt them again)
@@ -486,7 +486,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     for (const op of log) {
       switch (op.k) {
         case "ev": {
-          const outs = effectsAt(op.path, ctxAt(cur, op.path), op.d)
+          const outs = outputsAt(op.path, ctxAt(cur, op.path), op.d)
           // of several modes of one slot entered in one turn, the last is the mode: an earlier request mode never opens
           const lastEnter = new Map<string, number>()
           outs.forEach((o, i) => { if (o._tag === "Enter") lastEnter.set(o.child, i) })
@@ -494,14 +494,14 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
             if (o._tag === "Send") res.push({ _tag: "Send", to: o.to, value: o.value, ...(o.toCaller !== undefined ? { toCaller: o.toCaller } : {}) })
             else if (o._tag === "Emit" && defAt(op.path).role === "invocation") { const h = get(cur, op.path)?.handle; if (h) res.push({ _tag: "Send", to: h, value: o.value, toCaller: true }) }
             // (only an invocation's stopping turn emits, to its caller: a request's or a mode's parent hears its end, not
-            // its elements, decision 259; one that emits anyway, a Core node's `effects`, is a defect, adversarial pass 77)
+            // its elements, decision 259; one that emits anyway, a Core node's `outputs`, is a defect, adversarial pass 77)
             else if (op.stop && o._tag !== "End") res.push({ _tag: "Defect", message: `${o._tag} while stopping at /${op.path.join("/")}` })
             else if (op.stop) continue
             else if (o._tag === "Call") {
               const sl = defAt(op.path).children[o.child] as Slot & { def: AnyDef }
               res.push({ _tag: "Request", path: op.path, slot: o.child, ...(sl.kind === "one" ? { key: "" } : o.key !== undefined ? { key: o.key } : {}), request: requestOf(sl.def, o.argument, o.to) })
-            } else if (o._tag === "Forget") {
-              res.push({ _tag: "Request", path: op.path, slot: "", forget: true, request: o.request })
+            } else if (o._tag === "Trigger") {
+              res.push({ _tag: "Request", path: op.path, slot: "", trigger: true, request: o.request })
             } else if (o._tag === "Enter") {
               if (lastEnter.get(o.child) !== i) continue
               const c = defAt([...op.path, o.child, o.mode])
@@ -516,10 +516,10 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         case "defect": res.push({ _tag: "Defect", message: op.message }); break
         case "del": {
           // a node removed in the turn that made its requests never makes them: they open nowhere (a mode replaced
-          // in the same turn, an invocation that ended); a forgotten one has gone already, its own
+          // in the same turn, an invocation that ended); a triggered one has gone already, its own
           for (let i = res.length - 1; i >= 0; i--) {
             const r = res[i]!
-            if (r._tag === "Request" && !r.forget && op.path.length <= r.path.length && op.path.every((x, n) => r.path[n] === x)) res.splice(i, 1)
+            if (r._tag === "Request" && !r.trigger && op.path.length <= r.path.length && op.path.every((x, n) => r.path[n] === x)) res.splice(i, 1)
           }
           const n = get(cur, op.path)
           if (n) for (const p of postOrder(n, op.path)) { const h = get(cur, p)!.handle; if (h && !(defAt(p).role === "invocation" && returned.has(h.id))) res.push({ _tag: "End", handle: h, exit: INTERRUPT, toCaller: defAt(p).role === "invocation" }) }
@@ -576,5 +576,5 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   const targetAt = (path: Path) => { try { return defAt(path).target } catch { return undefined } }
   /** Whether a node's slot holds modes (a request mode's place is held by a placeholder until it opens). */
   const isModes = (path: Path, slot: string): boolean => { try { return (defAt(path).children as Slots)[slot]?.kind === "modes" } catch { return false } }
-  return { decide, messages, evolve, effects, encode, decode, snapshot, restore, targetAt, isModes }
+  return { decide, messages, evolve, outputs, encode, decode, snapshot, restore, targetAt, isModes }
 }

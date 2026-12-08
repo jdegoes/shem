@@ -49,7 +49,7 @@ turn at a time over its own state.
 Messages are discarded sends, so entities never wait on each other: two
 actors calling each other do not deadlock. A creation, and a trigger due
 now, from Effect code return once the actor has applied them; a `submit`,
-and a `schedule(at)` or trigger due later, return once the invocation is
+and a `triggerAt(at)` or trigger due later, return once the invocation is
 saved in the message storage, so a runner that ends right after still
 has it delivered. One whose message a stop cuts off, or the message
 storage refuses, is interrupted: it never answers as if kept. Every other
@@ -67,10 +67,10 @@ each timer once, whichever copy arrives first.
 // src/main.ts
 import { Layer } from "effect"
 import { NodeRuntime } from "@effect/platform-node"
-import { serve } from "./shem-cluster.js"
+import { host } from "./shem-cluster.js"
 import { counter, desk, price } from "./app.js"
 
-Layer.launch(serve({
+Layer.launch(host({
   actors: [counter, desk], functions: price,
   sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8431 }
 })).pipe(NodeRuntime.runMain)
@@ -82,7 +82,7 @@ ports (`src/main.ts` runs the sample application:
 They share the actors: whichever runner a request reaches, the cluster
 delivers it to the runner that holds the actor's shard.
 
-`serve` builds three Layers, also exported for composing by hand:
+`host` builds three Layers, also exported for composing by hand:
 
 - `runner(options)`: Effect Cluster's socket runner (`NodeClusterSocket`,
   with `SqlMessageStorage` and `SqlRunnerStorage` on `SqliteClient`) and
@@ -104,15 +104,15 @@ delivers it to the runner that holds the actor's shard.
   client, or Effect code through `Http.provider(url)`, reaches the actors
   through any runner.
 
-`serve`'s types check the program is whole, as Golem's and Cloudflare's do:
+`host`'s types check the program is whole, as Golem's and Cloudflare's do:
 `functions` must implement every function the actors call (and need nothing
 more than what the runner gives them: its `Store`, which
 `ClaudeAgent.storeSessions` uses, its `Sharding`, and this provider, for
-`ShemProvider.ambient`; not `ShemProvider.remote({ actors })`, as the
+`ShemProvider.registry`; not `ShemProvider.remote({ actors })`, as the
 functions are built before the actors are hosted), and every actor type they
 create or call must be among `actors`, since every runner serves every actor
 type of the cluster; an actor type listed twice makes the result something
-other than a Layer (`src/serve-types.ts` holds the checks). The Layer gives
+other than a Layer (`src/host-types.ts` holds the checks). The Layer gives
 Effect code on the runner the hosted actors (`Actor.client` of one of them
 needs nothing more), not the functions, which only the actors use; a stream
 whose consumer stops early interrupts the invocation, as on memory.
@@ -207,9 +207,9 @@ HTTP, and removes everything after. It checks:
 
 | File | Contents |
 | --- | --- |
-| `src/shem-cluster.ts` | `provider`, `runner`, `sqliteStore`, `serve` |
+| `src/shem-cluster.ts` | `provider`, `runner`, `sqliteStore`, `host` |
 | `src/app.ts` | the sample application |
 | `src/main.ts` | a runner of the sample application |
-| `src/serve-types.ts` | compile-time checks of `serve` |
+| `src/host-types.ts` | compile-time checks of `host` |
 | `test/run.mjs` | the TestRunner suite, with each file's plan |
 | `test/e2e.mjs` | the end-to-end test on three runners |

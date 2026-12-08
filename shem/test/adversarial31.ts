@@ -29,7 +29,7 @@ const half1 = Actor.implement(Half1)({
 const Maker1 = Actor.define("maker311", { methods: { make: { result: Schema.String } } })
 const maker1 = Actor.implement(Maker1)({
   methods: {
-    make: Child.invocation(Maker1.methods.make, {
+    make: Child.callee(Maker1.methods.make, {
       children: { c: Child.one(Actor.create(Half1)) },
       on: {
         start: ({ call }) => [call("c", { n: 0.5 })],
@@ -44,7 +44,7 @@ const adv311 = check("ADV31-1 TestRuntime: an actor's creation of an actor refus
     return outcome(yield* Effect.exit(Effect.timeout(c.make(), "1 second")))
   }).pipe(Effect.provide(ShemProvider.host(maker1, half1).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(maker1).register(half1)
-  const h = rt.invoke(Actor.upsert(Maker1)(), Maker1.methods.make, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Maker1)(), Maker1.methods.make, undefined); rt.run()
   const onRt = rt.inbox.find((l) => l.startsWith(h.id))
   assert.deepEqual({ memory: onMemory, rt: onRt }, { memory: "created", rt: `${h.id} = "created"` })
 }) as never)

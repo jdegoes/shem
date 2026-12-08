@@ -41,11 +41,11 @@ export const neverHandles = () => [
       go: ({ callee, send, succeed }) => [send(callee, "anything"), succeed(1)]
     }
   }),
-  Child.request(Price, {
+  Child.caller(Price, {
     // @ts-expect-error a request has no caller (it is the caller)
     on: { start: ({ caller, emitFor }) => [emitFor(caller, { any: "thing" })] }
   }),
-  Child.invocation(Root1.methods.go, {
+  Child.callee(Root1.methods.go, {
     // @ts-expect-error an invocation has no callee
     on: { start: ({ callee, send }) => [send(callee, 42)] }
   })
@@ -60,7 +60,7 @@ const Worker = Actor.define("worker", { methods: { go: {} } })
 const Registry = Actor.define("registry", { methods: { join: { argument: { member: Actor.idSchema(Worker) } } } })
 export const selfAsTypedId = (registry: Actor.Id<"registry", typeof Registry>) => Actor.implement(Worker)({
   children: { j: Child.one(Registry.methods.join) },
-  methods: { go: ({ client, self }) => [client(registry).join({ member: self })] }
+  methods: { go: ({ request, self }) => [request(registry).join({ member: self })] }
 })
 
 // 4. `Actor.tool`'s last overload takes `options?: {}`, which any object
@@ -74,12 +74,12 @@ export const toolOptions = (otherId: Actor.Id<"other", typeof Other>) => [
   // @ts-expect-error the tool's method is the clock's: it cannot be bound to an "other" actor
   Actor.tool(Clock.methods.wait, { to: otherId }),
   // @ts-expect-error "too" is not an option (a misspelling of "to": the tool silently stays unbound)
-  Actor.tool(Clock.methods.wait, { too: Actor.upsert(Clock)() })
+  Actor.tool(Clock.methods.wait, { too: Actor.idFor(Clock)() })
 ]
 
 // 5. Pass 3 let a mode that takes nothing be entered without an argument;
 //    `call` still demands one for a child whose function (or creation) takes
-//    nothing, while `client(F)()` and `Actor.create(D)()` omit it
+//    nothing, while `request(F)()` and `Actor.create(D)()` omit it
 //    (CallArgs is [input: void, ...]: a void element of a tuple is required)
 //    (rejects a correct program).
 const Single = Actor.define("single", { methods: { go: {} } })
@@ -98,13 +98,13 @@ export const stateNotASchema = () => [
   // @ts-expect-error state takes a Schema, not fields (the state would be typed null)
   Actor.implement(Root1)({ state: { n: Schema.Number }, methods: { go: ({ succeed }) => [succeed(1)] } }),
   // @ts-expect-error ... nor a string
-  Child.invocation(Root1.methods.go, { state: "oops", on: { start: ({ succeed }) => [succeed(1)] } }),
+  Child.callee(Root1.methods.go, { state: "oops", on: { start: ({ succeed }) => [succeed(1)] } }),
   // @ts-expect-error a request's emit takes a Schema
-  Child.request(Price, { emit: { n: Schema.Number } }),
+  Child.caller(Price, { emit: { n: Schema.Number } }),
   // @ts-expect-error a mode's result takes a Schema
   Child.mode({ result: 5 }),
   // @ts-expect-error Core's decision takes a Schema
-  Core.request(Price, { decision: { n: Schema.Number } })
+  Core.caller(Price, { decision: { n: Schema.Number } })
 ]
 
 // 7. An invocation with an `init` but no `state` is typed as holding its
@@ -114,13 +114,13 @@ export const stateNotASchema = () => [
 const Named = Actor.define("named", { methods: { go: { argument: { item: Schema.String }, result: Schema.Number } } })
 export const initWithoutState = () =>
   // @ts-expect-error with init and no state, the state is init's null, not the argument
-  Child.invocation(Named.methods.go, { init: () => null, on: { start: ({ state, succeed }) => [succeed(state.item.length)] } })
+  Child.callee(Named.methods.go, { init: () => null, on: { start: ({ state, succeed }) => [succeed(state.item.length)] } })
 
-// 8. `on.served` is keyed by every method (RootSpec's serving is all of
+// 8. `on.ended` is keyed by every method (RootSpec's serving is all of
 //    MethodSigs<D>), but `Served` is raised only when an invocation child
 //    ends (engine `end`): a handler for a one-turn method never runs.
 export const servedOneTurn = () => Actor.implement(Root1)({
-  // (refused when built, not in the types: its contextual typing would suffer) go is a one-turn method: no invocation child serves it, so served.go never runs
-  on: { served: { go: () => [] } },
+  // (refused when built, not in the types: its contextual typing would suffer) go is a one-turn method: no invocation child serves it, so ended.go never runs
+  on: { ended: { go: () => [] } },
   methods: { go: ({ succeed }) => [succeed(1)] }
 })

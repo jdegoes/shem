@@ -1,7 +1,7 @@
 /**
  * Adversarial regressions, pass 67, on Effect Cluster: each check is a bug an
  * adversarial read found (it failed before its fix; decision 250). Prints `ok - <name>` or `not ok - <name>` per check;
- * any failure exits non-zero. These run real socket runners (`serve`) in this
+ * any failure exits non-zero. These run real socket runners (`host`) in this
  * process, on a SQLite file in a temporary directory.
  */
 import assert from "node:assert/strict"
@@ -39,22 +39,22 @@ const post = (port: number, target: string) => raw(port, `POST ${target} HTTP/1.
 
 // ---------------------------------------------------------------- ADV67-1
 // Decision 249's URL "from the path alone" (shem-cluster.ts `listen`: `new URL(path, "http://localhost")`) reads a
-// path that begins with two slashes as a scheme-relative URL: `//adv67box/upsert%3A/get` becomes host `adv67box`,
-// path `/upsert%3A/get`, so `Http.handler` (which ignores empty segments) sees two segments and answers 404. Before
+// path that begins with two slashes as a scheme-relative URL: `//adv67box/arg%3A/get` becomes host `adv67box`,
+// path `/arg%3A/get`, so `Http.handler` (which ignores empty segments) sees two segments and answers 404. Before
 // the fix (`http://<host><path>`), and behind any other server (`Http.handler` over a full URL), the same target
 // reaches the method.
 const Box = Actor.define("adv67box", { methods: { get: { result: Schema.Number } } })
 const box = Actor.implement(Box)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }: any) => [succeed(state)] } } as never)
 const adv1 = check("ADV67-1 a path with an empty first segment is routed as Http.handler routes it", Effect.scoped(Effect.gen(function* () {
   const http = base + 1
-  yield* Layer.build(ShemCluster.serve({ actors: [box as never], sqlite: join(dir, "adv1.db"), runner: { port: base }, http: { port: http } }) as never)
+  yield* Layer.build(ShemCluster.host({ actors: [box as never], sqlite: join(dir, "adv1.db"), runner: { port: base }, http: { port: http } }) as never)
   // the same handler over a full URL, as every other server builds it
   const memory = yield* Layer.build(ShemProvider.host(box as never).pipe(Layer.provideMerge(ShemProvider.memory)) as never)
   const handle = yield* (Effect.provide(Http.handler(Box), memory as never) as unknown as Effect.Effect<(r: Request) => Promise<Response>>)
-  const reference = yield* Effect.promise(() => handle(new Request(`http://127.0.0.1//adv67box/upsert%3A/get`, { method: "POST" })).then((r) => r.status))
+  const reference = yield* Effect.promise(() => handle(new Request(`http://127.0.0.1//adv67box/arg%3A/get`, { method: "POST" })).then((r) => r.status))
   const status = (s: string) => Number(s.split(" ")[1])
-  const plain = status(yield* post(http, "/adv67box/upsert%3A/get"))
-  const doubled = status(yield* post(http, "//adv67box/upsert%3A/get"))
+  const plain = status(yield* post(http, "/adv67box/arg%3A/get"))
+  const doubled = status(yield* post(http, "//adv67box/arg%3A/get"))
   assert.deepEqual({ reference, plain, doubled }, { reference: 200, plain: 200, doubled: 200 })
 })) as never)
 
@@ -67,7 +67,7 @@ const adv1 = check("ADV67-1 a path with an empty first segment is routed as Http
 const Sum = Actor.define("adv67sum", { methods: { feed: { receives: Schema.Number, result: Schema.Number } } })
 const sum = Actor.implement(Sum)({
   methods: {
-    feed: Child.invocation(Sum.methods.feed, {
+    feed: Child.callee(Sum.methods.feed, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }: any) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
     } as never)

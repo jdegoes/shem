@@ -6,7 +6,7 @@ description: The same Shem actors and functions run in memory, on SQLite, on Eff
 A **provider** is the platform under a Shem program: it runs actors, keeps
 their state, and carries calls between them. Your definitions and
 implementations do not change between providers. You choose the provider
-when you compose the program's Layers, or when you serve it.
+when you compose the program's Layers, or when you host it.
 
 ```ts
 // on memory while you test
@@ -22,9 +22,9 @@ app.pipe(Layer.provideMerge(ShemProvider.persistent),
 | Provider | Program side | Callers outside |
 | --- | --- | --- |
 | [memory, SQLite](/docs/providers/memory-sqlite/) | `ShemProvider.memory`, `.persistent` | `Http.handler` |
-| [Effect Cluster](/docs/providers/cluster/) | `serve` (`shem-cluster`) | its runners' HTTP routes |
-| [Golem](/docs/providers/golem/) | `serve` (`shem-golem`) | Golem's `invoke`, `stream`, and an HTTP router |
-| [Cloudflare](/docs/providers/cloudflare/) | `serve` (`shem-cloudflare`) | the Worker's HTTP routes |
+| [Effect Cluster](/docs/providers/cluster/) | `host` (`shem-cluster`) | its runners' HTTP routes |
+| [Golem](/docs/providers/golem/) | `host` (`shem-golem`) | Golem's `invoke`, `stream`, and an HTTP router |
+| [Cloudflare](/docs/providers/cloudflare/) | `host` (`shem-cloudflare`) | the Worker's HTTP routes |
 
 Effect Cluster, Golem and Cloudflare are packages of their own, so Shem's
 core carries none of their code. Each imports only `shem` and
@@ -34,7 +34,7 @@ core carries none of their code. Each imports only `shem` and
 
 Every provider runs actors through the same host and function calls
 through the same executor, Effects and streaming Channels alike. So
-harnesses, whose model turns are streaming function calls, run on all of
+harnesses, whose model steps are streaming function calls, run on all of
 them. A crashed implementation is reported as a defect, and its call ends
 as interrupted.
 
@@ -56,10 +56,10 @@ their platform's callers:
 - **Golem** runs each actor as a Golem agent, recovered by Golem itself.
 - **Cloudflare** runs each actor as a Durable Object behind a Worker.
 
-On those three, each provider's `serve` checks at compile time that the
+On those three, each provider's `host` checks at compile time that the
 program is whole: its `functions` Layer implements every function the
 actors call, and (on Cluster and Cloudflare, where every actor type is
-served together) every actor type they create or call is served.
+hosted together) every actor type they create or call is hosted.
 
 ## Calling from anywhere: `Http.provider`
 

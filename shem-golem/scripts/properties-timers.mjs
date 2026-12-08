@@ -46,12 +46,12 @@ for (let i = 0; i < runs; i++) {
   cases++
   const run = base + i
   if (c.kind === "ring") {
-    const { text, ms } = invoke("alarmrun", `upsert:{"run":${run}}`, "ring", JSON.stringify({ millis: c.millis }))
+    const { text, ms } = invoke("alarmrun", `arg:{"run":${run}}`, "ring", JSON.stringify({ millis: c.millis }))
     if (!text.includes('\\"value\\":\\"rang\\"')) failures.push(`alarmrun.ring(${JSON.stringify(c.millis)}) answered ${text}`)
     else if (ms < effective(c.millis)) failures.push(`alarmrun.ring(${JSON.stringify(c.millis)}) answered after ${ms} ms, before its time`)
   } else {
     const want = `x and ${c.n} ties ended`
-    const { text } = invoke("xorder", `upsert:{"run":${run}}`, "order", JSON.stringify({ n: c.n, x: c.x, t: c.t }))
+    const { text } = invoke("xorder", `arg:{"run":${run}}`, "order", JSON.stringify({ n: c.n, x: c.x, t: c.t }))
     if (!text.includes(want)) failures.push(`xorder.order(${JSON.stringify({ n: c.n, x: c.x, t: c.t })}) answered ${text}, the model says "${want}"`)
   }
 }

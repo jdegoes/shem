@@ -1,7 +1,7 @@
 // Flue's lead use case in Shem: configure a harness (instructions, a
 // workspace with initial files, tools, a model), start it, observe it,
 // steer it mid-run, wait for completion, and take its results and files.
-// The native harness is an actor; the model is scripted (no network).
+// The loop harness is an actor; the model is scripted (no network).
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import type { Channel } from "effect"
@@ -16,7 +16,7 @@ const price = Fn.implement(Price)(({ item }) => Effect.as(Effect.sleep(40), item
 
 // A scripted model: read README, then edit it and price tea, then answer
 // (mentioning any steering it saw).
-const last = (a: Model.TurnArgument) => a.messages[a.messages.length - 1]!
+const last = (a: Model.StepArgument) => a.messages[a.messages.length - 1]!
 const model = Model.scripted((a) => {
   const l = last(a)
   // Structured output: answer without finishing, then finish with an empty note (refused), then a good one.
@@ -35,7 +35,7 @@ const model = Model.scripted((a) => {
 
 const env = Layer.mergeAll(
   ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)),
-  ShemProvider.host(Harness.native({ tools: [Price] })).pipe(Layer.provide(Layer.mergeAll(model, price)))
+  ShemProvider.host(Harness.loop({ tools: [Price] })).pipe(Layer.provide(Layer.mergeAll(model, price)))
 ).pipe(Layer.provideMerge(ShemProvider.memory))
 
 /** Run a prompt's Channel: its events and its end; `on` reacts to events as they arrive. */
@@ -55,9 +55,9 @@ const program = Effect.gen(function* () {
   const { events, exit } = yield* run(h.prompt({ text: "Fix the README title." }),
     (e) => (e.type === "tool" && e.name === "price" ? h.steer.trigger({ text: "Be brief." }) : Effect.void))
   assert.ok(Exit.isSuccess(exit))
-  const reply = (exit as Exit.Success<{ text: string; turns: number; transcript: ReadonlyArray<Model.Entry> }>).value
+  const reply = (exit as Exit.Success<{ text: string; steps: number; transcript: ReadonlyArray<Model.Entry> }>).value
   assert.equal(reply.text, "Done, briefly.")
-  assert.equal(reply.turns, 3)
+  assert.equal(reply.steps, 3)
   assert.deepEqual(events.map((e) => e.type === "text" ? `text:${e.text}` : e.type === "tool" ? `tool:${e.name}` : `result:${e.name}`),
     ["text:Let me look.", "tool:read", "result:read", "text:Fixing.", "tool:edit", "tool:price", "result:edit", "result:price", "text:Done, briefly."])
   ok("H1-H2 a harness on a workspace: observe events, parallel tool calls, steer mid-run")
@@ -79,9 +79,9 @@ const program = Effect.gen(function* () {
   yield* ws.write({ path: "README.md", content: "# Demo\n" })
   const h2 = yield* Actor.create(Harness.Harness)({ instructions: "You fix files.", workspace: Actor.idOf(ws) })
   const aborted = yield* run(h2.prompt({ text: "Fix the README title." }),
-    (e) => (e.type === "tool" ? h2.abort.trigger() : Effect.void))
+    (e) => (e.type === "tool" ? h2.interrupt.trigger() : Effect.void))
   assert.ok(Exit.hasInterrupts(aborted.exit))
-  ok("H5 abort interrupts the exchange")
+  ok("H5 interrupt interrupts the exchange")
 
   // H7. Structured output: described with Effect Schema; the harness insists
   //     until the model's finish call decodes.
@@ -90,30 +90,30 @@ const program = Effect.gen(function* () {
   const h3 = yield* Actor.create(Harness.Harness)({ instructions: "Review.", workspace: null })
   const { data, reply: r3 } = yield* Harness.structured(h3, Report)("Review the contract.")
   assert.deepEqual(data, { risk: "high", notes: ["clause 7"] })
-  assert.equal(r3.turns, 3)
+  assert.equal(r3.steps, 3)
   assert.ok(r3.transcript.some((e) => e.role === "tool" && e.name === "finish" && e.failed))
   ok("H7 structured output: an Effect Schema, enforced through a finish tool")
 })
 
-// H6. Budget: a model that never stops is cut off at the turn limit.
+// H6. Budget: a model that never stops is cut off at the step limit.
 const loop = Model.scripted(() => ({ text: "again", calls: [{ id: "x", name: "list", params: { path: "/" } }] }))
 const budgetEnv = Layer.mergeAll(
   ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)),
-  ShemProvider.host(Harness.native({ maxTurns: 3 })).pipe(Layer.provide(loop))
+  ShemProvider.host(Harness.loop({ maxSteps: 3 })).pipe(Layer.provide(loop))
 ).pipe(Layer.provideMerge(ShemProvider.memory))
 const budget = Effect.gen(function* () {
   const ws = yield* Actor.create(Workspace.Workspace)({ name: "w" })
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Loop.", workspace: Actor.idOf(ws) })
   const { exit } = yield* run(h.prompt({ text: "go" }))
-  assert.ok(Exit.isFailure(exit) && JSON.stringify(exit).includes("turn limit"))
+  assert.ok(Exit.isFailure(exit) && JSON.stringify(exit).includes("step limit"))
   ok("H6 the turn budget ends a runaway exchange with an error")
 })
 
 Effect.runPromise(program.pipe(Effect.provide(env), Effect.andThen(budget.pipe(Effect.provide(budgetEnv)))))
   .catch((e) => { console.error(e); process.exit(1) })
 
-// ---- Type-only (never run): the native harness's needs are computed.
+// ---- Type-only (never run): the loop harness's requirements are computed.
 export const typeOnly = () => {
-  // @ts-expect-error the harness needs Model.Turn and its price tool
-  Effect.runPromise(Actor.create(Harness.Harness)({ instructions: "", workspace: null }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Price] })).pipe(Layer.provideMerge(ShemProvider.memory)))))
+  // @ts-expect-error the harness needs Model.Step and its price tool
+  Effect.runPromise(Actor.create(Harness.Harness)({ instructions: "", workspace: null }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Price] })).pipe(Layer.provideMerge(ShemProvider.memory)))))
 }

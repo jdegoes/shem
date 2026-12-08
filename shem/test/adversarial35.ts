@@ -19,18 +19,18 @@ const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded"
 // A created actor that cannot start (its `init` throws; decision 212: "the actor does not start, and its callers
 // hear interruption, on every provider"). Memory's `Actor.create` returns its id (launch.ts `start` ->
 // `sys.create`, which keeps the init in `pendingInit`), and a call through that client is interrupted. But the
-// same id given back to `Actor.attach` (or to `Http.handler`, or `Invocation.attach`) goes through
-// `provider.start(.., { id })`, whose pass-34 fix lets only upsert ids through: `!sys.ensure(id) &&
-// !id.key.startsWith("upsert:")` throws "no actor", so the attach dies and `Http.handler` answers 404 "no such
-// actor". On Cluster the id is one this runner created (`createdHere`), so the attach succeeds, its call is
-// interrupted, and `Http.handler` answers 409, as it does for an upsert actor that cannot start.
+// same id given back to `Actor.fromId` (or to `Http.handler`, or `Invocation.attach`) goes through
+// `provider.start(.., { id })`, whose pass-34 fix lets only argument ids through: `!sys.ensure(id) &&
+// !id.key.startsWith("arg:")` throws "no actor", so the client from the id dies and `Http.handler` answers 404 "no such
+// actor". On Cluster the id is one this runner created (`createdHere`), so that client works, its call is
+// interrupted, and `Http.handler` answers 409, as it does for an actor for an argument that cannot start.
 const Thr1 = Actor.define("thr351", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const thr1 = Actor.implement(Thr1)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const prog1 = Effect.gen(function* () {
   const c = yield* Actor.create(Thr1)({ n: 1 })
   const direct = kind(yield* Effect.exit(Effect.timeout(c.get(), "2 seconds")))
   const id = Actor.idOf(c)
-  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.attach(Thr1)(id).get(), "2 seconds")))
+  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.fromId(Thr1)(id).get(), "2 seconds")))
   const handle = yield* (Http.handler(Thr1) as unknown as Effect.Effect<Http.Handler>)
   const http = yield* Effect.promise(() => handle(new Request(`http://shem/thr351/${encodeURIComponent(id.key)}/get`, { method: "POST" })).then((r) => r.status))
   return { direct, attached, http }

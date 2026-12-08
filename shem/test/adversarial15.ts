@@ -29,7 +29,7 @@ const upper = Fn.implement(Upper)((s) => Effect.succeed(s.toUpperCase()))
 const Fan = Actor.define("fan15", { methods: { go: { argument: { topics: Schema.Array(Schema.String) }, result: Schema.Record(Schema.String, Schema.String) } } })
 const fan = Actor.implement(Fan)({
   methods: {
-    go: Child.invocation(Fan.methods.go, {
+    go: Child.callee(Fan.methods.go, {
       state: Schema.Struct({ topics: Schema.Array(Schema.String), answers: Schema.Record(Schema.String, Schema.String) }),
       init: ({ topics }) => ({ topics, answers: {} }),
       children: { up: Child.many(Upper) },
@@ -85,7 +85,7 @@ const adv152 = check("ADV15-2 an MCP tool whose input schema uses draft-07 defin
   yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Echo.", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "echo" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: mcp.definitions, workspaceTools: false }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: mcp.definitions, workspaceTools: false }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)), Layer.provideMerge(ShemProvider.memory))))
   const fields = (Harness.fromRepresentation(offered as never).ast as { propertySignatures?: ReadonlyArray<{ name: PropertyKey }> }).propertySignatures?.map((p) => String(p.name))
   assert.deepEqual(fields, ["item"], `the model was offered ${JSON.stringify(offered)}`)

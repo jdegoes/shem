@@ -35,14 +35,14 @@ export const neverMemberOfUnionSignature62 = () => Effect.gen(function* () {
 })
 const Self62 = Actor.define("self62", { methods: { run: { result: Schema.Number } } })
 export const neverMemberOfUnionRequest62 = (): void => { Actor.implement(Self62)({
-  children: { n: Child.one(Child.request(nv62, {})) },
+  children: { n: Child.one(Child.caller(nv62, {})) },
   methods: { run: ({ call, succeed }) => [
     // @ts-expect-error the request may be the one taking never: no request can be made
     call("n"),
     succeed(1)] }
 }) }
 export const neverMemberOfUnionLinked62 = (): void => { Actor.implement(Self62)({
-  children: { l: Child.linked(Child.request(nv62, {})) },
+  children: { l: Child.linked(Child.caller(nv62, {})) },
   // (the limit, decision 244: one name, arguments differing) the linked request may be the one taking never: it cannot start
   startWith: { l: () => undefined },
   methods: { run: ({ succeed }) => [succeed(1)] }

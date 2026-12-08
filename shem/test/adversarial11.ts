@@ -20,7 +20,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // An unbound method tool is bound per instance through the constructor's
 // `bindings`, a record by tool name; one this instance did not bind
 // answers the model "not bound" (Harness.ts `onModel`). The lookup is
-// `c.scope.harness.bindings[call.name]`, a plain object's property, so a
+// `c.provided.harness.bindings[call.name]`, a plain object's property, so a
 // tool named like an Object.prototype member ("toString", "constructor",
 // "valueOf") finds the prototype's function: `bound.key` is undefined,
 // `respelled(undefined, undefined)` throws, the turn crashes, and the
@@ -30,11 +30,11 @@ const model1 = Model.scripted((a) => a.messages.some((m) => m.role === "tool")
   ? { text: "done" }
   : { text: "", calls: [{ id: "c1", name: "toString", params: { what: "x" } }] })
 const adv111 = check("ADV11-1 an unbound method tool named like an Object member, not bound here, answers the model 'not bound'", Effect.gen(function* () {
-  const native = Harness.native({ tools: [Actor.tool(Approver1.methods.approve, { name: "toString" })], workspaceTools: false, contextFiles: [] })
+  const loop = Harness.loop({ tools: [Actor.tool(Approver1.methods.approve, { name: "toString" })], workspaceTools: false, contextFiles: [] })
   const exit = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null, bindings: {} })
     return yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))
-  }).pipe(Effect.provide(ShemProvider.host(native).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory))))
+  }).pipe(Effect.provide(ShemProvider.host(loop).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory))))
   assert.ok(Exit.isSuccess(exit), `the prompt did not finish: ${String(exit)}`)
   const tool = exit.value.transcript.find((e) => e.role === "tool") as { result: unknown } | undefined
   assert.match(String(tool?.result), /not bound/)
@@ -100,20 +100,20 @@ const adv112 = check("ADV11-2 ClaudeAgent: prompts while a fresh harness's first
 // read with `fromJson`), and `Harness.structured` decodes `data` the same
 // way. A Schema whose JSON form differs from its type (a `Date`, read from
 // an ISO string) never accepts what the model can send: every finish is
-// answered "does not match", until the turn limit.
+// answered "does not match", until the step limit.
 const When3 = Schema.Struct({ when: Schema.Date })
 const model3 = Model.scripted(() => ({ text: "", calls: [{ id: "f", name: "finish", params: { when: "2026-01-02T03:04:05.000Z" } }] }))
 const adv113 = check("ADV11-3 Harness.structured with a Date field accepts the model's JSON finish and decodes it", Effect.gen(function* () {
   const exit = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     return yield* Effect.exit(Harness.structured(h, When3)("When?"))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ workspaceTools: false, contextFiles: [], maxTurns: 3 })).pipe(Layer.provide(model3), Layer.provideMerge(ShemProvider.memory))))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ workspaceTools: false, contextFiles: [], maxSteps: 3 })).pipe(Layer.provide(model3), Layer.provideMerge(ShemProvider.memory))))
   assert.ok(Exit.isSuccess(exit), `structured failed: ${String(exit).slice(0, 300)}`)
   assert.ok(exit.value.data.when instanceof Date && exit.value.data.when.getTime() === Date.UTC(2026, 0, 2, 3, 4, 5))
 }) as never)
 
 // ---------------------------------------------------------------- ADV11-4
-// The native harness checks a turn's tool calls itself (Harness.ts
+// The loop harness checks a turn's tool calls itself (Harness.ts
 // `onModel`): an unknown tool, or params that do not decode, is answered to
 // the model ("unknown tool ...", "invalid arguments for ..."), and params
 // are read as JSON through the tool's Schema (`fromJson`). But
@@ -144,7 +144,7 @@ const adv114 = check("ADV11-4 Model.languageModel leaves a turn's tool calls to 
     const exit = yield* Effect.gen(function* () {
       const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
       return yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))
-    }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [At4], workspaceTools: false, contextFiles: [], maxTurns: 3 })).pipe(
+    }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [At4], workspaceTools: false, contextFiles: [], maxSteps: 3 })).pipe(
       Layer.provide(Layer.merge(Model.languageModel, at4)), Layer.provideMerge(ShemProvider.memory), Layer.provide(turn4(c.call)))))
     const tool = Exit.isSuccess(exit) ? exit.value.transcript.find((e) => e.role === "tool") as { result: unknown } | undefined : undefined
     if (!c.expect.test(String(tool?.result))) wrong.push(`${c.what}: ${Exit.isSuccess(exit) ? `the model heard ${JSON.stringify(tool?.result)}` : `the prompt ended ${String(exit.cause).slice(0, 80)}`}`)
@@ -161,7 +161,7 @@ const Split1 = Fn.define("split115", { argument: { a: Schema.String }, result: S
 const Split2 = Fn.define("split115", { argument: { b: Schema.Number }, result: Schema.Number })
 const SplitRoot = Actor.define("splitroot115", { methods: { go: {} } })
 const adv115 = check("ADV11-5 two children awaiting one name with different signatures are refused when built", Effect.sync(() => {
-  assert.throws(() => Actor.implement(SplitRoot)({ methods: { go: Child.invocation(SplitRoot.methods.go, { children: { a: Child.one(Split1), b: Child.one(Split2) } }) } }), /another signature/)
+  assert.throws(() => Actor.implement(SplitRoot)({ methods: { go: Child.callee(SplitRoot.methods.go, { children: { a: Child.one(Split1), b: Child.one(Split2) } }) } }), /another signature/)
 }))
 
 Effect.runPromise(Effect.gen(function* () {

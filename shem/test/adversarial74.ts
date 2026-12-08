@@ -22,7 +22,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // `define` refuses a part whose values could also be that object (`checkJson`: an unknown, a record, `Schema.Json`
 // beside null and undefined), since it would read back as undefined. An actor's state (and an invocation's) goes
 // through the same JSON (`engine.ts` `stateCodec` -> `toJson`) into every snapshot, but `Actor.implement` and
-// `Child.invocation` never run `checkJson`: the same Schema is taken as a state, and a record `{ $undefined: true }`
+// `Child.callee` never run `checkJson`: the same Schema is taken as a state, and a record `{ $undefined: true }`
 // kept in it reads back as `undefined` once the actor is restored (a restart on SQLite; every wire on Golem, which
 // restores its host from the snapshot each time; an activation on Cluster; an eviction on Cloudflare).
 const V = Schema.Union([Schema.Null, Schema.Undefined, Schema.Record(Schema.String, Schema.Boolean)])
@@ -49,15 +49,15 @@ const adv1 = check("ADV74-1 an actor's state Schema that define would refuse as 
   assert.deepEqual({ before, after }, { before: '{"$undefined":true}', after: '{"$undefined":true}' })
 }) as never)
 
-// (and an invocation's state: Child.invocation takes the Schema too)
+// (and an invocation's state: Child.callee takes the Schema too)
 const adv1b = check("ADV74-1b an invocation's state Schema that define would refuse as a part is refused at implement", Effect.sync(() => {
   const D = Actor.define("st74r-inv", { methods: { m: { argument: Schema.String } } })
-  assert.throws(() => Actor.implement(D)({ methods: { m: Child.invocation(D.methods.m, { state: Schema.Struct({ v: V }), init: () => ({ v: null }), on: {} } as never) } }),
-    "Child.invocation took a state Schema define refuses as a part")
+  assert.throws(() => Actor.implement(D)({ methods: { m: Child.callee(D.methods.m, { state: Schema.Struct({ v: V }), init: () => ({ v: null }), on: {} } as never) } }),
+    "Child.callee took a state Schema define refuses as a part")
 }))
 
 // ---------------------------------------------------------------- ADV74-2
-// (Found by the type pass.) `Harness.native({ as })` and `ClaudeAgent.harness({ as })` took any definition shaped
+// (Found by the type pass.) `Harness.loop({ as })` and `ClaudeAgent.harness({ as })` took any definition shaped
 // like a harness's (more methods, narrower results): the implementation has only the harness's methods, so a call
 // of another crashed its turn. `as` is checked against the harness spec when the implementation is built.
 const Plus74r = Actor.define("plus74r", {
@@ -65,10 +65,10 @@ const Plus74r = Actor.define("plus74r", {
   methods: { ...Harness.Harness.methods, extra: { result: Schema.Number } }
 } as never)
 const adv2 = check("ADV74-2 a harness definition with other methods than the harness's is refused as `as`", Effect.sync(() => {
-  assert.throws(() => Harness.native({ as: Plus74r as never }))
+  assert.throws(() => Harness.loop({ as: Plus74r as never }))
   assert.throws(() => ClaudeAgent.harness({ as: Plus74r as never }))
   // the harness's own, renamed, is accepted
-  Harness.native({ as: Harness.named("plus74ok") })
+  Harness.loop({ as: Harness.named("plus74ok") })
 }))
 
 Effect.runPromise(Effect.gen(function* () {

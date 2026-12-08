@@ -1,8 +1,8 @@
 /**
  * Property suite: requirement propagation. Generated TypeScript programs over Shem's API, checked by the compiler
- * (the type oracle) against the run time's own account of what an implementation reaches (`Actor.requirements`,
+ * (the type oracle) against the run time's own account of what an implementation reaches (`Actor.permissions`,
  * the run-time oracle), in the style of `types-grammar.ts`. The subject: whether `ShemProvider.host` and every
- * provider's `serve` (Cloudflare, Golem, Effect Cluster) ask for exactly the function and actor Layers a program
+ * provider's `host` (Cloudflare, Golem, Effect Cluster) ask for exactly the function and actor Layers a program
  * needs at run time. Pass 106 found two holes here (children typed as a union of records requested nothing;
  * conditional children inside an invocation child requested nothing), and pass 107 a third (the cases of
  * `Child.modes` typed as a union of records requested nothing), and pass 110 a fourth (a literal key that a pattern
@@ -11,8 +11,8 @@
  * every shape, not random samples). Dimensions, each declared with its shapes (`shapes.ts`):
  *
  * - where the typed children appear: an actor's own children, a method's invocation children
- *   (`Child.invocation`, read through `_methods`), an invocation child in a method given as a choice
- *   (`c ? Child.invocation(…) : turn`), `Child.request`'s children, a `Child.mode` case's children, and the
+ *   (`Child.callee`, read through `_methods`), an invocation child in a method given as a choice
+ *   (`c ? Child.callee(…) : turn`), `Child.caller`'s children, a `Child.mode` case's children, and the
  *   cases of `Child.modes` themselves;
  * - how deep: the typed record's slot 1, 2 or 3 nodes below the actor (wrappers: a request to the actor's own
  *   method, or a mode, with children; randomness picks which);
@@ -22,17 +22,17 @@
  *   expression, which infers a record keyed by `string`), a variable with an annotation,
  *   a generic helper's result, `satisfies`, an interface;
  * - how the slot is typed: `Child.one`, `Child.many`, `Child.modes`, a union slot (`c ? one(T) : many(G)`); in
- *   the cases of `Child.modes`: the target inline, a `Child.request` of it, a `Child.mode` whose child requests it,
+ *   the cases of `Child.modes`: the target inline, a `Child.caller` of it, a `Child.mode` whose child requests it,
  *   and a choice (`c ? T : G`);
  * - what the slot requests: a function, another actor's method, a creation (`Actor.create(D)`);
- * - who asks: `ShemProvider.host`, Cloudflare's, Golem's and Effect Cluster's `serve`;
+ * - who asks: `ShemProvider.host`, Cloudflare's, Golem's and Effect Cluster's `host`;
  * - what is provided: every subset of the needed Layers (functions; for `host` a created actor's host, for a
- *   `serve` an actor in its list), every needed one plus an unneeded one, and the unneeded one alone.
+ *   `host` an actor in its list), every needed one plus an unrequired one, and the unneeded one alone.
  *
  * The oracle: a program must compile exactly when everything it reaches at run time is provided (per asker:
  * `host` needs functions and created actors; Cloudflare and Cluster functions and every actor type created or
  * called; Golem functions), or, where the record's keys are not string literals, decision 313 refuses it. The run
- * time's reach is `Actor.requirements` over the built implementation, both ways a choice `c` can go; the
+ * time's reach is `Actor.permissions` over the built implementation, both ways a choice `c` can go; the
  * generator's own model must agree with it (or the generator is wrong). Rows: the structural dimensions (where,
  * slot, typing) in full, the rest so that every pair of shapes is covered; each row with every provided subset.
  *
@@ -70,7 +70,7 @@ const typing = dimension("typing", ["record", "union", "conditional", "intersect
 const slot = dimension("slot", ["one", "many", "modes", "unionSlot", "unionChild"] as const)
 const target = dimension("target", ["function", "method", "creation"] as const)
 const asker = dimension("asker", ["host", "cloudflare", "golem", "cluster"] as const)
-const provided = dimension("provided", ["none", "some", "all", "all and an unneeded one", "only an unneeded one"] as const)
+const provided = dimension("provided", ["none", "some", "all", "all and an unrequired one", "only an unrequired one"] as const)
 type Where = typeof where.shapes[number]; type Typing = typeof typing.shapes[number]; type SlotShape = typeof slot.shapes[number]
 type Target = typeof target.shapes[number]; type Asker = typeof asker.shapes[number]
 
@@ -82,7 +82,7 @@ const NON_LITERAL = /is not a string literal|ChildrenKeys<|LiteralKeysOnly</
 /** The typings with a second member (a record `{ b: … }` requesting H). */
 const twoParts: ReadonlyArray<Typing> = ["union", "conditional", "intersection"]
 
-// ---------------------------------------------------------------- a case, its needs, its program
+// ---------------------------------------------------------------- a case, its requirements, its program
 
 /** What a program may reach: `fn:<name>`, `create:<actor>`, `call:<actor>`. */
 type Item = string
@@ -102,19 +102,19 @@ const modelReach = (c: Omit<Case, "provide" | "asker">): ReadonlyArray<Item> => 
 ]
 /** What an asker needs of what is reached. */
 const counts = (a: Asker, i: Item): boolean => i.startsWith("fn:") || (i.startsWith("create:") ? a !== "golem" : a === "cloudflare" || a === "cluster")
-const needsOf = (a: Asker, reach: ReadonlyArray<Item>): ReadonlyArray<Item> => [...new Set(reach.filter((i) => counts(a, i)))].sort()
+const requirementsOf = (a: Asker, reach: ReadonlyArray<Item>): ReadonlyArray<Item> => [...new Set(reach.filter((i) => counts(a, i)))].sort()
 const EXTRA: Item = "fn:x"
 
 const T = (t: Target) => t === "function" ? "F" : t === "method" ? "Other.methods.m" : "Actor.create(Made)"
 /** A slot (or, in the cases of `Child.modes`, a case) requesting the target. */
 const baseSlot = (c: Case): string => {
   const t = T(c.target)
-  if (c.where === "modesCases") return { one: t, many: `Child.request(${t}, {})`, modes: `Child.mode({ children: { a: Child.one(${t}) } })`, unionSlot: `c2 ? ${t} : G`, unionChild: `Child.request(c2 ? ${t} : G, {})` }[c.slot]
+  if (c.where === "modesCases") return { one: t, many: `Child.caller(${t}, {})`, modes: `Child.mode({ children: { a: Child.one(${t}) } })`, unionSlot: `c2 ? ${t} : G`, unionChild: `Child.caller(c2 ? ${t} : G, {})` }[c.slot]
   return { one: `Child.one(${t})`, many: `Child.many(${t})`, modes: `Child.modes({ x: ${t} })`, unionSlot: `c2 ? Child.one(${t}) : Child.many(G)`, unionChild: `Child.one(c2 ? ${t} : G)` }[c.slot]
 }
 const wrap = (s: string, ws: ReadonlyArray<"mode" | "request">): string => ws.reduce((acc, w) => w === "mode"
   ? `Child.modes({ k: Child.mode({ children: { w: ${acc} } }) })`
-  : `Child.one(Child.request(Self.methods.go, { children: { w: ${acc} } }))`, s)
+  : `Child.one(Child.caller(Self.methods.go, { children: { w: ${acc} } }))`, s)
 /** Whether the record's entries are the deep part (the record sits at the actor or a method), or the record's container is. */
 const recordAtTop = (w: Where) => w === "actor" || w === "invocation" || w === "methodChoice"
 
@@ -150,9 +150,9 @@ const implementation = (c: Case): { readonly decls: ReadonlyArray<string>; reado
   const container = (inner: string) => wrap(inner, c.wrappers)
   switch (c.where) {
     case "actor": return { decls: r.decls, impl: `Actor.implement(Self)({ children: ${r.expr}, methods: { go: ${TURN} } })` }
-    case "invocation": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: Child.invocation(Self.methods.go, { children: ${r.expr} }) } })` }
-    case "methodChoice": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: c3 ? Child.invocation(Self.methods.go, { children: ${r.expr} }) : ${TURN} } })` }
-    case "request": return { decls: r.decls, impl: `Actor.implement(Self)({ children: { r: ${container(`Child.one(Child.request(Self.methods.go, { children: ${r.expr} }))`)} }, methods: { go: ${TURN} } })` }
+    case "invocation": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: Child.callee(Self.methods.go, { children: ${r.expr} }) } })` }
+    case "methodChoice": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: c3 ? Child.callee(Self.methods.go, { children: ${r.expr} }) : ${TURN} } })` }
+    case "request": return { decls: r.decls, impl: `Actor.implement(Self)({ children: { r: ${container(`Child.one(Child.caller(Self.methods.go, { children: ${r.expr} }))`)} }, methods: { go: ${TURN} } })` }
     case "mode": return { decls: r.decls, impl: `Actor.implement(Self)({ children: { r: ${container(`Child.modes({ k: Child.mode({ children: ${r.expr} }) })`)} }, methods: { go: ${TURN} } })` }
     case "modesCases": return { decls: r.decls, impl: `Actor.implement(Self)({ children: { r: ${container(`Child.modes(${r.expr})`)} }, methods: { go: ${TURN} } })` }
   }
@@ -170,9 +170,9 @@ const ask = (c: Case): string => {
   }
   const functions = fns.length > 0 ? `, functions: Layer.mergeAll(${fns.join(", ")})` : ""
   const list = `[self${actors.map((a) => `, ${a}`).join("")}]`
-  if (c.asker === "cloudflare") return `CF.serve({ actors: ${list}${functions} })`
-  if (c.asker === "golem") return `GO.serve({ actors: ${list}${functions} })`
-  return `CL.serve({ actors: ${list}${functions}, sqlite: "req.db", runner: { port: 1 } })`
+  if (c.asker === "cloudflare") return `CF.host({ actors: ${list}${functions} })`
+  if (c.asker === "golem") return `GO.host({ actors: ${list}${functions} })`
+  return `CL.host({ actors: ${list}${functions}, sqlite: "req.db", runner: { port: 1 } })`
 }
 interface Program { readonly key: string; readonly text: string; readonly show: string }
 const showCase = (c: Case) => `${c.where} depth ${c.depth} (${c.wrappers.join(">") || "-"}), ${c.typing}${c.inline ? " inline" : ""}, ${c.slot} of a ${c.target}, ${c.asker}${c.asker === "host" && c.provide.some((i) => !i.startsWith("fn:")) ? ` (actors: ${c.hostActors})` : ""}, provided [${c.provide.join(", ")}]`
@@ -252,7 +252,7 @@ const compileBatch = (dir: string, programs: ReadonlyArray<Program>): Promise<Re
     files: ["programs.ts"]
   }, null, 2))
   writeFileSync(join(dir, "programs.ts"), lines.join("\n") + "\n")
-  // (the copy Node runs: Shem built beside this suite; the providers' `serve` is only type-checked, never run)
+  // (the copy Node runs: Shem built beside this suite; the providers' `host` is only type-checked, never run)
   writeFileSync(join(dir, "programs.run.ts"), lines.join("\n")
     .replace(`"shem-under-test"`, JSON.stringify(shemUrl)).replace(`from "effect"`, `from ${JSON.stringify(effectUrl)}`)
     .replace(/^import \* as (CF|GO|CL) from "[^"]+"$/gm, "const $1: any = {}") + "\n")
@@ -302,26 +302,26 @@ const rows = (): ReadonlyArray<Row> => {
   const full = product(structural).map((row, i) => ({ ...row, depth: depth.shapes[i % 3]!, target: target.shapes[Math.floor(i / 3) % 3]!, asker: asker.shapes[Math.floor(i / 9) % 4]! }))
   return [...full, ...pairwise([...structural, ...rest], r)]
 }
-/** Every provided set for a row: each subset of its needs, all with an unneeded one, and the unneeded one alone. */
-const provisions = (needs: ReadonlyArray<Item>): ReadonlyArray<{ readonly items: ReadonlyArray<Item>; readonly shape: string }> => {
+/** Every provided set for a row: each subset of its requirements, all with an unrequired one, and the unneeded one alone. */
+const provisions = (required: ReadonlyArray<Item>): ReadonlyArray<{ readonly items: ReadonlyArray<Item>; readonly shape: string }> => {
   const out: Array<{ items: ReadonlyArray<Item>; shape: string }> = []
-  for (let m = 0; m < 1 << needs.length; m++) {
-    const items = needs.filter((_, i) => m & (1 << i))
-    out.push({ items, shape: items.length === 0 ? "none" : items.length === needs.length ? "all" : "some" })
+  for (let m = 0; m < 1 << required.length; m++) {
+    const items = required.filter((_, i) => m & (1 << i))
+    out.push({ items, shape: items.length === 0 ? "none" : items.length === required.length ? "all" : "some" })
   }
-  out.push({ items: [...needs, EXTRA], shape: "all and an unneeded one" })
-  if (needs.length > 0) out.push({ items: [EXTRA], shape: "only an unneeded one" })
+  out.push({ items: [...required, EXTRA], shape: "all and an unrequired one" })
+  if (required.length > 0) out.push({ items: [EXTRA], shape: "only an unrequired one" })
   return out
 }
 
 // ---------------------------------------------------------------- the run-time oracle
 
-/** What `Actor.requirements` says the built implementation reaches, both ways the choice can go. */
+/** What `Actor.permissions` says the built implementation reaches, both ways the choice can go. */
 const runtimeReach = (mod: Record<string, any>, key: string): { readonly reach: ReadonlyArray<Item> } | { readonly threw: string } => {
   const out = new Set<Item>()
   for (const [c, c2, c3] of [true, false].flatMap((x) => [true, false].flatMap((y) => [true, false].map((z) => [x, y, z])))) {
     try {
-      const r = mod.Actor.requirements(mod[key](c, c2, c3).self)
+      const r = mod.Actor.permissions(mod[key](c, c2, c3).self)
       for (const f of r.functions) out.add(`fn:${f}`)
       for (const a of r.creates) out.add(`create:${a}`)
       for (const a of r.calls) if (a !== "self") out.add(`call:${a}`)
@@ -353,7 +353,7 @@ const program = Effect.gen(function* () {
       wrappers: Array.from({ length: d - 1 }, () => pick(r, ["mode", "request"] as const)), inline: pick(r, [true, false]), genericOverDefinition: pick(r, [true, false]), hostActors: pick(r, ["provide", "same call", "remote"] as const)
     }
     const a = row["asker"] as Asker
-    for (const p of provisions(needsOf(a, modelReach(base)))) {
+    for (const p of provisions(requirementsOf(a, modelReach(base)))) {
       cases.push({ ...base, asker: a, provide: p.items })
       coverage.saw({ ...row, provided: p.shape })
     }
@@ -367,14 +367,14 @@ const program = Effect.gen(function* () {
     const errors = compiled.errors[i]!
     const accepted = errors.length === 0
     const reach = modelReach(c)
-    const needs = needsOf(c.asker, reach)
+    const required = requirementsOf(c.asker, reach)
     // (the run-time oracle against the generator's model, on the program with everything provided)
     const run = runtimeReach(compiled.modules, programs[i]!.key)
     if ("threw" in run) { mismatched++; groups.set(`the run time refused to build: ${c.where}, ${c.typing}, ${c.slot}`, [`${programs[i]!.show}\n    ${run.threw}`]); return }
-    if (JSON.stringify(needsOf(c.asker, run.reach)) !== JSON.stringify(needs)) {
+    if (JSON.stringify(requirementsOf(c.asker, run.reach)) !== JSON.stringify(required)) {
       mismatched++
       const g = `the generator's model is not the run time's reach: ${c.where}, ${c.typing}, ${c.slot}, ${c.target}`
-      groups.set(g, [...(groups.get(g) ?? []), `${programs[i]!.show}\n    model ${JSON.stringify(needs)}, Actor.requirements ${JSON.stringify(needsOf(c.asker, run.reach))}`])
+      groups.set(g, [...(groups.get(g) ?? []), `${programs[i]!.show}\n    model ${JSON.stringify(required)}, Actor.permissions ${JSON.stringify(requirementsOf(c.asker, run.reach))}`])
       return
     }
     if (notLiteral(c)) {
@@ -386,17 +386,17 @@ const program = Effect.gen(function* () {
       groups.set(g, [...(groups.get(g) ?? []), `${programs[i]!.show}\n    tsc: ${accepted ? "accepted" : errors[0]!.slice(0, 400)}`])
       return
     }
-    const complete = needs.every((n) => c.provide.includes(n))
+    const complete = required.every((n) => c.provide.includes(n))
     const outcome = accepted && !complete ? "hole" : !accepted && complete ? (documentedLimit(c) ? "limit" : "over-refusal") : "agree"
-    if (debug) console.error(`# ${programs[i]!.show}: tsc ${accepted ? "accepted" : errors[0]}; needs ${JSON.stringify(needs)}; ${outcome}`)
+    if (debug) console.error(`# ${programs[i]!.show}: tsc ${accepted ? "accepted" : errors[0]}; requires ${JSON.stringify(required)}; ${outcome}`)
     tally[outcome]++
     if (outcome === "agree" || outcome === "limit") return
-    const line = `${programs[i]!.show}\n    needs [${needs.join(", ")}]; tsc: ${accepted ? "accepted" : errors[0]!.slice(0, 400)}`
+    const line = `${programs[i]!.show}\n    requires [${required.join(", ")}]; tsc: ${accepted ? "accepted" : errors[0]!.slice(0, 400)}`
     const g = `${outcome}: ${c.where}, ${c.typing}, ${c.slot}, ${c.target}, ${c.asker}`
     groups.set(g, [...(groups.get(g) ?? []), line])
   })
   console.log(`# types-requirements: ${cases.length} programs; ${tally.agree} agree, ${tally.hole} holes, ${tally["over-refusal"]} over-refusals, ${tally.limit} refused at a documented limit (decision 291), ${mismatched} where the oracles' models differ`)
-  const name = "types-requirements: host and every serve ask for exactly what the run time reaches"
+  const name = "types-requirements: host and every provider's host ask for exactly what the run time reaches"
   if (groups.size === 0) ok(name)
   else notOk(name, [...groups].map(([g, ls]) => `${g} (${ls.length})\n  e.g. ${ls[0]}`).join("\n"))
   if (!coverage.report()) failures++

@@ -5,10 +5,10 @@ import { Schema } from "effect"
 import { Actor, Child, Fn } from "../src/shem/index.js"
 
 // (1: a child keyed by a number (`{ 0: Child.one(Price) }`) is the slot "0" at run time, and decision 285 made
-// `call`, `enter`, `done` and `startWith` read it so, but `client(F)` and `client(id)` route by `SlotFor`
+// `call`, `enter`, `done` and `startWith` read it so, but `request(F)` and `request(id)` route by `SlotFor`
 // (internal/node.ts), which maps `keyof S & string` and drops the number key: the request reads as awaited by no
 // child (`NotInChildren<"price103a">` for a function, `Unrouted` for a method), so the handler is refused. At run
-// time `clientFor` finds the child by `Object.entries`, "0", and routes the request to it. Since decision 313 the
+// time `requestFor` finds the child by `Object.entries`, "0", and routes the request to it. Since decision 313 the
 // keys are the strings "0" and "1", a number key being refused.)
 export const numericClient103 = () => {
   const Price = Fn.define("price103a", { argument: { item: Schema.String }, result: Schema.Number })
@@ -16,17 +16,17 @@ export const numericClient103 = () => {
   const A = Actor.define("a103a", { methods: { go: { result: Schema.Number }, again: { result: Schema.Number } } })
   return Actor.implement(A)({
     methods: {
-      go: Child.invocation(A.methods.go, {
+      go: Child.callee(A.methods.go, {
         children: { "0": Child.one(Price) },
         on: {
-          start: ({ client }) => [client(Price)({ item: "tea" })],
+          start: ({ request }) => [request(Price)({ item: "tea" })],
           done: { 0: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
         }
       }),
-      again: Child.invocation(A.methods.again, {
+      again: Child.callee(A.methods.again, {
         children: { "1": Child.one(Counter.methods.next) },
         on: {
-          start: ({ client }) => [client(Actor.upsert(Counter)()).next()],
+          start: ({ request }) => [request(Actor.idFor(Counter)()).next()],
           done: { 1: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
         }
       })

@@ -74,10 +74,10 @@ const quoteFn = Fn.implement(Quote)(quote)
 const Desk = Actor.define("desk", { methods: { quote: { argument: { text: Schema.String }, result: Schema.String } } })
 const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.invocation(Desk.methods.quote, {
+    quote: Child.callee(Desk.methods.quote, {
       children: { quote: Child.one(Quote) },
       on: {
-        start: ({ state, client }) => [client(Quote)({ text: state.text })],
+        start: ({ state, request }) => [request(Quote)({ text: state.text })],
         done: { quote: ({ input, succeed }) => [succeed(input.ok ? `${input.result}` : input.interrupted ? "interrupted" : input.error)] }
       }
     })
@@ -165,7 +165,7 @@ const env = Layer.mergeAll(ShemProvider.host(desk)).pipe(
   Layer.provideMerge(quoteFn),
   Layer.provideMerge(parts),
   Layer.provideMerge(ShemProvider.remote({ functions: [Price] })),
-  Layer.provide(ShemProvider.publish(Price)),
+  Layer.provide(ShemProvider.register(Price)),
   Layer.provide(price),
   Layer.provideMerge(ShemProvider.memory))
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })

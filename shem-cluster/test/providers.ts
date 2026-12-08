@@ -26,13 +26,13 @@ const counter = Actor.implement(Counter)({
 const Desk = Actor.define("desk", { methods: { quote: { argument: { item: Schema.String, wait: Schema.Number }, result: Schema.String } } })
 const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.invocation(Desk.methods.quote, {
+    quote: Child.callee(Desk.methods.quote, {
       // no state of its own: the invocation holds its argument
       children: { price: Child.one(Price), timer: Child.one(Timer.Sleep), next: Child.one(Counter.methods.next) },
       on: {
-        start: ({ state, client }) => [client(Price)({ item: state.item }), client(Timer.Sleep)({ millis: state.wait })],
+        start: ({ state, request }) => [request(Price)({ item: state.item }), request(Timer.Sleep)({ millis: state.wait })],
         done: {
-          price: ({ state, input, client }) => [input.ok ? client(Actor.upsert(Counter)({ start: 0 })).next() : client(Timer.Sleep)({ millis: 0 })],
+          price: ({ state, input, request }) => [input.ok ? request(Actor.idFor(Counter)({ start: 0 })).next() : request(Timer.Sleep)({ millis: 0 })],
           next: ({ state, input, succeed }) => [succeed(input.ok ? `${state.item} #${input.result}` : "?")],
           timer: ({ succeed }) => [succeed("timed out")]
         }
@@ -41,47 +41,47 @@ const desk = Actor.implement(Desk)({
   }
 })
 
-// A streaming method; a crashing function; a harness (its model turns are a streaming function).
+// A streaming method; a crashing function; a harness (its model steps are a streaming function).
 const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
 const ticker = Actor.implement(Ticker)({
-  methods: { count: Child.invocation(Ticker.methods.count, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }) }
+  methods: { count: Child.callee(Ticker.methods.count, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }) }
 })
 const Crash = Fn.define("crash", { result: Schema.Number })
 const crash = Fn.implement(Crash)(() => Effect.die(new Error("boom")))
 const Guard = Actor.define("guard", { methods: { run: { result: Schema.String } } })
 const guard = Actor.implement(Guard)({
   methods: {
-    run: Child.invocation(Guard.methods.run, {
+    run: Child.callee(Guard.methods.run, {
       children: { crash: Child.one(Crash) },
-      on: { start: ({ client }) => [client(Crash)()], done: { crash: ({ input, succeed }) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")] } }
+      on: { start: ({ request }) => [request(Crash)()], done: { crash: ({ input, succeed }) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")] } }
     })
   }
 })
 const model = Model.scripted((a) => ({ text: `heard ${a.messages.length}` }))
 
-// Two callers sharing an idempotency key reach one callee; a forgotten function request still runs.
+// Two callers sharing an idempotency key reach one callee; a triggered function request still runs.
 const Slow = Actor.define("slow", { methods: { echo: { argument: { text: Schema.String }, result: Schema.String } } })
 const slow = Actor.implement(Slow)({
   methods: {
-    echo: Child.invocation(Slow.methods.echo, {
+    echo: Child.callee(Slow.methods.echo, {
       children: { wait: Child.one(Timer.Sleep) },
-      on: { start: ({ client }) => [client(Timer.Sleep)({ millis: 20 })], done: { wait: ({ state, succeed }) => [succeed(state.text)] } }
+      on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 20 })], done: { wait: ({ state, succeed }) => [succeed(state.text)] } }
     })
   }
 })
 const Front = Actor.define("front", { make: { name: Schema.String }, methods: { go: { argument: { text: Schema.String }, result: Schema.String } } })
 const front = Actor.implement(Front)({
   methods: {
-    go: Child.invocation(Front.methods.go, {
+    go: Child.callee(Front.methods.go, {
       children: { echo: Child.one(Slow.methods.echo) },
-      on: { start: ({ state, client }) => [client(Actor.upsert(Slow)()).echo({ text: state.text })], done: { echo: ({ input, succeed }) => [succeed(input.ok ? input.result : "?")] } }
+      on: { start: ({ state, request }) => [request(Actor.idFor(Slow)()).echo({ text: state.text })], done: { echo: ({ input, succeed }) => [succeed(input.ok ? input.result : "?")] } }
     })
   }
 })
 // An invocation interrupted by its caller from Effect code ends in the actor too.
 const Hold = Actor.define("hold", { methods: { wait: { result: Schema.String }, open: { result: Schema.Number } } })
 const hold = Actor.implement(Hold)({
-  methods: { wait: Child.invocation(Hold.methods.wait, {}), open: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)] }
+  methods: { wait: Child.callee(Hold.methods.wait, {}), open: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)] }
 })
 /** A streaming function that receives: uppercases each word it is sent,
  *  until ".", and answers how many it heard. */
@@ -96,22 +96,22 @@ const Shouter = Actor.define("shouter", { methods: { shout: { argument: { words:
 const words = {} as Fn.Token<ReadonlyArray<string>>
 const shouter = Actor.implement(Shouter)({
   methods: {
-    shout: Child.invocation(Shouter.methods.shout, {
+    shout: Child.callee(Shouter.methods.shout, {
       state: Schema.Struct({ words: Schema.Array(Schema.String), heard: Schema.Array(Schema.String) }),
       init: ({ words }) => ({ words, heard: [] }),
       provides: ({ state }) => ({ words: state.words }),
       children: {
-        up: Child.one(Child.request(Upper, {
+        up: Child.one(Child.caller(Upper, {
           uses: { words },
           emit: Schema.String,
           on: {
-            start: ({ scope, callee, send }) => [...scope.words.map((w) => send(callee, w)), send(callee, ".")],
+            start: ({ provided, callee, send }) => [...provided.words.map((w) => send(callee, w)), send(callee, ".")],
             received: ({ input, emit }) => [emit(input.value)]
           }
         }))
       },
       on: {
-        start: ({ client }) => [client(Upper)()],
+        start: ({ request }) => [request(Upper)()],
         yielded: { up: ({ state, input }) => ({ state: { ...state, heard: [...state.heard, input.value] } }) },
         done: { up: ({ state, succeed }) => [succeed(state.heard.join(" "))] }
       }
@@ -124,8 +124,8 @@ const Note = Fn.define("note", { argument: { text: Schema.String } })
 const note = Fn.implement(Note)(() => Effect.sync(() => { noted++ }))
 const Logger = Actor.define("logger", { methods: { log: { argument: { text: Schema.String } } } })
 const logger = Actor.implement(Logger)({
-  children: { note: Child.many(Note) },                // declared, so the logger's needs include it
-  methods: { log: ({ argument, client }) => [client(Note)({ text: argument.text }).forget()] }
+  children: { note: Child.many(Note) },                // declared, so the logger's requirements include it
+  methods: { log: ({ argument, request }) => [request(Note)({ text: argument.text }).trigger()] }
 })
 
 const program = (label: string) => Effect.gen(function* () {
@@ -152,7 +152,7 @@ const program = (label: string) => Effect.gen(function* () {
   yield* Actor.client(Logger)().log({ text: "hi" })
   for (let i = 0; i < 100 && noted === before; i++) yield* Effect.sleep(5)
   assert.equal(noted, before + 1)
-  ok(`${label}: callers sharing a key do not collide; a forgotten function request runs`)
+  ok(`${label}: callers sharing a key do not collide; a triggered function request runs`)
   const ho = Actor.client(Hold)()
   yield* Effect.exit(Effect.timeout(ho.wait(), "50 millis"))
   let openWaits = 1
@@ -165,7 +165,7 @@ const program = (label: string) => Effect.gen(function* () {
 
 const app = Layer.mergeAll(
   ShemProvider.host(counter), ShemProvider.host(desk).pipe(Layer.provide(price)), ShemProvider.host(ticker),
-  ShemProvider.host(guard).pipe(Layer.provide(crash)), ShemProvider.host(Harness.native()).pipe(Layer.provide(model)),
+  ShemProvider.host(guard).pipe(Layer.provide(crash)), ShemProvider.host(Harness.loop()).pipe(Layer.provide(model)),
   ShemProvider.host(slow), ShemProvider.host(front), ShemProvider.host(hold), ShemProvider.host(shouter).pipe(Layer.provide(upper)), ShemProvider.host(logger).pipe(Layer.provide(note)))
 const onCluster = app.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore))
 

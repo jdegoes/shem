@@ -1,5 +1,5 @@
 // A one-turn method's `park()` (decision 348): its invocation stays open, exactly as if the method were
-// implemented by `Child.invocation(method, {})`. Each check runs on TestRuntime's provider peers: memory,
+// implemented by `Child.callee(method, {})`. Each check runs on TestRuntime's provider peers: memory,
 // SQLite (restarted while parked), and Http.provider in front of Http.handler.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -11,7 +11,7 @@ import { Actor, Child, Http, Invocation, ShemProvider } from "../src/shem/index.
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
-// A gate: `wait` parks; `open` answers every parked wait; `heard` lists the ends `on.served` heard; `feed` parks
+// A gate: `wait` parks; `open` answers every parked wait; `heard` lists the ends `on.ended` heard; `feed` parks
 // a stream that `push` writes to.
 const Gate = Actor.define("park-gate", {
   methods: {
@@ -43,7 +43,7 @@ const gate = Actor.implement(Gate)({
     waiting: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)]
   },
   on: {
-    served: {
+    ended: {
       wait: ({ state, input }) => ({ state: { ...state, heard: [...state.heard, input.ok ? `ok ${String(input.result)}` : input.interrupted ? "interrupted" : "failed"] } })
     }
   }
@@ -60,7 +60,7 @@ const checks = (where: string, run: <A, E>(e: Effect.Effect<A, E, any>) => Effec
   const c = g(where)
 
   // P1. A parked invocation stays open past its turn, and a later turn ends it (an end the actor makes, which
-  // on.served does not hear, as for an invocation child's).
+  // on.ended does not hear, as for an invocation child's).
   const f1 = yield* Effect.forkChild(run(c.wait({ who: "ann" })))
   yield* until(run(c.waiting()), (n) => n === 1)
   assert.equal(yield* run(c.open({ word: "go" })), 1)
@@ -68,14 +68,14 @@ const checks = (where: string, run: <A, E>(e: Effect.Effect<A, E, any>) => Effec
   assert.deepEqual(yield* run(c.heard()), [])
   ok(`P1 ${where}: a parked invocation stays open, and a later turn ends it`)
 
-  // P2. Its caller interrupting it ends it, heard by on.served as interrupted.
+  // P2. Its caller interrupting it ends it, heard by on.ended as interrupted.
   const f2 = yield* Effect.forkChild(run(c.wait({ who: "bob" })))
   yield* until(run(c.waiting()), (n) => n === 1)
   yield* Fiber.interrupt(f2)
   yield* until(run(c.heard()), (h) => h.length === 1)
   assert.deepEqual(yield* run(c.heard()), ["interrupted"])
   assert.equal(yield* run(c.waiting()), 0)
-  ok(`P2 ${where}: its caller interrupting it ends it, heard by on.served as interrupted`)
+  ok(`P2 ${where}: its caller interrupting it ends it, heard by on.ended as interrupted`)
 
   // P3. A parked stream: later turns write to it and end it.
   const got: Array<number> = []
@@ -134,7 +134,7 @@ Effect.runPromise(Effect.gen(function* () {
   () => { rmSync(dir, { recursive: true, force: true }); process.exit(0) },
   (e) => { console.error = quiet.error; console.error(e); rmSync(dir, { recursive: true, force: true }); process.exit(1) })
 
-// P6 (type-only): `park` is a one-turn method's; serving and on.served cover every method.
+// P6 (type-only): `park` is a one-turn method's; serving and on.ended cover every method.
 export const typeOnly = () => Actor.implement(Gate)({
   methods: {
     wait: ({ park }) => [park()], open: ({ succeed }) => [succeed(0)], heard: ({ succeed }) => [succeed([])],

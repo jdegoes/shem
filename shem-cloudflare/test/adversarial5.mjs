@@ -14,19 +14,19 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Child, Fn } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV5-CF1: two request modes; the one entered last must be the mode
 const Hang = Fn.define("hang51", { argument: { tag: Schema.String } })
 const hang = Fn.implement(Hang)(() => Effect.never)
 const Machine = Actor.define("machine51", { methods: { go: {}, which: { result: Schema.String } } })
 const machine = Actor.implement(Machine)({
   children: {
-    c: Child.one(Child.request(Hang, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
+    c: Child.one(Child.caller(Hang, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
     m: Child.modes({ a: Hang, b: Hang })
   },
   on: { yielded: { c: ({ enter }) => [enter("m", "b", { tag: "b" })] } },
   methods: {
-    go: ({ client, enter }) => [client(Hang)({ tag: "c" }), enter("m", "a", { tag: "a" })],
+    go: ({ request, enter }) => [request(Hang)({ tag: "c" }), enter("m", "a", { tag: "a" })],
     which: ({ children, succeed }) => [succeed(children.m?.mode ?? "none")]
   }
 })
@@ -41,7 +41,7 @@ const linked = Actor.implement(Linked)({
   on: { start: ({ state }) => ({ state: state + 0.5 }) },
   methods: { get: ({ state, succeed }) => [succeed(state)], bump: ({ state }) => ({ state: state + 10 }) }
 })
-const { ShemActor, worker } = serve({ actors: [machine, linked], functions: Layer.mergeAll(hang, never) })
+const { ShemActor, worker } = host({ actors: [machine, linked], functions: Layer.mergeAll(hang, never) })
 export { ShemActor }
 export default worker
 `
@@ -69,17 +69,17 @@ try {
   // behind request c, whose start emits; the actor then enters request mode b. a opens into an
   // empty slot and becomes the mode; b, entered last, is orphaned (engine.ts Opened).
   await check("ADV5-CF1 of two request modes, the one entered last is the mode", async () => {
-    await within(3000, call("machine51", "upsert:", "go", undefined))
+    await within(3000, call("machine51", "arg:", "go", undefined))
     await new Promise((r) => setTimeout(r, 300))
-    const r = (await within(3000, call("machine51", "upsert:", "which", undefined))).trim()
+    const r = (await within(3000, call("machine51", "arg:", "which", undefined))).trim()
     assert.equal(r, '{"_tag":"Success","value":"b"}', `the active mode: ${r}`)
   })
   // A crashed start lets the actor begin without it (host.ts crashed, Began), but an actor with a
   // linked child starts in that child's Opened turn, whose crash leaves the root never started:
   // its one-turn methods run no handler.
   await check("ADV5-CF2 an actor with a linked child whose start crashed begins without it", async () => {
-    const bump = (await within(3000, call("linked52", "upsert:", "bump", undefined))).trim()
-    const get = (await within(3000, call("linked52", "upsert:", "get", undefined))).trim()
+    const bump = (await within(3000, call("linked52", "arg:", "bump", undefined))).trim()
+    const get = (await within(3000, call("linked52", "arg:", "get", undefined))).trim()
     assert.equal(get, '{"_tag":"Success","value":11}', `bump answered ${bump}, then get answered ${get}`)
   })
 } finally { await mf.dispose() }

@@ -28,7 +28,7 @@ const Echo1 = Fn.define("echo251", { argument: Schema.Number, result: Schema.Num
 const Crash1 = Actor.define("crash251", { methods: { go: { result: Schema.Number }, ok: { result: Schema.Number } } })
 const crash1 = Actor.implement(Crash1)({
   methods: {
-    go: Child.invocation(Crash1.methods.go, {
+    go: Child.callee(Crash1.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { p: Child.one(Echo1) },
       on: {
@@ -45,7 +45,7 @@ const adv251 = check("ADV25-1 TestRuntime: a handler that throws in a multi-turn
     const e = yield* Effect.exit(Effect.timeout(c.go(), "1 second")); return interrupted(e as never)
   }).pipe(Effect.provide(ShemProvider.host(crash1).pipe(Layer.provide(Fn.implement(Echo1)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(crash1).provide(Echo1, (n) => ({ ok: true, result: n }))
-  const h = rt.invoke(Actor.upsert(Crash1)(), Crash1.methods.go, undefined)
+  const h = rt.invoke(Actor.idFor(Crash1)(), Crash1.methods.go, undefined)
   let thrown: string | undefined
   try { rt.run() } catch (e) { thrown = String(e) }
   assert.deepEqual({ memory: onMemory, thrown, inbox: rt.inbox }, { memory: true, thrown: undefined, inbox: [`${h.id} interrupted`] })
@@ -59,16 +59,16 @@ const adv251 = check("ADV25-1 TestRuntime: a handler that throws in a multi-turn
 // than waiting for ever") ends the request interrupted: done.p runs.
 const Tgt2 = Actor.define("tgt252", { methods: { ping: { result: Schema.Number } } })
 const tgt2 = Actor.implement(Tgt2)({ methods: { ping: ({ succeed }) => [succeed(1)] } })
-type Tgt2Id = ReturnType<ReturnType<typeof Actor.upsert<typeof Tgt2>>>
+type Tgt2Id = ReturnType<ReturnType<typeof Actor.idFor<typeof Tgt2>>>
 const ghost = { actor: "tgt252", key: "create:never" } as Tgt2Id
 const Caller2 = Actor.define("caller252", { methods: { go: { result: Schema.String } } })
 const caller2 = Actor.implement(Caller2)({
   methods: {
-    go: Child.invocation(Caller2.methods.go, {
+    go: Child.callee(Caller2.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { p: Child.one(Tgt2.methods.ping) },
       on: {
-        start: ({ client }) => [client(ghost).ping()],
+        start: ({ request }) => [request(ghost).ping()],
         done: { p: ({ input, succeed }) => [succeed(input.ok ? "ok" : "interrupted" in input && input.interrupted ? "interrupted" : "failed")] }
       }
     })
@@ -80,15 +80,15 @@ const adv252 = check("ADV25-2 TestRuntime: an actor's request to a never-created
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller2).pipe(Layer.provideMerge(ShemProvider.host(tgt2)), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller2).register(tgt2)
-  const h = rt.invoke(Actor.upsert(Caller2)(), Caller2.methods.go, undefined)
+  const h = rt.invoke(Actor.idFor(Caller2)(), Caller2.methods.go, undefined)
   rt.run()
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox }, { memory: "interrupted", inbox: [`${h.id} = "interrupted"`] })
 }) as never)
 
 // ---------------------------------------------------------------- ADV25-3
-// An upsert actor whose `init` throws: TestRuntime's `start` calls
+// An actor for an argument whose `init` throws: TestRuntime's `start` calls
 // `impl.init` unguarded, reached from `calleeOf` -> `ensure` inside `step`'s
-// effects loop, outside its try: the exception escapes `run()` after the
+// outputs loop, outside its try: the exception escapes `run()` after the
 // caller's turn committed, and the rest of the queue is not delivered.
 // Memory (LocalSystem.host) makes it a defect and the request ends interrupted.
 const Bad3 = Actor.define("bad253", { make: { n: Schema.Number }, methods: { ping: { result: Schema.Number } } })
@@ -99,11 +99,11 @@ const bad3 = Actor.implement(Bad3)({
 const Caller3 = Actor.define("caller253", { methods: { go: { result: Schema.String } } })
 const caller3 = Actor.implement(Caller3)({
   methods: {
-    go: Child.invocation(Caller3.methods.go, {
+    go: Child.callee(Caller3.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { p: Child.one(Bad3.methods.ping) },
       on: {
-        start: ({ client }) => [client(Actor.upsert(Bad3)({ n: -1 })).ping()],
+        start: ({ request }) => [request(Actor.idFor(Bad3)({ n: -1 })).ping()],
         done: { p: ({ input, succeed }) => [succeed(input.ok ? "ok" : "interrupted" in input && input.interrupted ? "interrupted" : "failed")] }
       }
     })
@@ -115,7 +115,7 @@ const adv253 = check("ADV25-3 TestRuntime: a request to an actor whose init thro
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller3).pipe(Layer.provideMerge(ShemProvider.host(bad3)), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller3).register(bad3)
-  const h = rt.invoke(Actor.upsert(Caller3)(), Caller3.methods.go, undefined)
+  const h = rt.invoke(Actor.idFor(Caller3)(), Caller3.methods.go, undefined)
   let thrown: string | undefined
   try { rt.run() } catch (e) { thrown = String(e) }
   assert.deepEqual({ memory: onMemory, thrown, inbox: rt.inbox }, { memory: "interrupted", thrown: undefined, inbox: [`${h.id} = "interrupted"`] })
@@ -129,7 +129,7 @@ const Thrower4 = Fn.define("thrower254", { argument: Schema.Number, result: Sche
 const Caller4 = Actor.define("caller254", { methods: { go: { result: Schema.String } } })
 const caller4 = Actor.implement(Caller4)({
   methods: {
-    go: Child.invocation(Caller4.methods.go, {
+    go: Child.callee(Caller4.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { p: Child.one(Thrower4) },
       on: {
@@ -145,7 +145,7 @@ const adv254 = check("ADV25-4 TestRuntime: a function stand-in that throws (a de
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller4).pipe(Layer.provide(Fn.implement(Thrower4)(() => Effect.die("boom"))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller4).provide(Thrower4, () => { throw new Error("boom") })
-  const h = rt.invoke(Actor.upsert(Caller4)(), Caller4.methods.go, undefined)
+  const h = rt.invoke(Actor.idFor(Caller4)(), Caller4.methods.go, undefined)
   let thrown: string | undefined
   try { rt.run() } catch (e) { thrown = String(e) }
   assert.deepEqual({ memory: onMemory, thrown, inbox: rt.inbox }, { memory: "interrupted", thrown: undefined, inbox: [`${h.id} = "interrupted"`] })
@@ -156,11 +156,11 @@ const adv254 = check("ADV25-4 TestRuntime: a function stand-in that throws (a de
 // changes nothing and is a defect, and the invocation it belongs to ends as
 // interrupted". Providers encode every element when the turn is planned
 // (`ActorHost.elementOn`, inside `turnOnce`'s try); TestRuntime's `step` passes
-// an element (`Send` from `effects`) raw: `emit(1.5)` on `yields: Schema.Int`
+// an element (`Send` from `outputs`) raw: `emit(1.5)` on `yields: Schema.Int`
 // reaches the client and the invocation succeeds.
 const Strm5 = Actor.define("strm255", { methods: { go: { yields: Schema.Int, result: Schema.Number } } })
 const strm5 = Actor.implement(Strm5)({
-  methods: { go: Child.invocation(Strm5.methods.go, { state: Schema.Number, init: () => 0, on: { start: ({ emit, succeed }) => [emit(1.5), succeed(2)] } }) }
+  methods: { go: Child.callee(Strm5.methods.go, { state: Schema.Number, init: () => 0, on: { start: ({ emit, succeed }) => [emit(1.5), succeed(2)] } }) }
 })
 const adv255 = check("ADV25-5 TestRuntime: an element that does not encode (emit(1.5) on yields Schema.Int) is a defect and its invocation ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
@@ -168,7 +168,7 @@ const adv255 = check("ADV25-5 TestRuntime: an element that does not encode (emit
     const e = yield* Effect.exit(Effect.timeout(Ch.runCollect(c.go()), "1 second")); return interrupted(e as never)
   }).pipe(Effect.provide(ShemProvider.host(strm5).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(strm5)
-  const h = rt.invoke(Actor.upsert(Strm5)(), Strm5.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Strm5)(), Strm5.methods.go, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox }, { memory: true, inbox: [`${h.id} interrupted`] })
 }) as never)
 
@@ -181,7 +181,7 @@ const Int6 = Fn.define("int256", { argument: Schema.Int, result: Schema.Number }
 const Caller6 = Actor.define("caller256", { methods: { go: { result: Schema.String } } })
 const caller6 = Actor.implement(Caller6)({
   methods: {
-    go: Child.invocation(Caller6.methods.go, {
+    go: Child.callee(Caller6.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { p: Child.one(Int6) },
       on: { start: ({ call }) => [call("p", 1.5)], done: { p: ({ input, succeed }) => [succeed(input.ok ? `got ${input.result}` : "not ok")] } }
@@ -194,7 +194,7 @@ const adv256 = check("ADV25-6 TestRuntime: a request argument that does not enco
     const e = yield* Effect.exit(Effect.timeout(c.go(), "1 second")); return interrupted(e as never)
   }).pipe(Effect.provide(ShemProvider.host(caller6).pipe(Layer.provide(Fn.implement(Int6)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller6).provide(Int6, (n) => ({ ok: true, result: n }))
-  const h = rt.invoke(Actor.upsert(Caller6)(), Caller6.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Caller6)(), Caller6.methods.go, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox }, { memory: true, inbox: [`${h.id} interrupted`] })
 }) as never)
 
@@ -206,7 +206,7 @@ const adv256 = check("ADV25-6 TestRuntime: a request argument that does not enco
 const Nap7 = Actor.define("nap257", { methods: { go: { argument: Schema.Number, result: Schema.String } } })
 const nap7 = Actor.implement(Nap7)({
   methods: {
-    go: Child.invocation(Nap7.methods.go, {
+    go: Child.callee(Nap7.methods.go, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("fired")] } }
     })
@@ -218,20 +218,20 @@ const adv257 = check("ADV25-7 TestRuntime: a sleep of NaN millis fires (as the h
     return yield* Effect.timeout(c.go(NaN), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(nap7).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(nap7)
-  const h = rt.invoke(Actor.upsert(Nap7)(), Nap7.methods.go, NaN); rt.run()
+  const h = rt.invoke(Actor.idFor(Nap7)(), Nap7.methods.go, NaN); rt.run()
   rt.advance(1000)
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox, pending: [...rt.timers.values()] }, { memory: "fired", inbox: [`${h.id} = "fired"`], pending: [] })
 }) as never)
 
 // ---------------------------------------------------------------- ADV25-8
-// Decision 206 respells upsert keys in `invoke` and actor requests
+// Decision 206 respells argument keys in `invoke` and actor requests
 // (`Runtime.canon`), but `state`, `paths` and `replay` still key by
 // `showId(id)` as given: for the id spelled `{"b":2,"a":1}`, which `invoke`
 // reached, they throw a TypeError (`this.running.get(...)!` is undefined).
 const Pair8 = Actor.define("pair258", { make: { a: Schema.Number, b: Schema.Number }, methods: { bump: { result: Schema.Number } } })
 const pair8 = Actor.implement(Pair8)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
-const adv258 = check("ADV25-8 TestRuntime.state/paths/replay respell an upsert key as invoke does (one actor however spelled)", Effect.sync(() => {
-  const spelled = { actor: "pair258", key: 'upsert:{"b":2,"a":1}' } as ReturnType<ReturnType<typeof Actor.upsert<typeof Pair8>>>
+const adv258 = check("ADV25-8 TestRuntime.state/paths/replay respell an argument key as invoke does (one actor however spelled)", Effect.sync(() => {
+  const spelled = { actor: "pair258", key: 'arg:{"b":2,"a":1}' } as ReturnType<ReturnType<typeof Actor.idFor<typeof Pair8>>>
   const rt = new TestRuntime().register(pair8)
   const h = rt.invoke(spelled, Pair8.methods.bump, undefined); rt.run()
   const tryIt = (f: () => unknown) => { try { f(); return "ok" } catch (e) { return String(e) } }
@@ -253,7 +253,7 @@ const bad9 = Actor.implement(Bad9)({
 })
 const adv259 = check("ADV25-9 TestRuntime: after a start that throws, replay(id) still equals state(id)", Effect.sync(() => {
   const rt = new TestRuntime().register(bad9)
-  const id = Actor.upsert(Bad9)()
+  const id = Actor.idFor(Bad9)()
   rt.invoke(id, Bad9.methods.ok, undefined); rt.run()
   assert.ok(isDeepStrictEqual(rt.replay(id), rt.state(id)), `state ${JSON.stringify(rt.state(id))}, replay ${JSON.stringify(rt.replay(id))}`)
 }) as never)

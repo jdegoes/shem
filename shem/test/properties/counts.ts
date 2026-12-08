@@ -39,7 +39,7 @@ const LATER = 400
 const E = Actor.define("pcnte", { methods: { watch: { yields: Schema.Number }, poke: { result: Schema.Number } } })
 const e = Actor.implement(E)({
   methods: {
-    watch: Child.invocation(E.methods.watch, {
+    watch: Child.callee(E.methods.watch, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ call, emit }) => [emit(1), call("t", { millis: LATER })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
     }),
@@ -51,24 +51,24 @@ const R = Actor.define("pcntr", { methods: { go: { result: Schema.Number }, resu
 const r = Actor.implement(R)({
   state: Schema.Number, init: () => -1,
   methods: {
-    go: Child.invocation(R.methods.go, {
+    go: Child.callee(R.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { s: Child.one(E.methods.watch) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.upsert(E)())],
+        start: ({ call }) => [call("s", undefined, Actor.idFor(E)())],
         yielded: { s: ({ state, input }) => ({ state: state + input.value }) },
         done: { s: ({ state, input, succeed }) => input.ok ? [succeed(state)] : [] }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
 })
 // a receiving actor method and function, summing what they receive until 0
 const K = Actor.define("pcntk", { methods: { sum: { receives: Schema.Number, result: Schema.Number } } })
 const k = Actor.implement(K)({
   methods: {
-    sum: Child.invocation(K.methods.sum, {
+    sum: Child.callee(K.methods.sum, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
     })
@@ -81,10 +81,10 @@ const P = Actor.define("pcntp", { methods: { actor: { result: Schema.Number }, f
 const p = Actor.implement(P)({
   state: Schema.Number, init: () => -1,
   methods: {
-    actor: Child.invocation(P.methods.actor, {
+    actor: Child.callee(P.methods.actor, {
       children: { s: Child.one(K.methods.sum), t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.upsert(K)()), call("t", { millis: 20 })],
+        start: ({ call }) => [call("s", undefined, Actor.idFor(K)()), call("t", { millis: 20 })],
         done: {
           t: ({ children, send, call }) => [...(children.s ? [send(children.s, 1)] : []), call("u", { millis: LATER })],
           u: ({ children, send }) => children.s ? [send(children.s, 2), send(children.s, 0)] : [],
@@ -92,7 +92,7 @@ const p = Actor.implement(P)({
         }
       }
     }),
-    fn: Child.invocation(P.methods.fn, {
+    fn: Child.callee(P.methods.fn, {
       children: { s: Child.one(Sum), t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("s", undefined), call("t", { millis: 20 })],
@@ -106,7 +106,7 @@ const p = Actor.implement(P)({
     poke: ({ succeed }) => [succeed(0)],
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { actor: ({ input }) => ({ state: input.ok ? input.result : 0 }), fn: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { ended: { actor: ({ input }) => ({ state: input.ok ? input.result : 0 }), fn: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
 })
 
 interface Case { readonly direction: string; readonly reload: string; readonly between: string; readonly store: string; readonly where: string }

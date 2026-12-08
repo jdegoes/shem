@@ -20,14 +20,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 void Schema
 
 // ---------------------------------------------------------------- ADV3-3
-// An id that names no actor (neither an upsert key nor a created one) fails
+// An id that names no actor (neither an argument key nor a created one) fails
 // on the memory provider; on Effect Cluster the entity starts an actor at
 // that key with no constructor argument, so the call succeeds.
 const onCluster = <A, E, R>(l: Layer.Layer<A, E, R>) => l.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore))
 const Plain = Actor.define("plain3", { methods: { get: { result: Schema.Number } } })
 const plain = Actor.implement(Plain)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const ghost = Effect.gen(function* () {
-  const exit = yield* Effect.exit(Effect.timeout(Actor.attach(Plain)({ actor: "plain3", key: "bogus" }).get(), "1 second"))
+  const exit = yield* Effect.exit(Effect.timeout(Actor.fromId(Plain)({ actor: "plain3", key: "bogus" }).get(), "1 second"))
   return exit
 })
 const adv33 = check("ADV3-3 Cluster: an id that names no actor fails, as on memory", Effect.gen(function* () {
@@ -38,7 +38,7 @@ const adv33 = check("ADV3-3 Cluster: an id that names no actor fails, as on memo
 }))
 
 // ---------------------------------------------------------------- ADV3-4
-// An upserted actor whose `init` throws: on memory it does not exist and its
+// An actor for an argument whose `init` throws: on memory it does not exist and its
 // call fails; on Cluster the throw escapes the entity's
 // handler and the caller waits for ever.
 const Frag = Actor.define("frag4", { make: { start: Schema.Number }, methods: { get: { result: Schema.Number } } })

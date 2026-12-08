@@ -14,7 +14,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Child, Fn } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV18-CF1: a functions Layer that fails to build. Cloudflare builds it lazily, in the caller's object,
 // when the first function call is sent (functionContext); the rejected promise escapes send (the call is
 // registered in calls but never started or answered), and the flush that sent it logs and stops. The
@@ -25,13 +25,13 @@ const broken = Fn.implement(F)((s) => Effect.succeed("answered " + s)).pipe(Laye
 const Asker = Actor.define("asker18cf", { make: { run: Schema.String }, methods: { ask: { argument: Schema.String, result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    ask: Child.invocation(Asker.methods.ask, {
+    ask: Child.callee(Asker.methods.ask, {
       children: { f: Child.one(F) },
       on: { start: ({ state, call }) => [call("f", state)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "the request failed")] } }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [asker], functions: broken })
+const { ShemActor, worker } = host({ actors: [asker], functions: broken })
 export { ShemActor }
 export default worker
 `
@@ -56,7 +56,7 @@ const within = (ms, p) => Promise.race([p, new Promise((_, reject) => setTimeout
 
 try {
   await check("ADV18-CF1 an actor's function request is answered (not left waiting forever) when the functions Layer fails to build", async () => {
-    const answer = await within(5000, call("asker18cf", `upsert:${JSON.stringify({ run: `${Date.now()}` })}`, "ask", "x"))
+    const answer = await within(5000, call("asker18cf", `arg:${JSON.stringify({ run: `${Date.now()}` })}`, "ask", "x"))
     assert.ok(typeof answer === "string")
   })
 } finally { await mf.dispose() }

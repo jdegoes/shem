@@ -28,7 +28,7 @@ const made = Actor.implement(Made)({ state: Schema.Number, init: ({ n }: any) =>
 const Maker = Actor.define("adv55maker", { methods: { go: { result: Schema.String } } })
 const maker = Actor.implement(Maker)({
   methods: {
-    go: Child.invocation(Maker.methods.go, {
+    go: Child.callee(Maker.methods.go, {
       children: { mk: Child.one(Actor.create(Made)), f: Child.one(Ping) },
       on: {
         start: ({ call }: any) => [call("mk", { n: 1 }), call("f", { who: "f1" })],
@@ -58,7 +58,7 @@ const Ping2 = Fn.define("adv55.ping2", { argument: { who: Schema.String } })
 const Maker2 = Actor.define("adv55maker2", { methods: { go: {} } })
 const maker2 = Actor.implement(Maker2)({
   methods: {
-    go: Child.invocation(Maker2.methods.go, {
+    go: Child.callee(Maker2.methods.go, {
       children: { mk: Child.one(Actor.create(Made)), f: Child.one(Ping2) },
       on: {
         start: ({ call }: any) => [call("mk", { n: 1 }), call("f", { who: "f" })],
@@ -71,7 +71,7 @@ const adv2 = check("ADV55-2 TestRuntime: a creation's done handler runs where a 
   const rtPings: Array<string> = []
   const rt = new TestRuntime().register(made as never).register(maker2 as never)
     .provide(Ping2 as never, ((a: { who: string }) => { rtPings.push(a.who); return { ok: true, result: undefined } }) as never)
-  yield* Effect.exit((rt.messageClient(Maker2 as never, Actor.upsert(Maker2)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
+  yield* Effect.exit((rt.messageClient(Maker2 as never, Actor.idFor(Maker2)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
   rt.run()
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping2)(({ who }) => Effect.sync(() => { memPings.push(who) }))

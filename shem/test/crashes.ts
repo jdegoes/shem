@@ -15,7 +15,7 @@ const hang = Fn.implement(Hang)(({ tag }) => Effect.andThen(Effect.sync(() => lo
 const Park = Actor.define("park", { methods: { wait: {}, open: { result: Schema.Number } } })
 const park = Actor.implement(Park)({
   methods: {
-    wait: Child.invocation(Park.methods.wait, {}),
+    wait: Child.callee(Park.methods.wait, {}),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)]
   }
 })
@@ -33,15 +33,15 @@ const A = Actor.define("a", {
 })
 const a = Actor.implement(A)({
   methods: {
-    openedCrash: Child.invocation(A.methods.openedCrash, {
-      children: { h: Child.one(Child.request(Hang, { on: { start: () => { throw new Error("opened bug") } } })) },
+    openedCrash: Child.callee(A.methods.openedCrash, {
+      children: { h: Child.one(Child.caller(Hang, { on: { start: () => { throw new Error("opened bug") } } })) },
       on: { start: ({ call }) => [call("h", { tag: "opened" })] }
     }),
-    openedCrashActor: Child.invocation(A.methods.openedCrashActor, {
-      children: { w: Child.one(Child.request(Park.methods.wait, { on: { start: () => { throw new Error("opened bug 2") } } })) },
-      on: { start: ({ call }) => [call("w", undefined, Actor.upsert(Park)())] }
+    openedCrashActor: Child.callee(A.methods.openedCrashActor, {
+      children: { w: Child.one(Child.caller(Park.methods.wait, { on: { start: () => { throw new Error("opened bug 2") } } })) },
+      on: { start: ({ call }) => [call("w", undefined, Actor.idFor(Park)())] }
     }),
-    doneThenStopCrash: Child.invocation(A.methods.doneThenStopCrash, {
+    doneThenStopCrash: Child.callee(A.methods.doneThenStopCrash, {
       children: { h: Child.one(Hang), t: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("h", { tag: "dts" }), call("t", { millis: 5 })],
@@ -49,18 +49,18 @@ const a = Actor.implement(A)({
         stopping: () => { throw new Error("stopping bug") }
       }
     }),
-    doneCrash: Child.invocation(A.methods.doneCrash, {
+    doneCrash: Child.callee(A.methods.doneCrash, {
       children: { h: Child.one(Hang), t: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("h", { tag: "dc" }), call("t", { millis: 5 })],
         done: { t: () => { throw new Error("done bug") } }
       }
     }),
-    stopCrash: Child.invocation(A.methods.stopCrash, {
+    stopCrash: Child.callee(A.methods.stopCrash, {
       children: { h: Child.one(Hang) },
       on: { start: ({ call }) => [call("h", { tag: "sc" })], stopping: () => { throw new Error("stopping bug") } }
     }),
-    succeedStopCrash: Child.invocation(A.methods.succeedStopCrash, {
+    succeedStopCrash: Child.callee(A.methods.succeedStopCrash, {
       children: { h: Child.one(Hang) },
       on: { start: ({ call, succeed }) => [call("h", { tag: "ssc" }), succeed(1)], stopping: () => { throw new Error("stopping bug") } }
     }),

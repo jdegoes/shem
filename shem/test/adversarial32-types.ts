@@ -11,7 +11,7 @@ const Host32 = Actor.define("host32", { methods: { go: {}, wait: { argument: Sch
 //    A linked mode (a Schema, or `Child.mode`) has no target, so the actor's
 //    start throws a TypeError; a linked invocation node opens a request to
 //    its own method and is then driven as an invocation. Only a request (a
-//    definition, or `Child.request`) can be linked.
+//    definition, or `Child.caller`) can be linked.
 // @ts-expect-error (decision 214) the refused child leaves the implementation without its children
 export const linkedSchemaMode = () => Actor.implement(Host32)({
   children: {
@@ -34,9 +34,9 @@ export const linkedModeNode = () => Actor.implement(Host32)({
 export const linkedInvocationNode = () => Actor.implement(Host32)({
   children: {
     // @ts-expect-error an invocation node handles a method's invocations: it is no request to link
-    m: Child.linked(Child.invocation(Host32.methods.wait, {}))
+    m: Child.linked(Child.callee(Host32.methods.wait, {}))
   },
-  startWith: { m: () => ({ to: Actor.upsert(Host32)(), argument: 1 }) },
+  startWith: { m: () => ({ to: Actor.idFor(Host32)(), argument: 1 }) },
   methods: { go: () => [], wait: () => [] }
 })
 
@@ -49,7 +49,7 @@ export const linkedInvocationNode = () => Actor.implement(Host32)({
 export const invocationAsMode = () => Actor.implement(Host32)({
   children: {
     // @ts-expect-error an invocation node is not a mode: entered, it has no caller
-    m: Child.modes({ a: Child.invocation(Host32.methods.wait, { on: { start: ({ caller, succeedFor }) => [succeedFor(caller, "x")] } }) })
+    m: Child.modes({ a: Child.callee(Host32.methods.wait, { on: { start: ({ caller, succeedFor }) => [succeedFor(caller, "x")] } }) })
   },
   // @ts-expect-error (decision 214) the refused modes child leaves `enter` no slot
   methods: { go: ({ enter }) => [enter("m", "a", 1)], wait: () => [] }

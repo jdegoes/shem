@@ -4,19 +4,19 @@ import { Schema } from "effect"
 import { Actor, Child, Fn, TestRuntime, Timer } from "../src/shem/index.js"
 
 // 1. Decision 232's `ArgsAll` reached messages, method and message clients, triggers, `submit` and function
-//    clients, but not an implementation's `client(id)` (node.ts `Build`, still `VoidArgs` per member through
-//    `BuildOf`'s distribution): with an id of a definition typed as a union (`Actor.upsert(c ? Dv : Dn)`, or
-//    `Actor.idOf` of such a client), `client(id).go()` is a union of builders, the void member's taking
+//    clients, but not an implementation's `request(id)` (node.ts `Build`, still `VoidArgs` per member through
+//    `BuildOf`'s distribution): with an id of a definition typed as a union (`Actor.idFor(c ? Dv : Dn)`, or
+//    `Actor.idOf` of such a client), `request(id).go()` is a union of builders, the void member's taking
 //    `[argument?: void]`, so the argument may be left out though the actor may be dn51, whose go takes { s }.
 const Dv51 = Actor.define("dv51", { make: { a: Schema.Number }, methods: { go: { result: Schema.Number } } })
 const Dn51 = Actor.define("dn51", { make: { b: Schema.String }, methods: { go: { argument: { s: Schema.String }, result: Schema.Number } } })
 const Self51 = Actor.define("self51", { methods: { run: { result: Schema.Number } } })
 export const clientOfUnionIdLeavesOut = (c: boolean, both: { a: number } & { b: string }) => {
-  const id = Actor.upsert(c ? Dv51 : Dn51)(both)
+  const id = Actor.idFor(c ? Dv51 : Dn51)(both)
   return Actor.implement(Self51)({
-    methods: { run: ({ client, succeed }) => [
+    methods: { run: ({ request, succeed }) => [
       // @ts-expect-error the actor may be dn51, whose go takes { s }
-      client(id).go().forget(),
+      request(id).go().trigger(),
       succeed(1)] }
   })
 }
@@ -24,11 +24,11 @@ export const clientOfUnionIdLeavesOut = (c: boolean, both: { a: number } & { b: 
 //    and the argument every member accepts (dv51's go, taking void, takes any: `Schema.Void` encodes any value)
 //    is refused; `Actor.client(c ? Dv51 : Dn51)(both)` takes it (`cl.go({ s })`).
 export const clientOfUnionIdGivesArgument = (c: boolean, both: { a: number } & { b: string }) => {
-  const id = Actor.upsert(c ? Dv51 : Dn51)(both)
+  const id = Actor.idFor(c ? Dv51 : Dn51)(both)
   return Actor.implement(Self51)({
-    methods: { run: ({ client, succeed }) => [
+    methods: { run: ({ request, succeed }) => [
       // rejects a correct program: { s } fits both members' go
-      client(id).go({ s: "x" }).forget(),
+      request(id).go({ s: "x" }).trigger(),
       succeed(1)] }
   })
 }
@@ -45,7 +45,7 @@ export const provideShemsOwnTyped = (rt: TestRuntime) => {
   // @ts-expect-error Timer.Sleep is Shem's own: the runtime answers it, so this implementation never runs
   rt.provide(Timer.Sleep, () => ({ ok: true as const, result: undefined }))
   // @ts-expect-error a creation is Shem's own: the runtime answers it, so this implementation never runs
-  rt.provide(Actor.create(Counter51), (_input) => ({ ok: true, result: Actor.upsert(Counter51)({ start: 0 }) }))
+  rt.provide(Actor.create(Counter51), (_input) => ({ ok: true, result: Actor.idFor(Counter51)({ start: 0 }) }))
 }
 
 // 4. (Over-tight.) A linked slot typed as a union whose members differ in taking an argument (one void): its

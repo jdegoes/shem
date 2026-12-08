@@ -18,10 +18,10 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // ---------------------------------------------------------------- ADV8-1
 // "The same constructor argument names the same actor however its JSON was
 // spelled" (Http.ts): ids that arrive from outside are respelled canonically
-// (Http's path, `Actor.attach`, a harness's workspace and bindings, a method
+// (Http's path, `Actor.fromId`, a harness's workspace and bindings, a method
 // tool's `to`). An id that arrives inside an argument, decoded with
 // `Actor.idSchema` (the README's way to pass ids in inputs), is not: an actor
-// requesting a method through it (`client(id)`) addresses the key as spelled,
+// requesting a method through it (`request(id)`) addresses the key as spelled,
 // and the memory provider starts a second actor for the same input.
 const Counter1 = Actor.define("counter81", { make: { start: Schema.Number, tag: Schema.String }, methods: { add: {}, value: { result: Schema.Number } } })
 const counter1 = Actor.implement(Counter1)({
@@ -34,11 +34,11 @@ const counter1 = Actor.implement(Counter1)({
 const Fwd1 = Actor.define("fwd81", { methods: { poke: { argument: { target: Actor.idSchema(Counter1) } } } })
 const fwd1 = Actor.implement(Fwd1)({
   methods: {
-    poke: Child.invocation(Fwd1.methods.poke, {
+    poke: Child.callee(Fwd1.methods.poke, {
       state: Schema.Struct({ target: Actor.idSchema(Counter1) }), init: (a: { target: unknown }) => a,
       children: { add: Child.one(Counter1.methods.add) },
       on: {
-        start: ({ state, client }: any) => [client(state.target).add()],
+        start: ({ state, request }: any) => [request(state.target).add()],
         done: { add: ({ succeed }: any) => [succeed()] }
       }
     } as never)
@@ -47,8 +47,8 @@ const fwd1 = Actor.implement(Fwd1)({
 const adv81 = check("ADV8-1 an id passed in an argument reaches the actor its input names, however its key is spelled", Effect.gen(function* () {
   const handle = yield* Http.handler(Fwd1, Counter1)
   // the same input as { start: 0, tag: "x" }, its keys in another order
-  const target = { actor: "counter81", key: `upsert:{"tag":"x","start":0}` }
-  const r = yield* Effect.promise(() => handle(new Request(`http://shem/fwd81/${encodeURIComponent("upsert:")}/poke`, { method: "POST", body: JSON.stringify({ target }) })))
+  const target = { actor: "counter81", key: `arg:{"tag":"x","start":0}` }
+  const r = yield* Effect.promise(() => handle(new Request(`http://shem/fwd81/${encodeURIComponent("arg:")}/poke`, { method: "POST", body: JSON.stringify({ target }) })))
   assert.equal(r.status, 200, `poke answered ${r.status}`)
   const c = Actor.client(Counter1)({ start: 0, tag: "x" })
   const v = yield* c.value()
@@ -63,27 +63,27 @@ const adv81 = check("ADV8-1 an id passed in an argument reaches the actor its in
 // invocation. engine.ts `structural` (End) checks only the node itself; for a
 // descendant, `holderOf` finds the invocation among the root's children and
 // removes it as if the actor had removed it (`remove(c, { kind: "parent" })`):
-// the caller gets the result, but the actor's `served` never runs.
+// the caller gets the result, but the actor's `ended` never runs.
 const Svc2 = Actor.define("svc82", { methods: { work: { result: Schema.Number }, seen: { result: Schema.String } } })
 const HandleArg2 = Schema.Struct({ h: Fn.incomingSchema(Svc2.methods.work) })
 const svc2 = Actor.implement(Svc2)({
   state: Schema.String, init: () => "nothing",
   methods: {
-    work: Child.invocation(Svc2.methods.work, {
+    work: Child.callee(Svc2.methods.work, {
       children: { m: Child.modes({ deciding: Child.mode({ argument: HandleArg2, state: HandleArg2, init: (a: { h: unknown }) => a,
         on: { start: ({ state, succeedFor }: any) => [succeedFor(state.h, 42)] } } as never) }) },
       on: { start: ({ caller, enter }: any) => [enter("m", "deciding", { h: caller })] }
     } as never),
     seen: (({ state, succeed }: any) => [succeed(state)]) as never
   },
-  on: { served: { work: ({ input }: any) => ({ state: input.ok ? `served ${input.result}` : "served, not ok" }) } }
+  on: { ended: { work: ({ input }: any) => ({ state: input.ok ? `ended ${input.result}` : "ended, not ok" }) } }
 } as never)
-const adv82 = check("ADV8-2 an invocation ended by a node inside it is served", Effect.gen(function* () {
+const adv82 = check("ADV8-2 an invocation ended by a node inside it is heard by ended", Effect.gen(function* () {
   const c = Actor.client(Svc2)()
   const exit = yield* Effect.exit(Effect.timeout(c.work(), "500 millis"))
   const seen = yield* (c as any).seen()
   assert.ok(Exit.isSuccess(exit) && exit.value === 42, `work answered ${String(exit)}`)
-  assert.equal(seen, "served 42", `work answered 42, but served saw: ${seen}`)
+  assert.equal(seen, "ended 42", `work answered 42, but ended saw: ${seen}`)
 }).pipe(Effect.provide(ShemProvider.host(svc2 as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV8-3
@@ -96,7 +96,7 @@ const Waiter3 = Actor.define("waiter83", { methods: { woke: { result: Schema.Boo
 const waiter3 = Actor.implement(Waiter3)({
   state: Schema.Boolean, init: () => false,
   children: { t: Child.one(Timer.Sleep) },
-  on: { start: ({ client }) => [client(Timer.Sleep)({ millis: Infinity })], done: { t: () => ({ state: true }) } },
+  on: { start: ({ request }) => [request(Timer.Sleep)({ millis: Infinity })], done: { t: () => ({ state: true }) } },
   methods: { woke: ({ state, succeed }) => [succeed(state)] }
 })
 const adv83 = check("ADV8-3 a sleep that never ends does not end after a restart", Effect.gen(function* () {
@@ -122,20 +122,20 @@ const adv83 = check("ADV8-3 a sleep that never ends does not end after a restart
 
 // ---------------------------------------------------------------- ADV8-4
 // "Every invocation has an idempotency key: the caller's, or a fresh one"
-// (spec §12; decision 183 fixed it for functions over HTTP). The ambient
-// registry's `call` (registry.ts) runs the published implementation directly
+// (spec §12; decision 183 fixed it for functions over HTTP). The registry
+// registry's `call` (registry.ts) runs the registered implementation directly
 // (`f.call(a)`), not through `fnClient`, so with no key in the caller's
 // context the function runs with none.
 const KeyOf4 = Fn.define("keyOf84", { result: Schema.NullOr(Schema.String) })
 const keyOf4 = Fn.implement(KeyOf4)(() => Effect.map(Effect.service(Idempotency.IdempotencyKey), (k) => k ?? null))
-const adv84 = check("ADV8-4 a function called through the ambient registry has an idempotency key", Effect.gen(function* () {
-  const registry = yield* ShemProvider.ambient
+const adv84 = check("ADV8-4 a function called through the registry has an idempotency key", Effect.gen(function* () {
+  const registry = yield* ShemProvider.registry
   const key = yield* registry.call("keyOf84", null)
   assert.notEqual(key, null, "the implementation ran without an idempotency key")
-}).pipe(Effect.provide(ShemProvider.publish(KeyOf4).pipe(Layer.provideMerge(keyOf4), Layer.provideMerge(ShemProvider.memory)))) as never)
+}).pipe(Effect.provide(ShemProvider.register(KeyOf4).pipe(Layer.provideMerge(keyOf4), Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV8-5
-// The native harness keys each tool call's request by the model's tool call
+// The loop harness keys each tool call's request by the model's tool call
 // id (`call(slot, params, { key: call.id })`), and keys its context-file reads
 // `ctx:<file>`. `onTool` routes any outcome whose key starts with `ctx:` to
 // `onContext` (Harness.ts), so a tool call whose id the model spelled
@@ -150,7 +150,7 @@ const model5 = (id: string) => Model.scripted((a) => a.messages.some((m) => m.ro
 const prompt5 = (id: string) => Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Echo.", workspace: null })
   return yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))
-}).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Echo5], maxTurns: 3 })).pipe(
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Echo5], maxSteps: 3 })).pipe(
   Layer.provide(Layer.mergeAll(model5(id), echo5)), Layer.provideMerge(ShemProvider.memory))))
 const adv85 = check("ADV8-5 a tool call is answered whatever id the model gives it", Effect.gen(function* () {
   const plain = yield* prompt5("call_1")
@@ -171,14 +171,14 @@ const adv85 = check("ADV8-5 a tool call is answered whatever id the model gives 
 const log6: Array<string> = []
 const Svc6 = Actor.define("svc86", { methods: { wait: {} } })
 const svc6 = Actor.implement(Svc6)({
-  methods: { wait: Child.invocation(Svc6.methods.wait, {
+  methods: { wait: Child.callee(Svc6.methods.wait, {
     on: { start: () => { log6.push("started"); return [] }, stopping: () => { log6.push("stopped"); return [] } }
   } as never) }
 } as never)
 const adv86 = check("ADV8-6 an HTTP client that went away before its invocation started interrupts it", Effect.gen(function* () {
   const handle = yield* Http.handler(Svc6)
   const gone = new AbortController()
-  const request = new Request(`http://shem/svc86/${encodeURIComponent("upsert:")}/wait`, { method: "POST", signal: gone.signal })
+  const request = new Request(`http://shem/svc86/${encodeURIComponent("arg:")}/wait`, { method: "POST", signal: gone.signal })
   gone.abort()
   const answered = yield* Effect.promise(() => Promise.race([handle(request).then((r) => r.status), new Promise<string>((r) => setTimeout(() => r("no answer"), 500))]))
   assert.ok(log6.includes("stopped"), `the invocation still runs (handler: ${answered}; log: ${JSON.stringify(log6)})`)

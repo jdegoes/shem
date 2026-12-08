@@ -47,7 +47,7 @@ const adv1 = check("ADV49-1 Cluster: a creation and a trigger made just before t
       return Actor.idOf(c)
     }).pipe(Effect.provide(env(store))) as Effect.Effect<any>)
     const after = yield* (Effect.exit(Effect.gen(function* () {
-      return yield* Actor.attach(Made)(id).get()
+      return yield* Actor.fromId(Made)(id).get()
     }).pipe(Effect.timeout("3 seconds"))).pipe(Effect.provide(env(store))) as Effect.Effect<Exit.Exit<number, unknown>>)
     return Exit.isSuccess(after) ? after.value : "interrupted"
   }))
@@ -66,7 +66,7 @@ const adv1 = check("ADV49-1 Cluster: a creation and a trigger made just before t
 const Slow = Fn.define("adv49.slow", { result: Schema.Number })
 const slow = Fn.implement(Slow)(() => Effect.as(Effect.sleep("2 seconds"), 1))
 const Boss = Actor.define("adv49boss", { methods: { go: { result: Schema.Number } } })
-const boss = Actor.implement(Boss)({ methods: { go: Child.invocation(Boss.methods.go, {
+const boss = Actor.implement(Boss)({ methods: { go: Child.callee(Boss.methods.go, {
   children: { s: Child.one(Slow) },
   on: { start: ({ call }) => [call("s", undefined)], done: { s: ({ input, succeed, interrupt, caller }) => [input.ok ? succeed(input.result) : interrupt(caller)] } }
 }) } })

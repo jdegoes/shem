@@ -45,7 +45,7 @@ const gates = () => {
 }
 
 // ---------------------------------------------------------------- ADV90-1
-// Decision 184: steering no turn took survives the end of its prompt and reaches the next prompt. Decision 271 says a
+// Decision 184: steering no step took survives the end of its prompt and reaches the next prompt. Decision 271 says a
 // state stored before pass 88 decodes, a prompt's missing `from` read as 0 (Harness.ts: `from: s.from ?? 0` in the
 // reply; ClaudeAgent.ts the same). A prompt that started while another ran began past the steering given so far
 // (decision 186), not at 0: its reply then marks `[0, seen)` taken, steering it never had included, and once the last
@@ -64,7 +64,7 @@ const adv1 = (old: boolean) => Effect.gen(function* () {
     return Effect.as(Effect.promise(() => g.wait(who)), { text: `R${who}` })
   })
   const store = sharedStore()
-  const boot = () => ShemProvider.host(Harness.native()).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store.layer))
+  const boot = () => ShemProvider.host(Harness.loop()).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store.layer))
   const id = yield* Effect.scoped(Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "P1" })))
@@ -80,8 +80,8 @@ const adv1 = (old: boolean) => Effect.gen(function* () {
   })
   g.open.clear()
   yield* Effect.scoped(Effect.gen(function* () {
-    const h = Actor.attach(Harness.Harness)(id)
-    yield* Effect.sleep("50 millis")                                   // their model turns are sent again
+    const h = Actor.fromId(Harness.Harness)(id)
+    yield* Effect.sleep("50 millis")                                   // their model steps are sent again
     yield* g.release("P2")
     yield* Effect.sleep("30 millis")
     yield* g.release("P1")
@@ -90,7 +90,7 @@ const adv1 = (old: boolean) => Effect.gen(function* () {
     yield* g.release("P3")
     yield* Fiber.join(p3)
   }).pipe(Effect.provide(boot() as never)))
-  assert.ok(seen.some((t) => t.steering.includes("[steering] a")), `no model turn saw the steering a: ${JSON.stringify(seen)}`)
+  assert.ok(seen.some((t) => t.steering.includes("[steering] a")), `no model step saw the steering a: ${JSON.stringify(seen)}`)
 })
 // ADV90-1 in `ClaudeAgent.harness` (its prompt state's missing `from` read as 0 too): P3's prompt text lacks `a`.
 const adv1Claude = (old: boolean) => Effect.gen(function* () {
@@ -128,7 +128,7 @@ const adv1Claude = (old: boolean) => Effect.gen(function* () {
   })
   g.open.clear()
   yield* Effect.scoped(Effect.gen(function* () {
-    const h = Actor.attach(Harness.Harness)(id)
+    const h = Actor.fromId(Harness.Harness)(id)
     yield* Effect.sleep("50 millis")                                   // their runs are sent again
     yield* g.release("P2")
     yield* Effect.sleep("30 millis")
@@ -142,7 +142,7 @@ const adv1Claude = (old: boolean) => Effect.gen(function* () {
 })
 const adv1c = check("ADV90-1 (control) ClaudeAgent: steering no run took reaches the next prompt across a restart", adv1Claude(false) as Effect.Effect<void, unknown, never>)
 const adv1d = check("ADV90-1 ClaudeAgent: a prompt stored before pass 88 that started while another ran does not drop steering it never had", adv1Claude(true) as Effect.Effect<void, unknown, never>)
-const adv1a = check("ADV90-1 (control) steering no turn took reaches the next prompt across a restart", adv1(false) as Effect.Effect<void, unknown, never>)
+const adv1a = check("ADV90-1 (control) steering no step took reaches the next prompt across a restart", adv1(false) as Effect.Effect<void, unknown, never>)
 const adv1b = check("ADV90-1 a prompt stored before pass 88 that started while another ran does not drop steering it never had", adv1(true) as Effect.Effect<void, unknown, never>)
 
 Effect.runPromise(Effect.gen(function* () {

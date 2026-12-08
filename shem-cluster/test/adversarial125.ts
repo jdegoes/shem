@@ -23,10 +23,10 @@ const note = Actor.implement(Note)({
 const Poker = Actor.define("adv125cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } }, ask: { result: Schema.Number } } })
 const poker = Actor.implement(Poker)({
   methods: {
-    poke: ({ argument, client }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: argument.n }).forget()],
-    ask: Child.invocation(Poker.methods.ask, {
+    poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()],
+    ask: Child.callee(Poker.methods.ask, {
       children: { g: Child.one(Note.methods.get) },
-      on: { start: ({ client }) => [client(Actor.upsert(Note)({ r: "n" })).get()], done: { g: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ request }) => [request(Actor.idFor(Note)({ r: "n" })).get()], done: { g: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
   }
 })
@@ -36,7 +36,7 @@ const quick = Fn.implement(Quick)(() => Effect.succeed(5))
 const Asker = Actor.define("adv125casker", { make: { r: Schema.String }, methods: { ask: { result: Schema.Number } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    ask: Child.invocation(Asker.methods.ask, {
+    ask: Child.callee(Asker.methods.ask, {
       children: { q: Child.one(Quick) },
       on: { start: ({ call }) => [call("q", undefined)], done: { q: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
@@ -67,11 +67,11 @@ const runnerWith = Effect.gen(function* () {
 const inside = <X>(ctx: Context.Context<never>, e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
 
 // ---------------------------------------------------------------- ADV125-C1
-// An actor's turn sends a forgotten request; the message storage refuses its save once (a refused write counts,
+// An actor's turn sends a triggered request; the message storage refuses its save once (a refused write counts,
 // decision 298; refused saves of an operation's own send, decision 317). The send stays in the actor's outbox, but a
 // live actor sent its outbox again only when restored: on the same runner the request never arrived (G2: "Each message
 // is applied at least once").
-const c1 = (how: "forget" | "call" | "outside" | "function") => Effect.gen(function* () {
+const c1 = (how: "trigger" | "call" | "outside" | "function") => Effect.gen(function* () {
   const { build, closeDetached, storeScope, refuse } = yield* runnerWith
   const scope = yield* Scope.make()
   const ctx = yield* build(scope)
@@ -79,7 +79,7 @@ const c1 = (how: "forget" | "call" | "outside" | "function") => Effect.gen(funct
   yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
   refuse.next = 1
   let held = -1
-  if (how === "forget") {
+  if (how === "trigger") {
     yield* inside(ctx, Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
     for (let i = 0; i < 30 && held !== 7; i++) {
       yield* Effect.sleep("300 millis")
@@ -130,7 +130,7 @@ const c2 = Effect.gen(function* () {
 }) as unknown as Effect.Effect<void, unknown, never>
 
 const run = Effect.gen(function* () {
-  yield* check("ADV125-C1 a forgotten request whose save the message storage refuses once still arrives", c1("forget"))
+  yield* check("ADV125-C1 a triggered request whose save the message storage refuses once still arrives", c1("trigger"))
   yield* check("ADV125-C1 an actor's call whose save the message storage refuses once still answers", c1("call"))
   yield* check("ADV125-C1 a call from Effect code whose save the message storage refuses once still answers", c1("outside"))
   yield* check("ADV125-C1 a function call whose end's save the message storage refuses once still answers", c1("function"))

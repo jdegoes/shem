@@ -24,7 +24,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const Trio = Actor.define("adv53trio", { methods: { order: { result: Schema.String } } })
 const trio = Actor.implement(Trio)({
   methods: {
-    order: Child.invocation(Trio.methods.order, {
+    order: Child.callee(Trio.methods.order, {
       children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep), c: Child.one(Timer.Sleep) },
       on: {
         // "c" (due later) first, then "a" and "b", due at one time: "a" ends first, the invocation succeeds "a"
@@ -48,7 +48,7 @@ const orders = (n: number) => Effect.gen(function* () {
 const tied = (seen: Record<string, number>) => (seen["a"] ?? 0) + (seen["b"] ?? 0)
 const adv1 = check("ADV53-1 timers due at one time each end, none lost, on Effect Cluster and memory when a timer due later is pending (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   const rt = new TestRuntime().register(trio as never)
-  const fiber = Effect.runFork((rt.messageClient(Trio as never, Actor.upsert(Trio)() as never) as any)({ _tag: "order", argument: undefined }) as Effect.Effect<string>)
+  const fiber = Effect.runFork((rt.messageClient(Trio as never, Actor.idFor(Trio)() as never) as any)({ _tag: "order", argument: undefined }) as Effect.Effect<string>)
   yield* Effect.sleep(10)
   rt.advance(100)
   const rtOrder = yield* Effect.exit(Effect.timeout(Fiber.join(fiber), "2 seconds"))

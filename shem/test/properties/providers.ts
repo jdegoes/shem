@@ -11,7 +11,7 @@
  * Operations a provider documents it does not offer are left out on it, not
  * failed: `Http.provider` cannot create actors or submit (the guide's
  * "Providers": "not `create`, receipts or receiving methods"); TestRuntime
- * has no receipts or schedules ("Durability lives in providers, not here");
+ * has no receipts or triggerAts ("Durability lives in providers, not here");
  * a restart is SQLite's.
  */
 import { Arbitrary, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
@@ -47,14 +47,14 @@ const counter = Actor.implement(Counter)({
     add: ({ state, argument, succeed }) => ({ state: { value: state.value + argument.by, ops: state.ops + 1 }, do: [succeed(state.value + argument.by)] }),
     bump: ({ state, argument }) => ({ state: { value: state.value + argument.by, ops: state.ops + 1 } }),
     get: ({ state, succeed }) => [succeed(state)],
-    hang: Child.invocation(Counter.methods.hang, {}),
+    hang: Child.callee(Counter.methods.hang, {}),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)],
-    ticks: Child.invocation(Counter.methods.ticks, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.n }, (_, i) => emit(i + 1)), succeed("done")] } }),
-    nap: Child.invocation(Counter.methods.nap, {
+    ticks: Child.callee(Counter.methods.ticks, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.n }, (_, i) => emit(i + 1)), succeed("done")] } }),
+    nap: Child.callee(Counter.methods.nap, {
       children: { wait: Child.one(Timer.Sleep) },
-      on: { start: ({ state, client }) => [client(Timer.Sleep)({ millis: state.ms })], done: { wait: ({ state, succeed }) => [succeed(state.ms)] } }
+      on: { start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.ms })], done: { wait: ({ state, succeed }) => [succeed(state.ms)] } }
     }),
-    pick: Child.invocation(Counter.methods.pick, {
+    pick: Child.callee(Counter.methods.pick, {
       children: { m: Child.modes({ dbl: Double, neg: Negate }) },
       on: {
         start: ({ state, enter }) => [state.which === "dbl" ? enter("m", "dbl", { n: state.n }) : enter("m", "neg", { n: state.n })],
@@ -68,12 +68,12 @@ const kid = Actor.implement(Kid)({ state: Schema.Number, init: ({ start }) => st
 const Parent = Actor.define("pparent", { make: { k: Schema.String }, methods: { spawn: { argument: { start: Schema.Number }, result: Schema.Number } } })
 const parent = Actor.implement(Parent)({
   methods: {
-    spawn: Child.invocation(Parent.methods.spawn, {
+    spawn: Child.callee(Parent.methods.spawn, {
       children: { mk: Child.one(Actor.create(Kid)), val: Child.one(Kid.methods.value) },
       on: {
         start: ({ state, call }) => [call("mk", { start: state.start })],
         done: {
-          mk: ({ input, client, succeed }) => input.ok ? [client(input.result).value()] : [succeed(-1)],
+          mk: ({ input, request, succeed }) => input.ok ? [request(input.result).value()] : [succeed(-1)],
           val: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
         }
       }
@@ -100,8 +100,8 @@ type Op =
   | { readonly op: "restart" }
   /** `add` submitted (a receipt), a restart between or not, then re-attached by its receipt */
   | { readonly op: "submit"; readonly k: K; readonly by: number; readonly restart: boolean }
-  /** `bump` scheduled a little later, a restart between or not, then awaited until it shows */
-  | { readonly op: "schedule"; readonly k: K; readonly by: number; readonly restart: boolean }
+  /** `bump` triggered a little later, a restart between or not, then awaited until it shows */
+  | { readonly op: "triggerAt"; readonly k: K; readonly by: number; readonly restart: boolean }
 const key = elementOf<K>(["a", "b"])
 const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
   Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5) }), (x): Op => ({ op: "add", ...x })),
@@ -115,7 +115,7 @@ const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
   Arbitrary.map(key, (k): Op => ({ op: "hang", k })),
   Arbitrary.Constant<Op>({ op: "restart" }),
   Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5), restart: elementOf([false, true]) }), (x): Op => ({ op: "submit", ...x })),
-  Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5), restart: elementOf([false, true]) }), (x): Op => ({ op: "schedule", ...x })))
+  Arbitrary.map(Arbitrary.all({ k: key, by: int(-2, 5), restart: elementOf([false, true]) }), (x): Op => ({ op: "triggerAt", ...x })))
 const sequences = Arbitrary.array(opArb, { minLength: 1, maxLength: 12 })
 
 /** What an operation answers, and the final state, as plain JSON-able values. */
@@ -126,7 +126,7 @@ const modelRun = (ops: ReadonlyArray<Op>): { readonly outcomes: ReadonlyArray<Ou
   const outcomes = ops.map((o): Outcome => {
     switch (o.op) {
       case "add": case "submit": st[o.k] = { value: st[o.k].value + o.by, ops: st[o.k].ops + 1 }; return st[o.k].value
-      case "schedule": st[o.k] = { value: st[o.k].value + o.by, ops: st[o.k].ops + 1 }; return "fired"
+      case "triggerAt": st[o.k] = { value: st[o.k].value + o.by, ops: st[o.k].ops + 1 }; return "fired"
       case "bump": st[o.k] = { value: st[o.k].value + o.by, ops: st[o.k].ops + 1 }; return "sent"
       case "get": return { ...st[o.k] }
       case "create": case "spawn": return o.start * 10
@@ -140,7 +140,7 @@ const modelRun = (ops: ReadonlyArray<Op>): { readonly outcomes: ReadonlyArray<Ou
   return { outcomes, final: { a: { ...st.a }, b: { ...st.b } } }
 }
 /** The ops count each counter should show after the operations so far (a trigger is awaited until it shows). */
-const opsAfter = (ops: ReadonlyArray<Op>, k: K) => ops.filter((o) => (o.op === "add" || o.op === "bump" || o.op === "submit" || o.op === "schedule") && o.k === k).length
+const opsAfter = (ops: ReadonlyArray<Op>, k: K) => ops.filter((o) => (o.op === "add" || o.op === "bump" || o.op === "submit" || o.op === "triggerAt") && o.k === k).length
 
 // ---------------------------------------------------------------- drivers
 
@@ -173,8 +173,8 @@ const clientOps = (reach: {
   /** submit, and re-attach by the receipt (absent where the provider has no receipts) */
   readonly submit?: (k: K, by: number) => Effect.Effect<unknown>
   readonly attach?: (receipt: unknown) => Effect.Effect<number>
-  /** schedule a call (absent where the provider cannot) */
-  readonly schedule?: (k: K, by: number, at: Date) => Effect.Effect<void>
+  /** trigger a call at a time (absent where the provider cannot) */
+  readonly triggerAt?: (k: K, by: number, at: Date) => Effect.Effect<void>
 }) => Object.assign((o: Op, before: ReadonlyArray<Op>): Effect.Effect<Outcome | typeof SKIP> => Effect.gen(function* () {
   switch (o.op) {
     case "add": return yield* (yield* reach.counter(o.k)).add({ by: o.by })
@@ -215,9 +215,9 @@ const clientOps = (reach: {
       // (its end is long recorded or comes at once: a second is plenty)
       return yield* Effect.timeout(reach.attach(receipt), "1 second")
     }
-    case "schedule": {
-      if (!reach.schedule) return SKIP
-      yield* reach.schedule(o.k, o.by, new Date(Date.now() + 30))
+    case "triggerAt": {
+      if (!reach.triggerAt) return SKIP
+      yield* reach.triggerAt(o.k, o.by, new Date(Date.now() + 30))
       if (o.restart && reach.restart) yield* reach.restart
       const want = opsAfter([...before, o], o.k)
       const c = yield* reach.counter(o.k)
@@ -228,7 +228,7 @@ const clientOps = (reach: {
   }
 }).pipe(Effect.timeout("3 seconds"), Effect.catchCause((cause) => Effect.succeed(failure(cause)))), {
   offers: (o: Op) => o.op === "create" ? reach.create !== undefined : o.op === "submit" ? reach.submit !== undefined && reach.attach !== undefined
-    : o.op === "schedule" ? reach.schedule !== undefined : true
+    : o.op === "triggerAt" ? reach.triggerAt !== undefined : true
 })
 
 /** A provider over a Layer of the hosted actors (memory or SQLite), rebuilt for a restart. */
@@ -244,7 +244,7 @@ const layered = (name: string, platform: () => Layer.Layer<ShemProvider.ShemProv
     trigger: (k, by) => inCtx(Actor.client(Counter)({ k }).bump.trigger({ by })),
     submit: (k, by) => inCtx(Actor.client(Counter)({ k }).add.submit({ by })),
     attach: (receipt) => inCtx(Effect.flatMap(Invocation.attach(Counter)(receipt as never), (call) => call as Effect.Effect<number>)),
-    schedule: (k, by, at) => inCtx(Actor.client(Counter)({ k }).bump.schedule(at, { by })),
+    triggerAt: (k, by, at) => inCtx(Actor.client(Counter)({ k }).bump.triggerAt(at, { by })),
     sleep: (ms) => Effect.sleep(ms),
     ...(restarts ? { restart: Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() }) } : {})
   })
@@ -257,7 +257,7 @@ const sqliteDriver = Effect.suspend(() => {
   return Effect.map(layered("SQLite", () => ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db")))), true),
     (d): Driver => ({ ...d, close: Effect.andThen(d.close, Effect.sync(() => rmSync(dir, { recursive: true, force: true }))) }))
 })
-/** Http.provider in front of Http.handler (served on memory). */
+/** Http.provider in front of Http.handler (hosted on memory). */
 const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const server = yield* Layer.buildWithScope(hosted.pipe(Layer.provideMerge(ShemProvider.memory)) as unknown as Layer.Layer<never>, scope)
@@ -268,10 +268,10 @@ const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
   const run = clientOps({
     counter: (k) => Effect.succeed(inContext(Actor.client(Counter)({ k }), inClient)) as never,
     spawn: (k, start) => inClient(Actor.client(Parent)({ k }).spawn({ start })),
-    // (no create, no receipts: Http.provider cannot create actors or submit, as the guide says; its schedule
+    // (no create, no receipts: Http.provider cannot create actors or submit, as the guide says; its triggerAt
     // waits in this process)
     trigger: (k, by) => inClient(Actor.client(Counter)({ k }).bump.trigger({ by })),
-    schedule: (k, by, at) => inClient(Actor.client(Counter)({ k }).bump.schedule(at, { by })),
+    triggerAt: (k, by, at) => inClient(Actor.client(Counter)({ k }).bump.triggerAt(at, { by })),
     sleep: (ms) => Effect.sleep(ms)
   })
   return { name: "Http.provider", run, offers: run.offers, close: Scope.close(scope, Exit.void) }
@@ -280,15 +280,15 @@ const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
 const testDriver: Effect.Effect<Driver> = Effect.sync(() => {
   const rt = new TestRuntime().register(counter).register(parent).register(kid)
     .provide(Double, ({ n }) => ({ ok: true, result: 2 * n })).provide(Negate, ({ n }) => ({ ok: true, result: -n }))
-  const counterOf = (k: K) => Actor.methodClient(Counter)(rt.messageClient(Counter, Actor.upsert(Counter)({ k }))) as unknown as CounterClient
+  const counterOf = (k: K) => Actor.methodClient(Counter)(rt.messageClient(Counter, Actor.idFor(Counter)({ k }))) as unknown as CounterClient
   const run = clientOps({
     counter: (k) => Effect.succeed(counterOf(k)),
-    spawn: (k, start) => (Actor.methodClient(Parent)(rt.messageClient(Parent, Actor.upsert(Parent)({ k }))) as unknown as { spawn: (a: { start: number }) => Effect.Effect<number> }).spawn({ start }),
+    spawn: (k, start) => (Actor.methodClient(Parent)(rt.messageClient(Parent, Actor.idFor(Parent)({ k }))) as unknown as { spawn: (a: { start: number }) => Effect.Effect<number> }).spawn({ start }),
     create: (start) => Effect.suspend(() => {
       const id = rt.create(Kid)({ start }); rt.run()
       return (Actor.methodClient(Kid)(rt.messageClient(Kid, id)) as unknown as { value: () => Effect.Effect<number> }).value()
     }),
-    trigger: (k, by) => Effect.sync(() => { rt.invoke(Actor.upsert(Counter)({ k }), Counter.methods.bump, { by }); rt.run() }),
+    trigger: (k, by) => Effect.sync(() => { rt.invoke(Actor.idFor(Counter)({ k }), Counter.methods.bump, { by }); rt.run() }),
     // (time passes only when advanced)
     sleep: (ms) => Effect.sync(() => rt.advance(ms))
   })

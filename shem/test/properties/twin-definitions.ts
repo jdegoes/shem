@@ -8,7 +8,7 @@
  * the caller's type as one of its own, a number where its Schema says a string (T1, G4).
  *
  * Dimensions (decision 289, every combination): the kind (a function through `remote`, an actor through `remote`),
- * the position (argument, result, error, yields, receives, and an actor's constructor, upserted by `Actor.client` or
+ * the position (argument, result, error, yields, receives, and an actor's constructor, got-or-created by `Actor.client` or
  * created by `Actor.create`), the pair of Schemas (the caller's a number from a string and the callee's a string, the
  * reverse, the same inside a struct, and one Schema on both sides), and where (memory, SQLite). 2 x 7 x 4 x 2, less a
  * function's constructors: 96 cases. Pass 127 found a second hole with it: `Actor.create` encoded its argument with
@@ -78,7 +78,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       : cs.position === "error" ? Effect.fail(calleeValue)
       : cs.position === "yields" ? Ch.fromIterable([calleeValue])
       : Fn.fold(false, (_: boolean, v: unknown) => Cause.Done(saw(v))))
-    const remote = ShemProvider.remote({ functions: [FK] } as never).pipe(Layer.provide(ShemProvider.publish(FC as never)), Layer.provide(impl))
+    const remote = ShemProvider.remote({ functions: [FK] } as never).pipe(Layer.provide(ShemProvider.register(FC as never)), Layer.provide(impl))
     calleeLayer = remote as never
     const c: any = Fn.client(FK)
     const call = Effect.suspend(() =>
@@ -96,8 +96,8 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     const impl = (Actor.implement as any)(DC)({
       ...(make ? { state: callee, init: (a: unknown) => a } : {}),
       methods: {
-        m: cs.position === "yields" ? Child.invocation(DC.methods.m, { on: { start: ({ emit, succeed }: any) => [emit(calleeValue), succeed()] } })
-          : cs.position === "receives" ? Child.invocation(DC.methods.m, { on: { received: ({ input, succeed }: any) => [succeed(saw(input.value))] } })
+        m: cs.position === "yields" ? Child.callee(DC.methods.m, { on: { start: ({ emit, succeed }: any) => [emit(calleeValue), succeed()] } })
+          : cs.position === "receives" ? Child.callee(DC.methods.m, { on: { received: ({ input, succeed }: any) => [succeed(saw(input.value))] } })
           : ({ argument, state, succeed, fail: failWith }: any) =>
             cs.position === "argument" ? [succeed(saw(argument))]
             : cs.position === "result" ? [succeed(calleeValue)]

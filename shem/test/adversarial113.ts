@@ -31,7 +31,7 @@ const W1 = Actor.define("adv113w1", { methods: { watch: { yields: Schema.Number 
 const w1 = Actor.implement(W1)({
   state: Schema.Number, init: () => 0,
   methods: {
-    watch: Child.invocation(W1.methods.watch, {
+    watch: Child.callee(W1.methods.watch, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 150 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
     }),
@@ -97,7 +97,7 @@ const adv1b = (listed: boolean) => silently(Effect.gen(function* () {
 const K2 = Actor.define("adv113k2", { methods: { sum: { receives: Schema.Number, result: Schema.Number } } })
 const k2 = Actor.implement(K2)({
   methods: {
-    sum: Child.invocation(K2.methods.sum, {
+    sum: Child.callee(K2.methods.sum, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
     })
@@ -107,10 +107,10 @@ const P2 = Actor.define("adv113p2", { methods: { go: { result: Schema.Number }, 
 const p2 = Actor.implement(P2)({
   state: Schema.Number, init: () => -1,
   methods: {
-    go: Child.invocation(P2.methods.go, {
+    go: Child.callee(P2.methods.go, {
       children: { s: Child.one(K2.methods.sum), t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.upsert(K2)()), call("t", { millis: 40 })],
+        start: ({ call }) => [call("s", undefined, Actor.idFor(K2)()), call("t", { millis: 40 })],
         done: {
           t: ({ children, send, call }) => [...(children.s ? [send(children.s, 5)] : []), call("u", { millis: 300 })],
           u: ({ children, send }) => children.s ? [send(children.s, 2), send(children.s, 0)] : [],
@@ -122,7 +122,7 @@ const p2 = Actor.implement(P2)({
     poke: ({ state, succeed }) => [succeed(state)],
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
 })
 
 const adv2 = (listed: boolean, how: "restart" | "refused turn") => silently(Effect.gen(function* () {

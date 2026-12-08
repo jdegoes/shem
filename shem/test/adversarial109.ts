@@ -35,7 +35,7 @@ const A1 = Actor.define("adv109a1", { methods: { go: { argument: { how: Schema.S
 const a1 = (Actor.implement(A1) as any)({
   children: { f: Child.many(F1) },
   methods: {
-    go: (Child.invocation as any)(A1.methods.go, {
+    go: (Child.callee as any)(A1.methods.go, {
       state: Schema.String, init: ({ how }: { how: string }) => how, children: { f: Child.one(F1) },
       on: { start: ({ state, call }: any) => [call("f", { how: state })], done: { f: ({ input, succeed }: any) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")] } }
     })
@@ -55,12 +55,12 @@ const adv1 = silently(Effect.scoped(Effect.gen(function* () {
 void systemOf
 
 // ---------------------------------------------------------------- ADV109-2
-// A turn the store refuses keeps the forgotten requests and the timers it made, with a store that cannot list its ids
-// (they are kept all in one entry, `~forgotten` and `~timers`). LocalSystem's transport (internal/local.ts, `send` and
+// A turn the store refuses keeps the triggered requests and the timers it made, with a store that cannot list its ids
+// (they are kept all in one entry, `~triggered` and `~timers`). LocalSystem's transport (internal/local.ts, `send` and
 // `schedule`) writes that one entry inside the turn, before its snapshot; a refused snapshot undid only the per-key
-// entries (`held.undo`), so the request stayed in memory (`forgotten`) and in the entry, never sent, for good; and a
-// restart re-sent it, so a turn the caller heard refused had its forgotten request applied (likewise its timer armed).
-// Found by bookkeeping.ts on real providers (memory-durable that cannot list ids, a forgotten request, refused).
+// entries (`held.undo`), so the request stayed in memory (`triggered`) and in the entry, never sent, for good; and a
+// restart re-sent it, so a turn the caller heard refused had its triggered request applied (likewise its timer armed).
+// Found by bookkeeping.ts on real providers (memory-durable that cannot list ids, a triggered request, refused).
 const B2 = Actor.define("adv109b2", { methods: { note: { argument: { s: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const A2 = Actor.define("adv109a2", { methods: { go: { argument: { what: Schema.String } } } })
 const b2 = Actor.implement(B2)({
@@ -69,22 +69,22 @@ const b2 = Actor.implement(B2)({
 })
 const a2 = (Actor.implement(A2) as any)({
   children: { z: Child.many(Timer.Sleep) },
-  methods: { go: ({ argument, client, call }: any) => argument.what === "forget" ? [client(Actor.upsert(B2)()).note({ s: "from a refused turn" }).forget()] : [call("z", { millis: 30 })] },
-  on: { done: { z: ({ client }: any) => [client(Actor.upsert(B2)()).note({ s: "from a refused turn's timer" }).forget()] } }
+  methods: { go: ({ argument, request, call }: any) => argument.what === "trigger" ? [request(Actor.idFor(B2)()).note({ s: "from a refused turn" }).trigger()] : [call("z", { millis: 30 })] },
+  on: { done: { z: ({ request }: any) => [request(Actor.idFor(B2)()).note({ s: "from a refused turn's timer" }).trigger()] } }
 })
-/** A store that cannot list its ids, refusing (once) the snapshot of adv109a2 whose turn wrote `~forgotten` or `~timers`
+/** A store that cannot list its ids, refusing (once) the snapshot of adv109a2 whose turn wrote `~triggered` or `~timers`
  *  just before it (the turn's held writes come right before its snapshot). */
 const unlisted = () => {
   const m = new Map<string, string>()
   const state = { armed: true, last: "" }
   return { m, state, store: { save: (k: string, v: string) => {
-    const refuse = state.armed && k.startsWith("adv109a2/") && (state.last === "~forgotten" || state.last === "~timers")
+    const refuse = state.armed && k.startsWith("adv109a2/") && (state.last === "~triggered" || state.last === "~timers")
     state.last = k
     if (refuse) { state.armed = false; throw new Error("the store is full") }
     m.set(k, v)
   }, load: (k: string) => m.get(k), saveClients: () => {}, loadClients: () => undefined } }
 }
-const adv2 = (what: "forget" | "timer") => silently(Effect.gen(function* () {
+const adv2 = (what: "trigger" | "timer") => silently(Effect.gen(function* () {
   const { m, store } = unlisted()
   const env = () => (ShemProvider.host as any)(a2, b2).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
   const kept = yield* Effect.scoped(Effect.gen(function* () {
@@ -93,10 +93,10 @@ const adv2 = (what: "forget" | "timer") => silently(Effect.gen(function* () {
     assert.ok(Exit.hasInterrupts(heard), "the refused turn's caller hears interruption")
     yield* Effect.sleep(80)
     const sys = Context.get(ctx, ShemProvider.ShemProvider) as unknown as Record<symbol, Record<string, Map<unknown, unknown>>>
-    return { forgotten: sys[SYSTEM]!["forgotten"]!.size, timers: sys[SYSTEM]!["timers"]!.size }
+    return { triggered: sys[SYSTEM]!["triggered"]!.size, timers: sys[SYSTEM]!["timers"]!.size }
   }))
-  assert.deepEqual(kept, { forgotten: 0, timers: 0 }, "the refused turn's forgotten request or timer stays in memory")
-  for (const k of ["~forgotten", "~timers"]) assert.ok(m.get(k) === undefined || m.get(k) === "[]", `the store keeps ${k}: ${m.get(k)}`)
+  assert.deepEqual(kept, { triggered: 0, timers: 0 }, "the refused turn's triggered request or timer stays in memory")
+  for (const k of ["~triggered", "~timers"]) assert.ok(m.get(k) === undefined || m.get(k) === "[]", `the store keeps ${k}: ${m.get(k)}`)
   // (and a restart applies nothing of the refused turn)
   const log = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
@@ -108,6 +108,6 @@ const adv2 = (what: "forget" | "timer") => silently(Effect.gen(function* () {
 
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV109-1 a function call that fails or dies at once leaves no port in memory (memory provider)", adv1 as never)
-  yield* check("ADV109-2 a refused turn's forgotten request leaves memory and the store, and a restart never applies it (a store that cannot list its ids)", adv2("forget") as never)
+  yield* check("ADV109-2 a refused turn's triggered request leaves memory and the store, and a restart never applies it (a store that cannot list its ids)", adv2("trigger") as never)
   yield* check("ADV109-3 a refused turn's timer leaves memory and the store, and a restart never fires it (a store that cannot list its ids)", adv2("timer") as never)
 })).then(() => process.exit(failed ? 1 : 0))

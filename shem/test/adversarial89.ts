@@ -17,14 +17,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // ---------------------------------------------------------------- ADV89-1
-// Decision 184: steering no turn took survives the end of its prompt and joins the next prompt's first turn; a failed
+// Decision 184: steering no step took survives the end of its prompt and joins the next prompt's first step; a failed
 // prompt's steering goes with it. Decision 186: a prompt that starts while others run starts past the steering given
-// so far. `Harness.servedPrompt` (now internal/bookkeeping.ts) marked a failed prompt's steering as `[0, steers.length)` (`from` is 0 for a failure:
+// so far. `Harness.endedPrompt` (now internal/bookkeeping.ts) marked a failed prompt's steering as `[0, steers.length)` (`from` is 0 for a failure:
 // the failure carries no reply), so it also marks steering given BEFORE the failed prompt started, which it never had.
-// P1 is in its one (last) model turn when `s1` arrives (no turn of P1 takes it); P2 starts while P1 runs, so it starts
-// past `s1`; P2's model fails: `s1` is marked taken. P1 ends last, and `s1` is dropped: no model turn ever sees it
+// P1 is in its one (last) model step when `s1` arrives (no turn of P1 takes it); P2 starts while P1 runs, so it starts
+// past `s1`; P2's model fails: `s1` is marked taken. P1 ends last, and `s1` is dropped: no model step ever sees it
 // (without P2, P3's first turn gets it). Found by the new property suite `test/properties/harness.ts`, shrunk to
-// `prompt steer prompt turn(1,fail)`.
+// `prompt steer prompt step(1,fail)`.
 const turns1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
 const model1 = Model.scripted((a) => {
   const last = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
@@ -44,11 +44,11 @@ const adv1 = check("ADV89-1 a failed prompt does not drop steering given before 
   yield* Fiber.join(p1)
   yield* Ch.runDrain(h.prompt({ text: "P3" }))
   const given = turns1.filter((t) => t.steering.includes("[steering] s1")).length
-  assert.ok(given >= 1, `no model turn saw the steering s1: ${JSON.stringify(turns1)}`)
-}).pipe(Effect.provide(ShemProvider.host(Harness.native()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
+  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(turns1)}`)
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV89-2
-// ADV89-1 in `ClaudeAgent.harness`, which shares the bookkeeping (`Harness.servedPrompt`): P1's run yields no event
+// ADV89-1 in `ClaudeAgent.harness`, which shares the bookkeeping (`Harness.endedPrompt`): P1's run yields no event
 // after `s1` arrives, so it does not take it; P2 starts past it, and its run fails (an error result); `s1` is marked
 // taken by P2's failure and dropped when P1 ends: P3's prompt text does not carry it.
 const prompts2: Array<string> = []
@@ -83,10 +83,10 @@ const adv2 = check("ADV89-2 ClaudeAgent: a failed prompt does not drop steering 
 
 // ---------------------------------------------------------------- ADV89-3
 // Decision 271: a state stored before pass 88 keeps one `sinceCompact`, "read as each open compaction's own". It was
-// read lazily, by key, at the next `served` turn, so it was also given to a compaction that started AFTER the state
+// read lazily, by key, at the next `ended` turn, so it was also given to a compaction that started AFTER the state
 // was stored (and before anything was served since): C1 runs when the old state is stored (`sinceCompact: [kept]`,
 // the exchange added while C1 ran, already in the history); after the upgrade C2 starts and summarizes the history
-// as the root provides it; C1 ends (`servedCompact` kept for C2 the old list, by `compactLists`' fallback); C2 ends
+// as the root provides it; C1 ends (`endedCompact` kept for C2 the old list, by `compactLists`' fallback); C2 ends
 // and writes `[S2, kept]`: `kept` was both summarized and kept after the summary (ADV88-2's duplicate, again). Fixed
 // (pass 89): the old list is migrated once, as each compaction's open at the root's next turn, and a compaction that
 // starts before then summarizes the history without its tail (`summarized`), so the list is its own too.
@@ -94,10 +94,10 @@ const adv3 = check("ADV89-3 an old state's compaction list is not given to a com
   const Old = Schema.Struct({ instructions: Schema.String, ...Bookkeeping.bookkeepingFields })
   // stored before pass 88, while C1 ran: "kept" ended during C1, so it is in the history and C1's list
   const stored = Schema.decodeUnknownSync(Old)({ instructions: "x", history: [{ role: "user", text: "h" }, { role: "user", text: "kept" }], steers: [], sinceCompact: [{ role: "user", text: "kept" }] })
-  // after the upgrade, C2 starts: it summarizes what the native harness's compaction summarizes of the provided state
+  // after the upgrade, C2 starts: it summarizes what the loop harness's compaction summarizes of the provided state
   const summarizedByC2 = Bookkeeping.summarized(stored).map((e) => ("text" in e ? e.text : ""))
-  const afterC1 = Bookkeeping.servedCompact(stored, { ok: true, key: "c1", result: "S1" }, { prompt: {}, compact: { c2: 1 } })
-  const afterC2 = Bookkeeping.servedCompact(afterC1, { ok: true, key: "c2", result: "S2" }, { prompt: {}, compact: {} })
+  const afterC1 = Bookkeeping.endedCompact(stored, { ok: true, key: "c1", result: "S1" }, { prompt: {}, compact: { c2: 1 } })
+  const afterC2 = Bookkeeping.endedCompact(afterC1, { ok: true, key: "c2", result: "S2" }, { prompt: {}, compact: {} })
   const keptAfter = afterC2.history.slice(1).map((e) => ("text" in e ? e.text : ""))
   assert.ok(!keptAfter.some((t) => summarizedByC2.includes(t)), `C2 summarized ${JSON.stringify(summarizedByC2)} and the history keeps after its summary ${JSON.stringify(afterC2.history)}`)
   // and nothing is lost: what C2 did not summarize is kept after its summary

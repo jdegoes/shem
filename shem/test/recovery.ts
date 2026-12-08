@@ -24,7 +24,7 @@ const Order = Actor.define("order", {
 })
 const order = Actor.implement(Order)({
   methods: {
-    place: Child.invocation(Order.methods.place, {
+    place: Child.callee(Order.methods.place, {
       state: Schema.Number,
       init: ({ cents }) => cents,
       children: { charge: Child.one(Charge) },
@@ -33,7 +33,7 @@ const order = Actor.implement(Order)({
         done: { charge: ({ input, succeed }) => [succeed(input.ok ? `paid ${input.result}` : "failed")] }
       }
     }),
-    progress: Child.invocation(Order.methods.progress, {
+    progress: Child.callee(Order.methods.progress, {
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), emit(3), succeed("shipped")] }
     })
   }
@@ -94,10 +94,10 @@ const ledger = Actor.implement(Ledger)({
 const Till = Actor.define("till", { methods: { sell: { argument: { cents: Schema.Number }, result: Schema.Number } } })
 const till = Actor.implement(Till)({
   methods: {
-    sell: Child.invocation(Till.methods.sell, {
+    sell: Child.callee(Till.methods.sell, {
       children: { record: Child.one(Ledger.methods.record) },
       on: {
-        start: ({ state, client }) => [client(Actor.upsert(Ledger)()).record({ cents: state.cents })],
+        start: ({ state, request }) => [request(Actor.idFor(Ledger)()).record({ cents: state.cents })],
         done: { record: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
       }
     })

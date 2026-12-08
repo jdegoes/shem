@@ -22,7 +22,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const G = globalThis
 G.__received ??= new Set()
 G.__errors ??= []
@@ -40,11 +40,11 @@ const par = Actor.implement(Par)({
     yielded: { w: ({ state, input }) => ({ state: [...state, "yielded " + input.value] }) },
     done: { w: ({ state, input }) => ({ state: [...state, "done " + (input.ok ? input.result : "not ok")] }) }
   },
-  methods: { go: ({ call }) => [call("w", 2, Actor.upsert(Src)())], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ call }) => [call("w", 2, Actor.idFor(Src)())], report: ({ state, succeed }) => [succeed(state)] }
 })
 const Sink = Actor.define("drop307fsink", { methods: { take: { receives: Schema.Number, result: Schema.Number } } })
 const sink = Actor.implement(Sink)({
-  methods: { take: Child.invocation(Sink.methods.take, { on: { received: ({ input, succeed }) => { G.__received.add(input.value); return [succeed(input.value)] } } }) }
+  methods: { take: Child.callee(Sink.methods.take, { on: { received: ({ input, succeed }) => { G.__received.add(input.value); return [succeed(input.value)] } } }) }
 })
 const Snd = Actor.define("drop307fsnd", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
 const snd = Actor.implement(Snd)({
@@ -56,9 +56,9 @@ const snd = Actor.implement(Snd)({
       s: ({ state, input }) => ({ state: [...state, "done " + (input.ok ? input.result : "not ok")] })
     }
   },
-  methods: { go: ({ call }) => [call("s", undefined, Actor.upsert(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ call }) => [call("s", undefined, Actor.idFor(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
 })
-const served = serve({ actors: [src, par, sink, snd] })
+const hosted = host({ actors: [src, par, sink, snd] })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // (the hold: which element to hold, and whether to evict its receiver first)
 G.__hold ??= { direction: "", evict: false, held: false, endSeen: false, released: false, evicted: false }
@@ -67,7 +67,7 @@ const late = (to, wire) => wire.t === "element" && wire.value === 2 && (
   H().direction === "yield to a parent" ? wire.toCaller && to.kind === "actor"
     : H().direction === "send to a request" ? !wire.toCaller && to.kind === "actor"
       : wire.toCaller && to.kind === "client")
-export class ShemActor extends served.ShemActor {
+export class ShemActor extends hosted.ShemActor {
   constructor(state, env) { super(state, env); this.__state = state; this.__env = env }
   async fetch(request) {
     const path = new URL(request.url).pathname
@@ -114,7 +114,7 @@ export default {
     if (url.pathname === "/__setup") { const b = await request.json(); G.__hold = { direction: b.direction, evict: b.evict, held: false, endSeen: false, released: false, evicted: false }; G.__received.clear(); G.__errors.length = 0; return new Response("set") }
     if (url.pathname === "/__state") return new Response(JSON.stringify({ hold: G.__hold, received: [...G.__received], errors: G.__errors }))
     if (url.pathname === "/__dump") return env.SHEM.get(env.SHEM.idFromName(url.searchParams.get("name"))).fetch("https://shem/__dump", { method: "POST", body: "{}" })
-    return served.worker.fetch(request, env)
+    return hosted.worker.fetch(request, env)
   }
 }
 `
@@ -131,7 +131,7 @@ const RESTARTS = ["no eviction", "receiver evicted between the end and the eleme
 const rows = DIRECTIONS.flatMap((direction) => RESTARTS.filter((r) => direction !== "yield to a call" || r === "no eviction").map((restart) => ({ direction, restart })))
 const seen = new Map([...DIRECTIONS, ...RESTARTS].map((s) => [s, 0]))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const U = encodeURIComponent("upsert:")
+const U = encodeURIComponent("arg:")
 
 /** What an object's storage still holds of streams that have all ended: should be nothing. */
 const leftovers = (name, entries) => {
@@ -170,7 +170,7 @@ try {
       const r = await post(`/drop307fsrc/${U}/feed`, String(2))
       const lines = r.text.split("\n").filter((l) => l !== "")
       if (JSON.stringify(lines) !== JSON.stringify(['{"element":1}', '{"result":2}'])) wrong.push(`the caller heard ${JSON.stringify(lines)}, not [{"element":1}, {"result":2}]`)
-      objects.push("drop307fsrc/upsert:")
+      objects.push("drop307fsrc/arg:")
     } else {
       // (a fresh pair per case: Par and Snd keep their reports, so each case reads its own)
       const [p, c] = row.direction === "yield to a parent" ? ["drop307fpar", "drop307fsrc"] : ["drop307fsnd", "drop307fsink"]
@@ -181,7 +181,7 @@ try {
       const report = JSON.parse((await post(`/${p}/${U}/report`)).text).slice(before.length)
       const want = row.direction === "yield to a parent" ? ["yielded 1", "done 2"] : ["done 1"]
       if (JSON.stringify(report) !== JSON.stringify(want)) wrong.push(`the ${p === "drop307fpar" ? "parent" : "sender"} heard ${JSON.stringify(report)}, not ${JSON.stringify(want)}`)
-      objects.push(`${p}/upsert:`, `${c}/upsert:`)
+      objects.push(`${p}/arg:`, `${c}/arg:`)
     }
     await sleep(200)
     const state = JSON.parse((await post("/__state")).text)

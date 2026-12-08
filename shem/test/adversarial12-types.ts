@@ -15,8 +15,8 @@ const Shop = Actor.define("shop12", { methods: { buy: { argument: { item: Schema
 // 1. (Incomplete, decision 193.) The overlap tests decide a generic name only
 //    when its constraint is a pattern disjoint from the other name
 //    (`price.${string}`). Every regression so far uses such a pattern; with
-//    the plainest constraint, `N extends string`, `IsFunctionNeed` cannot
-//    tell `[N & ("create:…" | "shem.…")] extends [never]`, so the need stays
+//    the plainest constraint, `N extends string`, `IsFunctionRequirement` cannot
+//    tell `[N & ("create:…" | "shem.…")] extends [never]`, so the requirement stays
 //    a deferred conditional that no `Fn.implement(F)` discharges.
 //    (a) A helper that defines a function, calls it from an actor and
 //        implements it cannot host the actor.
@@ -24,7 +24,7 @@ export const hostCallerOfStringName = <const N extends string>(name: N) => {
   const Price = Fn.define(name, { argument: { item: Schema.String }, result: Schema.Number })
   const shop = Actor.implement(Shop)({
     methods: {
-      buy: Child.invocation(Shop.methods.buy, {
+      buy: Child.callee(Shop.methods.buy, {
         children: { price: Child.one(Price) },
         on: {
           start: ({ state, call }) => [call("price", { item: state.item })],
@@ -37,26 +37,26 @@ export const hostCallerOfStringName = <const N extends string>(name: N) => {
   const layer: Layer.Layer<any, never, never> = ShemProvider.host(shop).pipe(Layer.provide(Fn.implement(Price)(() => Effect.succeed(1))), Layer.provide(ShemProvider.memory))
   return layer
 }
-//    (b) The same for a native harness whose tool the helper defines.
+//    (b) The same for a loop harness whose tool the helper defines.
 export const runHarnessWithStringName = <const N extends string>(name: N) => {
   const F = Fn.define(name, { argument: { x: Schema.Number }, result: Schema.Number })
   // rejects a correct program: the harness, its tool implemented, the model, the memory provider
-  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.native({ tools: [F], workspaceTools: false })).pipe(Layer.provide(Fn.implement(F)(({ x }) => Effect.succeed(x))), Layer.provide(model), Layer.provide(ShemProvider.memory))
+  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.loop({ tools: [F], workspaceTools: false })).pipe(Layer.provide(Fn.implement(F)(({ x }) => Effect.succeed(x))), Layer.provide(model), Layer.provide(ShemProvider.memory))
   return layer
 }
 //    (c) Its owner test, `[O & ""] extends [never]`, cannot tell an actor
 //        named `N extends string` from a function: a request by id to a
-//        method of the helper's actor becomes a need `Fn.Available<"get", …>`
-//        that no Layer provides (calls to actors by id are not needs).
+//        method of the helper's actor becomes a requirement `Fn.Available<"get", …>`
+//        that no Layer provides (calls to actors by id are not requirements).
 export const hostCallerOfStringActor = <const N extends string>(name: N) => {
   const Svc = Actor.define(name, { methods: { get: { result: Schema.Number } } })
   const Caller = Actor.define("caller12", { methods: { run: { argument: { id: Actor.idSchema(Svc) }, result: Schema.Number } } })
   const caller = Actor.implement(Caller)({
     methods: {
-      run: Child.invocation(Caller.methods.run, {
+      run: Child.callee(Caller.methods.run, {
         children: { get: Child.one(Svc.methods.get) },
         on: {
-          start: ({ state, client }) => [client(state.id).get()],
+          start: ({ state, request }) => [request(state.id).get()],
           done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
         }
       })
@@ -78,58 +78,58 @@ export const hostCallerOfStringActor = <const N extends string>(name: N) => {
 //    reduce; with any `string` the duplicate requirement stays unresolved.)
 export const runStringNamedWithWorkspace = <const N extends `reviewer.${string}`>(name: N) => {
   // a named harness (its name a pattern of its own) and the workspace, the model, the memory provider
-  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.native({ as: Harness.named(name) }), Workspace.files).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
+  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.loop({ as: Harness.named(name) }), Workspace.files).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
   return layer
 }
 export const mcpServeStringNamedAndOther = <const N extends `tool.${string}`>(name: N) => {
   const F = Fn.define(name, { argument: { x: Schema.Number }, result: Schema.Number })
-  // two functions served, both implemented (the helper's name a pattern of its own)
+  // two functions hosted, both implemented (the helper's name a pattern of its own)
   const layer: Layer.Layer<never, never, McpServer.McpServer> = Mcp.serve(F, Other).pipe(Layer.provide(Fn.implement(F)(({ x }) => Effect.succeed(x))), Layer.provide(other))
   return layer
 }
 
-// 3. (Regression, decision 193.) A native harness keys its function slots by
+// 3. (Regression, decision 193.) A loop harness keys its function slots by
 //    place, `keyof Ts & `${number}``, which is never for an array type: tools
 //    given as an array (or a spread into the list) add no function slots, so
 //    the harness needs none of them. Before, slots were keyed from
 //    `Ts[number]`, which an array has. The guide's own `Mcp.tools` example,
-//    `Harness.native({ tools: mcp.definitions })`, now runs without
+//    `Harness.loop({ tools: mcp.definitions })`, now runs without
 //    `mcp.layer`.
 const Price12 = Fn.define("price12", { argument: { item: Schema.String }, result: Schema.Number })
 const priceTools: ReadonlyArray<typeof Price12> = [Price12]
 export const hostHarnessWithArrayTools = () => {
   // @ts-expect-error the harness's tool price12 is not implemented
-  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.native({ tools: priceTools, workspaceTools: false })).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
+  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.loop({ tools: priceTools, workspaceTools: false })).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
   return layer
 }
 export const hostHarnessWithSpreadTools = () => {
   // @ts-expect-error the harness's tool price12 is not implemented
-  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.native({ tools: [...priceTools, Other], workspaceTools: false })).pipe(Layer.provide(model), Layer.provide(other), Layer.provide(ShemProvider.memory))
+  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.loop({ tools: [...priceTools, Other], workspaceTools: false })).pipe(Layer.provide(model), Layer.provide(other), Layer.provide(ShemProvider.memory))
   return layer
 }
 export const hostHarnessWithMcpTools = (mcp: Mcp.Tools) => {
   // @ts-expect-error the MCP tools' Layer is not provided
-  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.native({ tools: mcp.definitions })).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
+  const layer: Layer.Layer<any, never, never> = ShemProvider.host(Harness.loop({ tools: mcp.definitions })).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
   return layer
 }
 
-// 4. `client(id)` with an id that carries no definition offers the methods
+// 4. `request(id)` with an id that carries no definition offers the methods
 //    of the children awaiting that actor type (`RefFromSlots<S, N>`, testing
 //    `owner extends N`). For an id of either of two types
 //    (`Actor.Id<"a12"> | Actor.Id<"b12">`, so N is `"a12" | "b12"`), a child
-//    awaiting only `a12.get` makes `client(id).get()` an output (`Routed`);
+//    awaiting only `a12.get` makes `request(id).get()` an output (`Routed`);
 //    when the id is a `b12`, no child awaits `b12.get` (the runtime routes by
-//    the id's actor and name), and what the handler returns is `{ forget }`,
+//    the id's actor and name), and what the handler returns is `{ trigger }`,
 //    not an output: the request is not made.
 const A12 = Actor.define("a12", { methods: { get: { result: Schema.Number } } })
 const Runner = Actor.define("runner12", { methods: { run: { result: Schema.Number } } })
 export const clientOfEitherId = (id: Actor.Id<"a12"> | Actor.Id<"b12">) => Actor.implement(Runner)({
   methods: {
-    run: Child.invocation(Runner.methods.run, {
+    run: Child.callee(Runner.methods.run, {
       children: { get: Child.one(A12.methods.get) },
       on: {
-        // @ts-expect-error no child awaits b12.get: only `.forget()` is allowed
-        start: ({ client }) => [client(id).get()],
+        // @ts-expect-error no child awaits b12.get: only `.trigger()` is allowed
+        start: ({ request }) => [request(id).get()],
         done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
       }
     })

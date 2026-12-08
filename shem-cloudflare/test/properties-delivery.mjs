@@ -1,7 +1,7 @@
 // Property suite: delivery on the Cloudflare provider, under Miniflare (the Cloudflare half of
 // code/shem/test/properties/delivery.ts, decisions 289 and 293). A handler sender's turns send by every kind a handler
-// has (`forget`, `request`, `reply`, `emit`, `timer`), and Effect code by every kind a client has (`call`, `trigger`,
-// `schedule(at)` past, now and 60 ms ahead, through `Http.provider` over the Worker), each stamped with its sender's
+// has (`trigger`, `request`, `reply`, `emit`, `timer`), and Effect code by every kind a client has (`call`, `trigger`,
+// `triggerAt(at)` past, now and 60 ms ahead, through `Http.provider` over the Worker), each stamped with its sender's
 // sequence number; the receiver logs what it applies. For each (sender, receiver) pair, in any order (decision 293: no
 // order between messages): each send applied once (at least once where a restart or an eviction may re-run it), none
 // lost; each reply, and each of a child's elements. Perturbations: none, Miniflare restarted over its persisted
@@ -15,7 +15,7 @@
 // Pass 107 adds two sections: the restart point as a shape (an eviction before persist, after persist before deliver,
 // mid-outbox, after deliver before ack, or during recovery, by classifying the objects' storage writes, then recovered
 // in place or with Miniflare restarted over its storage), and the callee to its caller (delivery.ts's `ordcallee` and
-// `ordback`: forgotten requests, requests, elements and the reply or failure, judged by delivery.ts's own
+// `ordback`: triggered requests, requests, elements and the reply or failure, judged by delivery.ts's own
 // `judgeBack`). Every failure fails the file.
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, SHEM_ORDERING_CASE=<case JSON> (one case),
 // SHEM_ORDERING_RP_CASE / SHEM_ORDERING_BACK_CASE=<case JSON>, SHEM_ORDERING_ONLY=main|restart|callee.
@@ -51,10 +51,10 @@ const workerOut = join(dir, "worker.mjs")
 await build({
   stdin: { contents: `import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 ${makeDefinitionsJs}
 const { recv, send, backRecv, backer } = makeDefinitions(Schema, Actor, Child, Timer)
-const served = serve({ actors: [recv, send, backRecv, backer] })
+const hosted = host({ actors: [recv, send, backRecv, backer] })
 // (pass 107: an eviction at a named restart point, POINT, by the sender's and receiver's names, SENDER and RECEIVER:
 // - before persist: the sender's first commit applying another object's wire (a from: key) is refused, evicted first;
 // - after persist before deliver: that commit lands, then the object is evicted (its outbox not yet sent);
@@ -104,10 +104,10 @@ const cutting = (storage, state, env) => new Proxy(storage, { get: (t, k) => {
   if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(cutting(txn, state, env)), ...r)
   return v.bind(t)
 } })
-export class ShemActor extends served.ShemActor {
+export class ShemActor extends hosted.ShemActor {
   constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? cutting(t.storage, t, env) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
 }
-export default served.worker
+export default hosted.worker
 `, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: workerOut, external: ["cloudflare:*"], logLevel: "error"
 })
@@ -119,8 +119,8 @@ const { Recv, Send, Back } = new Function("Schema", "Actor", "Child", "Timer", `
 
 const { dimension, combinations, rng, pick, seedOf } = shapes
 const WHERE = ["Cloudflare", "Cloudflare restarted", "Cloudflare evicted"]
-const HKINDS = ["forget", "request", "reply", "emit", "timer"]
-const FXKINDS = ["none", "call", "trigger", "schedule-past", "schedule-now", "schedule-future"]
+const HKINDS = ["trigger", "request", "reply", "emit", "timer"]
+const FXKINDS = ["none", "call", "trigger", "triggerAt-past", "triggerAt-now", "triggerAt-future"]
 const dims = [
   dimension("where", WHERE), dimension("first handler send", HKINDS), dimension("second handler send", HKINDS),
   dimension("handler turns", ["one turn", "two turns"]), dimension("first fx send", FXKINDS), dimension("second fx send", FXKINDS)
@@ -151,12 +151,12 @@ const onWorker = async (c) => {
   const scope = Effect.runSync(Scope.make())
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Recv, Send] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => mf.dispatchFetch(input, init) })), Layer.provide(Logger.layer([]))), scope))
   const run = (e, what, otherwise) => Effect.runPromise(Effect.provide(Effect.timeout(e, "10 seconds"), ctx)).catch((x) => { troubles.push(`${what}: ${String(x).split("\n")[0].slice(0, 200)}`); return otherwise })
-  // (Http.provider's triggers and scheduled calls are sent from this process, not durably (its guide): they are let go
+  // (Http.provider's triggers and calls triggered at a time are sent from this process, not durably (its guide): they are let go
   // out before Miniflare stops, so a restart tests the Worker's durability, not the client's)
   const restart = async () => { await sleep(AHEAD + 150); await mf.dispose(); mf = make(persist, false) }
   try {
     // (the handler sender started fire and forget, awaited until the Worker answers 202: the object has it, durably)
-    const key = encodeURIComponent(`upsert:${JSON.stringify({ r: rid })}`)
+    const key = encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)
     const g = await mf.dispatchFetch(`http://shem/ordsend/${key}/go`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify({ plan: c.plan }) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
     if (!g.startsWith("202")) troubles.push(`go: ${g.slice(0, 200)}`)
     const fx = []
@@ -164,11 +164,11 @@ const onWorker = async (c) => {
     for (const [seq, kind] of c.fx.entries()) {
       if (c.restartAfter !== undefined && steps++ === c.restartAfter) await restart()
       const issued = Date.now()
-      const at = kind === "schedule-past" ? new Date(issued - 5000) : kind === "schedule-now" ? new Date(issued) : kind === "schedule-future" ? new Date(issued + AHEAD) : undefined
+      const at = kind === "triggerAt-past" ? new Date(issued - 5000) : kind === "triggerAt-now" ? new Date(issued) : kind === "triggerAt-future" ? new Date(issued + AHEAD) : undefined
       const arg = { from: "fx", seq }
-      // (scheduled calls wait in the client's process: kept in it until they are sent)
-      if (kind.startsWith("schedule")) {
-        await run(Actor.client(Recv)({ r: rid }).mark.schedule(at, arg), `fx ${seq} (${kind})`)
+      // (calls triggered at a time wait in the client's process: kept in it until they are sent)
+      if (kind.startsWith("triggerAt")) {
+        await run(Actor.client(Recv)({ r: rid }).mark.triggerAt(at, arg), `fx ${seq} (${kind})`)
       } else await run(Effect.suspend(() => { const m = Actor.client(Recv)({ r: rid }); return kind === "call" ? m.mark(arg) : m.mark.trigger(arg) }), `fx ${seq} (${kind})`)
       fx.push({ seq, kind, issued, due: at === undefined ? issued : Math.max(issued, at.getTime()), ...(at ? { at: at.getTime() } : {}) })
     }
@@ -211,7 +211,7 @@ const atPoint = async (point, sender, receiver, restarted, start, read, done) =>
     return { x, troubles }
   } finally { await Effect.runPromise(Scope.close(scope, Exit.void)); await mf.dispose(); rmSync(persist, { recursive: true, force: true }) }
 }
-const post = (mf, actor, rid, method, body) => mf.dispatchFetch(`http://shem/${actor}/${encodeURIComponent(`upsert:${JSON.stringify({ r: rid })}`)}/${method}`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify(body) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
+const post = (mf, actor, rid, method, body) => mf.dispatchFetch(`http://shem/${actor}/${encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)}/${method}`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify(body) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
 
 // delivery across a restart point: the handler sender's sends
 const rpDims = [dimension("restart point", POINTS), dimension("after the eviction", ["recovered in place", "Miniflare restarted"]),
@@ -233,8 +233,8 @@ const rpRun = async (c) => {
 const rpBucket = () => undefined
 const showRp = (c) => `Cloudflare evicted ${c.point}${c.restarted ? ", then Miniflare restarted" : ""}: turns ${c.plan.map((t) => `[${t.join(" ")}]`).join(" ")}\n    as JSON: ${JSON.stringify(c)}`
 
-// the callee to its caller: forgets, requests and elements, then a reply or a failure
-const CKINDS = ["forget", "request", "element"]
+// the callee to its caller: triggers, requests and elements, then a reply or a failure
+const CKINDS = ["trigger", "request", "element"]
 const backDims = [dimension("where", ["Cloudflare", "Cloudflare restarted", "Cloudflare evicted at a point"]), dimension("first callee send", CKINDS), dimension("second callee send", CKINDS),
   dimension("callee turns", ["one turn", "two turns"]), dimension("end", ["reply", "failure"]), dimension("restart point", POINTS)]
 const backCases = () => combinations(backDims, 0, r).map((row) => {
@@ -327,7 +327,7 @@ try {
     }
     if (part === undefined || part === "restart") await section("delivery on Cloudflare across a restart point: evicted before persist, after persist, mid-outbox, after deliver or during recovery (then recovered, or Miniflare restarted); each send at least once, none lost",
       rpDims, rpCases, async (c) => { const why = await rpRun(c); return why === undefined ? undefined : { why, bucket: rpBucket(c, why) } }, showRp)
-    if (part === undefined || part === "callee") await section("delivery on Cloudflare, the callee to its caller: forgotten requests, requests, elements and the reply or failure each arrive, none lost, nothing never sent",
+    if (part === undefined || part === "callee") await section("delivery on Cloudflare, the callee to its caller: triggered requests, requests, elements and the reply or failure each arrive, none lost, nothing never sent",
       backDims, backCases, backWhy, showBackCf)
     console.error = saved
     if (part !== undefined && part !== "main") process.exit(failed ? 1 : 0)

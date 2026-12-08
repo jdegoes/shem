@@ -8,10 +8,10 @@ Worker that serves Shem's HTTP routes. It lives in `shem-cloudflare`
 and is tested on Miniflare (workerd, locally).
 
 ```ts title="src/worker.ts"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 import { counter, desk, price } from "./app.js"
 
-const { ShemActor, worker } = serve({
+const { ShemActor, worker } = host({
   actors: [counter, desk], functions: price })
 export { ShemActor }
 export default worker
@@ -48,7 +48,7 @@ idempotency key.
 
 ## Serving
 
-`serve` takes `actors` and `functions`, and refuses any other key. It
+`host` takes `actors` and `functions`, and refuses any other key. It
 returns the Durable Object class `ShemActor` and the `worker` to export.
 
 Its types check that the program is whole: `functions` implements every
@@ -57,7 +57,7 @@ among `actors`, since every actor type lives in this Worker's one
 namespace.
 
 :::caution[Calls the types cannot see]
-A call an actor forgets (`.forget()`) leaves no trace in its types, and
+A call an actor triggers (`.trigger()`) leaves no trace in its types, and
 neither does a harness's workspace. Serve the actor types such calls reach
 yourself: `Workspace.files` beside a harness whose instances have a
 workspace.
@@ -84,7 +84,7 @@ the abort, and a deployed Worker sees a client's disconnect only with the
 
 ## Workspaces and harnesses
 
-A harness runs here: its model turns are streaming function calls. A
+A harness runs here: its model steps are streaming function calls. A
 Worker has no shell, so a harness with a workspace uses `Workspace.files`,
 whose files are the workspace object's storage. For a real shell, reach a
 sandbox with `WorkspaceRemote`; see [Workspaces](/docs/guides/workspaces/).

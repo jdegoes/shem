@@ -59,11 +59,11 @@ const adv401 = check("ADV40-1 ClaudeAgent: a result naming only `user_message_uu
 }) as never)
 
 // ---------------------------------------------------------------- ADV40-2
-// The native harness answers every tool call of a turn before the next model turn (settle), as providers
+// The loop harness answers every tool call of a turn before the next model step (settle), as providers
 // require: an assistant tool call with no tool result after it is refused by the Anthropic and OpenAI APIs
 // (a 400: "tool_use ids were found without tool_result blocks"). The `finish` call of a structured prompt is
 // the exception: (a) a finish that does not match its Schema is answered, but the turn's other calls are
-// neither run nor answered, so the very next model turn of the prompt carries a dangling call; (b) a finish
+// neither run nor answered, so the very next model step of the prompt carries a dangling call; (b) a finish
 // that matches ends the prompt with that call unanswered in the transcript, which joins the history, so every
 // later prompt sends it. Checked here as the provider would: each call in what the model is sent has its result.
 const Echo = Fn.define("echo", { description: "Echo", argument: { text: Schema.String }, result: Schema.String })
@@ -72,16 +72,16 @@ const dangling = (messages: ReadonlyArray<Model.Entry>): Array<string> => {
   const answered = new Set(messages.flatMap((m) => m.role === "tool" ? [m.id] : []))
   return messages.flatMap((m) => m.role === "assistant" ? m.calls.filter((c) => !answered.has(c.id)).map((c) => `${c.name}#${c.id}`) : [])
 }
-const harnessWith = (reply: (a: Model.TurnArgument, n: number) => Model.TurnReply) => {
+const harnessWith = (reply: (a: Model.StepArgument, n: number) => Model.StepReply) => {
   let n = 0
   const unanswered: Array<string> = []
   const model = Model.scripted((a) => { unanswered.push(...dangling(a.messages)); return reply(a, n++) })
-  const env = ShemProvider.host(Harness.native({ tools: [Echo], workspaceTools: false, contextFiles: [] })).pipe(
+  const env = ShemProvider.host(Harness.loop({ tools: [Echo], workspaceTools: false, contextFiles: [] })).pipe(
     Layer.provide(Layer.merge(model, echo)), Layer.provideMerge(ShemProvider.memory))
   return { env, unanswered }
 }
 const Verdict = Schema.Struct({ score: Schema.Number })
-const adv402a = check("ADV40-2a Harness.native: a `finish` that does not match its Schema leaves no other call of its turn unanswered (the retry turn's messages answer every call)", Effect.gen(function* () {
+const adv402a = check("ADV40-2a Harness.loop: a `finish` that does not match its Schema leaves no other call of its turn unanswered (the retry turn's messages answer every call)", Effect.gen(function* () {
   const { env, unanswered } = harnessWith((_a, n) => n === 0
     ? { text: "", calls: [{ id: "c1", name: "echo", params: { text: "hi" } }, { id: "c2", name: "finish", params: { score: "high" } }] }
     : { text: "", calls: [{ id: "c3", name: "finish", params: { score: 1 } }] })
@@ -91,7 +91,7 @@ const adv402a = check("ADV40-2a Harness.native: a `finish` that does not match i
   }).pipe(Effect.provide(env)) as Effect.Effect<void>)
   assert.deepEqual(unanswered, [])
 }) as never)
-const adv402b = check("ADV40-2b Harness.native: a structured prompt's `finish` call does not stay unanswered in the history the next prompt sends", Effect.gen(function* () {
+const adv402b = check("ADV40-2b Harness.loop: a structured prompt's `finish` call does not stay unanswered in the history the next prompt sends", Effect.gen(function* () {
   const { env, unanswered } = harnessWith((a) => a.tools.some((t) => t.name === "finish")
     ? { text: "", calls: [{ id: "f1", name: "finish", params: { score: 1 } }] }
     : { text: "fine" })

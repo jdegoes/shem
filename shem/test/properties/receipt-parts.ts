@@ -44,10 +44,10 @@ const R = Actor.define("prparts", {
 const later = { t: Child.one(Timer.Sleep) }
 const r = Actor.implement(R)({
   methods: {
-    count: Child.invocation(R.methods.count, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
-    label: Child.invocation(R.methods.label, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed("seven")] } } }),
-    nums: Child.invocation(R.methods.nums, { children: later, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
-    words: Child.invocation(R.methods.words, { children: later, on: { start: ({ call, emit }) => [emit("a"), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
+    count: Child.callee(R.methods.count, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
+    label: Child.callee(R.methods.label, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed("seven")] } } }),
+    nums: Child.callee(R.methods.nums, { children: later, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
+    words: Child.callee(R.methods.words, { children: later, on: { start: ({ call, emit }) => [emit("a"), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
   }
 })
 /** What each method's invocation ends with: its elements and its result. */
@@ -69,7 +69,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
   return Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env)
     const c = Actor.client(R)()
-    const submit: Effect.Effect<{ readonly actor: Actor.Id<string>; readonly handle: string }, never, Actor.ClientNeeds<typeof R>> =
+    const submit: Effect.Effect<{ readonly actor: Actor.Id<string>; readonly handle: string }, never, Actor.ClientRequirements<typeof R>> =
       cs.handle === "count" ? c.count.submit() : cs.handle === "label" ? c.label.submit() : cs.handle === "nums" ? c.nums.submit() : c.words.submit()
     const submitted = yield* Effect.provide(submit, ctx)
     if (cs.when === "after it ended") yield* Effect.sleep("300 millis")

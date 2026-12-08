@@ -1,7 +1,7 @@
 /**
  * Property suite: per-actor consistency on Effect Cluster (its in-process TestRunner), the Cluster half of
  * code/shem/test/properties/consistency.ts (pass 109, decision 293). Many messages in flight to one actor, by every
- * kind (call, trigger, schedule past, now and ahead, submit, a handler's request and forgotten request, a timer, a
+ * kind (call, trigger, triggerAt past, now and ahead, submit, a handler's request and triggered request, a timer, a
  * stream's element, a function's answer), from one sender, k senders, the actor itself, or mixed, on a one-turn method,
  * a multi-turn invocation, a turn that throws, or a turn whose snapshot the store refuses; also with the runner and
  * provider rebuilt over the same storage while messages are in flight. The final log and every answer must fit one

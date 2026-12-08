@@ -17,7 +17,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 
 // ---------------------------------------------------------------- ADV62-1
 // Decision 243: "One takes nothing check (`takesNothingOf`: void or undefined, or a union of them) for every route
-// and tool: ... the native harness and the model". The harness's tool spec still reads its own copy of the old check:
+// and tool: ... the loop harness and the model". The harness's tool spec still reads its own copy of the old check:
 // `spec` (Harness.ts:213) wraps an argument in `{ value }` when `wrapsValue` says so, and `wrapsValue`
 // (internal/tools.ts:156) returns false only for an AST tagged `Void` or `Undefined`; a `void | undefined` union falls
 // through to its JSON Schema, whose root has no `type: "object"`, so it is wrapped. The model is then told the tool
@@ -29,10 +29,10 @@ const ToolVU = Fn.define("adv62toolvu", { argument: VU, result: Schema.String })
 const ToolVoid = Fn.define("adv62toolvoid", { result: Schema.String })
 const toolVU = Fn.implement(ToolVU)(() => Effect.succeed("vu"))
 const toolVoid = Fn.implement(ToolVoid)(() => Effect.succeed("void"))
-const adv1 = check("ADV62-1 Harness.native: a tool whose argument is void | undefined is offered taking nothing, as a void one is", Effect.gen(function* () {
+const adv1 = check("ADV62-1 Harness.loop: a tool whose argument is void | undefined is offered taking nothing, as a void one is", Effect.gen(function* () {
   let seen: ReadonlyArray<Model.ToolSpec> | undefined
   const model = Model.scripted((a) => { seen ??= a.tools; return { text: "done" } })
-  const env = ShemProvider.host(Harness.native({ tools: [ToolVU, ToolVoid], workspaceTools: false })).pipe(
+  const env = ShemProvider.host(Harness.loop({ tools: [ToolVU, ToolVoid], workspaceTools: false })).pipe(
     Layer.provide(Layer.mergeAll(model, toolVU, toolVoid)), Layer.provideMerge(ShemProvider.memory))
   yield* (Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "", workspace: null })
@@ -55,7 +55,7 @@ const adv1 = check("ADV62-1 Harness.native: a tool whose argument is void | unde
 const Nap = Actor.define("adv62nap", { methods: { go: { argument: Schema.Number, result: Schema.String } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    go: Child.invocation(Nap.methods.go, {
+    go: Child.callee(Nap.methods.go, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("fired")] } }
     })
@@ -65,7 +65,7 @@ const adv2 = check("ADV62-2 TestRuntime: a sleep started after the test clock ad
   const year = 365.25 * 24 * 3600 * 1000
   const rt = new TestRuntime().register(nap)
   rt.advance(120 * year)                               // the test's clock: 120 years on
-  rt.invoke(Actor.upsert(Nap)(), Nap.methods.go, 60 * year); rt.run()
+  rt.invoke(Actor.idFor(Nap)(), Nap.methods.go, 60 * year); rt.run()
   // the host's verdict for a sleep starting then: its due time is past its last timer, so it is never scheduled
   const hostNeverSchedules = !(Date.now() + 120 * year + 60 * year < Date.UTC(2189, 0, 1))
   const scheduled = rt.timers.size

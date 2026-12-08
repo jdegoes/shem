@@ -15,13 +15,13 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Cause, Effect, Schema } from "effect"
 import { Actor, Child, Fn, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Sum = Fn.define("sum113cf", { receives: Schema.Number, result: Schema.Number })
 const sum = Fn.implement(Sum)(() => { globalThis.__runs = (globalThis.__runs ?? 0) + 1; return Fn.fold(0, (total, n) => n === 0 ? Cause.Done(total) : total + n) })
 const Adder = Actor.define("adder113cf", { methods: { go: { result: Schema.Number }, poke: { result: Schema.Number } } })
 const adder = Actor.implement(Adder)({
   methods: {
-    go: Child.invocation(Adder.methods.go, {
+    go: Child.callee(Adder.methods.go, {
       children: { s: Child.one(Sum), t1: Child.one(Timer.Sleep), t2: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("s", undefined), call("t1", { millis: 50 })],
@@ -38,13 +38,13 @@ const adder = Actor.implement(Adder)({
 const Front = Actor.define("front113cf", { methods: { go: { result: Schema.Number } } })
 const front = Actor.implement(Front)({
   methods: {
-    go: Child.invocation(Front.methods.go, {
+    go: Child.callee(Front.methods.go, {
       children: { a: Child.one(Adder.methods.go) },
-      on: { start: ({ call }) => [call("a", undefined, Actor.upsert(Adder)())], done: { a: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ call }) => [call("a", undefined, Actor.idFor(Adder)())], done: { a: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
   }
 })
-const served = serve({ actors: [adder, front], functions: sum })
+const hosted = host({ actors: [adder, front], functions: sum })
 // (the adder's storage refuses one snapshot write, once armed: the poke's)
 const refusing = (storage) => new Proxy(storage, { get: (t, k) => {
   const v = Reflect.get(t, k, t)
@@ -56,7 +56,7 @@ const refusing = (storage) => new Proxy(storage, { get: (t, k) => {
   if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(refusing(txn)), ...r)
   return v.bind(t)
 } })
-export class ShemActor extends served.ShemActor {
+export class ShemActor extends hosted.ShemActor {
   constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? refusing(t.storage) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
 }
 export default {
@@ -64,7 +64,7 @@ export default {
     const path = new URL(request.url).pathname
     if (path === "/arm") { globalThis.__arm = true; return new Response("armed") }
     if (path === "/runs") return new Response(JSON.stringify({ runs: globalThis.__runs ?? 0, refused: globalThis.__refused === true }))
-    return served.worker.fetch(request, env)
+    return hosted.worker.fetch(request, env)
   }
 }
 `
@@ -94,11 +94,11 @@ const saved = console.error
 try {
   console.error = () => {}
   await check("ADV113-CF1 a turn the storage refused does not run again a function call still running in its object", async () => {
-    const going = post(`/front113cf/${encodeURIComponent("upsert:")}/go`, "", 20000)
+    const going = post(`/front113cf/${encodeURIComponent("arg:")}/go`, "", 20000)
     await new Promise((r) => setTimeout(r, 250))
     await post("/arm", "")
-    const poked = await post(`/adder113cf/${encodeURIComponent("upsert:")}/poke`, "")
-    const poked2 = await post(`/adder113cf/${encodeURIComponent("upsert:")}/poke`, "")
+    const poked = await post(`/adder113cf/${encodeURIComponent("arg:")}/poke`, "")
+    const poked2 = await post(`/adder113cf/${encodeURIComponent("arg:")}/poke`, "")
     const got = await going
     const runs = await post("/runs", "")
     assert.equal(got, "200 7", `the function call's total: ${got}`)

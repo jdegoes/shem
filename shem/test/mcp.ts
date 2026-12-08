@@ -1,5 +1,5 @@
 // MCP both ways through Effect AI: Shem functions served as MCP tools, and
-// an MCP server's tools imported as ambient Shem functions. Also: function
+// an MCP server's tools imported as registered Shem functions. Also: function
 // implementations run in spans named after their functions.
 import assert from "node:assert/strict"
 import { Effect, Layer, Schema } from "effect"
@@ -24,17 +24,17 @@ const program = Effect.scoped(Effect.gen(function* () {
   assert.equal(JSON.stringify(called).includes("3"), true)
   ok("MC1 Shem functions served as MCP tools (Effect AI's McpServer)")
 
-  // M2. Import: the server's tools become ambient functions of another provider.
+  // M2. Import: the server's tools become registered functions of another provider.
   yield* Effect.gen(function* () {
-    const names = yield* Mcp.publish(client)
+    const names = yield* Mcp.register(client)
     assert.deepEqual(names, ["price"])
-    const ambient = yield* ShemProvider.ambient
-    assert.deepEqual(ambient.functions.map((f) => f.name), ["price"])
-    assert.equal(yield* ambient.call("price", { item: "coffee" }), 6)
+    const registry = yield* ShemProvider.registry
+    assert.deepEqual(registry.functions.map((f) => f.name), ["price"])
+    assert.equal(yield* registry.call("price", { item: "coffee" }), 6)
   }).pipe(Effect.provide(ShemProvider.memory))
-  ok("MC2 an MCP server's tools imported as ambient Shem functions")
+  ok("MC2 an MCP server's tools imported as registered Shem functions")
 
-  // M4. An MCP server's tools in a native harness: definitions and their Layer.
+  // M4. An MCP server's tools in a loop harness: definitions and their Layer.
   const mcp = yield* Mcp.tools(client)
   const model = Model.scripted((a) => a.messages.some((m) => m.role === "tool")
     ? { text: `costs ${(a.messages.find((m) => m.role === "tool") as { result: unknown }).result}` }
@@ -42,10 +42,10 @@ const program = Effect.scoped(Effect.gen(function* () {
   const reply = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Price things.", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "What does matcha cost?" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: mcp.definitions, workspaceTools: false }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: mcp.definitions, workspaceTools: false }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)), Layer.provideMerge(ShemProvider.memory))))
   assert.equal(reply.text, "costs 6")
-  ok("MC4 an MCP server's tools as a native harness's tools")
+  ok("MC4 an MCP server's tools as a loop harness's tools")
 
   // M3. Spans: a function's implementation runs in a span named after it.
   assert.equal(yield* Fn.client(Probe)().pipe(Effect.provide(probe)), "probe")

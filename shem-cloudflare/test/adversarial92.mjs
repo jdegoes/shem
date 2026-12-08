@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Workspace } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV92-CF1: an actor's whole host snapshot is one storage value (\`entries.host\` in ShemActor.deliver), and a
 // Durable Object's storage refuses a value over its limit (2 MB on SQLite-backed objects, as Miniflare runs them:
 // SQLITE_TOOBIG; 128 KiB on KV-backed ones). The refused put rejects inside \`serial\`, after \`host.receive\` has
@@ -25,16 +25,16 @@ import { serve } from "./shem-cloudflare.js"
 const Copier = Actor.define("copier", { methods: { copy: { argument: { name: Schema.String, content: Schema.String }, result: Schema.String } } })
 const copier = Actor.implement(Copier)({
   methods: {
-    copy: Child.invocation(Copier.methods.copy, {
+    copy: Child.callee(Copier.methods.copy, {
       children: { write: Child.one(Workspace.Workspace.methods.write) },
       on: {
-        start: ({ state, client }) => [client(Actor.upsert(Workspace.Workspace)({ name: state.name })).write({ path: "copy", content: state.content })],
+        start: ({ state, request }) => [request(Actor.idFor(Workspace.Workspace)({ name: state.name })).write({ path: "copy", content: state.content })],
         done: { write: ({ input, succeed }) => [succeed(input.ok ? "copied" : "failed")] }
       }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [Workspace.files, copier] })
+const { ShemActor, worker } = host({ actors: [Workspace.files, copier] })
 export { ShemActor }
 export default worker
 `
@@ -66,7 +66,7 @@ const call = async (actor, key, method, argument) => {
 
 try {
   await check("ADV92-CF1 an actor whose state outgrows one storage value keeps answering (Workspace.files with two 1.2 MB files)", async () => {
-    const key = "upsert:" + JSON.stringify({ name: `big-${Date.now()}` })
+    const key = "arg:" + JSON.stringify({ name: `big-${Date.now()}` })
     assert.match(await call("workspace", key, "write", { path: "a", content: "a".repeat(1_200_000) }), /^200 .*Success/, "the first 1.2 MB write")
     const second = await call("workspace", key, "write", { path: "b", content: "b".repeat(1_200_000) })
     const listed = await call("workspace", key, "list", { path: "" })
@@ -84,9 +84,9 @@ try {
   })
   await check("ADV92-CF2 a request carrying a large argument leaves its sender (a 2.5 MB write from another actor)", async () => {
     const name = `copy-${Date.now()}`
-    const copied = await call("copier", "upsert:", "copy", { name, content: "c".repeat(2_500_000) })
+    const copied = await call("copier", "arg:", "copy", { name, content: "c".repeat(2_500_000) })
     assert.match(copied, /^200 .*copied/, `the copier: ${copied}`)
-    const read = await call("workspace", "upsert:" + JSON.stringify({ name }), "read", { path: "copy" })
+    const read = await call("workspace", "arg:" + JSON.stringify({ name }), "read", { path: "copy" })
     assert.ok(read.startsWith('200 {"_tag":"Success","value":"cccc'), `the workspace: ${read.slice(0, 80)}`)
   })
 } finally { await mf.dispose() }

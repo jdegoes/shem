@@ -45,13 +45,13 @@ const adv1 = check("ADV63-1 WorkspaceMemory: writing the workspace itself on a f
 
 // ---------------------------------------------------------------- ADV63-2
 // Decision 245: a union definition's constructor call gives a void member the others' constructor (it takes any, as
-// its `Schema.Void` does). The upsert keyed it as `upsert:null`, another actor than the `upsert:` named with none.
+// its `Schema.Void` does). The argument keyed it as `arg:null`, another actor than the `arg:` named with none.
 const CV63 = Actor.define("cv63r", { methods: { go: { result: Schema.Number } } })
 const DA63 = Actor.define("da63r", { make: { a: Schema.Number }, methods: { go: { result: Schema.Number } } })
-const adv2 = check("ADV63-2 Actor.upsert: a void constructor given a value keys as one given none", Effect.sync(() => {
+const adv2 = check("ADV63-2 Actor.idFor: a void constructor given a value keys as one given none", Effect.sync(() => {
   const pick = (c: boolean) => c ? CV63 : DA63
-  const given = Actor.upsert(pick(true))({ a: 1 })
-  const none = Actor.upsert(CV63)()
+  const given = Actor.idFor(pick(true))({ a: 1 })
+  const none = Actor.idFor(CV63)()
   assert.equal(given.key, none.key)
 }))
 

@@ -23,22 +23,22 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // clock moves only by `advance`) it lasts its 200 ms.
 const busy = (ms: number) => { const t = performance.now(); while (performance.now() - t < ms) { /* busy */ } }
 const Worker79 = Actor.define("adv79worker", { methods: { work: { argument: Schema.Number, result: Schema.Number } } })
-// (a handler runs a few times per turn, decide and effects: each run here takes 0.5 ms, a delivery about 2.5 ms)
+// (a handler runs a few times per turn, decide and outputs: each run here takes 0.5 ms, a delivery about 2.5 ms)
 const worker79 = Actor.implement(Worker79)({ methods: { work: ({ argument, succeed }) => { busy(0.5); return [succeed(argument)] } } })
 const N = 150
 const Chain = Actor.define("adv79chain", { methods: { go: { result: Schema.Number } } })
 const chain = Actor.implement(Chain)({
   methods: {
-    go: Child.invocation(Chain.methods.go, {
+    go: Child.callee(Chain.methods.go, {
       state: Schema.Struct({ n: Schema.Number, at: Schema.Number }), init: () => ({ n: 0, at: 0 }),
       children: { w: Child.one(Worker79.methods.work), t: Child.one(Timer.Sleep) },
       on: {
         // one call after another, all in one delivery burst; after the last, a 200 ms sleep
-        start: ({ call }) => [call("w", 0, Actor.upsert(Worker79)())],
+        start: ({ call }) => [call("w", 0, Actor.idFor(Worker79)())],
         done: {
           w: ({ state, call }) => state.n + 1 === N
             ? { state: { n: N, at: Date.now() }, do: [call("t", { millis: 200 })] }
-            : { state: { ...state, n: state.n + 1 }, do: [call("w", state.n + 1, Actor.upsert(Worker79)())] },
+            : { state: { ...state, n: state.n + 1 }, do: [call("w", state.n + 1, Actor.idFor(Worker79)())] },
           // how long the sleep lasted
           t: ({ state, succeed }) => [succeed(Date.now() - state.at)]
         }
@@ -62,15 +62,15 @@ const Svc79r = Actor.define("svc79r", { methods: { quiet: { result: Schema.Numbe
 const Price79r = Fn.define("price79r", { argument: { item: Schema.String }, result: Schema.Number })
 const Ticks79r = Fn.define("ticks79r", { yields: Schema.Number })
 const adv2 = check("ADV79-2 a received or yielded handler for what its node never carries is refused when built", Effect.sync(() => {
-  assert.throws(() => Child.invocation(Svc79r.methods.quiet, { on: { received: () => [] } }), /on\.received would never run/)
-  assert.throws(() => Child.request(Price79r, { on: { received: () => [] } }), /on\.received would never run/)
+  assert.throws(() => Child.callee(Svc79r.methods.quiet, { on: { received: () => [] } }), /on\.received would never run/)
+  assert.throws(() => Child.caller(Price79r, { on: { received: () => [] } }), /on\.received would never run/)
   // (`yielded` for a child that emits nothing is let be since the type-grammar suite: on a slot typed as a union it
   // is meant for the member that emits, decision 216's reasoning; it never runs)
-  Child.request(Price79r, { children: { p: Child.one(Price79r) }, on: { yielded: { p: () => [] } } })
+  Child.caller(Price79r, { children: { p: Child.one(Price79r) }, on: { yielded: { p: () => [] } } })
   // (those that can run are accepted)
-  Child.invocation(Svc79r.methods.feed, { on: { received: () => [] } })
-  Child.request(Ticks79r, { on: { received: () => [] } })
-  Child.request(Price79r, { children: { t: Child.one(Ticks79r) }, on: { yielded: { t: () => [] } } })
+  Child.callee(Svc79r.methods.feed, { on: { received: () => [] } })
+  Child.caller(Ticks79r, { on: { received: () => [] } })
+  Child.caller(Price79r, { children: { t: Child.one(Ticks79r) }, on: { yielded: { t: () => [] } } })
 }))
 
 Effect.runPromise(Effect.gen(function* () {

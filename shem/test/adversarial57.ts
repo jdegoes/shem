@@ -20,27 +20,27 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // (`this.endFrom(me, { id }, Interrupt, false)`) BEFORE its Remove turn purges the queued openings, and a queued
 // opening's route is open from the moment it was requested. A provider's host purges those openings first
 // (host.ts `crashed` -> `turnOnce(Remove, opened)` deletes their `outgoing`), so it tells their callees nothing.
-// Here the invocation opens [c, b]: c's opening turn (its request node's start) throws, and b, a call to an upsert
-// actor that is not running (TestRuntime starts it only at b's opening), gets an `Ended` delivered to an actor that
+// Here the invocation opens [c, b]: c's opening turn (its request node's start) throws, and b, a call to an actor for an
+// argument that is not running (TestRuntime starts it only at b's opening), gets an `Ended` delivered to an actor that
 // does not exist: `step` reads `this.running.get(key)!` as undefined and reports two spurious crashes
-// ("p57b/upsert:: a handler crashed: TypeError ..."). Memory reports only the real crash.
+// ("p57b/arg:: a handler crashed: TypeError ..."). Memory reports only the real crash.
 const W = Actor.define("p57w", { methods: { wait: {} } })
-const w = Actor.implement(W)({ methods: { wait: Child.invocation(W.methods.wait, {} as never) } } as never)
+const w = Actor.implement(W)({ methods: { wait: Child.callee(W.methods.wait, {} as never) } } as never)
 const B = Actor.define("p57b", { methods: { ping: {} } })
 const b = Actor.implement(B)({ methods: { ping: ({ succeed }: any) => [succeed()] } } as never)
 const A = Actor.define("p57a", { methods: { go: {} } })
-const crashy = Child.request(W.methods.wait, { on: { start: () => { throw new Error("boom") } } } as never)
+const crashy = Child.caller(W.methods.wait, { on: { start: () => { throw new Error("boom") } } } as never)
 const a = Actor.implement(A)({
   methods: {
-    go: Child.invocation(A.methods.go, {
+    go: Child.callee(A.methods.go, {
       children: { c: Child.one(crashy as never), b: Child.one(B.methods.ping) },
-      on: { start: ({ call }: any) => [call("c", undefined, Actor.upsert(W)()), call("b", undefined, Actor.upsert(B)())] }
+      on: { start: ({ call }: any) => [call("c", undefined, Actor.idFor(W)()), call("b", undefined, Actor.idFor(B)())] }
     } as never)
   }
 } as never)
 const adv1 = check("ADV57-1 TestRuntime: a crash interrupts no request still waiting to open (never sent), as a provider's host, so it reports no crash of an actor that never started", Effect.gen(function* () {
   const rt = new TestRuntime().register(a as never).register(b as never).register(w as never)
-  rt.invoke(Actor.upsert(A)() as never, A.methods.go as never, undefined as never)
+  rt.invoke(Actor.idFor(A)() as never, A.methods.go as never, undefined as never)
   rt.run()
   // memory: the same step; its defects are logged (captured here)
   const logged: Array<string> = []

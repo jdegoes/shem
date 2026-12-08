@@ -1,7 +1,7 @@
 /**
  * Adversarial checks, pass 114, on Effect Cluster: a submitted invocation's record (the `ShemCall` entity's elements
  * and end, under `~call/` in Shem's store) when the store refuses one of its writes once. The store-refusal property
- * (test/properties-limits.ts) refuses an actor's snapshot, a creation's record, a timer's turn or mark, a forgotten
+ * (test/properties-limits.ts) refuses an actor's snapshot, a creation's record, a timer's turn or mark, a triggered
  * request's turn and a submission's callee record, never the record a receipt reads. Prints `ok - <name>` or
  * `not ok - <name>` per check; any failure exits non-zero.
  */
@@ -22,7 +22,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const W = Actor.define("adv114cw", { methods: { watch: { yields: Schema.Number, result: Schema.String } } })
 const w = Actor.implement(W)({
   methods: {
-    watch: Child.invocation(W.methods.watch, {
+    watch: Child.callee(W.methods.watch, {
       state: Schema.Number, init: () => 0,
       children: { t: Child.one(Timer.Sleep) },
       on: {

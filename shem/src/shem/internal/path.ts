@@ -1,5 +1,5 @@
 /**
- * An actor key as a URL path segment. Keys are JSON (`upsert:{...}`), and some
+ * An actor key as a URL path segment. Keys are JSON (`arg:{...}`), and some
  * gateways refuse a decoded path holding `/`, `\` or a control character
  * (Golem's: "unsafe-path"), whatever its percent-encoding: such a key, or one
  * starting with `~`, travels as `~` and its UTF-8 in base64url. Every router

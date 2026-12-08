@@ -40,7 +40,7 @@ export const methodClientOfUnion = (c: boolean, mc: Actor.MessageClient<Actor.Me
 const V1 = Actor.define("v1u24", { methods: { go: { result: Schema.Number } } })
 export const omittedConstructorArgument = (c: boolean) => Effect.gen(function* () {
   // @ts-expect-error the definition may be d1u24, whose constructor takes { a }
-  Actor.upsert(c ? V1 : D1)()
+  Actor.idFor(c ? V1 : D1)()
   // @ts-expect-error the definition may be d1u24, whose constructor takes { a }
   Actor.client(c ? V1 : D1)()
   // @ts-expect-error the definition may be d1u24, whose constructor takes { a }
@@ -58,15 +58,15 @@ export const createChildOfUnion = (c: boolean) => Actor.implement(P)({
     call("mk", { a: 1 })] }
 })
 
-// 5. In a handler, `client(id)` with an id typed by a union definition (as
+// 5. In a handler, `request(id)` with an id typed by a union definition (as
 //    `Actor.idSchema(c ? G1 : G2)` decodes) merges a method both share into
 //    one request taking either argument (`RefFromDef` infers one union
 //    signature).
 declare const idU: Schema.Schema.Type<ReturnType<typeof Actor.idSchema<typeof G1 | typeof G2>>>
 export const clientOfUnionId = Actor.implement(P)({
-  methods: { run: ({ client, succeed }) => [
+  methods: { run: ({ request, succeed }) => [
     // @ts-expect-error the actor may be g2u24, whose go takes { s }
-    client(idU).go({ n: 1 }).forget(),
+    request(idU).go({ n: 1 }).trigger(),
     succeed()] }
 })
 

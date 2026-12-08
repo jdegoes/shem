@@ -29,7 +29,7 @@ const PROTO = /the record's prototype is set/
 await check("ADV121-1 children written { __proto__: child } in an invocation child are refused when given (they built, and the call hung)", () =>
   refused("the invocation child", () => Actor.implement(D)({
     // @ts-expect-error refused by the types since pass 121
-    methods: { go: Child.invocation(D.methods.go, {
+    methods: { go: Child.callee(D.methods.go, {
       children: { __proto__: Child.one(G) },
       on: { start: ({ call }) => [call("__proto__", 1)], done: { __proto__: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } }) }
   }), PROTO))
@@ -38,7 +38,7 @@ await check("ADV121-2 children written { __proto__: child } at the actor, in a r
   // @ts-expect-error refused by the types since pass 121
   refused("the actor", () => Actor.implement(D)({ children: { __proto__: Child.one(G) }, methods: { go: ({ succeed }) => [succeed(1)] } }), PROTO)
   // @ts-expect-error refused by the types since pass 121
-  refused("the request node", () => Child.request(G, { children: { __proto__: Child.many(G) } }), PROTO)
+  refused("the request node", () => Child.caller(G, { children: { __proto__: Child.many(G) } }), PROTO)
   // @ts-expect-error refused by the types since pass 121
   refused("the modes", () => Child.modes({ __proto__: Child.mode({ result: Schema.String }), idle: Schema.Null }), PROTO)
 })
@@ -48,7 +48,7 @@ await check("ADV121-3 a method written { __proto__: … } in Actor.define is ref
   refused("the definition", () => Actor.define("adv121m", { methods: { __proto__: { result: Schema.Number }, other: { result: Schema.Number } } }), /may not be "__proto__"/))
 
 const cfg: Fn.Token<{ readonly k: number }> = {}
-await check("ADV121-5 a uses record written { __proto__: token } is refused when given (the child used nothing, and read its scope's prototype)", () =>
+await check("ADV121-5 a uses record written { __proto__: token } is refused when given (the child used nothing, and read its provided record's prototype)", () =>
   // @ts-expect-error refused by the types since pass 121
   refused("the mode node", () => Child.mode({ uses: { __proto__: cfg }, on: { start: () => [] } }), /uses: the record's prototype is set/))
 
@@ -57,7 +57,7 @@ await check("ADV121-4 a child under an own key __proto__ (untyped) still builds 
   const children: Record<string, unknown> = {}
   Object.defineProperty(children, "__proto__", { value: Child.one(G), enumerable: true, writable: true, configurable: true })
   const impl = Actor.implement(D)({
-    methods: { go: Child.invocation(D.methods.go, {
+    methods: { go: Child.callee(D.methods.go, {
       children,
       on: { start: ({ call }: any) => [call("__proto__", 1)], done: Object.defineProperty({}, "__proto__", { value: ({ input, succeed }: any) => input.ok ? [succeed(input.result)] : [], enumerable: true }) } } as never) }
   } as never)

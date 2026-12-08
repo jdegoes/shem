@@ -19,21 +19,21 @@ const ending = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "success"
   : { errors: e.cause.reasons.filter(Cause.isFailReason).map((r) => r.error), died: e.cause.reasons.some(Cause.isDieReason) }
 
 // ---------------------------------------------------------------- ADV51-1
-// `Model.withBudget`: "a refused spend fails the turn with "budget exceeded"". A spend that is not refused but
+// `Model.withBudget`: "a refused spend fails the step with "budget exceeded"". A spend that is not refused but
 // dies (a defect: `Budget.memory`'s "not an amount", Golem's `budget` turning a `QuotaHostError` into a defect on
 // purpose) is turned into that typed failure too: Model.ts `withBudget` runs `Effect.exit(budget.spend(...))` and
 // answers `Ch.fail("budget exceeded")` for every non-success exit, so a broken quota service or a misconfigured
-// `perTurn` reads as an exhausted budget (a harness prompt fails "budget exceeded", nothing is reported as a defect).
-const adv1 = check("ADV51-1 Model.withBudget: a spend that dies (a defect, not a refusal) is a defect of the turn, not \"budget exceeded\"", Effect.gen(function* () {
+// `perStep` reads as an exhausted budget (a harness prompt fails "budget exceeded", nothing is reported as a defect).
+const adv1 = check("ADV51-1 Model.withBudget: a spend that dies (a defect, not a refusal) is a defect of the step, not \"budget exceeded\"", Effect.gen(function* () {
   // a Budget whose quota service is broken: spend dies (as Golem's `budget` makes a QuotaHostError die)
   const broken = Layer.succeed(Budget.Budget, {
     spend: () => Effect.die(new Error("quota host unreachable")),
     remaining: () => Effect.succeed(Option.none())
   })
-  const model = Model.scripted(() => ({ text: "hi" })).pipe(Model.withBudget({ resource: "turns", perTurn: 1 }), Layer.provide(broken))
+  const model = Model.scripted(() => ({ text: "hi" })).pipe(Model.withBudget({ resource: "steps", perStep: 1 }), Layer.provide(broken))
   const exit = yield* (Effect.gen(function* () {
-    const turn = Fn.client(Model.Turn)
-    return yield* Effect.exit(Ch.runDrain(turn({ system: "", messages: [], tools: [] })))
+    const step = Fn.client(Model.Step)
+    return yield* Effect.exit(Ch.runDrain(step({ system: "", messages: [], tools: [] })))
   }).pipe(Effect.provide(model)) as Effect.Effect<Exit.Exit<unknown, unknown>>)
   assert.deepEqual(ending(exit), { errors: [], died: true })
 }) as never)

@@ -53,13 +53,13 @@ const par = Actor.implement(Par)({
     yielded: { w: ({ state, input }) => ({ state: [...state, `yielded ${input.value}`] }) },
     done: { w: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] }) }
   },
-  methods: { go: ({ call }) => [call("w", 2, Actor.upsert(Src)())], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ call }) => [call("w", 2, Actor.idFor(Src)())], report: ({ state, succeed }) => [succeed(state)] }
 })
 const Sink = Actor.define("drop307sink", { methods: { take: { receives: Schema.Number, result: Schema.Number } } })
 const sink = Actor.implement(Sink)({
   methods: {
     // (it ends on the first element it receives: the second arrives after the end)
-    take: Child.invocation(Sink.methods.take, { on: { received: ({ input, succeed }) => { RECEIVED.add(input.value); return [succeed(input.value)] } } })
+    take: Child.callee(Sink.methods.take, { on: { received: ({ input, succeed }) => { RECEIVED.add(input.value); return [succeed(input.value)] } } })
   }
 })
 const Snd = Actor.define("drop307snd", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
@@ -73,7 +73,7 @@ const snd = Actor.implement(Snd)({
       s: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] })
     }
   },
-  methods: { go: ({ call }) => [call("s", undefined, Actor.upsert(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ call }) => [call("s", undefined, Actor.idFor(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
 })
 
 // ---------------------------------------------------------------- the shapes
@@ -146,7 +146,7 @@ const leftovers = (sys: LocalSystem, store: StoreSvc | undefined): Array<string>
   for (const id of store.ids?.() ?? []) {
     const v = store.load(id)
     if (v === undefined || v === "") continue
-    if (id.startsWith("~timer/") || id.startsWith("~forgotten/")) { out.push(`the store keeps ${id}`); continue }
+    if (id.startsWith("~timer/") || id.startsWith("~triggered/")) { out.push(`the store keeps ${id}`); continue }
     if (id.startsWith("~") || id.startsWith("shem-init:")) continue
     const saved = JSON.parse(v) as Record<string, unknown>
     for (const k of ["got", "gotIn", "emitted", "sent", "toClients"]) if (saved[k] !== undefined) out.push(`${id}'s snapshot keeps ${k}: ${JSON.stringify(saved[k])}`)
@@ -239,11 +239,11 @@ const onTestRuntime = (d: Direction): Array<string> => {
   q.deliver = (to, message, front, guard) => {
     if (!released && held === undefined && message._tag === "Element" && message.value === 2) { held = [to, message, front, guard]; return }
     original(to, message, front, guard)
-    if (!released && held !== undefined && message._tag === "Ended") { released = true; original(...held) }
+    if (!released && held !== undefined && message._tag === "Closed") { released = true; original(...held) }
   }
-  const id = d === "yield to a parent" ? Actor.upsert(Par)() : Actor.upsert(Snd)()
-  if (d === "yield to a parent") rt.invoke(Actor.upsert(Par)(), Par.methods.go, undefined)
-  else rt.invoke(Actor.upsert(Snd)(), Snd.methods.go, undefined)
+  const id = d === "yield to a parent" ? Actor.idFor(Par)() : Actor.idFor(Snd)()
+  if (d === "yield to a parent") rt.invoke(Actor.idFor(Par)(), Par.methods.go, undefined)
+  else rt.invoke(Actor.idFor(Snd)(), Snd.methods.go, undefined)
   rt.run()
   rt.advance(0)
   rt.run()

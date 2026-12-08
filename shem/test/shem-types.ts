@@ -21,7 +21,7 @@ export const shop = Actor.implement(Shop)({
   // @ts-expect-error the constructor input is a number
   init: (n: string) => n.length,
   methods: {
-    quote: Child.invocation(Shop.methods.quote, {
+    quote: Child.callee(Shop.methods.quote, {
       state: Schema.String,
       init: (item) => item,
       children: { price: Child.one(Price), wait: Child.one(Clock.methods.wait), mode: Child.modes({ idle: Schema.Struct({ since: Schema.Number }), waiting: Clock.methods.wait }) },
@@ -29,14 +29,14 @@ export const shop = Actor.implement(Shop)({
         start: ({ state, call, enter }) => [
           call("price", state),
           // @ts-expect-error a function request names no actor
-          call("price", state, Actor.upsert(Clock)(null)),
-          call("wait", null, Actor.upsert(Clock)(null)),
+          call("price", state, Actor.idFor(Clock)(null)),
+          call("wait", null, Actor.idFor(Clock)(null)),
           // @ts-expect-error a request to an actor's method names the actor
           call("wait", null),
           // @ts-expect-error the actor id must be a clock's
-          call("wait", null, Actor.upsert(Other)(null)),
+          call("wait", null, Actor.idFor(Other)(null)),
           enter("mode", "idle", { since: 0 }),
-          enter("mode", "waiting", null, Actor.upsert(Clock)(null)),
+          enter("mode", "waiting", null, Actor.idFor(Clock)(null)),
           // @ts-expect-error a mode's argument is typed
           enter("mode", "idle", { since: "now" })
         ],
@@ -77,26 +77,26 @@ export const shop = Actor.implement(Shop)({
 // @ts-expect-error outputs are opaque: only the operations build them
 export const forged: Out = { _tag: "End" }
 
-const relay = Child.request(Price, {
+const relay = Child.caller(Price, {
   uses: { caller: Fn.incoming(Shop.methods.quote) },
   on: { done: {} }
 })
 // @ts-expect-error a linked child needs `startWith`
-export const noStart = Child.invocation(Shop.methods.quote, { children: { price: Child.linked(Price) } })
+export const noStart = Child.callee(Shop.methods.quote, { children: { price: Child.linked(Price) } })
 // @ts-expect-error property 'provides' is missing: relay uses { caller }
-export const unprovided = Child.invocation(Shop.methods.quote, { children: { r: Child.linked(relay) }, startWith: { r: () => "tea" } })
-export const linkedActor = Child.invocation(Shop.methods.quote, {
+export const unprovided = Child.callee(Shop.methods.quote, { children: { r: Child.linked(relay) }, startWith: { r: () => "tea" } })
+export const linkedActor = Child.callee(Shop.methods.quote, {
   children: { w: Child.linked(Clock.methods.wait) },
   // @ts-expect-error a linked request to an actor's method starts with { to, argument }
   startWith: { w: () => null }
 })
 
-// Ids: upsert is pure and typed by the constructor; create is a request.
+// Ids: idFor is pure and typed by the constructor; create is a request.
 const Counter = Actor.define("counter", { make: Schema.Struct({ start: Schema.Number }), methods: { next: { argument: Schema.Null, result: Schema.Number } } })
-export const u = Actor.upsert(Counter)({ start: 1 })
+export const u = Actor.idFor(Counter)({ start: 1 })
 // @ts-expect-error the constructor input is { start: number }
-export const badUpsert = Actor.upsert(Counter)({ begin: 1 })
-export const maker = Child.invocation(Shop.methods.count, {
+export const badIdFor = Actor.idFor(Counter)({ begin: 1 })
+export const maker = Child.callee(Shop.methods.count, {
   children: { make: Child.one(Actor.create(Counter)), next: Child.one(Counter.methods.next) },
   on: {
     start: ({ call }) => [

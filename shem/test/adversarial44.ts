@@ -22,17 +22,17 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // relay is built from the callee's `yields` Schema by `make` directly, unchecked.
 const Ticker = Actor.define("adv44ticker", { methods: { tick: { yields: Schema.Void, result: Schema.Number } } })
 const ticker = Actor.implement(Ticker)({
-  methods: { tick: Child.invocation(Ticker.methods.tick, { on: { start: ({ emit, succeed }: any) => [emit(undefined), emit(undefined), emit(undefined), succeed(3)] } } as never) }
+  methods: { tick: Child.callee(Ticker.methods.tick, { on: { start: ({ emit, succeed }: any) => [emit(undefined), emit(undefined), emit(undefined), succeed(3)] } } as never) }
 } as never)
 const Counter = Actor.define("adv44counter", { methods: { count: { result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
   methods: {
-    count: Child.invocation(Counter.methods.count, {
+    count: Child.callee(Counter.methods.count, {
       state: Schema.Number,
       init: () => 0,
       children: { t: Child.one(Ticker.methods.tick) },
       on: {
-        start: ({ client }: any) => [client(Actor.upsert(Ticker)()).tick()],
+        start: ({ request }: any) => [request(Actor.idFor(Ticker)()).tick()],
         yielded: { t: ({ state }: any) => ({ state: state + 1 }) },
         done: { t: ({ state, succeed }: any) => [succeed(state)] }
       }
@@ -41,7 +41,7 @@ const counter = Actor.implement(Counter)({
 } as never)
 const adv1 = check("ADV44-1 a relayed void element reaches the parent's yielded handler (TestRuntime and memory)", Effect.gen(function* () {
   const rt = new TestRuntime().register(ticker as never).register(counter as never)
-  const rtN = yield* ((rt.messageClient(Counter as never, Actor.upsert(Counter)() as never) as any)({ _tag: "count", argument: undefined }) as Effect.Effect<number>)
+  const rtN = yield* ((rt.messageClient(Counter as never, Actor.idFor(Counter)() as never) as any)({ _tag: "count", argument: undefined }) as Effect.Effect<number>)
   const memN = yield* (Effect.gen(function* () {
     const c = Actor.client(Counter)()
     return yield* (c as any).count() as Effect.Effect<number>
@@ -65,21 +65,21 @@ const Stop = Fn.define("adv44.stop", { argument: { who: Schema.String } })
 const Gone = Actor.define("adv44gone", { methods: { go: {} } })
 const gone = Actor.implement(Gone)({
   methods: {
-    go: Child.invocation(Gone.methods.go, {
+    go: Child.callee(Gone.methods.go, {
       provides: ({ caller }: any) => ({ inv: caller }),
       children: {
-        a: Child.one(Child.request(Stop as never, { uses: { inv: {} }, on: { start: ({ scope, interrupt }: any) => [interrupt(scope.inv)] } } as never)),
+        a: Child.one(Child.caller(Stop as never, { uses: { inv: {} }, on: { start: ({ provided, interrupt }: any) => [interrupt(provided.inv)] } } as never)),
         h: Child.one(Hits.methods.hit)
       },
-      on: { start: ({ call, client }: any) => [call("a", { who: "a" }), client(Actor.upsert(Hits)()).hit()] }
+      on: { start: ({ call, request }: any) => [call("a", { who: "a" }), request(Actor.idFor(Hits)()).hit()] }
     } as never)
   }
 } as never)
 const adv2 = check("ADV44-2 a call whose requester is gone before it opens is not sent (memory as TestRuntime)", Effect.gen(function* () {
   const rt = new TestRuntime().register(hits as never).register(gone as never).provide(Stop as never, (() => ({ ok: true, result: undefined })) as never)
-  yield* Effect.exit((rt.messageClient(Gone as never, Actor.upsert(Gone)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
+  yield* Effect.exit((rt.messageClient(Gone as never, Actor.idFor(Gone)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
   rt.run()
-  const rtN = yield* ((rt.messageClient(Hits as never, Actor.upsert(Hits)() as never) as any)({ _tag: "count", argument: undefined }) as Effect.Effect<number>)
+  const rtN = yield* ((rt.messageClient(Hits as never, Actor.idFor(Hits)() as never) as any)({ _tag: "count", argument: undefined }) as Effect.Effect<number>)
   const stop = Fn.implement(Stop)(() => Effect.void)
   const memN = yield* (Effect.gen(function* () {
     yield* Effect.exit((Actor.client(Gone)() as any).go() as Effect.Effect<unknown, unknown>)
@@ -90,8 +90,8 @@ const adv2 = check("ADV44-2 a call whose requester is gone before it opens is no
 }) as never)
 
 // ---------------------------------------------------------------- ADV44-3
-// A forgotten request (`.forget()`) carries its argument as the value it is: the engine's `Forget` keeps only
-// the name (node.ts `clientFor`), and the host sends `o.request.argument` unencoded ("a forgotten request has no
+// A triggered request (`.trigger()`) carries its argument as the value it is: the engine's `Trigger` keeps only
+// the name (node.ts `requestFor`), and the host sends `o.request.argument` unencoded ("a triggered request has no
 // child, so no Schema here", host.ts `plan`). The callee decodes it as JSON through its Schema, so an argument
 // whose JSON form differs from its value (a Date, an Option, a number from a string) does not decode: a defect,
 // and the call is dropped. TestRuntime runs it (its `Invoked` round-trips the message through the Schema).
@@ -103,13 +103,13 @@ const notes = Actor.implement(Notes)({
 } as never)
 const Sender = Actor.define("adv44sender", { methods: { go: {} } })
 const sender = Actor.implement(Sender)({
-  methods: { go: ({ client }: any) => [client(Actor.upsert(Notes)()).note({ at: new Date(7) }).forget()] }
+  methods: { go: ({ request }: any) => [request(Actor.idFor(Notes)()).note({ at: new Date(7) }).trigger()] }
 } as never)
-const adv3 = check("ADV44-3 a forgotten call whose argument's JSON differs from its value runs (memory as TestRuntime)", Effect.gen(function* () {
+const adv3 = check("ADV44-3 a triggered call whose argument's JSON differs from its value runs (memory as TestRuntime)", Effect.gen(function* () {
   const rt = new TestRuntime().register(notes as never).register(sender as never)
-  yield* ((rt.messageClient(Sender as never, Actor.upsert(Sender)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown>)
+  yield* ((rt.messageClient(Sender as never, Actor.idFor(Sender)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown>)
   rt.run()
-  const rtN = yield* ((rt.messageClient(Notes as never, Actor.upsert(Notes)() as never) as any)({ _tag: "seen", argument: undefined }) as Effect.Effect<number>)
+  const rtN = yield* ((rt.messageClient(Notes as never, Actor.idFor(Notes)() as never) as any)({ _tag: "seen", argument: undefined }) as Effect.Effect<number>)
   const memN = yield* (Effect.gen(function* () {
     yield* (Actor.client(Sender)() as any).go() as Effect.Effect<unknown>
     yield* Effect.sleep("100 millis")

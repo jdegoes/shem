@@ -14,7 +14,7 @@ export const numericImplementKey101 = () => {
   const A = Actor.define("numeric101", { methods: { 1: { result: Schema.Number }, 2: { argument: Schema.String, result: Schema.Number } } })
   const turn = Actor.implement(A)({ methods: { 1: ({ succeed }) => [succeed(1)], "2": ({ argument, succeed }) => [succeed(argument.length)] } })
   const child = Actor.implement(A)({
-    methods: { "1": ({ succeed }) => [succeed(1)], 2: Child.invocation(A.methods[2], { on: { start: ({ state, succeed }) => [succeed(state.length)] } }) }
+    methods: { "1": ({ succeed }) => [succeed(1)], 2: Child.callee(A.methods[2], { on: { start: ({ state, succeed }) => [succeed(state.length)] } }) }
   })
   return [turn, child]
 }

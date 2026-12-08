@@ -21,7 +21,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // ---------------------------------------------------------------- ADV9-1
 // Decision 190 respells a request's actor key canonically in host.ts
 // `addressOf`, with `canonicalKey`: the key's JSON with its object keys
-// sorted, without the definition. Every way in from outside (`Actor.attach`,
+// sorted, without the definition. Every way in from outside (`Actor.fromId`,
 // `Http.handler`, Cloudflare's Worker, Golem's `prepare`) respells with
 // `canonicalId`: the key decoded and re-encoded through the constructor's
 // Schema. The two disagree whenever the Schema's encoding is not the JSON as
@@ -40,25 +40,25 @@ const day1 = Actor.implement(Day1)({
 const Fwd1 = Actor.define("fwd91", { methods: { poke: { argument: { target: Actor.idSchema(Day1) } } } })
 const fwd1 = Actor.implement(Fwd1)({
   methods: {
-    poke: Child.invocation(Fwd1.methods.poke, {
+    poke: Child.callee(Fwd1.methods.poke, {
       state: Schema.Struct({ target: Actor.idSchema(Day1) }), init: (a: { target: unknown }) => a,
       children: { add: Child.one(Day1.methods.add) },
       on: {
-        start: ({ state, client }: any) => [client(state.target).add()],
+        start: ({ state, request }: any) => [request(state.target).add()],
         done: { add: ({ succeed }: any) => [succeed()] }
       }
     } as never)
   }
 } as never)
-const adv91 = (label: string, env: Layer.Layer<any, any, never>) => check(`ADV9-1 (${label}) an id passed in an argument reaches the actor that Actor.attach and Http reach with that key`, Effect.gen(function* () {
+const adv91 = (label: string, env: Layer.Layer<any, any, never>) => check(`ADV9-1 (${label}) an id passed in an argument reaches the actor that Actor.fromId and Http reach with that key`, Effect.gen(function* () {
   // the same constructor argument, { day: 2026-01-01 }, as a person (or a URL) spells it
-  const target = { actor: "day91", key: `upsert:{"day":"2026-01-01"}` }
+  const target = { actor: "day91", key: `arg:{"day":"2026-01-01"}` }
   const fwd = Actor.client(Fwd1)()
   yield* (fwd as any).poke({ target })
   // the same key, from outside
-  const c = Actor.attach(Day1)(target as never)
+  const c = Actor.fromId(Day1)(target as never)
   const v = yield* c.value()
-  assert.equal(v, 1, `the actor Actor.attach reaches for ${target.key} holds ${v}: the poke's add went to another actor`)
+  assert.equal(v, 1, `the actor Actor.fromId reaches for ${target.key} holds ${v}: the poke's add went to another actor`)
 }).pipe(Effect.provide(env)) as never)
 const memEnv1 = ShemProvider.host(day1, fwd1 as never).pipe(Layer.provideMerge(ShemProvider.memory))
 const clusterEnv1 = ShemProvider.host(day1, fwd1 as never).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore))
@@ -78,13 +78,13 @@ const clusterEnv1 = ShemProvider.host(day1, fwd1 as never).pipe(Layer.provideMer
 const Pong2 = Actor.define("pong92", { methods: { ping: { result: Schema.String } } })
 const pong2 = Actor.implement(Pong2)({ methods: { ping: ({ succeed }) => [succeed("pong")] } })
 const Sleeper2 = Actor.define("sleeper92", { methods: { go: { result: Schema.String } } })
-const pongId2 = Actor.upsert(Pong2)()
+const pongId2 = Actor.idFor(Pong2)()
 const sleeper2 = Actor.implement(Sleeper2)({
   methods: {
-    go: Child.invocation(Sleeper2.methods.go, {
+    go: Child.callee(Sleeper2.methods.go, {
       children: { t: Child.one(Timer.Sleep), p: Child.one(Pong2.methods.ping) },
       on: {
-        start: ({ client }: any) => [client(Timer.Sleep)({ millis: Number.MAX_SAFE_INTEGER }), client(pongId2).ping()],
+        start: ({ request }: any) => [request(Timer.Sleep)({ millis: Number.MAX_SAFE_INTEGER }), request(pongId2).ping()],
         done: { p: ({ input, succeed }: any) => [succeed(input.ok ? input.result : "not ok")] }
       }
     } as never)

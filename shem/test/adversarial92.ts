@@ -44,7 +44,7 @@ const adv1 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
 
 // ---------------------------------------------------------------- ADV92-2
 // A foundation node's decisions are logged as their Schema's JSON (`schemaCodec`, node.ts) and replayed from it
-// (TestRuntime's `replay`, engine.ts `ev` ops). Decision 274 made `Core.invocation`/`Core.request` refuse a state
+// (TestRuntime's `replay`, engine.ts `ev` ops). Decision 274 made `Core.callee`/`Core.caller` refuse a state
 // whose values cannot cross JSON exactly (`checkJson`), but not such a decision: a decision Schema holding a union of
 // null, undefined and a record takes `{ v: { $undefined: true } }`, whose JSON reads back as `{ v: undefined }`, so a
 // replay evolves another state than the run did. Here TestRuntime's replay of such a node differs from its state;
@@ -54,7 +54,7 @@ const Holder = Actor.define("holder92", { methods: { go: { result: Schema.Number
 const adv2 = Effect.sync(() => {
   let node: unknown
   try {
-    node = Core.invocation(Holder.methods.go, {
+    node = Core.callee(Holder.methods.go, {
       state: Schema.String, init: () => "none",
       decision: Schema.Struct({ v: Bad }),
       decide: ({ input }: { input: { _tag: string } }) => input._tag === "Start" ? { v: { $undefined: true } } : undefined,
@@ -65,7 +65,7 @@ const adv2 = Effect.sync(() => {
     return   // refused: fixed
   }
   const rt = new TestRuntime().register(Actor.implement(Holder)({ methods: { go: node as never } }))
-  const id = Actor.upsert(Holder)()
+  const id = Actor.idFor(Holder)()
   rt.invoke(id, Holder.methods.go, undefined); rt.run()
   assert.ok(isDeepStrictEqual(rt.state(id), rt.replay(id)), `a decision that cannot cross JSON was taken, and its replay differs: state ${JSON.stringify(rt.state(id))}, replay ${JSON.stringify(rt.replay(id))}`)
 })
@@ -73,5 +73,5 @@ const adv2 = Effect.sync(() => {
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV92-1 (control) WorkspaceMemory: a writable file in a read-only directory is written and edited", adv1(onMemory))
   yield* check("ADV92-1 WorkspaceLocal: a writable file in a read-only directory is written and edited (an atomic write needs the directory)", adv1(onLocal("ws1")))
-  yield* check("ADV92-2 Core.invocation refuses a decision Schema whose values cannot cross JSON (its replay garbled them)", adv2)
+  yield* check("ADV92-2 Core.callee refuses a decision Schema whose values cannot cross JSON (its replay garbled them)", adv2)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

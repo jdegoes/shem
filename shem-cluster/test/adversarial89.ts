@@ -18,9 +18,9 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // ---------------------------------------------------------------- ADV89-1
-// A failed prompt marks every steering index taken (`Harness.servedPrompt`: `from` is 0 for a failure), those given
+// A failed prompt marks every steering index taken (`Harness.endedPrompt`: `from` is 0 for a failure), those given
 // before it started too: P1 is in its one (last) turn when `s1` arrives; P2 starts while P1 runs (past `s1`) and
-// fails; P1 ends last and `s1` is dropped, so no model turn ever sees it. Cluster runs the same harness.
+// fails; P1 ends last and `s1` is dropped, so no model step ever sees it. Cluster runs the same harness.
 const turns1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
 const model1 = Model.scripted((a) => {
   const last = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
@@ -41,8 +41,8 @@ const adv1 = check("ADV89-1 Cluster: a failed prompt does not drop steering give
   assert.deepEqual(turns1.find((t) => t.prompt === "P1")?.steering, [], `P1's one turn saw no steering: ${JSON.stringify(turns1)}`)
   yield* Ch.runDrain(h.prompt({ text: "P3" }))
   const given = turns1.filter((t) => t.steering.includes("[steering] s1")).length
-  assert.ok(given >= 1, `no model turn saw the steering s1: ${JSON.stringify(turns1)}`)
-}).pipe(Effect.provide(ShemProvider.host(Harness.native()).pipe(Layer.provide(model1), Layer.provideMerge(ShemCluster.provider),
+  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(turns1)}`)
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemCluster.provider),
   Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore)))) as never)
 
 Effect.runPromise(Effect.gen(function* () {

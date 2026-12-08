@@ -25,7 +25,7 @@ const on = <X, E, R>(hosted: Layer.Layer<X, E, R>) => Effect.provide(hosted.pipe
 const Pair = Actor.define("adv103pair", { make: { i: Schema.Number }, methods: { go: { argument: Schema.Array(Schema.Number), result: Schema.String } } })
 const pair = Actor.implement(Pair)({
   methods: {
-    go: Child.invocation(Pair.methods.go, {
+    go: Child.callee(Pair.methods.go, {
       state: Schema.Struct({ ds: Schema.Array(Schema.Number), got: Schema.Array(Schema.String) }),
       init: (ds) => ({ ds, got: [] }),
       children: { s: Child.many(Timer.Sleep) },

@@ -11,8 +11,8 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child } from "shem"
-import { serve } from "./shem-cloudflare.js"
-// ADV26-CF1: a streaming method an actor calls on itself (client(self) is supported, decision 185).
+import { host } from "./shem-cloudflare.js"
+// ADV26-CF1: a streaming method an actor calls on itself (request(self) is supported, decision 185).
 // The request's outgoing handle and the invocation's incoming handle are the same id, and
 // ActorHost.elementOn (shem host.ts) looks in outgoing first: the callee's emit is encoded through the
 // request's receives Schema (Never), the turn crashes ("Expected never"), and the self-call ends
@@ -20,8 +20,8 @@ import { serve } from "./shem-cloudflare.js"
 const Self = Actor.define("self26cf", { methods: { nums: { yields: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
 const self = Actor.implement(Self)({
   methods: {
-    nums: Child.invocation(Self.methods.nums, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
-    go: Child.invocation(Self.methods.go, {
+    nums: Child.callee(Self.methods.nums, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
+    go: Child.callee(Self.methods.go, {
       state: Schema.Array(Schema.Number), init: () => [],
       children: { p: Child.one(Self.methods.nums) },
       on: {
@@ -32,7 +32,7 @@ const self = Actor.implement(Self)({
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [self] })
+const { ShemActor, worker } = host({ actors: [self] })
 export { ShemActor }
 export default worker
 `
@@ -58,7 +58,7 @@ const post = async (path, body) => {
 
 try {
   await check("ADV26-CF1 a streaming method an actor calls on itself yields its elements to the calling node", async () => {
-    const r = await post(`/self26cf/${encodeURIComponent("upsert:")}/go`)
+    const r = await post(`/self26cf/${encodeURIComponent("arg:")}/go`)
     assert.deepEqual({ status: r.status, text: r.text }, { status: 200, text: "[1,2,3]" })
   })
 } finally { await mf.dispose() }

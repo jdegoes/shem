@@ -1,7 +1,7 @@
-// Requests by name inside actors: `client(id).wait()` and
-// `client(Price)({ item })` instead of `call("child", argument, id)`; the
+// Requests by name inside actors: `request(id).wait()` and
+// `request(Price)({ item })` instead of `call("child", argument, id)`; the
 // outcome reaches the child that requests that method or function.
-// `.forget()` sends without awaiting (fire and forget). Provider metadata
+// `.trigger()` sends without awaiting (fire and forget). Provider metadata
 // extends definitions by declaration merging. The expected type errors at
 // the end must fail for the reasons given.
 import assert from "node:assert/strict"
@@ -32,7 +32,7 @@ const clock = Actor.implement(Clock)({
   state: Schema.Array(Schema.String),
   init: () => [],
   methods: {
-    wait: Child.invocation(Clock.methods.wait, {}),
+    wait: Child.callee(Clock.methods.wait, {}),
     tick: ({ serving, succeedFor }) => Object.values(serving.wait).map((h) => succeedFor(h, "tock")),
     note: ({ state, argument }) => ({ state: [...state, argument.text] }),
     notes: ({ state, succeed }) => [succeed(state)]
@@ -40,17 +40,17 @@ const clock = Actor.implement(Clock)({
 })
 const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.invocation(Desk.methods.quote, {
+    quote: Child.callee(Desk.methods.quote, {
       state: Schema.String,
       init: ({ item }) => item,
       children: { wait: Child.one(Clock.methods.wait), price: Child.one(Price) },
       on: {
-        start: ({ state, client }) => [
-          client(Actor.upsert(Clock)()).wait(),                                   // outcome: done.wait
-          client(Actor.upsert(Clock)()).note({ text: `quoting ${state}` }).forget() // no child awaits it
+        start: ({ state, request }) => [
+          request(Actor.idFor(Clock)()).wait(),                                   // outcome: done.wait
+          request(Actor.idFor(Clock)()).note({ text: `quoting ${state}` }).trigger() // no child awaits it
         ],
         done: {
-          wait: ({ state, client }) => [client(Price)({ item: state })],          // outcome: done.price
+          wait: ({ state, request }) => [request(Price)({ item: state })],          // outcome: done.price
           price: ({ state, input, succeed }) => [succeed(input.ok ? `${state}: ${input.result}` : "?")]
         }
       }
@@ -64,13 +64,13 @@ const program = Effect.gen(function* () {
   const d = Actor.client(Desk)()
   const c = Actor.client(Clock)()
   const quoted = yield* Effect.forkChild(d.quote({ item: "tea" }))
-  // the forgotten note arrives (poll: the quote runs concurrently)
+  // the triggered note arrives (poll: the quote runs concurrently)
   let notes: ReadonlyArray<string> = []
   for (let i = 0; i < 200 && notes.length === 0; i++) { yield* Effect.sleep(5); notes = yield* c.notes() }
   assert.deepEqual(notes, ["quoting tea"])
   yield* c.tick()
   assert.equal(yield* Fiber.join(quoted), "tea: 3")
-  ok("R1 requests by name: client(id).method(), client(Fn)(argument), .forget()")
+  ok("R1 requests by name: request(id).method(), request(Fn)(argument), .trigger()")
 
   assert.deepEqual([Price.meta?.test?.retries, Clock.meta?.test?.region], [3, "eu"])
   ok("R2 provider metadata on definitions, typed by declaration merging")
@@ -79,28 +79,28 @@ Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.erro
 
 // ---- Type-only checks (never run); one per handler, since an error in
 // one element would widen the whole output array.
-export const unrouted = Child.invocation(Desk.methods.quote, {
+export const unrouted = Child.callee(Desk.methods.quote, {
   children: { wait: Child.one(Clock.methods.wait) },
-  // @ts-expect-error no child awaits note: it can only be forgotten
-  on: { start: ({ client }) => [client(Actor.upsert(Clock)()).note({ text: "x" })] }
+  // @ts-expect-error no child awaits note: it can only be triggered
+  on: { start: ({ request }) => [request(Actor.idFor(Clock)()).note({ text: "x" })] }
 })
-export const unroutedFn = Child.invocation(Desk.methods.quote, {
+export const unroutedFn = Child.callee(Desk.methods.quote, {
   children: { wait: Child.one(Clock.methods.wait) },
   // @ts-expect-error no child is declared for price
-  on: { start: ({ client }) => [client(Price)({ item: "tea" })] }
+  on: { start: ({ request }) => [request(Price)({ item: "tea" })] }
 })
-export const forgotten = Child.invocation(Desk.methods.quote, {
-  children: { price: Child.one(Price) },               // a function request is declared, even to forget it
-  on: { start: ({ client }) => [client(Actor.upsert(Clock)()).note({ text: "x" }).forget(), client(Price)({ item: "tea" }).forget()] }
+export const triggered = Child.callee(Desk.methods.quote, {
+  children: { price: Child.one(Price) },               // a function request is declared, even to trigger it
+  on: { start: ({ request }) => [request(Actor.idFor(Clock)()).note({ text: "x" }).trigger(), request(Price)({ item: "tea" }).trigger()] }
 })
-export const badArg = Child.invocation(Desk.methods.quote, {
+export const badArg = Child.callee(Desk.methods.quote, {
   children: { wait: Child.one(Clock.methods.wait) },
   // @ts-expect-error wait takes no argument
-  on: { start: ({ client }) => [client(Actor.upsert(Clock)()).wait(1)] }
+  on: { start: ({ request }) => [request(Actor.idFor(Clock)()).wait(1)] }
 })
-export const noMethod = Child.invocation(Desk.methods.quote, {
+export const noMethod = Child.callee(Desk.methods.quote, {
   // @ts-expect-error the clock has no method nope
-  on: { start: ({ client }) => [client(Actor.upsert(Clock)()).nope()] }
+  on: { start: ({ request }) => [request(Actor.idFor(Clock)()).nope()] }
 })
 // @ts-expect-error the metadata is typed: retries is a number
 export const badMeta = Fn.define("x", { meta: { test: { retries: "3" } } })

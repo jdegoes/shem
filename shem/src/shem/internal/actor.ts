@@ -9,7 +9,7 @@
  *
  * An **actor id** names one concrete actor, wherever it runs (location
  * transparency). It is either created fresh (a unique key) or derived from
- * constructor input (upsert: the one actor for that input).
+ * constructor input (arg: the one actor for that input).
  */
 import { checkJson, fromJson, toJson } from "./json.js"
 import { Schema } from "effect"
@@ -34,7 +34,7 @@ declare const ACTOR: unique symbol
 declare const DEFN: unique symbol
 /** One concrete actor of definition `N`: serializable, passable, location
  *  transparent. `D`, when known, is its definition (a type only), so a
- *  handler can request its methods by name: `client(id).wait()`. */
+ *  handler can request its methods by name: `request(id).wait()`. */
 export interface ActorId<N extends string, D = unknown> { readonly actor: N; readonly key: string; readonly [ACTOR]?: N; readonly [DEFN]?: D }
 
 /** What every actor definition has (without `implement`, which refers back to it). */
@@ -153,10 +153,10 @@ export function define(name: string, spec: ActorSpec): unknown {
   return d as never
 }
 
-/** The id of the one actor of `d` for this constructor input (upsert). Pure:
+/** The id of the one actor of `d` for this constructor input (get-or-create). Pure:
  *  the id is a function of the definition and the encoded input, and the
  *  actor comes into existence on its first invocation. */
-export const upsert = <D extends ActorDefinitionBase<any, any, any>>(d: D) => (...argument: ConstructorArgs<D>): UpsertId<D> => upsertId(d, argument[0]) as never
+export const idFor = <D extends ActorDefinitionBase<any, any, any>>(d: D) => (...argument: ConstructorArgs<D>): IdFor<D> => idForArgument(d, argument[0]) as never
 /** A void argument may be omitted. */
 /** An argument that may be left out: void (or undefined), not never, which no call can give (a call of a
  *  `Schema.Never` argument is none to make). */
@@ -177,20 +177,20 @@ export type ArgsOf<A> = Voidish<A> extends true ? [argument?: A] : [argument: A]
 // others' argument, required)
 export type ArgsAll<A, All> = Voidish<All> extends true ? [argument?: A] : [argument: TakesAny<A> extends true ? unknown : A]
 /** An id that remembers its definition (as a type). */
-export type UpsertId<D extends ActorDefinitionBase<any, any, any>> = ActorId<D["name"], D>
-export const upsertId = <N extends string, C>(d: ActorDefinitionBase<N, C, any>, input: C): ActorId<N> =>
+export type IdFor<D extends ActorDefinitionBase<any, any, any>> = ActorId<D["name"], D>
+export const idForArgument = <N extends string, C>(d: ActorDefinitionBase<N, C, any>, input: C): ActorId<N> =>
   // (a constructor taking nothing keys as "", whatever is given it: a union's call may give a void member another's)
-  withDefinition({ actor: d.name, key: `upsert:${input === undefined || nothingAst(d.constructorSchema.ast as never) ? "" : canonical(toJson(d.constructorSchema, input))}` }, d) as ActorId<N>
+  withDefinition({ actor: d.name, key: `arg:${input === undefined || nothingAst(d.constructorSchema.ast as never) ? "" : canonical(toJson(d.constructorSchema, input))}` }, d) as ActorId<N>
 /** Whether a Schema's AST takes nothing: void or undefined, or a union of them, beside members with no values
  *  (`void | never` is void, decision 252). */
 // (a suspension of one too, decision 253)
 export const nothingAst = (a: { readonly _tag: string; readonly types?: ReadonlyArray<{ readonly _tag: string }> }): boolean => voidAst(a as never, true)
-/** The definition an id was made from, where it was (`Actor.upsert`): a forgotten call encodes through it. */
+/** The definition an id was made from, where it was (`Actor.idFor`): a triggered call encodes through it. */
 const ID_DEFINITION = Symbol.for("shem/idDefinition")
 const withDefinition = <A extends object>(id: A, d: ActorDefinitionBase<any, any, any>): A =>
   Object.defineProperty(id, ID_DEFINITION, { value: d, enumerable: false })
 // (else the definition this process gave the id's actor type: an id read back from state, an argument or a
-// creation's result encodes as the one `Actor.upsert` made, before a restart and after)
+// creation's result encodes as the one `Actor.idFor` made, before a restart and after)
 export const definitionOfId = (id: ActorId<string>): ActorDefinitionBase<any, any, any> | undefined =>
   (id as unknown as Record<symbol, ActorDefinitionBase<any, any, any> | undefined>)[ID_DEFINITION] ?? defined.get(id.actor)
 /** The actor definitions this process made, by name (the latest of a name). */
@@ -200,30 +200,30 @@ const canonical = (json: unknown): string =>
   Array.isArray(json) ? `[${json.map(canonical).join(",")}]`
   : json !== null && typeof json === "object" ? `{${Object.keys(json).sort().map((k) => `${JSON.stringify(k)}:${canonical((json as Record<string, unknown>)[k])}`).join(",")}}`
   : JSON.stringify(json)
-/** An upsert key respelled canonically without its definition (an actor type
- *  served elsewhere): its JSON with sorted keys. Throws if it is not JSON. */
+/** An argument key respelled canonically without its definition (an actor type
+ *  hosted elsewhere): its JSON with sorted keys. Throws if it is not JSON. */
 export const canonicalKey = (key: string): string =>
-  key.startsWith("upsert:") && key.length > "upsert:".length ? `upsert:${canonical(JSON.parse(key.slice("upsert:".length)))}` : key
-/** An id from outside (a URL, another platform), with an upsert key
+  key.startsWith("arg:") && key.length > "arg:".length ? `arg:${canonical(JSON.parse(key.slice("arg:".length)))}` : key
+/** An id from outside (a URL, another platform), with an argument key
  *  respelled canonically; throws if the key does not decode. */
 export const canonicalId = <N extends string>(d: ActorDefinitionBase<N, any, any>, id: ActorId<N>): ActorId<N> =>
-  id.key.startsWith("upsert:") ? upsertId(d, upsertInput(d, id)) : id
+  id.key.startsWith("arg:") ? idForArgument(d, argumentOf(d, id)) : id
 /**
  * An actor key as a provider delivering to it spells it: respelled through its definition where the
  * provider has it (as every way in from outside respells, `canonicalId`), else its JSON sorted; a key
  * that does not decode passes unchanged (its actor then fails to start, and its caller hears so).
  */
 export const respelled = (d: ActorDefinitionBase<any, any, any> | undefined, key: string): string => {
-  if (!key.startsWith("upsert:")) return key
+  if (!key.startsWith("arg:")) return key
   try { return d ? canonicalId(d, { actor: d.name, key }).key : canonicalKey(key) } catch { try { return canonicalKey(key) } catch { return key } }
 }
-/** Recover the constructor input from an upsert id. */
-export const upsertInput = (d: AnyActorDefinition, id: ActorId<string>): unknown =>
+/** Recover the constructor input from an argument id. */
+export const argumentOf = (d: AnyActorDefinition, id: ActorId<string>): unknown =>
   {
-    const k = id.key.slice("upsert:".length)
+    const k = id.key.slice("arg:".length)
     if (k !== "") return fromJson(d.constructorSchema, JSON.parse(k))
     // no input: a singleton's key, which an actor with a constructor argument does not have
-    if (!Schema.is(d.constructorSchema as Schema.Codec<unknown, unknown>)(undefined)) throw new Error(`${d.name} takes a constructor argument: "upsert:" is not one of its keys`)
+    if (!Schema.is(d.constructorSchema as Schema.Codec<unknown, unknown>)(undefined)) throw new Error(`${d.name} takes a constructor argument: "arg:" is not one of its keys`)
     return undefined
   }
 export const showId = (id: ActorId<string>): string => `${id.actor}/${id.key}`

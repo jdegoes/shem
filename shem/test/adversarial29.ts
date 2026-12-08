@@ -21,11 +21,11 @@ const bad1 = Actor.implement(Bad1)({
   state: Schema.Number, init: (): number => { throw new Error("no") },
   methods: { get: ({ state, succeed }) => [succeed(state)] }
 })
-const adv291 = check("ADV29-1 TestRuntime.messageClient: a call to an upsert actor whose init crashes ends interrupted, as on memory", Effect.gen(function* () {
+const adv291 = check("ADV29-1 TestRuntime.messageClient: a call to an actor for an argument whose init crashes ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.exit(Effect.timeout(Actor.client(Bad1)().get(), "1 second")
     .pipe(Effect.provide(ShemProvider.host(bad1).pipe(Layer.provideMerge(ShemProvider.memory)))))
   const rt = new TestRuntime().register(bad1)
-  const mc = rt.messageClient(Bad1, Actor.upsert(Bad1)())
+  const mc = rt.messageClient(Bad1, Actor.idFor(Bad1)())
   const onRt = outcome(yield* Effect.exit(Effect.timeout(mc({ _tag: "get", argument: undefined }) as Effect.Effect<unknown, unknown>, "1 second")))
   // memory: the call fails (the actor does not exist, ADV3-4), never a timeout; TestRuntime: interrupted, never a timeout
   assert.ok(Exit.isFailure(onMemory) && !String(onMemory).includes("Timeout"), `memory: ${String(onMemory)}`)
@@ -61,7 +61,7 @@ const adv293 = check("ADV29-3 TestRuntime and memory agree on an actor whose ini
     return { set: s, get: g }
   }).pipe(Effect.provide(ShemProvider.host(fix3).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(fix3)
-  const id = Actor.upsert(Fix3)()
+  const id = Actor.idFor(Fix3)()
   const s = rt.invoke(id, Fix3.methods.set, 1); rt.run()
   const g = rt.invoke(id, Fix3.methods.get, undefined); rt.run()
   assert.ok(typeof onMemory.set !== "number" && typeof onMemory.get !== "number", `memory answered ${JSON.stringify(onMemory)}`)

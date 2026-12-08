@@ -15,65 +15,65 @@ const Q110 = Actor.define("q110", { methods: { m: { argument: Schema.Number, res
 const pat110 = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })
 
 // (1: a function declared only in a linked slot, a modes case or one member of a slot typed as a union could not be
-// forgotten: pass 109's `Declares` read slots through `SlotSig`, which leaves out linked children, modes and union
-// members, so `Route` gave `NotInChildren`, which has no `forget`. Each is a need (`RequestsOf` reads every member and
-// case, and `host` asks for its Layer), and the run time sends the forgotten request.)
-export const linkedDeclaredForget110 = () => Actor.implement(P110)({
+// triggered: pass 109's `Declares` read slots through `SlotSig`, which leaves out linked children, modes and union
+// members, so `Route` gave `NotInChildren`, which has no `trigger`. Each is a requirement (`RequestsOf` reads every member and
+// case, and `host` asks for its Layer), and the run time sends the triggered request.)
+export const linkedDeclaredTrigger110 = () => Actor.implement(P110)({
   children: { f: Child.linked(F110) }, startWith: { f: () => 1 },
-  on: { start: (cx) => [cx.client(F110)(1).forget()] }, methods: { go: () => [] }
+  on: { start: (cx) => [cx.request(F110)(1).trigger()] }, methods: { go: () => [] }
 })
-export const modesDeclaredForget110 = () => Actor.implement(P110)({
+export const modesDeclaredTrigger110 = () => Actor.implement(P110)({
   children: { m: Child.modes({ x: F110 }) },
-  on: { start: (cx) => [cx.client(F110)(1).forget()] }, methods: { go: () => [] }
+  on: { start: (cx) => [cx.request(F110)(1).trigger()] }, methods: { go: () => [] }
 })
-export const memberDeclaredForget110 = (c: boolean) => Actor.implement(P110)({
+export const memberDeclaredTrigger110 = (c: boolean) => Actor.implement(P110)({
   children: { f: Child.one(c ? F110 : G110) },
-  on: { start: (cx) => [cx.client(F110)(1).forget()] }, methods: { go: () => [] }
+  on: { start: (cx) => [cx.request(F110)(1).trigger()] }, methods: { go: () => [] }
 })
 // (awaiting it is still refused there: no child surely awaits it)
 export const memberDeclaredAwaited110 = (c: boolean) => Actor.implement(P110)({
   children: { f: Child.one(c ? F110 : G110) },
-  // @ts-expect-error the slot may hold g110's request: no child surely awaits f110 (forget it, or call("f", ...))
-  on: { start: (cx) => [cx.client(F110)(1)] }, methods: { go: () => [] }
+  // @ts-expect-error the slot may hold g110's request: no child surely awaits f110 (trigger it, or call("f", ...))
+  on: { start: (cx) => [cx.request(F110)(1)] }, methods: { go: () => [] }
 })
-// (and a function declared nowhere is still refused, forgotten or not)
-export const undeclaredForget110 = () => Actor.implement(P110)({
+// (and a function declared nowhere is still refused, triggered or not)
+export const undeclaredTrigger110 = () => Actor.implement(P110)({
   children: { f: Child.linked(F110) }, startWith: { f: () => 1 },
-  // @ts-expect-error g110 is in no child: declare it so it is a need
-  on: { start: (cx) => [cx.client(G110)(1).forget()] }, methods: { go: () => [] }
+  // @ts-expect-error g110 is in no child: declare it so it is a requirement
+  on: { start: (cx) => [cx.request(G110)(1).trigger()] }, methods: { go: () => [] }
 })
 // (the same for an id typed without its definition: `RefFromSlots` offered only the methods a slot surely awaits, so a
-// method only an optional or linked slot declares was no property of `client(id)`, not even to forget)
+// method only an optional or linked slot declares was no property of `request(id)`, not even to trigger)
 declare const bare110: Actor.Id<"q110">
-export const bareOptionalForget110 = (c: boolean) => Actor.implement(P110)({
+export const bareOptionalTrigger110 = (c: boolean) => Actor.implement(P110)({
   children: { ...(c ? { m: Child.one(Q110.methods.m) } : {}), g: Child.one(G110) },
-  on: { start: (cx) => [cx.client(bare110).m(1).forget()] }, methods: { go: () => [] }
+  on: { start: (cx) => [cx.request(bare110).m(1).trigger()] }, methods: { go: () => [] }
 })
-export const bareLinkedForget110 = () => Actor.implement(P110)({
-  children: { m: Child.linked(Q110.methods.m) }, startWith: { m: () => ({ to: Actor.upsert(Q110)(), argument: 1 }) },
-  on: { start: (cx) => [cx.client(bare110).m(1).forget()] }, methods: { go: () => [] }
+export const bareLinkedTrigger110 = () => Actor.implement(P110)({
+  children: { m: Child.linked(Q110.methods.m) }, startWith: { m: () => ({ to: Actor.idFor(Q110)(), argument: 1 }) },
+  on: { start: (cx) => [cx.request(bare110).m(1).trigger()] }, methods: { go: () => [] }
 })
 export const bareOptionalAwaited110 = (c: boolean) => Actor.implement(P110)({
   children: { ...(c ? { m: Child.one(Q110.methods.m) } : {}), g: Child.one(G110) },
-  // @ts-expect-error the optional slot may be absent: only forget
-  on: { start: (cx) => [cx.client(bare110).m(1)] }, methods: { go: () => [] }
+  // @ts-expect-error the optional slot may be absent: only trigger
+  on: { start: (cx) => [cx.request(bare110).m(1)] }, methods: { go: () => [] }
 })
 
 // (2: a literal key that a pattern beside it covers, `c0` beside `` `c${string}` ``, holding another child than the
 // pattern's: every reading of the children walked `keyof S` (or a union of keys), in which the pattern absorbs the
-// literals it matches, so `c0` was read as the pattern's slot. Pass 109 fixed `client(F)` only, for the same child.
+// literals it matches, so `c0` was read as the pattern's slot. Pass 109 fixed `request(F)` only, for the same child.
 // Decision 301 refuses such children, whether or not the literal holds the pattern's child, in place of the machinery
 // these holes led to: each program below, once a hole, a guard or a limit, is refused where its children are given.)
 const litBeside110 = <A, B>(a: A, b: B): { c0: A } & Record<`c${string}`, B> => Object.assign({ c0: a }, pat110(b)) as never
 const kL110 = Fn.implement(K110)((s) => Effect.succeed(s) as never)
-// (2a) its function was no need: `host` built without f110's Layer, and the call was a defect, "no implementation of f110"
+// (2a) its function was no requirement: `host` built without f110's Layer, and the call was a defect, "no implementation of f110"
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-const needsImpl110 = Actor.implement(P110)({
+const requiresImpl110 = Actor.implement(P110)({
   children: litBeside110(Child.one(F110), Child.one(K110)),
   on: { start: (cx) => [cx.call("c0", 1)] }, methods: { go: () => [] }
 })
-export const literalNeeded110 = () =>
-  Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P110)().go(1), ShemProvider.host(needsImpl110).pipe(Layer.provide(kL110), Layer.provideMerge(ShemProvider.memory)))))
+export const literalRequired110 = () =>
+  Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P110)().go(1), ShemProvider.host(requiresImpl110).pipe(Layer.provide(kL110), Layer.provideMerge(ShemProvider.memory)))))
 // (2b) its `done` and `yielded` handlers saw the pattern's child: a string result and elements, where c0 ends with and
 // yields numbers.
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
@@ -119,9 +119,9 @@ export const literalModesEntered110 = () => Actor.implement(P110)({
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
   on: { start: (cx) => [cx.enter("c0", "a", 1)] }, methods: { go: () => [] }
 })
-// (2f) what its child uses was not asked of the actor: `scope.cfg` was undefined when c0's node ran
+// (2f) what its child uses was not asked of the actor: `provided.cfg` was undefined when c0's node ran
 declare const cfg110: Fn.Token<{ readonly k: number }>
-const usesF110 = Child.one(Child.request(F110, { uses: { cfg: cfg110 }, on: { start: ({ scope }) => { scope.cfg.k.toFixed(); return [] } } }))
+const usesF110 = Child.one(Child.caller(F110, { uses: { cfg: cfg110 }, on: { start: ({ provided }) => { provided.cfg.k.toFixed(); return [] } } }))
 export const literalUses110 = () =>
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
   Actor.implement(P110)({ children: litBeside110(usesF110, Child.one(K110)), methods: { go: () => [] } })
@@ -158,10 +158,10 @@ export const refusedNumber110 = () =>
   Actor.implement(P110)({ children: Object.assign({ 0: Child.one(F110) }, num110(Child.one(F110))), methods: { go: () => [] } })
 export const refusedRequestNode110 = () =>
   // @ts-expect-error refused (decision 313): in a request node's children too
-  Child.request(F110, { children: litBeside110(Child.one(G110), Child.one(G110)) })
+  Child.caller(F110, { children: litBeside110(Child.one(G110), Child.one(G110)) })
 export const refusedInvocation110 = () => Actor.implement(P110)({
   // @ts-expect-error refused (decision 313): in an invocation's children too
-  methods: { go: Child.invocation(P110.methods.go, {
+  methods: { go: Child.callee(P110.methods.go, {
     children: litBeside110(Child.one(G110), Child.one(G110))
   }) }
 })
@@ -177,7 +177,7 @@ export const uncovered110 = () =>
   Actor.implement(P110)({ children: Object.assign({ k: Child.one(G110) }, pat110(Child.one(K110))), methods: { go: () => [] } })
 
 // (3: `ShemProvider.remote` gave evidence for Shem's own functions, which no other process implements: `Timer.Sleep`'s
-// made `Fn.client(Timer.Sleep)` compile to a Layer that always failed (Unavailable, "not published"), and a creation's
+// made `Fn.client(Timer.Sleep)` compile to a Layer that always failed (Unavailable, "not registered"), and a creation's
 // (`Actor.create(D)`) was refused when built ("not a list of function definitions"). As `Fn.implement` refuses them,
 // each is now a requirement no Layer provides, naming it; the run time refuses them by name.)
 export const remoteSleep110 = () =>

@@ -2,8 +2,8 @@
  * Property suite: delivery on Effect Cluster (its in-process TestRunner), the
  * Cluster half of code/shem/test/properties/delivery.ts
  * (decision 289): a handler sender's turns send by every kind a handler has
- * (`forget`, `request`, `reply`, `emit`, `timer`), and Effect code by every
- * kind a client has (`call`, `trigger`, `schedule(at)` past, now and 60 ms
+ * (`trigger`, `request`, `reply`, `emit`, `timer`), and Effect code by every
+ * kind a client has (`call`, `trigger`, `triggerAt(at)` past, now and 60 ms
  * ahead), each stamped with its sender's sequence number; the receiver logs
  * what it applies. For each (sender, receiver) pair, in any order (decision
  * 293: no order between messages): each send applied once (at least once
@@ -82,14 +82,14 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
     echoSent: Schema.Array(Schema.Number), replies: Schema.Array(Schema.Number), elements: Schema.Array(Schema.String)
   })
   type St = { r: string; plan: ReadonlyArray<ReadonlyArray<string>>; seg: number; seq: number; open: number; echoSent: ReadonlyArray<number>; replies: ReadonlyArray<number>; elements: ReadonlyArray<string> }
-  const recvId = (st: St) => Actor.upsert(Recv)({ r: st.r })
+  const recvId = (st: St) => Actor.idFor(Recv)({ r: st.r })
   /** One turn's sends (the plan's segment `st.seg`), then the timer to the next segment, or the end. */
   const segment = (ctx: any, st0: St): { state: St; do: Array<unknown> } => {
     let st = { ...st0 }
     const out: Array<unknown> = []
     for (const k of st.plan[st.seg] ?? []) {
       const seq = st.seq
-      if (k === "forget") { out.push(ctx.client(recvId(st)).mark({ from: "snd", seq }).forget()); st = { ...st, seq: seq + 1 } }
+      if (k === "trigger") { out.push(ctx.request(recvId(st)).mark({ from: "snd", seq }).trigger()); st = { ...st, seq: seq + 1 } }
       else if (k === "request") { out.push(ctx.call("req", { from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
       else if (k === "reply") { out.push(ctx.call("echo", { from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1, echoSent: [...st.echoSent, seq] } }
       else if (k === "emit") { out.push(ctx.call("feed", { from: "snd", seq, count: 3 }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
@@ -104,7 +104,7 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
     const next = { ...st, open: st.open - 1 }
     return { state: next, do: next.open === 0 && next.seg + 1 >= next.plan.length ? [...more, ctx.succeed(report(next))] : more }
   }
-  const go = Child.invocation(Send.methods.go, {
+  const go = Child.callee(Send.methods.go, {
     state: GoState,
     init: (a: any) => ({ r: "", plan: a.plan, seg: 0, seq: 0, open: 0, echoSent: [], replies: [], elements: [] }),
     children: {
@@ -113,7 +113,7 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
     },
     on: {
       start: (ctx: any) => {
-        const st = { ...(ctx.state as St), r: JSON.parse(ctx.self.key.replace(/^upsert:/, "")).r as string }
+        const st = { ...(ctx.state as St), r: JSON.parse(ctx.self.key.replace(/^arg:/, "")).r as string }
         const s = segment(ctx, st)
         return s.state.open === 0 ? { state: s.state, do: [...s.do, ctx.succeed(report(s.state))] } : s
       },
@@ -124,7 +124,7 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
         t: (ctx: any) => {
           const st = ctx.state as St
           const seq = st.seq
-          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.client(recvId(st)).mark({ from: "snd", seq }).forget()])
+          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.request(recvId(st)).mark({ from: "snd", seq }).trigger()])
         },
         next: (ctx: any) => {
           const st = ctx.state as St
@@ -136,7 +136,7 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
       yielded: { feed: (ctx: any) => ({ state: { ...ctx.state, elements: [...ctx.state.elements, `el:${String(ctx.input?.value ?? ctx.input)}`] } }) }
     }
   })
-  // the callee to its caller (pass 107): `ordrecv`'s `back` sends its caller (`ordback`) forgotten requests, requests
+  // the callee to its caller (pass 107): `ordrecv`'s `back` sends its caller (`ordback`) triggered requests, requests
   // and elements, in the turns its plan lists, then ends with a reply or a failure; the caller logs all of it in one
   // log (its actor-level child `back`, and its `note` method)
   const Back = Actor.define("ordback", {
@@ -148,11 +148,11 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
     }
   })
   const backOf = (ctx: any, st: any): { state: any; do: Array<unknown> } => {
-    const to = Actor.upsert(Back)({ r: st.r })
+    const to = Actor.idFor(Back)({ r: st.r })
     const out: Array<unknown> = []
     let seq = st.seq
     for (const k of st.plan[st.seg] ?? []) {
-      if (k === "forget") out.push(ctx.client(to).note({ from: "rcv", seq }).forget())
+      if (k === "trigger") out.push(ctx.request(to).note({ from: "rcv", seq }).trigger())
       else if (k === "request") out.push(ctx.call("ask", { from: "rcv", seq }, to))
       else if (k === "element") out.push(ctx.emit(seq))
       seq++
@@ -162,7 +162,7 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
     else out.push(ctx.call("t", { millis: 0 }))
     return { state: { ...st, seq }, do: out }
   }
-  const back = Child.invocation(Recv2Method, {
+  const back = Child.callee(Recv2Method, {
     state: Schema.Struct({ r: Schema.String, plan: Plan, end: Schema.String, seg: Schema.Number, seq: Schema.Number }),
     init: (a: any) => ({ r: a.r, plan: a.plan, end: a.end, seg: 0, seq: 0 }),
     children: { ask: Child.many(Back.methods.note), t: Child.many(Timer.Sleep) },
@@ -176,7 +176,7 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
     state: Schema.Array(Schema.String), init: () => [],
     children: { back: Child.many(Recv2.methods.back) },
     methods: {
-      ask: ({ self, argument, call }: any) => { const r = JSON.parse(self.key.replace(/^upsert:/, "")).r as string; return [call("back", { r, plan: argument.plan, end: argument.end }, Actor.upsert(Recv2)({ r }))] },
+      ask: ({ self, argument, call }: any) => { const r = JSON.parse(self.key.replace(/^arg:/, "")).r as string; return [call("back", { r, plan: argument.plan, end: argument.end }, Actor.idFor(Recv2)({ r }))] },
       note: ({ state, argument, succeed }: any) => ({ state: [...state, `note:${argument.seq}`], do: [succeed(argument.seq)] }),
       log: ({ state, succeed }: any) => [succeed(state)]
     },
@@ -188,7 +188,7 @@ const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
   const send = Actor.implement(Send)({
     state: Schema.Array(Schema.String), init: () => [],
     methods: { go, report: ({ state, succeed }: any) => [succeed(state)] },
-    on: { served: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] }) } }
+    on: { ended: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] }) } }
   })
   return { Recv, recv, Send, send, Recv2, backRecv, Back, backer }
 }
@@ -197,12 +197,12 @@ const { Recv, recv, Send, send, Recv2, backRecv, Back, backer } = makeDefinition
 // ---------------------------------------------------------------- cases, by shapes
 
 // (`slow storage`: the message storage's request saves take 30 ms, as a database's write, and the runner restarts right
-// after Effect code's first send answers: a `schedule(at)` answered before its persisted send was saved was lost, and an
+// after Effect code's first send answers: a `triggerAt(at)` answered before its persisted send was saved was lost, and an
 // actor's sends cut off by the stop were sent again only if something reached it later, pass 123)
 const WHERE = ["Effect Cluster", "Effect Cluster restarted", "Effect Cluster restarted, slow storage"] as const
 type Where = typeof WHERE[number]
-const HKINDS = ["forget", "request", "reply", "emit", "timer"] as const
-const FXKINDS = ["none", "call", "trigger", "schedule-past", "schedule-now", "schedule-future"] as const
+const HKINDS = ["trigger", "request", "reply", "emit", "timer"] as const
+const FXKINDS = ["none", "call", "trigger", "triggerAt-past", "triggerAt-now", "triggerAt-future"] as const
 type Fx = typeof FXKINDS[number]
 const dims = [
   dimension("where", WHERE),
@@ -285,9 +285,9 @@ const onCluster = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* ()
       if (c.restartAfter !== undefined && steps++ === c.restartAfter) yield* cl.restart
       const m = Actor.client(Recv)({ r: rid }) as any
       const issued = Date.now()
-      const at = kind === "schedule-past" ? new Date(issued - 5000) : kind === "schedule-now" ? new Date(issued) : kind === "schedule-future" ? new Date(issued + AHEAD) : undefined
+      const at = kind === "triggerAt-past" ? new Date(issued - 5000) : kind === "triggerAt-now" ? new Date(issued) : kind === "triggerAt-future" ? new Date(issued + AHEAD) : undefined
       const arg = { from: "fx", seq }
-      yield* safe(inCtx(kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.schedule(at, arg)), undefined, `fx ${seq} (${kind})`)
+      yield* safe(inCtx(kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.triggerAt(at, arg)), undefined, `fx ${seq} (${kind})`)
       fx.push({ seq, kind, issued, due: at === undefined ? issued : Math.max(issued, at.getTime()), ...(at ? { at: at.getTime() } : {}) })
     }
     if (c.restartAfter !== undefined && steps <= c.restartAfter) yield* cl.restart
@@ -544,7 +544,7 @@ const showRp = (c: RpCase) => `Effect Cluster, dying ${c.point}: turns ${c.plan.
 
 // ---------------------------------------------------------------- the callee to its caller (as delivery.ts)
 
-const CKINDS = ["forget", "request", "element"] as const
+const CKINDS = ["trigger", "request", "element"] as const
 const backDims = [
   dimension("where", ["Effect Cluster", "Effect Cluster dying"] as const),
   dimension("first callee send", CKINDS),
@@ -589,7 +589,7 @@ const showBack = (c: BackCase) => `${c.where}${c.point && c.where.endsWith("dyin
 // ---------------------------------------------------------------- an acknowledgement and its fault (pass 124)
 //
 // Every operation Effect code is answered for once its message is kept (the Cluster README: "A creation, and a trigger
-// due now, from Effect code return once the actor has applied them; a `submit`, and a `schedule(at)` or trigger due
+// due now, from Effect code return once the actor has applied them; a `submit`, and a `triggerAt(at)` or trigger due
 // later, return once the invocation is saved in the message storage"), against every fault of that save: the runner
 // stopping while it is under way (saves take 300 ms), or the message storage refusing it. An operation that answers
 // must be applied, once, by the next runner; one that does not answer (interrupted) is applied at most once. On the
@@ -599,7 +599,7 @@ const ackNote = Actor.implement(AckNote)({
   state: Schema.Number, init: () => 0,
   methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] }
 })
-const ACK_OPS = ["create", "trigger", "schedule ahead", "schedule now", "submit"] as const
+const ACK_OPS = ["create", "trigger", "triggerAt ahead", "triggerAt now", "submit"] as const
 const ACK_FAULTS = ["stopped while saving", "save refused"] as const
 const ackDims = [dimension("operation", ACK_OPS), dimension("fault", ACK_FAULTS)]
 interface AckCase { readonly op: typeof ACK_OPS[number]; readonly fault: typeof ACK_FAULTS[number] }
@@ -630,15 +630,15 @@ const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefine
   fault.stop = () => { stopping = Effect.runFork(Scope.close(first, Exit.void)) }
   let ctx = yield* build(scope)
   const inCtx = <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<Y, unknown>
-  // the actor the operation reaches: an upserted one, made first (a creation makes its own)
+  // the actor the operation reaches: one for an argument, created on first use (a creation makes its own)
   let target: ActorIdOf | undefined
   if (c.op !== "create") { yield* inCtx(Actor.client(AckNote)({ r: rid }).get()); target = { r: rid } }
   fault.armed = true
   const op = c.op === "create"
     ? Effect.map(Actor.create(AckNote)({ r: rid }), (made) => { target = Actor.idOf(made) })
     : Effect.suspend(() => { const n = Actor.client(AckNote)({ r: rid }); return c.op === "trigger" ? n.note.trigger({ n: 3 })
-        : c.op === "schedule ahead" ? n.note.schedule(new Date(Date.now() + 400), { n: 3 })
-          : c.op === "schedule now" ? n.note.schedule(new Date(Date.now() - 10), { n: 3 })
+        : c.op === "triggerAt ahead" ? n.note.triggerAt(new Date(Date.now() + 400), { n: 3 })
+          : c.op === "triggerAt now" ? n.note.triggerAt(new Date(Date.now() - 10), { n: 3 })
             : Effect.asVoid(n.note.submit({ n: 3 })) })
   const acked = yield* Effect.exit(Effect.timeout(inCtx(op), "6 seconds"))
   if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
@@ -647,7 +647,7 @@ const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefine
   ctx = yield* build(scope)
   // (a creation: the created actor is noted once it answers, so its value is 3 when it exists)
   const read = (t: ActorIdOf) => "r" in t ? Actor.client(AckNote)(t).get()
-    : Effect.suspend(() => { const n = Actor.attach(AckNote)(t); return c.op === "create" ? Effect.andThen(n.note({ n: 3 }), n.get()) : n.get() })
+    : Effect.suspend(() => { const n = Actor.fromId(AckNote)(t); return c.op === "create" ? Effect.andThen(n.note({ n: 3 }), n.get()) : n.get() })
   let held = -1
   const want = Exit.isSuccess(acked) ? 3 : undefined
   for (let i = 0; i < 12; i++) {
@@ -670,7 +670,7 @@ const showAck = (c: AckCase) => `Effect Cluster: ${c.op}, ${c.fault}\n    as JSO
 // ---------------------------------------------------------------- a send whose save is refused (pass 125)
 //
 // Every send that is not an acknowledged operation (pass 124's part covers those), against the message storage refusing
-// its save once or three times in a row, on a runner that keeps running: an actor's forgotten request, its request and
+// its save once or three times in a row, on a runner that keeps running: an actor's triggered request, its request and
 // the reply to it, its timer, its function call and the function's end, and Effect code's call, the reply to it, and a
 // streamed element. Each must still arrive (applied once, the caller answered). On the old code the refused send was
 // dropped: kept in the actor's outbox, it went again only once the actor was next restored, and a caller waited for ever.
@@ -691,20 +691,20 @@ const RefFive = Fn.define("refsends.five", { result: Schema.Number })
 const refFive = Fn.implement(RefFive)(() => Effect.succeed(5))
 const RefSender = Actor.define("refsender", {
   make: { r: Schema.String },
-  methods: { forget: { argument: { n: Schema.Number } }, request: { result: Schema.Number }, timer: { result: Schema.Number }, fn: { result: Schema.Number } }
+  methods: { trigger: { argument: { n: Schema.Number } }, request: { result: Schema.Number }, timer: { result: Schema.Number }, fn: { result: Schema.Number } }
 })
 const refSender = Actor.implement(RefSender)({
   methods: {
-    forget: ({ argument, client }) => [client(Actor.upsert(RefNote)({ r: "n" })).note({ n: argument.n }).forget()],
-    request: Child.invocation(RefSender.methods.request, {
+    trigger: ({ argument, request }) => [request(Actor.idFor(RefNote)({ r: "n" })).note({ n: argument.n }).trigger()],
+    request: Child.callee(RefSender.methods.request, {
       children: { e: Child.one(RefNote.methods.echo) },
-      on: { start: ({ client }) => [client(Actor.upsert(RefNote)({ r: "n" })).echo({ n: 4 })], done: { e: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ request }) => [request(Actor.idFor(RefNote)({ r: "n" })).echo({ n: 4 })], done: { e: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     }),
-    timer: Child.invocation(RefSender.methods.timer, {
+    timer: Child.callee(RefSender.methods.timer, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ call }) => [call("t", { millis: 50 })], done: { t: ({ input, succeed }) => [succeed(input.ok ? 6 : -1)] } }
     }),
-    fn: Child.invocation(RefSender.methods.fn, {
+    fn: Child.callee(RefSender.methods.fn, {
       children: { q: Child.one(RefFive) },
       on: { start: ({ call }) => [call("q", undefined)], done: { q: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
@@ -712,7 +712,7 @@ const refSender = Actor.implement(RefSender)({
 })
 /** Each send, and which save is its: the `skip`-th request saved for `entity` after the case begins (counting from 0). */
 const REF_SENDS = {
-  "actor's forgotten request": { entity: "Shem/refnote", skip: 0 },
+  "actor's triggered request": { entity: "Shem/refnote", skip: 0 },
   "actor's request": { entity: "Shem/refnote", skip: 0 },
   "reply to an actor": { entity: "Shem/refsender", skip: 1 },
   "actor's timer": { entity: "Shem/refsender", skip: 1 },
@@ -763,8 +763,8 @@ const refCheck = (c: RefCase): Effect.Effect<{ readonly why: string } | undefine
     if (held !== want) why = `the note holds ${held}, not ${want} (applied once)`
   })
   switch (c.send) {
-    case "actor's forgotten request":
-      yield* inCtx(sender.forget.trigger({ n: 7 })); yield* settled(7); break
+    case "actor's triggered request":
+      yield* inCtx(sender.trigger.trigger({ n: 7 })); yield* settled(7); break
     case "actor's request": case "reply to an actor":
       expect(yield* timed(sender.request()), 4, "the request"); if (why === undefined) yield* settled(4); break
     case "actor's timer": expect(yield* timed(sender.timer()), 6, "the timer"); break
@@ -867,7 +867,7 @@ Effect.runPromise(Effect.gen(function* () {
   }
   if (onlyPart === undefined || onlyPart === "callee") {
     const backCoverage = new Coverage("delivery on Effect Cluster, the callee to its caller", backDims)
-    yield* shapePass("delivery on Effect Cluster, the callee to its caller: its forgotten requests, requests, elements and its reply or failure each arrive, none lost, nothing never sent", backCoverage,
+    yield* shapePass("delivery on Effect Cluster, the callee to its caller: its triggered requests, requests, elements and its reply or failure each arrive, none lost, nothing never sent", backCoverage,
       combinations(backDims, 0, r), (row): BackCase => {
         const a = row["first callee send"]!, b = row["second callee send"]!
         let plan: Array<Array<string>> = row["callee turns"] === "one turn" ? [[a, b]] : [[a], [b]]
@@ -879,7 +879,7 @@ Effect.runPromise(Effect.gen(function* () {
   }
   if (onlyPart === undefined || onlyPart === "ack") {
     const ackCoverage = new Coverage("acknowledgements on Effect Cluster", ackDims)
-    yield* shapePass("acknowledgements on Effect Cluster: a creation, trigger, schedule or submit that answers is applied once, after a stop or a refusal of its save; one that does not answer is applied at most once", ackCoverage,
+    yield* shapePass("acknowledgements on Effect Cluster: a creation, trigger, triggerAt or submit that answers is applied once, after a stop or a refusal of its save; one that does not answer is applied at most once", ackCoverage,
       combinations(ackDims, 0, r), (row): AckCase => ({ op: row["operation"] as AckCase["op"], fault: row["fault"] as AckCase["fault"] }), ackCheck, showAck)
     ackCoverage.report()
   }

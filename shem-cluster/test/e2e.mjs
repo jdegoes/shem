@@ -78,7 +78,7 @@ const until = async (f, ms, step = 250) => {
   while (Date.now() < end) { try { last = await f(); if (last) return last } catch { /* not yet */ } await sleep(step) }
   return last
 }
-const ready = (r) => until(async () => (await call(r, "counter", `upsert:{"start":0}`, "value", undefined, 3000)).status === 200, 60000)
+const ready = (r) => until(async () => (await call(r, "counter", `arg:{"start":0}`, "value", undefined, 3000)).status === 200, 60000)
 /** The work calls a runner started and finished (from its log, since this run of the runner began). */
 const works = (r) => {
   const text = readFileSync(log(r), "utf8").slice(r.logFrom ?? 0)
@@ -97,7 +97,7 @@ try {
   const [r1, r2, r3] = runners
 
   // ------------------------------------------------------------ the mappings
-  const ck = `upsert:{"start":${run}}`
+  const ck = `arg:{"start":${run}}`
   await check("counter-state", async () => {
     // through three runners: whichever holds the entity, its state is the actor's
     expect((await call(r1, "counter", ck, "next")).body, run + 1)
@@ -114,18 +114,18 @@ try {
     }).pipe(Effect.provide(env)))
     expect(got, { value: run + 12, ticks: [1, 2, 3] })
   })
-  await check("function", async () => expect((await call(r2, "desk", "upsert:", "quote", { item: "tea", waitMillis: 5000 })).body, "tea: 300"))
-  await check("actor-to-actor", async () => expect((await call(r3, "front", "upsert:", "bump", { start: run + 500 })).body, run + 501))
+  await check("function", async () => expect((await call(r2, "desk", "arg:", "quote", { item: "tea", waitMillis: 5000 })).body, "tea: 300"))
+  await check("actor-to-actor", async () => expect((await call(r3, "front", "arg:", "bump", { start: run + 500 })).body, run + 501))
   await check("timer", async () => {
     const t0 = Date.now()
-    expect((await call(r1, "alarm", "upsert:", "ring", { millis: 700 })).body, "rang")
+    expect((await call(r1, "alarm", "arg:", "ring", { millis: 700 })).body, "rang")
     const took = Date.now() - t0
     if (took < 700) throw new Error(`rang after ${took} ms`)
     return `${took} ms`
   })
   await check("stream", async () => {
     // the elements reach the caller as they are yielded: the first well before the end
-    const res = await fetch(`http://127.0.0.1:${r2.http}/ticker/${encodeURIComponent("upsert:")}/count`, { method: "POST", body: JSON.stringify({ to: 3, gap: 600 }) })
+    const res = await fetch(`http://127.0.0.1:${r2.http}/ticker/${encodeURIComponent("arg:")}/count`, { method: "POST", body: JSON.stringify({ to: 3, gap: 600 }) })
     const t0 = Date.now()
     const seen = []
     let rest = ""
@@ -139,17 +139,17 @@ try {
     if (last - first < 900) throw new Error(`the first element came at ${first} ms, the end at ${last} ms: not as yielded`)
     return `first element at ${first} ms, end at ${last} ms`
   })
-  await check("self-call", async () => expect((await call(r3, "selfy", `upsert:{"run":${run}}`, "go")).body, 7))
+  await check("self-call", async () => expect((await call(r3, "selfy", `arg:{"run":${run}}`, "go")).body, 7))
   await check("receives", async () => {
     // a function that receives, five times: each call's entity is placed by its handle, so on any runner
-    for (let i = 0; i < 5; i++) expect((await call(runners[i % 3], "shouter", "upsert:", "shout", { words: ["hi", `there${i}`] })).body, `HI THERE${i}`)
+    for (let i = 0; i < 5; i++) expect((await call(runners[i % 3], "shouter", "arg:", "shout", { words: ["hi", `there${i}`] })).body, `HI THERE${i}`)
   })
   await check("timers-tied", async () => {
     // (each of the three ends once, in any order: decision 293 keeps no order between messages, timers included)
-    for (let i = 0; i < 3; i++) expect([...String((await call(runners[i], "trio", `upsert:{"run":${run * 10 + i}}`, "order")).body)].sort().join(""), "Lbc")
+    for (let i = 0; i < 3; i++) expect([...String((await call(runners[i], "trio", `arg:{"run":${run * 10 + i}}`, "order")).body)].sort().join(""), "Lbc")
   })
   await check("spin-stop", async () => {
-    const sk = `upsert:{"cap":100000,"run":${run}}`
+    const sk = `arg:{"cap":100000,"run":${run}}`
     expect((await call(r1, "spin", sk, "kick")).status, 200)
     await sleep(300)
     expect((await call(r2, "spin", sk, "stop")).status, 200)
@@ -163,9 +163,9 @@ try {
   // ------------------------------------------------------------ failover
   // Pending timers (keepers) and long function calls (jobs) across the cluster, then a runner killed (SIGKILL)
   // while it holds some of them. The client talks to r1 only, which stays up.
-  const keepers = Array.from({ length: 12 }, (_, i) => `upsert:{"run":${run * 100 + i}}`)
-  const jobs = Array.from({ length: 6 }, (_, i) => `upsert:{"run":${run * 100 + i}}`)
-  const counters = Array.from({ length: 6 }, (_, i) => `upsert:{"start":${run * 100 + i}}`)
+  const keepers = Array.from({ length: 12 }, (_, i) => `arg:{"run":${run * 100 + i}}`)
+  const jobs = Array.from({ length: 6 }, (_, i) => `arg:{"run":${run * 100 + i}}`)
+  const counters = Array.from({ length: 6 }, (_, i) => `arg:{"start":${run * 100 + i}}`)
   for (const k of counters) await call(r1, "counter", k, "add", { by: 5 })
   for (const k of keepers) expect((await call(r1, "keeper", k, "arm", { millis: 4000 })).status, 200)
   const t0 = Date.now()
@@ -217,7 +217,7 @@ try {
   if (!await ready(victim)) throw new Error(`${victim.name} did not restart`)
 
   // ------------------------------------------------------------ a restart of every runner
-  const later = Array.from({ length: 6 }, (_, i) => `upsert:{"run":${run * 1000 + i}}`)
+  const later = Array.from({ length: 6 }, (_, i) => `arg:{"run":${run * 1000 + i}}`)
   for (const k of later) expect((await call(r1, "keeper", k, "arm", { millis: 6000 })).status, 200)
   for (const k of counters) await call(r2, "counter", k, "add", { by: 1 })
   await Promise.all(runners.map((r) => stop(r, "SIGTERM")))

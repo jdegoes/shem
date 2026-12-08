@@ -8,10 +8,10 @@
  *   reads it), never of one it does not;
  * - (b) one state: once the store has room again, the running provider shows what the store holds;
  * - (c) recovery: the next operation succeeds, and survives a restart; a delivery no caller waits on (a timer's, a
- *   forgotten request's) is retried and applied once there is room.
+ *   triggered request's) is retried and applied once there is room.
  *
  * Dimensions (decision 289: every shape, every pair): the store; the write refused (an actor's first snapshot, a
- * later turn's snapshot, a creation's record, a timer's turn, a fired timer's mark, a forgotten request's turn, a
+ * later turn's snapshot, a creation's record, a timer's turn, a fired timer's mark, a triggered request's turn, a
  * submitted invocation's callee record); and how (refused once, refused until the restart). The shapes helpers are
  * Shem's own shapes helpers (`shem/test-properties/shapes`, pass 109). `SHEM_PROPERTY_SEED`, `SHEM_PROPERTY_DEBUG`.
  */
@@ -49,7 +49,7 @@ const recv = (Actor.implement(Recv) as any)({
   state: Schema.Array(Schema.String), init: () => [],
   methods: {
     add: ({ state, argument, succeed }: any) => ({ state: [...state, argument.s], do: [succeed(state.length + 1)] }),
-    later: Child.invocation(Recv.methods.later, {
+    later: Child.callee(Recv.methods.later, {
       state: Schema.String, init: ({ s }: { s: string }) => s,
       children: { z: Child.one(Timer.Sleep) },
       on: { start: ({ call }: any) => [call("z", { millis: 120 })], done: { z: ({ state, succeed }: any) => [succeed(state.length)] } }
@@ -57,10 +57,10 @@ const recv = (Actor.implement(Recv) as any)({
     log: ({ state, succeed }: any) => [succeed(state)]
   },
   // (a `later` that ends adds its argument: the timer's turn is the one that changes the state)
-  on: { served: { later: ({ state, input }: any) => input.ok ? { state: [...state, `later:${input.result}`] } : undefined } }
+  on: { ended: { later: ({ state, input }: any) => input.ok ? { state: [...state, `later:${input.result}`] } : undefined } }
 } as never)
 const Fwd = Actor.define("cllfwd", { make: { r: Schema.String }, methods: { go: { argument: { s: Schema.String } } } })
-const fwd = Actor.implement(Fwd)({ methods: { go: ({ self, argument, client }) => [client(Actor.upsert(Recv)({ r: JSON.parse(self.key.slice("upsert:".length)).r as string })).add({ s: argument.s }).forget()] } })
+const fwd = Actor.implement(Fwd)({ methods: { go: ({ self, argument, request }) => [request(Actor.idFor(Recv)({ r: JSON.parse(self.key.slice("arg:".length)).r as string })).add({ s: argument.s }).trigger()] } })
 
 // ---------------------------------------------------------------- the store that refuses
 
@@ -80,7 +80,7 @@ const refusingStore = (inner: Svc, refusing: Refusing): Svc => {
 
 // ---------------------------------------------------------------- the cases
 
-const REFUSED = ["an actor's first snapshot", "a later turn's snapshot", "a creation's record", "a timer's turn", "a fired timer's mark", "a forgotten request's turn", "a submitted invocation's callee record"] as const
+const REFUSED = ["an actor's first snapshot", "a later turn's snapshot", "a creation's record", "a timer's turn", "a fired timer's mark", "a triggered request's turn", "a submitted invocation's callee record"] as const
 const dims = [dimension("store", ["memory", "SQLite"] as const), dimension("refused write", REFUSED), dimension("how", ["refused once", "refused until the restart"] as const)]
 interface Case { readonly store: string; readonly refused: string; readonly how: string; readonly text: string }
 const showCase = (c: Case) => `${c.store}: ${c.refused} ${c.how} (${c.text.length} characters)`
@@ -113,7 +113,7 @@ const runCase = (c: Case): Effect.Effect<string | undefined> => quiet(Effect.gen
     // (an actor that exists already, unless its first snapshot is the write refused)
     if (c.refused !== "an actor's first snapshot") yield* quick(inCtx(Actor.client(Recv)({ r: rid }).add({ s: "kept" })))
     switch (c.refused) {
-      case "an actor's first snapshot": case "a later turn's snapshot": case "a forgotten request's turn": refusing.test = recvKey; break
+      case "an actor's first snapshot": case "a later turn's snapshot": case "a triggered request's turn": refusing.test = recvKey; break
       case "a creation's record": refusing.test = (k) => k.startsWith("~created/cllmade/"); break
       case "a timer's turn": break
       case "a fired timer's mark": refusing.test = (k) => k.startsWith("~fired/cllrecv/"); break
@@ -122,7 +122,7 @@ const runCase = (c: Case): Effect.Effect<string | undefined> => quiet(Effect.gen
     let createdId: unknown
     const op: Effect.Effect<unknown, unknown> =
       c.refused === "a creation's record" ? Effect.map(inCtx(Actor.create(Made)({ tag: c.text }) as never), (id) => { createdId = id; return id })
-      : c.refused === "a forgotten request's turn" ? inCtx(Actor.client(Fwd)({ r: rid }).go({ s: c.text }))
+      : c.refused === "a triggered request's turn" ? inCtx(Actor.client(Fwd)({ r: rid }).go({ s: c.text }))
       : c.refused === "a timer's turn" || c.refused === "a fired timer's mark" ? Effect.suspend(() => { const m: any = Actor.client(Recv)({ r: rid });
           // (the refusal armed while the timer runs: the turn it ends is the one refused)
           if (c.refused === "a timer's turn") setTimeout(() => { refusing.test = recvKey }, 60)
@@ -149,9 +149,9 @@ const runCase = (c: Case): Effect.Effect<string | undefined> => quiet(Effect.gen
     if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(c)}: answered ${answered} ${answered ? "" : String((heard as Exit.Failure<unknown, unknown>).cause).slice(0, 80)}, hit ${refusing.hits}, shown ${shown.slice(0, 120)}, restored ${restored.slice(0, 120)}, last ${last.slice(0, 120)}`)
     if (!hit && c.refused !== "a fired timer's mark" && c.refused !== "a submitted invocation's callee record") return "the refusal was never hit (the case does not write what it names)"
     if (answered && !holds(restored)) return `(a) the caller heard success, but the store does not hold the change: restored ${restored.slice(0, 200)}`
-    // (a delivery no caller waits on, a timer's or a forgotten request's, is retried, not dropped: once there is room, it
+    // (a delivery no caller waits on, a timer's or a triggered request's, is retried, not dropped: once there is room, it
     // is applied)
-    if ((c.refused === "a timer's turn" || c.refused === "a fired timer's mark" || c.refused === "a forgotten request's turn") && !holds(last)) return `(c) the refused ${c.refused.slice(2)} was never applied once the store had room: ${last.slice(0, 200)}`
+    if ((c.refused === "a timer's turn" || c.refused === "a fired timer's mark" || c.refused === "a triggered request's turn") && !holds(last)) return `(c) the refused ${c.refused.slice(2)} was never applied once the store had room: ${last.slice(0, 200)}`
     if (holds(shown) !== holds(restored)) return `(b) the running provider showed ${shown.slice(0, 200)}, the store holds ${restored.slice(0, 200)}`
     if (!Exit.isSuccess(next) || !last.includes("\"next\"")) return `(c) once the store had room, the next operation ${Exit.isSuccess(next) ? "did not survive a restart" : `failed: ${String(next.cause).slice(0, 160)}`} (${last.slice(0, 200)})`
     if (c.refused !== "a creation's record" && c.refused !== "an actor's first snapshot" && !last.includes("\"kept\"")) return `(c) the state before the refusal was lost: ${last.slice(0, 200)}`

@@ -24,18 +24,18 @@
  * - `tell x`: a fire-and-forget send to the Sink actor (deduplicated by
  *   its caller's handle), within the turn;
  * - and an end: `fail`, `crash` (the handler throws: the turn is undone,
- *   its sends with it, and the invocation removed, no `served` running,
+ *   its sends with it, and the invocation removed, no `ended` running,
  *   decision 167), `hold` (a timer that never ends, after telling the Sink
  *   what it holds), or the end of the steps (succeed with the log).
  *
  * The caller's script triggers the programs (fire and forget), waits, and,
  * on SQLite, restarts the provider (closes its Layer, builds a new one on
  * the same store) at random points, while calls, timers, sends, creations
- * and children are in flight. Once A's `served` and the Sink hold what the
+ * and children are in flight. Once A's `ended` and the Sink hold what the
  * interpreter says they will (or 8 seconds pass), A's root interrupts every
  * invocation still held, and the run checks:
  *
- * - (a) A's `served` heard exactly the interpreter's ends (each program's
+ * - (a) A's `ended` heard exactly the interpreter's ends (each program's
  *   log, in order), and the Sink exactly its tells, once each;
  * - (b) nothing stays open: A serves no invocation after the interrupts
  *   (and TestRuntime holds no timer: an interrupted timer is gone);
@@ -89,7 +89,7 @@ const B = Actor.define("rsb", {
 const A = Actor.define("rsa", {
   methods: {
     go: { argument: ProgS, result: Schema.String, error: Schema.String },
-    status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+    status: { result: Schema.Struct({ endLog: Schema.Number, open: Schema.Number }) },
     stopAll: { result: Schema.Number },
     log: { result: Schema.Array(Schema.String) }
   }
@@ -113,7 +113,7 @@ const b = (Actor.implement(B) as any)({
   methods: {
     note: noted,
     read: ({ state, succeed }: any) => [succeed(state.log.join(","))],
-    work: (Child.invocation as any)(B.methods.work, {
+    work: (Child.callee as any)(B.methods.work, {
       state: Schema.Struct({ x: Schema.Number, r: Schema.Number }),
       init: ({ x }: { x: number }) => ({ x, r: 0 }),
       children: { f: Child.one(F), z: Child.one(Timer.Sleep) },
@@ -135,8 +135,8 @@ const NEVER = 1e9
 const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: ReadonlyArray<unknown> = []) => {
   const st: GoSt = { ...st0, log: [...st0.log, ...entries] }
   const out: Array<unknown> = [...first]
-  const bId = Actor.upsert(B)({ k: String(st.n) })
-  const tell = (s: string) => ctx.client(Actor.upsert(Sink)()).note({ s }).forget()
+  const bId = Actor.idFor(B)({ k: String(st.n) })
+  const tell = (s: string) => ctx.request(Actor.idFor(Sink)()).note({ s }).trigger()
   while (st.pc < st.steps.length) {
     const s = st.steps[st.pc]!
     st.pc++
@@ -164,7 +164,7 @@ const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: Rea
   out.push(ctx.succeed(`${st.n}|${st.log.join(" ")}`))
   return { state: st, do: out }
 }
-const go = (Child.invocation as any)(A.methods.go, {
+const go = (Child.callee as any)(A.methods.go, {
   state: GoState,
   init: (p: Prog) => ({ n: p.n, steps: p.steps, pc: 0, log: [], got: [], pending: 0 }),
   children: {
@@ -196,14 +196,14 @@ const go = (Child.invocation as any)(A.methods.go, {
   }
 })
 const a = (Actor.implement(A) as any)({
-  state: Schema.Struct({ served: Schema.Array(Schema.String) }), init: () => ({ served: [] }),
+  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }), init: () => ({ endLog: [] }),
   methods: {
     go,
-    status: ({ state, serving, succeed }: any) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+    status: ({ state, serving, succeed }: any) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
     stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
-    log: ({ state, succeed }: any) => [succeed(state.served)]
+    log: ({ state, succeed }: any) => [succeed(state.endLog)]
   },
-  on: { served: { go: ({ state, input }: any) => ({ state: { served: [...state.served, outcome(input)] } }) } }
+  on: { ended: { go: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, outcome(input)] } }) } }
 })
 
 const functions = Layer.mergeAll(
@@ -213,9 +213,9 @@ const functions = Layer.mergeAll(
 
 // ---------------------------------------------------------------- the reference interpreter
 
-interface Expected { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly holds: number }
+interface Expected { readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly holds: number }
 const reference = (progs: ReadonlyArray<Prog>): Expected => {
-  const served: Array<string> = [], sink: Array<string> = []
+  const endLog: Array<string> = [], sink: Array<string> = []
   let holds = 0
   for (const p of progs) {
     const log: Array<string> = [], blog: Array<string> = []
@@ -237,14 +237,14 @@ const reference = (progs: ReadonlyArray<Prog>): Expected => {
         case "cancel": log.push(`c:${fOf(s.x)}`); break
         case "tell": turn.push(`${p.n}:t${s.x}`); break
         case "crash": turn = []; ended = true; break
-        case "fail": served.push(`e${p.n}|${log.join(" ")}`); ended = true; break
+        case "fail": endLog.push(`e${p.n}|${log.join(" ")}`); ended = true; break
         case "hold": sink.push(`${p.n}:held:${log.join(" ")}`); holds++; ended = true; break
       }
       if (ended) break
     }
-    if (!ended) { commit(); served.push(`${p.n}|${log.join(" ")}`) }
+    if (!ended) { commit(); endLog.push(`${p.n}|${log.join(" ")}`) }
   }
-  return { served: [...served].sort(), sink: [...sink].sort(), holds }
+  return { endLog: [...endLog].sort(), sink: [...sink].sort(), holds }
 }
 const progsOf = (c: Case): ReadonlyArray<Prog> => c.script.flatMap((i) => i.s === "go" ? [i.prog] : [])
 
@@ -312,7 +312,7 @@ const shrinkCase = (c: Case): ReadonlyArray<Case> => {
 
 interface Driver {
   readonly go: (p: Prog) => Effect.Effect<void>
-  readonly status: () => Effect.Effect<{ served: number; open: number }>
+  readonly status: () => Effect.Effect<{ endLog: number; open: number }>
   readonly stopAll: () => Effect.Effect<number>
   readonly log: () => Effect.Effect<ReadonlyArray<string>>
   readonly sink: () => Effect.Effect<ReadonlyArray<string>>
@@ -320,7 +320,7 @@ interface Driver {
   readonly restart?: Effect.Effect<void>
   readonly timers?: () => number
 }
-interface Run { readonly replayed?: string; readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly settled: boolean; readonly open: number; readonly timers?: number; readonly afterRestart?: { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string> }; readonly troubles: ReadonlyArray<string> }
+interface Run { readonly replayed?: string; readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly settled: boolean; readonly open: number; readonly timers?: number; readonly afterRestart?: { readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string> }; readonly troubles: ReadonlyArray<string> }
 
 const sorted = (xs: ReadonlyArray<string>) => [...xs].sort()
 const script = (c: Case, d: Driver, deadline: number): Effect.Effect<Run> => Effect.gen(function* () {
@@ -336,27 +336,27 @@ const script = (c: Case, d: Driver, deadline: number): Effect.Effect<Run> => Eff
     else if (d.restart) yield* d.restart
   }
   const want = reference(progsOf(c))
-  // settle: served and the Sink as the interpreter says, and only held invocations open (or the deadline)
+  // settle: ended and the Sink as the interpreter says, and only held invocations open (or the deadline)
   let settled = false
   for (let t = 0; t < deadline; t += 10) {
-    const st = yield* safe(d.status(), { served: -1, open: -1 }, "status")
+    const st = yield* safe(d.status(), { endLog: -1, open: -1 }, "status")
     const sk = yield* safe(d.sink(), [], "the Sink's log")
-    if (st.served >= want.served.length && sk.length >= want.sink.length && st.open <= want.holds) { settled = true; break }
+    if (st.endLog >= want.endLog.length && sk.length >= want.sink.length && st.open <= want.holds) { settled = true; break }
     yield* d.wait(10)
   }
   // (a little longer: anything heard twice, or late, shows)
   yield* d.wait(20)
   yield* safe(d.stopAll(), 0, "stopAll")
   let open = -1
-  for (let t = 0; t < 2000; t += 10) { open = (yield* safe(d.status(), { served: -1, open: -1 }, "status")).open; if (open === 0) break; yield* d.wait(10) }
-  const served = sorted(yield* safe(d.log(), ["<log failed>"], "log"))
+  for (let t = 0; t < 2000; t += 10) { open = (yield* safe(d.status(), { endLog: -1, open: -1 }, "status")).open; if (open === 0) break; yield* d.wait(10) }
+  const endLog = sorted(yield* safe(d.log(), ["<log failed>"], "log"))
   const sk = sorted(yield* safe(d.sink(), ["<log failed>"], "the Sink's log"))
   let afterRestart: Run["afterRestart"]
   if (d.restart) {
     yield* d.restart
-    afterRestart = { served: sorted(yield* safe(d.log(), ["<log failed>"], "log")), sink: sorted(yield* safe(d.sink(), ["<log failed>"], "the Sink's log")) }
+    afterRestart = { endLog: sorted(yield* safe(d.log(), ["<log failed>"], "log")), sink: sorted(yield* safe(d.sink(), ["<log failed>"], "the Sink's log")) }
   }
-  return { served, sink: sk, settled, open, ...(d.timers ? { timers: d.timers() } : {}), ...(afterRestart ? { afterRestart } : {}), troubles }
+  return { endLog, sink: sk, settled, open, ...(d.timers ? { timers: d.timers() } : {}), ...(afterRestart ? { afterRestart } : {}), troubles }
 })
 
 /** Console output (the providers' defect lines) kept, not printed, while a case runs. */
@@ -402,9 +402,9 @@ const onTestRuntime = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function
     .provide(F, ((p: { x: number }) => { if (p.x % 5 !== 4 && p.x % 7 === 6) throw new Error("planned defect"); return p.x % 5 === 4 ? { ok: false, error: `f${p.x}` } : { ok: true, result: 2 * p.x + 1 } }) as never)
     .provide(Double, ((p: { x: number }) => ({ ok: true, result: 2 * p.x })) as never)
     .provide(Negate, ((p: { x: number }) => ({ ok: true, result: -p.x })) as never)
-  const aid = Actor.upsert(A)()
+  const aid = Actor.idFor(A)()
   const ca = Actor.methodClient(A)(rt.messageClient(A, aid)) as any
-  const cs = Actor.methodClient(Sink)(rt.messageClient(Sink, Actor.upsert(Sink)())) as any
+  const cs = Actor.methodClient(Sink)(rt.messageClient(Sink, Actor.idFor(Sink)())) as any
   const d: Driver = {
     go: (p) => Effect.sync(() => { rt.invoke(aid, A.methods.go as never, p as never); rt.run() }),
     status: () => ca.status(), stopAll: () => ca.stopAll(), log: () => ca.log(), sink: () => cs.log(),
@@ -449,10 +449,10 @@ const firstDiff = (got: ReadonlyArray<string>, want: ReadonlyArray<string>): str
 }
 const over = (check: (c: Case, r: Run, p: ProviderName) => Failure | undefined) => (c: Case) =>
   Effect.map(Effect.forEach(PROVIDERS, (p) => Effect.map(runOf(c, p), (r) => check(c, r, p))), (fs) => fs.find((f) => f !== undefined))
-// (a) what A's served and the Sink heard
+// (a) what A's ended and the Sink heard
 const heard = (c: Case, r: Run, p: ProviderName): Failure | undefined => {
   const want = reference(progsOf(c))
-  if (!sameList(r.served, want.served)) return fail(`${p}: A's served heard ${show(r.served)}, the interpreter says ${show(want.served)} (${firstDiff(r.served, want.served)})${r.settled ? "" : "; it never settled"}${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`)
+  if (!sameList(r.endLog, want.endLog)) return fail(`${p}: A's ended heard ${show(r.endLog)}, the interpreter says ${show(want.endLog)} (${firstDiff(r.endLog, want.endLog)})${r.settled ? "" : "; it never settled"}${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`)
   if (!sameList(r.sink, want.sink)) return fail(`${p}: the Sink heard ${show(r.sink)}, the interpreter says ${show(want.sink)} (${firstDiff(r.sink, want.sink)})${r.settled ? "" : "; it never settled"}${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`)
   return undefined
 }
@@ -466,7 +466,7 @@ const closed = (_c: Case, r: Run, p: ProviderName): Failure | undefined => {
 const durable = (_c: Case, r: Run, p: ProviderName): Failure | undefined => {
   if (r.replayed !== undefined) return fail(`${p}: ${r.replayed}`)
   if (!r.afterRestart) return undefined
-  if (!sameList(r.afterRestart.served, r.served)) return fail(`${p}: after a last restart A's served reads ${show(r.afterRestart.served)}, before it ${show(r.served)}`)
+  if (!sameList(r.afterRestart.endLog, r.endLog)) return fail(`${p}: after a last restart A's ended reads ${show(r.afterRestart.endLog)}, before it ${show(r.endLog)}`)
   if (!sameList(r.afterRestart.sink, r.sink)) return fail(`${p}: after a last restart the Sink reads ${show(r.afterRestart.sink)}, before it ${show(r.sink)}`)
   return undefined
 }
@@ -485,7 +485,7 @@ if (one !== undefined) Effect.runPromise(Effect.gen(function* () {
   for (const [name, f] of [["a", heard], ["b", closed], ["c", durable]] as const) console.log(`(${name}): ${show(yield* over(f)(c))}`)
 })).then(() => process.exit(0))
 else finish(Effect.gen(function* () {
-  yield* property("(a) memory, SQLite restarted at random points, and TestRuntime: A's served and the Sink hear exactly what the interpreter says, once each", cases, over(heard), options)
+  yield* property("(a) memory, SQLite restarted at random points, and TestRuntime: A's ended and the Sink hear exactly what the interpreter says, once each", cases, over(heard), options)
   yield* property("(b) once A's root interrupts what it holds, nothing stays open (no invocation; on TestRuntime, no timer)", cases, over(closed), options)
   yield* property("(c) on SQLite, a last restart reads back the same state; on TestRuntime, each actor's log replays to its state", cases, over(durable), options)
   console.log(`# ${stats.restarts} SQLite restarts, ${stats.midFlight} of them while A served invocations; ${stats.replays} TestRuntime replays; restarts ran in ${Date.now() - started} ms`)

@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Child, Fn } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Desk = Actor.define("desk-pcf", {
   methods: {
     quote: { argument: { item: Schema.String }, result: Schema.Number, error: Schema.Literal("unknown item") },
@@ -33,10 +33,10 @@ const desk = Actor.implement(Desk)({
 const Caller = Actor.define("desk-pcf-caller", { methods: { ask: { argument: { item: Schema.String }, result: Schema.String } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    ask: Child.invocation(Caller.methods.ask, {
+    ask: Child.callee(Caller.methods.ask, {
       children: { q: Child.one(Desk.methods.quote) },
       on: {
-        start: ({ state, call }) => [call("q", state, Actor.upsert(Desk)())],
+        start: ({ state, call }) => [call("q", state, Actor.idFor(Desk)())],
         done: { q: ({ input, succeed }) => [succeed(input.ok ? "price " + input.result : "refused " + String(input.error))] }
       }
     })
@@ -47,9 +47,9 @@ const Show = Actor.after(Desk, "quote", "desk-pcf.quote.show")
 const check = Fn.implement(Check)(({ item }) => item.trim() === "secret" ? Effect.fail("unknown item") : Effect.succeed({ item: item.trim() }))
 const show = Fn.implement(Show)((o) => o.ok ? Effect.succeed(o.result * 10) : Effect.succeed(0))
 const guarded = Actor.intercept(Desk, { quote: { before: Check, after: Show } })(desk)
-const served = serve({ actors: [guarded, caller], functions: Layer.mergeAll(check, show) })
-export const ShemActor = served.ShemActor
-export default served.worker
+const hosted = host({ actors: [guarded, caller], functions: Layer.mergeAll(check, show) })
+export const ShemActor = hosted.ShemActor
+export default hosted.worker
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-park-"))
 const out = join(dir, "worker.mjs")
@@ -73,7 +73,7 @@ const post = async (path, body, ms = 10000) => {
     return `${r.status} ${(await r.text()).slice(0, 200)}`
   } catch (e) { return `no answer in ${ms / 1000} s` }
 }
-const U = encodeURIComponent("upsert:")
+const U = encodeURIComponent("arg:")
 const saved = console.error
 try {
   console.error = () => {}

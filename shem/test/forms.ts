@@ -1,5 +1,5 @@
 // The two forms of an actor's interface (message form: a sum; method form:
-// a record), translated both ways; Effect code calling a running actor in
+// a record), translated both ways; Effect code calling an actor in
 // either form. Type-level round trips are checked by `Equals`; every
 // expected type error must fail for the reason given.
 import assert from "node:assert/strict"
@@ -24,11 +24,11 @@ const Approver = Actor.define("approver", {
 })
 const approver = Actor.implement(Approver)({
   methods: {
-    approve: Child.invocation(Approver.methods.approve, {}),
+    approve: Child.callee(Approver.methods.approve, {}),
     rule: ({ argument, serving, succeedFor, failFor, interrupt }) => Object.values(serving.approve).map((h) =>
       argument === "grant" ? succeedFor(h, "granted") : argument === "deny" ? failFor(h, "denied") : interrupt(h)),
     pending: ({ serving, succeed }) => [succeed(Object.keys(serving.approve).length)],
-    watch: Child.invocation(Approver.methods.watch, {})
+    watch: Child.callee(Approver.methods.watch, {})
   }
 })
 
@@ -56,12 +56,12 @@ export const iso = [
   ok("F1 interface: message form ≅ method form; messages carry their result type")
 }
 
-// F2. A running actor from Effect code: its message client and
+// F2. An actor from Effect code: its message client and
 //     its method client, each derived from the other; an invocation's
 //     Exit is the Effect's: result, error, or interruption.
 const setup = () => {
   const rt = new TestRuntime().register(approver)
-  const id = Actor.upsert(Approver)(null)
+  const id = Actor.idFor(Approver)(null)
   const messages = rt.messageClient(Approver, id)
   const client = Actor.methodClient(Approver)(messages)
   return { rt, id, messages, client, back: Actor.messageClient(Approver)(client) }
@@ -69,7 +69,7 @@ const setup = () => {
 const m = Actor.messages(Approver)
 // Let started fibers run up to their invocation before ruling.
 const settle = () => new Promise((r) => setTimeout(r, 0))
-const rule = async (rt: TestRuntime, r: "grant" | "deny" | "leave") => { await settle(); rt.invoke(Actor.upsert(Approver)(null), Approver.methods.rule, r); rt.run() }
+const rule = async (rt: TestRuntime, r: "grant" | "deny" | "leave") => { await settle(); rt.invoke(Actor.idFor(Approver)(null), Approver.methods.rule, r); rt.run() }
 
 const main = async () => {
   {
@@ -99,7 +99,7 @@ const main = async () => {
       return wrong
     }
     void n; void typeOnly
-    ok("F2 running actor: message client ≅ method client; Exit maps to Effect")
+    ok("F2 an actor: message client ≅ method client; Exit maps to Effect")
   }
   {
     // Interrupting the Effect interrupts the invocation.
@@ -124,7 +124,7 @@ const Transcriber = Actor.define("transcriber", {
 })
 const transcriber = Actor.implement(Transcriber)({
   methods: {
-    transcribe: Child.invocation(Transcriber.methods.transcribe, {
+    transcribe: Child.callee(Transcriber.methods.transcribe, {
       state: Schema.Struct({ words: Schema.Number }),
       init: () => ({ words: 0 }),
       on: {
@@ -159,7 +159,7 @@ const collect = <O, E, D>(ch: Channel.Channel<O, E, D, Chunk, unknown, unknown>,
 
 const streams = async () => {
   const rt = new TestRuntime().register(transcriber)
-  const id = Actor.upsert(Transcriber)(null)
+  const id = Actor.idFor(Transcriber)(null)
   const client = Actor.methodClient(Transcriber)(rt.messageClient(Transcriber, id))
   const w = (chunk: string) => ({ op: "write" as const, chunk })
   const close = { op: "close" as const }

@@ -147,7 +147,7 @@ const env = Layer.mergeAll(near, far, stock, label, parse).pipe(Layer.provideMer
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })
 
 // C11 (type-only): parts that do not fit are compile errors, and composites are typed from their parts.
-type Needs<D> = Fn.AvailableOf<Fn.SignatureOf<D>>
+type Requirement<D> = Fn.AvailableOf<Fn.SignatureOf<D>>
 export const typeOnly = () => {
   // @ts-expect-error race needs the same result: near gives a number, label a string
   Fn.race(n, lb)
@@ -158,17 +158,17 @@ export const typeOnly = () => {
   // @ts-expect-error mapInput's function must give the part's argument
   Fn.mapInput(n, Schema.String, (s) => s)
   const call = tools({ _tag: "label", argument: { item: "x" } })
-  const typed: Effect.Effect<number | string | { readonly item: string }, "near: none" | "unparseable", Needs<typeof Near> | Needs<typeof Label> | Needs<typeof Parse>> = call
+  const typed: Effect.Effect<number | string | { readonly item: string }, "near: none" | "unparseable", Requirement<typeof Near> | Requirement<typeof Label> | Requirement<typeof Parse>> = call
   // @ts-expect-error a tag that is no case
   tools({ _tag: "nope", argument: { item: "x" } })
-  const pair: Effect.Effect<readonly [number, number], "near: none" | "stock: unknown", Needs<typeof Near> | Needs<typeof Stock>> = both({ item: "tea" })
+  const pair: Effect.Effect<readonly [number, number], "near: none" | "stock: unknown", Requirement<typeof Near> | Requirement<typeof Stock>> = both({ item: "tea" })
   // composites nest inline and through pipe
   const nested: Effect.Effect<readonly [readonly [number, number], string], "near: none" | "stock: unknown", unknown> = Fn.zip(Fn.zip(n, st), lb)({ item: "tea" })
   const piped: Effect.Effect<number, "near: none" | "far: none", unknown> = pipe(n, Fn.race(f))({ item: "tea" })
   // @ts-expect-error inline parts are checked too: zip's result (a pair) is no item for label
   Fn.andThen(Fn.zip(n, st), lb)
-  // provide removes what the context holds from the calls' needs
-  const provided: Effect.Effect<number, "near: none", never> = Fn.provide(n, Context.empty() as Context.Context<Needs<typeof Near>>)({ item: "tea" })
+  // provide removes what the context holds from the calls' requirements
+  const provided: Effect.Effect<number, "near: none", never> = Fn.provide(n, Context.empty() as Context.Context<Requirement<typeof Near>>)({ item: "tea" })
   return [typed, pair, nested, piped, provided]
 }
 export { fastest, both, shown, byName, tools }

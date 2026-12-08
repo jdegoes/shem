@@ -17,13 +17,13 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Cause, Effect, Schema } from "effect"
 import { Actor, Child, Fn, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Sum = Fn.define("sum112cf", { receives: Schema.Number, result: Schema.Number })
 const sum = Fn.implement(Sum)(() => Fn.fold(0, (total, n) => { globalThis.__seen = (globalThis.__seen ?? 0) + 1; return n === 0 ? Cause.Done(total) : total + n }))
 const Adder = Actor.define("adder112cf", { methods: { go: { result: Schema.Number } } })
 const adder = Actor.implement(Adder)({
   methods: {
-    go: Child.invocation(Adder.methods.go, {
+    go: Child.callee(Adder.methods.go, {
       children: { s: Child.one(Sum), t1: Child.one(Timer.Sleep), t2: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("s", undefined), call("t1", { millis: 50 })],
@@ -40,13 +40,13 @@ const adder = Actor.implement(Adder)({
 const Front = Actor.define("front112cf", { methods: { go: { result: Schema.Number } } })
 const front = Actor.implement(Front)({
   methods: {
-    go: Child.invocation(Front.methods.go, {
+    go: Child.callee(Front.methods.go, {
       children: { a: Child.one(Adder.methods.go) },
-      on: { start: ({ call }) => [call("a", undefined, Actor.upsert(Adder)())], done: { a: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ call }) => [call("a", undefined, Actor.idFor(Adder)())], done: { a: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
   }
 })
-const served = serve({ actors: [adder, front], functions: sum })
+const hosted = host({ actors: [adder, front], functions: sum })
 // (the adder's object evicted once: at its first snapshot after the function call has had both elements, the turn
 // applying the second timer's end)
 let cut = false
@@ -60,13 +60,13 @@ const cutting = (storage, state) => new Proxy(storage, { get: (t, k) => {
   if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(cutting(txn, state)), ...r)
   return v.bind(t)
 } })
-export class ShemActor extends served.ShemActor {
+export class ShemActor extends hosted.ShemActor {
   constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? cutting(t.storage, t) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
 }
 export default {
   async fetch(request, env) {
     if (new URL(request.url).pathname === "/cut") return new Response(JSON.stringify(globalThis.__cut === true))
-    return served.worker.fetch(request, env)
+    return hosted.worker.fetch(request, env)
   }
 }
 `
@@ -96,7 +96,7 @@ const saved = console.error
 try {
   console.error = () => {}
   await check("ADV112-CF1 a function call re-run after its caller's eviction gets the elements its caller had sent it", async () => {
-    const got = await post(`/front112cf/${encodeURIComponent("upsert:")}/go`, "", 20000)
+    const got = await post(`/front112cf/${encodeURIComponent("arg:")}/go`, "", 20000)
     assert.equal(await post("/cut", ""), "200 true", "the control: the adder's object was evicted")
     assert.equal(got, "200 7", `the re-run function call did not get the elements sent before the eviction: ${got}`)
   })

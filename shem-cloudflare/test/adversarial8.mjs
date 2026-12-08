@@ -14,8 +14,8 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Layer, Schema } from "effect"
 import { Actor, Child } from "shem"
-import { serve } from "./shem-cloudflare.js"
-// ADV8-CF1: an id passed in an argument (Actor.idSchema), its upsert key spelled another way
+import { host } from "./shem-cloudflare.js"
+// ADV8-CF1: an id passed in an argument (Actor.idSchema), its argument key spelled another way
 const Counter = Actor.define("counter81", { make: { start: Schema.Number, tag: Schema.String }, methods: { add: {}, value: { result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
   state: Schema.Number, init: ({ start }) => start,
@@ -27,17 +27,17 @@ const counter = Actor.implement(Counter)({
 const Fwd = Actor.define("fwd81", { methods: { poke: { argument: { target: Actor.idSchema(Counter) } } } })
 const fwd = Actor.implement(Fwd)({
   methods: {
-    poke: Child.invocation(Fwd.methods.poke, {
+    poke: Child.callee(Fwd.methods.poke, {
       state: Schema.Struct({ target: Actor.idSchema(Counter) }), init: (a) => a,
       children: { add: Child.one(Counter.methods.add) },
       on: {
-        start: ({ state, client }) => [client(state.target).add()],
+        start: ({ state, request }) => [request(state.target).add()],
         done: { add: ({ succeed }) => [succeed()] }
       }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [counter, fwd], functions: Layer.empty })
+const { ShemActor, worker } = host({ actors: [counter, fwd], functions: Layer.empty })
 export { ShemActor }
 export default worker
 `
@@ -66,10 +66,10 @@ try {
   // key's spelling (shem-cloudflare.ts send: idFromName(`${to.actor}/${to.key}`)), a second
   // actor for the same constructor input.
   await check("ADV8-CF1 an id passed in an argument reaches the actor its input names, however its key is spelled", async () => {
-    const target = { actor: "counter81", key: 'upsert:{"tag":"x","start":0}' }
-    const poke = (await within(3000, call("fwd81", "upsert:", "poke", { target }))).trim()
+    const target = { actor: "counter81", key: 'arg:{"tag":"x","start":0}' }
+    const poke = (await within(3000, call("fwd81", "arg:", "poke", { target }))).trim()
     assert.ok(poke.includes('"Success"'), `poke answered ${poke}`)
-    const v = (await within(3000, call("counter81", 'upsert:{"start":0,"tag":"x"}', "value", undefined))).trim()
+    const v = (await within(3000, call("counter81", 'arg:{"start":0,"tag":"x"}', "value", undefined))).trim()
     assert.equal(v, '{"_tag":"Success","value":1}', `the counter for { start: 0, tag: "x" } answered ${v}: the add went to another actor`)
   })
 } finally { await mf.dispose() }

@@ -12,7 +12,7 @@ import { Actor, Fn, Harness, Mcp, ShemProvider, TestRuntime } from "../src/shem/
 //    by `Fn.toolkit` and `Mcp.serve`: `StreamsAsTool` reads `unknown extends Y`
 //    as "a signature known only at runtime" (an MCP tool's), though this one
 //    is fully known and streams. `checkTools` refuses it when the list is
-//    built; the native harness's `Unary` rejects the same function statically.
+//    built; the loop harness's `Unary` rejects the same function statically.
 const YieldsUnknown = Fn.define("yu15", { argument: { x: Schema.Number }, result: Schema.Number, yields: Schema.Unknown })
 const yieldsUnknown = Fn.implement(YieldsUnknown)(({ x }) => Ch.end(x))
 export const toolkitStreamingUnknown = () => {
@@ -29,22 +29,22 @@ export const mcpServeStreamingUnknown = () => {
 const Feed = Actor.define("feed15", { methods: { watch: { result: Schema.Number, yields: Schema.Unknown } } })
 const feed = Actor.implement(Feed)({ methods: { watch: ({ succeed }) => [succeed(1)] } })
 export const toolkitStreamingUnknownMethod = () => {
-  const { handlers } = Fn.toolkit(Actor.tool(Feed.methods.watch, { to: Actor.upsert(Feed)() }))
+  const { handlers } = Fn.toolkit(Actor.tool(Feed.methods.watch, { to: Actor.idFor(Feed)() }))
   // @ts-expect-error feed15.watch streams: it is not a tool
   const layer: Layer.Layer<any, never, ShemProvider.ShemProvider> = handlers.pipe(Layer.provide(ShemProvider.host(feed)))
   return layer
 }
 
-// 2. (Incomplete, the same test elsewhere.) The native harness's `Unary`
+// 2. (Incomplete, the same test elsewhere.) The loop harness's `Unary`
 //    (`OneValue`) reads `string extends Sg["name"]` as "known only at
 //    runtime", so a streaming function whose name is typed `string` (a name
-//    from configuration) is taken as a tool; `Harness.native` refuses it
+//    from configuration) is taken as a tool; `Harness.loop` refuses it
 //    when built. (`Fn.toolkit` rejects the same function, through its parts.)
 declare const configuredName: string
 const StreamsByName = Fn.define(configuredName, { argument: { x: Schema.Number }, result: Schema.Number, yields: Schema.Number })
-// (since decision 251 the harness takes its list as given, refusing a streaming tool in its needs: where it is hosted)
+// (since decision 251 the harness takes its list as given, refusing a streaming tool in its requirements: where it is hosted)
 export const nativeStreamingNamedString = () => {
-  const harness = Harness.native({ tools: [StreamsByName], workspaceTools: false })
+  const harness = Harness.loop({ tools: [StreamsByName], workspaceTools: false })
   // @ts-expect-error the function streams: it is not a tool
   const hosted: Layer.Layer<any, never, ShemProvider.ShemProvider> = ShemProvider.host(harness)
   return hosted
@@ -53,7 +53,7 @@ export const nativeStreamingNamedString = () => {
 // 3. `TestRuntime.messageClient(d, id)` infers the id's actor type from the
 //    id alone, so an id typed `Actor.Id<string>` (what `ids()` returns) is
 //    taken for any definition, and its messages go to whatever actor the id
-//    names. `invoke` and `Actor.attach` both refuse such an id.
+//    names. `invoke` and `Actor.fromId` both refuse such an id.
 const Counter = Actor.define("counter15", { methods: { value: { result: Schema.Number } } })
 declare const runtime: TestRuntime
 declare const someId: Actor.Id<string>

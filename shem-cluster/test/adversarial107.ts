@@ -34,14 +34,14 @@ const Waiter = Actor.define("adv107cwaiter", { make: { r: Schema.String }, metho
 const waiter = Actor.implement(Waiter)({
   state: Schema.Array(Schema.String), init: () => [],
   methods: {
-    go: Child.invocation(Waiter.methods.go, {
+    go: Child.callee(Waiter.methods.go, {
       children: { t: Child.many(Timer.Sleep) },
       state: Schema.Number, init: () => 0,
       on: { start: ({ call }: any) => ({ state: 0, do: [call("t", { millis: 20 }), call("t", { millis: 20 })] }), done: { t: ({ state, succeed }: any) => state === 1 ? { state: 2, do: [succeed()] } : { state: state + 1 } } }
     } as never),
     log: ({ state, succeed }: any) => [succeed(state)]
   } as never,
-  on: { served: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? "the timer fired" : "interrupted"] }) } } as never
+  on: { ended: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? "the timer fired" : "interrupted"] }) } } as never
 } as never)
 const advC1 = Effect.gen(function* () {
   const storeScope = yield* Scope.make()

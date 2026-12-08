@@ -30,7 +30,7 @@ const app = Layer.mergeAll(
   ShemProvider.host(counter),
   ShemProvider.host(stamp),
   ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)),
-  ShemProvider.host(Harness.native()).pipe(Layer.provide(model))
+  ShemProvider.host(Harness.loop()).pipe(Layer.provide(model))
 )
 /** One "process": a fresh provider over the given store. */
 const boot = (store: Layer.Layer<ShemProvider.Store>) => app.pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))
@@ -40,7 +40,7 @@ const scenario = (label: string, store: Layer.Layer<ShemProvider.Store>) => Effe
   const ids = yield* Effect.gen(function* () {
     const c = Actor.client(Counter)({ start: 0 })
     yield* c.add({ by: 5 })
-    yield* c.add.schedule(new Date(Date.now() + 400), { by: 100 })   // due after the restart
+    yield* c.add.triggerAt(new Date(Date.now() + 400), { by: 100 })   // due after the restart
     const st = Actor.client(Stamp)({ at: new Date(5000) })
     assert.equal((yield* st.bump()).getTime(), 6000)
     const ws = yield* Actor.create(Workspace.Workspace)({ name: "w" })
@@ -56,7 +56,7 @@ const scenario = (label: string, store: Layer.Layer<ShemProvider.Store>) => Effe
     const st = Actor.client(Stamp)({ at: new Date(5000) })
     const bumped = yield* st.bump()
     assert.ok(bumped instanceof Date && bumped.getTime() === 7000)
-    const h = Actor.attach(Harness.Harness)(ids.harness)
+    const h = Actor.fromId(Harness.Harness)(ids.harness)
     const history = yield* h.history()
     assert.deepEqual(history.map((e) => e.role), ["user", "assistant"])
     yield* Ch.runDrain(h.prompt({ text: "again" }))

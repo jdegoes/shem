@@ -22,7 +22,7 @@ const wrapped = (spec: Model.ToolSpec): boolean => {
   const ast = p.ast as unknown as { _tag: string; propertySignatures?: ReadonlyArray<{ name: PropertyKey }> }
   return ast._tag === "Objects" && ast.propertySignatures?.length === 1 && ast.propertySignatures[0]!.name === "value"
 }
-/** `Harness.structured(schema)` over a native harness whose model calls finish with `results(turn)` (as the finish
+/** `Harness.structured(schema)` over a loop harness whose model calls finish with `results(turn)` (as the finish
  *  tool asks: wrapped where it wraps), at most three turns. */
 const structuredWith = (schema: Schema.Top, results: (turn: number) => unknown) => Effect.gen(function* () {
   let turn = 0
@@ -31,7 +31,7 @@ const structuredWith = (schema: Schema.Top, results: (turn: number) => unknown) 
     const r = results(++turn)
     return { text: "done", calls: [{ id: `f${turn}`, name: "finish", params: wrapped(spec) ? { value: r } : r }] }
   })
-  const env = ShemProvider.host(Harness.native({ workspaceTools: false, maxTurns: 3 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
+  const env = ShemProvider.host(Harness.loop({ workspaceTools: false, maxSteps: 3 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
   return yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Answer.", workspace: null })
     return yield* Effect.exit(Harness.structured(h, schema as never)("go") as Effect.Effect<{ data: unknown; reply: Harness.Reply }, unknown>)
@@ -39,7 +39,7 @@ const structuredWith = (schema: Schema.Top, results: (turn: number) => unknown) 
 })
 
 // ---------------------------------------------------------------- ADV100-1
-// A native harness checks a structured prompt's finish params through the Schema rebuilt from the result's
+// A loop harness checks a structured prompt's finish params through the Schema rebuilt from the result's
 // representation (Harness.ts `onModel`: `fromRepresentation(s.result)`, then `fromJson`), and ends the prompt only
 // when they decode ("when the model calls `finish` with arguments that decode"). A `Schema.fromJsonString(X)` part's
 // representation is a String carrying X as its `content` (a JSON Schema `contentSchema`), which `fromRepresentation`
@@ -51,7 +51,7 @@ const adv1 = Effect.gen(function* () {
   const exit = yield* structuredWith(Payload, (turn) => ({ payload: turn === 1 ? "not json" : JSON.stringify({ n: 1 }) }))
   if (Exit.isFailure(exit)) return assert.fail(`structured failed: ${String(exit.cause).split("\n")[0]}`)
   assert.deepEqual(exit.value.data, { payload: { n: 1 } })
-  assert.equal(exit.value.reply.turns, 2, "the first, invalid, result ended the prompt")
+  assert.equal(exit.value.reply.steps, 2, "the first, invalid, result ended the prompt")
 }) as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV100-2
@@ -60,7 +60,7 @@ const adv1 = Effect.gen(function* () {
 // encoded side), so the two disagree on how an undefined travels. For a union of a struct with an optional key and a
 // tagged class with a nullable key, the caller's Schema writes `{ note: undefined }` as `{"note":null}` (as the
 // finish tool's JSON Schema shows the model: `"a"` or null), while the rebuilt Schema wants `{"$undefined":true}`:
-// the harness refuses the right result at every turn, and the prompt fails with "turn limit".
+// the harness refuses the right result at every turn, and the prompt fails with "step limit".
 class Flag extends Schema.TaggedClass<Flag>()("Flag", { k1: Schema.optionalKey(Schema.NullOr(Schema.Literal("a"))) }) {}
 const Noted = Schema.Union([Schema.Struct({ note: Schema.optional(Schema.Literal("a")) }), Flag])
 const adv2 = Effect.gen(function* () {
@@ -79,7 +79,7 @@ const adv2 = Effect.gen(function* () {
 const adv3 = Effect.gen(function* () {
   const exit = yield* structuredWith(Schema.Void, () => ({}))
   if (Exit.isFailure(exit)) return assert.fail(`structured failed: ${String(exit.cause).split("\n")[0]}`)
-  assert.equal(exit.value.reply.turns, 1)
+  assert.equal(exit.value.reply.steps, 1)
 }) as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV100-4
@@ -103,8 +103,8 @@ const adv4 = Effect.gen(function* () {
 const defineLedger = () => Actor.define("adv100ledger", { methods: { put: { argument: { entry: Schema.fromJsonString(Schema.Struct({ id: Schema.BigInt })) }, result: Schema.String } } })
 
 Effect.runPromise(Effect.gen(function* () {
-  yield* check("ADV100-1 a native harness refuses a finish result whose fromJsonString part is not JSON, and the model's next valid result ends the prompt (Harness.structured failed with a SchemaError)", adv1)
-  yield* check("ADV100-2 a native harness accepts the caller's own JSON of a structured result (a union with a tagged class: refused at every turn, ending at the turn limit)", adv2)
+  yield* check("ADV100-1 a loop harness refuses a finish result whose fromJsonString part is not JSON, and the model's next valid result ends the prompt (Harness.structured failed with a SchemaError)", adv1)
+  yield* check("ADV100-2 a loop harness accepts the caller's own JSON of a structured result (a union with a tagged class: refused at every step, ending at the step limit)", adv2)
   yield* check("ADV100-3 a structured result of Schema.Void ends when the model calls finish with the empty object its tool takes (refused at every turn)", adv3)
   yield* check("ADV100-4 a bigint inside Schema.fromJsonString is refused at define, or carried (it was accepted, and every call died with a SchemaError)", adv4)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

@@ -9,7 +9,7 @@ import { Actor, Child, ClaudeAgent, Fn, Harness, ShemProvider } from "../src/she
 // 1. `Sure` reads a tuple's fixed elements from its head only (`Leading`), so a
 //    fixed element after a spread (`[...bs, a]`: `[...B[], A]`) is not surely
 //    held: `host(...bs, a)` provides nothing for a20 (and b20's creation of a20
-//    stays a need), and `remote({ functions: [...fs, F] })` nothing for f20,
+//    stays a requirement), and `remote({ functions: [...fs, F] })` nothing for f20,
 //    though the README says "a tuple's fixed elements" are provided.
 const A = Actor.define("a20", { methods: { go: { result: Schema.Number } } })
 const B = Actor.define("b20", { methods: { go: { result: Schema.Number } } })
@@ -29,7 +29,7 @@ export const remoteTail = (es: ReadonlyArray<typeof E>) => {
 }
 
 // 2. A slot typed as a union (`cond ? Child.linked(G) : …`, which decision 200
-//    reads member by member for needs) is linked only when every member is
+//    reads member by member for requirements) is linked only when every member is
 //    (`NonNullable<S[K]> extends One<any, true>` does not distribute), and its
 //    `startWith` may return any member's argument (`StartOf` of a union of
 //    signatures is the union of their arguments). (a) A slot that may be linked
@@ -128,7 +128,7 @@ export const unionNamedFunctionTool = (p: boolean) => {
 
 // 5. A harness implementation's definition is a type argument the implementation
 //    need not hold: `ClaudeAgent.harness<typeof Reviewer>()` and
-//    `Harness.native<[], typeof Reviewer>()` (no `as`) are implementations of
+//    `Harness.loop<[], typeof Reviewer>()` (no `as`) are implementations of
 //    `Harness` at runtime, so `host` installs "harness" while its type provides
 //    `Actor.Available<reviewer20>`, and `Actor.create(Reviewer)` dies when run.
 const Reviewer = Harness.named("reviewer20")
@@ -139,6 +139,6 @@ export const claudeWithoutAs = () => {
 }
 export const nativeWithoutAs = () => {
   // @ts-expect-error without `as`, the implementation is Harness's, not reviewer20's
-  const l: Layer.Layer<Actor.AvailableOf<typeof Reviewer>, never, unknown> = ShemProvider.host(Harness.native<[], typeof Reviewer>({ workspaceTools: false }))
+  const l: Layer.Layer<Actor.AvailableOf<typeof Reviewer>, never, unknown> = ShemProvider.host(Harness.loop<[], typeof Reviewer>({ workspaceTools: false }))
   return l
 }

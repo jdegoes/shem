@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV83-CF1: the object's alarm takes every due timer out of storage (shem-cloudflare.ts \`alarm\`: \`storage.delete(k)\`
 // for each, in the listing loop) before it sends any of them (the \`for (const t of due)\` loop after it). An object cut
 // off while the alarm is sending (evicted, or its process killed) has lost the timers not yet sent: they are in no
@@ -23,18 +23,18 @@ const many = Actor.implement(Many)({
   methods: {
     bump: ({ state }) => ({ state: state + 1 }),
     count: ({ state, succeed }) => [succeed(state)],
-    go: Child.invocation(Many.methods.go, {
+    go: Child.callee(Many.methods.go, {
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, done: Schema.Number }),
       init: ({ n, t }) => ({ n, t, done: 0 }),
       children: { ties: Child.many(Timer.Sleep) },
       on: {
         start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) })),
-        done: { ties: ({ state, client, self, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: [client(self).bump().forget(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
+        done: { ties: ({ state, request, self, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: [request(self).bump().trigger(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
       }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [many] })
+const { ShemActor, worker } = host({ actors: [many] })
 export { ShemActor }
 export default worker
 `
@@ -65,7 +65,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV83-CF1 timers an alarm cut off mid-send had taken out of storage still fire after a restart", async () => {
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv83-store-"))
-  const key = encodeURIComponent("upsert:")
+  const key = encodeURIComponent("arg:")
   const N = 400
   const first = make(dir)
   void post(first, `/many83cf/${key}/go`, JSON.stringify({ n: N, t: 1500 }), 60000)

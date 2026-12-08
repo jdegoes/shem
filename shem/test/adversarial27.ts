@@ -35,7 +35,7 @@ const appr1 = Actor.implement(Appr1)({
   children: { p: Child.one(Appr1.methods.approve) },
   on: { done: { p: ({ input }) => ({ state: input.ok ? input.result : -1, do: [] }) } },
   methods: {
-    approve: Child.invocation(Appr1.methods.approve, {}),
+    approve: Child.callee(Appr1.methods.approve, {}),
     go: ({ call, self }) => [call("p", undefined, self as never)],
     decide: ({ serving, argument, succeedFor }) => Object.values(serving.approve).map((h) => succeedFor(h, argument)),
     get: ({ state, serving, succeed }) => [succeed({ got: state, open: Object.keys(serving.approve).length })]
@@ -51,7 +51,7 @@ const adv271 = check("ADV27-1 memory and TestRuntime: succeedFor on an invocatio
     return yield* Effect.timeout(c.get(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(appr1).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(appr1)
-  const id = Actor.upsert(Appr1)()
+  const id = Actor.idFor(Appr1)()
   rt.invoke(id, Appr1.methods.go, undefined); rt.run()
   rt.invoke(id, Appr1.methods.decide, 42); rt.run()
   const g = rt.invoke(id, Appr1.methods.get, undefined); rt.run()
@@ -70,14 +70,14 @@ const Echo2 = Fn.define("echo272", { argument: Schema.Number, result: Schema.Num
 const Self2 = Actor.define("self272", { methods: { go: {}, hold: {}, count: { result: Schema.Number } } })
 const self2 = Actor.implement(Self2)({
   methods: {
-    go: Child.invocation(Self2.methods.go, {
+    go: Child.callee(Self2.methods.go, {
       children: { p: Child.one(Self2.methods.hold), q: Child.one(Echo2) },
       on: {
         start: ({ call, self }) => [call("p", undefined, self as never), call("q", 1)],
         done: { q: () => { throw new Error("bang") } }
       }
     }),
-    hold: Child.invocation(Self2.methods.hold, {}),
+    hold: Child.callee(Self2.methods.hold, {}),
     count: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)]
   }
 })
@@ -89,7 +89,7 @@ const adv272 = check("ADV27-2 TestRuntime: a crashed invocation's self-call is e
     return yield* Effect.timeout(c.count(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(self2).pipe(Layer.provide(Fn.implement(Echo2)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(self2).provide(Echo2, (n) => ({ ok: true, result: n }))
-  const id = Actor.upsert(Self2)()
+  const id = Actor.idFor(Self2)()
   const g = rt.invoke(id, Self2.methods.go, undefined); rt.run()
   const c = rt.invoke(id, Self2.methods.count, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, rt: rt.inbox.filter((l) => !l.startsWith(g.id)) }, { memory: 0, rt: [`${c.id} = 0`] })

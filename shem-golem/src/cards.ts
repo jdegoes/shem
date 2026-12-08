@@ -10,7 +10,7 @@
  * and its input agent (what it sends a running call, and interruption) only
  * if it calls functions, and the inboxes only if it streams. Helper
  * agents keep the default card. Pure: no Golem SDK, so it runs at build
- * time. A forgotten call (`.forget()`, with no child to await it) is not in
+ * time. A triggered call (`.trigger()`, with no child to await it) is not in
  * an actor's requirements: declare the types such calls reach (`reaches`).
  */
 import { Actor } from "shem"
@@ -19,12 +19,12 @@ import type { ActorImpl } from "shem/provider"
 const pascal = (s: string) => s.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("")
 
 /** One component of the application: its name in `golem.yaml`, its Shem
- *  `scope` (as given to `serve`), and the actors it serves. */
+ *  `scope` (as given to `host`), and the actors it serves. */
 export interface Component {
   readonly component: string
   readonly scope?: string
   readonly actors: ReadonlyArray<ActorImpl<any, any, any, any>>
-  /** Actor types an actor reaches by calls it forgets (`.forget()`, with no child to await them),
+  /** Actor types an actor reaches by calls it triggers (`.trigger()`, with no child to await them),
    *  which its requirements cannot show: by actor type, the types it reaches so. */
   readonly reaches?: Readonly<Record<string, ReadonlyArray<string>>>
 }
@@ -34,9 +34,9 @@ export interface Card { readonly lowerBound: { readonly positive: ReadonlyArray<
 export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly initialCard: Card }> => {
   const where = new Map<string, string>()                    // actor type -> component
   for (const c of app) for (const a of c.actors) where.set(a.definition.name, c.component)
-  // what each actor reaches: its requirements, and the types its forgotten calls reach (as declared)
+  // what each actor reaches: its requirements, and the types its triggered calls reach (as declared)
   const req = new Map(app.flatMap((c) => c.actors.map((a) => {
-    const r = Actor.requirements(a)
+    const r = Actor.permissions(a)
     return [a.definition.name, { ...r, calls: [...r.calls, ...(c.reaches?.[a.definition.name] ?? [])] }] as const
   })))
   const agent = (component: string, type: string, verb: string) => `agent(?env/${component}/${type}(*)) @ ?agent : invoke : ${verb}`

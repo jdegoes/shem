@@ -1,8 +1,8 @@
 /**
  * Property suite: bookkeeping on Effect Cluster (its in-process TestRunner), the Cluster half of the real-provider pass
  * of code/shem/test/properties/bookkeeping.ts (pass 109). Effect code makes `bkk`'s `go` (a call, a trigger, a
- * scheduled call, a submission and its attachment) again and again, `go` making one request of a kind (a call to an
- * actor, a stream, a function call, a forgotten request, a sleep) ended one way (answered, the caller interrupts it, the
+ * call triggered at a time, a submission and its attachment) again and again, `go` making one request of a kind (a call to an
+ * actor, a stream, a function call, a triggered request, a sleep) ended one way (answered, the caller interrupts it, the
  * callee fails or crashes, the caller's invocation ends with it open), also with the runner and provider rebuilt over
  * the same storage mid-way. Once quiet, after `N1` rounds and again after `N2`:
  *
@@ -28,7 +28,7 @@ const seed = process.env.SHEM_PROPERTY_SEED ?? "shem"
 const { K, c, k, fnImplementation } = makeBookkeeping(Schema, Actor, Child, Timer, Fn)
 const functions = fnImplementation(Effect) as Layer.Layer<never>
 const WHERE = ["Effect Cluster", "Effect Cluster restarted mid-way"] as const
-const FORMS = ["call", "trigger", "schedule", "submit and attach"] as const
+const FORMS = ["call", "trigger", "triggerAt", "submit and attach"] as const
 const N1 = 2, N2 = 5
 type StoreSvc = ShemProvider.Store["Service"]
 const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.suspend(() => {
@@ -60,7 +60,7 @@ const onCluster = (row: Row): Effect.Effect<string | undefined> => quiet(Effect.
     const kc = (Actor.client as any)(K)() as any
     const go = row.form === "call" ? kc.go(arg)
       : row.form === "trigger" ? kc.go.trigger(arg)
-      : row.form === "schedule" ? kc.go.schedule(new Date(Date.now() + 2), arg)
+      : row.form === "triggerAt" ? kc.go.triggerAt(new Date(Date.now() + 2), arg)
       : Effect.flatMap(kc.go.submit(arg), (receipt: unknown) => inCtx(Effect.flatMap(Invocation.attach(K)(receipt as never) as Effect.Effect<any, unknown, any>, (x: any) => x)))
     const f = yield* Effect.forkDetach(Effect.timeout(inCtx(go), "6 seconds"))
     if (row.where === "Effect Cluster restarted mid-way") { yield* Effect.sleep(5); yield* restart }

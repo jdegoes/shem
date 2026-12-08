@@ -14,7 +14,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Schema } from "effect"
 import { Actor, Child, Fn } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV16-CF1: a root child keyed "constructor" whose done handler crashes (host.ts crashed reads
 // this.incoming[p[1]]?.path[0], and this.incoming["constructor"] is Object)
 const Up = Fn.define("up16cf", { argument: Schema.String, result: Schema.String })
@@ -28,7 +28,7 @@ const crashy = Actor.implement(Crashy)({
   },
   on: { done: { up: () => { throw new Error("the done handler crashes") } } }
 })
-const { ShemActor, worker } = serve({ actors: [crashy], functions: up })
+const { ShemActor, worker } = host({ actors: [crashy], functions: up })
 export { ShemActor }
 export default worker
 `
@@ -57,10 +57,10 @@ const leftAfterCrash = async (key, child) => {
 
 try {
   await check("ADV16-CF1a (control) a root child keyed \"a\" whose done handler crashes is removed", async () => {
-    assert.equal(await leftAfterCrash(`upsert:${JSON.stringify({ run: `${Date.now()}a` })}`, "a"), '{"_tag":"Success","value":0}')
+    assert.equal(await leftAfterCrash(`arg:${JSON.stringify({ run: `${Date.now()}a` })}`, "a"), '{"_tag":"Success","value":0}')
   })
   await check("ADV16-CF1b a root child keyed \"constructor\" whose done handler crashes is removed", async () => {
-    assert.equal(await leftAfterCrash(`upsert:${JSON.stringify({ run: `${Date.now()}b` })}`, "constructor"), '{"_tag":"Success","value":0}', "the child keyed constructor is still in the tree")
+    assert.equal(await leftAfterCrash(`arg:${JSON.stringify({ run: `${Date.now()}b` })}`, "constructor"), '{"_tag":"Success","value":0}', "the child keyed constructor is still in the tree")
   })
 } finally { await mf.dispose() }
 process.exit(failed ? 1 : 0)

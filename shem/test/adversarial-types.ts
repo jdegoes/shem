@@ -36,7 +36,7 @@ export const unionOfActors = () => {
 const Tree = Actor.define("tree", { methods: { grow: {} } })
 const tree = Actor.implement(Tree)({
   methods: {
-    grow: Child.invocation(Tree.methods.grow, {
+    grow: Child.callee(Tree.methods.grow, {
       children: { self: Child.one(Actor.create(Tree)), leaf: Child.one(Actor.create(A)) },
       on: { start: ({ call }) => [call("self", undefined), call("leaf", undefined)], done: { self: () => [], leaf: ({ succeed }) => [succeed()] } }
     })
@@ -53,16 +53,16 @@ const Waiter = Actor.define("waiter", { methods: { go: {} } })
 export const unaddressed = () => Actor.implement(Waiter)({
   children: { w: Child.one(Clock.methods.wait) },
   methods: {
-    // @ts-expect-error a request to an actor's method names the actor (client(Clock.methods.wait) has no id)
-    go: ({ client }) => [client(Clock.methods.wait)()]
+    // @ts-expect-error a request to an actor's method names the actor (request(Clock.methods.wait) has no id)
+    go: ({ request }) => [request(Clock.methods.wait)()]
   }
 })
 
 // 4. A raw actor method is accepted as a harness tool (it names no actor,
-//    and the harness's needs do not mention it).
+//    and the harness's requirements do not mention it).
 export const rawMethodTool = () => {
   // @ts-expect-error a method is a tool only through Actor.tool(method, { to }) or a binding
-  return Harness.native({ tools: [Clock.methods.wait] })
+  return Harness.loop({ tools: [Clock.methods.wait] })
 }
 
 // 5. Actor.tool accepts a function's definition.

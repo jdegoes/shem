@@ -3,7 +3,7 @@
 // Durable Object's storage to test/limits-shim.mjs's (128 keys per call; a KV-backed object's 2 KiB keys and 128 KiB
 // serialized values; a SQLite-backed object's 8 MB per key and value), once per variant.
 //
-// Generated operations on a few actors whose upsert keys are padded around 2 KiB, one of them of a type named with
+// Generated operations on a few actors whose argument keys are padded around 2 KiB, one of them of a type named with
 // 300 characters: states grown by many keys and by large values (one-byte and two-byte characters, and numbers, which
 // V8 serializes as 9 bytes each, around 60,000 characters and 128 KiB), one step calling 1 to 300 actors, 1 to 300
 // sleeps due together, and calls carrying a large argument (strings, or arrays of fractional numbers).
@@ -58,15 +58,15 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LONG, digest) => {
           return { state: next, do: [succeed(digest(next))] }
         },
         take: ({ argument, succeed }) => [succeed(argument.text.length + argument.nums.length)],
-        fan: Child.invocation(Big.methods.fan, {
+        fan: Child.callee(Big.methods.fan, {
           state: Schema.Struct({ n: Schema.Number, done: Schema.Number }), init: (n) => ({ n, done: 0 }),
           children: { pings: Child.many(Leaf.methods.ping) },
           on: {
-            start: ({ state, call, succeed }) => state.n === 0 ? [succeed(0)] : Array.from({ length: state.n }, (_, i) => call("pings", undefined, Actor.upsert(Leaf)({ i }), { key: String(i) })),
+            start: ({ state, call, succeed }) => state.n === 0 ? [succeed(0)] : Array.from({ length: state.n }, (_, i) => call("pings", undefined, Actor.idFor(Leaf)({ i }), { key: String(i) })),
             done: { pings: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
           }
         }),
-        ties: Child.invocation(Big.methods.ties, {
+        ties: Child.callee(Big.methods.ties, {
           state: Schema.Struct({ n: Schema.Number, done: Schema.Number }), init: (n) => ({ n, done: 0 }),
           children: { s: Child.many(Timer.Sleep) },
           on: {
@@ -92,13 +92,13 @@ const workerFor = async (variant) => {
       contents: [
         `import { Schema } from "effect"`,
         `import { Actor, Child, Timer } from "shem"`,
-        `import { serve } from "./shem-cloudflare.js"`,
+        `import { host } from "./shem-cloudflare.js"`,
         `import { limited } from "../test/limits-shim.mjs"`,
         `const digest = ${digest.toString()}`,
         `const { impls } = (${makeDefinitions.toString()})(Schema, Actor, Child, Timer, ${JSON.stringify(LONG)}, digest)`,
-        `const served = serve({ actors: impls })`,
-        `export class ShemActor extends served.ShemActor { constructor(state, env) { super(limited(state, ${JSON.stringify(variant)}), env) } }`,
-        `export default served.worker`
+        `const hosted = host({ actors: impls })`,
+        `export class ShemActor extends hosted.ShemActor { constructor(state, env) { super(limited(state, ${JSON.stringify(variant)}), env) } }`,
+        `export default hosted.worker`
       ].join("\n"),
       resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts"
     },
@@ -175,7 +175,7 @@ const check = (variant, worker) => async (c) => quietly(async () => {
     try { const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(20000) }); return { status: r.status, body: (await r.text()).slice(0, 300) } }
     catch (e) { return { status: 0, body: `no answer in 20 s (${String(e).slice(0, 80)})` } }
   }
-  const pathOf = (a, method) => `/${encodeURIComponent(c.actors[a].type)}/${encodeURIComponent(`upsert:${JSON.stringify({ pad: "x".repeat(c.actors[a].pad) })}`)}/${method}`
+  const pathOf = (a, method) => `/${encodeURIComponent(c.actors[a].type)}/${encodeURIComponent(`arg:${JSON.stringify({ pad: "x".repeat(c.actors[a].pad) })}`)}/${method}`
   // (two generated actors of one type and pad are one actor, one Durable Object: one model, by identity, pass 118)
   const models = new Map(c.actors.map((x) => [`${x.type}|${x.pad}`, {}]))
   const idOf = (a) => `${c.actors[a].type}|${c.actors[a].pad}`

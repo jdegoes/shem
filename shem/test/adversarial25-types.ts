@@ -63,7 +63,7 @@ declare const id1: Actor.Id<"d1u25", typeof D1>
 declare const receipt1: Invocation.Receipt<Actor.MessageOf<typeof D1> extends infer Mg ? Mg extends Actor.Message<infer Sg> ? (Sg extends { readonly name: "go" } ? Sg : never) : never : never>
 export const idOfOneMember = (c: boolean) => Effect.gen(function* () {
   // @ts-expect-error the definition may be d2u25; the id names d1u25
-  Actor.attach(c ? D1 : D2)(id1)
+  Actor.fromId(c ? D1 : D2)(id1)
   // @ts-expect-error the definition may be d2u25; the receipt names d1u25
   yield* Invocation.attach(c ? D1 : D2)(receipt1)
   // @ts-expect-error the definition may be d2u25; the id names d1u25

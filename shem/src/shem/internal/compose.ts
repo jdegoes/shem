@@ -17,13 +17,13 @@
  *     cases       :: the inverse of taggedUnion
  *     provide     :: Client i o e (r | s) -> Context s -> Client i o e r         (Effect.provide)
  *
- * All take clients that answer one value (no `yields`, no `receives`). Each composite has `trigger` and `schedule`.
+ * All take clients that answer one value (no `yields`, no `receives`). Each composite has `trigger` and `triggerAt`.
  */
 import { Cause, Context, Effect, Option, Schema } from "effect"
 import { dual } from "effect/Function"
 import type { Sig, Signature, SignatureOf } from "./function.js"
 import type { ActorAvailableOf, AnyClient, FnClient, ShemProvider } from "./launch.js"
-import { attach, oneValueClient, oneValueSchemas } from "./launch.js"
+import { fromId, oneValueClient, oneValueSchemas } from "./launch.js"
 import type { ActorDefinitionBase, ActorId } from "./actor.js"
 import { idSchema } from "./actor.js"
 import type { NotUnion } from "./forms.js"
@@ -32,7 +32,7 @@ import type { NotUnion } from "./forms.js"
 export type OneValueClient<A, B, E, R> = FnClient<Sig<"", "", A, B, E, never, never>, R>
 /** A client's signature, and what its calls need, as types. */
 export type SignatureOfClient<C> = C extends { readonly "~signature"?: infer S extends Signature } ? S : never
-export type NeedsOfClient<C> = C extends { readonly "~needs"?: () => infer R } ? R : never
+export type RequirementsOfClient<C> = C extends { readonly "~requirements"?: () => infer R } ? R : never
 
 const never = (s: Schema.Top) => s.ast._tag === "Never"
 /** An error Schema covering both parts' (a part that cannot fail adds nothing). */
@@ -72,7 +72,7 @@ type Built<Op extends BinaryOp, F extends Signature, G extends Signature, R> = O
   Op extends "orElse" ? G["error"] : F["error"] | G["error"],
   R>
 type S<C> = SignatureOfClient<C>
-type N<C> = NeedsOfClient<C>
+type N<C> = RequirementsOfClient<C>
 // (one signature over a tuple of parts, not overloads: an overloaded call given inline as another's part was resolved
 // against the outer call's parameters before their types were known, so `Fn.zip(Fn.zip(a, b), c)` did not infer)
 type Parts = readonly [AnyClient, AnyClient] | readonly [AnyClient]
@@ -195,7 +195,7 @@ type OneValueMethods<D extends ActorDefinitionBase<any, any, any>> =
  * the method's argument) and answers as the method does. Every `Fn` operator composes it: `Fn.mapInput` fixes the
  * actor, `Fn.zip` asks two. `Fn.implement(F)(…)` implements `F` with it.
  *
- * Law: `Actor.fn(D, "m")({ to, argument })` behaves as `Actor.attach(D)(to).m(argument)`. A streaming method is
+ * Law: `Actor.fn(D, "m")({ to, argument })` behaves as `Actor.fromId(D)(to).m(argument)`. A streaming method is
  * refused.
  */
 export const methodFn = <D extends ActorDefinitionBase<any, any, any>, const K extends OneValueMethods<D>>(d: D, method: K): NotUnion<D, MethodFn<D, K>> => {
@@ -203,10 +203,10 @@ export const methodFn = <D extends ActorDefinitionBase<any, any, any>, const K e
   const m = Object.hasOwn(d.methods, method) ? (d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top>; description?: string }>)[method] : undefined
   if (m === undefined) throw new Error(`Actor.fn: ${d.name} has no method ${String(method)}`)
   if (!never(m.schemas.yields!) || !never(m.schemas.receives!)) throw new Error(`Actor.fn: ${d.name}.${method} streams; a function answers one value`)
-  const attachTo = attach(d) as unknown as (id: unknown) => Record<string, Call1>
+  const clientFromId = fromId(d) as unknown as (id: unknown) => Record<string, Call1>
   return oneValueClient(`${d.name}.${method}`, (argument) => Effect.suspend(() => {
     const { to, argument: inner } = argument as MethodArgument<unknown, unknown>
-    return attachTo(to)[method]!(inner)
+    return clientFromId(to)[method]!(inner)
   }), oneValueSchemas({ argument: Schema.Struct({ to: idSchema(d), argument: m.schemas.argument! }), result: m.schemas.result!, error: m.schemas.error! }),
   m.description) as never
 }

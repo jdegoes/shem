@@ -37,12 +37,12 @@ const par = Actor.implement(Par)({
     yielded: { w: ({ state, input }) => ({ state: [...state, `yielded ${input.value}`] }) },
     done: { w: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] }) }
   },
-  methods: { go: ({ call }) => [call("w", 2, Actor.upsert(Src)())], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ call }) => [call("w", 2, Actor.idFor(Src)())], report: ({ state, succeed }) => [succeed(state)] }
 })
 const Sink = Actor.define("drop307csink", { methods: { take: { receives: Schema.Number, result: Schema.Number }, poke: {} } })
 const sink = Actor.implement(Sink)({
   methods: {
-    take: Child.invocation(Sink.methods.take, { on: { received: ({ input, succeed }) => { RECEIVED.add(input.value); return [succeed(input.value)] } } }),
+    take: Child.callee(Sink.methods.take, { on: { received: ({ input, succeed }) => { RECEIVED.add(input.value); return [succeed(input.value)] } } }),
     poke: ({ succeed }) => [succeed()]
   }
 })
@@ -56,7 +56,7 @@ const snd = Actor.implement(Snd)({
       s: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] })
     }
   },
-  methods: { go: ({ call }) => [call("s", undefined, Actor.upsert(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ call }) => [call("s", undefined, Actor.idFor(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
 })
 
 // ---------------------------------------------------------------- the shapes

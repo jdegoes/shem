@@ -47,15 +47,15 @@ export const enterMixedMode = (c: boolean) => Actor.implement(Self53)({
   } }
 })
 
-// 3. Over-tight since decision 234: a helper generic over a whole signature hosting `Child.request(d, …)` (in
+// 3. Over-tight since decision 234: a helper generic over a whole signature hosting `Child.caller(d, …)` (in
 //    `Child.one` or `Child.many`; a `Child.modes` case is decision 205's documented limit) is refused by the
 //    `provides` check. `RequestDef` is now a distributive conditional on `Sg`, which TypeScript does not reduce
 //    for a generic `Sg`, so the child's `uses` (and with it `ProvidesKey`) stays undecided. Before decision 234 these built.
 export const genericRequestOne = <Sg extends Fn.Signature>(d: Fn.Definition<Sg>) => Actor.implement(Self53)({
-  children: { u: Child.one(Child.request(d, {})) },
+  children: { u: Child.one(Child.caller(d, {})) },
   methods: { run: ({ succeed }) => [succeed(1)] }
 })
 export const genericRequestMany = <Sg extends Fn.Signature>(d: Fn.Definition<Sg>) => Actor.implement(Self53)({
-  children: { u: Child.many(Child.request(d, {})) },
+  children: { u: Child.many(Child.caller(d, {})) },
   methods: { run: ({ succeed }) => [succeed(1)] }
 })

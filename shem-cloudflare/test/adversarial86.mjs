@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV86-CF1: decision 268 sets an alarm's next alarm only after its sends, so a run cut off mid-send is retried by the
 // runtime. But a wire the alarm delivers meanwhile (here, to the object itself: the first moved sleep's end) may set a
 // timer, and \`schedule\` sets the alarm for it (\`getAlarm()\` is null while an alarm runs): that alarm, set while one
@@ -23,7 +23,7 @@ const tally = Actor.implement(Tally)({ state: Schema.Number, init: () => 0, meth
 const Many = Actor.define("many86", { methods: { go: { argument: { n: Schema.Number, t: Schema.Number, late: Schema.Number }, result: Schema.Number } } })
 const many = Actor.implement(Many)({
   methods: {
-    go: Child.invocation(Many.methods.go, {
+    go: Child.callee(Many.methods.go, {
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, late: Schema.Number, done: Schema.Number }),
       init: ({ n, t, late }) => ({ n, t, late, done: 0 }),
       children: { ties: Child.many(Timer.Sleep), late: Child.one(Timer.Sleep) },
@@ -32,13 +32,13 @@ const many = Actor.implement(Many)({
         done: {
           late: ({ state, succeed }) => [succeed(state.done)],
           // (the first tie to end sets a later sleep: set while the alarm still sends the other ties)
-          ties: ({ state, client, call }) => ({ state: { ...state, done: state.done + 1 }, do: [client(Actor.upsert(Tally)()).bump().forget(), ...(state.done === 0 ? [call("late", { millis: state.late })] : [])] })
+          ties: ({ state, request, call }) => ({ state: { ...state, done: state.done + 1 }, do: [request(Actor.idFor(Tally)()).bump().trigger(), ...(state.done === 0 ? [call("late", { millis: state.late })] : [])] })
         }
       }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [many, tally] })
+const { ShemActor, worker } = host({ actors: [many, tally] })
 export { ShemActor }
 export default worker
 `
@@ -68,7 +68,7 @@ const post = async (mf, path, body, ms = 5000) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV86-CF1 an alarm cut off mid-send, a wire it delivered having set a later timer, still sends its moved timers when run again", async () => {
-  const key = encodeURIComponent("upsert:")
+  const key = encodeURIComponent("arg:")
   const N = 2000
   // (cut off while the alarm delivers the 1.5 s sleeps; the 40 s sleep, set by the first to end, is ahead)
   for (const cut of [3000, 4000]) {

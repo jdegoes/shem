@@ -27,9 +27,9 @@ export const clientOfUnionDefinition = (c: boolean, both: { a: number } & { b: s
   // @ts-expect-error the actor may be d2u23, whose go takes { s }
   yield* cl.go({ n: 1 })
 })
-export const upsertOfUnionDefinition = (c: boolean) =>
+export const idForOfUnionDefinition = (c: boolean) =>
   // @ts-expect-error the definition may be d2u23, whose constructor takes { b }
-  Actor.upsert(c ? D1 : D2)({ a: 1 })
+  Actor.idFor(c ? D1 : D2)({ a: 1 })
 export const messagesOfUnionDefinition = (c: boolean) =>
   // @ts-expect-error the definition may be d2u23, whose go takes { s }
   Actor.messages(c ? D1 : D2).go({ n: 1 })
@@ -41,7 +41,7 @@ export const testMessageClientOfUnionDefinition = (c: boolean, id: Actor.Id<"d1u
 // 2. A function typed by a union signature (`Fn<A | B>`, an upcast; at runtime
 //    it is one of them, README "Running") takes either member's argument:
 //    `Fn.client`'s `ArgsOf<Sg["argument"]>`, and inside an actor `call` and
-//    `client(F)`, since `Norm` makes one `RelayDef<A | B>`, which `OneChild`
+//    `request(F)`, since `Norm` makes one `RelayDef<A | B>`, which `OneChild`
 //    reads as one child (decision 203 refuses `Child.one(c ? G : H)`, the same
 //    choice spelled as a union of definitions).
 const UA = Fn.define("ua23", { argument: { n: Schema.Number }, result: Schema.Number })
@@ -65,10 +65,10 @@ export const clientOfUnionSignature = () => Actor.implement(C)({
   children: { g: Child.one(UF) },
   // (decision 205: the request is no output, so the handler's result is refused here)
   // @ts-expect-error the function may be ua23, which takes { n }: no child surely awaits it
-  methods: { go: ({ client, succeed }) => [
+  methods: { go: ({ request, succeed }) => [
     // (decision 235: its argument is read across the members too, and refused)
     // @ts-expect-error the function may be ua23, which takes { n }
-    client(UF)({ s: "x" }),
+    request(UF)({ s: "x" }),
     succeed(1)] }
 })
 
@@ -91,5 +91,5 @@ export const modesGenericMethodOwner = <N extends `m23a.${string}`>(name: N) => 
 export const modesGenericFunctionNameInvocation = <N extends `m23b.${string}`>(name: N) => {
   const F = Fn.define(name, { argument: { n: Schema.Number }, result: Schema.Number })
   // (nothing is used, so nothing need be provided)
-  return Child.invocation(C.methods.go, { children: { m: Child.modes({ a: F }) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  return Child.callee(C.methods.go, { children: { m: Child.modes({ a: F }) }, on: { start: ({ succeed }) => [succeed(1)] } })
 }

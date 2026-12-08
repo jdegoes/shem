@@ -7,9 +7,9 @@ import { Schema } from "effect"
 import { Actor, Child, Fn } from "../src/shem/index.js"
 
 // 1. A handler's reaction is outputs, or `{ state, do }`. Handlers are always typed through `Actor.implement`'s and
-//    `Child.invocation`'s inferred type parameters, where TypeScript does not check a returned object literal for
+//    `Child.callee`'s inferred type parameters, where TypeScript does not check a returned object literal for
 //    excess keys, so `{ state, does: [...] }` (a misspelled `do`) compiles. At run time `evolve` takes its `state`
-//    and `effects` reads `do ?? []`: the outputs are silently dropped (here `succeed` never reaches the caller, so
+//    and `outputs` reads `do ?? []`: the outputs are silently dropped (here `succeed` never reaches the caller, so
 //    the one-turn method is a defect, "did not end its invocation", and the invocation ends interrupted; in an
 //    invocation child it hangs). The same object outside an inferred context is refused (TS2353). A documented
 //    limit: such a reaction is that turn's defect at run time, as a handler that throws (decision 263).
@@ -25,7 +25,7 @@ export const misspelledDo80 = () =>
     }
   })
 export const misspelledDoInvocation80 = () =>
-  Child.invocation(Tally80.methods.bump, {
+  Child.callee(Tally80.methods.bump, {
     state: Schema.Number,
     init: () => 0,
     on: { start: ({ state, succeed }) => ({ state: state + 1,
@@ -57,11 +57,11 @@ export const deadModesDone80 = (log: Array<string>) =>
     }
   })
 
-// 3. Decision 253 made `Child.request` one node type again "so a helper generic over a signature hosts it". An
+// 3. Decision 253 made `Child.caller` one node type again "so a helper generic over a signature hosts it". An
 //    inline child (`Child.one(f)`, `Child.many(f)`, the form the guide uses) still goes through `Norm`'s
 //    distributive `RelayOf<Sg>`, which a helper's generic signature leaves unresolved: `UsedBy` cannot read its
 //    `uses`, so `ProvidesField` demands a `provides` the node cannot give, and a helper generic over a whole
-//    signature cannot even declare the child (no handler, no call). `Child.one(Child.request(f, {}))` builds.
+//    signature cannot even declare the child (no handler, no call). `Child.one(Child.caller(f, {}))` builds.
 //    Now `Norm` gives one `RelayDef<Sg>` (decision 263); a union signature is still refused where it is called
 //    (adversarial23-types.ts 2).
 const Relay80 = Actor.define("relay80", { methods: { ping: {} } })
@@ -70,16 +70,16 @@ export const inlineChildInHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
   Actor.implement(Relay80)({ children: { f: Child.many(f) }, methods: { ping: () => [] } })
 export const inlineChildInInvocationHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
   // rejects a correct program: the same in an invocation child
-  Child.invocation(Relay80.methods.ping, { children: { f: Child.one(f) } })
+  Child.callee(Relay80.methods.ping, { children: { f: Child.one(f) } })
 export const requestChildInHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
   // (builds today: the request node form)
-  Actor.implement(Relay80)({ children: { f: Child.many(Child.request(f, {})) }, methods: { ping: () => [] } })
+  Actor.implement(Relay80)({ children: { f: Child.many(Child.caller(f, {})) }, methods: { ping: () => [] } })
 
 // 4. `Actor.tool(method, { to })` binds the tool to `to`, or leaves it unbound (for each harness instance's
 //    `bindings`) when `to` is undefined: `methodTool` reads `options.to ? { to } : {}`. Decision 187 lets `name`
 //    be `string | undefined` for the same reason, but no overload takes `to: ActorId | undefined`, so a tool bound
 //    to an approver that may not be configured (bound per instance otherwise) is refused; its type would be
-//    `MethodTool<Sg, N, boolean, D>`, which `Harness.native` takes and `Fn.toolkit` refuses when built. Now it is
+//    `MethodTool<Sg, N, boolean, D>`, which `Harness.loop` takes and `Fn.toolkit` refuses when built. Now it is
 //    (decision 263).
 const Approver80 = Actor.define("approver80", { methods: { approve: { argument: { what: Schema.String }, result: Schema.Boolean } } })
 export const maybeBoundTool80 = (approver: Actor.Id<"approver80", typeof Approver80> | undefined) =>

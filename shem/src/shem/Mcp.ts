@@ -5,12 +5,12 @@
  *   Layer registering their toolkit with Effect AI's `McpServer` (it needs
  *   each function available, as any caller does).
  * - **Import** an MCP server's tools as Shem functions: `Mcp.tools(client)`
- *   gives their definitions and a Layer implementing them, for a native
- *   harness's `tools`; or, untyped, as ambient Shem functions:
- *   `Mcp.publish(client)` lists the server's tools and publishes each to
- *   the provider's ambient environment (untyped, with an argument Schema
- *   rebuilt from the tool's JSON Schema), so agents can discover and call
- *   them like any ambient function.
+ *   gives their definitions and a Layer implementing them, for a loop
+ *   harness's `tools`; or, untyped, as registered Shem functions:
+ *   `Mcp.register(client)` lists the server's tools and registers each in
+ *   the provider's registry (untyped, with an argument Schema rebuilt from
+ *   the tool's JSON Schema), so agents can discover and call them like any
+ *   registered function.
  */
 import { Effect, JsonSchema, Layer, Schema, SchemaRepresentation } from "effect"
 import type * as McpClient from "effect/ai/McpClient"
@@ -146,10 +146,10 @@ export interface Tools {
 export interface McpSignature extends Signature { readonly owner: ""; readonly yields: never; readonly receives: never }
 /**
  * An MCP server's tools as typed-by-their-schemas Shem functions, for a
- * native harness's `tools` (or any actor's children):
+ * loop harness's `tools` (or any actor's children):
  *
  *     const env = Layer.unwrap(Effect.map(Mcp.tools(client), (mcp) =>
- *       ShemProvider.host(Harness.native({ tools: mcp.definitions }))
+ *       ShemProvider.host(Harness.loop({ tools: mcp.definitions }))
  *         .pipe(Layer.provide(Layer.merge(model, mcp.layer)))))
  */
 export const tools = (source: ToolSource): Effect.Effect<Tools, unknown> =>
@@ -160,11 +160,11 @@ export const tools = (source: ToolSource): Effect.Effect<Tools, unknown> =>
     return { definitions: fns.map((f) => f.definition as Fn<McpSignature>), layer }
   })
 
-/** Publish an MCP server's tools to the provider's ambient environment. */
-export const publish = (source: ToolSource): Effect.Effect<ReadonlyArray<string>, unknown, ShemProvider> =>
+/** Register an MCP server's tools in the provider's registry. */
+export const register = (source: ToolSource): Effect.Effect<ReadonlyArray<string>, unknown, ShemProvider> =>
   Effect.gen(function* () {
     const provider = yield* Effect.service(ShemProvider)
     const { tools, call } = yield* connect(source)
-    for (const tool of tools) yield* provider.publish(functionOf(call, tool))
+    for (const tool of tools) yield* provider.register(functionOf(call, tool))
     return tools.map((t) => t.name)
   })

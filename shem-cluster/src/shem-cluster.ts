@@ -38,7 +38,7 @@
  *   another, but after a runner's end a wire may arrive after later ones.
  *
  * `runner` is a socket runner whose cluster state and Shem store share one
- * SQLite file; `serve` hosts actors and their functions on one, with an
+ * SQLite file; `host` hosts actors and their functions on one, with an
  * optional HTTP port (see README.md).
  *
  * Limits, kept honest: every runner must host the same actor types and
@@ -64,8 +64,8 @@ import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
 import { ActorHost, callInput, callJson, executeCall, fingerprint, fromJson, isImplementation, makeRegistry, mapExit, methodOf, respelled, toJson } from "shem/provider"
 import type {
-  ActorDefinitionBase, ActorId, ActorImpl, ActorsNeeded, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredNeeds,
-  Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, Served, ServedTwice, ServeOptions, Signature, Transport, Wire
+  ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
+  Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
 } from "shem/provider"
 
 /** A wire on its way to an entity, with the id its receiver applies it once by (the message's primary key). */
@@ -156,7 +156,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   }
   const defect = (message: string) => { run(Effect.logError(message)) }
   const hosted = new Map<string, { impl: ActorImpl<any, any, any, any>; functions: ReadonlyMap<string, FunctionService> }>()
-  const published = new Map<string, FunctionService>()
+  const registered = new Map<string, FunctionService>()
   const core = new Map<string, FunctionService>([[Timer.Sleep.name, { definition: Timer.Sleep as unknown as Definition<Signature>, call: (a: unknown) => Effect.sleep((a as { millis: number }).millis) }]])
   /** Actors created by this process (their `init` may still be on its way). */
   const createdHere = new Set<string>()
@@ -207,7 +207,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * sender (a function call's entity is the caller's, with the handle); `done` once handed over (`applied`: once
    * the actor has applied it, for a creation or a trigger, so a scope ending right after loses nothing).
    */
-  // (a timer's or scheduled call's persisted send: its fiber, given back, so `schedule` answers once it is saved)
+  // (the persisted send of a timer or of a call triggered at a time: its fiber, given back, so `triggerAt` answers once it is saved)
   const dispatch = (o: Out, from: string, done?: () => void, applied = false, once = false): Fiber.Fiber<void> | void => {
     const { to, wire } = o
     const json = JSON.stringify(wire)
@@ -255,7 +255,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const send = (to: Address, wire: Wire, at?: number, applied = false, done?: () => void, once = false): Fiber.Fiber<void> | void =>
     dispatch(at === undefined ? { id: Idempotency.fresh(), to, wire } : { id: Idempotency.fresh(), to, wire, at }, "-", done, applied, once)
   /**
-   * An acknowledging send from outside (a creation, a trigger, a schedule, a submit): `go` sends it, with the callback
+   * An acknowledging send from outside (a creation, a trigger, a triggerAt, a submit): `go` sends it, with the callback
    * to run once it is handed over (applied, or saved in the message storage); `after` waits for that. It answers only if
    * the send was handed over, and is interrupted if not: a stop cutting the send off (the provider interrupts its
    * fibers) ends the wait as well, and it answered as if kept, the operation lost (adversarial pass 124).
@@ -314,7 +314,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         started = true
         const wire = JSON.parse(payload.wire) as Extract<Wire, { t: "call" }>
         const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
-        const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? published.get(wire.name)
+        const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name)
         // what it answers carries ids of its own: a call run again answers under the same ids, and what was
         // already delivered is not delivered twice
         let n = 0
@@ -412,13 +412,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 defect(`no actor ${name}/${id.key}: ${why}`)
                 if (w.t === "invoke") send(w.replyTo, { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true })
               }
-              // an id that names no actor (a created one never created, or neither created nor upserted):
+              // an id that names no actor (a created one never created, or neither created nor reached by argument):
               // nothing to start, and an invocation ends interrupted, as on every provider
               // a wire that came before its actor's creation (sent by another runner than the creation, to the
               // creator's caller, say): the actor starts from its creator's mark, which holds its constructor
               const mark = saved === undefined && w.t !== "init" ? store.load(`~created/${name}/${id.key}`) : undefined
               const early = mark !== undefined && mark !== "1" ? (JSON.parse(mark) as { readonly argument: unknown }) : undefined
-              if (saved === undefined && !id.key.startsWith("upsert:") && w.t !== "init" && early === undefined) return absent("never created")
+              if (saved === undefined && !id.key.startsWith("arg:") && w.t !== "init" && early === undefined) return absent("never created")
               exists = saved !== undefined
               // a creation is recorded before its start is tried: an actor that cannot start was still created (its
               // calls end interrupted, as on every provider, and `start` accepts its id)
@@ -429,7 +429,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                   : ActorHost.start(impl as never, id, transport, w.t === "init" ? w.argument : early?.argument)
                 if (early !== undefined) { host.receive({ t: "init", argument: early.argument } as Wire); exists = true }
               } catch (e) {
-                // an actor whose constructor (or upsert key) does not work does not exist
+                // an actor whose constructor (or argument key) does not work does not exist
                 collecting = []
                 return absent(`it could not start: ${e instanceof Error ? e.message : String(e)}`)
               }
@@ -496,7 +496,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       clients.set(name, (yield* sharding.makeClient(entity)) as never)
       // An actor is restored only when a message reaches its entity, so one whose runner ended after it saved a turn
       // and before the cluster took that turn's sends (a stop interrupts them) sent them again only if something
-      // else reached it later: a forgotten request it sent was lost, and a receipt it answered waited for ever. Hosting
+      // else reached it later: a triggered request it sent was lost, and a receipt it answered waited for ever. Hosting
       // the type wakes each stored actor of it whose outbox holds sends, as memory and SQLite restore every stored
       // actor of a type when it is hosted (a store that cannot list its ids cannot; adversarial pass 123).
       if (store.ids) {
@@ -514,7 +514,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         if (wakes.length > 0) run(Effect.forEach(wakes, (w) => Effect.ignore(retrying(w)), { concurrency: 16, discard: true }))
       }
     }) as never,
-    publish: (f) => Effect.sync(() => { published.set(f.definition.name, f) }),
+    register: (f) => Effect.sync(() => { registered.set(f.definition.name, f) }),
     start: (actor, how) => Effect.suspend(() => {
       if ("create" in how) {
         const id = { actor, key: `create:${Idempotency.fresh()}` } as ActorId<string>
@@ -531,20 +531,20 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         }, () => handedOver(actor, id.key)), id)
       }
       // a created actor exists only once created: here, or stored by whichever runner created it;
-      // an id neither created nor upserted names no actor
-      if (!how.id.key.startsWith("upsert:") && !createdHere.has(`${actor}/${how.id.key}`) && store.load(`${actor}/${how.id.key}`) === undefined && store.load(`~created/${actor}/${how.id.key}`) === undefined)
+      // an id neither created nor reached by argument names no actor
+      if (!how.id.key.startsWith("arg:") && !createdHere.has(`${actor}/${how.id.key}`) && store.load(`${actor}/${how.id.key}`) === undefined && store.load(`~created/${actor}/${how.id.key}`) === undefined)
         return Effect.die(new Error(`no actor ${actor}/${how.id.key}`))
       return Effect.succeed(how.id)
     }),
     client: (d, id) => ((m: AnyMessage) => call(d, id, m._tag, m.argument)) as never,
     call: (name, argument) => {
-      const f = published.get(name)
-      return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is published`))  // JSON in, JSON out
+      const f = registered.get(name)
+      return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is registered`))  // JSON in, JSON out
     },
-    ambient: Effect.sync(() => makeRegistry(provider, [...published.values()], [...hosted.values()].map((h) => h.impl.definition))),
+    registry: Effect.sync(() => makeRegistry(provider, [...registered.values()], [...hosted.values()].map((h) => h.impl.definition))),
     resolve: (r) => {
-      const found = r.kind === "actor" ? hosted.get(r.definition.name)?.impl.definition : published.get(r.definition.name)?.definition
-      if (!found) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not published" }))
+      const found = r.kind === "actor" ? hosted.get(r.definition.name)?.impl.definition : registered.get(r.definition.name)?.definition
+      if (!found) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" }))
       // the implementation must be built from the same definition (compared part by part)
       if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" }))
       return Effect.void
@@ -576,7 +576,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       const m = methodOf(d, message._tag)
       const wire: Wire = { t: "invoke", handle: `t-${Idempotency.fresh()}`, method: message._tag, argument: encode(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" } }
       const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
-      // (a scheduled call answers once its persisted send is saved in the message storage, as memory and SQLite keep
+      // (a call triggered at a time answers once its persisted send is saved in the message storage, as memory and SQLite keep
       // it in the store before answering: answered before, a runner stopping right after lost it, adversarial pass 123)
       if (delay > 0) return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, Date.now() + delay, false, done, true), () => Effect.void)
       return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, undefined, true, done, true), () => handedOver(id.actor, id.key))   // (once applied, as above)
@@ -733,7 +733,7 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
  * A socket runner of the cluster, with its storage: `Sharding` (messages,
  * runners and shard locks in SQLite, through `@effect/sql-sqlite-node`) and
  * Shem's `Store` in the same file. Under `provider`, it runs Shem actors;
- * `serve` puts them together.
+ * `host` puts them together.
  */
 /** A port: an integer from 1 to 65535. */
 const refusePort = (where: string, port: unknown): void => {
@@ -764,7 +764,7 @@ export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | 
   return Layer.merge(cluster, sqliteStore(options.sqlite)) as never
 }
 
-// ---------------------------------------------------------------- serve
+// ---------------------------------------------------------------- host
 
 /** An HTTP port answering as Shem's `Http.handler` does, for every served actor type. */
 export interface HttpOptions { readonly port: number; readonly host?: string }
@@ -801,45 +801,45 @@ const listen = (handle: (request: Request) => Promise<Response>, options: HttpOp
  * HTTP port answering as `Http.handler` does, so `Http.provider` or any
  * HTTP client reaches them through any runner.
  *
- *     Layer.launch(ShemCluster.serve({ actors: [counter, desk], functions: price,
+ *     Layer.launch(ShemCluster.host({ actors: [counter, desk], functions: price,
  *       sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8080 } })).pipe(NodeRuntime.runMain)
  *
  * Every runner of a cluster serves the same actors and functions: an
  * actor type, or a function, is reached on whichever runner the cluster
- * places it. So `serve` refuses, at the type level, actors whose functions
+ * places it. So `host` refuses, at the type level, actors whose functions
  * `functions` does not implement, or that create or call an actor type not
- * served here, as Cloudflare's and Golem's do; and an actor type listed
+ * hosted here, as Cloudflare's and Golem's do; and an actor type listed
  * twice.
  */
 /** The evidence `ShemProvider.host` provides for these actors. */
 type Hosted<As extends ReadonlyArray<AnyActorImpl>> = Layer.Success<ReturnType<typeof ShemProvider.host<As>>>
-export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
+export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // `functions`: every function the actors call (`Fn.implement` Layers, needing at most the runner's store, as
   // `ClaudeAgent.storeSessions` does, decision 254)
   // (what the runner gives its functions: the store, sharding, and this provider, decision 269)
-  options: ServeOptions<As, ShemProvider.Store | Sharding.Sharding | ShemProvider.ShemProvider, unknown> & RunnerOptions & { readonly http?: HttpOptions },
-  // every actor type of the cluster is served by every runner: the actor types they create or call must be served here
-  ..._check: Served<ActorsNeeded<As> | ActorTypesCalled<As> | DeclaredNeeds<As> | Relabelled<As>>) => {   // (and a native harness's tool checks)
-  // (a key it does not read is refused, as Cloudflare's `serve` does, decisions 285, 286)
-  if (options === undefined) throw new Error("serve: no options (actors, sqlite and runner are required)")
-  refuseNonObject("serve", options)
-  refuseUnknownKeys("serve", options, ["actors", "functions", "sqlite", "runner", "sharding", "http"])
+  options: HostOptions<As, ShemProvider.Store | Sharding.Sharding | ShemProvider.ShemProvider, unknown> & RunnerOptions & { readonly http?: HttpOptions },
+  // every actor type of the cluster is hosted by every runner: the actor types they create or call must be hosted here
+  ..._check: HostedTogether<ActorsRequired<As> | ActorTypesCalled<As> | DeclaredRequirements<As> | Relabelled<As>>) => {   // (and a loop harness's tool checks)
+  // (a key it does not read is refused, as Cloudflare's `host` does, decisions 285, 286)
+  if (options === undefined) throw new Error("host: no options (actors, sqlite and runner are required)")
+  refuseNonObject("host", options)
+  refuseUnknownKeys("host", options, ["actors", "functions", "sqlite", "runner", "sharding", "http"])
   // (each value of the right type, refused naming its option: a port of NaN, -1, 0 or Infinity was taken, and a port or
   // host of another type failed with "Schema validation failed", naming neither, pass 109)
-  if (!Array.isArray(options.actors)) throw new Error(`serve: actors ${shown(options.actors)} is not a list of implementations`)
-  for (const a of options.actors as ReadonlyArray<unknown>) if (!isImplementation(a as never)) throw new Error(`serve: actors holds ${(a as { definition?: { name?: string }; name?: string } | null)?.definition?.name ?? (a as { name?: string } | null)?.name ?? shown(a)}, which is not an implementation Actor.implement made of the definition it names`)
-  if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`serve: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
-  refuseRunner("serve", options)
+  if (!Array.isArray(options.actors)) throw new Error(`host: actors ${shown(options.actors)} is not a list of implementations`)
+  for (const a of options.actors as ReadonlyArray<unknown>) if (!isImplementation(a as never)) throw new Error(`host: actors holds ${(a as { definition?: { name?: string }; name?: string } | null)?.definition?.name ?? (a as { name?: string } | null)?.name ?? shown(a)}, which is not an implementation Actor.implement made of the definition it names`)
+  if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`host: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
+  refuseRunner("host", options)
   if (options.http !== undefined) {
-    if (options.http === null || typeof options.http !== "object" || Array.isArray(options.http)) throw new Error(`serve: http ${shown(options.http)} is not an object ({ port, host? })`)
-    refuseUnknownKeys("serve: http", options.http, ["port", "host"])
-    refusePort("serve: http", options.http.port)
-    refuseHost("serve: http", "host", options.http.host)
+    if (options.http === null || typeof options.http !== "object" || Array.isArray(options.http)) throw new Error(`host: http ${shown(options.http)} is not an object ({ port, host? })`)
+    refuseUnknownKeys("host: http", options.http, ["port", "host"])
+    refusePort("host: http", options.http.port)
+    refuseHost("host: http", "host", options.http.host)
   }
   const actors = options.actors as unknown as ReadonlyArray<ActorImpl<any, any, any, any>>
-  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`serve: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
-  // an actor type is served once (a second implementation would never run)
-  if (new Set(actors.map((a) => a.definition.name)).size !== actors.length) throw new Error(`serve: an actor type is listed twice (${actors.map((a) => a.definition.name).join(", ")})`)
+  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`host: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
+  // an actor type is hosted once (a second implementation would never run)
+  if (new Set(actors.map((a) => a.definition.name)).size !== actors.length) throw new Error(`host: an actor type is listed twice (${actors.map((a) => a.definition.name).join(", ")})`)
   const functions = (options.functions ?? Layer.empty) as Layer.Layer<never>
   const hostedLayer = (ShemProvider.host as (...impls: ReadonlyArray<unknown>) => Layer.Layer<never, never, ShemProvider.ShemProvider>)(...actors).pipe(Layer.provide(functions))
   const http = options.http
@@ -851,6 +851,6 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
   // an actor type listed twice (only one would run): the result is not the Layer (checked in the result, not the
   // arguments, so a generic helper's names, not known there, still serve; it throws, too)
   // (with the hosted actors' evidence, as `host` gives it: Effect code on this runner uses them, decision 248)
-  return layer as unknown as [ServedTwice<As>] extends [never] ? Layer.Layer<Hosted<As> | ShemProvider.ShemProvider | Sharding.Sharding | ShemProvider.Store, unknown>
-    : { readonly "an actor type is listed twice": ServedTwice<As> }
+  return layer as unknown as [TwiceHosted<As>] extends [never] ? Layer.Layer<Hosted<As> | ShemProvider.ShemProvider | Sharding.Sharding | ShemProvider.Store, unknown>
+    : { readonly "an actor type is listed twice": TwiceHosted<As> }
 }

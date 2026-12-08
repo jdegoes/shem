@@ -24,7 +24,7 @@ export const makeOneTurn = (): Actor.Implementation<typeof Host38, undefined, {}
 //    marker holds the methods' invocation children as slots, not what they request, so an annotation
 //    that erases nothing (the actor needs only the provider) is refused. README and decision 219 refuse
 //    the annotation only for invocation children "that request things".
-const waitAtOnce38 = Child.invocation(Host38.methods.wait, { on: { start: ({ succeed }) => [succeed("x")] } })
+const waitAtOnce38 = Child.callee(Host38.methods.wait, { on: { start: ({ succeed }) => [succeed("x")] } })
 export const requestsNothingAnnotated = () => {
   const impl: Actor.Implementation<typeof Host38, undefined, {}> = Actor.implement(Host38)({ methods: { go: () => [], wait: waitAtOnce38 } })
   const layer: Hosted38 = ShemProvider.host(impl)

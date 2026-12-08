@@ -49,7 +49,7 @@ const adv331 = check("ADV33-1 Http.handler POST /fn/<name>: an outcome its Schem
 }).pipe(Effect.provide(Layer.mergeAll(bad1, stream1).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV33-2
-// The ambient registry's dynamic call (`ShemProvider.ambient`, then `call(name, json)`) of a published
+// The registry's dynamic call (`ShemProvider.registry`, then `call(name, json)`) of a registered
 // function answering a value its Schema refuses. Its type is `Effect<Json, DynamicError>`, and `settle`
 // (registry.ts) says a defect ends the call as `Interrupted` (logged). But `settle` encodes the outcome with
 // `encode(d.schemas.result, exit.value)` / `encode(d.schemas.error, error)` (`Schema.encodeSync`) inside
@@ -57,12 +57,12 @@ const adv331 = check("ADV33-1 Http.handler POST /fn/<name>: an outcome its Schem
 // dies, outside its declared error channel, where every executor reports a defect and interrupts.
 const Bad2 = Fn.define("bad332", { argument: { n: Schema.Number }, result: Schema.Number, error: Schema.Literal("bad") })
 const bad2 = Fn.implement(Bad2)(((a: { n: number }) => a.n === 0 ? Effect.succeed("not a number") : Effect.fail("worse")) as never)
-const adv332 = check("ADV33-2 ambient registry call: an outcome its Schema refuses ends the call Interrupted (a DynamicError), not a die", Effect.gen(function* () {
-  const registry = yield* ShemProvider.ambient
+const adv332 = check("ADV33-2 registry call: an outcome its Schema refuses ends the call Interrupted (a DynamicError), not a die", Effect.gen(function* () {
+  const registry = yield* ShemProvider.registry
   const outcome = (n: number) => Effect.map(Effect.exit(registry.call("bad332", { n })), (e) =>
     Exit.isSuccess(e) ? e.value : Option.match(Exit.findErrorOption(e), { onNone: () => (Exit.hasDies(e) ? "died" : "interrupted"), onSome: (x) => x }))
   assert.deepEqual({ result: yield* outcome(0), error: yield* outcome(1) }, { result: { _tag: "Interrupted" }, error: { _tag: "Interrupted" } })
-}).pipe(Effect.provide(ShemProvider.publish(Bad2).pipe(Layer.provide(bad2), Layer.provideMerge(ShemProvider.memory)))) as never)
+}).pipe(Effect.provide(ShemProvider.register(Bad2).pipe(Layer.provide(bad2), Layer.provideMerge(ShemProvider.memory)))) as never)
 
 Effect.runPromise(Effect.gen(function* () {
   yield* adv331

@@ -27,7 +27,7 @@ try {
   await check("ADV-CF1 an actor's request to a created id that was never created does not create it", async () => {
     assert.equal((await call("workspace", "create:never-made", "read", { path: "note.md" })).status, 404)  // as CF7: not there
     // the scribe harness writes note.md through its workspace: here, one that was never created
-    const scribeKey = "upsert:" + JSON.stringify({ instructions: "Scribe.", workspace: { actor: "workspace", key: "create:never-made" } })
+    const scribeKey = "arg:" + JSON.stringify({ instructions: "Scribe.", workspace: { actor: "workspace", key: "create:never-made" } })
     const events = await lines(await call("scribe", scribeKey, "prompt", { text: "Note it." }))
     const result = events.find((e) => e.element?.type === "result")
     assert.ok(result, `no tool result event: ${JSON.stringify(events)}`)

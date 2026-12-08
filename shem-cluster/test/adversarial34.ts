@@ -19,9 +19,9 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 const built = (f: () => unknown): string => { try { f(); return "built" } catch (e) { return `threw: ${String(e).slice(0, 90)}` } }
 
 // ---------------------------------------------------------------- ADV34-4
-// An upserted actor that cannot start (its `init` throws, or its initial state does not encode: decision 212,
+// An actor for an argument that cannot start (its `init` throws, or its initial state does not encode: decision 212,
 // "the actor does not start, and its callers hear interruption, on every provider"). On Effect Cluster the
-// call is answered interrupted (ClusterProvider `start` returns the upsert id; the entity's `absent` answers
+// call is answered interrupted (ClusterProvider `start` returns the argument id; the entity's `absent` answers
 // the invocation `Interrupt`), Cloudflare's Worker answers 409 (shem-cloudflare/test/adversarial30.mjs CF1,
 // "answered interrupted (409), as on memory"), and `TestRuntime`'s message client hears the interruption
 // (decision 211). On memory (and SQLite) `provider.start` throws instead (launch.ts `start`: `if
@@ -32,11 +32,11 @@ const Thr4 = Actor.define("thr344", { methods: { get: { result: Schema.Number } 
 const thr4 = Actor.implement(Thr4)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const kind4 = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
 const call4 = Effect.map(Effect.exit(Effect.timeout(Actor.client(Thr4)().get(), "2 seconds")), kind4)
-const adv344 = check("ADV34-4 memory: an upserted actor that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404", Effect.gen(function* () {
+const adv344 = check("ADV34-4 memory: an actor for an argument that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const client = yield* call4
     const handle = yield* (Http.handler(Thr4) as unknown as Effect.Effect<Http.Handler>)
-    const r = yield* Effect.promise(() => handle(new Request(`http://shem/thr344/${encodeURIComponent("upsert:")}/get`, { method: "POST" })))
+    const r = yield* Effect.promise(() => handle(new Request(`http://shem/thr344/${encodeURIComponent("arg:")}/get`, { method: "POST" })))
     return { client, http: { status: r.status, body: yield* Effect.promise(() => r.text()) } }
   }).pipe(Effect.provide(ShemProvider.host(thr4).pipe(Layer.provideMerge(ShemProvider.memory))))
   const onCluster = yield* (call4.pipe(Effect.provide(ShemProvider.host(thr4).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore)))) as Effect.Effect<string>)

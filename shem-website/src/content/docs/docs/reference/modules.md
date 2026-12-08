@@ -19,7 +19,7 @@ import * as Cli from "shem/cli"
 | Import | Contents |
 | --- | --- |
 | `shem` | The main API (below) |
-| `shem/core` | The foundation: `Core.invocation`, `Core.request` |
+| `shem/core` | The foundation: `Core.callee`, `Core.caller` |
 | `shem/workspace-memory` | The just-bash workspace adapter, in memory |
 | `shem/workspace-local` | The local-directory workspace adapter, on disk |
 | `shem/workspace-remote` | A sandbox over HTTP |
@@ -32,7 +32,7 @@ The main entry point exports the namespaces `Fn`, `Actor`, `Child`,
 `ShemProvider`, `Workspace`, `Model`, `Harness`, `Idempotency`,
 `Invocation`, `Timer`, `Policy`, `Budget`, `Http`, `Mcp` and `ClaudeAgent`,
 and `TestRuntime`, the deterministic runtime for tests. `shem/core` builds
-actors from decide, evolve and effects directly.
+actors from decide, evolve and outputs directly.
 
 The package also installs a `shem` command (`shem run`); see
 [The command line](/docs/guides/cli/).
@@ -48,7 +48,7 @@ The package is private and unpublished. Build it from `shem` as the
 | --- | --- |
 | `Fn.ts` | functions: define, implement, call, compose, intercept |
 | `Actor.ts` | actors: define, implement, call, compose, intercept |
-| `Child.ts` | `one`, `linked`, `many`, `modes`; `invocation`, ... |
+| `Child.ts` | `one`, `linked`, `many`, `modes`; `callee`, `caller`, `mode` |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |
 | `Meta.ts` | provider metadata, extended by declaration merging |
 | `Provider.ts` | the provider SPI (`shem/provider`) |
@@ -56,10 +56,10 @@ The package is private and unpublished. Build it from `shem` as the
 | `WorkspaceLocal.ts` | the local-directory adapter (`shem/workspace-local`) |
 | `WorkspaceRemote.ts` | a sandbox over HTTP (`shem/workspace-remote`) |
 | `Workspace.ts` | the Workspace actor and its `Sandbox` functions |
-| `Model.ts` | `Model.Turn`, entries, Effect AI and scripted models |
-| `Harness.ts` | the `Harness` definition and the native implementation |
+| `Model.ts` | `Model.Step`, entries, Effect AI and scripted models |
+| `Harness.ts` | the `Harness` definition and `Harness.loop` |
 | `ClaudeAgent.ts` | `Harness` over the Claude Agent SDK |
-| `Idempotency.ts` | ambient idempotency keys and their derivation |
+| `Idempotency.ts` | idempotency keys in context, and their derivation |
 | `Invocation.ts` | receipts and re-attaching to submitted invocations |
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
 | `Http.ts` | a fetch handler over actors; a client provider; webhooks |
@@ -73,11 +73,11 @@ The package is private and unpublished. Build it from `shem` as the
   `andThen`, `orElse`, `race`, `zip`, `map`, `mapInput`, `taggedUnion`,
   `cases`, `provide`; `intercept`; `tool` and `toolkit`; `fold`; and the
   handle Schemas `incomingSchema` and `outgoingSchema`.
-- `Actor`: `define`, `implement`; `client`, `create`, `attach`, `upsert`,
+- `Actor`: `define`, `implement`; `client`, `create`, `fromId`, `idFor`,
   `idOf`, `idSchema`; `fn`, `taggedUnion`, `cases`; `intercept`,
   `interceptAll`, `before`, `after`, `beforeAll`, `afterAll`; `tool` and
   `tools`; `messages`, `messageSchema`, `messageClient`, `methodClient`;
-  `requirements`.
+  `permissions`.
 - `Invocation`: `attach` and `receiptSchema`, for receipts.
 
 ## Internal modules
@@ -95,8 +95,8 @@ API and may change at any time.
 | `internal/forms.ts` | message and method forms, calls |
 | `internal/runtime.ts` | the deterministic runtime (`TestRuntime`) |
 | `internal/launch.ts` | availability, hosting, remote, clients |
-| `internal/needs.ts` | needs computed from implementation types |
-| `internal/registry.ts` | the ambient (untyped) registry |
+| `internal/requirements.ts` | requirements computed from implementation types |
+| `internal/registry.ts` | the untyped registry |
 | `internal/tools.ts` | tools: one descriptor, for harnesses and Effect AI |
 | `internal/path.ts` | actor keys as URL path segments; JSON Schema refs |
 
@@ -104,4 +104,4 @@ API and may change at any time.
 
 The Effect Cluster, Golem and Cloudflare providers live beside Shem, in
 `shem-cluster`, `shem-golem` and `shem-cloudflare`. Each
-serves actors through its own `serve`. See [Providers](/docs/providers/).
+serves actors through its own `host`. See [Providers](/docs/providers/).

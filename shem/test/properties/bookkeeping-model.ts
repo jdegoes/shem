@@ -3,11 +3,11 @@
  * the Cluster and Cloudflare suites (`shem/test-properties/bookkeeping`) run the same requests on their providers.
  *
  * `bkk`'s `go` invocation makes one request of a kind (a call to an actor, a stream from an actor, a function call, a
- * forgotten request, a sleep) and ends it a way (answered, the caller interrupts it, the callee fails, the callee
+ * triggered request, a sleep) and ends it a way (answered, the caller interrupts it, the callee fails, the callee
  * crashes, the caller's invocation ends with it open); `bkc` is the callee, `bkf` the function (its implementation is
  * the provider's: `fnImplementation` gives one).
  */
-export const KINDS = ["actor call", "stream", "function call", "forgotten request", "sleep"] as const
+export const KINDS = ["actor call", "stream", "function call", "triggered request", "sleep"] as const
 export const ENDS = ["answered", "the caller interrupts it", "the callee fails", "the callee crashes", "the caller's invocation ends"] as const
 
 export const makeBookkeeping = (Schema: any, Actor: any, Child: any, Timer: any, Fn: any) => {
@@ -23,14 +23,14 @@ export const makeBookkeeping = (Schema: any, Actor: any, Child: any, Timer: any,
   const c = Actor.implement(C)({
     state: Schema.Array(Schema.String), init: () => [],
     methods: {
-      ping: Child.invocation(C.methods.ping, {
+      ping: Child.callee(C.methods.ping, {
         state: Schema.String, init: ({ how }: { how: string }) => how, children: { z: Child.one(Timer.Sleep) },
         on: {
           start: ({ state, call, fail }: any) => { if (state === "crash") throw new Error("planned crash"); return state === "fail" ? [fail("planned")] : [call("z", { millis: 20 })] },
           done: { z: ({ succeed }: any) => [succeed(1)] }
         }
       }),
-      feed: Child.invocation(C.methods.feed, {
+      feed: Child.callee(C.methods.feed, {
         state: Schema.String, init: ({ how }: { how: string }) => how, children: { z: Child.one(Timer.Sleep) },
         on: {
           start: ({ state, emit, call, fail }: any) => { if (state === "crash") throw new Error("planned crash"); return state === "fail" ? [emit(1), fail("planned")] : [emit(1), emit(2), call("z", { millis: 20 })] },
@@ -43,18 +43,18 @@ export const makeBookkeeping = (Schema: any, Actor: any, Child: any, Timer: any,
   const K = Actor.define("bkk", { methods: { go: { argument: { kind: Schema.String, end: Schema.String }, result: Schema.String } } })
   const k = Actor.implement(K)({
     methods: {
-      go: Child.invocation(K.methods.go, {
+      go: Child.callee(K.methods.go, {
         state: Schema.Struct({ kind: Schema.String, end: Schema.String }), init: (x: { kind: string; end: string }) => x,
         children: { r: Child.one(C.methods.ping), s: Child.one(C.methods.feed), f: Child.one(F), z: Child.one(Timer.Sleep), t: Child.one(Timer.Sleep) },
         on: {
-          start: ({ state, call, client, succeed }: any) => {
+          start: ({ state, call, request, succeed }: any) => {
             const how = state.end === "the callee fails" ? "fail" : state.end === "the callee crashes" ? "crash" : "ok"
-            const req = state.kind === "actor call" ? [call("r", { how }, Actor.upsert(C)())]
-              : state.kind === "stream" ? [call("s", { how }, Actor.upsert(C)())]
+            const req = state.kind === "actor call" ? [call("r", { how }, Actor.idFor(C)())]
+              : state.kind === "stream" ? [call("s", { how }, Actor.idFor(C)())]
               : state.kind === "function call" ? [call("f", { how })]
               : state.kind === "sleep" ? [call("z", { millis: state.end === "answered" ? 5 : 1e9 })]
-              : [client(Actor.upsert(C)()).ping({ how }).forget()]
-            if (state.kind === "forgotten request" || state.end === "the caller's invocation ends") return [...req, succeed("ended with it open")]
+              : [request(Actor.idFor(C)()).ping({ how }).trigger()]
+            if (state.kind === "triggered request" || state.end === "the caller's invocation ends") return [...req, succeed("ended with it open")]
             // (the caller interrupts it in a turn of its own, after a 2 ms timer; a sleep it ends so too, as a long one)
             return state.end === "the caller interrupts it" || (state.kind === "sleep" && state.end !== "answered") ? [...req, call("t", { millis: 2 })] : req
           },

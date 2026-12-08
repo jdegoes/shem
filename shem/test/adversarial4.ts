@@ -37,7 +37,7 @@ const model1 = Model.scripted((a) => {
 })
 const adv41 = check("ADV4-1 steering a prompt took does not join a prompt started after the take", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
-  const ctx = yield* Effect.context<Actor.ClientNeeds<typeof Harness.Harness>>()
+  const ctx = yield* Effect.context<Actor.ClientRequirements<typeof Harness.Harness>>()
   steerNow = () => { steerNow = undefined; Effect.runFork(Effect.provide(h.steer.trigger({ text: "s1" }), ctx)) }
   let started!: () => void
   const secondTurn = new Promise<void>((r) => { started = r })
@@ -49,7 +49,7 @@ const adv41 = check("ADV4-1 steering a prompt took does not join a prompt starte
   assert.equal(ra.transcript.filter((e) => e.role === "user" && e.text === "[steering] s1").length, 1, "A took the steering")
   const seen = (turnsOfB[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] s1").length
   assert.equal(seen, 0, `B (started after A took s1) saw it ${seen} times: ${JSON.stringify(turnsOfB[0])}`)
-}).pipe(Effect.provide(ShemProvider.host(Harness.native()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV4-2
 // `Child.modes`: one mode at a time, the last entered. A request mode's
@@ -63,13 +63,13 @@ const hang2 = Fn.implement(Hang2)(({ tag }) => Effect.andThen(Effect.sync(() => 
 const Machine = Actor.define("machine4", { methods: { go: {}, which: { result: Schema.String } } })
 const machine = Actor.implement(Machine)({
   children: {
-    c: Child.one(Child.request(Hang2, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
+    c: Child.one(Child.caller(Hang2, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
     m: Child.modes({ a: Hang2, b: Schema.String })
   },
   on: { yielded: { c: ({ enter }) => [enter("m", "b", "data")] } },
   methods: {
     // c is opened first; its start emits, and the actor enters b (after a)
-    go: ({ client, enter }) => [client(Hang2)({ tag: "c" }), enter("m", "a", { tag: "a" })],
+    go: ({ request, enter }) => [request(Hang2)({ tag: "c" }), enter("m", "a", { tag: "a" })],
     which: ({ children, succeed }) => [succeed(children.m?.mode ?? "none")]
   }
 })
@@ -85,15 +85,15 @@ const adv42 = check("ADV4-2 a mode entered after a request mode, before it opens
 
 
 // ---------------------------------------------------------------- ADV4-3
-// The ambient registry's dynamic `invoke` (for code without static types,
+// The registry's dynamic `invoke` (for code without static types,
 // such as an agent choosing a method by name) looks the method up as a
 // property: a name Object has ("constructor", "toString") is found, and
 // reading its Schemas throws, so the call dies instead of failing `Unknown`
 // (Http.handler and Workspace.files already guard with `Object.hasOwn`).
 const Plain3 = Actor.define("plain43", { methods: { get: { result: Schema.Number } } })
 const plain3 = Actor.implement(Plain3)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }) => [succeed(state)] } })
-const adv43 = check("ADV4-3 ambient invoke of a method named like an Object property fails Unknown", Effect.gen(function* () {
-  const registry = yield* ShemProvider.ambient
+const adv43 = check("ADV4-3 registry invoke of a method named like an Object property fails Unknown", Effect.gen(function* () {
+  const registry = yield* ShemProvider.registry
   assert.equal(yield* registry.invoke("plain43", null, "get", null), 7, "the registry works")
   for (const name of ["constructor", "toString"]) {
     const exit = yield* Effect.exit(registry.invoke("plain43", null, name, null))

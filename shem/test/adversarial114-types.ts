@@ -1,5 +1,5 @@
 // Adversarial compile-time checks, pass 114 (a type-safety review, under decision 297): decision 301's refusal and pass
-// 113's `ActorWithMethod`, then the client forms, receipts, Http, MCP, tools and providers' `serve`. Type-only: every
+// 113's `ActorWithMethod`, then the client forms, receipts, Http, MCP, tools and providers' `host`. Type-only: every
 // check is inside a function never called. A plain line that errors is a correct program the types reject; a
 // `@ts-expect-error` line, a wrong program they accept, or a correct one they reject at a documented limit.
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
@@ -37,5 +37,5 @@ const pat114 = <S,>(s: S): Record<`w${string}`, S> => ({ wx: s })
 // @ts-expect-error the method wait, handled by an invocation child, is covered by a pattern key beside it in children
 export const patternBesideMethod114 = () => Actor.implement(P114)({
   children: pat114(Child.one(F114.methods.m)),
-  methods: { go: ({ call }) => [call("wait", 1, Actor.upsert(F114)())], wait: Child.invocation(P114.methods.wait, {}) }
+  methods: { go: ({ call }) => [call("wait", 1, Actor.idFor(F114)())], wait: Child.callee(P114.methods.wait, {}) }
 })

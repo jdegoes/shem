@@ -14,7 +14,7 @@ export const provideShemsOwn = () => {
   // @ts-expect-error Timer.Sleep is Shem's own: the runtime answers it, so this implementation never runs
   rt.provide(Timer.Sleep, () => ({ ok: true, result: undefined }))
   // @ts-expect-error a creation is Shem's own: the runtime answers it, so this implementation never runs
-  rt.provide(Actor.create(Counter49), () => ({ ok: true, result: Actor.upsert(Counter49)({ start: 0 }) }))
+  rt.provide(Actor.create(Counter49), () => ({ ok: true, result: Actor.idFor(Counter49)({ start: 0 }) }))
   return rt
 }
 

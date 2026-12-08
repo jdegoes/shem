@@ -9,9 +9,9 @@
  *     // app.ts
  *     export default Cli.app([Harness.Harness], env)
  *
- *     shem run ./dist/app.js harness 'upsert:{"instructions":"Help.","workspace":null}' prompt '{"text":"hi"}'
+ *     shem run ./dist/app.js harness 'arg:{"instructions":"Help.","workspace":null}' prompt '{"text":"hi"}'
  *
- * The key is the actor id's key (`upsert:` for a singleton). The exit code
+ * The key is the actor id's key (`arg:` for a singleton). The exit code
  * is 0 for a result, 1 for an error, interruption or defect, 2 for a usage
  * mistake.
  */
@@ -58,7 +58,7 @@ export const app = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, any,
 const isApp = (x: unknown): x is App =>
   typeof x === "object" && x !== null && (x as App)[appKey] instanceof MadeAppClass && Array.isArray((x as App)[appKey].actors) && Layer.isLayer((x as App)[appKey].layer)
 
-const usage = "usage: shem run <module> <actor> <key> <method> [argument as JSON]\n  (the key is the actor id's key: upsert:<constructor argument as JSON>, or upsert: for a singleton)"
+const usage = "usage: shem run <module> <actor> <key> <method> [argument as JSON]\n  (the key is the actor id's key: arg:<constructor argument as JSON>, or arg: for a singleton)"
 
 /** Run one invocation of `application` and write what it answers; the
  *  answer is the process's exit code. */
@@ -97,7 +97,7 @@ export const run = (application: App, actor: string, key: string, method: string
 export const main = async (args: ReadonlyArray<string>, load: (module: string) => Promise<{ readonly default?: unknown }>): Promise<number> => {
   const [command, module, actor, key, method, argument, ...extra] = args
   if (command !== "run" || !module || !actor || key === undefined || !method || extra.length > 0) { console.error(usage); return 2 }
-  if (key === "") { console.error(`shem run: an empty key; a singleton's key is upsert:\n${usage}`); return 2 }
+  if (key === "") { console.error(`shem run: an empty key; a singleton's key is arg:\n${usage}`); return 2 }
   let loaded: { readonly default?: unknown }
   try { loaded = await load(module) } catch (e) { console.error(`shem run: cannot load ${module}: ${e instanceof Error ? e.message : String(e)}`); return 2 }
   if (!isApp(loaded.default)) { console.error(`shem run: ${module} does not default-export Cli.app(definitions, layer)`); return 2 }

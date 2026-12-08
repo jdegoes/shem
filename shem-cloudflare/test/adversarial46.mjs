@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV46-CF1: a request still waiting to open (host.ts \`step\`'s queue) is sent if SOME node is at its requester's
 // path. One turn makes request a and enters mode x (1), whose start makes request r. a's opening turn emits, and
 // the parent re-enters x (2): x (1) is replaced at the same path, yet its request r (n = 1) is still sent, and opens
@@ -24,18 +24,18 @@ const hits = Actor.implement(Hits)({
 const X = Child.mode({
   argument: Schema.Number, state: Schema.Number, init: (n) => n,
   children: { r: Child.many(Hits.methods.hit) },
-  on: { start: ({ state, call }) => [call("r", { n: state }, Actor.upsert(Hits)())] }
+  on: { start: ({ state, call }) => [call("r", { n: state }, Actor.idFor(Hits)())] }
 })
 const Again = Actor.define("again46cf", { methods: { go: {} } })
 const again = Actor.implement(Again)({
   children: {
-    a: Child.one(Child.request(Hits.methods.log, { emit: Schema.Number, on: { start: ({ emit }) => [emit(2)] } })),
+    a: Child.one(Child.caller(Hits.methods.log, { emit: Schema.Number, on: { start: ({ emit }) => [emit(2)] } })),
     m: Child.modes({ x: X })
   },
-  methods: { go: ({ call, enter }) => [call("a", undefined, Actor.upsert(Hits)()), enter("m", "x", 1)] },
+  methods: { go: ({ call, enter }) => [call("a", undefined, Actor.idFor(Hits)()), enter("m", "x", 1)] },
   on: { yielded: { a: ({ enter, input }) => [enter("m", "x", input.value)] } }
 })
-const { ShemActor, worker } = serve({ actors: [hits, again] })
+const { ShemActor, worker } = host({ actors: [hits, again] })
 export { ShemActor }
 export default worker
 `
@@ -65,10 +65,10 @@ const post = async (path, body) => {
 
 try {
   await check("ADV46-CF1 a request made by a mode replaced before the request opens is not sent", async () => {
-    const go = await post(`/again46cf/${encodeURIComponent("upsert:")}/go`)
+    const go = await post(`/again46cf/${encodeURIComponent("arg:")}/go`)
     assert.equal(go.status, 200, go.text)
     await new Promise((r) => setTimeout(r, 300))
-    const log = await post(`/hits46cf/${encodeURIComponent("upsert:")}/log`)
+    const log = await post(`/hits46cf/${encodeURIComponent("arg:")}/log`)
     assert.deepEqual({ status: log.status, text: log.text }, { status: 200, text: "[2]" })
   })
 } finally { await mf.dispose() }

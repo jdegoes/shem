@@ -105,12 +105,12 @@ const program = Effect.gen(function* () {
     WorkspaceRemote.layer("http://x", { fetch: null, headers: null } as never)
   }))
 
-  // (7: Harness.native took values of another type, read as something else: a string of context files letter by
+  // (7: Harness.loop took values of another type, read as something else: a string of context files letter by
   // letter, skills without a description, workspaceTools "yes" as every tool, an exclude naming no workspace method (or
   // a string) as nothing excluded; tools that are no list, an `as` that is no definition, and workspaceTools null died
   // with a TypeError naming no option; and options that are no object were taken.)
-  yield* check("Harness.native refuses each option's value of another type, naming the option (null reads as not given)", Effect.sync(() => {
-    const n = (o: unknown) => () => Harness.native(o as never)
+  yield* check("Harness.loop refuses each option's value of another type, naming the option (null reads as not given)", Effect.sync(() => {
+    const n = (o: unknown) => () => Harness.loop(o as never)
     refuses(n("x"), "options")
     refuses(n({ contextFiles: "AGENTS.md" }), "contextFiles")
     refuses(n({ contextFiles: [3] }), "contextFiles")
@@ -121,8 +121,8 @@ const program = Effect.gen(function* () {
     refuses(n({ workspaceTools: { exclude: null } }), "exclude")
     refuses(n({ tools: "x" }), "tools")
     refuses(n({ as: 3 }), "as")
-    Harness.native({ workspaceTools: null, tools: null, contextFiles: null, skills: null, as: null } as never)
-    Harness.native({ workspaceTools: { exclude: ["read"] } })
+    Harness.loop({ workspaceTools: null, tools: null, contextFiles: null, skills: null, as: null } as never)
+    Harness.loop({ workspaceTools: { exclude: ["read"] } })
   }))
 
   // (8: ClaudeAgent.layer took options that are no object (a string passed on to the SDK as its letters' indexes) and a

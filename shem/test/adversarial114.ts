@@ -32,7 +32,7 @@ const gc = runInNewContext("gc") as () => void
 const Src = Actor.define("adv114src", { methods: { watch: { yields: Schema.String } } })
 const src = Actor.implement(Src)({
   methods: {
-    watch: Child.invocation(Src.methods.watch, {
+    watch: Child.callee(Src.methods.watch, {
       state: Schema.Number, init: () => 0,
       children: { t: Child.one(Timer.Sleep) },
       on: {
@@ -48,7 +48,7 @@ const sink = Actor.implement(Sink)({
   state: Schema.Number, init: () => 0,
   children: { w: Child.one(Src.methods.watch) },
   on: { yielded: { w: ({ state }) => ({ state: state + 1 }) } },
-  methods: { go: ({ call }) => [call("w", undefined, Actor.upsert(Src)())], n: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ call }) => [call("w", undefined, Actor.idFor(Src)())], n: ({ state, succeed }) => [succeed(state)] }
 })
 const adv1 = Effect.scoped(Effect.gen(function* () {
   const ctx = yield* Layer.build(ShemProvider.host(src, sink).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))
@@ -68,23 +68,23 @@ const adv1 = Effect.scoped(Effect.gen(function* () {
 
 // ---------------------------------------------------------------- ADV114-2 (a lead, holds)
 // An actor's typed id names definition Q, but its name is hosted as another definition Q2 (an actor's ids are not
-// needs: "an actor may live in another process or component"). Q2's result and element do not decode as Q's: each is a
+// requirements: "an actor may live in another process or component"). Q2's result and element do not decode as Q's: each is a
 // defect, and the request ends, interrupted (host.ts `receive`); the outer call ends with one outcome (G5).
 const Q = Actor.define("adv114q", { methods: { m: { result: Schema.Number }, s: { yields: Schema.Number, result: Schema.Number } } })
 const Q2 = Actor.define("adv114q", { methods: { m: { result: Schema.String }, s: { yields: Schema.String, result: Schema.String } } })
 const q2 = Actor.implement(Q2)({
   methods: {
     m: ({ succeed }) => [succeed("not a number")],
-    s: Child.invocation(Q2.methods.s, { on: { start: ({ emit, succeed }) => [emit("x"), succeed("y")] } })
+    s: Child.callee(Q2.methods.s, { on: { start: ({ emit, succeed }) => [emit("x"), succeed("y")] } })
   }
 })
 const A = Actor.define("adv114a", { methods: { go: { argument: Schema.String, result: Schema.String } } })
 const a = Actor.implement(A)({
   methods: {
-    go: Child.invocation(A.methods.go, {
+    go: Child.callee(A.methods.go, {
       children: { c: Child.one(Q.methods.m), d: Child.one(Q.methods.s) },
       on: {
-        start: ({ state, call }) => [state === "m" ? call("c", undefined, Actor.upsert(Q)()) : call("d", undefined, Actor.upsert(Q)())],
+        start: ({ state, call }) => [state === "m" ? call("c", undefined, Actor.idFor(Q)()) : call("d", undefined, Actor.idFor(Q)())],
         done: { c: ({ input, succeed }) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")], d: ({ input, succeed }) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")] }
       }
     })

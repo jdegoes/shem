@@ -61,16 +61,16 @@ export const implementUnionSignature = () => {
   return b
 }
 
-// 4. (Over-tight, decision 193: a native harness keys its slots by place.)
+// 4. (Over-tight, decision 193: a loop harness keys its slots by place.)
 //    Method tools are still keyed by name (`tool:${T["name"]}` in
 //    `NativeSlots`), so a helper that names a method tool with its own generic
 //    name, even a pattern and even for a concrete actor, cannot host the
-//    harness: its needs (`ChildDefs` over a generic key) do not reduce.
+//    harness: its requirements (`ChildDefs` over a generic key) do not reduce.
 const model = Model.scripted(() => ({ text: "done" }))
 const Fixed = Actor.define("fixed17", { methods: { go: { result: Schema.Number } } })
 const fixed = Actor.implement(Fixed)({ methods: { go: ({ succeed }) => [succeed(1)] } })
 export const hostHarnessWithNamedTool = <const N extends `svc.${string}`>(name: N) => {
-  const h = Harness.native({ tools: [Actor.tool(Fixed.methods.go, { to: Actor.upsert(Fixed)(), name })], workspaceTools: false })
+  const h = Harness.loop({ tools: [Actor.tool(Fixed.methods.go, { to: Actor.idFor(Fixed)(), name })], workspaceTools: false })
   // rejects a correct program: the harness needs only the model
   const env: Layer.Layer<never, never, never> = ShemProvider.host(h, fixed).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
   return env

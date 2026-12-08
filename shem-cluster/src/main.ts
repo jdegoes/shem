@@ -12,7 +12,7 @@ import { createServer } from "node:http"
 import { Effect, Layer } from "effect"
 import { Sharding } from "effect/cluster"
 import { NodeRuntime } from "@effect/platform-node"
-import { serve } from "./shem-cluster.js"
+import { host } from "./shem-cluster.js"
 import { actors, price, upper, work } from "./app.js"
 
 const arg = (name: string): string | undefined => {
@@ -24,7 +24,7 @@ const port = Number(arg("port") ?? 34431)
 const httpPort = Number(arg("http") ?? 8431)
 const admin = arg("admin")
 
-const runner = serve({
+const runner = host({
   actors, functions: Layer.mergeAll(price, upper, work),
   sqlite, runner: { port }, http: { port: httpPort }
 })

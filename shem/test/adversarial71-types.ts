@@ -6,7 +6,7 @@ import { Fn, Mcp } from "../src/shem/index.js"
 
 // 1. `Mcp.tools` types the server's tools as `Fn<Signature>`, whose `yields` and `receives` are `unknown`, so every
 //    form of call reads them as streaming (`Streams<Signature>` is true): `Fn.client` gives a Channel and no
-//    `trigger`/`schedule`, and `Fn.intercept`'s `next` is a Channel. At run time an MCP tool is one value: its
+//    `trigger`/`triggerAt`, and `Fn.intercept`'s `next` is a Channel. At run time an MCP tool is one value: its
 //    definition's `yields` and `receives` are `Schema.Never` (`functionOf`), so the client's call is an Effect (with
 //    `trigger`), and running it as a Channel dies (`toTransform(...) is not a function`).
 declare const source71: Mcp.ToolSource

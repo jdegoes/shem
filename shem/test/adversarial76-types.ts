@@ -5,9 +5,9 @@ import { Schema } from "effect"
 import { Actor, Child, Fn } from "../src/shem/index.js"
 
 // 1. A `stopping` turn of a request or mode node is offered `emit`, `succeed` and `fail` (`StoppingHandler` omits only
-//    `call`, `enter`, `interrupt` and `client`), but the engine drops them there silently: `remove` runs only the
+//    `call`, `enter`, `interrupt` and `request`), but the engine drops them there silently: `remove` runs only the
 //    `End`s of an invocation (its own, or one it serves) and never `structural`, so an `Emit` (a yield to the parent)
-//    never reaches `yielded`, and `effects` skips both (`else if (op.stop) continue`) with no defect. The parent is
+//    never reaches `yielded`, and `outputs` skips both (`else if (op.stop) continue`) with no defect. The parent is
 //    often alive: it interrupted the request, called its `one` slot again, entered another mode, or the node's
 //    linked child ended (then the parent hears `done` interrupted, not the node's result).
 const Watch76 = Fn.define("watch76", { argument: { q: Schema.String }, result: Schema.Number, yields: Schema.String })
@@ -15,9 +15,9 @@ const Host76 = Actor.define("host76", { methods: { go: { argument: { q: Schema.S
 export const stoppingEmitDropped76 = () =>
   Actor.implement(Host76)({
     methods: {
-      go: Child.invocation(Host76.methods.go, {
+      go: Child.callee(Host76.methods.go, {
         children: {
-          w: Child.one(Child.request(Watch76, {
+          w: Child.one(Child.caller(Watch76, {
             emit: Schema.String,
             on: {
               stopping: (ctx) => [

@@ -75,5 +75,5 @@ export const schemasOfUnionDefinitions = (c: boolean) => {
   Schema.encodeSync(messages)({ _tag: "only2", argument: undefined })
   const ids = Actor.idSchema(c ? U1 : U2)
   // @ts-expect-error the Schema may be u1u27's, whose actor literal is not u2u27
-  Schema.encodeSync(ids)(Actor.upsert(U2)())
+  Schema.encodeSync(ids)(Actor.idFor(U2)())
 }

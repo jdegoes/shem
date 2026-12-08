@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV84-CF1: an alarm moves its due timers into the numbered outbox and deletes them in one write, then sends them
 // (decision 266). Cut off while sending (evicted, killed), the alarm is run again by the runtime, as an alarm that did
 // not complete is; but that run finds no timer due and returns before it looks at the outbox
@@ -25,18 +25,18 @@ const Many = Actor.define("many84", { methods: { ping: { result: Schema.Number }
 const many = Actor.implement(Many)({
   methods: {
     ping: ({ succeed }) => [succeed(1)],
-    go: Child.invocation(Many.methods.go, {
+    go: Child.callee(Many.methods.go, {
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, done: Schema.Number }),
       init: ({ n, t }) => ({ n, t, done: 0 }),
       children: { ties: Child.many(Timer.Sleep) },
       on: {
         start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) })),
-        done: { ties: ({ state, client, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: [client(Actor.upsert(Tally)()).bump().forget(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
+        done: { ties: ({ state, request, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: [request(Actor.idFor(Tally)()).bump().trigger(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
       }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [many, tally] })
+const { ShemActor, worker } = host({ actors: [many, tally] })
 export { ShemActor }
 export default worker
 `
@@ -66,7 +66,7 @@ const post = async (mf, path, body, ms = 5000) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV84-CF1 an alarm run again after being cut off mid-send sends the outbox its first run stored", async () => {
-  const key = encodeURIComponent("upsert:")
+  const key = encodeURIComponent("arg:")
   const N = 2000
   // (cut off at two times after the sleeps' end, while the alarm delivers them)
   for (const cut of [1800, 2000]) {

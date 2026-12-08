@@ -24,10 +24,10 @@ const boom = Actor.implement(Boom)({
 const Front = Actor.define("front", { methods: { relay: { result: Schema.Number } } })
 const front = Actor.implement(Front)({
   methods: {
-    relay: Child.invocation(Front.methods.relay, {
+    relay: Child.callee(Front.methods.relay, {
       children: { go: Child.one(Boom.methods.go) },
       on: {
-        start: ({ client }) => [client(Actor.upsert(Boom)()).go()],
+        start: ({ request }) => [request(Actor.idFor(Boom)()).go()],
         done: { go: ({ input, succeed }) => [succeed(input.ok ? input.result : input.interrupted ? -1 : -2)] }
       }
     })
@@ -43,7 +43,7 @@ const cnt = Actor.implement(Cnt)({
   methods: {
     add: ({ state, argument }) => ({ state: state + argument.by }),
     get: ({ state, succeed }) => [succeed(state)],
-    feed: Child.invocation(Cnt.methods.feed, {
+    feed: Child.callee(Cnt.methods.feed, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }) => input.value === "." ? [succeed(state)] : { state: state + 1 } }
     })
@@ -54,8 +54,8 @@ const rec = Actor.implement(Rec)({ methods: { id: ({ self, succeed }) => [succee
 const T = Actor.define("t", { methods: { tick: { yields: Schema.Number }, wait: { result: Schema.Number }, open: { result: Schema.Number } } })
 const t = Actor.implement(T)({
   methods: {
-    tick: Child.invocation(T.methods.tick, { on: { start: ({ emit }) => [emit(1)] } }),   // never ends
-    wait: Child.invocation(T.methods.wait, {}),                                           // never ends
+    tick: Child.callee(T.methods.tick, { on: { start: ({ emit }) => [emit(1)] } }),   // never ends
+    wait: Child.callee(T.methods.wait, {}),                                           // never ends
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.tick).length + Object.keys(serving.wait).length)]
   }
 })
@@ -73,8 +73,8 @@ const selfTicker = Actor.implement(SelfTicker)({
   init: ({ every }) => ({ every, ticks: 0 }),
   children: { wait: Child.one(Timer.Sleep) },
   on: {
-    start: ({ state, client }) => [client(Timer.Sleep)({ millis: state.every })],
-    done: { wait: ({ state, client }) => ({ state: { ...state, ticks: state.ticks + 1 }, do: [client(Timer.Sleep)({ millis: state.every })] }) }
+    start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
+    done: { wait: ({ state, request }) => ({ state: { ...state, ticks: state.ticks + 1 }, do: [request(Timer.Sleep)({ millis: state.every })] }) }
   },
   methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }
 })
@@ -88,9 +88,9 @@ const watched = Actor.implement(Watched)({
 const Payer = Actor.define("payer", { methods: { pay: { result: Schema.Number } } })
 const payer = Actor.implement(Payer)({
   methods: {
-    pay: Child.invocation(Payer.methods.pay, {
+    pay: Child.callee(Payer.methods.pay, {
       children: { note: Child.one(Note) },
-      on: { start: ({ client }) => [client(Note)({ text: "pay" })], done: { note: ({ succeed }) => [succeed(1)] } }
+      on: { start: ({ request }) => [request(Note)({ text: "pay" })], done: { note: ({ succeed }) => [succeed(1)] } }
     })
   }
 })
@@ -126,7 +126,7 @@ const program = Effect.gen(function* () {
   // ...an actor requesting it hears `interrupted`; fire-and-forget and timers stay quiet
   assert.equal(yield* Actor.client(Front)().relay(), -1)
   assert.ok(Exit.isSuccess(yield* Effect.exit(b.poke.trigger())))
-  yield* b.poke.schedule(new Date(Date.now() + 20))
+  yield* b.poke.triggerAt(new Date(Date.now() + 20))
   yield* Effect.sleep("60 millis")
   assert.equal(yield* b.ok(), 7)
   ok("X1 a handler that throws ends its invocation as interrupted; callers, triggers and timers survive it")
@@ -140,7 +140,7 @@ const program = Effect.gen(function* () {
 
   // X3. A timer a month away does not fire now.
   const k = Actor.client(Cnt)({ start: 0 })
-  yield* k.add.schedule(new Date(Date.now() + 30 * DAY), { by: 100 })
+  yield* k.add.triggerAt(new Date(Date.now() + 30 * DAY), { by: 100 })
   yield* Effect.sleep("50 millis")
   assert.equal(yield* k.get(), 0)
   ok("X3 a timer beyond setTimeout's range waits")
@@ -155,9 +155,9 @@ const program = Effect.gen(function* () {
     return `${r.status} ${await r.text()}`
   })
   yield* k.add({ by: 41 })
-  assert.equal(yield* post(`/cnt/${encodeURIComponent('upsert:{ "start": 0.0e0 }')}/get`), "200 41")
-  assert.match(yield* post(`/cnt/${encodeURIComponent('upsert:{"start":"zero"}')}/get`), /^400/)
-  ok("X4 upsert ids are canonical: equal arguments, one actor (also over HTTP)")
+  assert.equal(yield* post(`/cnt/${encodeURIComponent('arg:{ "start": 0.0e0 }')}/get`), "200 41")
+  assert.match(yield* post(`/cnt/${encodeURIComponent('arg:{"start":"zero"}')}/get`), /^400/)
+  ok("X4 argument ids are canonical: equal arguments, one actor (also over HTTP)")
 
   // X5. HTTP: a receiving method and a body for a method without an argument are refused.
   const key = encodeURIComponent(Actor.idOf(k).key)
@@ -166,12 +166,12 @@ const program = Effect.gen(function* () {
   ok("X5 HTTP refuses what it cannot carry: elements to send, an argument where none is taken")
 
   // X6. HTTP: a client that goes away interrupts its invocation.
-  const r = yield* Effect.promise(() => handle(new Request("http://x/t/upsert%3A/tick", { method: "POST" })))
+  const r = yield* Effect.promise(() => handle(new Request("http://x/t/arg%3A/tick", { method: "POST" })))
   const reader = r.body!.getReader()
   yield* Effect.promise(() => reader.read())
   yield* Effect.promise(() => reader.cancel())
   const ac = new AbortController()
-  const pending = Effect.runFork(post("/t/upsert%3A/wait", undefined, ac.signal))
+  const pending = Effect.runFork(post("/t/arg%3A/wait", undefined, ac.signal))
   yield* Effect.sleep("20 millis")
   ac.abort()
   yield* Effect.sleep("50 millis")
@@ -205,17 +205,17 @@ const program = Effect.gen(function* () {
   assert.equal(seen, 5)
   ok("X9 a tool call with wrong params tells the model; params decode by the tool's Schema")
 
-  // X10. Ids from elsewhere are respelled (attach too), and keys that are not keys are refused.
-  const spelled = Actor.attach(Cnt)({ actor: "cnt", key: 'upsert:{ "start": 0.0e0 }' })
+  // X10. Ids from elsewhere are respelled (fromId too), and keys that are not keys are refused.
+  const spelled = Actor.fromId(Cnt)({ actor: "cnt", key: 'arg:{ "start": 0.0e0 }' })
   assert.equal(yield* spelled.get(), 41)
-  const bare = yield* Effect.exit(Actor.attach(Cnt)({ actor: "cnt", key: "upsert:" }).get())
+  const bare = yield* Effect.exit(Actor.fromId(Cnt)({ actor: "cnt", key: "arg:" }).get())
   assert.ok(Exit.isFailure(bare) && !Exit.hasInterrupts(bare), "a defect: Cnt takes a constructor argument")
-  assert.match(yield* post("/cnt/upsert%3A/get"), /^400/)
+  assert.match(yield* post("/cnt/arg%3A/get"), /^400/)
   assert.match(yield* post("/cnt/%E0%A4%A/get"), /^400/)
-  // a key for an actor type served elsewhere (no definition at hand) is respelled from its JSON alone
-  assert.equal(canonicalKey('upsert:{ "b": 1, "a": 2.0 }'), 'upsert:{"a":2,"b":1}')
-  assert.equal(canonicalKey("upsert:"), "upsert:")
-  ok("X10 attach respells upsert keys; a key or path that does not decode is refused")
+  // a key for an actor type hosted elsewhere (no definition at hand) is respelled from its JSON alone
+  assert.equal(canonicalKey('arg:{ "b": 1, "a": 2.0 }'), 'arg:{"a":2,"b":1}')
+  assert.equal(canonicalKey("arg:"), "arg:")
+  ok("X10 fromId respells argument keys; a key or path that does not decode is refused")
 
   // X11. A call retried with the same key makes the same keys downstream (so callees can deduplicate).
   noted.length = 0
@@ -231,8 +231,8 @@ const program = Effect.gen(function* () {
 
   // X12. A harness tool name means one tool: a clash with a workspace method is refused at once.
   const ReadFn = Fn.define("read", { argument: { url: Schema.String }, result: Schema.String })
-  assert.throws(() => Harness.native({ tools: [ReadFn] }), /tool name "read" used twice/)
-  Harness.native({ tools: [ReadFn], workspaceTools: { exclude: ["read"] } })
+  assert.throws(() => Harness.loop({ tools: [ReadFn] }), /tool name "read" used twice/)
+  Harness.loop({ tools: [ReadFn], workspaceTools: { exclude: ["read"] } })
   ok("X12 a harness refuses two tools of one name, and says how to resolve it")
 
   // X13. An interceptor keeps the rest of its Layer, runs the implementation only when
@@ -267,10 +267,10 @@ const program = Effect.gen(function* () {
   // X16. Tools: a duplicate behind a spread is refused at construction; streaming tools are refused;
   //      a method tool's actor key is respelled canonically.
   const Read = Fn.define("read", { argument: { url: Schema.String }, result: Schema.String })
-  const wsTools = Actor.tools(Workspace.Workspace)(Actor.upsert(Workspace.Workspace)({ name: "w" }))
+  const wsTools = Actor.tools(Workspace.Workspace)(Actor.idFor(Workspace.Workspace)({ name: "w" }))
   assert.throws(() => Fn.toolkit(Read, ...wsTools), /"read" used twice/)
-  assert.throws(() => Harness.native({ tools: [Sum] as never }), /streaming/)
-  assert.equal(Actor.tool(Rec.methods.id, { to: { actor: "rec", key: 'upsert:{"b":2,"a":1}' } as never }).to?.key, 'upsert:{"a":1,"b":2}')
+  assert.throws(() => Harness.loop({ tools: [Sum] as never }), /streaming/)
+  assert.equal(Actor.tool(Rec.methods.id, { to: { actor: "rec", key: 'arg:{"b":2,"a":1}' } as never }).to?.key, 'arg:{"a":1,"b":2}')
   ok("X16 tools: duplicates behind a spread and streaming tools are refused; keys are respelled")
 })
 
@@ -278,6 +278,6 @@ const program = Effect.gen(function* () {
 const sumImpl = Fn.implement(Sum)(() => Ch.fromTransform((input: Pull.Pull<number, unknown, unknown>) => Effect.succeed(Effect.forever(input) as Pull.Pull<never, never, number>)))
 const env = Layer.mergeAll(
   ShemProvider.host(boom), ShemProvider.host(front), ShemProvider.host(payer), ShemProvider.host(quitter), ShemProvider.host(selfTicker), ShemProvider.host(watched), ShemProvider.host(cnt), ShemProvider.host(rec), ShemProvider.host(t),
-  ShemProvider.host(Harness.native({ tools: [Look, When] })).pipe(Layer.provide(Layer.mergeAll(model, look, when)))
+  ShemProvider.host(Harness.loop({ tools: [Look, When] })).pipe(Layer.provide(Layer.mergeAll(model, look, when)))
 ).pipe(Layer.provideMerge(Layer.mergeAll(half, sumImpl, noteImpl)), Layer.provideMerge(ShemProvider.memory))
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })

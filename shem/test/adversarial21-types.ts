@@ -43,15 +43,15 @@ export const oneOfUnion = (useG: boolean) => Actor.implement(C)({
     succeed(1)] }
 })
 
-// 3. `client(F)` is routed when any member of a slot awaits F: an optional slot
-//    (absent) or a slot that may be linked (`clientFor` skips linked slots) gives
-//    `{ forget }` at runtime, not an output, and the engine drops the request.
+// 3. `request(F)` is routed when any member of a slot awaits F: an optional slot
+//    (absent) or a slot that may be linked (`requestFor` skips linked slots) gives
+//    `{ trigger }` at runtime, not an output, and the engine drops the request.
 export const clientOptional = (withG: boolean) => Actor.implement(C)({
   children: { ...(withG ? { g: Child.one(G) } : {}) },
   // (decision 203: the request is no output, so the handler's result is refused here)
   // @ts-expect-error the slot may be absent: the request is then not an output
-  methods: { go: ({ client, succeed }) => [
-    client(G)({ n: 1 }),
+  methods: { go: ({ request, succeed }) => [
+    request(G)({ n: 1 }),
     succeed(1)] }
 })
 export const clientMaybeLinked = (linked: boolean) => Actor.implement(C)({
@@ -59,8 +59,8 @@ export const clientMaybeLinked = (linked: boolean) => Actor.implement(C)({
   startWith: { g: () => ({ n: 1 }) },
   // (decision 203: the request is no output, so the handler's result is refused here)
   // @ts-expect-error when linked, no child awaits a request of g21: it is then not an output
-  methods: { go: ({ client, succeed }) => [
-    client(G)({ n: 2 }),
+  methods: { go: ({ request, succeed }) => [
+    request(G)({ n: 2 }),
     succeed(1)] }
 })
 
@@ -100,7 +100,7 @@ export const stringNamedArray = (names: ReadonlyArray<string>, id: Actor.Id<"d21
 
 // 6. Evidence for a definition whose name is not one literal (`string`, a union
 //    of literals) discharges another definition of that shape whose runtime
-//    name may differ; and `Harness.native`/`ClaudeAgent.harness` accept a type
+//    name may differ; and `Harness.loop`/`ClaudeAgent.harness` accept a type
 //    argument wider than `as` (`HarnessDefinition<string>` for `Harness`).
 //    (Decision 203: a known limit, documented. Whether a name is one literal
 //    cannot be decided for a generic helper's name, so evidence keyed by a name
@@ -138,6 +138,6 @@ export const unionNamedFns = (c1: boolean, c2: boolean) => {
 export const harnessWiderTypeArgument = (s: string) => {
   const R = Harness.named(s)
   // (the limit: compiles)
-  const l: Layer.Layer<Actor.AvailableOf<typeof R>, never, unknown> = ShemProvider.host(Harness.native<[], string>({ as: Harness.Harness, workspaceTools: false }))
+  const l: Layer.Layer<Actor.AvailableOf<typeof R>, never, unknown> = ShemProvider.host(Harness.loop<[], string>({ as: Harness.Harness, workspaceTools: false }))
   return l
 }

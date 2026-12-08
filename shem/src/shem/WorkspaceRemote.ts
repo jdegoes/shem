@@ -32,7 +32,7 @@ import { Sandbox } from "./Workspace.js"
 
 type Operation = keyof typeof Sandbox
 /** What the Sandbox functions' calls need: each available. */
-type SandboxNeeds = { [K in Operation]: FnAvailableOf<SignatureOf<typeof Sandbox[K]>> }[Operation]
+type SandboxRequirements = { [K in Operation]: FnAvailableOf<SignatureOf<typeof Sandbox[K]>> }[Operation]
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
@@ -41,11 +41,11 @@ const json = (status: number, body: unknown) =>
 export const handler = Effect.gen(function* () {
   // one client per operation, so what it needs is exactly the Sandbox functions: their calls run in the context
   // the handler was made in, where they are available (decision 340)
-  const ctx = yield* Effect.context<SandboxNeeds>()
+  const ctx = yield* Effect.context<SandboxRequirements>()
   const clients = new Map<string, unknown>([
     ["upload", fnClient(Sandbox.upload)], ["read", fnClient(Sandbox.read)], ["write", fnClient(Sandbox.write)],
     ["edit", fnClient(Sandbox.edit)], ["list", fnClient(Sandbox.list)], ["exec", fnClient(Sandbox.exec)]
-  ]) as Map<string, (argument: unknown) => Effect.Effect<unknown, unknown, SandboxNeeds>>
+  ]) as Map<string, (argument: unknown) => Effect.Effect<unknown, unknown, SandboxRequirements>>
   return async (request: Request): Promise<Response> => {
     const op = new URL(request.url).pathname.split("/").filter(Boolean).pop() ?? ""
     const call = clients.get(op)

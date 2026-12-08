@@ -1,7 +1,7 @@
 /**
- * Models for harnesses: one model turn as a Shem function.
+ * Models for harnesses: one model step as a Shem function.
  *
- * A native harness never calls a model directly: it requests `Model.Turn`,
+ * The loop harness never calls a model directly: it requests `Model.Step`,
  * a streaming Shem function, so every model call is a request the actor
  * logs and replays like any other. `Model.languageModel` implements it over
  * Effect AI's `LanguageModel` (any provider); tool calls are returned, not
@@ -45,22 +45,22 @@ export const Entry = Schema.Union([
 ])
 export type Entry = typeof Entry.Type
 
-/** One model turn: the reply text, streamed, and the tool calls it asks for. */
-export const Turn = defineFn("model.turn", {
-  description: "One model turn: the reply text (streamed) and the tool calls it asks for",
+/** One model step: the reply text, streamed, and the tool calls it asks for. */
+export const Step = defineFn("model.step", {
+  description: "One model step: the reply text (streamed) and the tool calls it asks for",
   argument: { system: Schema.String, messages: Schema.Array(Entry), tools: Schema.Array(ToolSpec) },
   yields: Schema.String,
   result: { text: Schema.String, calls: Schema.Array(ToolCall) },
   error: Schema.Literals(["model failed", "budget exceeded"])
 })
-/** What a model turn is asked: the system prompt, the conversation, the tools. */
-export type TurnArgument = SignatureOf<typeof Turn>["argument"]
-export interface TurnReply { readonly text: string; readonly calls?: ReadonlyArray<ToolCall> }
+/** What a model step is asked: the system prompt, the conversation, the tools. */
+export type StepArgument = SignatureOf<typeof Step>["argument"]
+export interface StepReply { readonly text: string; readonly calls?: ReadonlyArray<ToolCall> }
 
-/** A model without a network: each turn's reply computed from the request,
+/** A model without a network: each step's reply computed from the request,
  *  directly or as an Effect (to simulate a slow or failing model). */
-export const scripted = (reply: (argument: TurnArgument) => TurnReply | Effect.Effect<TurnReply, "model failed" | "budget exceeded">) =>
-  implementFn(Turn)((argument) => {
+export const scripted = (reply: (argument: StepArgument) => StepReply | Effect.Effect<StepReply, "model failed" | "budget exceeded">) =>
+  implementFn(Step)((argument) => {
     const r = reply(argument)
     return Ch.unwrap(Effect.map(Effect.isEffect(r) ? r : Effect.succeed(r), (t) => Ch.fromIterable((function* () {
       if (t.text) yield t.text
@@ -86,10 +86,10 @@ export const toPrompt = (system: string, messages: ReadonlyArray<Entry>): Prompt
 ])
 
 /**
- * `Model.Turn` over Effect AI's `LanguageModel` (any provider): text deltas
+ * `Model.Step` over Effect AI's `LanguageModel` (any provider): text deltas
  * become elements, tool calls are collected into the result, not executed.
  */
-export const languageModel = implementFn(Turn)((argument) => {
+export const languageModel = implementFn(Step)((argument) => {
   const a = argument
   // the tools' parameters as JSON (the harness reads a call's params through each tool's Schema, and
   // answers the model what does not decode), and their validation deferred to it (an unknown tool too)
@@ -117,7 +117,7 @@ export const languageModel = implementFn(Turn)((argument) => {
         for (const part of exit.value) {
           if (part.type === "text-delta" && part.delta) { text += part.delta; pending.push(part.delta) }
           else if (part.type === "tool-call") calls.push({ id: part.id!, name: part.name!, params: part.params })
-          // the model reporting its own error mid-stream: the turn fails, not a success with what came before
+          // the model reporting its own error mid-stream: the step fails, not a success with what came before
           else if (part.type === "error") return yield* Effect.fail("model failed" as const)
           // (so does a finish whose reason is the model's error)
           else if (part.type === "finish" && (part as { reason?: string }).reason === "error") return yield* Effect.fail("model failed" as const)
@@ -129,26 +129,26 @@ export const languageModel = implementFn(Turn)((argument) => {
 })
 
 /**
- * Spend from a budget before each model turn: an interceptor around
- * whichever `Model.Turn` implementation it is given (`Fn.intercept`), so a
- * refused spend fails the turn with `"budget exceeded"` (a native harness
+ * Spend from a budget before each model step: an interceptor around
+ * whichever `Model.Step` implementation it is given (`Fn.intercept`), so a
+ * refused spend fails the step with `"budget exceeded"` (a loop harness
  * fails its prompt so) and the implementation is not called.
  *
- *     Model.languageModel.pipe(Model.withBudget({ resource: "llm-turns", perTurn: 1 }),
- *       Layer.provide(Budget.memory({ "llm-turns": 20 })))
+ *     Model.languageModel.pipe(Model.withBudget({ resource: "llm-steps", perStep: 1 }),
+ *       Layer.provide(Budget.memory({ "llm-steps": 20 })))
  */
-export const withBudget = (options: { readonly resource: string; readonly perTurn: number }) => {
+export const withBudget = (options: { readonly resource: string; readonly perStep: number }) => {
   // (a key it does not read is refused, and so is an amount that is no count, when applied: a misspelled `resource`
   // spent nothing, adversarial pass 102)
   if (options === undefined) throw new Error("Model.withBudget: the options are not an object")
   refuseNonObject("Model.withBudget", options)
-  refuseUnknownKeys("Model.withBudget", options, ["resource", "perTurn"])
+  refuseUnknownKeys("Model.withBudget", options, ["resource", "perStep"])
   if (typeof options.resource !== "string") throw new Error(`Model.withBudget: the resource ${String(options.resource)} is not a resource's name`)
-  if (typeof options.perTurn !== "number" || !Number.isFinite(options.perTurn) || options.perTurn < 0) throw new Error(`Model.withBudget: perTurn ${String(options.perTurn)} is not an amount (a finite count, never negative)`)
-  return <A, E, R>(implementation: Layer.Layer<A | FnAvailable<typeof Turn.name, SignatureOf<typeof Turn>>, E, R>) =>
-    Layer.unwrap(Effect.map(Effect.service(Budget.Budget), (budget) => intercept(Turn, (_argument, next) =>
-      // (only a refused spend fails the turn so; a spend that dies is a defect of the turn, as it is)
-      Ch.unwrap(budget.spend(options.resource, options.perTurn).pipe(
+  if (typeof options.perStep !== "number" || !Number.isFinite(options.perStep) || options.perStep < 0) throw new Error(`Model.withBudget: perStep ${String(options.perStep)} is not an amount (a finite count, never negative)`)
+  return <A, E, R>(implementation: Layer.Layer<A | FnAvailable<typeof Step.name, SignatureOf<typeof Step>>, E, R>) =>
+    Layer.unwrap(Effect.map(Effect.service(Budget.Budget), (budget) => intercept(Step, (_argument, next) =>
+      // (only a refused spend fails the step so; a spend that dies is a defect of the step, as it is)
+      Ch.unwrap(budget.spend(options.resource, options.perStep).pipe(
         Effect.as(next),
         Effect.catchTag("BudgetExceeded", () => Effect.succeed(Ch.fail("budget exceeded" as const))))))(implementation)))
 }

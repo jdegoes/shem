@@ -22,20 +22,20 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Nap = Actor.define("nap108cf", { make: { r: Schema.String }, methods: { nap: { argument: Schema.Number, result: Schema.String } } })
 const nap = Actor.implement(Nap)({
-  methods: { nap: Child.invocation(Nap.methods.nap, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ state, call }) => [call("z", { millis: state })], done: { z: ({ succeed }) => [succeed("woke")] } } }) }
+  methods: { nap: Child.callee(Nap.methods.nap, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ state, call }) => [call("z", { millis: state })], done: { z: ({ succeed }) => [succeed("woke")] } } }) }
 })
 const Callee = Actor.define("callee108cf", { make: { r: Schema.String }, methods: { ping: { result: Schema.String } } })
 const callee = Actor.implement(Callee)({ methods: { ping: ({ succeed }) => [succeed("pong")] } })
 const Caller = Actor.define("caller108cf", { make: { r: Schema.String }, methods: { go: { result: Schema.String } } })
 const caller = Actor.implement(Caller)({
-  methods: { go: Child.invocation(Caller.methods.go, { children: { p: Child.one(Callee.methods.ping) }, on: {
-    start: ({ self, call }) => [call("p", undefined, Actor.upsert(Callee)({ r: JSON.parse(self.key.slice("upsert:".length)).r }))],
+  methods: { go: Child.callee(Caller.methods.go, { children: { p: Child.one(Callee.methods.ping) }, on: {
+    start: ({ self, call }) => [call("p", undefined, Actor.idFor(Callee)({ r: JSON.parse(self.key.slice("arg:".length)).r }))],
     done: { p: ({ input, succeed }) => [succeed(input.ok ? input.result : "interrupted")] } } }) }
 })
-const served = serve({ actors: [nap, callee, caller] })
+const hosted = host({ actors: [nap, callee, caller] })
 // (what to refuse: the next \`kind\` write whose keys match \`match\`, or every one until lifted)
 const plan = { kind: undefined, match: undefined, once: true, hits: 0, skip: 0 }
 const refusing = (storage) => new Proxy(storage, { get: (t, k) => {
@@ -53,14 +53,14 @@ const refusing = (storage) => new Proxy(storage, { get: (t, k) => {
   if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(refusing(txn)), ...r)
   return v.bind(t)
 } })
-export class ShemActor extends served.ShemActor {
+export class ShemActor extends hosted.ShemActor {
   constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? refusing(t.storage) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
 }
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname
     if (path === "/plan") { const p = await request.json(); Object.assign(plan, p); return new Response(JSON.stringify(plan)) }
-    return served.worker.fetch(request, env)
+    return hosted.worker.fetch(request, env)
   }
 }
 `
@@ -93,7 +93,7 @@ try {
   console.error = () => {}
   await check("ADV108-CF1 a timer's end whose turn the storage refused is sent again, not dropped: the sleep ends", async () => {
     // (refused: the nap's snapshot as its timer's end is applied, once, armed while it sleeps)
-    const answer = post(`/nap108cf/${encodeURIComponent('upsert:{"r":"cf1"}')}/nap`, "400", 12000)
+    const answer = post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf1"}')}/nap`, "400", 12000)
     await sleep(150)
     await plan({ kind: "put", match: "hostParts", once: true, hits: 0 })
     const got = await answer
@@ -103,18 +103,18 @@ try {
   })
   await check("ADV108-CF2 a refused alarm puts the actor back to what is stored: the turn is applied when its wire comes again", async () => {
     await plan({ kind: "setAlarm", match: null, once: true, hits: 0 })
-    const got = await post(`/nap108cf/${encodeURIComponent('upsert:{"r":"cf2"}')}/nap`, "100", 12000)
+    const got = await post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf2"}')}/nap`, "100", 12000)
     const p = await plan({ kind: null })
     assert.equal(p.hits, 1, "the control: the storage refused the alarm")
     assert.match(got, /^(200 .*woke|409 )/, `a call whose turn's alarm was refused neither ended nor was refused: ${got}`)
     // (and the actor works afterwards)
-    assert.match(await post(`/nap108cf/${encodeURIComponent('upsert:{"r":"cf2"}')}/nap`, "50", 12000), /^200 .*woke/)
+    assert.match(await post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf2"}')}/nap`, "50", 12000), /^200 .*woke/)
   })
   await check("ADV108-CF3 an invocation refused to its calling actor is answered even when the caller's storage refuses the answer at first", async () => {
     // (every snapshot after the caller's first, for a moment: the callee's turn on the request, refused, is answered
     // "interrupted", and the caller's turn on that answer is refused too)
     await plan({ kind: "put", match: "hostParts", once: false, hits: 0, skip: 1 })
-    const answer = post(`/caller108cf/${encodeURIComponent('upsert:{"r":"cf3"}')}/go`, "", 15000)
+    const answer = post(`/caller108cf/${encodeURIComponent('arg:{"r":"cf3"}')}/go`, "", 15000)
     await sleep(400)
     const p = await plan({ kind: null })
     const got = await answer

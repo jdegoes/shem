@@ -30,7 +30,7 @@ const hits = Actor.implement(Hits)({
 const X = Child.mode({
   argument: Schema.Number, state: Schema.Number, init: (n: number) => n,
   children: { r: Child.many(Hits.methods.hit) },
-  on: { start: ({ state, call }: any) => [call("r", { n: state }, Actor.upsert(Hits)())] }
+  on: { start: ({ state, call }: any) => [call("r", { n: state }, Actor.idFor(Hits)())] }
 } as never)
 const Twice = Actor.define("adv45twice", { methods: { go: {} } })
 const twice = Actor.implement(Twice)({
@@ -39,9 +39,9 @@ const twice = Actor.implement(Twice)({
 } as never)
 const adv1 = check("ADV45-1 a request made by a mode replaced in the same turn is not sent (TestRuntime and memory)", Effect.gen(function* () {
   const rt = new TestRuntime().register(hits as never).register(twice as never)
-  yield* ((rt.messageClient(Twice as never, Actor.upsert(Twice)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown>)
+  yield* ((rt.messageClient(Twice as never, Actor.idFor(Twice)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown>)
   rt.run()
-  const rtLog = yield* ((rt.messageClient(Hits as never, Actor.upsert(Hits)() as never) as any)({ _tag: "log", argument: undefined }) as Effect.Effect<ReadonlyArray<number>>)
+  const rtLog = yield* ((rt.messageClient(Hits as never, Actor.idFor(Hits)() as never) as any)({ _tag: "log", argument: undefined }) as Effect.Effect<ReadonlyArray<number>>)
   const memLog = yield* (Effect.gen(function* () {
     yield* (Actor.client(Twice)() as any).go() as Effect.Effect<unknown>
     yield* Effect.sleep("100 millis")
@@ -51,7 +51,7 @@ const adv1 = check("ADV45-1 a request made by a mode replaced in the same turn i
 }) as never)
 
 // ---------------------------------------------------------------- ADV45-2, ADV45-3
-// Pass 44 made a forgotten request carry its argument as `JSON.parse(JSON.stringify(argument))` (host.ts
+// Pass 44 made a triggered request carry its argument as `JSON.parse(JSON.stringify(argument))` (host.ts
 // `plan`), since it has no child Schema. But plain JSON is not the Schema's JSON: an `undefined` field
 // (`Schema.UndefinedOr`, encoded as null) is dropped, so the callee's decode reports a missing key and the
 // call is dropped (it runs on TestRuntime, which encodes the message through the
@@ -72,15 +72,15 @@ const notes = Actor.implement(Notes)({
 const Sender = Actor.define("adv45sender", { methods: { opt: {}, big: {} } })
 const sender = Actor.implement(Sender)({
   methods: {
-    opt: ({ client }: any) => [client(Actor.upsert(Notes)()).opt({ a: undefined }).forget()],
-    big: ({ client }: any) => [client(Actor.upsert(Notes)()).big({ n: 5n }).forget()]
+    opt: ({ request }: any) => [request(Actor.idFor(Notes)()).opt({ a: undefined }).trigger()],
+    big: ({ request }: any) => [request(Actor.idFor(Notes)()).big({ n: 5n }).trigger()]
   }
 } as never)
-const forgotten = (method: "opt" | "big") => Effect.gen(function* () {
+const triggered = (method: "opt" | "big") => Effect.gen(function* () {
   const rt = new TestRuntime().register(notes as never).register(sender as never)
-  const rtGo = yield* Effect.exit((rt.messageClient(Sender as never, Actor.upsert(Sender)() as never) as any)({ _tag: method, argument: undefined }) as Effect.Effect<unknown>)
+  const rtGo = yield* Effect.exit((rt.messageClient(Sender as never, Actor.idFor(Sender)() as never) as any)({ _tag: method, argument: undefined }) as Effect.Effect<unknown>)
   rt.run()
-  const rtSeen = yield* ((rt.messageClient(Notes as never, Actor.upsert(Notes)() as never) as any)({ _tag: "seen", argument: undefined }) as Effect.Effect<ReadonlyArray<string>>)
+  const rtSeen = yield* ((rt.messageClient(Notes as never, Actor.idFor(Notes)() as never) as any)({ _tag: "seen", argument: undefined }) as Effect.Effect<ReadonlyArray<string>>)
   const mem = yield* (Effect.gen(function* () {
     const go = yield* Effect.exit((Actor.client(Sender)() as any)[method]() as Effect.Effect<unknown>)
     yield* Effect.sleep("100 millis")
@@ -88,12 +88,12 @@ const forgotten = (method: "opt" | "big") => Effect.gen(function* () {
   }).pipe(Effect.provide(ShemProvider.host(notes as never, sender as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<{ go: string; seen: ReadonlyArray<string> }>)
   return { rt: { go: rtGo._tag, seen: rtSeen }, mem }
 })
-const adv2 = check("ADV45-2 a forgotten call with an undefined field runs on memory, as on TestRuntime", Effect.gen(function* () {
-  const r = yield* forgotten("opt")
+const adv2 = check("ADV45-2 a triggered call with an undefined field runs on memory, as on TestRuntime", Effect.gen(function* () {
+  const r = yield* triggered("opt")
   assert.deepEqual(r, { rt: { go: "Success", seen: ["opt undefined"] }, mem: { go: "Success", seen: ["opt undefined"] } })
 }) as never)
-const adv3 = check("ADV45-3 a forgotten call with a BigInt argument runs on memory, as on TestRuntime, and does not crash its sender's turn", Effect.gen(function* () {
-  const r = yield* forgotten("big")
+const adv3 = check("ADV45-3 a triggered call with a BigInt argument runs on memory, as on TestRuntime, and does not crash its sender's turn", Effect.gen(function* () {
+  const r = yield* triggered("big")
   assert.deepEqual(r, { rt: { go: "Success", seen: ["big 5"] }, mem: { go: "Success", seen: ["big 5"] } })
 }) as never)
 

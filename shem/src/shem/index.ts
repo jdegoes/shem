@@ -2,7 +2,7 @@
  * Shem: actors and functions, with Schemas for everything.
  *
  *     import { Actor, Fn, Child } from "shem"
- *     import * as Core from "shem/core"   // the foundation: decide / evolve / effects
+ *     import * as Core from "shem/core"   // the foundation: decide / evolve / outputs
  *
  * See README.md in this folder for the model and a guide.
  */
@@ -21,6 +21,6 @@ export * as Budget from "./Budget.js"
 export * as Http from "./Http.js"
 export * as Mcp from "./Mcp.js"
 export * as ClaudeAgent from "./ClaudeAgent.js"
-export type { Cause as EndReason, Children, Ctx, In, Ops, Out, Signal } from "./internal/node.js"
+export type { StopReason, Children, Ctx, In, Ops, Out, Signal } from "./internal/node.js"
 export type { Handler, Handlers, Reaction, Step } from "./internal/implement.js"
 export { Runtime as TestRuntime } from "./internal/runtime.js"

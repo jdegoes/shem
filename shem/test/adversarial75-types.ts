@@ -23,14 +23,14 @@ export const rootLinkedGone75 = () =>
   })
 
 // 2. A `stopping` turn "may send but not call" (engine: any output but End, Emit or Send there is a defect,
-//    "<tag> while stopping", and dropped), yet `StoppingHandler` gives the whole `Ops` and a routing `client`:
-//    `call`, `enter`, `interrupt` and a request's `.forget()` compile and are dropped with a logged defect.
+//    "<tag> while stopping", and dropped), yet `StoppingHandler` gives the whole `Ops` and a routing `request`:
+//    `call`, `enter`, `interrupt` and a request's `.trigger()` compile and are dropped with a logged defect.
 const Note75 = Fn.define("note75", { argument: { s: Schema.String } })
 const Holder75 = Actor.define("holder75", { methods: { hold: { result: Schema.Number } } })
 export const stoppingCalls75 = () =>
   Actor.implement(Holder75)({
     methods: {
-      hold: Child.invocation(Holder75.methods.hold, {
+      hold: Child.callee(Holder75.methods.hold, {
         children: { n: Child.one(Note75), m: Child.modes({ idle: Schema.Null, noting: Note75 }) },
         on: {
           stopping: (ctx) => [
@@ -40,8 +40,8 @@ export const stoppingCalls75 = () =>
             ctx.enter("m", "noting", { s: "bye" }),
             // @ts-expect-error a stopping turn may not interrupt: a defect, dropped
             ctx.interrupt(ctx.caller),
-            // @ts-expect-error a stopping turn may not make a request, forgotten or not: a defect, dropped
-            ctx.client(Note75)({ s: "bye" }).forget(),
+            // @ts-expect-error a stopping turn may not make a request, triggered or not: a defect, dropped
+            ctx.request(Note75)({ s: "bye" }).trigger(),
             // (it may end its invocation, and send)
             ctx.succeed(1)
           ]

@@ -20,12 +20,12 @@ const CliB = Actor.define("clib28", { methods: { go: { result: Schema.Number } }
 declare const envCliA: Layer.Layer<ShemProvider.ShemProvider | Actor.Available<"clia28", typeof CliA>>
 export const cliAppByHand = () => {
   // @ts-expect-error the Layer does not host clib28 (Cli.app([CliB], envCliA) is refused)
-  Cli.run({ actors: [CliB], layer: envCliA }, "clib28", "upsert:", "go", undefined, console.log)
+  Cli.run({ actors: [CliB], layer: envCliA }, "clib28", "arg:", "go", undefined, console.log)
   // @ts-expect-error Layer.empty provides neither the provider nor clia28
-  Cli.run({ actors: [CliA], layer: Layer.empty }, "clia28", "upsert:", "go", undefined, console.log)
+  Cli.run({ actors: [CliA], layer: Layer.empty }, "clia28", "arg:", "go", undefined, console.log)
   const app = Cli.app([CliA], envCliA)
   // @ts-expect-error the application's Layer hosts clia28, not clib28
-  Cli.run({ ...app, actors: [CliB] }, "clib28", "upsert:", "go", undefined, console.log)
+  Cli.run({ ...app, actors: [CliB] }, "clib28", "arg:", "go", undefined, console.log)
 }
 
 // 2. `TestRuntime.invoke`, `send` and `provide` check their argument through
@@ -94,7 +94,7 @@ const Cents28 = Schema.Number.pipe(Schema.decodeTo(Schema.Number, {
   decode: SchemaGetter.transformEffect((n: number) => Effect.map(Effect.service(Rate28), (r) => n * r)),
   encode: SchemaGetter.transformEffect((n: number) => Effect.map(Effect.service(Rate28), (r) => n / r))
 }))
-export const schemasNeedingServices = () => {
+export const schemasRequiringServices = () => {
   // @ts-expect-error the argument's Schema needs Rate28 to decode and encode, which Shem never provides
   const A = Actor.define("cents28", { methods: { go: { argument: { c: Cents28 }, result: Schema.Number } } })
   // @ts-expect-error the same for a function's argument and result

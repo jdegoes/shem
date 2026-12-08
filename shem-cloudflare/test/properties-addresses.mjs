@@ -25,7 +25,7 @@ import { Actor, Http, ShemProvider } from "shem"
 
 // ---------------------------------------------------------------- the definitions (the same source, in the Worker and here)
 
-const NAMES = ["a", "constructor", "toString", "hasOwnProperty", "valueOf", "shem.x", "create:x", "finish", "fn", "call", "deliver", "seed", "~", "~a", "%", "%2F", "%2e", "a%20b", "a b", "?", "#", "a?b=c", "é", "日本", "😀", "\u0001", "\u007f", "\u0085", "a b", "+", "'", "upsert:", "...", ".a"]
+const NAMES = ["a", "constructor", "toString", "hasOwnProperty", "valueOf", "shem.x", "create:x", "finish", "fn", "call", "deliver", "seed", "~", "~a", "%", "%2F", "%2e", "a%20b", "a b", "?", "#", "a?b=c", "é", "日本", "😀", "\u0001", "\u007f", "\u0085", "a b", "+", "'", "arg:", "...", ".a"]
 // (one function, called here and stringified into the Worker's source, so both hold the same definitions)
 const makeDefinitions = (Schema, Actor, NAMES) => {
   const Echo = Actor.define("cecho", { make: { k: Schema.String }, methods: { bump: { result: Schema.Number }, echo: { argument: { x: Schema.Number }, result: Schema.Number } } })
@@ -44,7 +44,7 @@ const dir = mkdtempSync(join(tmpdir(), "shem-cf-props-"))
 const workerOut = join(dir, "worker.mjs")
 const src = new URL("../src", import.meta.url).pathname
 await build({
-  stdin: { contents: `import { Schema } from "effect"\nimport { Actor } from "shem"\nimport { serve } from "./shem-cloudflare.js"\nconst { echo, keyed, namedImpls } = (${makeDefinitions.toString()})(Schema, Actor, ${JSON.stringify(NAMES)})\nconst served = serve({ actors: [echo, keyed, ...namedImpls] })\nexport class ShemActor extends served.ShemActor {}\nexport default served.worker\n`, resolveDir: src, loader: "ts" },
+  stdin: { contents: `import { Schema } from "effect"\nimport { Actor } from "shem"\nimport { host } from "./shem-cloudflare.js"\nconst { echo, keyed, namedImpls } = (${makeDefinitions.toString()})(Schema, Actor, ${JSON.stringify(NAMES)})\nconst hosted = host({ actors: [echo, keyed, ...namedImpls] })\nexport class ShemActor extends hosted.ShemActor {}\nexport default hosted.worker\n`, resolveDir: src, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: workerOut, external: ["cloudflare:*"], logLevel: "error"
 })
 const { Echo, echo, Keyed, keyed, named, namedImpls } = makeDefinitions(Schema, Actor, NAMES)
@@ -107,9 +107,9 @@ try {
   // ---------------------------------------------------------------- 1. statuses
   const KEYS = ["percent", "tilde", "badTilde", "notJson", "wrongShape", "singleton", "neverCreated", "empty"]
   const keyOf = (k) => {
-    const good = 'upsert:{"k":"a/b"}'
-    return { percent: encodeURIComponent(good), tilde: tilde(good), badTilde: "~!!", notJson: encodeURIComponent("upsert:{"), wrongShape: encodeURIComponent('upsert:{"k":1}'),
-      singleton: encodeURIComponent("upsert:"), neverCreated: encodeURIComponent("create:never-made"), empty: "" }[k]
+    const good = 'arg:{"k":"a/b"}'
+    return { percent: encodeURIComponent(good), tilde: tilde(good), badTilde: "~!!", notJson: encodeURIComponent("arg:{"), wrongShape: encodeURIComponent('arg:{"k":1}'),
+      singleton: encodeURIComponent("arg:"), neverCreated: encodeURIComponent("create:never-made"), empty: "" }[k]
   }
   const genReq = (r) => ({ actor: pick(r, ["known", "unknown"]), key: pick(r, KEYS), method: pick(r, ["bump", "echo", "missing", "constructor", "__proto__"]),
     body: pick(r, ["none", "null", "valid", "notJson", "wrongShape", "extraKey"]), verb: pick(r, ["POST", "POST", "GET", "PUT"]) })
@@ -126,7 +126,7 @@ try {
   }, { shrink: (q) => [...(q.verb !== "POST" ? [{ ...q, verb: "POST" }] : []), ...(q.key !== "percent" ? [{ ...q, key: "percent" }] : []), ...(q.body !== "none" ? [{ ...q, body: "none" }] : []), ...(q.method !== "bump" ? [{ ...q, method: "bump" }] : [])], known: STATUS_KNOWN })
 
   // ---------------------------------------------------------------- 2. keys
-  const STRINGS = ["k", "", "a/b", "a\\b", "~x", "%", "%2F", "a b", "é", "😀", "\u0000", "\u001f", "\u007f", " ", "\ud800", "\"", "upsert:", "x".repeat(1500)]
+  const STRINGS = ["k", "", "a/b", "a\\b", "~x", "%", "%2F", "a b", "é", "😀", "\u0000", "\u001f", "\u007f", " ", "\ud800", "\"", "arg:", "x".repeat(1500)]
   const NUMBERS = [0, -0, 1, 1.5, -7, 1e21, 1e-7]
   const escaped = (s) => `"${Array.from({ length: s.length }, (_, i) => `\\u${s.charCodeAt(i).toString(16).padStart(4, "0")}`).join("")}"`
   const keyText = (v, sp) => {
@@ -145,7 +145,7 @@ try {
   await property("equal constructor arguments, however their key is spelled, reach one Durable Object through the Worker (and one actor through Http.handler)", runs(60), genKey, async (c) => {
     const counts = { worker: 0, handler: 0 }
     for (const [i, b] of c.bumps.entries()) {
-      const key = `upsert:${keyText(c.v, b.sp)}`
+      const key = `arg:${keyText(c.v, b.sp)}`
       const path = `/ckeyed/${b.form === "tilde" ? tilde(key) : encodeURIComponent(key)}/bump`
       const got = b.server === "worker" ? await viaWorker(path, { method: "POST" }) : await viaHandler(path, { method: "POST" })
       const want = `200 ${++counts[b.server]}`
@@ -159,7 +159,7 @@ try {
   await property("every accepted actor and method name reaches its actor through the Worker as through Http.handler", runs(60), (r) => pick(r, named), async ({ n, m }) => {
     const [en, em] = [enc(n), enc(m)]
     if (en === undefined || em === undefined) return undefined
-    const path = `/${en}/${encodeURIComponent("upsert:")}/${em}`
+    const path = `/${en}/${encodeURIComponent("arg:")}/${em}`
     const want = `200 ${JSON.stringify(`who:${n}:${m}`)}`
     const [h, w] = [await viaHandler(path, { method: "POST" }), await viaWorker(path, { method: "POST" })]
     if (h !== want) return { reason: `the actor ${JSON.stringify(n)}'s method ${JSON.stringify(m)} through Http.handler answered ${h}, not ${want}` }

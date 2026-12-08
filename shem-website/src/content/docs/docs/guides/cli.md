@@ -9,7 +9,7 @@ HTTP call means: same keys, same arguments, same outcomes. Use it to poke
 at actors while you develop, or from scripts.
 
 ```sh
-shem run ./dist/app.js counter 'upsert:{"start":0}' next
+shem run ./dist/app.js counter 'arg:{"start":0}' next
 ```
 
 ## The application module
@@ -40,11 +40,11 @@ shem run <module> <actor> <key> <method> [argument as JSON]
 | --- | --- |
 | `module` | the built application module |
 | `actor` | the actor type's name |
-| `key` | the actor id's key: `upsert:<constructor argument as JSON>` |
+| `key` | the actor id's key: `arg:<constructor argument as JSON>` |
 | `method` | the method's name |
 | `argument` | the method's argument as JSON; none if it takes none |
 
-A singleton's key is `upsert:`. Quote the key and the argument for your
+A singleton's key is `arg:`. Quote the key and the argument for your
 shell, since both hold JSON.
 
 ## Output
@@ -57,7 +57,7 @@ last line for the end:
 
 ```sh
 shem run ./dist/app.js harness \
-  'upsert:{"instructions":"Help.","workspace":null}' \
+  'arg:{"instructions":"Help.","workspace":null}' \
   prompt '{"text":"hi"}'          # elements line by line, then the end
 ```
 

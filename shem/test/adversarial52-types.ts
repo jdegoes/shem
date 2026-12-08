@@ -45,18 +45,18 @@ export const enterUnionMode = (c: boolean) => Actor.implement(Self52)({
   } }
 })
 
-// 3. `Child.request` of a definition typed as a union (`Fn<A | B>`, or `(c ? D1 : D2).methods.m`) keeps the union
+// 3. `Child.caller` of a definition typed as a union (`Fn<A | B>`, or `(c ? D1 : D2).methods.m`) keeps the union
 //    signature in one node type (not per member, as `Child.one(F)`'s relay does through `RelayOf`), so the slot is
-//    "one child" (`OneChild`) and `call`, `client(F)` and `startWith` read the union's argument as one: an argument
+//    "one child" (`OneChild`) and `call`, `request(F)` and `startWith` read the union's argument as one: an argument
 //    fitting one member is taken for the other, and a void member lets it be left out. A relay of the same
 //    definition (`Child.one(Fu52)`) is refused by `call`.
 const Fu52: Fn.Fn<Fn.SignatureOf<typeof Fa52> | Fn.SignatureOf<typeof Fb52>> = Fa52
 const Fuv52: Fn.Fn<Fn.SignatureOf<typeof Fa52> | Fn.SignatureOf<typeof Fv52>> = Fa52
-const requestU52 = Child.request(Fu52, {})
-const requestUv52 = Child.request(Fuv52, {})
+const requestU52 = Child.caller(Fu52, {})
+const requestUv52 = Child.caller(Fuv52, {})
 export const callUnionRequest = Actor.implement(Self52)({
   children: { u: Child.one(requestU52), uv: Child.one(requestUv52) },
-  methods: { run: ({ call, client, succeed }) => [
+  methods: { run: ({ call, request, succeed }) => [
     // @ts-expect-error the function may be fb52, which takes { n }, not { s }
     call("u", { s: "x" }),
     // @ts-expect-error the function may be fa52, which takes { s }
@@ -67,7 +67,7 @@ export const clientUnionRequest = (): void => { Actor.implement(Self52)({
   children: { u: Child.one(requestU52) },
   // (decision 235: a union request's argument is read across its members where it is called, and refused)
   // @ts-expect-error the function may be fb52, which takes { n }, not { s }
-  methods: { run: ({ client, succeed }) => [client(Fu52)({ s: "x" }), succeed(1)] }
+  methods: { run: ({ request, succeed }) => [request(Fu52)({ s: "x" }), succeed(1)] }
 }) }
 export const startUnionRequest = Actor.implement(Self52)({
   children: { u: Child.linked(requestU52) },

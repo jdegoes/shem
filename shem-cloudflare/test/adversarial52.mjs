@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV52-CF1: since decision 233 each durable timer is stored under \`timer:<padded at>:<random UUID>\`
 // (shem-cloudflare.ts \`timerKey\`), and \`alarm\` fires the due ones in the order \`storage.list\` returns their keys.
 // Two timers due at the same millisecond (two sleeps of one length started in one turn: Workers freeze
@@ -22,7 +22,7 @@ import { serve } from "./shem-cloudflare.js"
 const Pair = Actor.define("pair52cf", { methods: { order: { result: Schema.String } } })
 const pair = Actor.implement(Pair)({
   methods: {
-    order: Child.invocation(Pair.methods.order, {
+    order: Child.callee(Pair.methods.order, {
       children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep) },
       on: {
         // two sleeps of one length, "a" scheduled first: "a" ends first, the invocation succeeds "a"
@@ -32,7 +32,7 @@ const pair = Actor.implement(Pair)({
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [pair] })
+const { ShemActor, worker } = host({ actors: [pair] })
 export { ShemActor }
 export default worker
 `
@@ -64,7 +64,7 @@ try {
   await check("ADV52-CF1 timers due at the same millisecond fire in the order scheduled (as before decision 233, and as on TestRuntime)", async () => {
     const seen = {}
     for (let i = 0; i < 20; i++) {
-      const r = await post(`/pair52cf/${encodeURIComponent("upsert:")}/order`)
+      const r = await post(`/pair52cf/${encodeURIComponent("arg:")}/order`)
       seen[r.text] = (seen[r.text] ?? 0) + 1
     }
     assert.deepEqual(seen, { '"a"': 20 })

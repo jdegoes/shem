@@ -11,8 +11,8 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect } from "effect"
 import { Harness, Model } from "shem"
-import { serve } from "./shem-cloudflare.js"
-// ADV89-CF1: shem/test/adversarial89.ts ADV89-1 on Cloudflare (the harness's bookkeeping, \`Harness.servedPrompt\`, is
+import { host } from "./shem-cloudflare.js"
+// ADV89-CF1: shem/test/adversarial89.ts ADV89-1 on Cloudflare (the harness's bookkeeping, \`Harness.endedPrompt\`, is
 // the core's): a failed prompt marks every steering index taken, those given before it started too. The model answers
 // with the steering it saw, and fails for P2.
 const model = Model.scripted((a) => {
@@ -22,7 +22,7 @@ const model = Model.scripted((a) => {
   if (prompt === "P2") return Effect.fail("model failed")
   return Effect.as(Effect.sleep(prompt === "P1" ? "1500 millis" : "1 millis"), { text: prompt + " saw " + JSON.stringify(steering) })
 })
-const { ShemActor, worker } = serve({ actors: [Harness.native()], functions: model })
+const { ShemActor, worker } = host({ actors: [Harness.loop()], functions: model })
 export { ShemActor }
 export default worker
 `
@@ -49,8 +49,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 try {
   await check("ADV89-CF1 a failed prompt does not drop steering given before it started", async () => {
-    const key = "upsert:" + JSON.stringify({ instructions: `x-${Date.now()}`, workspace: null })
-    const p1 = call("harness", key, "prompt", { text: "P1" })        // its one model turn takes 1.5 s
+    const key = "arg:" + JSON.stringify({ instructions: `x-${Date.now()}`, workspace: null })
+    const p1 = call("harness", key, "prompt", { text: "P1" })        // its one model step takes 1.5 s
     await sleep(500)
     assert.match(await call("harness", key, "steer", { text: "s1" }), /^200/)   // during P1's one (last) turn
     await sleep(100)
@@ -59,7 +59,7 @@ try {
     const first = await p1
     assert.match(first, /P1 saw \[\]/, `P1's one turn saw no steering: ${first}`)
     const p3 = await call("harness", key, "prompt", { text: "P3" })
-    assert.match(p3, /\[steering\] s1/, `no model turn saw the steering s1: P3 answered ${p3}`)
+    assert.match(p3, /\[steering\] s1/, `no model step saw the steering s1: P3 answered ${p3}`)
   })
 } finally { await mf.dispose() }
 process.exit(failed ? 1 : 0)

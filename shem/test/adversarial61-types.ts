@@ -6,7 +6,7 @@ import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
 // 1. An argument (or constructor) declared `Schema.Never` takes no value, yet every "may it be left out?" test
 //    (`ArgsAll`, `ArgsOf`, `ConstructorArgs`, node.ts's `OneCallArgs`/`AcrossArgs`) reads `[never] extends [void]`
 //    as true, so the call takes no argument: `c()` compiles, and at runtime `undefined` is refused by
-//    `Schema.Never` (the client's `Schema.asserts`, the constructor's `toJson`, `upsertInput`): a defect on every
+//    `Schema.Never` (the client's `Schema.asserts`, the constructor's `toJson`, `argumentOf`): a defect on every
 //    call. A natural slip for "no argument" (`Schema.Never` is what `yields`/`receives`/`error` default to).
 const Never61 = Fn.define("never61", { argument: Schema.Never, result: Schema.Number })
 const NeverActor61 = Actor.define("neveractor61", { make: Schema.Never, methods: { go: { argument: Schema.Never, result: Schema.Number } } })
@@ -17,7 +17,7 @@ export const neverArgumentClient61 = () => Effect.gen(function* () {
   // @ts-expect-error the argument is never: no call can be made
   yield* c.trigger()
   // @ts-expect-error the argument is never: no call can be made
-  yield* c.schedule(new Date())
+  yield* c.triggerAt(new Date())
   return r
 })
 export const neverConstructor61 = () => Effect.gen(function* () {
@@ -26,7 +26,7 @@ export const neverConstructor61 = () => Effect.gen(function* () {
   // @ts-expect-error the constructor is never: no actor can be named
   const b = Actor.client(NeverActor61)()
   // @ts-expect-error the constructor is never: no actor can be named
-  const id = Actor.upsert(NeverActor61)()
+  const id = Actor.idFor(NeverActor61)()
   return [a, b, id]
 })
 export const neverMethodArgument61 = (a: Actor.Client<typeof NeverActor61>) => Effect.gen(function* () {
@@ -45,10 +45,10 @@ export const neverTestRuntime61 = (rt: TestRuntime) => {
 const Self61 = Actor.define("self61", { methods: { run: { result: Schema.Number } } })
 export const neverInActor61 = (): void => { Actor.implement(Self61)({
   children: { n: Child.one(Never61) },
-  methods: { run: ({ call, client, succeed }) => [
+  methods: { run: ({ call, request, succeed }) => [
     // @ts-expect-error the argument is never: no request can be made
     call("n"),
     // @ts-expect-error the argument is never: no request can be made
-    client(Never61)(),
+    request(Never61)(),
     succeed(1)] }
 }) }

@@ -16,7 +16,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // ---------------------------------------------------------------- ADV80-1
 // (Found by the type pass.) A reaction is outputs, or `{ state, do }`; handlers are typed through inferred type
 // parameters, where TypeScript checks a returned object for no excess keys, so `{ state, does: [...] }` (a misspelled
-// `do`) compiles. `evolve` took its state and `effects` read `do ?? []`: the outputs were dropped silently (a one-turn
+// `do`) compiles. `evolve` took its state and `outputs` read `do ?? []`: the outputs were dropped silently (a one-turn
 // method changed its state and was interrupted for not ending; an invocation child hung). Now such a reaction is that
 // turn's defect, as a handler that throws: nothing changes, and the invocation ends interrupted.
 const Tally80 = Actor.define("adv80tally", { methods: { bump: { result: Schema.Number }, slow: { result: Schema.Number }, value: { result: Schema.Number } } })
@@ -25,7 +25,7 @@ const tally80 = Actor.implement(Tally80)({
   init: () => 0,
   methods: {
     bump: ({ state, succeed }) => ({ state: state + 1, does: [succeed(state + 1)] }),
-    slow: Child.invocation(Tally80.methods.slow, { on: { start: ({ succeed }) => ({ state: undefined, does: [succeed(1)] }) } }),
+    slow: Child.callee(Tally80.methods.slow, { on: { start: ({ succeed }) => ({ state: undefined, does: [succeed(1)] }) } }),
     value: ({ state, succeed }) => [succeed(state)]
   }
 })
@@ -50,7 +50,7 @@ const adv2 = check("ADV80-2 done for a modes slot of only Schema modes is refuse
     on: { done: { m: () => [] } } as never,
     methods: { toggle: () => [] }
   }), /on\.done\.m would never run/)
-  assert.throws(() => Child.invocation(Lamp80.methods.toggle, {
+  assert.throws(() => Child.callee(Lamp80.methods.toggle, {
     children: { m: Child.modes({ off: Schema.Null }) },
     on: { done: { m: () => [] } } as never
   }), /on\.done\.m would never run/)

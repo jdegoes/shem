@@ -2,8 +2,8 @@
  * The value-positions model (pass 109, the coverage matrix's proposal 6): a catalog of Schema shapes, each with
  * representative values, and for each shape an actor whose every Schema position carries a value of it: a method's
  * argument and result (`echo`), its error (`fails`), its elements (`stream`), the elements it receives (`take`), the
- * actor's constructor (`make`, through its upsert key) and state (`read`), a forgotten request's argument (`cnsrel`'s
- * `pass`, forgetting `keep`), and a receipt's result (`submit`, then `attach`, of `echo`). Without dependencies (Shem's
+ * actor's constructor (`make`, through its argument key) and state (`read`), a triggered request's argument (`cnsrel`'s
+ * `pass`, triggering `keep`), and a receipt's result (`submit`, then `attach`, of `echo`). Without dependencies (Shem's
  * and Effect's modules are passed in), so the Cluster and Cloudflare suites (`shem/test-properties/values`) run the same.
  *
  * The oracle (`agrees`): a value that arrives is the value sent, compared through its Schema's JSON (`toJson`
@@ -18,7 +18,7 @@ export const SHAPES = [
 ] as const
 export type Shape = (typeof SHAPES)[number]
 /** The positions. */
-export const POSITIONS = ["argument and result", "error", "yields", "receives", "make", "state", "forgotten argument", "receipt"] as const
+export const POSITIONS = ["argument and result", "error", "yields", "receives", "make", "state", "triggered argument", "receipt"] as const
 export type Position = (typeof POSITIONS)[number]
 
 /** A shape's Schema and representatives, given Effect's `Schema`, `Option` and Shem's nothing. */
@@ -48,7 +48,7 @@ const taggedClass = (Schema: any) => (T ??= class extends Schema.TaggedClass()("
 let Tree: any
 const tree = (Schema: any) => (Tree ??= Schema.Struct({ v: Schema.Number, kids: Schema.Array(Schema.suspend((): any => Tree)) }))
 
-/** The actor of a shape (`vl<i>`, its constructor `{ r, m }`), and the relay that forgets to it (`vlr<i>`). */
+/** The actor of a shape (`vl<i>`, its constructor `{ r, m }`), and the relay that triggers to it (`vlr<i>`). */
 export const makeValueActors = (Schema: any, Actor: any, Child: any, shape: Shape, schema: any) => {
   const i = SHAPES.indexOf(shape)
   const V = Actor.define(`vl${i}`, {
@@ -68,21 +68,21 @@ export const makeValueActors = (Schema: any, Actor: any, Child: any, shape: Shap
       echo: ({ argument, succeed }: any) => [succeed(argument.v)],
       fails: ({ argument, fail }: any) => [fail(argument.v)],
       stream: ({ argument, emit, succeed }: any) => [emit(argument.v), succeed(1)],
-      take: Child.invocation(V.methods.take, { on: { received: ({ input, succeed }: any) => [succeed(input?.value !== undefined || "value" in (input ?? {}) ? input.value : input)] } }),
+      take: Child.callee(V.methods.take, { on: { received: ({ input, succeed }: any) => [succeed(input?.value !== undefined || "value" in (input ?? {}) ? input.value : input)] } }),
       keep: ({ argument }: any) => ({ state: argument.v }),
       read: ({ state, succeed }: any) => [succeed(state)]
     }
   })
   const R = Actor.define(`vlr${i}`, { make: { r: Schema.String }, methods: { pass: { argument: { v: schema, m: schema } } } })
   const rel = Actor.implement(R)({
-    methods: { pass: ({ self, argument, client }: any) => [client(Actor.upsert(V)({ r: JSON.parse(String(self.key).replace(/^upsert:/, "")).r, m: argument.m })).keep({ v: argument.v }).forget()] }
+    methods: { pass: ({ self, argument, request }: any) => [request(Actor.idFor(V)({ r: JSON.parse(String(self.key).replace(/^arg:/, "")).r, m: argument.m })).keep({ v: argument.v }).trigger()] }
   })
   return { V, v, R, rel }
 }
 
 /** Whether `got` is `sent`, through the Schema's JSON (`toJson`, Shem's own encoding). */
 export const agrees = (toJson: (s: any, v: unknown) => unknown, schema: any, sent: unknown, got: unknown): boolean => {
-  // (objects' keys in any order: an upsert key's constructor is spelled with its keys sorted, decision 191)
+  // (objects' keys in any order: an argument key's constructor is spelled with its keys sorted, decision 191)
   const canon = (x: unknown): unknown => typeof x === "bigint" ? `${x}n` : Array.isArray(x) ? x.map(canon)
     : x !== null && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as Record<string, unknown>)[k])])) : x
   try { return JSON.stringify(canon(toJson(schema, sent))) === JSON.stringify(canon(toJson(schema, got))) } catch { return false }
@@ -117,11 +117,11 @@ export const probe = (m: { readonly Effect: any; readonly Exit: any; readonly Ch
       case "receives": return outcome(Effect.flatMap(client(other), (c: any) => inCtx(Ch.runDrain(Ch.pipeTo(Ch.fromIterable([value]), c.take())))), (x: any) => ({ t: "got", value: x }))
       case "make": return outcome(Effect.flatMap(client(value), (c: any) => inCtx(c.read())), (x) => ({ t: "got", value: x }))
       case "state": return outcome(Effect.flatMap(client(other), (c: any) => Effect.andThen(inCtx(c.keep({ v: value })), inCtx(c.read()))), (x) => ({ t: "got", value: x }))
-      case "forgotten argument": return outcome(Effect.gen(function* () {
+      case "triggered argument": return outcome(Effect.gen(function* () {
         const rc = Actor.client(R)({ r })
         yield* inCtx(rc.pass({ v: value, m: other }))
         const c = yield* client(other)
-        // (until the forgotten request has been applied: the state is the value sent, or still the constructor's)
+        // (until the triggered request has been applied: the state is the value sent, or still the constructor's)
         let x: unknown = undefined
         for (let i = 0; i < 100; i++) { x = yield* inCtx(c.read()); if (!eq(x, other) || eq(value, other)) break; yield* Effect.sleep(10) }
         return x

@@ -13,7 +13,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Halver = Actor.define("halver", { methods: { half: { result: Schema.Number }, get: { result: Schema.Number } } })
 const halver = Actor.implement(Halver)({
   state: Schema.Int, init: () => 3,
@@ -22,7 +22,7 @@ const halver = Actor.implement(Halver)({
     get: ({ state, succeed }) => [succeed(state)]
   }
 })
-const { ShemActor, worker } = serve({ actors: [halver] })
+const { ShemActor, worker } = host({ actors: [halver] })
 export { ShemActor }
 export default worker
 `
@@ -51,8 +51,8 @@ try {
   // turn, and only storing the snapshot throws: the delivery rejects before the object takes
   // the turn's outbox, so the caller's answer is not sent, and the external call waits.
   await check("ADV4-CF1 a turn whose new state does not encode answers its caller", async () => {
-    assert.equal((await within(3000, call("halver", "upsert:", "get", undefined).then((x) => x.text()))).trim(), '{"_tag":"Success","value":3}', "the actor answers")
-    const r = await within(3000, call("halver", "upsert:", "half", undefined).then((x) => x.text()))
+    assert.equal((await within(3000, call("halver", "arg:", "get", undefined).then((x) => x.text()))).trim(), '{"_tag":"Success","value":3}', "the actor answers")
+    const r = await within(3000, call("halver", "arg:", "half", undefined).then((x) => x.text()))
     assert.ok(!r.includes('"Success"'), `half (state 1.5 for an Int) answered ${r}`)
   })
 } finally { await mf.dispose() }

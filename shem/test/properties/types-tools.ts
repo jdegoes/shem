@@ -7,8 +7,8 @@
  * tool's name answers otherwise, was taken, and the handlers' Layer died when built ("has no method approve like the
  * tool's"). Dimensions, each declared with its shapes (`shapes.ts`, decision 289: every shape, not random samples):
  *
- * - `id`: how the tool's `to` is typed: by the tool's definition (`Actor.upsert(T)()`), by the hosted definition
- *   (`Actor.upsert(H)()`), or by its actor type's name alone (`Actor.Id<"tt">`);
+ * - `id`: how the tool's `to` is typed: by the tool's definition (`Actor.idFor(T)()`), by the hosted definition
+ *   (`Actor.idFor(H)()`), or by its actor type's name alone (`Actor.Id<"tt">`);
  * - `hosted`: the definition the environment hosts: the tool's own, one of the same name with another method beside
  *   the tool's, with the method's result or argument of another type, without the method, with a narrower result (a
  *   literal of the tool's string), or one of another name;
@@ -84,7 +84,7 @@ interface Program { readonly key: string; readonly text: string; readonly show: 
 const show = (c: Case) => `id typed by ${c.id}; hosted ${c.hosted}; ${c.provision}; ${c.tools}`
 const toProgram = (c: Case, i: number): Program => {
   const key = `t${i}`
-  const id = c.id === "the tool's definition" ? `Actor.upsert(T)()` : c.id === "the hosted definition" ? `Actor.upsert(H)()` : `named(Actor.upsert(T)())`
+  const id = c.id === "the tool's definition" ? `Actor.idFor(T)()` : c.id === "the hosted definition" ? `Actor.idFor(H)()` : `named(Actor.idFor(T)())`
   const tool = `Actor.tool(T.methods.approve, { to: ${id} })`
   const kit = c.tools === "the method tool alone" ? `Fn.toolkit(${tool})` : `Fn.toolkit(F, ${tool})`
   const env = c.provision === "host"

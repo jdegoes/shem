@@ -154,7 +154,7 @@ export const inContext = <C extends object>(client: C, run: (e: Effect.Effect<an
     : Ch.isChannel(r) ? Ch.unwrap(run(Effect.map(Effect.context<never>(), (ctx) => Ch.provide(r, ctx))))
     : r
   const method = (f: any) =>
-    Object.assign((...a: Array<unknown>) => bind(f(...a)), Object.fromEntries(["trigger", "schedule", "submit"]
+    Object.assign((...a: Array<unknown>) => bind(f(...a)), Object.fromEntries(["trigger", "triggerAt", "submit"]
       .filter((k) => typeof f[k] === "function").map((k) => [k, (...a: Array<unknown>) => bind(f[k](...a))])))
   return new Proxy(client, { get: (t, k, rcv) => { const v = Reflect.get(t, k, rcv); return typeof v === "function" ? method(v) : v } })
 }

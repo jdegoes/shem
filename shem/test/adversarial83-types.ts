@@ -69,14 +69,14 @@ export const noOptions83 = () => {
 }
 
 // 2. A node whose `uses` is a record (`keyof U` is `string`) passes on whatever its children need, `Lacking` reading
-//    by key, but `UsesOf` picks the children's needs by `Extract<keyof U, keyof UsedBy<S>>`, which is never for
+//    by key, but `UsesOf` picks the children's requirements by `Extract<keyof U, keyof UsedBy<S>>`, which is never for
 //    `string`: the child's narrower need is dropped, so a value it does not take is provided to it.
 const F83 = Fn.define("f83", { argument: { n: Schema.Number }, result: Schema.Number })
 const Go83 = Actor.define("go83", { methods: { go: { result: Schema.Number } } })
 declare const exact83: Fn.Token<"a">
-const needsExact83 = Child.request(F83, { uses: { cfg: exact83 }, on: { start: () => [] } })
+const requiresExact83 = Child.caller(F83, { uses: { cfg: exact83 }, on: { start: () => [] } })
 export const recordUses83 = (uses: Record<string, Fn.Token<string>>) => {
-  const go = Child.invocation(Go83.methods.go, { uses, children: { m: Child.one(needsExact83) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  const go = Child.callee(Go83.methods.go, { uses, children: { m: Child.one(requiresExact83) }, on: { start: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error the child needs cfg to be "a": the string "x" provided reaches it
   Actor.implement(Go83)({ provides: () => ({ cfg: "x" }), methods: { go } })
   // (what fits both builds)
@@ -84,8 +84,8 @@ export const recordUses83 = (uses: Record<string, Fn.Token<string>>) => {
 }
 // the same through a node in between: its parent must give the child's "a"
 export const recordUsesBetween83 = (uses: Record<string, Fn.Token<string>>) => {
-  const mid = Child.request(F83, { uses, children: { r: Child.one(needsExact83) }, on: { start: () => [] } })
+  const mid = Child.caller(F83, { uses, children: { r: Child.one(requiresExact83) }, on: { start: () => [] } })
   // @ts-expect-error the grandchild needs cfg to be "a"
-  Child.invocation(Go83.methods.go, { children: { m: Child.one(mid) }, provides: () => ({ cfg: "x" }), on: { start: ({ succeed }) => [succeed(1)] } })
-  return Child.invocation(Go83.methods.go, { children: { m: Child.one(mid) }, provides: () => ({ cfg: "a" as const }), on: { start: ({ succeed }) => [succeed(1)] } })
+  Child.callee(Go83.methods.go, { children: { m: Child.one(mid) }, provides: () => ({ cfg: "x" }), on: { start: ({ succeed }) => [succeed(1)] } })
+  return Child.callee(Go83.methods.go, { children: { m: Child.one(mid) }, provides: () => ({ cfg: "a" as const }), on: { start: ({ succeed }) => [succeed(1)] } })
 }

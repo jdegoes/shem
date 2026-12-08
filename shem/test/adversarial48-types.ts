@@ -9,7 +9,7 @@ import { Actor, Fn, ShemProvider, Timer } from "../src/shem/index.js"
 //    Effect AI tools, run with their implementations and no provider, are refused.
 const Price48 = Fn.define("price48", { argument: { item: Schema.String }, result: Schema.Number })
 const price48 = Fn.implement(Price48)(({ item }) => Effect.succeed(item.length))
-export const functionToolkitNeedsNoProvider = () => {
+export const functionToolkitRequiresNoProvider = () => {
   const { toolkit, handlers } = Fn.toolkit(Price48)
   // rejects a correct program: function tools need their implementations only, not a provider
   const tools: Effect.Effect<unknown> = Effect.provide(toolkit, Layer.provide(handlers, price48))
@@ -27,7 +27,7 @@ export const implementShemsOwn = () => [
   // @ts-expect-error Timer.Sleep is Shem's own: every host answers it, so this implementation never runs
   Fn.implement(Timer.Sleep)(() => Effect.void),
   // @ts-expect-error a creation is Shem's own: every host answers it, so this implementation never runs
-  Fn.implement(Actor.create(Counter48))(() => Effect.succeed(Actor.upsert(Counter48)({ start: 0 })))
+  Fn.implement(Actor.create(Counter48))(() => Effect.succeed(Actor.idFor(Counter48)({ start: 0 })))
 ]
 
 // 3. `ShemProvider.host(a, b)` refuses two implementations of one actor type (decision 191: a requirement no

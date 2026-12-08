@@ -4,9 +4,9 @@ description: Implement the Harness definition over the Claude Agent SDK with Cla
 ---
 
 `ClaudeAgent.harness()` implements the same `Harness.Harness` definition as
-`Harness.native`, but over the Claude Agent SDK (Claude Code as a library).
+`Harness.loop`, but over the Claude Agent SDK (Claude Code as a library).
 Callers do not change: they create a harness, prompt it, steer it and
-abort it exactly as before. This page shows how to host it and what differs.
+interrupt it exactly as before. This page shows how to host it and what differs.
 
 ```ts
 import { query } from "@anthropic-ai/claude-agent-sdk"
@@ -62,7 +62,7 @@ The methods map onto the SDK:
 | --- | --- |
 | `prompt` | a run; its events stream to the caller |
 | `steer` | sent to the running query |
-| `abort` | interrupts the query |
+| `interrupt` | interrupts the query |
 | `compact` | sends `/compact` |
 | `Harness.structured` | the result Schema becomes the SDK's `outputFormat` |
 
@@ -79,7 +79,7 @@ history:
 - **Files.** The SDK's files are its `cwd`, not the Shem workspace. The
   constructor's `workspace` is kept but unused.
 - **Tools.** Its tools are the SDK's own (`allowedTools`, `mcpServers`), so
-  `Harness.native`'s `tools` do not carry over, and `bindings` is ignored.
+  `Harness.loop`'s `tools` do not carry over, and `bindings` is ignored.
   To give it Shem functions, serve them over MCP with `Mcp.serve` behind an
   MCP transport and list that server in `mcpServers`.
 - **History.** `history` is a mirror of the SDK's session.

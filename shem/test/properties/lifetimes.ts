@@ -23,14 +23,14 @@
  *
  * Every handler (`start`, `done`, `yielded`, `stopping`) runs generated
  * actions: `call`, `enter`, `succeed`/`fail`, `succeedFor`/`failFor` of the
- * invocation the node belongs to (`scope.caller`), `interrupt` (a child, or
+ * invocation the node belongs to (`provided.caller`), `interrupt` (a child, or
  * that invocation), `emit`, or nothing; some handlers throw (crashes). A
  * node runs generated actions on its first three turns only, so programs end.
  * Besides, every node records what it heard as elements flowing to the
  * client (`H<handle>` an invocation starting, `C<handle>` a request node
  * starting, `D:slot/<key>:outcome` a `done`, `Y:slot/<key>:` a `yielded`
  * passed up; B's records start with "b", as a relay passes B's elements up
- * unchanged), and each actor's root records what `served` heard in its
+ * unchanged), and each actor's root records what `ended` heard in its
  * state. Values say who made them: B's results are negative and its errors
  * start with "b"; A's root ends invocations with 99 or "p" (`poke`) and 98
  * or "q" (its root mode's stopping turn).
@@ -40,7 +40,7 @@
  * - (a) every caller hears exactly one end: a call that has not ended once
  *   everything settled still has its invocation in the actor (else it waits
  *   for ever), and a call that ended has none left;
- * - (b) what a caller hears and what the parent's `served` (A's root, for a
+ * - (b) what a caller hears and what the parent's `ended` (A's root, for a
  *   client's call) or `done` (A's node, for B's `work`) hears of the same
  *   invocation agree;
  * - (c) once the caller interrupted every call left, no `go` invocation
@@ -61,12 +61,12 @@
  *   decisions 293 and 294).
  *
  * Exclusions (behaviour DECISIONS or the model intend), each at its check:
- * a call its caller interrupted or stopped early (served may hear the
+ * a call its caller interrupted or stopped early (ended may hear the
  * invocation's stopping turn's own end, decision 259); an invocation A's
  * root ended or removed (a parent hears nothing of a child it ends itself,
  * the model's lifetimes rule 3, even where the child's own stopping turn
  * answered its caller, decision 258); an invocation a crash removed (no
- * handler runs, served included, decision 167).
+ * handler runs, ended included, decision 167).
  *
  * Known bugs would each be a `# TODO` check (`known`, `knownAgree`,
  * `knownParity`: none is open); the counterexamples of those found and
@@ -279,7 +279,7 @@ const functions = Layer.mergeAll(fImpl, sImpl, wImpl)
 
 const State = Schema.Struct({ arg: Schema.Number, n: Schema.Number })
 type St = { readonly arg: number; readonly n: number }
-const Served = Schema.Struct({ served: Schema.Array(Schema.String) })
+const EndLog = Schema.Struct({ endLog: Schema.Array(Schema.String) })
 const Hold = Schema.Struct({ h: Schema.Struct({ id: Schema.String }), f: Schema.Boolean })
 const outcome = (i: { ok: boolean; result?: unknown; error?: unknown; interrupted?: boolean }) => i.ok ? `r${String(i.result)}` : i.interrupted ? "i" : `f${String(i.error)}`
 
@@ -289,7 +289,7 @@ const defOf = (t: Target): any => t === "F" ? F : t === "S" ? S : t === "W" ? W 
 // (`base`: the invocation the request is made in, so requests of two invocations of one program differ, and so do
 // their callees' timers: equal timers set a step apart race on the wall clock)
 const argOf = (t: Target, x: number, n: number, base: number): unknown => t === "T" ? { millis: timerMs(x + 3 * n, base) } : x + 100 * n + 1000 * base
-const callArgs = (t: Target, x: number, n: number, arg: number): Array<unknown> => t === "B" ? [argOf(t, x, n, arg), Actor.upsert(B)()] : [argOf(t, x, n, arg)]
+const callArgs = (t: Target, x: number, n: number, arg: number): Array<unknown> => t === "B" ? [argOf(t, x, n, arg), Actor.idFor(B)()] : [argOf(t, x, n, arg)]
 
 interface Env { readonly side: "A" | "B"; readonly streams: boolean }
 /** A node of a program, as a Shem node type. */
@@ -311,7 +311,7 @@ const build = (nd: Node, env: Env, method?: any): any => {
   nd.slots.forEach((s, i) => {
     if (s.op !== "linked") return
     const t = targetOf(s.children[0]!)!
-    startWith[names[i]!] = (st: St) => t === "B" ? { argument: argOf(t, s.x, 0, st.arg), to: Actor.upsert(B)() } : argOf(t, s.x, 0, st.arg)
+    startWith[names[i]!] = (st: St) => t === "B" ? { argument: argOf(t, s.x, 0, st.arg), to: Actor.idFor(B)() } : argOf(t, s.x, 0, st.arg)
   })
   const canEmit = nd.kind !== "inv" || env.streams
   const neg = env.side === "B"
@@ -328,10 +328,10 @@ const build = (nd: Node, env: Env, method?: any): any => {
     }
     return undefined
   }
-  const baseOf = (ctx: any, st: St): number => nd.kind === "inv" ? st.arg : (ctx.scope?.base ?? st.arg)
+  const baseOf = (ctx: any, st: St): number => nd.kind === "inv" ? st.arg : (ctx.provided?.base ?? st.arg)
   const interp = (a: Act, ctx: any, ev: Ev, st: St): Array<unknown> => {
     const stopping = ev === "stopping"
-    const own = nd.kind === "inv" ? ctx.caller : ctx.scope?.caller
+    const own = nd.kind === "inv" ? ctx.caller : ctx.provided?.caller
     switch (a.a) {
       case "call": {
         if (stopping) return []
@@ -393,15 +393,15 @@ const build = (nd: Node, env: Env, method?: any): any => {
     // (the invocation a node belongs to: what its `succeedFor`, `failFor` and `interrupt` of "caller" name)
     ...(nd.kind === "inv" ? { provides: ({ caller, state }: any) => ({ caller, base: state.arg }) } : { uses: { caller: Fn.incoming(A.methods.go), base: Fn.incoming(A.methods.go) } })
   }
-  if (nd.kind === "inv") return (Child.invocation as any)(method, { ...common, init: (a: number) => ({ arg: a, n: 0 }) })
-  if (nd.kind === "req") return (Child.request as any)(defOf(nd.target!), { ...common, emit: Schema.String, init: (a: unknown) => ({ arg: typeof a === "number" ? a : 0, n: 0 }) })
+  if (nd.kind === "inv") return (Child.callee as any)(method, { ...common, init: (a: number) => ({ arg: a, n: 0 }) })
+  if (nd.kind === "req") return (Child.caller as any)(defOf(nd.target!), { ...common, emit: Schema.String, init: (a: unknown) => ({ arg: typeof a === "number" ? a : 0, n: 0 }) })
   return (Child.mode as any)({ ...common, argument: Schema.Number, result: Schema.Number, emit: Schema.String, init: (a: number) => ({ arg: a, n: 0 }) })
 }
 
-const served = (method: string) => ({ state, input }: any) => ({ state: { served: [...state.served, `${method}<${input.key}>:${outcome(input)}`] } })
+const logEnd = (method: string) => ({ state, input }: any) => ({ state: { endLog: [...state.endLog, `${method}<${input.key}>:${outcome(input)}`] } })
 const implementations = (c: Case) => {
   const a = (Actor.implement(A) as any)({
-    state: Served, init: () => ({ served: [] }),
+    state: EndLog, init: () => ({ endLog: [] }),
     children: {
       rm: Child.modes({
         idle: Schema.Null,
@@ -425,18 +425,18 @@ const implementations = (c: Case) => {
         return [...acts, succeed(k)]
       },
       peek: ({ serving, children, succeed }: any) => [succeed(JSON.stringify({ go: Object.keys(serving.go).map((h) => `<${h}>`), bg: Object.keys(serving.bg).map((h) => `<${h}>`), rm: children.rm?.mode ?? null }))],
-      log: ({ state, succeed }: any) => [succeed(JSON.stringify(state.served))]
+      log: ({ state, succeed }: any) => [succeed(JSON.stringify(state.endLog))]
     },
-    on: { served: { go: served("go"), bg: served("bg") }, ...(c.r ? { done: { rr: ({ state, input }: any) => ({ state: { served: [...state.served, `rr:${outcome(input)}`] } }) } } : {}) }
+    on: { ended: { go: logEnd("go"), bg: logEnd("bg") }, ...(c.r ? { done: { rr: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, `rr:${outcome(input)}`] } }) } } : {}) }
   })
   const b = (Actor.implement(B) as any)({
-    state: Served, init: () => ({ served: [] }),
+    state: EndLog, init: () => ({ endLog: [] }),
     methods: {
       work: build(c.b, { side: "B", streams: true }, B.methods.work),
       peek: ({ serving, succeed }: any) => [succeed(JSON.stringify({ work: Object.keys(serving.work).map((h) => `<${h}>`) }))],
-      log: ({ state, succeed }: any) => [succeed(JSON.stringify(state.served))]
+      log: ({ state, succeed }: any) => [succeed(JSON.stringify(state.endLog))]
     },
-    on: { served: { work: served("work") } }
+    on: { ended: { work: logEnd("work") } }
   })
   return { a, b }
 }
@@ -583,7 +583,7 @@ const onTestRuntime = (c: Case): Effect.Effect<Trace> => quiet(() => Effect.gen(
   const dues: Array<number> = []
   const set = rt.timers.set.bind(rt.timers)
   ;(rt.timers as { set: (k: string, v: number) => unknown }).set = (k: string, v: number) => { dues.push(v); return set(k, v) }
-  const aid = Actor.upsert(A)(), bid = Actor.upsert(B)()
+  const aid = Actor.idFor(A)(), bid = Actor.idFor(B)()
   const ca = Actor.methodClient(A)(rt.messageClient(A, aid)) as any
   const cb = Actor.methodClient(B)(rt.messageClient(B, bid)) as any
   const viewOf = (id: { actor: string; key: string }): HostView | undefined => {
@@ -665,7 +665,7 @@ const callsEnd = (_c: Case, t: Trace, p: ProviderName): Failure | undefined => {
   return undefined
 }
 
-// (b) the caller and the parent's served / done agree
+// (b) the caller and the parent's ended / done agree
 const ROOT_ENDS = new Set(["i", "r99", "r98", "fp", "fq"])
 /** B's program: a linked request node that ends B's invocation (not yet started) in a turn but its stopping one; a
  *  node that ends it in its stopping turn. */
@@ -673,31 +673,31 @@ const bEndsUnstarted = (c: Case): boolean => c.b.slots.some((s) => s.op === "lin
   (["start", "done", "yielded"] as const).some((e) => ch.on[e].some((a) => a.a === "succeedFor" || a.a === "failFor"))))
 const bStoppingEnds = (c: Case): boolean => nodesOf({ ...c, a: idle }).some((nd) => nd.kind !== "inv" && nd.on.stopping.some((a) => a.a === "succeedFor" || a.a === "failFor"))
 const agree = (c: Case, t: Trace, p: ProviderName): Failure | undefined => {
-  // A's root: what a client's call heard, and what `served.go` heard of it
+  // A's root: what a client's call heard, and what `ended.go` heard of it
   for (const r of t.calls) {
     const hid = hidOf(r)
     if (hid === undefined) continue
     const recs = t.aLog.filter((x) => x.startsWith(`go<${hid}>:`)).map((x) => x.slice(`go<${hid}>:`.length))
-    if (recs.length > 1) return fail(`${p}: served heard call ${r.i}'s invocation ${recs.length} times: ${recs.join(", ")}`, bucketOf("served-twice"))
-    // (a call its caller interrupted, or stopped early: what it heard is its own; served may hear the
+    if (recs.length > 1) return fail(`${p}: ended heard call ${r.i}'s invocation ${recs.length} times: ${recs.join(", ")}`, bucketOf("ended-twice"))
+    // (a call its caller interrupted, or stopped early: what it heard is its own; ended may hear the
     // invocation's stopping turn's own end, decision 259)
     if (r.byCaller || r.exit === "stop" || r.exit === undefined) continue
     const o = recs[0]
     // (a nested node's succeedFor/failFor of the invocation it belongs to answers 7000+v or "s<v>")
     const forCaller = /^(r700\d|fs\d)$/.test(r.exit)
-    if (o !== undefined && o !== r.exit) return fail(`${p}: call ${r.i} heard ${r.exit}, A's served heard ${o}`, bucketOf(forCaller ? "stopping-end-of-removed-root" : undefined))
+    if (o !== undefined && o !== r.exit) return fail(`${p}: call ${r.i} heard ${r.exit}, A's ended heard ${o}`, bucketOf(forCaller ? "stopping-end-of-removed-root" : undefined))
     // (an invocation A's root ended (poke, its mode's stopping turn: 99, 98, "p", "q", or interrupted) reaches no
-    // served: the parent ended it; nor one a crash removed, running no handler, decision 167: interrupted)
+    // ended: the parent ended it; nor one a crash removed, running no handler, decision 167: interrupted)
     // (and one A's root removed whose own stopping turn ended it: its caller hears that end, decision 258, and
-    // served nothing, as a parent hears nothing of a child it removes itself: the model's lifetimes, rule 3, and
+    // ended hears nothing, as a parent hears nothing of a child it removes itself: the model's lifetimes, rule 3, and
     // `structural`'s Interrupt in internal/engine.ts)
-    if (o === undefined && !ROOT_ENDS.has(r.exit) && !r.rooted) return fail(`${p}: call ${r.i} heard ${r.exit}, A's served heard nothing of it`, bucketOf(forCaller ? "stopping-end-of-enclosing" : undefined))
+    if (o === undefined && !ROOT_ENDS.has(r.exit) && !r.rooted) return fail(`${p}: call ${r.i} heard ${r.exit}, A's ended heard nothing of it`, bucketOf(forCaller ? "stopping-end-of-enclosing" : undefined))
   }
   for (const x of t.bLog) {
     const k = x.slice(0, x.indexOf(">:") + 1)
-    if (t.bLog.filter((y) => y.startsWith(k + ":")).length > 1) return fail(`${p}: B's served heard ${k} twice`, bucketOf("served-twice"))
+    if (t.bLog.filter((y) => y.startsWith(k + ":")).length > 1) return fail(`${p}: B's ended heard ${k} twice`, bucketOf("ended-twice"))
   }
-  // B: what A's nodes' `done` heard of a request to B (a B result: negative, or an error "b…"), and what B's served heard
+  // B: what A's nodes' `done` heard of a request to B (a B result: negative, or an error "b…"), and what B's ended heard
   for (const r of t.calls) {
     const lastC = new Map<string, string>()
     for (const e of r.elements) {
@@ -714,9 +714,9 @@ const agree = (c: Case, t: Trace, p: ProviderName): Failure | undefined => {
       const handle = lastC.get(at) ?? (key !== "" && !/^m\d+$/.test(key) ? key : undefined)
       if (handle === undefined) continue
       const recs = t.bLog.filter((x) => x.startsWith(`work<${handle}>:`)).map((x) => x.slice(`work<${handle}>:`.length))
-      if (recs.length === 0) return fail(`${p}: call ${r.i}: A's done heard ${out} from B's work <${handle}>, B's served heard nothing of it`,
+      if (recs.length === 0) return fail(`${p}: call ${r.i}: A's done heard ${out} from B's work <${handle}>, B's ended heard nothing of it`,
         bucketOf(/^(r-700\d|fbs\d)$/.test(out) ? (bEndsUnstarted(c) ? "unstarted-invocation-end" : bStoppingEnds(c) ? "stopping-end-of-enclosing" : undefined) : undefined))
-      if (recs[0] !== out) return fail(`${p}: call ${r.i}: A's done heard ${out} from B's work <${handle}>, B's served heard ${recs[0]}`, bucketOf("b-served-differs"))
+      if (recs[0] !== out) return fail(`${p}: call ${r.i}: A's done heard ${out} from B's work <${handle}>, B's ended heard ${recs[0]}`, bucketOf("b-ended-differs"))
     }
   }
   return undefined
@@ -759,12 +759,12 @@ const nothingOpenIn = (t: Trace, p: ProviderName): Failure | undefined => {
     if (v.a && v.b) for (const h of Object.keys(v.b.inc)) if (!(h in v.a.out)) return fail(`${p}: ${which}: B serves ${h} (/${v.b.inc[h]!.join("/")}), whose caller in A is gone`, bucketOf("orphan-callee"))
   }
   // (pass 118: and the other way, once everything settled: A still waits on a request to B that B no longer serves
-  // and whose end B's served heard (so before that view: everything had settled), an end A lost; a caller that drops
+  // and whose end B's ended heard (so before that view: everything had settled), an end A lost; a caller that drops
   // a late end has removed its node, and its route with it. With two timers due at once, parity (d) is not compared,
   // so only this sees an end lost there)
   for (const v of [t.c0, t.c1]) if (v.a && v.b) for (const h of Object.keys(v.a.out)) {
     const ended = h in v.b.inc ? undefined : t.bLog.find((x) => x.startsWith(`work<${h}>:`))
-    if (ended !== undefined) return fail(`${p}: ${v === t.c0 ? "once everything settled" : "after the caller's interruptions"}: A still waits on ${h} (/${v.a.out[h]!.join("/")}), whose invocation B's served heard end (${ended})`, bucketOf("lost-end"))
+    if (ended !== undefined) return fail(`${p}: ${v === t.c0 ? "once everything settled" : "after the caller's interruptions"}: A still waits on ${h} (/${v.a.out[h]!.join("/")}), whose invocation B's ended heard end (${ended})`, bucketOf("lost-end"))
   }
   const v = t.c2
   // (A's root's last poke crashed in a stopping turn it ran: known, see `known`)
@@ -865,7 +865,7 @@ if (one !== undefined) Effect.runPromise(Effect.gen(function* () {
 })).then(() => process.exit(0))
 else finish(Effect.gen(function* () {
   yield* property("(a) every caller hears exactly one end: a call left waiting still has its invocation, an ended call has none", cases, over(providersOf, callsEnd), options)
-  yield* property("(b) what a caller hears and what the parent's served or done hears of the invocation agree", cases, over(providersOf, agree), { ...options, known: knownAgree })
+  yield* property("(b) what a caller hears and what the parent's ended or done hears of the invocation agree", cases, over(providersOf, agree), { ...options, known: knownAgree })
   yield* property("(c) once everything settles and is interrupted, no invocation, request, route or node stays open", cases, over(providersOf, nothingOpen), { ...options, known })
   yield* property("(d) memory, SQLite and TestRuntime give the same trace and final state", cases, parity, { ...options, known: knownParity })
 }))

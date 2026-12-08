@@ -36,7 +36,7 @@ const src1 = Actor.implement(Src1)({
   children: { p: Child.one(Tgt1.methods.add) },
   on: { done: { p: ({ input }) => ({ state: input.ok ? input.result : -2, do: [] }) } },
   methods: {
-    go: ({ call }) => [call("p", 1, Actor.upsert(Tgt1)()), call("p", 2, Actor.upsert(Tgt1)())],
+    go: ({ call }) => [call("p", 1, Actor.idFor(Tgt1)()), call("p", 2, Actor.idFor(Tgt1)())],
     got: ({ state, succeed }) => [succeed(state)]
   }
 })
@@ -49,9 +49,9 @@ const adv281 = check("ADV28-1 TestRuntime: a request replaced by a later one in 
     return { total: yield* t.total(), got: yield* c.got() }
   }).pipe(Effect.provide(ShemProvider.host(src1, tgt1).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(src1).register(tgt1)
-  rt.invoke(Actor.upsert(Src1)(), Src1.methods.go, undefined); rt.run()
-  const total = rt.invoke(Actor.upsert(Tgt1)(), Tgt1.methods.total, undefined); rt.run()
-  const got = rt.invoke(Actor.upsert(Src1)(), Src1.methods.got, undefined); rt.run()
+  rt.invoke(Actor.idFor(Src1)(), Src1.methods.go, undefined); rt.run()
+  const total = rt.invoke(Actor.idFor(Tgt1)(), Tgt1.methods.total, undefined); rt.run()
+  const got = rt.invoke(Actor.idFor(Src1)(), Src1.methods.got, undefined); rt.run()
   const answer = (h: { id: string }) => rt.inbox.find((l) => l.startsWith(h.id))?.slice(h.id.length + 1)
   assert.deepEqual({ memory: onMemory, rt: { total: answer(total), got: answer(got) } }, { memory: { total: 2, got: 2 }, rt: { total: "= 2", got: "= 2" } })
 }) as never)
@@ -79,7 +79,7 @@ const adv282 = check("ADV28-2 TestRuntime: a turn whose new state does not encod
     return { bump: Exit.isSuccess(b) ? b.value : Exit.hasInterrupts(b) ? "interrupted" : String(b), get: yield* c.get() }
   }).pipe(Effect.provide(ShemProvider.host(int2).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(int2)
-  const id = Actor.upsert(Int2)()
+  const id = Actor.idFor(Int2)()
   const b = rt.invoke(id, Int2.methods.bump, 0.5); rt.run()
   const g = rt.invoke(id, Int2.methods.get, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, rt: rt.inbox }, { memory: { bump: "interrupted", get: 0 }, rt: [`${b.id} interrupted`, `${g.id} = 0`] })
@@ -96,7 +96,7 @@ const adv282b = check("ADV28-2b TestRuntime: an init whose state does not encode
     return Exit.isSuccess(g) ? g.value : Exit.hasInterrupts(g) ? "interrupted" : "refused"
   }).pipe(Effect.provide(ShemProvider.host(half2).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(half2)
-  const g = rt.invoke(Actor.upsert(Half2)(), Half2.methods.get, undefined); rt.run()
+  const g = rt.invoke(Actor.idFor(Half2)(), Half2.methods.get, undefined); rt.run()
   assert.ok(typeof onMemory !== "number", `memory answered ${String(onMemory)}`)
   assert.deepEqual(rt.inbox, [`${g.id} interrupted`])
 }) as never)
@@ -125,7 +125,7 @@ const adv283 = check("ADV28-3 memory: a function request no implementation answe
   const reply = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     return yield* Effect.timeout(Ch.runDrain(h.prompt({ text: "go" })), "1 second")
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [...a.definitions, ...b.definitions], workspaceTools: false }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [...a.definitions, ...b.definitions], workspaceTools: false }))
     .pipe(Layer.provide(Layer.merge(model, a.layer)), Layer.provideMerge(ShemProvider.memory))))
   assert.equal(reply.text, `heard ["interrupted"]`)
 }) as never)

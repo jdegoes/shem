@@ -20,7 +20,7 @@ const LATER = 1500 // well past the poke that arms the refusal, so the sender's 
 const E = Actor.define("adv113ce", { methods: { watch: { yields: Schema.Number }, poke: { result: Schema.Number } } })
 const e = Actor.implement(E)({
   methods: {
-    watch: Child.invocation(E.methods.watch, {
+    watch: Child.callee(E.methods.watch, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ call, emit }) => [emit(1), call("t", { millis: LATER })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
     }),
@@ -31,23 +31,23 @@ const R = Actor.define("adv113cr", { methods: { go: { result: Schema.Number }, r
 const r = Actor.implement(R)({
   state: Schema.Number, init: () => -1,
   methods: {
-    go: Child.invocation(R.methods.go, {
+    go: Child.callee(R.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { s: Child.one(E.methods.watch) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.upsert(E)())],
+        start: ({ call }) => [call("s", undefined, Actor.idFor(E)())],
         yielded: { s: ({ state, input }) => ({ state: state + input.value }) },
         done: { s: ({ state, input, succeed }) => input.ok ? [succeed(state)] : [] }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
 })
 const K = Actor.define("adv113ck", { methods: { sum: { receives: Schema.Number, result: Schema.Number } } })
 const k = Actor.implement(K)({
   methods: {
-    sum: Child.invocation(K.methods.sum, {
+    sum: Child.callee(K.methods.sum, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
     })
@@ -57,10 +57,10 @@ const P = Actor.define("adv113cp", { methods: { go: { result: Schema.Number }, p
 const p = Actor.implement(P)({
   state: Schema.Number, init: () => -1,
   methods: {
-    go: Child.invocation(P.methods.go, {
+    go: Child.callee(P.methods.go, {
       children: { s: Child.one(K.methods.sum), t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.upsert(K)()), call("t", { millis: 20 })],
+        start: ({ call }) => [call("s", undefined, Actor.idFor(K)()), call("t", { millis: 20 })],
         done: {
           t: ({ children, send, call }) => [...(children.s ? [send(children.s, 1)] : []), call("u", { millis: LATER })],
           u: ({ children, send }) => children.s ? [send(children.s, 2), send(children.s, 0)] : [],
@@ -71,7 +71,7 @@ const p = Actor.implement(P)({
     poke: ({ succeed }) => [succeed(0)],
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
 })
 
 type StoreSvc = ShemProvider.Store["Service"]

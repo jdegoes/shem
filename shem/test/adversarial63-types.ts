@@ -9,7 +9,7 @@ declare const runtime: TestRuntime
 //    raw union of every member's constructor, where a `Schema.Never` member vanishes (`never | void` is void). So a
 //    definition typed as a union, one member of which is made from never and another from nothing, is created or
 //    named with no argument (`[argument?: never]`). At runtime, with the never member, its `Schema.Never` refuses
-//    `undefined` (the upsert's `toJson`, the creation's decode): a defect.
+//    `undefined` (`Actor.idFor`'s `toJson`, the creation's decode): a defect.
 const CN63 = Actor.define("cn63", { make: Schema.Never, methods: { go: { result: Schema.Number } } })
 const CV63 = Actor.define("cv63", { methods: { go: { result: Schema.Number } } })
 export const neverConstructorMemberOfUnion63 = (c: boolean) => Effect.gen(function* () {
@@ -18,7 +18,7 @@ export const neverConstructorMemberOfUnion63 = (c: boolean) => Effect.gen(functi
   // @ts-expect-error the actor may be cn63, whose constructor takes never: none can be created
   const b = yield* Actor.create(c ? CN63 : CV63)()
   // @ts-expect-error the actor may be cn63, whose constructor takes never: none can be named
-  const id = Actor.upsert(c ? CN63 : CV63)()
+  const id = Actor.idFor(c ? CN63 : CV63)()
   // @ts-expect-error the actor may be cn63, whose constructor takes never: none can be created
   const rid = runtime.create(c ? CN63 : CV63)()
   return [a, b, id, rid]
@@ -33,7 +33,7 @@ const DA63 = Actor.define("da63", { make: { a: Schema.Number }, methods: { go: {
 export const voidConstructorMemberOfUnion63 = (c: boolean) => Effect.gen(function* () {
   const a = Actor.client(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
   const b = yield* Actor.create(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
-  const id = Actor.upsert(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
+  const id = Actor.idFor(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
   const rid = runtime.create(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
   return [a, b, id, rid]
 })
@@ -81,7 +81,7 @@ const Selfy63 = Actor.define("selfy63", { methods: { go: { result: Schema.Number
 export const invocationSelfCall63 = (): void => { Actor.implement(Selfy63)({
   methods: {
     inner: ({ succeed }) => [succeed(7)],
-    go: Child.invocation(Selfy63.methods.go, {
+    go: Child.callee(Selfy63.methods.go, {
       children: { in: Child.one(Selfy63.methods.inner) },
       on: { start: ({ call, self }) => [call("in", undefined, self)], done: { in: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })

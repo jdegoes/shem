@@ -96,7 +96,7 @@ const counter = Actor.implement(Counter)({
   state: Schema.Number,
   init: ({ start }) => start,
   methods: {
-    watch: Child.invocation(Counter.methods.watch, {
+    watch: Child.callee(Counter.methods.watch, {
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }
@@ -110,7 +110,7 @@ the handlers and operations.
 ## Streams in a harness
 
 A harness's `prompt` method yields `Harness.Event`s (text, tool calls and
-their results) and ends with a `Harness.Reply`. Model turns are streaming
+their results) and ends with a `Harness.Reply`. Model steps are streaming
 function calls too, so harnesses run on every provider. See
 [Harnesses](/docs/guides/harnesses/).
 
@@ -120,7 +120,7 @@ function calls too, so harnesses run on every provider. See
   no order between messages, so where order matters, let the receiver's
   state say what comes next. An element that arrives after its end is
   dropped, on every provider.
-- Calls that are one value have `trigger` and `schedule`; streaming calls
+- Calls that are one value have `trigger` and `triggerAt`; streaming calls
   do not.
 - Policies (`Policy.retry`, timeouts) apply only to functions that answer
   one value, because retrying a stream would repeat elements its caller

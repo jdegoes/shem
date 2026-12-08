@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV78-CF2: a stopping turn's \`succeed\` whose value its method's Schema refuses (1.5 for a Schema.Int result) is
 // encoded by the host for the whole turn that removes the node (host.ts \`plan\` → \`endOn\`), outside what the
 // engine's \`remove\` contains (decision 260): the root's \`kill\` that interrupts the invocation crashes and is
@@ -20,11 +20,11 @@ import { serve } from "./shem-cloudflare.js"
 const Stuck = Actor.define("stuck78cf", { methods: { go: { result: Schema.Int }, kill: { result: Schema.Number } } })
 const stuck = Actor.implement(Stuck)({
   methods: {
-    go: Child.invocation(Stuck.methods.go, { on: { stopping: ({ succeed }) => [succeed(1.5)] } }),
+    go: Child.callee(Stuck.methods.go, { on: { stopping: ({ succeed }) => [succeed(1.5)] } }),
     kill: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
 })
-const { ShemActor, worker } = serve({ actors: [stuck] })
+const { ShemActor, worker } = host({ actors: [stuck] })
 export { ShemActor }
 export default worker
 `
@@ -54,7 +54,7 @@ const post = async (path, ms = 5000) => {
 
 try {
   await check("ADV78-CF2 a stopping succeed whose value does not encode is that node's defect: the removal goes on", async () => {
-    const key = encodeURIComponent("upsert:")
+    const key = encodeURIComponent("arg:")
     const go = post(`/stuck78cf/${key}/go`, 4000)
     await new Promise((r) => setTimeout(r, 500))
     const k1 = await post(`/stuck78cf/${key}/kill`)

@@ -2,16 +2,16 @@
  * Property suite: the in-process system's bookkeeping once quiet (pass 108). Pass 107 gave LocalSystem (internal/
  * local.ts) more state beside each actor's snapshot: each request's element count (`got`), the elements a callee
  * keeps until its caller holds them (`emitted`); and the store
- * keeps pending timers and forgotten requests. Each must go once the request it is about has ended, however it ended,
+ * keeps pending timers and triggered requests. Each must go once the request it is about has ended, however it ended,
  * or it grows with the work a long-running provider does (pass 108 found three that never went: an interrupted
  * sleep's timer, the elements of a request its caller ended, and every request's place in the order, a map since
  * removed with per-sender order, decision 293).
  *
  * Dimensions (decision 289: every combination): the request a caller makes (a call to an actor, a stream from an
- * actor, a function call, a forgotten request, a sleep), how it ends (answered, the caller interrupts it, the callee
+ * actor, a function call, a triggered request, a sleep), how it ends (answered, the caller interrupts it, the callee
  * fails, the callee crashes, the caller's invocation ends with it still open), and the store (one that lists its
  * ids, and one that does not). The check, once everything is quiet: every map of the system that is about requests is
- * empty, no timer is armed, and the store keeps no `~timer/` or `~forgotten/` entry and no snapshot with `emitted`.
+ * empty, no timer is armed, and the store keeps no `~timer/` or `~triggered/` entry and no snapshot with `emitted`.
  *
  * Environment: `SHEM_PROPERTY_SEED`.
  */
@@ -49,19 +49,19 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.promise
   console.error = () => {}
   try {
     sys.register(c as never); sys.register(k as never)
-    await new Promise<void>((done) => { sys.open(K, (Actor.upsert as any)(K)(), "go", { kind: cs.kind, end: cs.end }, "go", false, { element: () => {}, end: () => done() }) })
+    await new Promise<void>((done) => { sys.open(K, (Actor.idFor as any)(K)(), "go", { kind: cs.kind, end: cs.end }, "go", false, { element: () => {}, end: () => done() }) })
     await new Promise((r) => setTimeout(r, 120))
     const maps = sys as unknown as Maps
     const open: Array<string> = []
-    for (const name of ["got", "emitted", "timers", "firing", "forgotten", "blocked", "functionPorts", "listeners", "queue", "dropsLater", "pendingInit"]) {
+    for (const name of ["got", "emitted", "timers", "firing", "triggered", "blocked", "functionPorts", "listeners", "queue", "dropsLater", "pendingInit"]) {
       const x = maps[name]
       const size = x === undefined ? 0 : Array.isArray(x) ? x.length : x.size
       if (size > 0) open.push(`${name} holds ${size}`)
     }
     for (const [key, v] of m) {
-      if ((key.startsWith("~timer/") || key.startsWith("~forgotten/")) && v !== "") open.push(`the store keeps ${key}`)
+      if ((key.startsWith("~timer/") || key.startsWith("~triggered/")) && v !== "") open.push(`the store keeps ${key}`)
       if (key === "~timers" && v !== "[]" && v !== "") open.push(`the store keeps timers ${v.slice(0, 120)}`)
-      if (key === "~forgotten" && v !== "[]" && v !== "") open.push(`the store keeps forgotten requests ${v.slice(0, 120)}`)
+      if (key === "~triggered" && v !== "[]" && v !== "") open.push(`the store keeps triggered requests ${v.slice(0, 120)}`)
       if (!key.startsWith("~") && v.includes("\"emitted\"")) open.push(`${key}'s snapshot keeps emitted elements`)
     }
     sys.stop()
@@ -71,18 +71,18 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.promise
 
 // ---------------------------------------------------------------- on real providers (pass 109)
 //
-// The same requests, made by Effect code through a real provider's client (call, trigger, schedule, submit and attach),
+// The same requests, made by Effect code through a real provider's client (call, trigger, triggerAt, submit and attach),
 // on memory, memory-durable (a map store listing its ids, and one that cannot), SQLite, `Http.provider` over
 // `Http.handler`, and TestRuntime; ending also by a restart mid-way (the provider rebuilt over its store) and by a
 // refused store write (the caller's first snapshot of the round refused once). The check, once quiet after `n1` and
 // again after `n2` repetitions: the system's maps about requests are empty (read from the provider itself), the store
-// keeps no `~timer/`, `~forgotten/` or `emitted`, and its growth is bounded: the same keys after `n2` as after `n1`,
+// keeps no `~timer/`, `~triggered/` or `emitted`, and its growth is bounded: the same keys after `n2` as after `n1`,
 // and its bytes within a slack (a submitted invocation's receipt is the one record that is kept, decision: receipts
 // last as long as the store, so `submit` may add its record's bytes).
 
 const PROVIDERS = ["memory", "memory-durable", "memory-durable, cannot list ids", "SQLite", "Http", "TestRuntime"] as const
 type Prov = (typeof PROVIDERS)[number]
-const FORMS = ["call", "trigger", "schedule", "submit and attach"] as const
+const FORMS = ["call", "trigger", "triggerAt", "submit and attach"] as const
 const PENDS = [...ENDS, "restarted mid-way", "refused"] as const
 const fnImpl = (Fn.implement(F) as any)(({ how }: { how: string }) => how === "fail" ? Effect.fail("planned") : how === "crash" ? Effect.die(new Error("planned crash")) : Effect.as(Effect.sleep(20), 1)) as Layer.Layer<never>
 type StoreService = ShemProvider.Store["Service"]
@@ -99,7 +99,7 @@ const probe = (sys: LocalSystem | undefined, ids: () => ReadonlyArray<string>, l
   const open: Array<string> = []
   if (sys) {
     const maps = sys as unknown as Maps
-    for (const name of ["got", "emitted", "timers", "firing", "forgotten", "blocked", "functionPorts", "listeners", "queue", "dropsLater", "pendingInit", "parked", "handles", "notices"]) {
+    for (const name of ["got", "emitted", "timers", "firing", "triggered", "blocked", "functionPorts", "listeners", "queue", "dropsLater", "pendingInit", "parked", "handles", "notices"]) {
       const x = maps[name]
       const size = x === undefined ? 0 : Array.isArray(x) ? x.length : x.size
       if (size > 0) open.push(`${name} holds ${size}`)
@@ -116,8 +116,8 @@ const probe = (sys: LocalSystem | undefined, ids: () => ReadonlyArray<string>, l
   for (const k of keys) {
     const v = load(k) ?? ""
     bytes += k.length + v.length
-    if ((k.startsWith("~timer/") || k.startsWith("~forgotten/")) && v !== "") open.push(`the store keeps ${k}`)
-    if ((k === "~timers" || k === "~forgotten") && v !== "[]" && v !== "") open.push(`the store keeps ${k} ${v.slice(0, 120)}`)
+    if ((k.startsWith("~timer/") || k.startsWith("~triggered/")) && v !== "") open.push(`the store keeps ${k}`)
+    if ((k === "~timers" || k === "~triggered") && v !== "[]" && v !== "") open.push(`the store keeps ${k} ${v.slice(0, 120)}`)
     if (!k.startsWith("~") && v.includes("\"emitted\"")) open.push(`${k}'s snapshot keeps emitted elements`)
   }
   bytes += (clientsJson() ?? "").length
@@ -162,7 +162,7 @@ const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect
     const kc = (Actor.client as any)(K)() as any
     const go = cs.form === "call" ? kc.go(arg)
       : cs.form === "trigger" ? kc.go.trigger(arg)
-      : cs.form === "schedule" ? kc.go.schedule(new Date(Date.now() + 2), arg)
+      : cs.form === "triggerAt" ? kc.go.triggerAt(new Date(Date.now() + 2), arg)
       : prov === "Http" ? kc.go(arg) : Effect.flatMap(Effect.tap(kc.go.submit(arg), () => Effect.sync(() => { submits++ })), (receipt: unknown) => inCtx(Effect.flatMap(Invocation.attach(K)(receipt as never) as Effect.Effect<any, unknown, any>, (x: any) => x)))
     const f = yield* Effect.forkDetach(Effect.timeout(inCtx(go), "3 seconds"))
     if (cs.end === "restarted mid-way" && durable) { yield* Effect.sleep(5); yield* restart }
@@ -204,7 +204,7 @@ const onTestRuntime = (cs: PCase): Effect.Effect<Failure | undefined> => quietly
     for (const name of ["timers", "listeners", "queue"]) { const v = x[name] as Map<unknown, unknown> | Array<unknown> | undefined; const n = v === undefined ? 0 : Array.isArray(v) ? v.length : v.size; if (n > 0) open.push(`${name} holds ${n}`) }
     return { open, routes: routes?.size ?? 0 }
   }
-  const once = () => { rt.invoke((Actor.upsert as any)(K)(), K.methods.go, arg); for (let i = 0; i < 30; i++) { rt.run(); rt.advance(10) } }
+  const once = () => { rt.invoke((Actor.idFor as any)(K)(), K.methods.go, arg); for (let i = 0; i < 30; i++) { rt.run(); rt.advance(10) } }
   for (let i = 0; i < N1; i++) once()
   const s1 = sizes()
   for (let i = N1; i < N2; i++) once()

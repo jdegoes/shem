@@ -1,7 +1,7 @@
 // Clients as tools (decision 345): Fn.tool names a client, a composite
 // included, and Fn.toolkit and Mcp.serve take it. A tool call through the
 // toolkit behaves as the client's call, on success and on error, and the
-// tool's Schemas are the client's. Harness.native refuses a client tool: a
+// tool's Schemas are the client's. Harness.loop refuses a client tool: a
 // durable turn calls functions by address.
 import assert from "node:assert/strict"
 import { Effect, Layer, Schema, Stream } from "effect"
@@ -46,20 +46,20 @@ const program = Effect.gen(function* () {
   assert.throws(() => (Fn.tool as any)(Price, { name: "x" }), /a function's definition is a tool as it is/)
   assert.throws(() => (Fn.tool as any)(quote, {}), /give the tool a \{ name \}/)
   assert.throws(() => Fn.toolkit(quoteTool, Fn.tool(Fn.client(Parse), { name: "quote" }) as never), /"quote" used twice/)
-  assert.throws(() => Harness.native({ tools: [quoteTool] as never }), /a list of tools|by address/)
+  assert.throws(() => Harness.loop({ tools: [quoteTool] as never }), /a list of tools|by address/)
   const Count = Fn.define("count", { argument: { to: Schema.Number }, yields: Schema.Number })
   assert.throws(() => Fn.toolkit(Fn.tool(Fn.client(Count), { name: "count" }) as never), /streams/)
-  ok("T3 a definition given to Fn.tool, a missing name, a name used twice, a native harness and a streaming client are refused")
+  ok("T3 a definition given to Fn.tool, a missing name, a name used twice, a loop harness and a streaming client are refused")
 })
 
 Effect.runPromise(program.pipe(Effect.provide(Layer.mergeAll(parse, price).pipe(Layer.provideMerge(ShemProvider.memory))))).catch((e) => { console.error(e); process.exit(1) })
 
-// T4 (type-only): a client tool's needs are the toolkit's; a native harness takes no client tool.
+// T4 (type-only): a client tool's requirements are the toolkit's; a loop harness takes no client tool.
 export const typeOnly = () => {
   const { handlers } = Fn.toolkit(quoteTool)
   const h: Layer.Layer<any, never, Fn.AvailableOf<Fn.SignatureOf<typeof Parse>> | Fn.AvailableOf<Fn.SignatureOf<typeof Price>>> = handlers
-  // @ts-expect-error a native harness's tools are addresses (definitions, method tools)
-  Harness.native({ tools: [quoteTool] })
+  // @ts-expect-error a loop harness's tools are addresses (definitions, method tools)
+  Harness.loop({ tools: [quoteTool] })
   // @ts-expect-error a name used twice
   Fn.toolkit(quoteTool, Fn.tool(Fn.client(Parse), { name: "quote" })).handlers.pipe(Layer.provide(Layer.mergeAll(parse, price)), Layer.provide(ShemProvider.memory), Layer.launch, Effect.runPromise)
   return h

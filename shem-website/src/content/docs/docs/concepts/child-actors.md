@@ -13,13 +13,13 @@ between modes. To hold a call open without a child, a one-turn method can
 ```ts
 const shop = Actor.implement(Shop)({
   methods: {
-    buy: Child.invocation(Shop.methods.buy, {
+    buy: Child.callee(Shop.methods.buy, {
       children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
       on: {
-        start: ({ state, client }) => [client(Price)({ item: state.item })],
+        start: ({ state, request }) => [request(Price)({ item: state.item })],
         done: {
-          price: ({ input, client, fail }) => {
-            const counter = client(Actor.upsert(Counter)({ start: 0 }))
+          price: ({ input, request, fail }) => {
+            const counter = request(Actor.idFor(Counter)({ start: 0 }))
             return input.ok ? [counter.add({ by: input.result })]
               : input.interrupted ? [] : [fail(input.error)]
           },
@@ -44,7 +44,7 @@ long they live:
 | `Child.many(x)` | any number, keyed by invocation id: fan-out |
 | `Child.modes({ a: x, b: y })` | a state machine's modes: one at a time |
 
-`x` is a node type, built with `Child.invocation`, `Child.request` or
+`x` is a node type, built with `Child.callee`, `Child.caller` or
 `Child.mode`. It may also be given inline: a function or method definition
 is a request that passes elements up and ends with its callee, and in
 `modes`, a Schema is a mode that only holds data.
@@ -78,25 +78,25 @@ refuses one that does.
 
 ## Making requests
 
-In a handler, `client` builds requests. These are outputs of the turn,
-descriptions of invocations, not the [client values](/docs/concepts/clients/)
-that Effect code calls. The outcome arrives at the child
+In a handler, `request` builds requests. These are outputs of the turn,
+descriptions of invocations, not the [client](/docs/concepts/clients/)
+calls that Effect code makes. The outcome arrives at the child
 that requests that method or function:
 
 ```ts
 children: { wait: Child.one(Clock.methods.wait), price: Child.one(Price) },
 on: {
-  start: ({ client }) => [
-    client(clockId).wait(),                          // outcome: done.wait
-    client(clockId).note({ text: "hi" }).forget()    // fire and forget
+  start: ({ request }) => [
+    request(clockId).wait(),                          // outcome: done.wait
+    request(clockId).note({ text: "hi" }).trigger()   // fire and forget
   ],
-  done: { wait: ({ client }) => [client(Price)({ item: "tea" })] }
+  done: { wait: ({ request }) => [request(Price)({ item: "tea" })] }
 }
 ```
 
-`client(id)` gives an actor's methods, typed when the id carries its
-definition; `client(F)` gives a function. A request no child awaits is
-allowed only with `.forget()`, which sends it and drops the outcome.
+`request(id)` gives an actor's methods, typed when the id carries its
+definition; `request(F)` gives a function. A request no child awaits is
+allowed only with `.trigger()`, which sends it and drops the outcome.
 `call(child, argument, to?)` names the child explicitly. Creating an actor
 is a request too: `Child.one(Actor.create(Counter))`. A call to a `one`
 slot that holds an open request, or to a `Child.many` key that holds one,
@@ -117,18 +117,19 @@ wrong `startWith` is a compile error.
 switches to a mode, ending the one before. A `Child.modes` case may not be
 an invocation node.
 
-## Scope
+## Provided values
 
-A child may use what its ancestors provide, by name: its **scope**. A
-child's scope that its ancestors do not provide is a compile error, and so
-is a `uses` that the actor does not provide.
+A child may use what its ancestors provide, by name: its handlers'
+**`provided`** field. A `uses` that the child's ancestors do not provide
+is a compile error, and so is a `uses` that the actor does not provide.
 
-## Needs
+## Requirements
 
-An actor's **needs** are computed from its implementation: each function
-it may call and each actor it may create, transitively. A missing one is a
-compile error where the program runs. Calls to other actors by id are not
-needs, because that actor may live in another process.
+An actor's **requirements** (`Actor.RequirementsOf`) are computed from its
+implementation: each function it may call and each actor it may create,
+transitively. A missing one is a compile error where the program runs.
+Calls to other actors by id are not requirements, because that actor may
+live in another process.
 
 :::caution[Limits of the types]
 Give children as one record, typed with a type alias rather than an

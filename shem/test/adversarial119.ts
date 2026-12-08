@@ -16,7 +16,7 @@ const a2 = Actor.implement(A2)({ methods: { go: ({ succeed }) => [succeed(42)] }
 
 await check("ADV119-1 TestRuntime refuses a message client made before the other definition's implementation is registered", async () => {
   const rt = new TestRuntime()
-  const id = Actor.upsert(A1)()
+  const id = Actor.idFor(A1)()
   const c = rt.messageClient(A1, id)
   rt.register(a2)
   let heard: string | undefined
@@ -37,14 +37,14 @@ const F3 = Fn.define("adv119f", { argument: Schema.Number, result: Schema.String
 const S = Actor.define("adv119s", { methods: { go: { result: Schema.String } } })
 const s = Actor.implement(S)({
   methods: {
-    go: Child.invocation(S.methods.go, {
+    go: Child.callee(S.methods.go, {
       children: { f: Child.one(F1) },
       on: { start: ({ call }) => [call("f", 1)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
     })
   }
 })
 const heardFrom = (rt: TestRuntime): string[] => {
-  const h = rt.invoke(Actor.upsert(S)(), S.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(S)(), S.methods.go, undefined); rt.run()
   return rt.inbox.filter((l) => l.startsWith(`${h.id} `)).map((l) => l.slice(h.id.length + 1))
 }
 for (const order of ["registered first", "provided first"] as const) {

@@ -27,18 +27,18 @@ export const hostWholeDefinition = <D extends Actor.Definition<any, any, any>>(i
 }
 
 // 2. (Over-tight.) Method tools typed by the exported default `Fn.MethodTool`
-//    (`MethodTool<Signature, string, boolean>`): a native harness given them
+//    (`MethodTool<Signature, string, boolean>`): a loop harness given them
 //    needs `FnAvailable<string, Signature>`, the evidence of an unknown
 //    *function*, because its method slot's signature (`Signature`) has no kind
-//    and an owner that may be "", so `IsFunctionNeed` classes it as a function.
+//    and an owner that may be "", so `IsFunctionRequirement` classes it as a function.
 //    `Fn.toolkit` given them needs `ActorEvidence<string, any>`, which no Layer
 //    provides (no actor type is named `string`). Both check at runtime.
 const model = Model.scripted(() => ({ text: "done" }))
 const Fixed = Actor.define("fixed18", { methods: { go: { result: Schema.Number } } })
 const fixed = Actor.implement(Fixed)({ methods: { go: ({ succeed }) => [succeed(1)] } })
-export const methodToolsTyped = (): ReadonlyArray<Fn.MethodTool> => [Actor.tool(Fixed.methods.go, { to: Actor.upsert(Fixed)() })]
+export const methodToolsTyped = (): ReadonlyArray<Fn.MethodTool> => [Actor.tool(Fixed.methods.go, { to: Actor.idFor(Fixed)() })]
 export const harnessWithTypedMethodTools = (tools: ReadonlyArray<Fn.MethodTool>) => {
-  const h = Harness.native({ tools, workspaceTools: false })
+  const h = Harness.loop({ tools, workspaceTools: false })
   // rejects a correct program: a method tool is no function; the harness needs only the model
   const env: Layer.Layer<never, never, never> = ShemProvider.host(h, fixed).pipe(Layer.provide(model), Layer.provide(ShemProvider.memory))
   return env
@@ -50,17 +50,17 @@ export const toolkitWithTypedMethodTools = (tools: ReadonlyArray<Fn.MethodTool>)
   return env
 }
 
-// 3. Needs and `uses` read a union-typed method implementation or child slot as
+// 3. Requirements and `uses` read a union-typed method implementation or child slot as
 //    one: `MethodDefs` (`MI[K] extends Def<any, any>`), `MethodSlots` and
 //    `ChildDefs` (`S[K] extends One<…> ? … : S[K] extends Many<…>`) do not
-//    distribute, so `cond ? Child.invocation(…) : handler`, or
+//    distribute, so `cond ? Child.callee(…) : handler`, or
 //    `cond ? Child.one(F) : Child.many(F)`, contributes nothing: what it
 //    requests is not needed, and what it uses is not checked.
 const Cond = Fn.define("cond18", { result: Schema.Number })
 const CondA = Actor.define("cond18a", { methods: { go: { result: Schema.Number } } })
 type Succeed = { readonly succeed: (n: number) => Out }
-export const conditionalMethodNeeds = (useChild: boolean) => {
-  const child = Child.invocation(CondA.methods.go, { children: { f: Child.many(Cond) }, on: { start: ({ call }) => [call("f")], done: { f: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } })
+export const conditionalMethodRequirements = (useChild: boolean) => {
+  const child = Child.callee(CondA.methods.go, { children: { f: Child.many(Cond) }, on: { start: ({ call }) => [call("f")], done: { f: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } })
   const turn = ({ succeed }: Succeed) => [succeed(1)]
   const a = Actor.implement(CondA)({ methods: { go: useChild ? child : turn } })
   // @ts-expect-error the method's invocation child may request cond18, which nothing implements
@@ -70,12 +70,12 @@ export const conditionalMethodNeeds = (useChild: boolean) => {
 const Shop = Actor.define("shop18", { methods: { quote: { result: Schema.Number } } })
 declare const markup: Fn.Token<{ readonly markup: number }>
 export const conditionalMethodUses = (useChild: boolean) => {
-  const child = Child.invocation(Shop.methods.quote, { uses: { shop: markup }, on: { start: ({ scope, succeed }) => [succeed(10 * scope.shop.markup)] } })
+  const child = Child.callee(Shop.methods.quote, { uses: { shop: markup }, on: { start: ({ provided, succeed }) => [succeed(10 * provided.shop.markup)] } })
   const turn = ({ succeed }: Succeed) => [succeed(1)]
   // @ts-expect-error quote's invocation child may use { shop }, which the actor does not provide
   return Actor.implement(Shop)({ state: Schema.Struct({ markup: Schema.Number }), init: () => ({ markup: 2 }), methods: { quote: useChild ? child : turn } })
 }
-export const conditionalSlotNeeds = (one: boolean) => {
+export const conditionalSlotRequirements = (one: boolean) => {
   const a = Actor.implement(CondA)({ children: { f: one ? Child.one(Cond) : Child.many(Cond) }, methods: { go: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error the child requests cond18, which nothing implements
   const env: Layer.Layer<never, never, never> = ShemProvider.host(a).pipe(Layer.provide(ShemProvider.memory))

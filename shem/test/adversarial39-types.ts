@@ -12,11 +12,11 @@ const Host39 = Actor.define("host39", { methods: { go: {}, wait: { argument: Sch
 type Hosted39 = Layer.Layer<Actor.AvailableOf<typeof Host39>, never, ShemProvider.ShemProvider>
 const go39 = () => []
 /** `wait` handled by an invocation child that calls price39 (or tax39). */
-const waitByPrice39 = Child.invocation(Host39.methods.wait, { children: { p: Child.many(Price39) }, on: { start: ({ state, call }) => [call("p", state)] } })
-const waitByTax39 = Child.invocation(Host39.methods.wait, { children: { p: Child.many(Tax39) }, on: { start: ({ state, call }) => [call("p", state)] } })
+const waitByPrice39 = Child.callee(Host39.methods.wait, { children: { p: Child.many(Price39) }, on: { start: ({ state, call }) => [call("p", state)] } })
+const waitByTax39 = Child.callee(Host39.methods.wait, { children: { p: Child.many(Tax39) }, on: { start: ({ state, call }) => [call("p", state)] } })
 
-// 1. A generic helper drops the methods' requests. `"~shem/methodNeeds"` is
-//    `(needs: RequestsOf<MethodDefs<MI>>) => RequestsOf<MethodDefs<MI>>`; with `MI` a helper's type
+// 1. A generic helper drops the methods' requests. `"~shem/methodRequirements"` is
+//    `(requirements: RequestsOf<MethodDefs<MI>>) => RequestsOf<MethodDefs<MI>>`; with `MI` a helper's type
 //    parameter, TypeScript relates the deferred `RequestsOf<…>` through its constraint, where
 //    `MethodDefs<MI>` (`keyof unknown` is never) is never: so `ActorImpl<D, ST, S, MI>` is assignable to
 //    `ActorImpl<D, ST, S>` (MI unknown, requesting nothing) inside the helper, and its caller hosts an actor
@@ -24,14 +24,14 @@ const waitByTax39 = Child.invocation(Host39.methods.wait, { children: { p: Child
 const keepImpl39 = <MI>(impl: Actor.Implementation<typeof Host39, undefined, {}, MI>): Actor.Implementation<typeof Host39, undefined, {}> =>
   // @ts-expect-error the declared return type leaves out what the methods' invocation children request
   impl
-export const genericHelperDropsNeeds = () => {
+export const genericHelperDropsRequirements = () => {
   const layer: Hosted39 = ShemProvider.host(keepImpl39(Actor.implement(Host39)({ methods: { go: go39, wait: waitByPrice39 } })))
   return layer
 }
 
 // 2. (Over-tight.) The marker is invariant, so an annotation naming more than the implementation requests
 //    (a union of the methods' types, as a helper choosing between implementations declares) is refused,
-//    though it only over-states the needs: `host` then requires both price39 and tax39, which is sound.
+//    though it only over-states the requirements: `host` then requires both price39 and tax39, which is sound.
 type ByPrice39 = { go: typeof go39; wait: typeof waitByPrice39 }
 type ByTax39 = { go: typeof go39; wait: typeof waitByTax39 }
 export const chooseImpl39 = (c: boolean): Actor.Implementation<typeof Host39, undefined, {}, ByPrice39 | ByTax39> =>

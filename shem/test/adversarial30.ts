@@ -35,7 +35,7 @@ const adv301 = check("ADV30-1 a one-turn method whose void result Schema is anno
     return outcome(yield* Effect.exit(Effect.timeout(c.add(2), "1 second")))
   }).pipe(Effect.provide(ShemProvider.host(acc1).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(acc1)
-  const h = rt.invoke(Actor.upsert(Acc1)(), Acc1.methods.add, 2); rt.run()
+  const h = rt.invoke(Actor.idFor(Acc1)(), Acc1.methods.add, 2); rt.run()
   assert.deepEqual({ memory: onMemory, rt: rt.inbox, defects: rt.defects }, { memory: undefined, rt: [`${h.id} = undefined`], defects: [] })
 }) as never)
 

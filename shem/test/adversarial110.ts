@@ -28,7 +28,7 @@ const A1 = Actor.define("adv110a1", { methods: { go: {}, count: { result: Schema
 const a1 = (Actor.implement(A1) as any)({
   state: Schema.Number, init: () => 0,
   methods: {
-    go: (Child.invocation as any)(A1.methods.go, {
+    go: (Child.callee as any)(A1.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { x: Child.one(Timer.Sleep), y: Child.one(Timer.Sleep) },
       on: {
@@ -38,7 +38,7 @@ const a1 = (Actor.implement(A1) as any)({
     }),
     count: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { served: { go: ({ state }: any) => ({ state: state + 1 }) } }
+  on: { ended: { go: ({ state }: any) => ({ state: state + 1 }) } }
 })
 const unlisted = () => {
   const m = new Map<string, string>()
@@ -66,7 +66,7 @@ const adv1 = silently(Effect.gen(function* () {
 
 // ---------------------------------------------------------------- ADV110-2
 // A store that cannot list its ids refusing the rewrite of its one `~timers` entry after a timer left memory (a sleep
-// interrupted, here; likewise a fired timer applied, or a forgotten request applied, in `~forgotten`) kept the entry
+// interrupted, here; likewise a fired timer applied, or a triggered request applied, in `~triggered`) kept the entry
 // for good: LocalSystem (internal/local.ts, the transport's `cancel` and the drain's removal) only logged the refusal,
 // where a per-key removal (`drop`) is retried. A restart then armed the timer again. Found by faults.ts's new store
 // shape (pass 110).
@@ -74,7 +74,7 @@ const F2 = Fn.define("adv110f2", { argument: { x: Schema.Number }, result: Schem
 const A2 = Actor.define("adv110a2", { methods: { go: { result: Schema.String } } })
 const a2 = (Actor.implement(A2) as any)({
   methods: {
-    go: (Child.invocation as any)(A2.methods.go, {
+    go: (Child.callee as any)(A2.methods.go, {
       children: { l: Child.one(Timer.Sleep), f: Child.one(F2) },
       on: {
         start: ({ call }: any) => [call("l", { millis: 1e9 }), call("f", { x: 1 })],
@@ -117,10 +117,10 @@ const A3 = Actor.define("adv110a3", { methods: { go: {}, count: { result: Schema
 const a3 = (Actor.implement(A3) as any)({
   state: Schema.Number, init: () => 0,
   methods: {
-    go: (Child.invocation as any)(A3.methods.go, { children: { f: Child.one(F3) }, on: { start: ({ call }: any) => [call("f", { x: 1 })], done: { f: ({ succeed }: any) => [succeed()] } } }),
+    go: (Child.callee as any)(A3.methods.go, { children: { f: Child.one(F3) }, on: { start: ({ call }: any) => [call("f", { x: 1 })], done: { f: ({ succeed }: any) => [succeed()] } } }),
     count: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { served: { go: ({ state }: any) => ({ state: state + 1 }) } }
+  on: { ended: { go: ({ state }: any) => ({ state: state + 1 }) } }
 })
 const f3 = (Fn.implement(F3) as any)(({ x }: { x: number }) => Effect.as(Effect.sleep(100), x))
 const adv3 = silently(Effect.gen(function* () {
@@ -146,19 +146,19 @@ const adv3 = silently(Effect.gen(function* () {
 // An interruption of a request to an actor, made by a turn whose snapshot was saved just before the process ended,
 // was lost: the caller's snapshot no longer holds the request, so no recovery sends the interruption again, and the
 // callee served the request for ever (its timer kept in the store). LocalSystem's transport (internal/local.ts,
-// `send`) kept only forgotten requests in the store before a turn's snapshot; an interruption is kept now, as they
+// `send`) kept only triggered requests in the store before a turn's snapshot; an interruption is kept now, as they
 // are, until the callee applies it. Found by faults.ts (SQLite, a restart between save and send, a `cut` step).
 const B4 = Actor.define("adv110b4", { methods: { hang: {}, open: { result: Schema.Number } } })
 const b4 = (Actor.implement(B4) as any)({
   methods: {
-    hang: (Child.invocation as any)(B4.methods.hang, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ call }: any) => [call("z", { millis: 1e9 })], done: { z: ({ succeed }: any) => [succeed()] } } }),
+    hang: (Child.callee as any)(B4.methods.hang, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ call }: any) => [call("z", { millis: 1e9 })], done: { z: ({ succeed }: any) => [succeed()] } } }),
     open: ({ serving, succeed }: any) => [succeed(Object.keys(serving.hang).length)]
   }
 })
 const A4 = Actor.define("adv110a4", { methods: { go: {}, cut: {} } })
 const a4 = (Actor.implement(A4) as any)({
   methods: {
-    go: (Child.invocation as any)(A4.methods.go, { children: { h: Child.one(B4.methods.hang) }, on: { start: ({ call }: any) => [call("h", undefined, Actor.upsert(B4)())], done: { h: ({ succeed }: any) => [succeed()] } } }),
+    go: (Child.callee as any)(A4.methods.go, { children: { h: Child.one(B4.methods.hang) }, on: { start: ({ call }: any) => [call("h", undefined, Actor.idFor(B4)())], done: { h: ({ succeed }: any) => [succeed()] } } }),
     cut: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed()]
   }
 })
@@ -194,8 +194,8 @@ const adv4 = silently(Effect.gen(function* () {
 }))
 
 // ---------------------------------------------------------------- ADV110-5
-// A store that cannot list its ids kept a forgotten request (and, since ADV110-4, an interruption) in its one
-// `~forgotten` entry without the turn that made it, so a process ending after that write and before the turn's snapshot
+// A store that cannot list its ids kept a triggered request (and, since ADV110-4, an interruption) in its one
+// `~triggered` entry without the turn that made it, so a process ending after that write and before the turn's snapshot
 // left a request of a turn never saved: the restart sent it, and the turn, run again from its re-sent input, sent it
 // again (a per-key entry names its sender and turn, and a restart drops one whose turn was never saved, decision 291).
 // Now the one entry names them too.
@@ -205,14 +205,14 @@ const b5 = Actor.implement(B5)({
   methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] }
 })
 const A5 = Actor.define("adv110a5", { methods: { go: { result: Schema.String } } })
-const a5 = (Actor.implement(A5) as any)({ methods: { go: ({ client, succeed }: any) => [client(Actor.upsert(B5)()).note({ s: "once" }).forget(), succeed("sent")] } })
+const a5 = (Actor.implement(A5) as any)({ methods: { go: ({ request, succeed }: any) => [request(Actor.idFor(B5)()).note({ s: "once" }).trigger(), succeed("sent")] } })
 const adv5 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined
-  // (the process dies just after the turn's `~forgotten` write: its snapshot, and every later write, is lost)
+  // (the process dies just after the turn's `~triggered` write: its snapshot, and every later write, is lost)
   const state = { dead: false, armed: true }
   const store = {
-    save: (k: string, v: string) => { if (state.dead) return; m.set(k, v); if (state.armed && k === "~forgotten" && v !== "[]") { state.armed = false; state.dead = true } },
+    save: (k: string, v: string) => { if (state.dead) return; m.set(k, v); if (state.armed && k === "~triggered" && v !== "[]") { state.armed = false; state.dead = true } },
     load: (k: string) => m.get(k), saveClients: (j: string) => { if (!state.dead) clients = j }, loadClients: () => clients
   }
   const env = () => (ShemProvider.host as any)(a5, b5).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
@@ -221,14 +221,14 @@ const adv5 = silently(Effect.gen(function* () {
     yield* Effect.provide(Actor.client(A5)().go.submit(), ctx)
     yield* Effect.sleep(50)
   }))
-  assert.ok(state.dead, "the control: the process died at the turn's ~forgotten write")
+  assert.ok(state.dead, "the control: the process died at the turn's ~triggered write")
   state.dead = false
   const log = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
     yield* Effect.sleep(200)
     return yield* Effect.provide(Actor.client(B5)().log(), ctx)
   }))
-  assert.deepEqual(log, ["once"], "after a restart, the forgotten request of a turn never saved was applied as well as the re-run turn's")
+  assert.deepEqual(log, ["once"], "after a restart, the triggered request of a turn never saved was applied as well as the re-run turn's")
 }))
 
 // ---------------------------------------------------------------- ADV110-6
@@ -267,6 +267,6 @@ Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV110-2 a refused rewrite of the one timers entry after a sleep is interrupted is retried: no stale timer stays (a store that cannot list its ids)", adv2 as never)
   yield* check("ADV110-3 a function call running when the process ended is re-sent once its actor is restored (a store that cannot list its ids)", adv3 as never)
   yield* check("ADV110-4 an interruption whose caller's snapshot was saved just before the process ended reaches its callee after the restart", adv4 as never)
-  yield* check("ADV110-5 a forgotten request of a turn never saved is not sent after a restart (a store that cannot list its ids)", adv5 as never)
+  yield* check("ADV110-5 a triggered request of a turn never saved is not sent after a restart (a store that cannot list its ids)", adv5 as never)
   yield* check("ADV110-6 a trigger whose turn the store refused is retried, not lost (memory-durable)", adv6 as never)
 })).then(() => process.exit(failed ? 1 : 0))

@@ -30,11 +30,11 @@ requires the provider, and an implementation behind each definition.
 The body is the argument as JSON, or no body for a method that takes none.
 
 The key is the actor id's key, URI-encoded. For an actor found by its
-constructor argument it is `upsert:` followed by that argument as JSON, or
-just `upsert:` for a singleton:
+constructor argument it is `arg:` followed by that argument as JSON, or
+just `arg:` for a singleton:
 
 ```ts
-const key = encodeURIComponent(Actor.idOf(c).key) // upsert:{"start":0}
+const key = encodeURIComponent(Actor.idOf(c).key) // arg:{"start":0}
 ```
 
 Keys are respelled canonically, so equal arguments name the same actor
@@ -81,7 +81,7 @@ A client that goes away after the 202 does not interrupt it.
 ## Calling over HTTP from Effect code
 
 `Http.provider(url)` is a client-only provider. Declare the definitions
-served there with `ShemProvider.remote`, and use clients as usual:
+hosted there with `ShemProvider.remote`, and use clients as usual:
 
 ```ts
 const env = ShemProvider.remote({ actors: [Counter] }).pipe(
@@ -89,7 +89,7 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
 ```
 
 It supports calls and streams, keys and interruption, but not `create`,
-receipts or receiving methods. Its `trigger` and `schedule` send
+receipts or receiving methods. Its `trigger` and `triggerAt` send
 `Prefer: respond-async`. It reaches actors behind `Http.handler`, an
 Effect Cluster runner, the Cloudflare Worker, or the Golem app's router.
 

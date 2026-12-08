@@ -22,10 +22,10 @@ const R = Actor.define("adv115cr", { methods: { count: { result: Schema.Number }
 const later = { t: Child.one(Timer.Sleep) }
 const r = Actor.implement(R)({
   methods: {
-    count: Child.invocation(R.methods.count, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
-    label: Child.invocation(R.methods.label, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed("seven")] } } }),
-    nums: Child.invocation(R.methods.nums, { children: later, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
-    words: Child.invocation(R.methods.words, { children: later, on: { start: ({ call, emit }) => [emit("a"), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
+    count: Child.callee(R.methods.count, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
+    label: Child.callee(R.methods.label, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed("seven")] } } }),
+    nums: Child.callee(R.methods.nums, { children: later, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
+    words: Child.callee(R.methods.words, { children: later, on: { start: ({ call, emit }) => [emit("a"), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
   }
 })
 

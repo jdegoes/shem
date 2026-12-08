@@ -34,12 +34,12 @@ when a call fails in production.
 ## Pure actors
 
 An actor processes one input per **turn**, in three steps: decide, then
-evolve the state, then effects. A handler sees the state from before the
+evolve the state, then outputs. A handler sees the state from before the
 turn and returns its new state and the operations it requests. It performs
 no side effects itself.
 
 Purity is what makes the rest possible. Shem records each turn, so it can
-replay an actor exactly, compute its effects again, and restore it after a
+replay an actor exactly, compute its outputs again, and restore it after a
 restart. Side effects belong in functions, which run outside actors, once
 per call.
 
@@ -80,7 +80,7 @@ const env = ShemProvider.host(counter).pipe(
 Swapping `ShemProvider.memory` for `ShemProvider.persistent` over a SQLite
 store changes where state lives, not what the actors mean. The same
 implementations run on Effect Cluster, Golem and Cloudflare through their
-own `serve`.
+own `host`.
 
 ## Schemas for everything
 
@@ -97,7 +97,7 @@ details and limits.
 
 An agent is a long-lived, stateful process that calls a model, runs tools,
 takes steering, and must survive restarts. That is an actor. A
-**harness** runs the agent loop as one: each model turn is a request to a
+**harness** runs the agent loop as one: each model step is a request to a
 function, each tool call is a request too, and the conversation is the
 actor's state.
 

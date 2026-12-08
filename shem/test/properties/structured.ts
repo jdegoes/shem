@@ -1,5 +1,5 @@
 /**
- * Property suite: a Schema as the model is shown it. A native harness gives
+ * Property suite: a Schema as the model is shown it. A loop harness gives
  * the model each tool's argument, and a structured prompt's result, as a
  * representation of its JSON as Shem writes it (`jsonRepresentation`, over
  * Effect's `SchemaRepresentation`),
@@ -38,7 +38,7 @@
  * text does not parse back to its JSON is dropped (counted).
  *
  * A second property runs a sample end to end: `Harness.structured` over a
- * native harness whose scripted model reads the finish tool from its request
+ * loop harness whose scripted model reads the finish tool from its request
  * (and checks its params against that tool's JSON Schema, as a provider
  * would), and over `ClaudeAgent.harness` with a scripted SDK answering j as
  * its structured output (checked against the `outputFormat` it was given).
@@ -307,10 +307,10 @@ const valuesOf = (g: G, s: Schema.Top, count: number): ReadonlyArray<unknown> | 
 }
 const refused = (s: Schema.Top): boolean => { try { checkJson("the property", s); return false } catch { return true } }
 
-/** A tool's parameters Schema as `Harness.native`'s `spec` builds it (an argument whose JSON is no object as `{ value }`). */
+/** A tool's parameters Schema as `Harness.loop`'s `spec` builds it (an argument whose JSON is no object as `{ value }`). */
 const paramsSchema = (argument: Schema.Top): Schema.Top =>
   wrapsValue(argument) ? Schema.Struct({ value: mayBeLeftOut(argument) ? Schema.optionalKey(argument as never) : argument as never }) as never : argument
-/** A tool's spec parameters, as `Harness.native`'s `spec` builds them: its JSON's Schema (`jsonRepresentation`), or,
+/** A tool's spec parameters, as `Harness.loop`'s `spec` builds them: its JSON's Schema (`jsonRepresentation`), or,
  *  taking nothing, itself. */
 const toolSpecOf = (argument: Schema.Top, json = false): unknown => takesNothingOf(argument) || json ? representation(paramsSchema(argument)) : jsonRepresentation(paramsSchema(argument))
 /** A result Schema's representation, as `Harness.structured` sends it. */
@@ -494,7 +494,7 @@ const endToEndOf = (g: G) => Effect.gen(function* () {
   const before = shown(g, s, v)
   if (before) return before
   const at = (what: string, why: string) => fail(`with the value ${showV(v)} (JSON ${JSON.stringify(j)?.slice(0, 200)}): ${what}: ${why}`)
-  // native: the model reads the finish tool it is given, and sends what its JSON Schema allows
+  // the loop harness: the model reads the finish tool it is given, and sends what its JSON Schema allows
   let shownWrong: string | undefined
   const model = Model.scripted((a) => {
     const spec = a.tools.find((t) => t.name === "finish")
@@ -507,15 +507,15 @@ const endToEndOf = (g: G) => Effect.gen(function* () {
     try { const no = validates(llmJsonSchema(spec.parameters), params); if (no !== undefined) shownWrong = `its JSON Schema refuses ${JSON.stringify(params)?.slice(0, 200)}: ${no}` } catch (e) { shownWrong = `its JSON Schema throws: ${first(e)}` }
     return { text: "done", calls: [{ id: "f", name: "finish", params }] }
   })
-  const native = ShemProvider.host(Harness.native({ workspaceTools: false, maxTurns: 2 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
+  const loop = ShemProvider.host(Harness.loop({ workspaceTools: false, maxSteps: 2 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
   const nexit = yield* Effect.exit(Effect.timeout(Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     return yield* (Harness.structured(h, s as never)("go") as unknown as Effect.Effect<{ data: unknown }, unknown>)
-  }).pipe(Effect.provide(native as Layer.Layer<any>), Effect.scoped) as Effect.Effect<{ data: unknown }, unknown>, "10 seconds"))
-  if (shownWrong) return at("native: the finish tool the model is given", shownWrong)
-  if (Exit.isFailure(nexit)) return at("native: Harness.structured failed", first(nexit.cause))
+  }).pipe(Effect.provide(loop as Layer.Layer<any>), Effect.scoped) as Effect.Effect<{ data: unknown }, unknown>, "10 seconds"))
+  if (shownWrong) return at("loop harness: the finish tool the model is given", shownWrong)
+  if (Exit.isFailure(nexit)) return at("loop harness: Harness.structured failed", first(nexit.cause))
   const nd = differs(v, nexit.value.data)
-  if (nd) return at("native: Harness.structured answers another value", `at ${nd.path || "its top"}, ${showV(nd.a)} came back as ${showV(nd.b)}`)
+  if (nd) return at("loop harness: Harness.structured answers another value", `at ${nd.path || "its top"}, ${showV(nd.a)} came back as ${showV(nd.b)}`)
   // ClaudeAgent: the SDK answers j as its structured output, checked against the outputFormat it was given
   let formatWrong: string | undefined
   const query: ClaudeAgent.QueryFunction = ({ prompt, options = {} }) => {
@@ -541,7 +541,7 @@ const endToEndOf = (g: G) => Effect.gen(function* () {
   const cd = differs(v, cexit.value.data)
   if (cd) return at("ClaudeAgent: Harness.structured answers another value", `at ${cd.path || "its top"}, ${showV(cd.a)} came back as ${showV(cd.b)}`)
   // MCP: the function served (`Mcp.serve`), its listed input schema accepting the params, called with them it hears v;
-  // and imported again (`Mcp.tools`), a native harness's model, given the imported tool, calls it with the params it
+  // and imported again (`Mcp.tools`), a loop harness's model, given the imported tool, calls it with the params it
   // is shown it may send, and the function hears v
   return yield* mcpEndToEnd(s, v, j, at)
 })
@@ -564,7 +564,7 @@ const mcpEndToEnd = (s: Schema.Top, v: unknown, j: unknown, at: (what: string, w
     if (heard.length !== 1) return at("Mcp.serve: the function was not called once", `${heard.length} calls`)
     const d = differs(v, heard[0])
     if (d) return at("Mcp.serve: the function hears another value", `at ${d.path || "its top"}, ${showV(d.a)} came as ${showV(d.b)}`)
-    // imported: a native harness shows the model the imported tool, the model sends the params
+    // imported: a loop harness shows the model the imported tool, the model sends the params
     const mcp = yield* Mcp.tools(client as never)
     let wrong: string | undefined
     const model = Model.scripted((a) => {
@@ -576,7 +576,7 @@ const mcpEndToEnd = (s: Schema.Top, v: unknown, j: unknown, at: (what: string, w
       return { text: "", calls: [{ id: "c", name: "st", params: params as never }] }
     })
     heard.length = 0
-    const env = ShemProvider.host(Harness.native({ tools: mcp.definitions as never, workspaceTools: false, maxTurns: 3 })).pipe(Layer.provide(Layer.merge(model, mcp.layer)), Layer.provideMerge(ShemProvider.memory))
+    const env = ShemProvider.host(Harness.loop({ tools: mcp.definitions as never, workspaceTools: false, maxSteps: 3 })).pipe(Layer.provide(Layer.merge(model, mcp.layer)), Layer.provideMerge(ShemProvider.memory))
     const reply = yield* Effect.exit(Effect.gen(function* () {
       const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
       return yield* Ch.runDrain((h as unknown as { prompt: (a: unknown) => Ch.Channel<unknown, unknown, { transcript: ReadonlyArray<{ role: string; result?: unknown; failed?: boolean }> }> }).prompt({ text: "go" }))
@@ -601,7 +601,7 @@ const mcpEndToEnd = (s: Schema.Top, v: unknown, j: unknown, at: (what: string, w
 // A struct with renamed keys (`encodeKeys`) whose fields include several JSON strings (`fromJsonString`) of different
 // contents: each JSON string must be shown to the model, and checked, with its own content. Every JSON string is one
 // AST in Effect's encoded side, so `withContents` paired every one with the first such field: the model was shown the
-// wrong content and its finish params refused for good ("turn limit"). Every shape: how the keys are renamed, how
+// wrong content and its finish params refused for good ("step limit"). Every shape: how the keys are renamed, how
 // many JSON strings, which contents, and where a plain field sits.
 const RENAMINGS = ["absent keys only", "one JSON field renamed", "every field renamed", "two JSON fields swapped", "a JSON field to an integer key"] as const
 const JSON_COUNTS = ["2", "3"] as const
@@ -636,7 +636,7 @@ finish(Effect.gen(function* () {
   yield* property("for every Schema of the grammar checkJson accepts, a value's JSON is what the model is shown it may send (a tool's JSON Schema, the finish tool's, ClaudeAgent's outputFormat), the harness accepts it, and Harness.structured reads it back exactly", grammar(3), specs,
     { runs: runs(200), size: 10, display: showG, limit: "900 seconds", known: KNOWN })
   console.log(`# ${stats.schemas} Schemas, ${stats.accepted} accepted by checkJson; ${stats.values} values, ${stats.checked} checked, ${stats.encodeRefused} refused at encode; ${stats.sent} model-sent JSON values the harness accepted; ${stats.toolkitSent} model-sent params Fn.toolkit accepted; ${stats.nodeParse} dropped as Node's JSON.parse (decision 280) (${Date.now() - started} ms)`)
-  yield* property("on a sample, Harness.structured over a native harness (its model reading the finish tool it is given) and over ClaudeAgent.harness (its SDK the outputFormat) answers the value the model gave", grammar(3), endToEnd,
+  yield* property("on a sample, Harness.structured over a loop harness (its model reading the finish tool it is given) and over ClaudeAgent.harness (its SDK the outputFormat) answers the value the model gave", grammar(3), endToEnd,
     { runs: Math.max(20, Math.floor(runs(200) / 10)), size: 10, display: showG, limit: "900 seconds", known: KNOWN })
   console.log(`# ${stats.mcp} sampled values crossed Mcp.serve and Mcp.tools end to end; structured ran in ${Date.now() - started} ms`)
 }))

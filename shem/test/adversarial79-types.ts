@@ -14,14 +14,14 @@ import { Actor, Child, Fn } from "../src/shem/index.js"
 const Svc79 = Actor.define("svc79", { methods: { ping: { result: Schema.Number }, quiet: { result: Schema.Number } } })
 const Price79 = Fn.define("price79", { argument: { item: Schema.String }, result: Schema.Number })
 export const invocationReceivedNever79 = (log: Array<string>) =>
-  Child.invocation(Svc79.methods.quiet, {
+  Child.callee(Svc79.methods.quiet, {
     on: {
       // (refused when built, decision 262) `quiet` receives nothing: no element ever reaches its invocation, so this never runs
       received: () => { log.push("received"); return [] }
     }
   })
 export const requestReceivedNever79 = (log: Array<string>) =>
-  Child.request(Price79, {
+  Child.caller(Price79, {
     on: {
       // (refused when built, decision 262) `price79` yields nothing: no element ever reaches the request, so this never runs
       received: () => { log.push("received"); return [] }
@@ -29,7 +29,7 @@ export const requestReceivedNever79 = (log: Array<string>) =>
   })
 export const yieldedNever79 = (log: Array<string>) =>
   Actor.implement(Svc79)({
-    children: { p: Child.one(Price79), r: Child.one(Child.request(Price79, {})) },
+    children: { p: Child.one(Price79), r: Child.one(Child.caller(Price79, {})) },
     methods: { ping: ({ succeed }) => [succeed(1)], quiet: ({ succeed }) => [succeed(1)] },
     on: {
       yielded: {

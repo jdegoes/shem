@@ -17,7 +17,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // ---------------------------------------------------------------- ADV101-1
-// A native harness decodes a model's tool params with the tool's Schema (Harness.ts `onModel`: `fromJson`), and answers
+// A loop harness decodes a model's tool params with the tool's Schema (Harness.ts `onModel`: `fromJson`), and answers
 // params that do not decode with a failed tool entry the model sees (decision 167: "a model's mistake killed a
 // prompt"). It does not check that what they decode to can be written back: the call's argument is then encoded
 // through the same Schema when the turn commits (decision 281's round-trip check), which refuses it, and the turn
@@ -32,7 +32,7 @@ const adv1 = Effect.gen(function* () {
   const model = Model.scripted((a) => a.messages.some((m) => m.role === "tool")
     ? { text: "after the tool" }
     : { text: "", calls: [{ id: "c1", name: Pick.name, params: { value: "" } }] })
-  const env = ShemProvider.host(Harness.native({ tools: [Pick], workspaceTools: false, maxTurns: 3 })).pipe(
+  const env = ShemProvider.host(Harness.loop({ tools: [Pick], workspaceTools: false, maxSteps: 3 })).pipe(
     Layer.provide(Layer.merge(model, pick)), Layer.provideMerge(ShemProvider.memory))
   const exit = yield* Effect.exit(Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Pick.", workspace: null })
@@ -45,5 +45,5 @@ const adv1 = Effect.gen(function* () {
 }) as Effect.Effect<void, unknown, never>
 
 Effect.runPromise(Effect.gen(function* () {
-  yield* check("ADV101-1 a native harness answers tool params that decode but cannot be written back with a failed tool entry (the turn crashed and the prompt ended interrupted)", adv1)
+  yield* check("ADV101-1 a loop harness answers tool params that decode but cannot be written back with a failed tool entry (the turn crashed and the prompt ended interrupted)", adv1)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

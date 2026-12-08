@@ -13,7 +13,7 @@ const env = Layer.mergeAll(
   ShemProvider.host(counter),                       // local implementations
   ShemProvider.remote({ functions: [Price] })       // implemented elsewhere
 ).pipe(
-  Layer.provide(ShemProvider.publish(Price)),       // ...where it is offered
+  Layer.provide(ShemProvider.register(Price)),       // ...where it is offered
   Layer.provide(price),
   Layer.provideMerge(ShemProvider.memory))          // the platform
 
@@ -26,7 +26,7 @@ Typed code needs only definitions. Getting a client adds nothing; when a
 program calls one, `Fn.client(Price)(…)` or `Actor.client(Counter)(…).next()`,
 the call's type gains a requirement:
 `Fn.AvailableOf<Fn.SignatureOf<typeof Price>>` for a function, and
-`Actor.ClientNeeds<typeof Counter>` (the provider and
+`Actor.ClientRequirements<typeof Counter>` (the provider and
 `Actor.AvailableOf<typeof Counter>`) for an actor. Availability is
 **evidence** that an implementation backs the definition where the call
 runs.
@@ -39,7 +39,7 @@ Three kinds of Layer provide that evidence:
 | `ShemProvider.host(impl, ...)` | actor types implemented in this process |
 | `ShemProvider.remote({ functions, actors })` | definitions from elsewhere |
 
-An actor's needs are computed from its implementation: each function it
+An actor's requirements are computed from its implementation: each function it
 may call and each actor it may create, transitively. So hosting `counter`
 also requires the functions `counter` calls.
 
@@ -47,14 +47,14 @@ also requires the functions `counter` calls.
 
 **`ShemProvider.host(...impls)`** hosts actor implementations in this
 process. It takes implementations made by `Actor.implement`, such as
-`counter`, `Workspace.sandboxed` or `Harness.native({ ... })`.
+`counter`, `Workspace.sandboxed` or `Harness.loop({ ... })`.
 
 **`ShemProvider.remote({ functions, actors })`** declares definitions that
 are implemented somewhere else. When the Layer is built, the provider finds
 the implementation backing each definition. If it cannot, or finds one
 built from a different definition, the Layer fails with `Unavailable`.
 
-**`ShemProvider.publish(F)`** offers a local function through the
+**`ShemProvider.register(F)`** offers a local function through the
 provider, so `remote` can find it.
 
 **The provider** is the platform:
@@ -67,7 +67,7 @@ provider, so `remote` can find it.
 
 The same program runs on memory or SQLite unchanged. See
 [Providers](/docs/providers/) for Effect Cluster, Golem and Cloudflare,
-which serve actors with their own `serve`.
+which host actors with their own `host`.
 
 ## Where function Layers go
 
@@ -108,12 +108,12 @@ running calls are interrupted and it writes nothing more to its store. Keep
 the Layer alive for as long as its clients, or an `Http.handler` built from
 it, are in use.
 
-## The ambient view
+## The registry
 
-`ShemProvider.ambient` is the untyped view of what the provider offers:
+`ShemProvider.registry` is the untyped view of what the provider offers:
 entries described by JSON Schemas, and dynamic calls with JSON. Typed code
 does not need it; it is for code that discovers what is available at run
-time. A function appears there once you `publish` it.
+time. A function appears there once you `register` it.
 
 ## Limits
 

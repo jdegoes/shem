@@ -34,7 +34,7 @@ export const nonCanonicalNumericKey105 = () => {
   })
   const inInvocation = Actor.implement(A)({
     methods: {
-      go: Child.invocation(A.methods.go, {
+      go: Child.callee(A.methods.go, {
         children: { "01": Child.one(Name) },
         // @ts-expect-error no child is keyed 7: the handler never runs
         on: { start: ({ call }) => [call("01", 1)], done: { 7: () => [] } }

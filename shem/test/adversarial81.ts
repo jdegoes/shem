@@ -27,7 +27,7 @@ const slotted = (slot: string) => {
   const D = Actor.define(`adv81slot-${slot}`, { methods: { go: { result: Schema.String } } })
   const impl = Actor.implement(D)({
     methods: {
-      go: Child.invocation(D.methods.go, {
+      go: Child.callee(D.methods.go, {
         children: { [slot]: Child.one(Up81), other: Child.one(Slow81) } as never,
         on: {
           start: ({ call }: any) => [call(slot, "x"), call("other", "y")],
@@ -58,7 +58,7 @@ const adv2 = check("ADV81-2 a method named like an Object.prototype member can b
     const D = Actor.define(`adv81m-${m}`, { methods: { [m]: { result: Schema.Number } } as never })
     let impl: any
     try {
-      impl = Actor.implement(D)({ methods: { [m]: Child.invocation((D.methods as any)[m], { on: { start: ({ succeed }: any) => [succeed(7)] } } as never) } } as never)
+      impl = Actor.implement(D)({ methods: { [m]: Child.callee((D.methods as any)[m], { on: { start: ({ succeed }: any) => [succeed(7)] } } as never) } } as never)
     } catch (e) { assert.fail(`method ${m}: refused when built: ${e instanceof Error ? e.message : String(e)}`) }
     const r = yield* Effect.gen(function* () {
       const c: any = Actor.client(D)()
@@ -87,7 +87,7 @@ const enc81 = Actor.implement(Enc81)({
 })
 const adv3 = check("ADV81-3 a mode's end its Schema refuses: memory and TestRuntime agree", Effect.gen(function* () {
   const rt = new TestRuntime().register(enc81)
-  const id = Actor.upsert(Enc81)()
+  const id = Actor.idFor(Enc81)()
   const g = rt.invoke(id, Enc81.methods.go, undefined as never); rt.run()
   const l = rt.invoke(id, Enc81.methods.log, undefined as never); rt.run()
   const line = (h: { id: string }) => rt.inbox.find((x) => x.startsWith(h.id))?.slice(h.id.length + 1)

@@ -1,6 +1,6 @@
 /**
  * Adversarial regressions, pass 88: each check is a bug an adversarial read
- * found (each failed before its fix). Both are in the native harness's root
+ * found (each failed before its fix). Both are in the loop harness's root
  * bookkeeping (`Harness.ts`), which `ClaudeAgent.harness` copies (ADV88-3). Prints
  * `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
@@ -19,12 +19,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // ---------------------------------------------------------------- ADV88-1
-// Decision 184: "steering that no turn took survives the end of its prompt and joins the next prompt's first turn".
+// Decision 184: steering that no step took survives the end of its prompt and joins the next prompt's first step.
 // Decision 186: a prompt that starts while others run starts after the steering given so far (theirs). Together
-// they lose steering: P1 is in its last model turn when `s1` arrives, so no turn of P1 takes it; P2 starts while P1
+// they lose steering: P1 is in its last model step when `s1` arrives, so no turn of P1 takes it; P2 starts while P1
 // runs, so it starts past `s1` (Harness.ts `steeringStart`: `open > 1 ? steers.length`), and its reply's `steered`
 // is its `seen`, which began at `steers.length`: P2 reports `s1` as read though no turn of it took it. When P2 ends
-// last, `served.prompt` drops the steering up to `max(taken, steered)`, `s1` included, so no model turn ever sees
+// last, `ended.prompt` drops the steering up to `max(taken, steered)`, `s1` included, so no model step ever sees
 // it: not P1's, not P2's, not P3's (without P2, P3's first turn gets it).
 const turns1: Array<{ readonly prompt: string | undefined; readonly steering: ReadonlyArray<string> }> = []
 const model1 = Model.scripted((a) => {
@@ -33,7 +33,7 @@ const model1 = Model.scripted((a) => {
   turns1.push({ prompt, steering: a.messages.flatMap((m) => m.role === "user" && m.text.startsWith("[steering]") ? [m.text] : []) })
   return Effect.as(Effect.sleep(prompt === "P1" ? "100 millis" : prompt === "P2" ? "300 millis" : "1 millis"), { text: prompt ?? "" })
 })
-const adv1 = check("ADV88-1 steering no turn took is not lost when a prompt that started after it ends last", Effect.gen(function* () {
+const adv1 = check("ADV88-1 steering no step took is not lost when a prompt that started after it ends last", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
   const p1 = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "P1" })))
   yield* Effect.sleep("30 millis")
@@ -44,8 +44,8 @@ const adv1 = check("ADV88-1 steering no turn took is not lost when a prompt that
   yield* Fiber.join(p2)                                                       // P2 ends last
   yield* Ch.runDrain(h.prompt({ text: "P3" }))
   const given = turns1.filter((t) => t.steering.includes("[steering] s1")).length
-  assert.ok(given >= 1, `no model turn saw the steering s1: ${JSON.stringify(turns1)}`)
-}).pipe(Effect.provide(ShemProvider.host(Harness.native()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
+  assert.ok(given >= 1, `no model step saw the steering s1: ${JSON.stringify(turns1)}`)
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model1), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV88-2
 // `compact` replaces the history it summarized; what prompts add while it runs stays after the summary (decision
@@ -73,10 +73,10 @@ const adv2 = check("ADV88-2 an exchange a later compaction summarized is not als
   const summarizedA = summaries2[1]?.split("|").includes("A") ?? false
   const keptA = history.some((e) => e.role === "user" && e.text === "A")
   assert.ok(!(summarizedA && keptA), `"A" is in the last summary's input (${JSON.stringify(summaries2)}) and kept after it: ${JSON.stringify(history)}`)
-}).pipe(Effect.provide(ShemProvider.host(Harness.native()).pipe(Layer.provide(model2), Layer.provideMerge(ShemProvider.memory)))))
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model2), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV88-3
-// ADV88-1 in `ClaudeAgent.harness`, which copies the bookkeeping (ClaudeAgent.ts `steeringStart`, `served.prompt`):
+// ADV88-1 in `ClaudeAgent.harness`, which copies the bookkeeping (ClaudeAgent.ts `steeringStart`, `ended.prompt`):
 // P1's run yields no event after `s1` arrives (steering reaches a run only at its next event), so its reply's
 // `steered` leaves `s1` untaken; P2 starts past it (`started: steers.length`), and its `steered` counts it; P2 ends
 // last and `s1` is dropped: P3's prompt text does not carry it (without P2 it does: "P3\n\n[steering] s1").
@@ -117,13 +117,13 @@ const adv4 = check("ADV88-4 a harness root state stored before pass 88 decodes a
   const Old = Schema.Struct({ instructions: Schema.String, ...Bookkeeping.bookkeepingFields })
   const stored = { instructions: "x", history: [{ role: "user", text: "h" }], steers: ["a", "b", "c"], taken: 2, sinceCompact: [{ role: "user", text: "kept" }] }
   const state = Schema.decodeUnknownSync(Old)(stored)
-  const reply = (steered: number): Harness.Reply => ({ text: "", turns: 1, transcript: [{ role: "user", text: "p" }], steered })
+  const reply = (steered: number): Harness.Reply => ({ text: "", steps: 1, transcript: [{ role: "user", text: "p" }], steered })
   // the last prompt ends, having read up to 2: "a" and "b" were taken (the old `taken`), "c" stays
-  const ended = Bookkeeping.servedPrompt(state, { ok: true, key: "p1", result: reply(2) }, { prompt: { p1: 1 }, compact: { c1: 1 } })
+  const ended = Bookkeeping.endedPrompt(state, { ok: true, key: "p1", result: reply(2) }, { prompt: { p1: 1 }, compact: { c1: 1 } })
   assert.deepEqual(ended.steers, ["c"], `steering left: ${JSON.stringify(ended)}`)
   assert.equal("taken" in ended || "sinceCompact" in ended, false, `the old fields go once read: ${JSON.stringify(ended)}`)
   // the compaction open before keeps the old list and the exchange ended since
-  const compacted = Bookkeeping.servedCompact(ended, { ok: true, key: "c1", result: "S" }, { prompt: {}, compact: { c1: 1 } })
+  const compacted = Bookkeeping.endedCompact(ended, { ok: true, key: "c1", result: "S" }, { prompt: {}, compact: { c1: 1 } })
   assert.deepEqual(compacted.history, [{ role: "summary", text: "S" }, { role: "user", text: "kept" }, { role: "user", text: "p" }])
   assert.equal("sinceCompacts" in compacted, false, `no list is left: ${JSON.stringify(compacted)}`)
 }))

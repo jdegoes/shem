@@ -33,7 +33,7 @@ const acc = Actor.implement(Acc)({
   children: { slow: Child.one(Slow) },
   on: { done: { slow: ({ state, input }) => ({ state: state + (input.ok ? input.result : 0) }) } },
   methods: {
-    go: ({ client }) => [client(Slow)()],
+    go: ({ request }) => [request(Slow)()],
     add: ({ state, argument }) => ({ state: state + argument.by }),
     get: ({ state, succeed }) => [succeed(state)]
   }
@@ -97,7 +97,7 @@ const hang = Fn.implement(Hang)(({ tag }) => Effect.andThen(Effect.sync(() => { 
 const Moody = Actor.define("moody", { methods: { run: { result: Schema.Number } } })
 const moody = Actor.implement(Moody)({
   methods: {
-    run: Child.invocation(Moody.methods.run, {
+    run: Child.callee(Moody.methods.run, {
       children: { m: Child.modes({ a: Hang, b: Hang }) },
       on: { start: ({ enter }) => [enter("m", "a", { tag: "a" }), enter("m", "b", { tag: "b" })] }
     })
@@ -124,7 +124,7 @@ const adv24 = check("ADV2-4 Workspace.files: reading a missing file named \"cons
 }).pipe(Effect.provide(ShemProvider.host(Workspace.files).pipe(Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV2-5
-// What a created (or upserted) actor's Start requests waits in the memory
+// What a created actor (or one created on first use)'s Start requests waits in the memory
 // provider's queue: `create` and `ensure` start the actor but never drain
 // the queue, so its first requests go out only when some unrelated call
 // drains it.
@@ -134,7 +134,7 @@ const note = Fn.implement(Note)(() => Effect.sync(() => { noted++ }))
 const Starter = Actor.define("starter5", { make: { x: Schema.Number }, methods: { ping: {} } })
 const starter = Actor.implement(Starter)({
   children: { n: Child.one(Note) },
-  on: { start: ({ client }) => [client(Note)()] },
+  on: { start: ({ request }) => [request(Note)()] },
   methods: { ping: () => [] }
 })
 const adv25 = check("ADV2-5 a created actor's Start requests go out without another call", Effect.gen(function* () {
@@ -144,27 +144,27 @@ const adv25 = check("ADV2-5 a created actor's Start requests go out without anot
 }).pipe(Effect.provide(ShemProvider.host(starter).pipe(Layer.provide(note), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV2-6
-// `steer` "joins the next model turn". Steering given during a prompt's last
-// turn (which no turn took) is cleared when that prompt ends, so it never
-// joins any turn.
-const firstTurnOfTwo: Array<ReadonlyArray<Model.Entry>> = []
+// `steer` "joins the next model step". Steering given during a prompt's last
+// step (which no step took) is cleared when that prompt ends, so it never
+// joins any step.
+const firstStepOfTwo: Array<ReadonlyArray<Model.Entry>> = []
 let inFirst: (() => void) | undefined
 const model6 = Model.scripted((a) => {
   const prompt = a.messages.filter((m) => m.role === "user" && !m.text.startsWith("[steering]")).at(-1)
   if (prompt && prompt.role === "user" && prompt.text === "one")
     return Effect.as(Effect.andThen(Effect.sync(() => inFirst?.()), Effect.sleep("40 millis")), { text: "first" })
-  firstTurnOfTwo.push(a.messages)
+  firstStepOfTwo.push(a.messages)
   return { text: "second" }
 })
-const adv26 = check("ADV2-6 steering no turn took joins the next prompt's first turn", Effect.gen(function* () {
+const adv26 = check("ADV2-6 steering no step took joins the next prompt's first step", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
-  const ctx = yield* Effect.context<Actor.ClientNeeds<typeof Harness.Harness>>()
+  const ctx = yield* Effect.context<Actor.ClientRequirements<typeof Harness.Harness>>()
   inFirst = () => { inFirst = undefined; Effect.runFork(Effect.provide(h.steer.trigger({ text: "be brief" }), ctx)) }
   yield* Ch.runDrain(h.prompt({ text: "one" }))
   yield* Ch.runDrain(h.prompt({ text: "two" }))
-  const steering = (firstTurnOfTwo[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] be brief")
-  assert.equal(steering.length, 1, `the next prompt's first turn: ${JSON.stringify(firstTurnOfTwo[0])}`)
-}).pipe(Effect.provide(ShemProvider.host(Harness.native()).pipe(Layer.provide(model6), Layer.provideMerge(ShemProvider.memory)))))
+  const steering = (firstStepOfTwo[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] be brief")
+  assert.equal(steering.length, 1, `the next prompt's first step: ${JSON.stringify(firstStepOfTwo[0])}`)
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop()).pipe(Layer.provide(model6), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV2-7
 // The memory provider delivers a created actor's `init` inside its creator's
@@ -181,7 +181,7 @@ const fragile = Actor.implement(Fragile)({
 const Maker7 = Actor.define("maker7", { methods: { make: { result: Schema.String } } })
 const maker7 = Actor.implement(Maker7)({
   methods: {
-    make: Child.invocation(Maker7.methods.make, {
+    make: Child.callee(Maker7.methods.make, {
       children: { c: Child.one(Actor.create(Fragile)) },
       on: {
         start: ({ call }) => [call("c", { start: -1 })],

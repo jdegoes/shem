@@ -7,7 +7,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
 
 // 1. (Incomplete, decision 196: "an `any` signature stands for `Signature`
-//    wherever needs are computed".) `Fn.client`, `Fn.implement` and
+//    wherever requirements are computed".) `Fn.client`, `Fn.implement` and
 //    `Fn.intercept` type their evidence as `FnAvailable<Sg["name"], Sg>`, not
 //    through `FnAvailableOf`: for a function typed `Fn<any>` (the type
 //    `Fn.AnyTool` and `ShemProvider.remote` use) that is `FnAvailable<any, any>`,
@@ -32,9 +32,9 @@ export const anyImplementationForEveryFunction = () => {
 const User = Actor.define("user16", { methods: { go: { result: Schema.Number } } })
 const user = Actor.implement(User)({
   methods: {
-    go: Child.invocation(User.methods.go, {
+    go: Child.callee(User.methods.go, {
       children: { p: Child.one(P16) },
-      on: { start: ({ client }) => [client(P16)()], done: { p: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } }
+      on: { start: ({ request }) => [request(P16)()], done: { p: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } }
     })
   }
 })

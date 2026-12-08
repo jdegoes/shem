@@ -8,7 +8,7 @@
  * tables doing so; pass 82 swept the class). Each case draws those names from
  * a pool of such members and plain names, builds one small program with them,
  * and runs it on memory, on SQLite (its log read again after a restart), on
- * TestRuntime, through `Http.handler`, a native harness (`Model.scripted`
+ * TestRuntime, through `Http.handler`, a loop harness (`Model.scripted`
  * calling the function as a tool) and `Fn.toolkit`: every outcome must be the
  * one a plain name gives.
  *
@@ -145,12 +145,12 @@ const onTestRuntime = (c: Case, p: Program) => Effect.sync(() => {
     const l = rt.inbox.find((x) => x.startsWith(`${h.id} `))
     return l === undefined ? "no end" : l.startsWith(`${h.id} = `) ? l.slice(h.id.length + 3) : `failed: ${l.slice(h.id.length + 1)}`
   }
-  const id = Actor.upsert(p.D as any)({ [c.field]: "k" } as never)
+  const id = Actor.idFor(p.D as any)({ [c.field]: "k" } as never)
   const invoke = (m: unknown, a: unknown) => { try { const h = rt.invoke(id as never, m as never, a as never); rt.run(); return line(h) } catch (e) { return `failed: ${e instanceof Error ? e.message : String(e)}` } }
   const method = Object.hasOwn(p.D.methods, c.method) ? invoke(p.ms[c.method], "arg") : `failed: the definition has no method ${c.method}`
   const enter = invoke(p.ms.enter, undefined)
   const log = invoke(p.ms.log, undefined)
-  const wid = Actor.upsert(Workspace.Workspace)({ name: "w" })
+  const wid = Actor.idFor(Workspace.Workspace)({ name: "w" })
   rt.invoke(wid, Workspace.Workspace.methods.write, { path: c.path, content: `text:${c.path}` }); rt.run()
   const h = rt.invoke(wid, Workspace.Workspace.methods.read, { path: c.path }); rt.run()
   return { method, enter, log, file: line(h) }
@@ -160,14 +160,14 @@ const onTestRuntime = (c: Case, p: Program) => Effect.sync(() => {
 const overHttp = (c: Case, p: Program) => Effect.scoped(Effect.gen(function* () {
   const handle = yield* Http.handler(p.D as any, p.F as any) as Effect.Effect<Http.Handler>
   const post = (url: string, body: unknown) => Effect.promise(() => handle(new Request(url, { method: "POST", body: JSON.stringify(body) })).then(async (r) => `${r.status} ${await r.text()}`))
-  const key = encodeURIComponent(`upsert:${JSON.stringify({ [c.field]: "k" })}`)
+  const key = encodeURIComponent(`arg:${JSON.stringify({ [c.field]: "k" })}`)
   return {
     method: yield* post(`http://shem/${encodeURIComponent(p.D.name)}/${key}/${encodeURIComponent(c.method)}`, "arg"),
     fn: yield* post(`http://shem/fn/${encodeURIComponent(c.tool)}`, { x: "h" })
   }
 })).pipe(Effect.provide(ShemProvider.host(p.impl as never).pipe(Layer.provideMerge(p.fLayer), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>))
 
-/** The function as a tool: a native harness's (its model scripted to call it) and `Fn.toolkit`'s. */
+/** The function as a tool: a loop harness's (its model scripted to call it) and `Fn.toolkit`'s. */
 const asTool = (c: Case, p: Program) => Effect.gen(function* () {
   const scripted = Model.scripted((t: any) => t.messages.some((m: any) => m.role === "tool") ? { text: "done" } : { text: "", calls: [{ id: "t", name: c.tool, params: { x: "t" } as never }] })
   const harness = yield* Effect.map(Effect.exit(Effect.timeout(Effect.gen(function* () {
@@ -175,7 +175,7 @@ const asTool = (c: Case, p: Program) => Effect.gen(function* () {
     const r: any = yield* Ch.runDrain(h.prompt({ text: "go" }))
     const e = r.transcript.find((x: any) => x.role === "tool" && x.id === "t")
     return e === undefined ? "no answer" : e.failed ? `failed: ${JSON.stringify(e.result)}` : e.result
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [p.F as never], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, p.fLayer)), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>)), "5 seconds")), showExit)
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [p.F as never], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, p.fLayer)), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>)), "5 seconds")), showExit)
   const toolkit = yield* Effect.map(Effect.exit(Effect.scoped(Effect.gen(function* () {
     const tk = Fn.toolkit(p.F as never) as any
     const ctx = yield* Layer.build(Layer.provideMerge(p.fLayer, ShemProvider.memory) as Layer.Layer<never>)
@@ -252,10 +252,10 @@ const RUNS = runs(40)
 const options = { runs: RUNS, display: showCase, shrink: shrinkCase, known: KNOWN, limit: "600 seconds" }
 finish(Effect.gen(function* () {
   yield* property("names like Object.prototype's members: memory, SQLite (after a restart) and TestRuntime answer as for a plain name", cases, providersAgree, options)
-  yield* property("names like Object.prototype's members: Http.handler, a native harness's tools and Fn.toolkit answer as for a plain name", cases, httpAndTools, options)
+  yield* property("names like Object.prototype's members: Http.handler, a loop harness's tools and Fn.toolkit answer as for a plain name", cases, httpAndTools, options)
   const coverage = new Coverage("names", shapeDims)
   const rows = diagonal(shapeDims)
   yield* shapePass("names like Object.prototype's members: memory, SQLite (after a restart) and TestRuntime answer as for a plain name", coverage, rows, caseOfRow, providersAgree, showCase)
-  yield* shapePass("names like Object.prototype's members: Http.handler, a native harness's tools and Fn.toolkit answer as for a plain name", coverage, rows, caseOfRow, httpAndTools, showCase)
+  yield* shapePass("names like Object.prototype's members: Http.handler, a loop harness's tools and Fn.toolkit answer as for a plain name", coverage, rows, caseOfRow, httpAndTools, showCase)
   coverage.report()
 }) as Effect.Effect<void>)

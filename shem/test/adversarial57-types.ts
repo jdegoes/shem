@@ -18,16 +18,16 @@ export const sharedNameOneMember57 = () =>
   // @ts-expect-error the child h, in one member, shares its name with the method h handled by an invocation child
   Actor.implement(Self57)({
     children: kidsShared57,
-    methods: { run: ({ succeed }) => [succeed(1)], h: Child.invocation(Self57.methods.h, {}) }
+    methods: { run: ({ succeed }) => [succeed(1)], h: Child.callee(Self57.methods.h, {}) }
   })
 
 // 2. `UsedBy` indexes `{ [K in keyof S]: … }[keyof S]`, a homomorphic mapped type, which keeps an optional slot's
 //    `?`: the index then holds `undefined`, and the intersection of what the children use is never. So children
 //    with any optional slot (the form decision 201 recommends for conditional children,
-//    `{ ...(c ? { h } : {}) }`) use nothing: g uses { cfg }, the actor need not provide it (`scope.cfg` is
+//    `{ ...(c ? { h } : {}) }`) use nothing: g uses { cfg }, the actor need not provide it (`provided.cfg` is
 //    undefined when g runs), and a `provides` for it is refused as an unknown key.
 declare const cfg57: Fn.Token<{ readonly k: number }>
-const gUses57 = Child.one(Child.request(G57, { uses: { cfg: cfg57 }, on: { start: ({ scope }) => { scope.cfg.k.toFixed(); return [] } } }))
+const gUses57 = Child.one(Child.caller(G57, { uses: { cfg: cfg57 }, on: { start: ({ provided }) => { provided.cfg.k.toFixed(); return [] } } }))
 export const usedByOptional57 = (c: boolean) =>
   // @ts-expect-error g uses { cfg }, which the actor does not provide
   Actor.implement(Self57)({

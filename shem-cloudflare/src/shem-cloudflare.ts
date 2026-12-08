@@ -22,7 +22,7 @@
 import { Effect, Fiber, Layer, Option, Schema, Scope } from "effect"
 import { Idempotency } from "shem"
 import { ActorHost, callInput, canonicalId, executeCall, fnKey, fromJson, isImplementation, keyOfSegment, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
-import type { ActorImpl, AnyActorImpl, Address, CallInput, HostSnapshot, ActorsNeeded, ActorTypesCalled, DeclaredNeeds, Relabelled, Served, ServedTwice, ServeOptions, Transport, Wire } from "shem/provider"
+import type { ActorImpl, AnyActorImpl, Address, CallInput, HostSnapshot, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
 import { Context } from "effect"
 import { refuseUnknownKeys } from "shem/internal/function"
 import { shown } from "shem/internal/options"
@@ -69,7 +69,7 @@ const encode = toJson
 /**
  * The Worker and its Durable Object class for these actors and functions:
  *
- *     const { ShemActor, worker } = Shem.serve({ actors: [counter], functions: price })
+ *     const { ShemActor, worker } = Shem.host({ actors: [counter], functions: price })
  *     export { ShemActor }; export default worker
  */
 /** A durable timer: the wire to send, and where, at its time. */
@@ -112,7 +112,7 @@ const chunks = (s: string): Array<string> => {
 /** A snapshot's chunk's key (their count is under `hostParts`; an object from before keeps one value, `host`). */
 const hostKey = (i: number): string => `host#${i}`
 /** The object's name, as stored with each wire's write: one value (`name`), or, longer than a chunk, in chunks under
- *  `name#<i>` with their count (`nameParts`). The name holds an upsert's constructor argument as JSON, which may be over
+ *  `name#<i>` with their count (`nameParts`). The name holds an argument key's constructor argument as JSON, which may be over
  *  a KV-backed object's 128 KiB value (adversarial pass 95: every write was refused). An object's name never changes,
  *  so it is stored in one form throughout. */
 const nameKey = (i: number): string => `name#${i}`
@@ -152,23 +152,23 @@ const partKeysOf = (key: string, value: object): Array<string> => {
 /** Who sent a wire, and its place in what that object sent: a receiver applies each sender's wires once. */
 type Sent = { readonly from: string; readonly seq: number }
 
-export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
+export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // `functions`: every function the actors call (`Fn.implement` Layers, needing nothing more)
-  options: ServeOptions<As, never, unknown>,
-  // every actor type lives in this Worker's one namespace: the actor types they create or call must be served here
-  ..._check: Served<ActorsNeeded<As> | ActorTypesCalled<As> | DeclaredNeeds<As> | Relabelled<As>>) => {   // (and a native harness's tool checks)
+  options: HostOptions<As, never, unknown>,
+  // every actor type lives in this Worker's one namespace: the actor types they create or call must be hosted here
+  ..._check: HostedTogether<ActorsRequired<As> | ActorTypesCalled<As> | DeclaredRequirements<As> | Relabelled<As>>) => {   // (and a loop harness's tool checks)
   // (a key it does not read is refused: a misspelled `functions` left every function unimplemented, adversarial pass 102)
   // (and each value of the right type, refused naming its option: a functions value that is no Layer was taken, and
   // actors that are no list or options that are no object died with a TypeError naming none, pass 109)
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error(`serve: the options ${shown(options)} are not an object ({ actors, functions? })`)
-  refuseUnknownKeys("serve", options, ["actors", "functions"])
-  if (!Array.isArray(options.actors)) throw new Error(`serve: actors ${shown(options.actors)} is not a list of implementations`)
-  for (const a of options.actors as ReadonlyArray<unknown>) if (!isImplementation(a as never)) throw new Error(`serve: actors holds ${(a as { definition?: { name?: string }; name?: string } | null)?.definition?.name ?? (a as { name?: string } | null)?.name ?? shown(a)}, which is not an implementation Actor.implement made of the definition it names`)
-  if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`serve: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
+  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error(`host: the options ${shown(options)} are not an object ({ actors, functions? })`)
+  refuseUnknownKeys("host", options, ["actors", "functions"])
+  if (!Array.isArray(options.actors)) throw new Error(`host: actors ${shown(options.actors)} is not a list of implementations`)
+  for (const a of options.actors as ReadonlyArray<unknown>) if (!isImplementation(a as never)) throw new Error(`host: actors holds ${(a as { definition?: { name?: string }; name?: string } | null)?.definition?.name ?? (a as { name?: string } | null)?.name ?? shown(a)}, which is not an implementation Actor.implement made of the definition it names`)
+  if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`host: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
   const impls = new Map((options.actors as unknown as ReadonlyArray<ActorImpl<any, any, any, any>>).map((a) => [a.definition.name, a]))
-  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`serve: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
-  // an actor type is served once (a second implementation would never run)
-  if (impls.size !== options.actors.length) throw new Error(`serve: an actor type is listed twice (${options.actors.map((a) => a.definition.name).join(", ")})`)
+  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`host: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
+  // an actor type is hosted once (a second implementation would never run)
+  if (impls.size !== options.actors.length) throw new Error(`host: an actor type is listed twice (${options.actors.map((a) => a.definition.name).join(", ")})`)
   const functions = (options.functions ?? Layer.empty) as Layer.Layer<never>
   // function names implemented from another definition than the actors request (known once the Layer is built)
   let refusedNames: ReadonlySet<string> = new Set()
@@ -237,7 +237,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
     }
     /** `alarmAtMost`, and while the storage refuses the alarm, tried again from memory, backing off (up to 40 tries,
      *  about 3 min): the alarm is what sends a held outbox again and checks on running function calls, and nothing else
-     *  wakes this object for them (a refused alarm only logged left a forgotten request held for ever, adversarial pass
+     *  wakes this object for them (a refused alarm only logged left a triggered request held for ever, adversarial pass
      *  110). Set during an alarm, the alarm's end sets it instead. */
     private armAtMost(due: number, tries = 0): void {
       this.alarmAtMost(due).catch((e) => {
@@ -325,7 +325,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
       this.chain = next.then(() => undefined, () => undefined)
       return next
     }
-    /** The actor's host: running, restored, or started (an upsert, or a created
+    /** The actor's host: running, restored, or started (an actor for an argument, or a created
      *  actor's init); undefined for a created id that was never created. */
     private async load(name: string, first: Wire): Promise<ActorHost | undefined> {
       if (this.host) return this.host
@@ -334,7 +334,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (!impl) throw new Error(`no actor type ${actor}`)
       const id = { actor: actor!, key: rest.join("/") }
       const saved = await this.readHost()
-      if (!saved && !id.key.startsWith("upsert:") && first.t !== "init") return undefined
+      if (!saved && !id.key.startsWith("arg:") && first.t !== "init") return undefined
       // a creation is recorded before its start is tried: an actor that cannot start was still created
       // (a record the storage refuses is no failed start: the wire is refused, below, adversarial pass 110)
       if (!saved && first.t === "init") { try { await this.state.storage.put("created", true) } catch (e) { throw new WriteRefused(e) } }
@@ -459,7 +459,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
       this.named ??= name
       const out = await this.serial(async (): Promise<ReadonlyArray<PendingSend | { readonly seq?: undefined; readonly to: Address; readonly wire: Wire }>> => {
         // a wire of that sender's applied already (each sender's wires come in the order sent: a lower number is one)
-        // (under a digest of the sender's name, whose upsert key may be longer than a key may be, adversarial pass 94;
+        // (under a digest of the sender's name, whose argument key may be longer than a key may be, adversarial pass 94;
         // the key before, the name itself, read and then deleted where it was stored)
         const fromKey = sent ? `from:${await sha256(sent.from)}` : undefined
         // (tried whatever its length: a SQLite-backed object stored keys over a KV-backed one's 2 KiB; a storage that
@@ -476,7 +476,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
           return woke
         }
         let host: ActorHost | undefined, why = "never created"
-        // an actor whose constructor (or upsert key) does not work does not exist either
+        // an actor whose constructor (or argument key) does not work does not exist either
         try { host = await this.load(name, wire) } catch (e) {
           // (but a creation whose record the storage refused is refused as a turn is, below: taken for a start that
           // failed, its wire was dropped, and the actor never came to exist, adversarial pass 110)
@@ -539,7 +539,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
           // a write the storage refuses (still too large, full, busy): the actor goes back to what is stored (restored by
           // the next wire, as after an eviction), so its memory never runs ahead of its storage; an invocation a caller
           // waits on is answered, interrupted, as one to an actor that cannot start; any other wire (an element, an end,
-          // a timer's, a forgotten request) is refused to its sender, which keeps it and sends it again (dropped, a
+          // a timer's, a triggered request) is refused to its sender, which keeps it and sends it again (dropped, a
           // timer's end or a function's answer was lost and its actor waited for ever, adversarial pass 108; and a
           // refused timer or alarm left the actor in memory ahead of its storage)
           this.host = undefined
@@ -647,7 +647,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
           // (a watchdog alarm while it runs: an eviction loses the call with this object's memory, and the alarm wakes
           // the object, whose restored actor runs it again, adversarial pass 103)
           if (!this.alarming) this.armAtMost(Date.now() + WATCHDOG)
-          // (a name implemented from another definition than these actors request is not served: as `host` refuses it)
+          // (a name implemented from another definition than these actors request is not hosted: as `host` refuses it)
           // (a functions Layer that fails to build serves nothing: the call is answered, and the next one builds again)
           const ctx = await this.functionContext().catch((e) => { console.error("the functions Layer failed to build:", e); this.context = undefined; return undefined })
           const svc = ctx === undefined || refusedNames.has(wire.name) ? Option.none() : Context.getOption(ctx, fnKey(wire.name))
@@ -677,9 +677,9 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
     private async call(name: string, method: string, argument: unknown, idempotencyKey?: string, signal?: AbortSignal, async = false): Promise<Response> {
       const [actor, ...rest] = name.split("/")
       const impl = impls.get(actor!)!
-      // an actor exists once created; only an upsert key brings one into being (a key of neither form names none)
+      // an actor exists once created; only an argument key brings one into being (a key of neither form names none)
       // (one created whose start failed is answered as its calls are: interrupted, below, not 404)
-      if (!rest.join("/").startsWith("upsert:") && !this.host && (await this.state.storage.get("host")) === undefined && (await this.state.storage.get("hostParts")) === undefined && (await this.state.storage.get("created")) === undefined)
+      if (!rest.join("/").startsWith("arg:") && !this.host && (await this.state.storage.get("host")) === undefined && (await this.state.storage.get("hostParts")) === undefined && (await this.state.storage.get("created")) === undefined)
         return new Response(JSON.stringify({ error: "no such actor" }), { status: 404, headers: { "content-type": "application/json" } })
       const m = methodOf(impl.definition, method)
       const streams = m.schemas.yields.ast._tag !== "Never"
@@ -779,6 +779,6 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>>(
   }
   // an actor type listed twice (only one would run): the result is not the Worker (checked in the result,
   // not the arguments, so a generic helper's names, not known there, still serve; it throws, too)
-  return { ShemActor, worker } as unknown as [ServedTwice<As>] extends [never] ? { readonly ShemActor: typeof ShemActor; readonly worker: typeof worker }
-    : { readonly "an actor type is listed twice": ServedTwice<As> }
+  return { ShemActor, worker } as unknown as [TwiceHosted<As>] extends [never] ? { readonly ShemActor: typeof ShemActor; readonly worker: typeof worker }
+    : { readonly "an actor type is listed twice": TwiceHosted<As> }
 }

@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV85-CF1: decision 267 has an alarm cut off mid-send (evicted, killed) send its stored outbox when the runtime
 // runs it again. But before it writes and sends anything, the alarm sets the object's alarm for the next timer still
 // ahead (shem-cloudflare.ts \`alarm\`: \`if (next !== undefined) await this.state.storage.setAlarm(...)\`, inside the
@@ -27,7 +27,7 @@ const tally = Actor.implement(Tally)({ state: Schema.Number, init: () => 0, meth
 const Many = Actor.define("many85", { methods: { go: { argument: { n: Schema.Number, t: Schema.Number, late: Schema.Number }, result: Schema.Number } } })
 const many = Actor.implement(Many)({
   methods: {
-    go: Child.invocation(Many.methods.go, {
+    go: Child.callee(Many.methods.go, {
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, late: Schema.Number, done: Schema.Number }),
       init: ({ n, t, late }) => ({ n, t, late, done: 0 }),
       children: { ties: Child.many(Timer.Sleep), late: Child.one(Timer.Sleep) },
@@ -35,13 +35,13 @@ const many = Actor.implement(Many)({
         start: ({ state, call }) => [call("late", { millis: state.late }), ...Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) }))],
         done: {
           late: ({ state, succeed }) => [succeed(state.done)],
-          ties: ({ state, client }) => ({ state: { ...state, done: state.done + 1 }, do: [client(Actor.upsert(Tally)()).bump().forget()] })
+          ties: ({ state, request }) => ({ state: { ...state, done: state.done + 1 }, do: [request(Actor.idFor(Tally)()).bump().trigger()] })
         }
       }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [many, tally] })
+const { ShemActor, worker } = host({ actors: [many, tally] })
 export { ShemActor }
 export default worker
 `
@@ -71,7 +71,7 @@ const post = async (mf, path, body, ms = 5000) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV85-CF1 an alarm cut off mid-send, with a later timer pending, still sends its moved timers when run again", async () => {
-  const key = encodeURIComponent("upsert:")
+  const key = encodeURIComponent("arg:")
   const N = 2000
   // (cut off while the alarm delivers the 1.5 s sleeps; the 600 s sleep is still ahead)
   for (const cut of [2500, 3000]) {

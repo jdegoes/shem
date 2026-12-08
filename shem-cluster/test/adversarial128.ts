@@ -1,8 +1,8 @@
 /**
  * Adversarial checks, pass 128, on Effect Cluster (run time, under decision 297): decision 320's twin definitions
  * (two definitions of one name that agree on JSON, each side reading values through its own Schemas) where an actor
- * is the caller: an actor's child calling a function whose definition differs from the published one (its argument,
- * yields and received elements), and an actor's child upserting, creating and calling an actor through a twin; and
+ * is the caller: an actor's child calling a function whose definition differs from the registered one (its argument,
+ * yields and received elements), and an actor's child getting-or-creating, creating and calling an actor through a twin; and
  * Effect code creating through a twin (`Provider.start` with the caller's definition). Each value must reach the
  * callee as a value of its own Schema, and come back as one of the caller's.
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
@@ -21,7 +21,7 @@ const check = <R>(name: string, body: Effect.Effect<void, unknown, R>) => Effect
 })
 const expect = (what: string, got: unknown, want: unknown) => got === want ? Effect.void : Effect.fail(new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`))
 
-// the published function's definition: a string argument, string elements both ways
+// the registered function's definition: a string argument, string elements both ways
 const Heard = Fn.define("adv128cheard", { argument: Schema.String, receives: Schema.String, yields: Schema.String, result: Schema.String })
 // the caller's: the same JSON, read as numbers
 const Sent = Fn.define("adv128cheard", { argument: Schema.NumberFromString, receives: Schema.NumberFromString, yields: Schema.NumberFromString, result: Schema.String })
@@ -31,10 +31,10 @@ const heard = Fn.implement(Heard)((a) => Ch.concatWith(Ch.fromIterable([a]), () 
 const Caller = Actor.define("adv128ccaller", { methods: { go: { result: Schema.String } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    go: Child.invocation(Caller.methods.go, {
+    go: Child.callee(Caller.methods.go, {
       state: Schema.String, init: () => "",
       children: {
-        h: Child.one(Child.request(Sent, {
+        h: Child.one(Child.caller(Sent, {
           emit: Schema.String,
           on: {
             start: ({ callee, send }) => [send(callee, 1), send(callee, 0)],
@@ -43,7 +43,7 @@ const caller = Actor.implement(Caller)({
         }))
       },
       on: {
-        start: ({ client }) => [client(Sent)(9)],
+        start: ({ request }) => [request(Sent)(9)],
         yielded: { h: ({ state, input }) => ({ state: `${state}y:${input.value};` }) },
         done: { h: ({ state, input, succeed }) => [succeed(input.ok ? `${state}r:${input.result}` : `${state}failed`)] }
       }
@@ -61,11 +61,11 @@ const made = Actor.implement(Made)({ state: Schema.String, init: (s) => s,
 const Maker = Actor.define("adv128cmaker", { methods: { up: { result: Schema.String }, cr: { result: Schema.String } } })
 const maker = Actor.implement(Maker)({
   methods: {
-    up: Child.invocation(Maker.methods.up, {
+    up: Child.callee(Maker.methods.up, {
       children: { w: Child.one(Asked.methods.what) },
-      on: { start: ({ call }) => [call("w", 3, Actor.upsert(Asked)(4))], done: { w: ({ input, succeed }) => [succeed(input.ok ? `${typeof input.result} ${input.result}` : "failed")] } }
+      on: { start: ({ call }) => [call("w", 3, Actor.idFor(Asked)(4))], done: { w: ({ input, succeed }) => [succeed(input.ok ? `${typeof input.result} ${input.result}` : "failed")] } }
     }),
-    cr: Child.invocation(Maker.methods.cr, {
+    cr: Child.callee(Maker.methods.cr, {
       children: { c: Child.one(Actor.create(Asked)), w: Child.one(Asked.methods.what) },
       on: {
         start: ({ call }) => [call("c", 5)],
@@ -79,7 +79,7 @@ const maker = Actor.implement(Maker)({
 })
 
 const env = Layer.mergeAll(
-  ShemProvider.host(caller).pipe(Layer.provide(ShemProvider.remote({ functions: [Sent] })), Layer.provide(ShemProvider.publish(Heard)), Layer.provide(heard)),
+  ShemProvider.host(caller).pipe(Layer.provide(ShemProvider.remote({ functions: [Sent] })), Layer.provide(ShemProvider.register(Heard)), Layer.provide(heard)),
   ShemProvider.host(maker).pipe(Layer.provide(ShemProvider.remote({ actors: [Asked] })), Layer.provideMerge(ShemProvider.host(made))),
   ShemProvider.remote({ actors: [Asked] }).pipe(Layer.provideMerge(ShemProvider.host(made)))
 ).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore), Layer.provide(Logger.layer([])))
@@ -87,7 +87,7 @@ const env = Layer.mergeAll(
 const program = Effect.gen(function* () {
   yield* check("ADV128C-1 an actor's child calling a function through a twin definition: the callee hears its argument and each element as its own strings, the caller its yields as its numbers",
     Effect.flatMap(Actor.client(Caller)().go(), (s) => expect("go", s, `y:number 9;r:string "9";string "1";`)))
-  yield* check("ADV128C-2 an actor's child upserting and calling an actor through a twin definition",
+  yield* check("ADV128C-2 an actor's child getting-or-creating and calling an actor through a twin definition",
     Effect.flatMap(Actor.client(Maker)().up(), (s) => expect("up", s, "number 415")))
   yield* check("ADV128C-3 an actor's child creating and calling an actor through a twin definition",
     Effect.flatMap(Actor.client(Maker)().cr(), (s) => expect("cr", s, "number 515")))

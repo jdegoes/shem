@@ -39,10 +39,10 @@ interruption) and leaves the actor as stored.
 
 ```ts
 // src/worker.ts
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 import { counter, desk, price } from "./app.js"
 
-const { ShemActor, worker } = serve({
+const { ShemActor, worker } = host({
   actors: [counter, desk], functions: price })
 export { ShemActor }
 export default worker
@@ -50,18 +50,18 @@ export default worker
 
 Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 
-`serve`'s types check the program is whole: `functions` must implement
+`host`'s types check the program is whole: `functions` must implement
 every function the actors call (and need nothing more), and every actor
 type they create or call must be among `actors`, since every actor type
-lives in this Worker's one namespace (`src/serve-types.ts`,
-`src/serve2-types.ts` and `src/serve3-types.ts` hold the checks). A call
-an actor forgets (`.forget()`, with no child to await it) leaves no trace
+lives in this Worker's one namespace (`src/host-types.ts`,
+`src/host2-types.ts` and `src/host3-types.ts` hold the checks). A call
+an actor triggers (`.trigger()`, with no child to await it) leaves no trace
 in its types, and neither does a harness's workspace (constructor data,
-an id or null), so serve the actor types such calls reach yourself:
+an id or null), so host the actor types such calls reach yourself:
 `Workspace.files` beside a harness whose instances have a workspace.
 
 `POST /call` takes `{ actor, key, method, argument }`: the key is the
-actor id's key (`upsert:<argument as JSON>`, respelled canonically), the
+actor id's key (`arg:<argument as JSON>`, respelled canonically), the
 argument the method's argument as JSON. It answers like Shem's
 `Http.handler`: 400 for a body or argument that does not decode or a key
 that does not match the constructor, 404 for an unknown actor, method or
@@ -82,7 +82,7 @@ npm install && npm test   # type-check, esbuild bundle, then Miniflare
 ```
 
 The Miniflare checks cover state, functions, actor-to-actor requests,
-alarms, NDJSON streams, a harness (its model turns are streaming function
+alarms, NDJSON streams, a harness (its model steps are streaming function
 calls), recovery (a process killed mid-call; a new
 one over the same storage re-runs the call, at least once, same key), and
 the Worker's statuses, and a harness with a workspace (`Workspace.files`,

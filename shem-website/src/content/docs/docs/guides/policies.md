@@ -1,6 +1,6 @@
 ---
 title: Policies and interception
-description: Retries, timeouts, budgets, timers, interceptors and permissions for functions and model turns.
+description: Retries, timeouts, budgets, timers, interceptors and permissions for functions and model steps.
 ---
 
 Policies govern how calls run without changing what they mean: how often
@@ -11,7 +11,7 @@ implementations, because that is where side effects happen.
 ```ts
 yield* p({ item: "tea" }).pipe(Policy.retry(Schedule.recurs(3))) // derived keys
 const slow = Fn.implement(Slow)(run, { timeout: "20 millis", retry })
-model.pipe(Model.withBudget({ resource: "llm-turns", perTurn: 1 })) // turns spend
+model.pipe(Model.withBudget({ resource: "llm-steps", perStep: 1 })) // steps spend
 ```
 
 ## Retries
@@ -62,14 +62,14 @@ const budget = yield* Budget.Budget
 yield* budget.spend("llm-tokens", 600)
 ```
 
-`Model.withBudget({ resource, perTurn })` makes each model turn spend
-`perTurn` of `resource`. A turn that cannot spend fails, and the harness
+`Model.withBudget({ resource, perStep })` makes each model step spend
+`perStep` of `resource`. A step that cannot spend fails, and the harness
 prompt fails with `"budget exceeded"`:
 
 ```ts
 Model.languageModel.pipe(
-  Model.withBudget({ resource: "llm-turns", perTurn: 1 }),
-  Layer.provide(Budget.memory({ "llm-turns": 20 })))
+  Model.withBudget({ resource: "llm-steps", perStep: 1 }),
+  Layer.provide(Budget.memory({ "llm-steps": 20 })))
 ```
 
 On Golem, `budget` provides the same service over Golem's quota tokens;
@@ -83,7 +83,7 @@ child request:
 
 ```ts
 children: { timeout: Child.one(Timer.Sleep) },
-// then client(Timer.Sleep)({ millis: 5000 }); its outcome is done.timeout
+// then request(Timer.Sleep)({ millis: 5000 }); its outcome is done.timeout
 ```
 
 On a durable provider, each sleep is a durable timer that fires after a
@@ -119,16 +119,16 @@ const checked = Fn.intercept(Price, ({ item }, next) =>
   Effect.tap(next, (n) => Effect.log(item, n)))(price)
 ```
 
-A model's turns are the function `Model.Turn`, so they intercept the same
-way. A turn streams, so its `next` is a Channel:
+A model's steps are the function `Model.Step`, so they intercept the same
+way. A step streams, so its `next` is a Channel:
 
 ```ts
-const counted = Fn.intercept(Model.Turn, (_argument, next) =>
-  Ch.unwrap(Effect.as(Effect.log("a turn"), next)))(model)
+const counted = Fn.intercept(Model.Step, (_argument, next) =>
+  Ch.unwrap(Effect.as(Effect.log("a step"), next)))(model)
 ```
 
 A client-side interceptor keeps the client's type. Its calls need what the
-client's need, plus what the interceptor's own effects need:
+client's requirement, plus what the interceptor's own Effects need:
 
 ```ts
 const logged = Fn.intercept(Fn.client(Price), (argument, next) =>
@@ -153,7 +153,7 @@ through. `Actor.interceptAll`'s interceptor is parametric in the
 message, so each message keeps its own result type: it may observe the
 message, as above, but changes an answer only by its tag, with a cast.
 An intercepted call that answers one value keeps `trigger` and
-`schedule`, which run the intercepted call in this process. It has no
+`triggerAt`, which run the intercepted call in this process. It has no
 `submit`, because a receipt names an invocation of the actor, and the
 interceptor is not one.
 
@@ -222,15 +222,15 @@ The laws, checked in `test/intercept-server.ts`:
 
 ## Permissions
 
-`Actor.requirements(impl)` reads what an actor implementation may do:
+`Actor.permissions(impl)` reads what an actor implementation may do:
 `{ functions, calls, creates, core }`. Use it to review or grant
 permissions.
 
 ## Options objects refuse unknown keys
 
-Shem's options objects (`Harness.native`'s, a policy, `Model.withBudget`'s,
+Shem's options objects (`Harness.loop`'s, a policy, `Model.withBudget`'s,
 `Http.provider`'s, `ShemProvider.remote`'s, the HMAC helpers', Cloudflare's
-`serve`) refuse a key they do not read. The error names the key and the
+`host`) refuse a key they do not read. The error names the key and the
 key it may be a misspelling of. A variable passes TypeScript's excess-key
 check, and the key would otherwise be silently ignored.
 

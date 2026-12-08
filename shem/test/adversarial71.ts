@@ -55,7 +55,7 @@ const adv1 = check("ADV71-1 a one-turn method whose result is void | undefined (
 }) as never)
 
 // ---------------------------------------------------------------- ADV71-2
-// (Found by the type pass.) A native harness's unbound method tool (`Actor.tool(Approver.methods.approve)`) is bound
+// (Found by the type pass.) A loop harness's unbound method tool (`Actor.tool(Approver.methods.approve)`) is bound
 // per instance by its constructor's `bindings`, which nothing checked: bound to an actor of another type with a
 // method of that name (a vault's `approve`), the call ran the vault's method and the model heard its answer. The
 // bound form (`Actor.tool(m, { to })`) is refused by the types; a binding is constructor data, checked when called.
@@ -68,12 +68,12 @@ const vault71 = Actor.implement(Vault71)({ state: Schema.Number, init: () => 0, 
 const model71 = Model.scripted((a) => a.messages.some((m) => m.role === "tool") ? { text: "done" } : { text: "", calls: [{ id: "c1", name: "approve", params: { request: "wire $1M" } }] })
 const adv2 = check("ADV71-2 a harness's unbound method tool bound to an actor of another type is refused, not run on it", Effect.gen(function* () {
   const ran = yield* Effect.gen(function* () {
-    const vault = Actor.upsert(Vault71)()
+    const vault = Actor.idFor(Vault71)()
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null, bindings: { approve: vault } })
     yield* Ch.runDrain(h.prompt({ text: "go" }))
     return yield* Actor.client(Vault71)().count()
   }).pipe(Effect.provide(Layer.mergeAll(
-    ShemProvider.host(Harness.native({ tools: [Actor.tool(Approver71.methods.approve)], workspaceTools: false })).pipe(Layer.provide(model71)),
+    ShemProvider.host(Harness.loop({ tools: [Actor.tool(Approver71.methods.approve)], workspaceTools: false })).pipe(Layer.provide(model71)),
     ShemProvider.host(approver71), ShemProvider.host(vault71)).pipe(Layer.provideMerge(ShemProvider.memory))))
   assert.equal(ran, 0)
 }) as never)

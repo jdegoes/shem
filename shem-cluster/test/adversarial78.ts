@@ -24,7 +24,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const Stuck = Actor.define("adv78cstuck", { methods: { go: { result: Schema.Int }, kill: { result: Schema.Number } } })
 const stuck = Actor.implement(Stuck)({
   methods: {
-    go: Child.invocation(Stuck.methods.go, { on: { stopping: ({ succeed }: any) => [succeed(1.5)] } } as never),
+    go: Child.callee(Stuck.methods.go, { on: { stopping: ({ succeed }: any) => [succeed(1.5)] } } as never),
     kill: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h: any) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
 } as never)

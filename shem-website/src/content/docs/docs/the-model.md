@@ -68,7 +68,7 @@ runtime reports about the actor and its children: it started, an element
 arrived, a child ended.
 
 In each turn the actor decides, then evolves its state, then produces
-effects. Implementations are pure: the invocations they request happen
+outputs. Implementations are pure: the invocations they request happen
 outside them, in functions and in other actors.
 
 ## Actors and ids
@@ -101,7 +101,7 @@ do not name it.
 | argument | The one value an invocation starts with |
 | element | One streamed value before the end |
 | result, error, interruption | The three ways an invocation ends |
-| turn | One input processed: decide, evolve, effects |
+| turn | One input processed: decide, evolve, outputs |
 | message, signal | The two kinds of input a turn processes |
 | request | What an actor emits in a turn to invoke something outside it |
 | child actor | Part of an actor's state that is itself an actor |

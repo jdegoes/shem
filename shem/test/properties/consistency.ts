@@ -9,8 +9,8 @@
  * - where: TestRuntime, memory, memory-durable (the persistent provider over a map store), SQLite, SQLite restarted
  *   (the provider rebuilt over its store while messages are in flight), Http (`Http.provider` over `Http.handler`,
  *   over memory-durable), Http jitter (0 to 20 ms of network delay per request);
- * - kind: call, trigger, schedule (past, now, 60 ms ahead), submit (attached), a handler's request, a handler's
- *   forgotten request, a timer of the actor's own, a stream's element, a function's answer;
+ * - kind: call, trigger, triggerAt (past, now, 60 ms ahead), submit (attached), a handler's request, a handler's
+ *   triggered request, a timer of the actor's own, a stream's element, a function's answer;
  * - concurrency: one sender with every message in flight, k senders, the actor sending to itself, mixed;
  * - turn: a one-turn method, a multi-turn invocation, a turn that throws, a turn whose snapshot the store refuses.
  *
@@ -86,7 +86,7 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
 const onTestRuntime = (c: Case): Effect.Effect<Observed> => quiet(Effect.gen(function* () {
   const rt = (new TestRuntime().register(cons as never).register(src as never).register(relay as never) as any).provide(Echo, ({ id }: { id: string }) => ({ ok: true, result: id }))
   const r = `t${++runs}`
-  const id = Actor.upsert(Cons)({ r })
+  const id = Actor.idFor(Cons)({ r })
   const heard: Record<string, any> = {}
   const fibers: Array<[Msg, Fiber.Fiber<unknown, unknown>]> = []
   const mc = Actor.methodClient(Cons)(rt.messageClient(Cons, id)) as any
@@ -99,7 +99,7 @@ const onTestRuntime = (c: Case): Effect.Effect<Observed> => quiet(Effect.gen(fun
   }
   const relayOut = { replies: [] as Array<ReadonlyArray<string>>, failed: 0 }
   const relayFibers: Array<Fiber.Fiber<unknown, unknown>> = []
-  for (const [n, sends] of relaySends(c)) relayFibers.push(Effect.runFork((Actor.methodClient(Relay)(rt.messageClient(Relay, Actor.upsert(Relay)({ r, n }))) as any).go({ sends }) as Effect.Effect<unknown, unknown>))
+  for (const [n, sends] of relaySends(c)) relayFibers.push(Effect.runFork((Actor.methodClient(Relay)(rt.messageClient(Relay, Actor.idFor(Relay)({ r, n }))) as any).go({ sends }) as Effect.Effect<unknown, unknown>))
   for (let i = 0; i < 40; i++) { rt.run(); rt.advance(1) }
   for (const [m, f] of fibers) {
     const x = yield* Fiber.await(f)
@@ -148,7 +148,7 @@ else finish(Effect.gen(function* () {
     cov, rows,
     (row) => {
       const where = row["where"] as Where
-      const can = (k: Kind) => !(where.startsWith("Http") && k === "submit") && !(where === "TestRuntime" && k.startsWith("schedule") && false)
+      const can = (k: Kind) => !(where.startsWith("Http") && k === "submit") && !(where === "TestRuntime" && k.startsWith("triggerAt") && false)
       return { where, c: caseOf(r, { kind: row["kind"] as Kind, concurrency: row["concurrency"] as Concurrency, turn: row["turn"] as Turn }, can, fast ? 4 : 6) }
     },
     ({ where, c }) => check(where, c),

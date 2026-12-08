@@ -12,7 +12,7 @@
  *   calls; `retry` on a function implementation for its own failures.
  *   Golem can convert its configured schedules into Effect's.
  *
- * Budgets (`Budget`) and permissions (`Actor.requirements`) are separate
+ * Budgets (`Budget`) and permissions (`Actor.permissions`) are separate
  * capabilities.
  */
 import { Duration, Effect, Option, Schedule } from "effect"

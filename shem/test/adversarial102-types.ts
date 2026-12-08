@@ -70,12 +70,12 @@ export const sharedNumericName102 = () => {
   // @ts-expect-error the child "1" shares its name with the method 1, handled by an invocation child
   const a = Actor.implement(A)({
     children: { "1": Child.one(F) },
-    methods: { "1": Child.invocation(A.methods[1], { on: { start: ({ succeed }) => [succeed(1)] } }) }
+    methods: { "1": Child.callee(A.methods[1], { on: { start: ({ succeed }) => [succeed(1)] } }) }
   })
   // @ts-expect-error the same, spelled the other way
   const b = Actor.implement(A)({
     children: { "1": Child.one(F) },
-    methods: { 1: Child.invocation(A.methods[1], { on: { start: ({ succeed }) => [succeed(1)] } }) }
+    methods: { 1: Child.callee(A.methods[1], { on: { start: ({ succeed }) => [succeed(1)] } }) }
   })
   return [a, b]
 }

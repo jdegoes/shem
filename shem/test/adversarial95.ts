@@ -17,7 +17,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 
 // ---------------------------------------------------------------- ADV95-1
 // Found by the arrivals property suite (seed pass95-26204, SHEM_PROPERTY_RUNS=300): "Http.provider in front of
-// Http.handler", "a native harness's tools", "Fn.toolkit's handlers" and "Mcp.serve, then Mcp.tools" each failed with
+// Http.handler", "a loop harness's tools", "Fn.toolkit's handlers" and "Mcp.serve, then Mcp.tools" each failed with
 // argument Schema.Union([Struct({ f0: optional(String) }), Struct({ f0: optional(Undefined), f1: String })]) = { f1: "" }:
 // the implementation received {}, memory's direct call { f1: "" }.
 // The guide says values cross the wire "as their Schema's JSON, exactly", listing -0 and inner brands as the only

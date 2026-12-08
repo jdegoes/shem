@@ -32,11 +32,11 @@
  * reserves it on the environment's quota resource of that name (declared
  * in `golem.yaml`, `resourceDefaults`) and commits it; a rejected
  * reservation is `BudgetExceeded`. Provide it to function implementations
- * served here (it uses the Golem host services the worker has). Golem has
+ * hosted here (it uses the Golem host services the worker has). Golem has
  * no read of what is left, so `remaining` is `None`. Amounts are whole
  * units (quota tokens count in integers): a fraction is rounded up.
  */
-// (it needs Golem's QuotaClient, which `serve` provides function Layers: provided elsewhere, it does not compile;
+// (it needs Golem's QuotaClient, which `host` provides function Layers: provided elsewhere, it does not compile;
 // the SDK does not export the service's type, but its quota operations carry it)
 export type QuotaClient = Effect.Services<ReturnType<typeof Quota.commit>>
 export const budget: Layer.Layer<Budget.Budget, never, QuotaClient> = Layer.effect(Budget.Budget, Effect.map(Effect.context<QuotaClient>(), (host) => ({
@@ -66,7 +66,7 @@ import { Agents, defineAgent, Http, HttpRouter, method, Principal, Quota, Retry,
 import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Budget, Idempotency, Timer } from "shem"
 import { ActorHost, callInput, canonicalId, canonicalKey, executeCall, fnKey, fromJson as decodeJson, isImplementation, keyOfSegment, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson } from "shem/provider"
-import type { ActorImpl, AnyActorImpl, Address, DeclaredNeeds, HostSnapshot, Relabelled, Served, ServeOptions, Transport, Wire } from "shem/provider"
+import type { ActorImpl, AnyActorImpl, Address, DeclaredRequirements, HostSnapshot, Relabelled, HostedTogether, HostOptions, Transport, Wire } from "shem/provider"
 import { refuseUnknownKeys } from "shem/internal/function"
 
 const pascal = (s: string) => s.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("")
@@ -127,7 +127,7 @@ const sha256 = (text: string): string => {
   }
   return h.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("")
 }
-/** The most bytes Golem takes in an agent id (`ShemWorkspace("upsert:{\"name\":...}")`). */
+/** The most bytes Golem takes in an agent id (`ShemWorkspace("arg:{\"name\":...}")`). */
 const MAX_AGENT_ID = 512
 /**
  * The key of the agent an actor's key names: the key itself, or, for one whose agent id Golem would refuse as too
@@ -205,7 +205,7 @@ type State = typeof State.Type
  * worker agent: every function the actors call (the types check it),
  * needing at most Golem's host services, provided per call (provide
  * others, `budget` say, before passing them). Actors they create may be
- * served by another component.
+ * hosted by another component.
  */
 /** The host services Golem's dispatcher provides to agent code (`RetryClient`,
  *  `QuotaClient`, ...): the SDK does not export their union, but its router's
@@ -217,7 +217,7 @@ export type GolemHostServices = Exclude<Effect.Services<NonNullable<HttpRouter.O
  *  A plain `string` is checked when the component loads. */
 export type MountPath<H extends string> = string extends H ? H
   : H extends unknown ? H extends `${string}{${string}` ? { readonly "a router's mount path takes no {variable} segment": H } : Http.ValidMountPath<H> : never
-export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H extends string = never>(options: ServeOptions<As, GolemHostServices> & {
+export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H extends string = never>(options: HostOptions<As, GolemHostServices> & {
   /** This component's name among several serving Shem (it scopes the
    *  helper agents: `ShemCall` becomes `Shem<Scope>Call`). */
   readonly scope?: string
@@ -227,9 +227,9 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H exte
    *  Deploy the router in `golem.yaml` (`httpApi.deployments`). A literal
    *  path is checked (`MountPath`); a helper generic over the path takes a `string`. */
   readonly http?: MountPath<H>
-}, ..._check: Served<DeclaredNeeds<As> | Relabelled<As>>) => {   // (a native harness's tool checks; an actor type listed twice is refused when it runs)
+}, ..._check: HostedTogether<DeclaredRequirements<As> | Relabelled<As>>) => {   // (a loop harness's tool checks; an actor type listed twice is refused when it runs)
   // (a key it does not read is refused: a misspelled `http` or `scope` served no router, decision 286)
-  refuseUnknownKeys("serve", options, ["actors", "functions", "scope", "http"])
+  refuseUnknownKeys("host", options, ["actors", "functions", "scope", "http"])
   const prefix = "Shem" + pascal(options.scope ?? "")
   const helper = { call: `${prefix}Call`, fn: `${prefix}Function`, inbox: `${prefix}Inbox` }
   const agents = new Map<string, any>()
@@ -241,33 +241,33 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H exte
   const inboxOf = (typeName: string) => inboxes.get(typeName) ?? (inboxes.set(typeName, inboxAgent(typeName)), inboxes.get(typeName))
   /** The streaming methods of each actor type: their callers get elements. */
   const streaming = new Map<string, ReadonlySet<string>>()
-  /** A key from outside, respelled canonically for actor types served here
+  /** A key from outside, respelled canonically for actor types hosted here
    *  (the same constructor argument reaches the same agent however it was spelled). */
-  const served = new Map(options.actors.map((a) => [a.definition.name as string, a.definition]))
-  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`serve: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
-  // an actor type is served once (a second implementation would never run)
-  if (served.size !== options.actors.length) throw new Error(`serve: an actor type is listed twice (${options.actors.map((a) => a.definition.name).join(", ")})`)
-  // two actor types whose Golem agent names are one cannot both be served: Golem compares names in kebab-case
+  const hosted = new Map(options.actors.map((a) => [a.definition.name as string, a.definition]))
+  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`host: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
+  // an actor type is hosted once (a second implementation would never run)
+  if (hosted.size !== options.actors.length) throw new Error(`host: an actor type is listed twice (${options.actors.map((a) => a.definition.name).join(", ")})`)
+  // two actor types whose Golem agent names are one cannot both be hosted: Golem compares names in kebab-case
   // (counter and Counter, abc and ABC or a-b-c), and an actor type may not take a helper agent's name (call, function,
   // inbox, function-input, http: `Shem<Scope>Call` and the others; adversarial pass 83, Golem refused the component)
   const agentNames = new Map<string, string>()
   for (const h of [helper.call, helper.fn, helper.inbox, `${prefix}FunctionInput`, `${prefix}Http`]) agentNames.set(kebabName(h), `Shem's helper agent ${h}`)
-  for (const name of served.keys()) {
+  for (const name of hosted.keys()) {
     const other = agentNames.get(kebabName(agentName(name)))
-    if (other !== undefined) throw new Error(`serve: the actor type ${name} has the Golem agent name of ${other.startsWith("Shem's") ? other : `the actor type ${other}`} (${agentName(name)}: Golem compares agent names in kebab-case, ${kebabName(agentName(name))})`)
+    if (other !== undefined) throw new Error(`host: the actor type ${name} has the Golem agent name of ${other.startsWith("Shem's") ? other : `the actor type ${other}`} (${agentName(name)}: Golem compares agent names in kebab-case, ${kebabName(agentName(name))})`)
     agentNames.set(kebabName(agentName(name)), name)
   }
   /** An outside call's key and argument, or what is wrong with them (answered, not a trap). */
   // (an argument left out goes as its Schema writes undefined, as Cloudflare's router sends it: for one whose values
   // include null too, `{"$undefined":true}`, not null, decision 257)
   const prepare = (actor: string, key: string, method: string, argument: string): { readonly key: string; readonly argument: unknown } | { readonly error: string } => {
-    // (an actor type not served here: no argument at all, which the serving agent's host writes through its own
+    // (an actor type not hosted here: no argument at all, which the serving agent's host writes through its own
     // Schema, decision 258)
-    const leftOut = () => { const d = served.get(actor); return d && Object.hasOwn(d.methods, method) ? encodeJson(methodOf(d, method).schemas.argument, undefined) : undefined }
+    const leftOut = () => { const d = hosted.get(actor); return d && Object.hasOwn(d.methods, method) ? encodeJson(methodOf(d, method).schemas.argument, undefined) : undefined }
     try { return { key: keyOf(actor, key), argument: argument === "" ? leftOut() : JSON.parse(argument) } }
     catch (e) { return { error: `the key or argument does not decode: ${String(e)}` } }
   }
-  const keyOf = (actor: string, key: string) => { const d = served.get(actor); return d ? canonicalId(d, { actor, key }).key : canonicalKey(key) }
+  const keyOf = (actor: string, key: string) => { const d = hosted.get(actor); return d ? canonicalId(d, { actor, key }).key : canonicalKey(key) }
   const functions = (options.functions ?? Layer.empty) as Layer.Layer<unknown>
 
   /** Perform a host's outgoing wires: triggers, schedules, promise completions. */
@@ -280,7 +280,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H exte
       case "actor": {
         const def = agentOf(to.actor)
         // the key respelled through its definition (an id may come in an argument, spelled as its sender spelled it)
-        const key = respelled(served.get(to.actor), to.key)
+        const key = respelled(hosted.get(to.actor), to.key)
         return Effect.gen(function* () {
           const target = yield* def.client.get({ key: agentKey(to.actor, key) })
           const json = wireTo(to.actor, key, toJson(wire))
@@ -393,7 +393,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H exte
             // definition, sorted its JSON only): the wire goes to the agent that is, and this one keeps nothing
             const canonical = respelled(impl.definition, s.key)
             if (s.host === null && canonical !== s.key) { yield* flush([{ to: { kind: "actor", actor: name, key: canonical }, wire: w }]); return }
-            if (s.host === null && !s.key.startsWith("upsert:") && w.t !== "init") {
+            if (s.host === null && !s.key.startsWith("arg:") && w.t !== "init") {
               // a created id never created: as on every provider, nothing comes to exist and its caller hears interruption
               transport.defect(`no actor ${name}/${s.key}`)
               if (w.t === "invoke") yield* send([{ to: w.replyTo, wire: { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true } }], local)
@@ -463,7 +463,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H exte
         const call = fromJson(wire) as Extract<Wire, { t: "call" }>
         // each call is its own durable worker agent, so its Layer is built per call
         const ctx = yield* Layer.build(functions)
-        // (a name implemented from another definition than these actors request is not served: as `host` refuses it)
+        // (a name implemented from another definition than these actors request is not hosted: as `host` refuses it)
         const other = otherFunctions(options.actors as never, ctx as Context.Context<never>).get(call.name)
         if (other !== undefined) yield* Effect.logError(other)
         const f = other !== undefined ? undefined : Option.getOrUndefined(Context.getOption(ctx as Context.Context<never>, fnKey(call.name)))
@@ -589,7 +589,7 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H exte
         yield* target.deliver.trigger({ wire: wireTo(actor, key, toJson({ t: "invoke", handle, method: m, argument: request.argument, key: Idempotency.derive(handle, toJson(promise)), replyTo })) })
         const end = fromJson(text(yield* Agents.Promises.await(promise))) as Extract<Wire, { t: "end" }>
         const exit = end.exit ?? { _tag: "Interrupt" }
-        // whether the method streams is known for actor types served here; for others, look
+        // whether the method streams is known for actor types hosted here; for others, look
         const known = streaming.get(actor)
         if (known && !known.has(m)) return JSON.stringify(exit)
         // its elements, read after the pushes that preceded the end
@@ -620,8 +620,8 @@ export const serve = <const As extends ReadonlyArray<AnyActorImpl>, const H exte
       try { parts = new URL(request.url, "http://shem").pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length === 3) parts[1] = keyOfSegment(parts[1]!) } catch { return respond(400, { error: "the path is not URI-encoded" }) }
       const [actor, key, m] = parts
       if (parts.length !== 3 || !actor || key === undefined || !m) return respond(404, { error: "no such actor method" })
-      const d = served.get(actor)
-      // an actor type not served here whose agent name is a served type's (Counter, counter) names that agent, not itself
+      const d = hosted.get(actor)
+      // an actor type not hosted here whose agent name is a hosted type's (Counter, counter) names that agent, not itself
       if (!d && agentNames.has(kebabName(agentName(actor)))) return respond(404, { error: "no such actor method" })
       // a method is one the definition declares (not one of Object's: "constructor", "__proto__")
       if (d && !Object.hasOwn(d.methods, m)) return respond(404, { error: "no such actor method" })

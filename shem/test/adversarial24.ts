@@ -15,14 +15,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 })
 
 // ---------------------------------------------------------------- ADV24-1
-// A forgotten creation (`client(Actor.create(Leaf))(arg).forget()`) never
+// A triggered creation (`request(Actor.create(Leaf))(arg).trigger()`) never
 // creates the actor on any provider: `ActorHost.plan` (host.ts) sends a
-// forgotten request straight to `addressOf(request)`, the function address
+// triggered request straight to `addressOf(request)`, the function address
 // `create:leaf241`, bypassing `begin`, which is what answers the core
 // requests (`create:`, `shem.sleep`) locally. The function executor has no
 // such function: "no implementation for function create:leaf241", and the
 // actor never starts. TestRuntime (and the guide: "Creating is a request
-// too"; `.forget()` "sends it and drops the outcome") create it.
+// too"; `.trigger()` "sends it and drops the outcome") create it.
 const Seen = Actor.define("seen241", { methods: { saw: { argument: Schema.Number }, seen: { result: Schema.Array(Schema.Number) } } })
 const seen = Actor.implement(Seen)({
   state: Schema.Array(Schema.Number), init: () => [],
@@ -31,18 +31,18 @@ const seen = Actor.implement(Seen)({
 const Leaf = Actor.define("leaf241", { make: { n: Schema.Number }, methods: { n: { result: Schema.Number } } })
 const leaf = Actor.implement(Leaf)({
   state: Schema.Number, init: ({ n }) => n,
-  on: { start: ({ state, client }) => [client(Actor.upsert(Seen)()).saw(state).forget()] },
+  on: { start: ({ state, request }) => [request(Actor.idFor(Seen)()).saw(state).trigger()] },
   methods: { n: ({ state, succeed }) => [succeed(state)] }
 })
 const Maker = Actor.define("maker241", { methods: { make: { argument: Schema.Number } } })
 const maker = Actor.implement(Maker)({
   children: { c: Child.one(Actor.create(Leaf)) },
-  methods: { make: ({ argument, client }) => [client(Actor.create(Leaf))({ n: argument }).forget()] }
+  methods: { make: ({ argument, request }) => [request(Actor.create(Leaf))({ n: argument }).trigger()] }
 })
-const adv241 = check("ADV24-1 a forgotten creation (client(Actor.create(D))(arg).forget()) creates the actor on memory, as TestRuntime does", Effect.gen(function* () {
+const adv241 = check("ADV24-1 a triggered creation (request(Actor.create(D))(arg).trigger()) creates the actor on memory, as TestRuntime does", Effect.gen(function* () {
   const rt = new TestRuntime().register(maker).register(leaf).register(seen)
-  rt.invoke(Actor.upsert(Maker)(), Maker.methods.make, 7); rt.run()
-  const h = rt.invoke(Actor.upsert(Seen)(), Seen.methods.seen, undefined); rt.run()
+  rt.invoke(Actor.idFor(Maker)(), Maker.methods.make, 7); rt.run()
+  const h = rt.invoke(Actor.idFor(Seen)(), Seen.methods.seen, undefined); rt.run()
   const test = rt.inbox.at(-1) === `${h.id} = [7]`
   const onMemory = yield* Effect.gen(function* () {
     yield* Actor.client(Maker)().make(7)
@@ -80,7 +80,7 @@ const adv242 = check("ADV24-2 TestRuntime delivers a replaced Child.one request'
     return yield* c.got()
   }).pipe(Effect.provide(ShemProvider.host(rep).pipe(Layer.provide(Fn.implement(Echo)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(rep).provide(Echo, (n) => ({ ok: true, result: n }))
-  const id = Actor.upsert(Rep)()
+  const id = Actor.idFor(Rep)()
   rt.invoke(id, Rep.methods.ask, 1); rt.invoke(id, Rep.methods.ask, 2); rt.run()
   const h = rt.invoke(id, Rep.methods.got, undefined); rt.run()
   const test = JSON.parse(rt.inbox.at(-1)!.slice(`${h.id} = `.length)) as Array<number>
@@ -104,7 +104,7 @@ const adv243 = check("ADV24-3 TestRuntime: a handler that throws is a defect and
     return [Exit.hasInterrupts(a as Exit.Exit<unknown, unknown>), yield* c.ok()]
   }).pipe(Effect.provide(ShemProvider.host(boom).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(boom)
-  const id = Actor.upsert(Boom)()
+  const id = Actor.idFor(Boom)()
   let thrown: string | undefined
   const a = rt.invoke(id, Boom.methods.boom, undefined)
   try { rt.run() } catch (e) { thrown = String(e) }
@@ -124,7 +124,7 @@ const adv243 = check("ADV24-3 TestRuntime: a handler that throws is a defect and
 const Chain = Actor.define("chain244", { methods: { go: { result: Schema.String } } })
 const chain = Actor.implement(Chain)({
   methods: {
-    go: Child.invocation(Chain.methods.go, {
+    go: Child.callee(Chain.methods.go, {
       state: Schema.Number, init: () => 0,
       children: { t: Child.one(Timer.Sleep) },
       on: {
@@ -140,28 +140,28 @@ const adv244 = check("ADV24-4 TestRuntime.advance(60) fires a 30 ms sleep starte
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(chain).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(chain)
-  const h = rt.invoke(Actor.upsert(Chain)(), Chain.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Chain)(), Chain.methods.go, undefined); rt.run()
   rt.advance(60)
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox, pending: [...rt.timers.values()] }, { memory: "both", inbox: [`${h.id} = "both"`], pending: [] })
 }) as never)
 
 // ---------------------------------------------------------------- ADV24-5
 // The guide: "Equal arguments give the same actor, however their JSON is
-// spelled." Providers respell an upsert key through its definition
+// spelled." Providers respell an argument key through its definition
 // (`respelled`, LocalSystem.host/deliver); TestRuntime keys running actors by
-// the id as given (runtime.ts `ensure`, `showId`), so `upsert:{"b":2,"a":1}`
-// starts a second actor beside `upsert:{"a":1,"b":2}`: two counters at 1
+// the id as given (runtime.ts `ensure`, `showId`), so `arg:{"b":2,"a":1}`
+// starts a second actor beside `arg:{"a":1,"b":2}`: two counters at 1
 // where memory has one at 2.
 const Pair = Actor.define("pair245", { make: { a: Schema.Number, b: Schema.Number }, methods: { bump: { result: Schema.Number } } })
 const pair = Actor.implement(Pair)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
-const adv245 = check("ADV24-5 TestRuntime respells an upsert key, as providers do: {\"b\":2,\"a\":1} and {\"a\":1,\"b\":2} name one actor", Effect.gen(function* () {
-  const spelled = { actor: "pair245", key: 'upsert:{"b":2,"a":1}' } as ReturnType<ReturnType<typeof Actor.upsert<typeof Pair>>>
+const adv245 = check("ADV24-5 TestRuntime respells an argument key, as providers do: {\"b\":2,\"a\":1} and {\"a\":1,\"b\":2} name one actor", Effect.gen(function* () {
+  const spelled = { actor: "pair245", key: 'arg:{"b":2,"a":1}' } as ReturnType<ReturnType<typeof Actor.idFor<typeof Pair>>>
   const onMemory = yield* Effect.gen(function* () {
     yield* Actor.client(Pair)({ a: 1, b: 2 }).bump()
-    return yield* Actor.attach(Pair)(spelled).bump()
+    return yield* Actor.fromId(Pair)(spelled).bump()
   }).pipe(Effect.provide(ShemProvider.host(pair).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(pair)
-  rt.invoke(Actor.upsert(Pair)({ a: 1, b: 2 }), Pair.methods.bump, undefined); rt.run()
+  rt.invoke(Actor.idFor(Pair)({ a: 1, b: 2 }), Pair.methods.bump, undefined); rt.run()
   const h = rt.invoke(spelled, Pair.methods.bump, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, test: rt.inbox.at(-1), actors: rt.ids().length }, { memory: 2, test: `${h.id} = 2`, actors: 1 })
 }) as never)

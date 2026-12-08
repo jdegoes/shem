@@ -49,12 +49,12 @@ export const forwardedOptionalTo82 = (options: { readonly name: "check"; readonl
 const F82 = Fn.define("f82", { argument: { n: Schema.Number }, result: Schema.Number })
 const Go82 = Actor.define("go82", { methods: { go: { result: Schema.Number } } })
 export const genericTokenPassedOn82 = <T>(token: Fn.Token<T>) => {
-  const r = Child.request(F82, { uses: { cfg: token }, on: { start: () => [] } })
+  const r = Child.caller(F82, { uses: { cfg: token }, on: { start: () => [] } })
   // rejected a correct program: the invocation uses { cfg }, which is all its child uses
-  return Child.invocation(Go82.methods.go, { uses: { cfg: token }, children: { m: Child.one(r) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  return Child.callee(Go82.methods.go, { uses: { cfg: token }, children: { m: Child.one(r) }, on: { start: ({ succeed }) => [succeed(1)] } })
 }
 export const genericTokenPassedOnMode82 = <T>(token: Fn.Token<T>) => {
-  const r = Child.request(F82, { uses: { cfg: token }, on: { start: () => [] } })
+  const r = Child.caller(F82, { uses: { cfg: token }, on: { start: () => [] } })
   // rejected a correct program: the mode uses { cfg }, which is all its child uses
   return Child.mode({ uses: { cfg: token }, children: { m: Child.one(r) }, on: { start: () => [] } })
 }
@@ -80,22 +80,22 @@ export const misspelledBeside82 = (id: Approver82Id) =>
 declare const text82: Fn.Token<string>
 declare const count82: Fn.Token<number>
 declare const exact82: Fn.Token<"a">
-const needsCount82 = Child.request(F82, { uses: { cfg: count82 }, on: { start: () => [] } })
-const needsExact82 = Child.request(F82, { uses: { cfg: exact82 }, on: { start: () => [] } })
+const requiresCount82 = Child.caller(F82, { uses: { cfg: count82 }, on: { start: () => [] } })
+const requiresExact82 = Child.caller(F82, { uses: { cfg: exact82 }, on: { start: () => [] } })
 export const passedOnMismatch82 = () => {
-  const go = Child.invocation(Go82.methods.go, { uses: { cfg: text82 }, children: { m: Child.one(needsCount82) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  const go = Child.callee(Go82.methods.go, { uses: { cfg: text82 }, children: { m: Child.one(requiresCount82) }, on: { start: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error the invocation passes cfg on to a child that needs a number: a string provided fits only it
   return Actor.implement(Go82)({ provides: () => ({ cfg: "x" }), methods: { go } })
 }
 export const passedOnNarrower82 = () => {
-  const go = Child.invocation(Go82.methods.go, { uses: { cfg: text82 }, children: { m: Child.one(needsExact82) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  const go = Child.callee(Go82.methods.go, { uses: { cfg: text82 }, children: { m: Child.one(requiresExact82) }, on: { start: ({ succeed }) => [succeed(1)] } })
   // (what fits both, "a", builds)
   Actor.implement(Go82)({ provides: () => ({ cfg: "a" as const }), methods: { go } })
   // @ts-expect-error the child needs "a": any string provided fits the invocation only
   return Actor.implement(Go82)({ provides: () => ({ cfg: "x" }), methods: { go } })
 }
 export const passedOnUnprovided82 = () => {
-  const go = Child.invocation(Go82.methods.go, { uses: { cfg: count82 }, children: { m: Child.one(needsCount82) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  const go = Child.callee(Go82.methods.go, { uses: { cfg: count82 }, children: { m: Child.one(requiresCount82) }, on: { start: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error the invocation and its child use cfg, which the actor does not provide
   return Actor.implement(Go82)({ methods: { go } })
 }

@@ -1,7 +1,7 @@
 /**
  * Values as JSON, through their Schemas: what crosses a host boundary (the
  * wire), what the store keeps (snapshots, timers, receipts), and what
- * names an actor (upsert ids) is the Schema's JSON encoding
+ * names an actor (argument ids) is the Schema's JSON encoding
  * (`Schema.toCodecJson`), so a `Date`, an `Option` or a class instance
  * survives the trip exactly.
  *

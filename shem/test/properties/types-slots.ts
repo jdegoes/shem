@@ -1,22 +1,22 @@
 /**
  * Property suite: what a node may do with each shape of slot. Generated TypeScript programs over Shem's API, in the
- * style of `types-requirements.ts`: the compiler is the type oracle, a run on `TestRuntime` (and `Actor.requirements`)
+ * style of `types-requirements.ts`: the compiler is the type oracle, a run on `TestRuntime` (and `Actor.permissions`)
  * the run-time oracle. Pass 110 found the class: a function declared only in a linked slot, a modes case or one member
- * of a slot typed as a union could not be forgotten (nor a method only an optional or linked slot declares, through an
+ * of a slot typed as a union could not be triggered (nor a method only an optional or linked slot declares, through an
  * id typed without its definition). Passes 110–120 found holes in the per-key checks of pattern keys; decision 313
  * ends that class by refusing every key that is not a string literal. Four properties, each over declared shapes
  * (`shapes.ts`, decision 289: every shape, not random samples):
  *
  * - `requests`: where the target is declared at the actor (`one`, `many`, `linked`, an optional slot, a modes case, a
  *   member of a slot typed as a union, a union slot `c ? one(T) : many(T)`, nowhere) × the target (a function, an
- *   actor's method) × the request (`client(T)` awaited or forgotten, `client(id)` without its definition awaited or
- *   forgotten, `call` and `enter` by the slot's key) × a `host` given or not the target's Layer.
+ *   actor's method) × the request (`request(T)` awaited or triggered, `request(id)` without its definition awaited or
+ *   triggered, `call` and `enter` by the slot's key) × a `host` given or not the target's Layer.
  *   The oracle is the guide's rule, checked against the run time: a request is awaited only at a slot surely awaiting
- *   it (`one`, `many`, a union slot of one target), forgotten wherever a slot declares it (a method's always, through a
+ *   it (`one`, `many`, a union slot of one target), triggered wherever a slot declares it (a method's always, through a
  *   typed id; through a bare id, where a child of one definition declares it), `call` takes a callable slot (`one`;
  *   `many` with its key) and `enter` a modes slot; `host` needs the target's Layer wherever a slot declares a
  *   function. Every accepted program is built and run on `TestRuntime` both ways the choice can go, and must run
- *   without a defect, its request reaching its target (or, forgotten, sent); `Actor.requirements` must list the
+ *   without a defect, its request reaching its target (or, triggered, sent); `Actor.permissions` must list the
  *   function wherever the rule says it is needed.
  * - `literal-only` (decision 313): every form of a children record's keys × every site a record is given at. The key
  *   forms: a literal, a union of literals, two literal records joined by `Object.assign`, `Partial` of a literal
@@ -26,13 +26,13 @@
  *   union of a literal record with a pattern record (none literal); and (pass 121) a key `__proto__`, written as a key
  *   (an object literal takes it as the record's prototype: no entry) or computed (an entry; TypeScript types both
  *   alike), each refused by its own message. The sites:
- *   `Actor.implement`'s children, `Child.invocation`'s, `Child.request`'s, `Child.mode`'s, `Core.request`'s,
- *   `Core.invocation`'s, and `Child.modes`' cases. The rule: tsc refuses exactly the forms that are not literal, with
+ *   `Actor.implement`'s children, `Child.callee`'s, `Child.caller`'s, `Child.mode`'s, `Core.caller`'s,
+ *   `Core.callee`'s, and `Child.modes`' cases. The rule: tsc refuses exactly the forms that are not literal, with
  *   decision 313's message naming the key; it accepts every literal form, which builds (and, at an actor or an
  *   invocation, runs on `TestRuntime`, its child called) without a defect.
  * - `scopes` (pass 119): a child that `uses` a value. The slot (`one`, `many`, a `Child.modes` case, a union slot
  *   `c ? one(R) : many(R)`) × what the node `provides` (nothing, the used value, a value of another type) × where the
- *   children are given (`Actor.implement`, `Child.invocation`) × the key it is used under (`cfg`, or, pass 121,
+ *   children are given (`Actor.implement`, `Child.callee`) × the key it is used under (`cfg`, or, pass 121,
  *   `__proto__` written as a key, which an object literal takes as the record's prototype: refused by its own
  *   message, whatever is provided). The rule (the guide, Checked at compile time: "a
  *   child's scope that its ancestors do not provide"): without `provides`, or with a value of another type, tsc
@@ -40,7 +40,7 @@
  *   its scope, without a defect.
  * - `dones` (pass 120): a `done` handler for a slot. The slot (a `Child.modes` whose every case is an inline Schema,
  *   one with a mode node beside an inline Schema, one of a mode node, `one`, `many`) × where the children are given
- *   (`Actor.implement`, `Child.invocation`, `Child.request`, `Child.mode`). The rule (decision 263: "`done` for a modes
+ *   (`Actor.implement`, `Child.callee`, `Child.caller`, `Child.mode`). The rule (decision 263: "`done` for a modes
  *   slot whose every mode is an inline Schema (which never ends) is not offered, and refused when built"): tsc refuses
  *   `done` for such a slot; for every other slot it is accepted, and builds (and, at an actor or an invocation, runs
  *   on `TestRuntime`) without a defect.
@@ -73,20 +73,20 @@ const notOk = (name: string, detail: string) => { failures++; console.log(`not o
 
 const declared = dimension("declared", ["one", "many", "linked", "optional", "modes case", "union member", "union slot", "nowhere"] as const)
 const target = dimension("target", ["function", "method"] as const)
-const request = dimension("request", ["client awaited", "client forgotten", "bare id awaited", "bare id forgotten", "call", "enter", "host without its Layer"] as const)
+const request = dimension("request", ["request awaited", "request triggered", "bare id awaited", "bare id triggered", "call", "enter", "host without its Layer"] as const)
 type Declared = typeof declared.shapes[number]; type Target = typeof target.shapes[number]; type Request = typeof request.shapes[number]
 // (literal-only, decision 313)
 const litForm = dimension("keys", ["a literal", "a union of literals", "two literal records joined", "Partial of a literal record", "a computed constant",
   "`c${string}`", "a number index", "a number literal", "`${number}`", "string", "`string & {}`", "a literal joined with `c${string}`",
   "a literal joined with string", "Readonly of a pattern record", "Partial of a pattern record", "a union of a literal record and a pattern record",
   "`__proto__` written as a key", "`__proto__` computed"] as const)
-const litSite = dimension("given at", ["Actor.implement", "Child.invocation", "Child.request", "Child.mode", "Core.request", "Core.invocation", "Child.modes cases"] as const)
+const litSite = dimension("given at", ["Actor.implement", "Child.callee", "Child.caller", "Child.mode", "Core.caller", "Core.callee", "Child.modes cases"] as const)
 type LitForm = typeof litForm.shapes[number]; type LitSite = typeof litSite.shapes[number]
 const LITERAL_FORMS: ReadonlyArray<LitForm> = ["a literal", "a union of literals", "two literal records joined", "Partial of a literal record", "a computed constant"]
 // (scopes, pass 119)
 const scopeSlot = dimension("slot", ["one", "many", "modes case", "union slot"] as const)
 const scopeProvides = dimension("provides", ["nothing", "the used value", "a value of another type"] as const)
-const scopeSite = dimension("given at", ["Actor.implement", "Child.invocation"] as const)
+const scopeSite = dimension("given at", ["Actor.implement", "Child.callee"] as const)
 // (pass 121: a `uses` key written `__proto__`, which an object literal takes as the record's prototype)
 const scopeKey = dimension("used under", ["cfg", "`__proto__` written as a key"] as const)
 type ScopeKey = typeof scopeKey.shapes[number]
@@ -94,7 +94,7 @@ type ScopeSlot = typeof scopeSlot.shapes[number]
 type ScopeProvides = typeof scopeProvides.shapes[number]; type ScopeSite = typeof scopeSite.shapes[number]
 // (dones, pass 120)
 const doneSlot = dimension("slot", ["modes of inline Schemas", "modes of an inline Schema and a mode node", "modes of a mode node", "one", "many"] as const)
-const doneSite = dimension("given at", ["Actor.implement", "Child.invocation", "Child.request", "Child.mode"] as const)
+const doneSite = dimension("given at", ["Actor.implement", "Child.callee", "Child.caller", "Child.mode"] as const)
 type DoneSlot = typeof doneSlot.shapes[number]; type DoneSite = typeof doneSite.shapes[number]
 /** Decision 313's refusal, as tsc words it: the missing property names the key; for a union of records, tsc may name
  *  the type. */
@@ -125,8 +125,8 @@ const preamble = [
   `const Self = Actor.define("self", { methods: { go: {} } })`,
   `const Yr = Actor.define("yr", { methods: { s: { argument: Schema.Number, receives: Schema.Number, result: Schema.Number } } })`,
   `const Zr = Actor.define("zr", { methods: { s: { argument: Schema.String, receives: Schema.String, result: Schema.String } } })`,
-  `const yr = Actor.implement(Yr)({ methods: { s: Child.invocation(Yr.methods.s, { on: { received: (cx) => [cx.succeed(1)] } }) } })`,
-  `const zr = Actor.implement(Zr)({ methods: { s: Child.invocation(Zr.methods.s, { on: { received: (cx) => [cx.succeed("z")] } }) } })`,
+  `const yr = Actor.implement(Yr)({ methods: { s: Child.callee(Yr.methods.s, { on: { received: (cx) => [cx.succeed(1)] } }) } })`,
+  `const zr = Actor.implement(Zr)({ methods: { s: Child.callee(Zr.methods.s, { on: { received: (cx) => [cx.succeed("z")] } }) } })`,
   `const gL = Fn.implement(G)((n) => Effect.succeed(n))`,
   `const fL = Fn.implement(F)((n) => Effect.succeed(n) as never)`,
   `const kL = Fn.implement(K)((x) => Effect.succeed(x) as never)`,
@@ -144,8 +144,8 @@ const preamble = [
   `const either = <A, B>(a: A, b: B): A | B => [a, b][0]!`,
   "const cfgT: Fn.Token<{ readonly k: number }> = {}",
   "const scopeSeen: Array<unknown> = []",
-  "const usesR = Child.request(G, { uses: { cfg: cfgT }, on: { start: ({ scope }) => { scopeSeen.push(scope.cfg); return [] } } })",
-  "const usesM = Child.mode({ uses: { cfg: cfgT }, on: { start: ({ scope }) => { scopeSeen.push(scope.cfg); return [] } } })",
+  "const usesR = Child.caller(G, { uses: { cfg: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.cfg); return [] } } })",
+  "const usesM = Child.mode({ uses: { cfg: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.cfg); return [] } } })",
   `export { F, G, K, Self, yr, zr, scopeSeen }`,
   `void [gL, fL, kL, pat, patS, patSE, patN, patT, lits, partialPat, partialLit, readonlyPat, C1, either, Core, usesR, usesM]`
 ]
@@ -157,7 +157,7 @@ const other = (t: Target) => t === "function" ? "G" : "Q.methods.m2"
 /** The key a slot's request goes by (`call`, `enter`), and the children. */
 const slotOf = (c: Req): { readonly children: string; readonly key: string; readonly startWith: string } => {
   const t = T(c.target), o = other(c.target)
-  const start = c.target === "function" ? "() => 1" : "() => ({ to: Actor.upsert(Q)(), argument: 1 })"
+  const start = c.target === "function" ? "() => 1" : "() => ({ to: Actor.idFor(Q)(), argument: 1 })"
   switch (c.declared) {
     case "one": return { children: `{ s: Child.one(${t}), g: Child.one(G) }`, key: "s", startWith: "" }
     case "many": return { children: `{ s: Child.many(${t}), g: Child.one(G) }`, key: "s", startWith: "" }
@@ -173,11 +173,11 @@ const surelyAwaited = (d: Declared) => ["one", "many", "union slot"].includes(d)
 /** The guide's rule: whether tsc should accept the case (undefined: no such program, a bare id of a function). */
 const reqRule = (c: Req): boolean | undefined => {
   switch (c.request) {
-    case "client awaited": return surelyAwaited(c.declared)
-    case "client forgotten": return c.target === "method" || c.declared !== "nowhere"
+    case "request awaited": return surelyAwaited(c.declared)
+    case "request triggered": return c.target === "method" || c.declared !== "nowhere"
     case "bare id awaited": return c.target === "function" ? undefined : surelyAwaited(c.declared)
     // (a child of one definition: one typed as a union awaits one of them at run time, decisions 203, 235)
-    case "bare id forgotten": return c.target === "function" ? undefined : c.declared !== "nowhere" && c.declared !== "union member"
+    case "bare id triggered": return c.target === "function" ? undefined : c.declared !== "nowhere" && c.declared !== "union member"
     // (a union slot of one target is one child, `OneChild`: called as either member is)
     case "call": return ["one", "many", "union slot"].includes(c.declared)
     case "enter": return c.declared === "modes case"
@@ -186,12 +186,12 @@ const reqRule = (c: Req): boolean | undefined => {
 }
 const reqProgram = (c: Req, i: number): Program => {
   const s = slotOf(c)
-  const id = c.target === "method" ? ", Actor.upsert(Q)()" : ""
+  const id = c.target === "method" ? ", Actor.idFor(Q)()" : ""
   const op = {
-    "client awaited": c.target === "function" ? "cx.client(F)(1)" : "cx.client(Actor.upsert(Q)()).m(1)",
-    "client forgotten": c.target === "function" ? "cx.client(F)(1).forget()" : "cx.client(Actor.upsert(Q)()).m(1).forget()",
-    "bare id awaited": "cx.client(bare).m(1)",
-    "bare id forgotten": "cx.client(bare).m(1).forget()",
+    "request awaited": c.target === "function" ? "cx.request(F)(1)" : "cx.request(Actor.idFor(Q)()).m(1)",
+    "request triggered": c.target === "function" ? "cx.request(F)(1).trigger()" : "cx.request(Actor.idFor(Q)()).m(1).trigger()",
+    "bare id awaited": "cx.request(bare).m(1)",
+    "bare id triggered": "cx.request(bare).m(1).trigger()",
     "call": c.declared === "many" ? `cx.call("${s.key}", 1${id}, { key: "k1" })` : `cx.call("${s.key}", 1${id})`,
     "enter": `cx.enter("${s.key}", "x", 1${id})`,
     "host without its Layer": ""
@@ -199,7 +199,7 @@ const reqProgram = (c: Req, i: number): Program => {
   const key = `r${i}`
   const lines = [
     `export const ${key} = (c: boolean) => {`,
-    `  const bare = Actor.upsert(Q)() as Actor.Id<"q">`,
+    `  const bare = Actor.idFor(Q)() as Actor.Id<"q">`,
     `  void bare`,
     `  const calls: Array<string> = []`,
     `  const self = Actor.implement(Self)({ children: ${s.children}, ${s.startWith}on: { start: (cx) => [${op}] }, methods: { go: () => [] } })`,
@@ -245,11 +245,11 @@ const litProgram = (c: LitCase, i: number): Program => {
   const node = {
     "Actor.implement": `Actor.implement(Self)({ children: ${children}, methods: { go: (cx) => [${call}cx.succeed()] } })`,
     // (an invocation ends when its child does: ending it at once would remove the child before it is called)
-    "Child.invocation": `Actor.implement(Self)({ methods: { go: Child.invocation(Self.methods.go, { children: ${children}, on: ${call === "" ? "{ start: (cx) => [cx.succeed()] }" : "{ start: (cx) => [cx.call(\"c1\", 1)], done: { c1: (cx) => [cx.succeed()] } }"} }) } })`,
-    "Child.request": `Child.request(F, { children: ${children} })`,
+    "Child.callee": `Actor.implement(Self)({ methods: { go: Child.callee(Self.methods.go, { children: ${children}, on: ${call === "" ? "{ start: (cx) => [cx.succeed()] }" : "{ start: (cx) => [cx.call(\"c1\", 1)], done: { c1: (cx) => [cx.succeed()] } }"} }) } })`,
+    "Child.caller": `Child.caller(F, { children: ${children} })`,
     "Child.mode": `Child.mode({ children: ${children} })`,
-    "Core.request": `Core.request(F, { children: ${children} })`,
-    "Core.invocation": `Core.invocation(Self.methods.go, { children: ${children} })`,
+    "Core.caller": `Core.caller(F, { children: ${children} })`,
+    "Core.callee": `Core.callee(Self.methods.go, { children: ${children} })`,
     "Child.modes cases": `Child.modes(${children})`
   }[c.site]
   const name = `l${i}`
@@ -262,15 +262,15 @@ interface ScopeCase { readonly row: Row; readonly slot: ScopeSlot; readonly prov
 const scopeProgram = (c: ScopeCase, i: number): Program => {
   // (the `__proto__` children inline, so their refusal is the program's)
   const [r, m, k] = c.key === "cfg" ? ["usesR", "usesM", "cfg"]
-    : ["Child.request(G, { uses: { __proto__: cfgT }, on: { start: ({ scope }) => { scopeSeen.push(scope.__proto__); return [] } } })",
-      "Child.mode({ uses: { __proto__: cfgT }, on: { start: ({ scope }) => { scopeSeen.push(scope.__proto__); return [] } } })", "__proto__"]
+    : ["Child.caller(G, { uses: { __proto__: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.__proto__); return [] } } })",
+      "Child.mode({ uses: { __proto__: cfgT }, on: { start: ({ provided }) => { scopeSeen.push(provided.__proto__); return [] } } })", "__proto__"]
   const slot = { one: `Child.one(${r})`, many: `Child.many(${r})`, "modes case": `Child.modes({ a: ${m} })`, "union slot": `either(Child.one(${r}), Child.many(${r}))` }[c.slot]
   const children = `{ c1: ${slot} }`
   const start = c.slot === "modes case" ? `enter("c1", "a")` : `call("c1", 1)`
   const provides = { nothing: "", "the used value": `, provides: () => ({ ${k}: { k: 1 } })`, "a value of another type": `, provides: () => ({ ${k}: { k: "1" } })` }[c.provides]
   const node = c.site === "Actor.implement"
     ? `Actor.implement(Self)({ children: ${children}${provides}, methods: { go: (cx) => [cx.${start}, cx.succeed()] } })`
-    : `Actor.implement(Self)({ methods: { go: Child.invocation(Self.methods.go, { children: ${children}${provides}, on: { start: (cx) => [cx.${start}] } }) } })`
+    : `Actor.implement(Self)({ methods: { go: Child.callee(Self.methods.go, { children: ${children}${provides}, on: { start: (cx) => [cx.${start}] } }) } })`
   const name = `u${i}`
   const lines = [`export const ${name} = () => {`, `  const self = ${node}`, `  return { self }`, `}`]
   return { key: name, text: lines.join("\n"), show: `scopes: a child using a value under ${c.key}, in a ${c.slot} slot, provides ${c.provides}, at ${c.site}` }
@@ -289,8 +289,8 @@ const doneProgram = (c: DoneCase, i: number): Program => {
   const done = `done: { c1: () => [] }`
   const node = {
     "Actor.implement": `Actor.implement(Self)({ children: ${children}, methods: { go: (cx) => [cx.succeed()] }, on: { ${done} } })`,
-    "Child.invocation": `Actor.implement(Self)({ methods: { go: Child.invocation(Self.methods.go, { children: ${children}, on: { start: (cx) => [cx.succeed()], ${done} } }) } })`,
-    "Child.request": `Child.request(G, { children: ${children}, on: { ${done} } })`,
+    "Child.callee": `Actor.implement(Self)({ methods: { go: Child.callee(Self.methods.go, { children: ${children}, on: { start: (cx) => [cx.succeed()], ${done} } }) } })`,
+    "Child.caller": `Child.caller(G, { children: ${children}, on: { ${done} } })`,
     "Child.mode": `Child.mode({ children: ${children}, on: { ${done} } })`
   }[c.site]
   const name = `d${i}`
@@ -353,32 +353,32 @@ const compile = (dir: string, programs: ReadonlyArray<Program>): Promise<{ reado
 // ---------------------------------------------------------------- the run-time oracle
 
 /** Build and run a requests case both ways `c` can go: a defect, or whether its request reached its target. */
-const runReq = (mod: Record<string, any>, key: string, c: Req): { readonly defect?: string; readonly reached: boolean; readonly needs: boolean } => {
-  let reached = false, needs = false
+const runReq = (mod: Record<string, any>, key: string, c: Req): { readonly defect?: string; readonly reached: boolean; readonly permits: boolean } => {
+  let reached = false, permits = false
   for (const choice of [true, false]) {
     let built: any
-    try { built = mod[key](choice) } catch (e) { return { defect: `the build threw: ${String(e).slice(0, 200)}`, reached, needs } }
-    if (mod.Actor.requirements(built.self).functions.includes("f")) needs = true
+    try { built = mod[key](choice) } catch (e) { return { defect: `the build threw: ${String(e).slice(0, 200)}`, reached, permits } }
+    if (mod.Actor.permissions(built.self).functions.includes("f")) permits = true
     const rt = new mod.TestRuntime().register(built.self).register(built.q)
     let fCalls = 0
     rt.provide(mod.F, (n: number) => { fCalls++; return { ok: true, result: n } })
     rt.provide(mod.G, (n: number) => ({ ok: true, result: n })).provide(mod.K, (s: string) => ({ ok: true, result: s }))
-    try { rt.invoke({ actor: "self", key: "upsert:" }, mod.Self.methods.go, undefined); rt.run() } catch (e) { return { defect: `the run threw: ${String(e).slice(0, 200)}`, reached, needs } }
-    if (rt.defects.length > 0) return { defect: rt.defects.join("; ").slice(0, 300), reached, needs }
+    try { rt.invoke({ actor: "self", key: "arg:" }, mod.Self.methods.go, undefined); rt.run() } catch (e) { return { defect: `the run threw: ${String(e).slice(0, 200)}`, reached, permits } }
+    if (rt.defects.length > 0) return { defect: rt.defects.join("; ").slice(0, 300), reached, permits }
     // (a linked child, or the one the case started, may have reached the target before the request: counted beyond it)
     const before = c.declared === "linked" ? 1 : 0
     if ((c.target === "function" ? fCalls : built.calls.length) > before) reached = true
   }
-  return { reached, needs }
+  return { reached, permits }
 }
 /** Build a case, and run its `go` where it is an actor (`calls`: how many times `g` must be called): a defect. */
 const runBuilt = (mod: Record<string, any>, key: string, site: string, calls?: number): string | undefined => {
   let built: any
   try { built = mod[key]() } catch (e) { return `the build threw: ${String(e).slice(0, 200)}` }
-  if (site !== "Actor.implement" && site !== "Child.invocation") return undefined
+  if (site !== "Actor.implement" && site !== "Child.callee") return undefined
   let gCalls = 0
   const rt = new mod.TestRuntime().register(built.self).register(mod.yr).register(mod.zr).provide(mod.G, (n: number) => { gCalls++; return { ok: true, result: n } })
-  try { rt.invoke({ actor: "self", key: "upsert:" }, mod.Self.methods.go, undefined); rt.run() } catch (e) { return `the run threw: ${String(e).slice(0, 200)}` }
+  try { rt.invoke({ actor: "self", key: "arg:" }, mod.Self.methods.go, undefined); rt.run() } catch (e) { return `the run threw: ${String(e).slice(0, 200)}` }
   if (rt.defects.length > 0) return rt.defects.join("; ").slice(0, 300)
   return calls !== undefined && gCalls !== calls ? `g was called ${gCalls} times, not ${calls}` : undefined
 }
@@ -389,7 +389,7 @@ const runScope = (mod: Record<string, any>, key: string): { readonly defect?: st
   let built: any
   try { built = mod[key]() } catch (e) { return { defect: `the build threw: ${String(e).slice(0, 200)}`, seen: [] } }
   const rt = new mod.TestRuntime().register(built.self).provide(mod.G, (n: number) => ({ ok: true, result: n }))
-  try { rt.invoke({ actor: "self", key: "upsert:" }, mod.Self.methods.go, undefined); rt.run() } catch (e) { return { defect: `the run threw: ${String(e).slice(0, 200)}`, seen: [] } }
+  try { rt.invoke({ actor: "self", key: "arg:" }, mod.Self.methods.go, undefined); rt.run() } catch (e) { return { defect: `the run threw: ${String(e).slice(0, 200)}`, seen: [] } }
   return rt.defects.length > 0 ? { defect: rt.defects.join("; ").slice(0, 300), seen: [] } : { seen: [...mod.scopeSeen] }
 }
 
@@ -403,7 +403,7 @@ const program = Effect.gen(function* () {
   for (const row of combinations([declared, target, request], 1000)) {
     // (an id typed without its definition names an actor: a row pairing it with a function is made of the method)
     const rq = row["request"] as Request
-    const t: Target = rq === "bare id awaited" || rq === "bare id forgotten" ? "method" : row["target"] as Target
+    const t: Target = rq === "bare id awaited" || rq === "bare id triggered" ? "method" : row["target"] as Target
     const c: Req = { row: { ...row, target: t }, declared: row["declared"] as Declared, target: t, request: rq }
     reqs.push(c); reqCoverage.saw(c.row)
   }
@@ -447,15 +447,15 @@ const program = Effect.gen(function* () {
     if (accepted !== rule) { tally[accepted ? "hole" : "over-refusal"]++; add(`${accepted ? "hole" : "over-refusal"}: ${c.request}`, `${p.show}; tsc: ${accepted ? "accepted" : errors[0]!.text.slice(0, 300)}`); return }
     tally.agree++
     // (the run-time oracle: what tsc and the rule accept runs without a defect, its request reaching its target; and
-    // a function declared anywhere is a need, as the host's types say)
+    // a function declared anywhere is a requirement, as the host's types say)
     const run = runReq(mod, p.key, c)
     if (c.request === "host without its Layer") {
-      if (run.needs !== !rule) { tally["run time"]++; add("the run time's requirements are not the types'", `${p.show}; Actor.requirements ${run.needs ? "needs" : "does not need"} f`) }
+      if (run.permits !== !rule) { tally["run time"]++; add("the run time's permissions are not the types' requirements", `${p.show}; Actor.permissions ${run.permits ? "lists" : "does not list"} f`) }
       return
     }
     if (!accepted || c.request === "enter") return
     if (run.defect !== undefined) { tally["run time"]++; add(`accepted, but the run time refuses it: ${c.request}`, `${p.show}: ${run.defect}`); return }
-    const awaited = c.request === "client awaited" || c.request === "bare id awaited" || c.request === "call"
+    const awaited = c.request === "request awaited" || c.request === "bare id awaited" || c.request === "call"
     if (awaited && !run.reached && c.declared !== "optional" && c.declared !== "union member") { tally["run time"]++; add(`accepted, but the request reached nothing: ${c.request}`, p.show) }
   })
   lits.forEach((c, j) => {

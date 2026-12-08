@@ -34,9 +34,9 @@ const flaky = Fn.implement(Flaky)(() => Effect.flatMap(read("flaky"), (k) => ++t
 const Asker = Actor.define("adv129asker", { methods: { go: { result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    go: Child.invocation(Asker.methods.go, {
+    go: Child.callee(Asker.methods.go, {
       children: { f: Child.one(Inner) },
-      on: { start: ({ client }) => [client(Inner)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+      on: { start: ({ request }) => [request(Inner)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
     })
   }
 })
@@ -45,8 +45,8 @@ const functions = Layer.mergeAll(inner, outer.pipe(Layer.provide(inner)), flaky)
 const local = (platform: Layer.Layer<ShemProvider.ShemProvider>) =>
   ShemProvider.host(asker).pipe(Layer.provide(functions), Layer.provideMerge(functions), Layer.provideMerge(platform), Layer.provide(Logger.layer([])))
 // (what every program here needs: the functions, the asker, and the provider)
-type Needs = Layer.Success<ReturnType<typeof local>>
-const platforms: ReadonlyArray<readonly [string, () => Layer.Layer<Needs, unknown>]> = [
+type Requirements = Layer.Success<ReturnType<typeof local>>
+const platforms: ReadonlyArray<readonly [string, () => Layer.Layer<Requirements, unknown>]> = [
   ["memory", () => local(ShemProvider.memory)],
   ["memory store", () => local(ShemProvider.persistent.pipe(Layer.provide(ShemProvider.memoryStore)))],
   ["SQLite", () => local(ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(":memory:"))))],
@@ -58,7 +58,7 @@ const platforms: ReadonlyArray<readonly [string, () => Layer.Layer<Needs, unknow
   }))]
 ]
 const reset = () => { for (const k of Object.keys(seen)) seen[k] = []; tries = 0 }
-const run = <A>(env: Layer.Layer<Needs, unknown>, program: Effect.Effect<A, unknown, Needs>) =>
+const run = <A>(env: Layer.Layer<Requirements, unknown>, program: Effect.Effect<A, unknown, Requirements>) =>
   Effect.runPromise(program.pipe(Effect.timeout("10 seconds"), Effect.provide(env)))
 
 await check("ADV129-1 a call with no key: its implementation reads a key, a fresh one for each call", async () => {

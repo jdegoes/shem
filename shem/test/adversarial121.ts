@@ -32,11 +32,11 @@ const all = { a: Child.one(F1), l: Child.linked(F1) }
 const fewer: { readonly a: typeof all.a } = all
 const A1 = Actor.define("adv121a", { methods: { go: { result: Schema.String } } })
 const a1 = Actor.implement(A1)({
-  methods: { go: Child.invocation(A1.methods.go, { children: fewer, on: { start: ({ succeed }) => [succeed("started")] } }) }
+  methods: { go: Child.callee(A1.methods.go, { children: fewer, on: { start: ({ succeed }) => [succeed("started")] } }) }
 })
 await check("ADV121-1 a linked child the types do not see, with no startWith entry, is a defect naming it (TestRuntime and memory)", async () => {
   const rt = new TestRuntime().register(a1)
-  const h = rt.invoke(Actor.upsert(A1)(), A1.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(A1)(), A1.methods.go, undefined); rt.run()
   if (JSON.stringify(rt.inbox) !== JSON.stringify([`${h.id} interrupted`])) throw new Error(`TestRuntime answered ${JSON.stringify(rt.inbox)}`)
   if (!rt.defects.some((d) => /the linked child l has no startWith entry/.test(d))) throw new Error(`no defect names the linked child: ${JSON.stringify(rt.defects)}`)
   const logged: Array<string> = []
@@ -54,9 +54,9 @@ await check("ADV121-1 a linked child the types do not see, with no startWith ent
 const Hold = Actor.define("adv121hold", { make: { run: Schema.Number }, methods: { wait: { argument: { ms: Schema.Number }, result: Schema.String }, count: { result: Schema.String } } })
 const hold = Actor.implement(Hold)({
   state: Schema.Struct({ heard: Schema.Number, ended: Schema.Number }), init: () => ({ heard: 0, ended: 0 }),
-  on: { served: { wait: ({ state, input }) => ({ state: input.ok ? { ...state, ended: state.ended + 1 } : { ...state, heard: state.heard + 1 } }) } },
+  on: { ended: { wait: ({ state, input }) => ({ state: input.ok ? { ...state, ended: state.ended + 1 } : { ...state, heard: state.heard + 1 } }) } },
   methods: {
-    wait: Child.invocation(Hold.methods.wait, {
+    wait: Child.callee(Hold.methods.wait, {
       state: Schema.Number, init: ({ ms }) => ms,
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("ended")] } }
@@ -67,20 +67,20 @@ const hold = Actor.implement(Hold)({
 const B2 = Actor.define("adv121busy", { methods: { one: { argument: { run: Schema.Number }, result: Schema.String }, many: { argument: { run: Schema.Number }, result: Schema.String } } })
 const b2 = Actor.implement(B2)({
   methods: {
-    one: Child.invocation(B2.methods.one, {
+    one: Child.callee(B2.methods.one, {
       state: Schema.Number, init: ({ run }) => run,
       children: { o: Child.one(Hold.methods.wait), t: Child.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("o", { ms: 400 }, Actor.upsert(Hold)({ run: state })), call("t", { millis: 100 })],
-        done: { t: ({ state, call }) => [call("o", { ms: 100 }, Actor.upsert(Hold)({ run: state + 1 }))], o: ({ input, succeed }) => [succeed(outcome(input))] }
+        start: ({ state, call }) => [call("o", { ms: 400 }, Actor.idFor(Hold)({ run: state })), call("t", { millis: 100 })],
+        done: { t: ({ state, call }) => [call("o", { ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }))], o: ({ input, succeed }) => [succeed(outcome(input))] }
       }
     }),
-    many: Child.invocation(B2.methods.many, {
+    many: Child.callee(B2.methods.many, {
       state: Schema.Number, init: ({ run }) => run,
       children: { m: Child.many(Hold.methods.wait), t: Child.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("m", { ms: 400 }, Actor.upsert(Hold)({ run: state }), { key: "a" }), call("t", { millis: 100 })],
-        done: { t: ({ state, call }) => [call("m", { ms: 100 }, Actor.upsert(Hold)({ run: state + 1 }), { key: "a" })], m: ({ input, succeed }) => [succeed(`${input.key} ${outcome(input)}`)] }
+        start: ({ state, call }) => [call("m", { ms: 400 }, Actor.idFor(Hold)({ run: state }), { key: "a" }), call("t", { millis: 100 })],
+        done: { t: ({ state, call }) => [call("m", { ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }), { key: "a" })], m: ({ input, succeed }) => [succeed(`${input.key} ${outcome(input)}`)] }
       }
     })
   }
@@ -97,9 +97,9 @@ await check("ADV121-2 a call to a busy one slot or many key replaces the request
       return `${r} | ${first} | ${second}`
     }), "10 seconds").pipe(Effect.provide(ShemProvider.host(b2, hold).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))))
     const rt = new TestRuntime().register(b2).register(hold)
-    const h = which === "one" ? rt.invoke(Actor.upsert(B2)(), B2.methods.one, { run }) : rt.invoke(Actor.upsert(B2)(), B2.methods.many, { run })
+    const h = which === "one" ? rt.invoke(Actor.idFor(B2)(), B2.methods.one, { run }) : rt.invoke(Actor.idFor(B2)(), B2.methods.many, { run })
     for (let i = 0; i < 20; i++) { rt.run(); rt.advance(50) }
-    const c1 = rt.invoke(Actor.upsert(Hold)({ run }), Hold.methods.count, undefined), c2 = rt.invoke(Actor.upsert(Hold)({ run: run + 1 }), Hold.methods.count, undefined); rt.run()
+    const c1 = rt.invoke(Actor.idFor(Hold)({ run }), Hold.methods.count, undefined), c2 = rt.invoke(Actor.idFor(Hold)({ run: run + 1 }), Hold.methods.count, undefined); rt.run()
     const line = (x: { readonly id: string }) => (rt.inbox.find((l) => l.startsWith(`${x.id} = `)) ?? "none").replace(/^\S+ = /, "").replace(/^"|"$/g, "")
     const test = `${line(h)} | ${line(c1)} | ${line(c2)}`
     if (memory !== EXPECTED2[which]) wrong.push(`${which} on memory: ${memory}`)
@@ -121,33 +121,33 @@ const Mo = Actor.define("adv121mo", { methods: {
 } })
 const mo = Actor.implement(Mo)({
   methods: {
-    modes: Child.invocation(Mo.methods.modes, {
+    modes: Child.callee(Mo.methods.modes, {
       state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }), init: ({ run }) => ({ run, log: [] }),
       children: { m: Child.modes({ idle: Schema.Struct({ n: Schema.Number }), slow: Hold.methods.wait, "0": F1 }), t: Child.one(Timer.Sleep) },
       on: {
-        start: ({ state, enter, call }) => [enter("m", "slow", { ms: 60000 }, Actor.upsert(Hold)({ run: state.run })), call("t", { millis: 300 })],
+        start: ({ state, enter, call }) => [enter("m", "slow", { ms: 60000 }, Actor.idFor(Hold)({ run: state.run })), call("t", { millis: 300 })],
         done: {
           t: ({ state, enter }) => ({ state: { ...state, log: [...state.log, "t"] }, do: [enter("m", "0", 21)] }),
           m: ({ state, input, enter, succeed }) => ({ state: { ...state, log: [...state.log, `m:${outcome(input)}`] }, do: [enter("m", "idle", { n: 1 }), succeed([...state.log, `m:${outcome(input)}`].join(" "))] })
         }
       }
     }),
-    linked: Child.invocation(Mo.methods.linked, {
+    linked: Child.callee(Mo.methods.linked, {
       state: Schema.Struct({ run: Schema.Number, ms: Schema.Number, parentMs: Schema.Number }), init: (a) => a,
       children: { "1": Child.linked(Hold.methods.wait), t: Child.one(Timer.Sleep) },
-      startWith: { "1": (s) => ({ to: Actor.upsert(Hold)({ run: s.run }), argument: { ms: s.ms } }) },
+      startWith: { "1": (s) => ({ to: Actor.idFor(Hold)({ run: s.run }), argument: { ms: s.ms } }) },
       on: {
         start: ({ state, call }) => [call("t", { millis: state.parentMs })],
         done: { t: ({ succeed }) => [succeed("parent timer")] },
-        stopping: ({ input, succeed }) => input.cause.kind === "child" ? [succeed("linked child ended")] : []
+        stopping: ({ input, succeed }) => input.reason.kind === "child" ? [succeed("linked child ended")] : []
       }
     }),
-    fan: Child.invocation(Mo.methods.fan, {
+    fan: Child.callee(Mo.methods.fan, {
       state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }), init: ({ run }) => ({ run, log: [] }),
       children: { many: Child.many(Hold.methods.wait), t: Child.one(Timer.Sleep) },
       on: {
         start: ({ state, call }) => [
-          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => call("many", { ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.upsert(Hold)({ run: state.run * 10 + i }), { key: `k${i}` })),
+          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => call("many", { ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.idFor(Hold)({ run: state.run * 10 + i }), { key: `k${i}` })),
           call("t", { millis: 1000 })
         ],
         done: {
@@ -182,8 +182,8 @@ await check("ADV121-3 literal-keyed modes, linked children and a Child.many fan-
   const rt = new TestRuntime().register(mo).register(hold).provide(F1, (n) => ({ ok: true, result: n + 1 }))
   const settle = () => { for (let i = 0; i < 100; i++) { rt.run(); rt.advance(50) } }
   const said = (x: { readonly id: string }) => (rt.inbox.find((l) => l.startsWith(`${x.id} = `)) ?? "none").replace(/^\S+ = /, "").replace(/^"|"$/g, "")
-  const count = (run: number) => { const h = rt.invoke(Actor.upsert(Hold)({ run }), Hold.methods.count, undefined); rt.run(); return said(h) }
-  const id = Actor.upsert(Mo)()
+  const count = (run: number) => { const h = rt.invoke(Actor.idFor(Hold)({ run }), Hold.methods.count, undefined); rt.run(); return said(h) }
+  const id = Actor.idFor(Mo)()
   const test: Array<string> = []
   const m = rt.invoke(id, Mo.methods.modes, { run: 1 }); settle(); test.push(`modes: ${said(m)}`, `modes hold: ${count(1)}`)
   const l1 = rt.invoke(id, Mo.methods.linked, { run: 2, ms: 100, parentMs: 3000 }); settle(); test.push(`linked child first: ${said(l1)}`, `linked hold 2: ${count(2)}`)

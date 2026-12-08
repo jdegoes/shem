@@ -23,10 +23,10 @@ const envOf = (query: ClaudeAgent.QueryFunction) => ShemProvider.host(ClaudeAgen
 
 // ---------------------------------------------------------------- ADV42-1
 // Decision 223 made ClaudeAgent's transcript record "the text the session was given", so its history mirrors
-// the SDK session as the native harness's does (a `[steering] ...` user entry for steering a prompt took).
+// the SDK session as the loop harness's does (a `[steering] ...` user entry for steering a prompt took).
 // Steering a prompt takes MID-RUN is forwarded to the session (and counted in `steered`), but the run's
 // transcript records only assistant and tool entries: the history lacks what the session was told.
-const adv421 = check("ADV42-1 ClaudeAgent: steering a prompt takes mid-run is in its transcript (as the native harness records it)", Effect.gen(function* () {
+const adv421 = check("ADV42-1 ClaudeAgent: steering a prompt takes mid-run is in its transcript (as the loop harness records it)", Effect.gen(function* () {
   const received: Array<string> = []
   const sdk: ClaudeAgent.QueryFunction = ({ prompt }) => {
     const input = prompt[Symbol.asyncIterator]()
@@ -57,11 +57,11 @@ const adv421 = check("ADV42-1 ClaudeAgent: steering a prompt takes mid-run is in
 }) as never)
 
 // ---------------------------------------------------------------- ADV42-2
-// A prompt that runs out of turns fails with "turn limit" (guide; `failureOf` maps the SDK's `error_max_turns`).
+// A prompt that runs out of turns fails with "step limit" (guide; `failureOf` maps the SDK's `error_max_turns`).
 // But `read` checks for steering still unanswered BEFORE it looks at the result's subtype: an error result
 // that answers the prompt while forwarded steering is queued is skipped ("the session goes on"), and the
 // SDK's answer to the queued steering (a success, a turn of its own) ends the run: the prompt that hit its
-// turn limit succeeds, its failure lost. The native harness fails the prompt whatever steering is queued.
+// turn limit succeeds, its failure lost. The loop harness fails the prompt whatever steering is queued.
 const adv422 = check("ADV42-2 ClaudeAgent: a run that hits its turn limit fails the prompt even with steering queued", Effect.gen(function* () {
   const sdk: ClaudeAgent.QueryFunction = ({ prompt }) => {
     const input = prompt[Symbol.asyncIterator]()
@@ -87,7 +87,7 @@ const adv422 = check("ADV42-2 ClaudeAgent: a run that hits its turn limit fails 
     let steered = false
     return yield* Effect.exit(Ch.runForEach(h.prompt({ text: "go" }), () => steered ? Effect.void : (steered = true, h.steer({ text: "metric" }))))
   }).pipe(Effect.provide(envOf(sdk))) as Effect.Effect<Exit.Exit<unknown, unknown>>)
-  assert.ok(Exit.isFailure(exit) && String(exit.cause).includes("turn limit"), `the prompt ended ${String(Exit.isSuccess(exit) ? JSON.stringify(exit.value) : exit.cause)}`)
+  assert.ok(Exit.isFailure(exit) && String(exit.cause).includes("step limit"), `the prompt ended ${String(Exit.isSuccess(exit) ? JSON.stringify(exit.value) : exit.cause)}`)
 }) as never)
 
 Effect.runPromise(Effect.gen(function* () {

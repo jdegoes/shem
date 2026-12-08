@@ -10,7 +10,7 @@
  *   Shem has no VM abstraction; that is the adapter's business.
  * - `sandboxed` is the actor implementation over a sandbox: pure, relaying each method to
  *   its sandbox function for this workspace. Hosted with an adapter, it is
- *   a running actor whose client a harness uses, and whose methods become
+ *   an actor whose client a harness uses, and whose methods become
  *   tools (`Actor.tools(Workspace)(id)`, for `Fn.toolkit` or a harness).
  */
 import { Schema } from "effect"
@@ -18,7 +18,7 @@ import { define as defineActor } from "./internal/actor.js"
 import type { Method } from "./internal/actor.js"
 import { define as defineFn } from "./internal/function.js"
 import type { Definition, Signature } from "./internal/function.js"
-import { implement as implementActor, invocation } from "./internal/implement.js"
+import { implement as implementActor, callee } from "./internal/implement.js"
 import { one } from "./internal/node.js"
 import type { Def, MkSpec, Norm, One } from "./internal/node.js"
 import type { Step } from "./internal/implement.js"
@@ -55,13 +55,13 @@ export const Sandbox = {
 }
 
 /** An invocation child relaying to function `Fg`: its type keeps the request, so
- *  the workspace's needs include every sandbox function. */
+ *  the workspace's requirements include every sandbox function. */
 type Relay<Sg extends Signature, Fg extends Signature> =
   Def<MkSpec<"invocation", Sg, Sg["argument"], Step, Sg["result"], Sg["error"], Sg["yields"], {}, never>, { readonly op: One<Norm<Definition<Fg>>, false> }>
 /** A method handled by requesting its sandbox function for this workspace, relaying
  *  the outcome. (The casts only move values through; the result type is exact.) */
 const relay = <Sg extends Signature, Fg extends Signature>(m: Method<Sg>, f: Definition<Fg>): Relay<Sg, Fg> =>
-  invocation(m as never, {
+  callee(m as never, {
     state: m.schemas.argument as never,
     init: (argument: unknown) => argument,
     children: { op: one(f) },

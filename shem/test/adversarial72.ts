@@ -18,7 +18,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // A `Child.many` request named by its caller (`call(child, argument, { key })`, "so its outcome can be matched",
 // node.ts `CallOptions`) keeps that key: `children.c[key]` holds it and `done.c` hears `input.key`. Every string is
 // a key (a model's tool-call id, a user's name), but the empty one is dropped as if none were given: node.ts `ops.call`
-// keeps `options.key` only when truthy, and engine.ts `effects` keeps a `Call`'s key only when truthy, so the host
+// keeps `options.key` only when truthy, and engine.ts `outputs` keeps a `Call`'s key only when truthy, so the host
 // keys the request by its handle (`keyIn = o.key ?? handle`). Its outcome then arrives under a generated key, and a
 // second call with key "" does not replace the first (two run). A mode's "" key (`enter(c, "")`) is kept.
 const Echo72 = Fn.define("echo72r", { argument: { n: Schema.Number }, result: Schema.Number })
@@ -26,7 +26,7 @@ const echo72 = Fn.implement(Echo72)(({ n }) => Effect.succeed(n))
 const Keyed = Actor.define("keyed72r", { methods: { go: { argument: { key: Schema.String }, result: Schema.String } } })
 const keyed = Actor.implement(Keyed)({
   methods: {
-    go: Child.invocation(Keyed.methods.go, {
+    go: Child.callee(Keyed.methods.go, {
       children: { c: Child.many(Echo72) },
       on: {
         start: ({ state, call }) => [call("c", { n: 1 }, { key: state.key })],
@@ -76,7 +76,7 @@ const adv3 = check("ADV72-3 an argument with a void member may be sent as no bod
   const statuses = yield* Effect.gen(function* () {
     const handle = yield* Http.handler(A72, F72)
     const status = (path: string) => Effect.promise(() => handle(new Request(`http://shem${path}`, { method: "POST" })).then((r) => r.status))
-    return { actor: yield* status("/a72r/upsert%3A/vnum"), fn: yield* status("/fn/f72r") }
+    return { actor: yield* status("/a72r/arg%3A/vnum"), fn: yield* status("/fn/f72r") }
   }).pipe(Effect.provide(ShemProvider.host(a72).pipe(Layer.provideMerge(f72), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<{ actor: number; fn: number }>
   assert.deepEqual(statuses, { actor: 200, fn: 200 })
 }) as never)

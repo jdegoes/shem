@@ -24,7 +24,7 @@
  * a replaying platform (Golem) re-derives the same handles.
  */
 import type { ActorId } from "./actor.js"
-import { showId, upsertInput } from "./actor.js"
+import { showId, argumentOf } from "./actor.js"
 import type { Exit } from "./function.js"
 import type { ActorIn, Engine, NodeState, Path, Request } from "./engine.js"
 import { childOf, engine, get } from "./engine.js"
@@ -84,7 +84,7 @@ const INTERRUPT: Exit = { _tag: "Interrupt" }
 /** What `decoded` answers for a value that does not decode. */
 const BAD: unique symbol = Symbol("bad")
 /** A request made by a turn, opened after it: its own first turn, and sending it. (No order between messages is kept:
- *  a turn's elements, ends and forgotten requests go out as it commits, decision 293.) */
+ *  a turn's elements, ends and triggered requests go out as it commits, decision 293.) */
 interface Opening { readonly input: ActorIn; readonly send: () => void; readonly early: boolean }
 /** Two openings of one place: the same node's slot and key. */
 const samePlace = (a: ActorIn, b: ActorIn): boolean =>
@@ -131,10 +131,10 @@ export class ActorHost {
       this.turn = 0
     }
   }
-  /** A new actor, from its constructor argument (or, for an upsert id, from the id). */
+  /** A new actor, from its constructor argument (or, for an argument id, from the id). */
   static start(impl: AnyDef & { readonly definition: ActorDefinitionBase<any, any, any> }, id: ActorId<string>, transport: Transport, argument?: unknown): ActorHost {
-    // an upsert id carries its input; a created actor's comes encoded on its `init` wire
-    const arg = argument === undefined ? (id.key.startsWith("upsert:") ? upsertInput(impl.definition, id) : undefined) : decodeWith(impl.definition.constructorSchema, argument)
+    // an argument id carries its input; a created actor's comes encoded on its `init` wire
+    const arg = argument === undefined ? (id.key.startsWith("arg:") ? argumentOf(impl.definition, id) : undefined) : decodeWith(impl.definition.constructorSchema, argument)
     const host = new ActorHost(impl, id, transport, undefined, arg)
     host.step({ _tag: "Began" })
     return host
@@ -219,12 +219,12 @@ export class ActorHost {
           delete this.outgoing[wire.handle]
           // an end that does not decode (another revision's definition, say) ends the request as interrupted
           const exit = this.decoded(() => mapExit(wire.exit ?? INTERRUPT, this.target(o).schemas, decodeWith), `the end of ${o.request.name}`)
-          return this.step({ _tag: "Ended", path: o.path, exit: exit === BAD ? INTERRUPT : exit as Exit })
+          return this.step({ _tag: "Closed", path: o.path, exit: exit === BAD ? INTERRUPT : exit as Exit })
         }
         const i = this.incoming[wire.handle]
         if (!i) return
         delete this.incoming[wire.handle]
-        return this.step({ _tag: "Ended", path: i.path })
+        return this.step({ _tag: "Closed", path: i.path })
       }
       case "call": return this.transport.defect(`${showId(this.id)}: a function call reached an actor`)
     }
@@ -314,7 +314,7 @@ export class ActorHost {
     }
     const acts: Array<() => void> = []
     const opened: Array<Opening> = []
-    for (const o of this.engine.effects(pre, ops)) {
+    for (const o of this.engine.outputs(pre, ops)) {
       switch (o._tag) {
         case "Send": { const act = this.elementOn(o.to.id, o.value, o.toCaller); if (act) acts.push(act); break }
         case "End": { const act = this.endOn(o.handle.id, o.exit, o.toCaller); if (act) acts.push(act); break }
@@ -327,16 +327,16 @@ export class ActorHost {
           const handle = derive(key, showId(this.id), ...salt, ...o.path)
           const callee = addressOf(o.request)
           const target = this.engine.targetAt([...o.path, o.slot, o.key ?? "_"]) ?? this.engine.targetAt([...o.path, o.slot, o.key ?? ""])
-          // a forgotten request has no child: its argument goes through the Schema its client knew (a function's,
-          // an upsert id's definition's method), else as the plain JSON value it is (none is null, as a void argument
+          // a triggered request has no child: its argument goes through the Schema its client knew (a function's,
+          // an argument id's definition's method), else as the plain JSON value it is (none is null, as a void argument
           // encodes); one that does not encode is a defect, and only that request is dropped
           let argument: unknown
           try {
             const schema = target?.schemas.argument ?? o.request.argumentSchema
             argument = schema ? encodeWith(schema, o.request.argument) : JSON.parse(JSON.stringify(o.request.argument ?? null))
           } catch (e) {
-            if (!o.forget) throw e
-            const m = `${showId(this.id)}: a forgotten ${o.request.name}'s argument does not encode: ${String(e)}`
+            if (!o.trigger) throw e
+            const m = `${showId(this.id)}: a triggered ${o.request.name}'s argument does not encode: ${String(e)}`
             acts.push(() => this.transport.defect(m)); break
           }
           const { argumentSchema: _s, ...request } = o.request
@@ -344,9 +344,9 @@ export class ActorHost {
           const wire: Wire = callee.kind === "actor"
             ? { t: "invoke", handle, method: o.request.name, argument, key, replyTo: this.self }
             : { t: "call", handle, name: o.request.name, argument, key, replyTo: this.self, by: this.id.actor }
-          if (o.forget) {
-            // Shem's own requests are answered here, not sent: a forgotten creation creates (its id dropped),
-            // a forgotten sleep is nothing
+          if (o.trigger) {
+            // Shem's own requests are answered here, not sent: a triggered creation creates (its id dropped),
+            // a triggered sleep is nothing
             if (o.request.owner === "" && o.request.name.startsWith("create:")) {
               const actor = o.request.name.slice("create:".length)
               acts.push(() => this.transport.send({ kind: "actor", actor, key: `create:${handle}` }, { t: "init", argument }))
@@ -430,7 +430,7 @@ export class ActorHost {
       this.release(handle, o)
     }
   }
-  /** A request this actor no longer waits for: a call is ended at its callee; a sleep's timer is forgotten. */
+  /** A request this actor no longer waits for: a call is ended at its callee; a sleep's timer is dropped. */
   private release(handle: string, o: Outgoing): void {
     if (!core(o.request)) this.transport.send(o.callee, { t: "end", handle, toCaller: false })
     else if (o.request.name === "shem.sleep") this.transport.cancel?.(this.self, handle)

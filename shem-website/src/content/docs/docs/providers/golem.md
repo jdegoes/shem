@@ -9,10 +9,10 @@ Golem's own recovery and retries keep it durable. It lives in
 `shem-golem`, as a Golem application.
 
 ```ts title="src/main.ts"
-import { serve } from "./shem-golem.js"
+import { host } from "./shem-golem.js"
 import { counter, desk, price } from "./app.js"
 
-serve({ actors: [counter, desk], functions: price })
+host({ actors: [counter, desk], functions: price })
 ```
 
 ## How Shem maps onto Golem
@@ -35,7 +35,7 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 
 ## Serving
 
-`serve` takes:
+`host` takes:
 
 | Option | Meaning |
 | --- | --- |
@@ -44,7 +44,7 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | `scope` | this component's name among several serving Shem |
 | `http` | a mount path (say `/shem`) for an HTTP router |
 
-`serve`'s types check that `functions` implements every function the
+`host`'s types check that `functions` implements every function the
 actors call and needs at most Golem's host services. Actors they create may
 live in another component.
 
@@ -58,14 +58,14 @@ Golem's CLI invokes actors through a `ShemCall` agent:
 
 ```sh
 golem agent invoke -L 'ShemCall("c1")' \
-  invoke counter 'upsert:{"start":5}' next ''
+  invoke counter 'arg:{"start":5}' next ''
 # "{\"_tag\":\"Success\",\"value\":6}"
 golem agent invoke -L 'ShemCall("c2")' \
-  stream ticker 'upsert:' count '{"to":3}'
+  stream ticker 'arg:' count '{"to":3}'
 # one line per element as it arrives, then the exit
 ```
 
-With `serve({ ..., http: "/shem" })`, the `ShemHttp` router serves Shem's
+With `host({ ..., http: "/shem" })`, the `ShemHttp` router serves Shem's
 HTTP routes (`POST /shem/<actor>/<key>/<method>`). Deploy it in
 `golem.yaml`. Effect code anywhere then calls the actors through
 `Http.provider(url)`.
@@ -84,7 +84,7 @@ requests, creates or is requested by, invoke the function worker only if
 it calls functions, and push to inboxes only if it streams. `npm run
 cards` prints the cards for `golem.yaml`.
 
-A forgotten call (`.forget()`) is not among an actor's requirements, so a
+A triggered call (`.trigger()`) is not among an actor's permissions, so a
 component lists the types such calls reach, or Golem denies them.
 
 ## Policies and budgets
@@ -110,14 +110,14 @@ function implementations and declare the resource in `golem.yaml`.
 ## Several components
 
 Every Shem actor agent has the same shape, so a component reaches actors
-served by another by name, and ids stay location transparent. Each
+hosted by another by name, and ids stay location transparent. Each
 component names its helper agents with a `scope`:
-`serve({ actors, scope: "other" })` gives `ShemOtherCall`,
+`host({ actors, scope: "other" })` gives `ShemOtherCall`,
 `ShemOtherFunction` and `ShemOtherInbox`.
 
 ## Workspaces and harnesses
 
-A harness runs here: its model turns are streaming function calls. No shell
+A harness runs here: its model steps are streaming function calls. No shell
 runs in a component, so a harness with a workspace uses `Workspace.files`,
 whose files are the workspace agent's state. For a real shell, reach a
 sandbox with `WorkspaceRemote`; see [Workspaces](/docs/guides/workspaces/).
@@ -125,8 +125,8 @@ sandbox with `WorkspaceRemote`; see [Workspaces](/docs/guides/workspaces/).
 ## Limits
 
 - Golem compares agent names in kebab-case, so `counter` and `Counter` are
-  one name; `serve` refuses two such actor types in one component.
-- An actor whose key would make an agent id over 512 bytes is served by an
+  one name; `host` refuses two such actor types in one component.
+- An actor whose key would make an agent id over 512 bytes is hosted by an
   agent keyed by the key's SHA-256.
 - A receiving function polls its input agent every 50 ms while elements
   arrive, backing off to once a second.

@@ -29,13 +29,13 @@ export const branded120 = () => Actor.implement(D120)({
   on: { done: { x1: () => [] } }
 })
 export const invocation120 = () => Actor.implement(D120)({
-  methods: { go: Child.invocation(D120.methods.go, {
+  methods: { go: Child.callee(D120.methods.go, {
     children: patS120(inline120()),
     // @ts-expect-error refused: in an invocation child
     on: { start: ({ succeed }) => [succeed("y")], done: { x1: () => [] } } }) }
 })
 // @ts-expect-error refused: in a request node
-export const request120 = () => Child.request(G120, { children: patS120(inline120()), on: { done: { x1: () => [] } } })
+export const request120 = () => Child.caller(G120, { children: patS120(inline120()), on: { done: { x1: () => [] } } })
 // @ts-expect-error refused: in a mode node
 export const mode120 = () => Child.mode({ children: patS120(inline120()), on: { done: { x1: () => [] } } })
 // (controls: a modes slot with a mode node beside a Schema, a `one` and a `many` under `string` are offered `done`, and

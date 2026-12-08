@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV30-CF1: an actor whose initial state does not encode (Schema.Int, init 0.5). Its first call that leaves
 // the state as it is crashes its turn (the new state must encode) and is answered interrupted, as on memory;
 // on Cloudflare the snapshot put after the wire throws, so the answer in the outbox never leaves.
@@ -26,7 +26,7 @@ const half = Actor.implement(Half)({
     set: ({ argument, succeed }) => ({ state: argument, do: [succeed(argument)] })
   }
 })
-const { ShemActor, worker } = serve({ actors: [half] })
+const { ShemActor, worker } = host({ actors: [half] })
 export { ShemActor }
 export default worker
 `
@@ -56,7 +56,7 @@ const post = async (path, body) => {
 
 try {
   await check("ADV30-CF1 a call to an actor whose initial state does not encode, leaving the state as it is, is answered interrupted (409), as on memory", async () => {
-    const at = `/half30cf/${encodeURIComponent("upsert:")}`
+    const at = `/half30cf/${encodeURIComponent("arg:")}`
     const get = await post(`${at}/get`)
     assert.deepEqual({ status: get.status, text: get.text }, { status: 409, text: '{"interrupted":true}' })
   })

@@ -7,25 +7,25 @@
  * Two senders, each to one receiver (`ordrecv`, which logs what it applies):
  *
  * - a handler sender (`ordsend`'s `go` invocation), whose turns send by
- *   every kind a handler has: a forgotten request (`forget`), a request it
+ *   every kind a handler has: a triggered request (`trigger`), a request it
  *   awaits (`request`), a request whose reply it records (`reply`), a
  *   request to a method that emits (`emit`: the child's elements and its
- *   end reach the parent), and a durable timer whose end sends a forgotten
+ *   end reach the parent), and a durable timer whose end sends a triggered
  *   request (`timer`); the plan's segments are its turns (each next one
  *   after a 0 ms timer), so two sends are in one turn or in two;
  * - Effect code (`fx`), by every kind a client has: `call` (awaited),
- *   `trigger`, and `schedule(at)` in the past, now and 60 ms ahead.
+ *   `trigger`, and `triggerAt(at)` in the past, now and 60 ms ahead.
  *
  * Every send is stamped with its sender's sequence number when it is sent
  * (a timer's when it ends), and the receiver logs `sender:seq`. The property,
  * for each (sender, receiver) pair, in whatever order they arrive:
  *
  * - each send is applied exactly once (at least once where a restart may
- *   re-run it: decision 286's forgotten requests and timers after a crash),
+ *   re-run it: decision 286's triggered requests and timers after a crash),
  *   and nothing never sent is applied;
  * - each reply comes back once; each child's elements each arrive, and the
  *   child ends;
- * - each of Effect code's calls, triggers and scheduled calls is applied.
+ * - each of Effect code's calls, triggers and calls triggered at a time is applied.
  *
  * Providers reachable in-process: TestRuntime (handler sends; Effect code as
  * `invoke`, its clock advanced by hand), memory, SQLite (also restarted while
@@ -96,14 +96,14 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     echoSent: Schema.Array(Schema.Number), replies: Schema.Array(Schema.Number), elements: Schema.Array(Schema.String)
   })
   type St = { r: string; plan: ReadonlyArray<ReadonlyArray<string>>; seg: number; seq: number; open: number; echoSent: ReadonlyArray<number>; replies: ReadonlyArray<number>; elements: ReadonlyArray<string> }
-  const recvId = (st: St) => Actor.upsert(Recv)({ r: st.r })
+  const recvId = (st: St) => Actor.idFor(Recv)({ r: st.r })
   /** One turn's sends (the plan's segment `st.seg`), then the timer to the next segment, or the end. */
   const segment = (ctx: any, st0: St): { state: St; do: Array<unknown> } => {
     let st = { ...st0 }
     const out: Array<unknown> = []
     for (const k of st.plan[st.seg] ?? []) {
       const seq = st.seq
-      if (k === "forget") { out.push(ctx.client(recvId(st)).mark({ from: "snd", seq }).forget()); st = { ...st, seq: seq + 1 } }
+      if (k === "trigger") { out.push(ctx.request(recvId(st)).mark({ from: "snd", seq }).trigger()); st = { ...st, seq: seq + 1 } }
       else if (k === "request") { out.push(ctx.call("req", { from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
       else if (k === "reply") { out.push(ctx.call("echo", { from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1, echoSent: [...st.echoSent, seq] } }
       else if (k === "emit") { out.push(ctx.call("feed", { from: "snd", seq, count: 3 }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
@@ -118,7 +118,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     const next = { ...st, open: st.open - 1 }
     return { state: next, do: next.open === 0 && next.seg + 1 >= next.plan.length ? [...more, ctx.succeed(report(next))] : more }
   }
-  const go = Child.invocation(Send.methods.go, {
+  const go = Child.callee(Send.methods.go, {
     state: GoState,
     init: (a: any) => ({ r: "", plan: a.plan, seg: 0, seq: 0, open: 0, echoSent: [], replies: [], elements: [] }),
     children: {
@@ -127,7 +127,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     },
     on: {
       start: (ctx: any) => {
-        const st = { ...(ctx.state as St), r: JSON.parse(ctx.self.key.replace(/^upsert:/, "")).r as string }
+        const st = { ...(ctx.state as St), r: JSON.parse(ctx.self.key.replace(/^arg:/, "")).r as string }
         const s = segment(ctx, st)
         return s.state.open === 0 ? { state: s.state, do: [...s.do, ctx.succeed(report(s.state))] } : s
       },
@@ -138,7 +138,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
         t: (ctx: any) => {
           const st = ctx.state as St
           const seq = st.seq
-          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.client(recvId(st)).mark({ from: "snd", seq }).forget()])
+          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.request(recvId(st)).mark({ from: "snd", seq }).trigger()])
         },
         next: (ctx: any) => {
           const st = ctx.state as St
@@ -150,7 +150,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
       yielded: { feed: (ctx: any) => ({ state: { ...ctx.state, elements: [...ctx.state.elements, `el:${String(ctx.input?.value ?? ctx.input)}`] } }) }
     }
   })
-  // the callee to its caller (pass 107): `ordrecv`'s `back` sends its caller (`ordback`) forgotten requests, requests
+  // the callee to its caller (pass 107): `ordrecv`'s `back` sends its caller (`ordback`) triggered requests, requests
   // and elements, in the turns its plan lists, then ends with a reply or a failure; the caller logs all of it in one
   // log (its actor-level child `back`, and its `note` method)
   const Back = Actor.define("ordback", {
@@ -162,11 +162,11 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     }
   })
   const backOf = (ctx: any, st: any): { state: any; do: Array<unknown> } => {
-    const to = Actor.upsert(Back)({ r: st.r })
+    const to = Actor.idFor(Back)({ r: st.r })
     const out: Array<unknown> = []
     let seq = st.seq
     for (const k of st.plan[st.seg] ?? []) {
-      if (k === "forget") out.push(ctx.client(to).note({ from: "rcv", seq }).forget())
+      if (k === "trigger") out.push(ctx.request(to).note({ from: "rcv", seq }).trigger())
       else if (k === "request") out.push(ctx.call("ask", { from: "rcv", seq }, to))
       else if (k === "element") out.push(ctx.emit(seq))
       seq++
@@ -176,7 +176,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     else out.push(ctx.call("t", { millis: 0 }))
     return { state: { ...st, seq }, do: out }
   }
-  const back = Child.invocation(Recv2Method, {
+  const back = Child.callee(Recv2Method, {
     state: Schema.Struct({ r: Schema.String, plan: Plan, end: Schema.String, seg: Schema.Number, seq: Schema.Number }),
     init: (a: any) => ({ r: a.r, plan: a.plan, end: a.end, seg: 0, seq: 0 }),
     children: { ask: Child.many(Back.methods.note), t: Child.many(Timer.Sleep) },
@@ -190,7 +190,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     state: Schema.Array(Schema.String), init: () => [],
     children: { back: Child.many(Recv2.methods.back) },
     methods: {
-      ask: ({ self, argument, call }: any) => { const r = JSON.parse(self.key.replace(/^upsert:/, "")).r as string; return [call("back", { r, plan: argument.plan, end: argument.end }, Actor.upsert(Recv2)({ r }))] },
+      ask: ({ self, argument, call }: any) => { const r = JSON.parse(self.key.replace(/^arg:/, "")).r as string; return [call("back", { r, plan: argument.plan, end: argument.end }, Actor.idFor(Recv2)({ r }))] },
       note: ({ state, argument, succeed }: any) => ({ state: [...state, `note:${argument.seq}`], do: [succeed(argument.seq)] }),
       log: ({ state, succeed }: any) => [succeed(state)]
     },
@@ -202,7 +202,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
   const send = Actor.implement(Send)({
     state: Schema.Array(Schema.String), init: () => [],
     methods: { go, report: ({ state, succeed }: any) => [succeed(state)] },
-    on: { served: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] }) } }
+    on: { ended: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] }) } }
   })
   return { Recv, recv, Send, send, Recv2, backRecv, Back, backer }
 }
@@ -215,8 +215,8 @@ const { Recv2, backRecv, Back, backer } = definitions
 
 const WHERE = ["TestRuntime", "memory", "SQLite", "SQLite restarted", "Http", "Http delayed 5 ms", "Http jitter 0-20 ms"] as const
 type Where = typeof WHERE[number]
-const HKINDS = ["forget", "request", "reply", "emit", "timer"] as const
-const FXKINDS = ["none", "call", "trigger", "schedule-past", "schedule-now", "schedule-future"] as const
+const HKINDS = ["trigger", "request", "reply", "emit", "timer"] as const
+const FXKINDS = ["none", "call", "trigger", "triggerAt-past", "triggerAt-now", "triggerAt-future"] as const
 type Fx = typeof FXKINDS[number]
 const dims = [
   dimension("where", WHERE),
@@ -245,7 +245,7 @@ interface Run {
   readonly log: ReadonlyArray<string>
   /** The handler sender's report, or why there is none. */
   readonly report: { sent: number; echoSent: ReadonlyArray<number>; replies: ReadonlyArray<number>; elements: ReadonlyArray<string> } | string
-  /** Effect code's sends: label, kind, when issued, when due (scheduled), and the Date's time. */
+  /** Effect code's sends: label, kind, when issued, when due (triggered at a time), and the Date's time. */
   readonly fx: ReadonlyArray<{ readonly seq: number; readonly kind: Fx; readonly issued: number; readonly due: number; readonly at?: number }>
   readonly troubles: ReadonlyArray<string>
 }
@@ -297,9 +297,9 @@ const onProvider = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* (
       if (c.restartAfter !== undefined && steps++ === c.restartAfter) yield* restart
       const m = inContext(Actor.client(Recv)({ r: rid }), inCtx) as any
       const issued = Date.now()
-      const at = kind === "schedule-past" ? new Date(issued - 5000) : kind === "schedule-now" ? new Date(issued) : kind === "schedule-future" ? new Date(issued + AHEAD) : undefined
+      const at = kind === "triggerAt-past" ? new Date(issued - 5000) : kind === "triggerAt-now" ? new Date(issued) : kind === "triggerAt-future" ? new Date(issued + AHEAD) : undefined
       const arg = { from: "fx", seq }
-      yield* safe(inCtx(kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.schedule(at, arg)), undefined, `fx ${seq} (${kind})`)
+      yield* safe(inCtx(kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.triggerAt(at, arg)), undefined, `fx ${seq} (${kind})`)
       fx.push({ seq, kind, issued, due: at === undefined ? issued : Math.max(issued, at.getTime()), ...(at ? { at: at.getTime() } : {}) })
     }
     if (c.restartAfter !== undefined && steps <= c.restartAfter) yield* restart
@@ -325,11 +325,11 @@ const onTestRuntime = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function
   const rt = new TestRuntime().register(recv).register(send)
   const rid = `t${++runCount}`
   const troubles: Array<string> = []
-  rt.invoke(Actor.upsert(Send)({ r: rid }), Send.methods.go as never, { plan: c.plan } as never)
+  rt.invoke(Actor.idFor(Send)({ r: rid }), Send.methods.go as never, { plan: c.plan } as never)
   const fx: Array<Run["fx"][number]> = []
   for (const [seq, kind] of c.fx.entries()) {
-    if (kind.startsWith("schedule")) continue   // (no schedule(at) on TestRuntime: Effect code invokes)
-    rt.invoke(Actor.upsert(Recv)({ r: rid }), Recv.methods.mark as never, { from: "fx", seq } as never)
+    if (kind.startsWith("triggerAt")) continue   // (no triggerAt(at) on TestRuntime: Effect code invokes)
+    rt.invoke(Actor.idFor(Recv)({ r: rid }), Recv.methods.mark as never, { from: "fx", seq } as never)
     if (kind === "call") rt.run()
     fx.push({ seq, kind, issued: seq, due: seq })
   }
@@ -342,8 +342,8 @@ const onTestRuntime = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function
     troubles.push(`${m} ended ${String(x.cause).split("\n")[0]}`)
     return otherwise
   })
-  const served = yield* ask(Send, Actor.upsert(Send)({ r: rid }), "report", [] as ReadonlyArray<string>)
-  const log = yield* ask(Recv, Actor.upsert(Recv)({ r: rid }), "log", [] as ReadonlyArray<string>)
+  const served = yield* ask(Send, Actor.idFor(Send)({ r: rid }), "report", [] as ReadonlyArray<string>)
+  const log = yield* ask(Recv, Actor.idFor(Recv)({ r: rid }), "log", [] as ReadonlyArray<string>)
   if (rt.defects.length > 0) troubles.push(`defects: ${rt.defects.join("; ")}`)
   return { log, report: parsed(served), fx, troubles } satisfies Run
 }))
@@ -406,7 +406,7 @@ const check = (c: Case): Effect.Effect<Failure | undefined> => Effect.gen(functi
 // one), and a new provider over the same store recovers. The points, by the store writes the in-process system makes:
 // - before persist: the sender's first snapshot after the case began is never written;
 // - after persist, before deliver: it is written, nothing after it;
-// - mid-outbox: a turn's first outbox entry (a forgotten request's, a timer's, a creation's) is written, nothing after
+// - mid-outbox: a turn's first outbox entry (a triggered request's, a timer's, a creation's) is written, nothing after
 //   it (where the case writes none, the receiver's first snapshot instead);
 // - after deliver, before ack: the receiver's first snapshot is written (it applied a wire), nothing after it (the
 //   entry's removal, the reply's delivery);
@@ -441,7 +441,7 @@ const dying = (inner: StoreSvc, point: RestartPoint | undefined, sender: string,
     switch (point) {
       case "before persist": return key.startsWith(sender) ? "drop" : "land"
       case "after persist before deliver": case "during recovery": return key.startsWith(sender) ? "land and die" : "land"
-      case "mid-outbox": return key.startsWith("~forgotten/") || key.startsWith("~timer/") || key.startsWith("shem-init:") || key.startsWith(receiver) ? "land and die" : "land"
+      case "mid-outbox": return key.startsWith("~triggered/") || key.startsWith("~timer/") || key.startsWith("shem-init:") || key.startsWith(receiver) ? "land and die" : "land"
       case "after deliver before ack": return key.startsWith(receiver) ? "land and die" : "land"
       case "after submit answers": return "land"   // (the death comes when `submit` answers: `withRestartPoint`)
       case "stopped mid-outbox": return key.startsWith(sender) ? "land and stop" : "land"
@@ -541,9 +541,9 @@ const rpCheck = (c: RpCase): Effect.Effect<Failure | undefined> => Effect.gen(fu
 })
 const showRp = (c: RpCase) => `${c.store}, dying ${c.point}: turns ${c.plan.map((t) => `[${t.join(" ")}]`).join(" ")}\n    as JSON: ${JSON.stringify(c)}`
 
-// ---------------------------------------------------------------- the callee to its caller: forgets, requests, elements, then a reply or a failure
+// ---------------------------------------------------------------- the callee to its caller: triggers, requests, elements, then a reply or a failure
 
-const CKINDS = ["forget", "request", "element"] as const
+const CKINDS = ["trigger", "request", "element"] as const
 const backDims = [
   dimension("where", ["TestRuntime", "memory", "SQLite", "SQLite dying", "memory-durable dying"] as const),
   dimension("first callee send", CKINDS),
@@ -571,9 +571,9 @@ const backRun = (c: BackCase): Effect.Effect<{ readonly log: ReadonlyArray<strin
   const arg = { plan: c.plan, end: c.end }
   if (c.where === "TestRuntime") return quiet(Effect.gen(function* () {
     const rt = new TestRuntime().register(backRecv).register(backer)
-    rt.invoke(Actor.upsert(Back)({ r: rid }), Back.methods.ask as never, arg as never)
+    rt.invoke(Actor.idFor(Back)({ r: rid }), Back.methods.ask as never, arg as never)
     for (let i = 0; i < 20; i++) { rt.run(); rt.advance(1) }
-    const f = Effect.runFork((Actor.methodClient(Back)(rt.messageClient(Back, Actor.upsert(Back)({ r: rid }))) as any).log() as Effect.Effect<ReadonlyArray<string>, unknown>)
+    const f = Effect.runFork((Actor.methodClient(Back)(rt.messageClient(Back, Actor.idFor(Back)({ r: rid }))) as any).log() as Effect.Effect<ReadonlyArray<string>, unknown>)
     rt.run()
     const x = yield* Fiber.await(f)
     return { log: Exit.isSuccess(x) ? x.value : [`(no log: ${String(x.cause).split("\n")[0]})`], died: 0 }
@@ -670,10 +670,10 @@ finish(Effect.gen(function* () {
     }, rpCheck, showRp)
   rpCoverage.report()
   }
-  // the callee to its caller (pass 107): forgets, requests and elements before a reply or a failure, in one turn or two
+  // the callee to its caller (pass 107): triggers, requests and elements before a reply or a failure, in one turn or two
   const backCoverage = new Coverage("delivery, the callee to its caller", backDims)
   if (onlyPart === undefined || onlyPart === "callee") {
-  yield* shapePass("delivery, the callee to its caller: its forgotten requests, requests, elements and its reply or failure each arrive, none lost, nothing never sent", backCoverage,
+  yield* shapePass("delivery, the callee to its caller: its triggered requests, requests, elements and its reply or failure each arrive, none lost, nothing never sent", backCoverage,
     combinations(backDims, 0, r), (row): BackCase => {
       const a = row["first callee send"]!, b = row["second callee send"]!
       let plan: Array<Array<string>> = row["callee turns"] === "one turn" ? [[a, b]] : [[a], [b]]

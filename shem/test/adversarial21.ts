@@ -23,7 +23,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // `/fn/<name>`; but that route has two segments, and an actor may be named
 // "fn" (Actor.define refuses only "" and names holding "/"). So for an actor
 // `fn`, `Http.provider` and `Cli` send `~dXBzZXJ0Ons...`, the handler keeps it
-// as the key, `canonicalId` passes it through (not an upsert key), and
+// as the key, `canonicalId` passes it through (not an argument key), and
 // `provider.start` fails: 404 "no such actor". The Cloudflare Worker and the
 // Golem router (no such condition) reach the actor.
 const FnActor = Actor.define("fn", { make: { name: Schema.String }, methods: { name: { result: Schema.String } } })
@@ -40,7 +40,7 @@ const adv211 = check("ADV21-1 an actor named fn whose key holds / is reached thr
   }
   // the same through `shem run`
   const lines: Array<string> = []
-  const code = yield* Effect.promise(() => Cli.run(Cli.app([FnActor], env), "fn", `upsert:${JSON.stringify({ name: "team/b" })}`, "name", undefined, (l) => { lines.push(l) }))
+  const code = yield* Effect.promise(() => Cli.run(Cli.app([FnActor], env), "fn", `arg:${JSON.stringify({ name: "team/b" })}`, "name", undefined, (l) => { lines.push(l) }))
   if (code !== 0) wrong.push(`Cli: exit ${code}, ${lines.join(" ")}`)
   assert.deepEqual(wrong, [])
 }).pipe(Effect.scoped) as never)
@@ -60,7 +60,7 @@ const adv212 = check("ADV21-2 two children awaiting one name with different sign
   const refused = (id: string) => {
     const A = Fn.define("same212", { argument: argOf(id, "n"), result: Schema.Number })
     const B = Fn.define("same212", { argument: argOf(id, "s"), result: Schema.Number })
-    try { Actor.implement(Root2)({ methods: { go: Child.invocation(Root2.methods.go, { children: { a: Child.one(A), b: Child.many(B) } }), again: () => [] } }); return false }
+    try { Actor.implement(Root2)({ methods: { go: Child.callee(Root2.methods.go, { children: { a: Child.one(A), b: Child.many(B) } }), again: () => [] } }); return false }
     catch { return true }
   }
   assert.ok(refused("Arg212"), "(control) not refused with identifier Arg212")
@@ -71,7 +71,7 @@ const adv212 = check("ADV21-2 two children awaiting one name with different sign
 // The same lookup in `wrapsValue` (tools.ts): an object argument whose Schema
 // has an identifier holding "/" resolves its root to `undefined`, so it is
 // taken for a non-object and offered as `{ value: ... }` (the guide: only
-// "non-object arguments take { value }"). A native harness tells the model
+// "non-object arguments take { value }"). A loop harness tells the model
 // the tool takes `{ value }`, and a call with the argument the function
 // declares (`{ n: 5 }`) is unwrapped to null: "invalid arguments".
 const pickOf = (id: string) => Fn.define(`pick213${id.replace(/\W/g, "")}`, { description: "Pick", argument: Schema.Struct({ n: Schema.Number }).annotate({ identifier: id }), result: Schema.Number })
@@ -89,7 +89,7 @@ const adv213 = check("ADV21-3 a tool whose object argument's identifier holds / 
     const out = yield* Effect.gen(function* () {
       const h = yield* Actor.create(Harness.Harness)({ instructions: "Pick.", workspace: null })
       return yield* Ch.runCollect(h.prompt({ text: "pick" }))
-    }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Pick], workspaceTools: false }))
+    }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Pick], workspaceTools: false }))
       .pipe(Layer.provide(Layer.merge(model, pick)), Layer.provideMerge(ShemProvider.memory))))
     const fields = (Harness.fromRepresentation(offered as never).ast as { propertySignatures?: ReadonlyArray<{ name: PropertyKey }> }).propertySignatures?.map((p) => String(p.name))
     const said = JSON.stringify(out)

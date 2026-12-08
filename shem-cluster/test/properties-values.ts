@@ -1,7 +1,7 @@
 /**
  * Property suite: values at every Schema position on Effect Cluster (its in-process TestRunner), the Cluster half of
  * code/shem/test/properties/values.ts (pass 109): every shape of Shem's value catalog at every position (argument and
- * result, error, elements both ways, constructor, state, a forgotten request's argument, a receipt's result), also with
+ * result, error, elements both ways, constructor, state, a triggered request's argument, a receipt's result), also with
  * the runner rebuilt over its storage before what the actor keeps is read back. The value sent arrives (`toJson`
  * equality), or is refused cleanly (an unregistered symbol, before it is sent); never garbled. The catalog, the actors
  * and the probe are Shem's own (`shem/test-properties/values`).
@@ -44,7 +44,7 @@ const check = (shape: Shape, position: Position, path: string): Effect.Effect<st
     const r = `cv${++runs}`
     const seen = (yield* probe({ Effect, Exit, Ch, Actor, Invocation }, defs, position, value, other, r, (e: any) => Effect.suspend(() => Effect.provide(e, ctx)), eq)) as Probe
     let after: Probe | undefined
-    if (path === "Effect Cluster rebuilt" && (position === "state" || position === "make" || position === "forgotten argument") && seen.t === "got") {
+    if (path === "Effect Cluster rebuilt" && (position === "state" || position === "make" || position === "triggered argument") && seen.t === "got") {
       yield* Scope.close(scope, Exit.void)
       scope = yield* Scope.make()
       const c2 = yield* build(scope)

@@ -1,8 +1,8 @@
 // Property suite: per-actor consistency on the Cloudflare provider, under Miniflare (the Cloudflare half of
 // code/shem/test/properties/consistency.ts; pass 109, decision 293). Many messages in flight to one actor (a Durable
-// Object), by every kind Effect code reaches it with through `Http.provider` over the Worker (call, trigger, schedule
+// Object), by every kind Effect code reaches it with through `Http.provider` over the Worker (call, trigger, triggerAt
 // past, now and ahead; `submit` has no receipts over HTTP, and is sent as a call) and every kind a handler has (a
-// request, a forgotten request, a timer, a stream's element, a function's answer), from one sender, k senders, the
+// request, a triggered request, a timer, a stream's element, a function's answer), from one sender, k senders, the
 // actor itself, or mixed, on a one-turn method, a multi-turn invocation, a turn that throws, or a turn whose commit the
 // storage refuses; with Miniflare restarted over its persisted storage while messages are in flight, or the object
 // evicted (`state.abort`, once) at its first commit applying another object's wire. The final log and every answer must
@@ -22,7 +22,7 @@ import { buildWorker } from "./consistency-worker.mjs"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Child, Fn, Http, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, judge, KINDS, makeConsistency, TURNS } from "shem/test-properties/consistency"
-// (Effect code reaches the Worker through Http.provider: its triggers and scheduled calls are sent from this process, not
+// (Effect code reaches the Worker through Http.provider: its triggers and calls triggered at a time are sent from this process, not
 // durably, its guide says, so a restart may lose one)
 const delivery = { notDurable: HTTP_NOT_DURABLE }
 import { combinations, Coverage, diagonal, dimension, rng, seedOf } from "shem/test-properties/shapes"

@@ -1,4 +1,4 @@
-/** A sample Shem application, served from Effect Cluster runners: a counter,
+/** A sample Shem application, hosted on Effect Cluster runners: a counter,
  *  a desk that prices an item while racing a timer, a front actor calling
  *  the counter (actor to actor), timers, streams, a self-call, an actor
  *  driving itself until stopped, tied timers, a function that
@@ -31,12 +31,12 @@ export const counter = Actor.implement(Counter)({
 export const Desk = Actor.define("desk", { methods: { quote: { argument: { item: Schema.String, waitMillis: Schema.Number }, result: Schema.String } } })
 export const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.invocation(Desk.methods.quote, {
+    quote: Child.callee(Desk.methods.quote, {
       state: Schema.Struct({ item: Schema.String, waitMillis: Schema.Number }),
       init: (a) => a,
       children: { price: Child.one(Price), timer: Child.one(Timer.Sleep) },
       on: {
-        start: ({ state, client }) => [client(Price)({ item: state.item }), client(Timer.Sleep)({ millis: state.waitMillis })],
+        start: ({ state, request }) => [request(Price)({ item: state.item }), request(Timer.Sleep)({ millis: state.waitMillis })],
         done: {
           price: ({ state, input, succeed }) => [succeed(input.ok ? `${state.item}: ${input.result}` : "no price")],
           timer: ({ succeed }) => [succeed("timed out")]
@@ -50,12 +50,12 @@ export const desk = Actor.implement(Desk)({
 export const Front = Actor.define("front", { methods: { bump: { argument: { start: Schema.Number }, result: Schema.Number } } })
 export const front = Actor.implement(Front)({
   methods: {
-    bump: Child.invocation(Front.methods.bump, {
+    bump: Child.callee(Front.methods.bump, {
       state: Schema.Number,
       init: ({ start }) => start,
       children: { next: Child.one(Counter.methods.next) },
       on: {
-        start: ({ state, client }) => [client(Actor.upsert(Counter)({ start: state })).next()],
+        start: ({ state, request }) => [request(Actor.idFor(Counter)({ start: state })).next()],
         done: { next: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
       }
     })
@@ -66,12 +66,12 @@ export const front = Actor.implement(Front)({
 export const Alarm = Actor.define("alarm", { methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String } } })
 export const alarm = Actor.implement(Alarm)({
   methods: {
-    ring: Child.invocation(Alarm.methods.ring, {
+    ring: Child.callee(Alarm.methods.ring, {
       state: Schema.Number,
       init: ({ millis }) => millis,
       children: { timer: Child.one(Timer.Sleep) },
       on: {
-        start: ({ state, client }) => [client(Timer.Sleep)({ millis: state })],
+        start: ({ state, request }) => [request(Timer.Sleep)({ millis: state })],
         done: { timer: ({ succeed }) => [succeed("rang")] }
       }
     })
@@ -84,7 +84,7 @@ export const Ticker = Actor.define("ticker", {
 })
 export const ticker = Actor.implement(Ticker)({
   methods: {
-    count: Child.invocation(Ticker.methods.count, {
+    count: Child.callee(Ticker.methods.count, {
       state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
       init: ({ to, gap }) => ({ to, gap, n: 0 }),
       children: { t: Child.one(Timer.Sleep) },
@@ -112,22 +112,22 @@ export const Shouter = Actor.define("shouter", { methods: { shout: { argument: {
 const words = {} as Fn.Token<ReadonlyArray<string>>
 export const shouter = Actor.implement(Shouter)({
   methods: {
-    shout: Child.invocation(Shouter.methods.shout, {
+    shout: Child.callee(Shouter.methods.shout, {
       state: Schema.Struct({ words: Schema.Array(Schema.String), heard: Schema.Array(Schema.String) }),
       init: ({ words }) => ({ words, heard: [] }),
       provides: ({ state }) => ({ words: state.words }),
       children: {
-        up: Child.one(Child.request(Upper, {
+        up: Child.one(Child.caller(Upper, {
           uses: { words },
           emit: Schema.String,
           on: {
-            start: ({ scope, callee, send }) => [...scope.words.map((w) => send(callee, w)), send(callee, ".")],
+            start: ({ provided, callee, send }) => [...provided.words.map((w) => send(callee, w)), send(callee, ".")],
             received: ({ input, emit }) => [emit(input.value)]
           }
         }))
       },
       on: {
-        start: ({ client }) => [client(Upper)()],
+        start: ({ request }) => [request(Upper)()],
         yielded: { up: ({ state, input }) => ({ state: { ...state, heard: [...state.heard, input.value] } }) },
         done: { up: ({ state, succeed }) => [succeed(state.heard.join(" "))] }
       }
@@ -140,7 +140,7 @@ export const Selfy = Actor.define("selfy", { make: { run: Schema.Number }, metho
 export const selfy = Actor.implement(Selfy)({
   methods: {
     inner: ({ succeed }) => [succeed(7)],
-    go: Child.invocation(Selfy.methods.go, {
+    go: Child.callee(Selfy.methods.go, {
       children: { in: Child.one(Selfy.methods.inner) },
       on: { start: ({ call, self }) => [call("in", undefined, self)], done: { in: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
@@ -153,7 +153,7 @@ export const spin = Actor.implement(Spin)({
   state: Schema.Struct({ n: Schema.Number, cap: Schema.Number, stopped: Schema.Boolean }),
   init: ({ cap }) => ({ n: 0, cap, stopped: false }),
   methods: {
-    kick: ({ state, client, self, succeed }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), client(self).kick().forget()] }),
+    kick: ({ state, request, self, succeed }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), request(self).kick().trigger()] }),
     stop: ({ state, succeed }) => ({ state: { ...state, stopped: true }, do: [succeed()] }),
     count: ({ state, succeed }) => [succeed(state.n)]
   }
@@ -163,7 +163,7 @@ export const spin = Actor.implement(Spin)({
 export const Trio = Actor.define("trio", { make: { run: Schema.Number }, methods: { order: { result: Schema.String } } })
 export const trio = Actor.implement(Trio)({
   methods: {
-    order: Child.invocation(Trio.methods.order, {
+    order: Child.callee(Trio.methods.order, {
       state: Schema.String,
       init: () => "",
       children: { long: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep), c: Child.one(Timer.Sleep) },
@@ -190,16 +190,16 @@ export const job = Actor.implement(Job)({
   state: Schema.String,
   init: () => "none",
   methods: {
-    run: Child.invocation(Job.methods.run, {
+    run: Child.callee(Job.methods.run, {
       children: { work: Child.one(Work) },
       on: {
-        start: ({ state, client }) => [client(Work)({ millis: state.millis })],
+        start: ({ state, request }) => [request(Work)({ millis: state.millis })],
         done: { work: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { run: ({ input }) => (input.ok ? { state: input.result } : undefined) } }
+  on: { ended: { run: ({ input }) => (input.ok ? { state: input.result } : undefined) } }
 })
 
 /** A keeper: `arm` sets a timer and answers at once; each timer that fires counts (the failover test checks that a

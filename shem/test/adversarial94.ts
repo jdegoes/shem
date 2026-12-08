@@ -51,7 +51,7 @@ const adv1 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
 const Bad = Schema.Union([Schema.Null, Schema.Undefined, Schema.Record(Schema.String, Schema.Unknown)])
 const adv2 = Effect.gen(function* () {
   const model = Model.scripted(() => ({ text: "done", calls: [{ id: "f", name: "finish", params: { value: { $undefined: true } } }] }))
-  const env = ShemProvider.host(Harness.native({ workspaceTools: false })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
+  const env = ShemProvider.host(Harness.loop({ workspaceTools: false })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
   const outcome = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Answer.", workspace: null })
     let ask: ReturnType<ReturnType<typeof Harness.structured>>

@@ -31,9 +31,9 @@ export const oneUnderString118 = () => Actor.implement(D118)({ children: Object.
 // @ts-expect-error refused: a modes slot hidden by a `one`
 export const modesUnderPattern118 = () => Actor.implement(D118)({ children: Object.assign(patS(Child.one(Y118.methods.s)), patCa(Child.modes({ a: Y118.methods.s }))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused, at a request node too
-export const atRequest118 = () => Child.request(Y118.methods.s, { children: Object.assign(patS(Child.many(Y118.methods.s)), patCa(Child.one(Y118.methods.s))) })
+export const atRequest118 = () => Child.caller(Y118.methods.s, { children: Object.assign(patS(Child.many(Y118.methods.s)), patCa(Child.one(Y118.methods.s))) })
 // @ts-expect-error refused, in an invocation child
-export const atInvocation118 = () => Actor.implement(D118)({ methods: { go: Child.invocation(D118.methods.go, { children: Object.assign(patS(Child.many(Y118.methods.s)), patCa(Child.one(Y118.methods.s))) }) } })
+export const atInvocation118 = () => Actor.implement(D118)({ methods: { go: Child.callee(D118.methods.go, { children: Object.assign(patS(Child.many(Y118.methods.s)), patCa(Child.one(Y118.methods.s))) }) } })
 // (controls: slots of one kind under both; a slot typed as a union under `string`, read member by member; a plain
 // `string` record of a union slot joined with a pattern record whose kind is among its members)
 // @ts-expect-error children: the key `string` is not a string literal (decision 313)

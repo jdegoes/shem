@@ -20,7 +20,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // beside members with no values) reads only the AST's root and a union's members, while function.ts `emptyAst`
 // sees through a suspension (decision 250). An argument of `Schema.suspend(() => Schema.Void)` (typed void: `Fn.client`
 // calls it with none) is read as taking an argument: `Http.handler` answers 400 to a call with no body ("the
-// argument does not match the method's Schema", as `fromJson` of the suspension wants null), and a native harness
+// argument does not match the method's Schema", as `fromJson` of the suspension wants null), and a loop harness
 // offers the tool with a required `value`, where a `Schema.Void` argument is served with no body and offered as a
 // tool taking nothing. Cloudflare's and Golem's routers, `shem run` and `Model.languageModel` read the same check.
 const SuspendedVoid = Schema.suspend(() => Schema.Void)
@@ -32,13 +32,13 @@ const adv1 = check("ADV70-1 an argument of a suspended void takes nothing, as a 
   let seen: ReadonlyArray<Model.ToolSpec> | undefined
   const model = Model.scripted((a) => { seen ??= a.tools; return { text: "done" } })
   const env = Layer.mergeAll(
-    ShemProvider.host(Harness.native({ tools: [SvFn, VFn], workspaceTools: false })).pipe(Layer.provide(Layer.mergeAll(model, svFn, vFn))),
+    ShemProvider.host(Harness.loop({ tools: [SvFn, VFn], workspaceTools: false })).pipe(Layer.provide(Layer.mergeAll(model, svFn, vFn))),
     svFn, vFn
   ).pipe(Layer.provideMerge(ShemProvider.memory))
   const got = yield* (Effect.gen(function* () {
     // the client calls it with no argument, as its type (void) says
     const called = yield* Fn.client(SvFn)()
-    // a native harness offering both as tools (the model sees their parameters)
+    // a loop harness offering both as tools (the model sees their parameters)
     const hc = yield* Actor.create(Harness.Harness)({ instructions: "", workspace: null })
     yield* Ch.runDrain(hc.prompt({ text: "go" }))
     const handle = yield* Http.handler(SvFn, VFn)

@@ -9,7 +9,7 @@ names you give your own definitions.
 
 ```ts
 Harness.Harness          // a definition: a noun in PascalCase
-Harness.native({ ... })  // an implementation, named by what backs it
+Harness.loop({ ... })  // an implementation, named by what backs it
 Model.scripted(turn)     // takes an argument: a function
 Workspace.files          // takes none: a value
 ```
@@ -17,10 +17,10 @@ Workspace.files          // takes none: a value
 ## Definitions and implementations
 
 A definition is a noun in PascalCase: `Workspace.Workspace`,
-`Harness.Harness`, `Model.Turn`.
+`Harness.Harness`, `Model.Step`.
 
 Its implementations are named by what backs them: `Workspace.sandboxed`,
-`Workspace.files`, `Harness.native`, `ClaudeAgent.harness`,
+`Workspace.files`, `Harness.loop`, `ClaudeAgent.harness`,
 `Model.languageModel`, `Model.scripted`. An implementation that takes
 options is a function; one that does not is a value.
 

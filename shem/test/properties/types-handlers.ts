@@ -16,8 +16,8 @@
  * probes are written from those records and the whole set compiled. Dimensions, each declared with its shapes
  * (`shapes.ts`, decision 289: every shape, not random samples):
  *
- * - the site: the handler and the node role it is placed at (`start`, `received`, `yielded`, `done`, `served`,
- *   `stopping`, a one-turn method), each valid pair (an actor: start, yielded, done, served, method; an invocation
+ * - the site: the handler and the node role it is placed at (`start`, `received`, `yielded`, `done`, `ended`,
+ *   `stopping`, a one-turn method), each valid pair (an actor: start, yielded, done, ended, method; an invocation
  *   and a request: start, received, yielded, done, stopping; a mode: start, yielded, done, stopping);
  * - the signature's shape, of the child the node requests, of the method its invocation (or one-turn handler)
  *   serves and of the request node's callee: argument void / optional / union / never, result void / union / never,
@@ -31,9 +31,9 @@
  *
  * The handler under test also does, one at a time, the operations its slot and role offer: `call` and `enter` with an
  * argument of no part's type, without the actor's id, with another actor's id, with a key on a slot that is not many,
- * on a child or mode the node has not; `client(method)` without an id, `client(id).m(…)` with a wrong argument; its own
+ * on a child or mode the node has not; `request(method)` without an id, `request(id).m(…)` with a wrong argument; its own
  * `emit`, `succeed`, `fail`, `send` and the `...For` forms with values of no part's type, or where it has no caller.
- * tsc must refuse each; the allowed ones beside them (a keyed call on a many slot, a forgotten client request, an
+ * tsc must refuse each; the allowed ones beside them (a keyed call on a many slot, a triggered client request, an
  * element emitted or sent where one is carried) must compile and run without a defect.
  *
  * Rows: site, slot and reach in full (every combination), the signature's dimensions turning with them; then
@@ -76,13 +76,13 @@ const notOk = (name: string, detail: string) => { failures++; console.log(`not o
 // ---------------------------------------------------------------- the dimensions
 
 const sites = [
-  "actor.start", "actor.yielded", "actor.done", "actor.served", "actor.method",
+  "actor.start", "actor.yielded", "actor.done", "actor.ended", "actor.method",
   "invocation.start", "invocation.received", "invocation.yielded", "invocation.done", "invocation.stopping",
   "request.start", "request.received", "request.yielded", "request.done", "request.stopping",
   "mode.start", "mode.yielded", "mode.done", "mode.stopping"
 ] as const
 const site = dimension("site", sites)
-const handlerDim = dimension("handler", ["start", "received", "yielded", "done", "served", "stopping", "method"] as const)
+const handlerDim = dimension("handler", ["start", "received", "yielded", "done", "ended", "stopping", "method"] as const)
 const roleDim = dimension("role", ["actor", "invocation", "request", "mode"] as const)
 const argument = dimension("argument", ["void", "optional", "union", "never"] as const)
 const result = dimension("result", ["void", "union", "never"] as const)
@@ -177,17 +177,17 @@ interface Op { readonly kind: "allowed" | "forbidden"; readonly expr: string; re
 const programText = (c: Case, key: string, probes: ReadonlyArray<Probe>, ops: ReadonlyArray<Op> = []): { readonly text: string; readonly probeAt: ReadonlyArray<number>; readonly expectedAt: ReadonlyArray<number>; readonly opAt: ReadonlyArray<number> } => {
   const role = roleOf(c.site), h = handlerOf(c.site)
   const k = keyOf(c.slot)
-  const target = c.reach === "unionDefinition" ? "Child.request(TU, {})" : c.reach === "annotation" ? "TA" : c.reach === "generic" ? "via(Q.methods.m)" : "Q.methods.m"
+  const target = c.reach === "unionDefinition" ? "Child.caller(TU, {})" : c.reach === "annotation" ? "TA" : c.reach === "generic" ? "via(Q.methods.m)" : "Q.methods.m"
   const slotExpr = { one: `Child.one(${target})`, many: `Child.many(${target})`, modes: `Child.modes({ a: ${target} })`, unionSlot: `c2 ? Child.one(${target}) : Child.many(${target})`, enumKey: `Child.one(${target})`, linked: `Child.linked(${target})` }[c.slot]
   const kidsRaw = `{ ${k.record}: ${slotExpr} }`
   const kids = c.reach === "generic" ? `mk(${kidsRaw})` : kidsRaw
   // (a linked child starts with its parent; one taking never cannot, and the program says so with `as never`)
-  const startWith = c.slot !== "linked" ? "" : `startWith: { c: () => ({ to: Actor.upsert(Q)()${{ void: "", optional: ", argument: 1", union: ", argument: 1", never: ", argument: undefined as never" }[c.arg]} }) }, `
+  const startWith = c.slot !== "linked" ? "" : `startWith: { c: () => ({ to: Actor.idFor(Q)()${{ void: "", optional: ", argument: 1", union: ", argument: 1", never: ", argument: undefined as never" }[c.arg]} }) }, `
   const a = callArg(c.arg)
   const startC = a === undefined || c.slot === "linked" ? "[]"
-    : c.slot === "modes" ? `[cx.enter("c", "a", ${a}, Actor.upsert(Q)())]`
-    : c.slot === "many" ? `[cx.call(${k.call}, ${a}, Actor.upsert(Q)(), { key: "k1" })]`
-    : `[cx.call(${k.call}, ${a}, Actor.upsert(Q)())]`
+    : c.slot === "modes" ? `[cx.enter("c", "a", ${a}, Actor.idFor(Q)())]`
+    : c.slot === "many" ? `[cx.call(${k.call}, ${a}, Actor.idFor(Q)(), { key: "k1" })]`
+    : `[cx.call(${k.call}, ${a}, Actor.idFor(Q)())]`
   // the handler under test: its probes, the record of what it saw, and its outputs
   const lines: Array<string> = []
   const probeAt: Array<number> = []
@@ -217,9 +217,9 @@ const programText = (c: Case, key: string, probes: ReadonlyArray<Probe>, ops: Re
     `  const Q = Actor.define("q", { methods: { m: ${spec(c)}, m2: ${spec(c, true)} } })`,
     c.arg === "never"
       ? `  const q = Actor.implement(Q)({ methods: { m: (x) => { throw new Error("scenario-interrupt") }, m2: (x) => { throw new Error("scenario-interrupt") } } })`
-      : `  const q = Actor.implement(Q)({ methods: { m: Child.invocation(Q.methods.m, { on: { start: (x) => ${switchOf(scenarios(c, false, "x"))} } }), m2: Child.invocation(Q.methods.m2, { on: { start: (x) => ${switchOf(scenarios(c, true, "x"))} } }) } })`,
+      : `  const q = Actor.implement(Q)({ methods: { m: Child.callee(Q.methods.m, { on: { start: (x) => ${switchOf(scenarios(c, false, "x"))} } }), m2: Child.callee(Q.methods.m2, { on: { start: (x) => ${switchOf(scenarios(c, true, "x"))} } }) } })`,
     `  const R = Actor.define("r", { methods: { x: ${spec(c)}, fin: {} } })`,
-    `  const r = Actor.implement(R)({ methods: { x: Child.invocation(R.methods.x, { on: { start: (cx) => [${yieldValues(c.yld).map((v) => `cx.emit(${lit(v)})`).join(", ")}] } }), fin: (cx) => Object.values(cx.serving.x).map((h) => cx.interrupt(h)) } })`,
+    `  const r = Actor.implement(R)({ methods: { x: Child.callee(R.methods.x, { on: { start: (cx) => [${yieldValues(c.yld).map((v) => `cx.emit(${lit(v)})`).join(", ")}] } }), fin: (cx) => Object.values(cx.serving.x).map((h) => cx.interrupt(h)) } })`,
     `  const TU = c1 ? Q.methods.m : Q.methods.m2`,
     `  const TA: Actor.Method<${sigType(c, "q", "m")}> = Q.methods.m`,
     `  const via = <D,>(d: D): D => d`,
@@ -238,17 +238,17 @@ const programText = (c: Case, key: string, probes: ReadonlyArray<Probe>, ops: Re
   let impl: string
   switch (role) {
     case "actor": {
-      const sub = h === "method" ? tested(turnEnd.replace(/^\{ /, "(() => { ").replace(/ \}$/, " })()"), true) : h === "served" ? `Child.invocation(P.methods.sub, { on: { start: (cx) => ${subEnd} } })` : plain("[]")
-      const served = h === "served" ? `served: { sub: ${tested("[]")} }, ` : ""
-      impl = `Actor.implement(P)({ children: ${kids}, ${startWith}on: { ${childTables(true)}${served}start: ${h === "start" ? tested(startC) : plain(startC)} }, methods: { sub: ${sub}, v: ${plain("[]")}, v2: ${plain("[]")} } })`
+      const sub = h === "method" ? tested(turnEnd.replace(/^\{ /, "(() => { ").replace(/ \}$/, " })()"), true) : h === "ended" ? `Child.callee(P.methods.sub, { on: { start: (cx) => ${subEnd} } })` : plain("[]")
+      const ended = h === "ended" ? `ended: { sub: ${tested("[]")} }, ` : ""
+      impl = `Actor.implement(P)({ children: ${kids}, ${startWith}on: { ${childTables(true)}${ended}start: ${h === "start" ? tested(startC) : plain(startC)} }, methods: { sub: ${sub}, v: ${plain("[]")}, v2: ${plain("[]")} } })`
       break
     }
     case "invocation":
-      impl = `Actor.implement(P)({ methods: { sub: Child.invocation(P.methods.sub, { children: ${kids}, ${startWith}on: ${handlersOf("invocation")} }), v: ${plain("[]")}, v2: ${plain("[]")} } })`
+      impl = `Actor.implement(P)({ methods: { sub: Child.callee(P.methods.sub, { children: ${kids}, ${startWith}on: ${handlersOf("invocation")} }), v: ${plain("[]")}, v2: ${plain("[]")} } })`
       break
     case "request": {
       const ax = callArg(c.arg)
-      impl = `Actor.implement(P)({ children: { rq: Child.one(Child.request(R.methods.x, { children: ${kids}, ${startWith}on: ${handlersOf("request")} })) }, on: { start: ${plain(ax === undefined ? "[]" : `[cx.call("rq", ${ax}, Actor.upsert(R)())]`)} }, methods: { sub: ${plain("[]")}, v: ${plain("[]")}, v2: ${plain("cx.children.rq ? [cx.interrupt(cx.children.rq)] : []")} } })`
+      impl = `Actor.implement(P)({ children: { rq: Child.one(Child.caller(R.methods.x, { children: ${kids}, ${startWith}on: ${handlersOf("request")} })) }, on: { start: ${plain(ax === undefined ? "[]" : `[cx.call("rq", ${ax}, Actor.idFor(R)())]`)} }, methods: { sub: ${plain("[]")}, v: ${plain("[]")}, v2: ${plain("cx.children.rq ? [cx.interrupt(cx.children.rq)] : []")} } })`
       break
     }
     case "mode":
@@ -290,8 +290,8 @@ const runCase = (mod: Record<string, any>, key: string, c: Case, op = -1, once =
       const rt = new TestRuntime()
       try {
         rt.register(built.p); rt.register(built.q); rt.register(built.r)
-        const id = (d: any) => ({ actor: d.name, key: "upsert:" })
-        if (role === "actor" && (h === "method" || h === "served")) {
+        const id = (d: any) => ({ actor: d.name, key: "arg:" })
+        if (role === "actor" && (h === "method" || h === "ended")) {
           rt.invoke(id(built.P), built.P.methods.v, undefined); rt.run()
           for (const a of argValues(c.arg)) { const hd = rt.invoke(id(built.P), built.P.methods.sub, a); rt.run(); rt.interrupt(hd); rt.run() }
         } else if (role === "actor") {
@@ -342,7 +342,7 @@ const probesOf = (c: Case, d: Delivered): ReadonlyArray<Probe> => {
   const valid = (vs: ReadonlyArray<V>) => vs.length > 0 ? lit(vs[0]) : "1"
   switch (h) {
     case "start":
-      neg(`{ _tag: "Stopping", cause: { kind: "ended" } }`, "another message's tag (Stopping)")
+      neg(`{ _tag: "Stopping", reason: { kind: "ended" } }`, "another message's tag (Stopping)")
       neg(`{ _tag: "Start", child: "c" }`, "a field Start has not")
       break
     case "received": {
@@ -361,8 +361,8 @@ const probesOf = (c: Case, d: Delivered): ReadonlyArray<Probe> => {
       neg(`{ _tag: "Done", child: ${child}, key: "k", ok: false, interrupted: true }`, "another message's tag (Done)")
       break
     }
-    case "done": case "served": {
-      const head = h === "done" ? `_tag: "Done", child: ${child}, key: "k"` : `_tag: "Served", method: "sub", key: "k"`
+    case "done": case "ended": {
+      const head = h === "done" ? `_tag: "Done", child: ${child}, key: "k"` : `_tag: "Ended", method: "sub", key: "k"`
       const second = h === "done" && booleanPossible(c)
       neg(`{ ${head}, ok: true, result: ${IMP} }`, "a result of no part's type")
       neg(`{ ${head}, ok: false, error: ${IMP} }`, "an error of no part's type")
@@ -372,13 +372,13 @@ const probesOf = (c: Case, d: Delivered): ReadonlyArray<Probe> => {
       if (c.res === "union" && !second) neg(`{ ${head}, ok: true, result: true }`, "a boolean result (no member has one)")
       if (c.err === "none") neg(`{ ${head}, ok: false, error: "e1" }`, "an error where none is declared")
       if (c.err === "union" && !second) neg(`{ ${head}, ok: false, error: "e3" }`, "an error no member declares")
-      neg(h === "done" ? `{ _tag: "Done", child: "zz", key: "k", ok: false, interrupted: true }` : `{ _tag: "Served", method: "v", key: "k", ok: false, interrupted: true }`,
+      neg(h === "done" ? `{ _tag: "Done", child: "zz", key: "k", ok: false, interrupted: true }` : `{ _tag: "Ended", method: "v", key: "k", ok: false, interrupted: true }`,
         h === "done" ? "another child's name" : "another method's name")
       neg(h === "done" ? `{ _tag: "Yielded", child: ${child}, key: "k", value: 1 }` : `{ _tag: "Done", child: ${child}, key: "k", ok: false, interrupted: true }`, "another message's tag")
       break
     }
     case "stopping":
-      neg(`{ _tag: "Stopping", cause: { kind: "other" } }`, "a cause of no kind")
+      neg(`{ _tag: "Stopping", reason: { kind: "other" } }`, "a reason of no kind")
       neg(`{ _tag: "Start" }`, "another message's tag (Start)")
       break
     case "method": {
@@ -400,26 +400,26 @@ const opsOf = (c: Case): ReadonlyArray<Op> => {
   const role = roleOf(c.site), h = handlerOf(c.site), k = keyOf(c.slot)
   const out: Array<Op> = []
   const a = callArg(c.arg), A = a ?? "1"
-  const to = "Actor.upsert(Q)()"
+  const to = "Actor.idFor(Q)()"
   const starts = h !== "stopping"
   if (starts) {
     if (c.slot === "modes") {
       out.push({ kind: "forbidden", expr: `cx.enter("c", "a", ${IMP}, ${to})`, what: "enter with an argument of no part's type" })
       out.push({ kind: "forbidden", expr: `cx.enter("c", "zz", ${A}, ${to})`, what: "enter a mode the slot has not" })
-      out.push({ kind: "forbidden", expr: `cx.enter("c", "a", ${A}, Actor.upsert(R)())`, what: "enter with another actor's id" })
+      out.push({ kind: "forbidden", expr: `cx.enter("c", "a", ${A}, Actor.idFor(R)())`, what: "enter with another actor's id" })
       out.push({ kind: "forbidden", expr: `cx.call("c", ${A}, ${to})`, what: "call a modes slot" })
     } else {
       out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${IMP}, ${to})`, what: "call with an argument of no part's type" })
       out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${A})`, what: "call a method without its actor's id" })
-      out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${A}, Actor.upsert(R)())`, what: "call with another actor's id" })
+      out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${A}, Actor.idFor(R)())`, what: "call with another actor's id" })
       if (c.slot !== "many") out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${A}, ${to}, { key: "k" })`, what: c.slot === "unionSlot" ? "call with a key a slot that may be one" : "call with a key a slot that is not many" })
       if (c.slot === "many" && a !== undefined) out.push({ kind: "allowed", expr: `cx.call(${k.call}, ${a}, ${to}, { key: "k2" })`, what: "call a many slot with a key" })
       if (c.slot === "linked") out.push({ kind: "forbidden", expr: `cx.call("c", ${A}, ${to})`, what: "call a linked child" })
     }
     out.push({ kind: "forbidden", expr: `cx.call("zz", ${A}, ${to})`, what: "call a child the node has not" })
-    out.push({ kind: "forbidden", expr: `cx.client(Q.methods.m)`, what: "a method requested without an id" })
-    out.push({ kind: "forbidden", expr: `cx.client(${to}).m(${IMP}).forget()`, what: "a client request with an argument of no part's type" })
-    if (a !== undefined) out.push({ kind: "allowed", expr: `cx.client(${to}).m(${a}).forget()`, what: "a client request forgotten" })
+    out.push({ kind: "forbidden", expr: `cx.request(Q.methods.m)`, what: "a method requested without an id" })
+    out.push({ kind: "forbidden", expr: `cx.request(${to}).m(${IMP}).trigger()`, what: "a client request with an argument of no part's type" })
+    if (a !== undefined) out.push({ kind: "allowed", expr: `cx.request(${to}).m(${a}).trigger()`, what: "a client request triggered" })
   }
   const own = h === "method" ? "turn" : role
   out.push({ kind: "forbidden", expr: `cx.emit(${IMP})`, what: "emit an element of no part's type" })
@@ -571,7 +571,7 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
   const implOf = (D: string, second: boolean) => c.arg === "never"
     ? `Actor.implement(${D})({ methods: { m: (x) => { throw new Error("scenario-interrupt") } } })`
     // (no crash: a durable provider retries a crashed turn, so the call would wait; a call left open is interrupted)
-    : `Actor.implement(${D})({ methods: { m: Child.invocation(${D}.methods.m, { on: { start: (x) => ${switchOf(scenarios(c, second, "x").filter((t) => !t.startsWith("throw")))} } }) } })`
+    : `Actor.implement(${D})({ methods: { m: Child.callee(${D}.methods.m, { on: { start: (x) => ${switchOf(scenarios(c, second, "x").filter((t) => !t.startsWith("throw")))} } }) } })`
   const fnEnd = (second: boolean) => {
     const cases = [...resultValues(c.res, second).map((r) => `return Effect.succeed(${lit(r)})`), ...errorValues(c.err, second).map((e) => `return Effect.fail(${lit(e)})`), `return Effect.interrupt`]
     return switchOf(cases)
@@ -614,7 +614,7 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
   }
   if (k.form === "testMessageClient" || k.form === "testMethodClient") {
     lines.push(`  const call = (rt: TestRuntime) => {`)
-    lines.push(`    const cl${annotation} = ${k.form === "testMessageClient" ? "rt.messageClient(D, Actor.upsert(D)())" : "Actor.methodClient(D)(rt.messageClient(D, Actor.upsert(D)()))"}`)
+    lines.push(`    const cl${annotation} = ${k.form === "testMessageClient" ? "rt.messageClient(D, Actor.idFor(D)())" : "Actor.methodClient(D)(rt.messageClient(D, Actor.idFor(D)()))"}`)
     body("cl", a !== undefined ? `return RUN(x, ${streams})` : "return undefined")
     lines.push(`  }`)
     lines.push(`  return { d, d2, fL, f2L, SC, call, prog: undefined }`, `}`)

@@ -43,9 +43,9 @@ export const emitNothing = () => [
     methods: { buy: ({ emit, succeed }) => [emit(), succeed(1)] }
   }),
   // @ts-expect-error ... nor can its invocation child
-  Child.invocation(Shop2.methods.buy, { on: { start: ({ emit, succeed }) => [emit(), succeed(1)] } }),
+  Child.callee(Shop2.methods.buy, { on: { start: ({ emit, succeed }) => [emit(), succeed(1)] } }),
   // @ts-expect-error ... nor a request that declares no emit Schema
-  Child.request(Price, { on: { start: ({ emit }) => [emit()] } })
+  Child.caller(Price, { on: { start: ({ emit }) => [emit()] } })
 ]
 
 // 3. A child named like a method handled by an invocation child: the types
@@ -60,11 +60,11 @@ export const childShadowedByMethod = () =>
     on: { done: { watch: () => [] } },
     methods: {
       go: ({ call, succeed }) => [call("watch", { item: "tea" }), succeed(0)],
-      watch: Child.invocation(Watcher.methods.watch, { on: { start: ({ succeed }) => [succeed(42)] } })
+      watch: Child.callee(Watcher.methods.watch, { on: { start: ({ succeed }) => [succeed(42)] } })
     }
   })
 
-// 4. Pass 2's fix for `client(id)` with an untyped id took away an actor's
+// 4. Pass 2's fix for `request(id)` with an untyped id took away an actor's
 //    own methods: `self` is `ActorId<string>`, so an actor cannot send itself
 //    a message. It works at runtime (the state below becomes 5), and a
 //    created actor has no other id for itself (rejects a correct program).
@@ -72,23 +72,23 @@ const Self4 = Actor.define("self4", { make: { n: Schema.Number }, methods: { kic
 export const selfSend = () => Actor.implement(Self4)({
   state: Schema.Number, init: () => 0,
   methods: {
-    kick: ({ client, self }) => [client(self).add({ by: 5 }).forget()],
+    kick: ({ request, self }) => [request(self).add({ by: 5 }).trigger()],
     add: ({ state, argument }) => ({ state: state + argument.by })
   }
 })
 
 // 5. Pass 2 required `init` with a `state` Schema in the handler API only:
-//    the foundation's `Core.invocation` and `Core.request` still accept a
+//    the foundation's `Core.callee` and `Core.caller` still accept a
 //    state Schema without `init`, typed as the Schema, starting as null
 //    ("Cannot read properties of null (reading 'n')").
 const Next5 = Actor.define("next5", { methods: { next: { result: Schema.Number } } })
 export const coreStateWithoutInit = () => [
   // @ts-expect-error a state Schema needs an init (the state would start as null, not { n: number })
-  Core.invocation(Next5.methods.next, { state: Schema.Struct({ n: Schema.Number }),
+  Core.callee(Next5.methods.next, { state: Schema.Struct({ n: Schema.Number }),
     decision: Schema.Number, decide: ({ state }) => state.n
   }),
   // @ts-expect-error ... likewise for a request
-  Core.request(Price, { state: Schema.Struct({ n: Schema.Number }),
+  Core.caller(Price, { state: Schema.Struct({ n: Schema.Number }),
     decision: Schema.Number, decide: ({ state }) => state.n
   })
 ]

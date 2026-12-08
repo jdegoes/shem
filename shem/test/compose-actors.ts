@@ -23,11 +23,11 @@ const counter = Actor.implement(Counter)({
   methods: {
     add: ({ state, argument, succeed, fail }) => argument.n > 100 ? [fail("too big")] : { state: state + argument.n, do: [succeed(state + argument.n)] },
     get: ({ state, succeed }) => [succeed(state)],
-    hang: Child.invocation(Counter.methods.hang, { on: { start: () => [] } })
+    hang: Child.callee(Counter.methods.hang, { on: { start: () => [] } })
   }
 })
-const a = Actor.upsert(Counter)({ name: "a" })
-const b = Actor.upsert(Counter)({ name: "b" })
+const a = Actor.idFor(Counter)({ name: "a" })
+const b = Actor.idFor(Counter)({ name: "b" })
 
 const add = Actor.fn(Counter, "add")
 const get = Actor.fn(Counter, "get")
@@ -58,8 +58,8 @@ const interrupted = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.gen(functi
 })
 
 const program = Effect.gen(function* () {
-  const ca = Actor.attach(Counter)(a)
-  const cb = Actor.attach(Counter)(b)
+  const ca = Actor.fromId(Counter)(a)
+  const cb = Actor.fromId(Counter)(b)
 
   // C1. Actor.fn is the method: same answers as the client's, on success and on error, at the actor named.
   assert.equal(add.description, undefined)
@@ -126,7 +126,7 @@ export const typeOnly = () => {
   Fn.implement(Text)(Fn.mapInput(add, Schema.Struct({ n: Schema.Number }), (x) => ({ to: a, argument: x })))
   const Other = Actor.define("other", { methods: { add: { argument: { n: Schema.Number }, result: Schema.Number } } })
   // @ts-expect-error the id names another actor
-  add({ to: Actor.upsert(Other)(), argument: { n: 1 } })
+  add({ to: Actor.idFor(Other)(), argument: { n: 1 } })
   // a function implemented by a client needs the actor and a provider
   const l: Layer.Layer<Fn.AvailableOf<Fn.SignatureOf<typeof Deposit>>, never, ShemProvider.ShemProvider | Actor.AvailableOf<typeof Counter>> = deposit
   return [c, l]

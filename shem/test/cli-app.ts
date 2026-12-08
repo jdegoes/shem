@@ -11,7 +11,7 @@ const counter = Actor.implement(Counter)({
 const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
 const ticker = Actor.implement(Ticker)({
   methods: {
-    count: Child.invocation(Ticker.methods.count, {
+    count: Child.callee(Ticker.methods.count, {
       on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] }
     })
   }

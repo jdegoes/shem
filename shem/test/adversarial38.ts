@@ -22,7 +22,7 @@ const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded"
 
 // ---------------------------------------------------------------- ADV38-2, ADV38-3
 const W2 = Actor.define("w382", { methods: { wait: { result: Schema.Number } } })
-const w2 = Actor.implement(W2)({ methods: { wait: Child.invocation(W2.methods.wait, {}) } })
+const w2 = Actor.implement(W2)({ methods: { wait: Child.callee(W2.methods.wait, {}) } })
 /** A call running when its provider's scope ends: what its caller hears (within 2 seconds). */
 const pendingAtStop = (layer: Layer.Layer<any>) => Effect.gen(function* () {
   const fiber = yield* (Effect.gen(function* () {
@@ -59,7 +59,7 @@ const adv384 = check("ADV38-4 Model.languageModel: a turn whose stream reports t
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     const exit = yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))
     return Exit.isSuccess(exit) ? `succeeded: ${JSON.stringify((exit.value as Harness.Reply).text)}` : String(exit.cause).includes("model failed") ? "model failed" : kind(exit)
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ workspaceTools: false, contextFiles: [] })).pipe(
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ workspaceTools: false, contextFiles: [] })).pipe(
     Layer.provide(Model.languageModel), Layer.provideMerge(ShemProvider.memory), Layer.provide(erring(part)))))
   const errorPart = yield* outcome({ type: "error", error: new Error("overloaded") })
   assert.equal(errorPart, "model failed")

@@ -19,7 +19,7 @@ export const patternKeys104 = () => {
 }
 
 // (2: a child keyed by a numeric constant or a numeric enum's member (`[k]`, `[N.P]`) is the slot "0" at run time,
-// and `client(F)` routes to it (decision 286); but its `done` / `yielded` handler written under the same computed
+// and `request(F)` routes to it (decision 286); but its `done` / `yielded` handler written under the same computed
 // key has no contextual type (`input` is implicitly any): the tables map over the keys' strings ("0"), and a
 // computed name typed `0` or `N.P`, a number, is not assignable to "0", so TypeScript finds no property for it.
 // Written as `0:` it builds; at run time all three are "0".)
@@ -37,7 +37,7 @@ export const numericKeys104 = () => {
   const inInvocation = Actor.implement(A)({
     methods: {
       // @ts-expect-error children: the key 0 is not a string literal
-      go: Child.invocation(A.methods.go, { children: { [N104.Price]: Child.one(Price) } })
+      go: Child.callee(A.methods.go, { children: { [N104.Price]: Child.one(Price) } })
     }
   })
   return [byConstant, byEnum, inInvocation]

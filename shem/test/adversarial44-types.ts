@@ -13,14 +13,14 @@ const Approver44 = Actor.define("approver44", { methods: {
 type Approver44Method = keyof typeof Approver44.methods
 
 export const excludedByConditionalElement = (readOnly: boolean) => {
-  const { handlers } = Fn.toolkit(...Actor.tools(Approver44)(Actor.upsert(Approver44)(), { exclude: [readOnly ? "decide" : "approve"] }))
+  const { handlers } = Fn.toolkit(...Actor.tools(Approver44)(Actor.idFor(Approver44)(), { exclude: [readOnly ? "decide" : "approve"] }))
   // @ts-expect-error the handlers call approver44 (one tool stays), so they need its evidence
   const layer: Layer.Layer<never, never, ShemProvider.ShemProvider> = handlers
   return layer
 }
 
 export const excludedByUnionElement = (hidden: Approver44Method) => {
-  const { handlers } = Fn.toolkit(...Actor.tools(Approver44)(Actor.upsert(Approver44)(), { exclude: [hidden] }))
+  const { handlers } = Fn.toolkit(...Actor.tools(Approver44)(Actor.idFor(Approver44)(), { exclude: [hidden] }))
   // @ts-expect-error the handlers call approver44 (one tool stays), so they need its evidence
   const layer: Layer.Layer<never, never, ShemProvider.ShemProvider> = handlers
   return layer
@@ -28,7 +28,7 @@ export const excludedByUnionElement = (hidden: Approver44Method) => {
 
 // (a helper forwarding its exclude list, `const`-inferred, keeps the hole)
 const approverTools44 = <const Ex extends ReadonlyArray<Approver44Method>>(exclude: Ex) =>
-  Actor.tools(Approver44)(Actor.upsert(Approver44)(), { exclude })
+  Actor.tools(Approver44)(Actor.idFor(Approver44)(), { exclude })
 export const excludedThroughHelper = (readOnly: boolean) => {
   const { handlers } = Fn.toolkit(...approverTools44([readOnly ? "decide" : "approve"]))
   // @ts-expect-error the handlers call approver44 (one tool stays), so they need its evidence
@@ -36,9 +36,9 @@ export const excludedThroughHelper = (readOnly: boolean) => {
   return layer
 }
 
-// (control, not a hole: a literal element excludes in the types as at runtime; `decide` stays, and its need)
+// (control, not a hole: a literal element excludes in the types as at runtime; `decide` stays, and its requirement)
 export const excludedByLiteral = () => {
-  const { handlers } = Fn.toolkit(...Actor.tools(Approver44)(Actor.upsert(Approver44)(), { exclude: ["approve"] as const }))
+  const { handlers } = Fn.toolkit(...Actor.tools(Approver44)(Actor.idFor(Approver44)(), { exclude: ["approve"] as const }))
   // @ts-expect-error the handlers call approver44 (decide), so they need its evidence
   const layer: Layer.Layer<never, never, ShemProvider.ShemProvider> = handlers
   return layer

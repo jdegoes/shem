@@ -22,11 +22,11 @@ const Sum = Actor.define("sum", {
 })
 const sum = Actor.implement(Sum)({
   methods: {
-    feed: Child.invocation(Sum.methods.feed, {
+    feed: Child.callee(Sum.methods.feed, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
     }),
-    echo: Child.invocation(Sum.methods.echo, {
+    echo: Child.callee(Sum.methods.echo, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, emit, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + 1, do: [emit(input.value * 10)] } }
     })
@@ -42,7 +42,7 @@ const parity = (label: string) => Effect.gen(function* () {
   const s = Actor.client(Sum)()
   assert.equal(yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), s.feed())), 3)
   assert.deepEqual(Array.from(yield* Ch.runCollect(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), s.echo()))), [10, 20])
-  const ghost = yield* Effect.exit(Actor.attach(Counter)({ actor: "counter", key: "create:nope" }).next())
+  const ghost = yield* Effect.exit(Actor.fromId(Counter)({ actor: "counter", key: "create:nope" }).next())
   assert.ok(Exit.isFailure(ghost), "an id that names no actor fails")
   ok(`${label}: methods that receive; an id that names no actor fails`)
 })
@@ -62,14 +62,14 @@ const gate2 = Effect.runSync(Deferred.make<void>())
 const Work2 = Fn.define("work2", { result: Schema.String })
 const work2 = Fn.implement(Work2)(() => Effect.andThen(Effect.sync(() => { tallies++ }), Effect.as(Deferred.await(gate2), "done")))
 const tally = Actor.implement(Tally)({ methods: {
-  bump: Child.invocation(Tally.methods.bump, { children: { w: Child.one(Work2) },
-    on: { start: ({ client }) => [client(Work2)()], done: { w: ({ succeed }) => [succeed(tallies)] } } })
+  bump: Child.callee(Tally.methods.bump, { children: { w: Child.one(Work2) },
+    on: { start: ({ request }) => [request(Work2)()], done: { w: ({ succeed }) => [succeed(tallies)] } } })
 } })
 const boss = Actor.implement(Boss)({ methods: {
-  go: Child.invocation(Boss.methods.go, { children: { work: Child.one(Work) },
-    on: { start: ({ client }) => [client(Work)()], done: { work: ({ input, succeed }) => [succeed(input.ok ? input.result : "x")] } } }),
-  tally: Child.invocation(Boss.methods.tally, { children: { bump: Child.one(Tally.methods.bump) },
-    on: { start: ({ client }) => [client(Actor.upsert(Tally)()).bump()], done: { bump: ({ input, succeed }) => [succeed(input.ok ? String(input.result) : "x")] } } })
+  go: Child.callee(Boss.methods.go, { children: { work: Child.one(Work) },
+    on: { start: ({ request }) => [request(Work)()], done: { work: ({ input, succeed }) => [succeed(input.ok ? input.result : "x")] } } }),
+  tally: Child.callee(Boss.methods.tally, { children: { bump: Child.one(Tally.methods.bump) },
+    on: { start: ({ request }) => [request(Actor.idFor(Tally)()).bump()], done: { bump: ({ input, succeed }) => [succeed(input.ok ? String(input.result) : "x")] } } })
 } })
 
 const real = (ms: number) => Effect.promise(() => new Promise((r) => setTimeout(r, ms)))

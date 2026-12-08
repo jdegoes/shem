@@ -29,7 +29,7 @@ const adv221 = check("ADV22-1 two children awaiting one name with different sign
   const refused = (id: string) => {
     const A = Fn.define("same221", { argument: argOf(id, "n"), result: Schema.Number })
     const B = Fn.define("same221", { argument: argOf(id, "s"), result: Schema.Number })
-    try { Actor.implement(Root1)({ methods: { go: Child.invocation(Root1.methods.go, { children: { a: Child.one(A), b: Child.many(B) } }), again: () => [] } }); return false }
+    try { Actor.implement(Root1)({ methods: { go: Child.callee(Root1.methods.go, { children: { a: Child.one(A), b: Child.many(B) } }), again: () => [] } }); return false }
     catch { return true }
   }
   const accepted = ["Arg221", "app/Arg221", "Arg 221", "Argé221", "Arg#221", "Arg%221"].filter((id) => !refused(id))
@@ -57,7 +57,7 @@ const adv222 = check("ADV22-2 a tool whose object argument's identifier is perce
     const out = yield* Effect.gen(function* () {
       const h = yield* Actor.create(Harness.Harness)({ instructions: "Pick.", workspace: null })
       return yield* Ch.runCollect(h.prompt({ text: "pick" }))
-    }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Pick], workspaceTools: false }))
+    }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Pick], workspaceTools: false }))
       .pipe(Layer.provide(Layer.merge(model, pick)), Layer.provideMerge(ShemProvider.memory))))
     const fields = (Harness.fromRepresentation(offered as never).ast as { propertySignatures?: ReadonlyArray<{ name: PropertyKey }> }).propertySignatures?.map((p) => String(p.name))
     const said = JSON.stringify(out)
@@ -104,7 +104,7 @@ const adv224 = check("ADV22-4 Http.mounted under /café reaches its handler when
   const handle = yield* Effect.provide(Http.handler(Echo), yield* Layer.build(ShemProvider.host(echo).pipe(Layer.provideMerge(ShemProvider.memory))))
   const m = Http.mounted("/café")(handle)
   const wrong: Array<string> = []
-  for (const url of ["http://shem.test/caf%C3%A9/echo223/upsert%3A%7B%22name%22%3A%22x%22%7D/name", "http://shem.test/caf%c3%a9/echo223/upsert%3A%7B%22name%22%3A%22x%22%7D/name"]) {
+  for (const url of ["http://shem.test/caf%C3%A9/echo223/arg%3A%7B%22name%22%3A%22x%22%7D/name", "http://shem.test/caf%c3%a9/echo223/arg%3A%7B%22name%22%3A%22x%22%7D/name"]) {
     const r = yield* Effect.promise(() => m(new Request(url, { method: "POST" })))
     const body = yield* Effect.promise(() => r.text())
     if (r.status !== 200 || body !== '"x"') wrong.push(`${url}: ${r.status} ${body}`)

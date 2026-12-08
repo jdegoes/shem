@@ -75,18 +75,18 @@ const adv2 = Effect.gen(function* () {
 }).pipe(Effect.provide(localEnv("l2"))) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV104-3
-// `Http.provider`'s scheduled calls (Http.ts, pass 103) go to one actor "one at a time": each entry runs on its
+// `Http.provider`'s calls triggered at a time (Http.ts, pass 103) go to one actor "one at a time": each entry runs on its
 // actor's lane after the previous entry's `run`, and `run` is the whole call, its request and its answer. So a
-// scheduled call waits until the one scheduled before it, to the same actor, has ended: a method that runs a second
-// (it sleeps) holds back a call scheduled 20 ms after it for that second, and a method that never ends holds back every
-// later scheduled call for ever. On the memory provider a scheduled call is fire and forget: it lands at its time.
+// call triggered at a time waits until the one triggered before it, to the same actor, has ended: a method that runs a second
+// (it sleeps) holds back a call triggered for 20 ms after it for that second, and a method that never ends holds back every
+// later call triggered at a time for ever. On the memory provider a call triggered at a time is fire and forget: it lands at its time.
 const Lane = Actor.define("adv104lane", { make: { i: Schema.Number }, methods: { slow: {}, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const lane = Actor.implement(Lane)({
   state: Schema.Array(Schema.String), init: () => [],
   methods: {
-    slow: Child.invocation(Lane.methods.slow, {
+    slow: Child.callee(Lane.methods.slow, {
       children: { z: Child.one(Timer.Sleep) },
-      on: { start: ({ client }) => [client(Timer.Sleep)({ millis: 1500 })], done: { z: ({ succeed }) => [succeed(undefined)] } }
+      on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 1500 })], done: { z: ({ succeed }) => [succeed(undefined)] } }
     }),
     mark: ({ state, argument }) => ({ state: [...state, argument.label] }),
     log: ({ state, succeed }) => [succeed(state)]
@@ -100,37 +100,37 @@ const adv3 = Effect.scoped(Effect.gen(function* () {
   const run = (ctx: typeof sctx, i: number) => Effect.provide(Effect.gen(function* () {
     const m = Actor.client(Lane)({ i })
     const t0 = Date.now()
-    yield* m.slow.schedule(new Date(t0 + 20))
-    yield* m.mark.schedule(new Date(t0 + 40), { label: "late" })
+    yield* m.slow.triggerAt(new Date(t0 + 20))
+    yield* m.mark.triggerAt(new Date(t0 + 40), { label: "late" })
     yield* Effect.sleep("400 millis")
     return yield* m.log()
   }), ctx)
   const local = yield* run(sctx, 1)
   const remote = yield* run(cctx, 2)
   assert.deepEqual(local, ["late"], "the control: on memory the second call landed at its time")
-  assert.deepEqual(remote, ["late"], "through Http.provider, a call scheduled 20 ms after a slow one to the same actor had not landed 360 ms after its time (it waits for the slow call to end)")
+  assert.deepEqual(remote, ["late"], "through Http.provider, a call triggered for 20 ms after a slow one to the same actor had not landed 360 ms after its time (it waits for the slow call to end)")
   yield* Effect.sleep("1500 millis")   // (the slow calls end before the scopes close)
 })) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV104-4
-// Pass 103 keeps each forgotten request in the store until its receiver has applied it (local.ts `transport.send`,
-// `saveForgotten`). But the store holds them as one entry, `~forgotten`, rewritten whole, every pending request in it,
-// each time one is sent and each time one is applied. An actor that forgets N requests in one turn (a fan-out of
-// notifications) writes O(N^2) bytes: on the SQLite and memory-store providers 1,000 forgets took 0.5 s and 4,000 took
-// 6.5 s (quadratic; the memory provider, with no store, 0.08 s and 0.27 s). Here the bytes written under `~forgotten`
-// for 2,000 forgets, per request: a request's JSON is about 200 bytes, so a few kilobytes each is linear.
+// Pass 103 keeps each triggered request in the store until its receiver has applied it (local.ts `transport.send`,
+// `saveTriggered`). But the store holds them as one entry, `~triggered`, rewritten whole, every pending request in it,
+// each time one is sent and each time one is applied. An actor that triggers N requests in one turn (a fan-out of
+// notifications) writes O(N^2) bytes: on the SQLite and memory-store providers 1,000 triggers took 0.5 s and 4,000 took
+// 6.5 s (quadratic; the memory provider, with no store, 0.08 s and 0.27 s). Here the bytes written under `~triggered`
+// for 2,000 triggers, per request: a request's JSON is about 200 bytes, so a few kilobytes each is linear.
 type StoreService = ShemProvider.Store["Service"]
 const Tally = Actor.define("adv104tally", { methods: { note: { argument: { s: Schema.Number } }, count: { result: Schema.Number } } })
 const tally = Actor.implement(Tally)({ state: Schema.Number, init: () => 0, methods: { note: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const Fan = Actor.define("adv104fan", { methods: { go: { argument: Schema.Number } } })
-const fan = Actor.implement(Fan)({ methods: { go: ({ argument, client }) => Array.from({ length: argument }, (_, i) => client(Actor.upsert(Tally)()).note({ s: i }).forget()) } })
+const fan = Actor.implement(Fan)({ methods: { go: ({ argument, request }) => Array.from({ length: argument }, (_, i) => request(Actor.idFor(Tally)()).note({ s: i }).trigger()) } })
 const adv4 = Effect.gen(function* () {
   const n = 2000
   const m = new Map<string, string>()
   let clients: string | undefined
   let bytes = 0
   const store: StoreService = {
-    save: (id, s) => { if (id === "~forgotten") bytes += s.length; m.set(id, s) }, load: (id) => m.get(id), ids: () => [...m.keys()],
+    save: (id, s) => { if (id === "~triggered") bytes += s.length; m.set(id, s) }, load: (id) => m.get(id), ids: () => [...m.keys()],
     saveClients: (j) => { clients = j }, loadClients: () => clients
   } as StoreService
   const app = Layer.mergeAll(ShemProvider.host(tally), ShemProvider.host(fan)).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet), Layer.provide(Layer.succeed(ShemProvider.Store, store)))
@@ -140,9 +140,9 @@ const adv4 = Effect.gen(function* () {
     for (let i = 0; i < 3000 && c < n; i++) { yield* Effect.sleep("5 millis"); c = yield* Actor.client(Tally)().count() }
     return c
   }), app as unknown as Layer.Layer<never>)
-  assert.equal(count, n, "the control: every forgotten request arrived")
+  assert.equal(count, n, "the control: every triggered request arrived")
   const per = Math.round(bytes / n)
-  assert.ok(per < 5000, `${n} forgotten requests wrote ${(bytes / 1e6).toFixed(0)} MB under ~forgotten: ${per} bytes a request (the whole list rewritten at each send and each delivery)`)
+  assert.ok(per < 5000, `${n} triggered requests wrote ${(bytes / 1e6).toFixed(0)} MB under ~triggered: ${per} bytes a request (the whole list rewritten at each send and each delivery)`)
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV104-5
@@ -168,7 +168,7 @@ const adv5 = Effect.gen(function* () {
 const Naps = Actor.define("adv104naps", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const naps = Actor.implement(Naps)({
   methods: {
-    go: Child.invocation(Naps.methods.go, {
+    go: Child.callee(Naps.methods.go, {
       state: Schema.Struct({ n: Schema.Number, done: Schema.Number }), init: (n) => ({ n, done: 0 }),
       children: { z: Child.many(Timer.Sleep) },
       on: {
@@ -198,8 +198,8 @@ const adv6 = Effect.gen(function* () {
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV104-1 WorkspaceLocal: a path under the length check whose write's temporary file is over the limit writes nothing, or is written (write, upload)", adv1)
   yield* check("ADV104-2 WorkspaceLocal writes a name over 255 bytes that the filesystem holds (86 CJK characters)", adv2)
-  yield* check("ADV104-3 Http.provider: a scheduled call is not held back until an earlier scheduled call to the same actor has ended", adv3)
-  yield* check("ADV104-4 forgotten requests kept in the store cost linear writes, not the whole pending list per send and per delivery (persistent provider)", adv4)
+  yield* check("ADV104-3 Http.provider: a call triggered at a time is not held back until an earlier call triggered at a time to the same actor has ended", adv3)
+  yield* check("ADV104-4 triggered requests kept in the store cost linear writes, not the whole pending list per send and per delivery (persistent provider)", adv4)
   yield* check("ADV104-5 WorkspaceLocal: a write or upload the filesystem refuses undoes what it made (directories, files, an overwritten file)", adv5)
   yield* check("ADV104-6 timers kept in the store cost linear writes, and leave it once fired (persistent provider)", adv6)
 }) as Effect.Effect<void>).then(() => { rmSync(root, { recursive: true, force: true }); process.exit(failed ? 1 : 0) }, (e) => { console.error(e); process.exit(1) })

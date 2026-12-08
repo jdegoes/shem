@@ -31,17 +31,17 @@ const quick = Fn.implement(Quick)(() => Effect.succeed(5))
 const Poker = Actor.define("adv126cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } }, nap: { argument: { n: Schema.Number } }, fn: {} } })
 const poker = Actor.implement(Poker)({
   methods: {
-    poke: ({ argument, client }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: argument.n }).forget()],
+    poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()],
     // (a timer to itself, then the note: the timer's persisted copy is the refused send)
-    nap: Child.invocation(Poker.methods.nap, {
+    nap: Child.callee(Poker.methods.nap, {
       state: Schema.Number, init: ({ n }) => n,
       children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call }) => [call("t", { millis: 200 })], done: { t: ({ state, client, succeed }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: state }).forget(), succeed()] } }
+      on: { start: ({ call }) => [call("t", { millis: 200 })], done: { t: ({ state, request, succeed }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: state }).trigger(), succeed()] } }
     }),
     // (a function call, then the note: the call's `Run` is the refused send)
-    fn: Child.invocation(Poker.methods.fn, {
+    fn: Child.callee(Poker.methods.fn, {
       children: { q: Child.one(Quick) },
-      on: { start: ({ call }) => [call("q", undefined)], done: { q: ({ input, client, succeed }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: input.ok ? input.result + 2 : -100 }).forget(), succeed()] } }
+      on: { start: ({ call }) => [call("q", undefined)], done: { q: ({ input, request, succeed }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: input.ok ? input.result + 2 : -100 }).trigger(), succeed()] } }
     })
   }
 })
@@ -66,13 +66,13 @@ const shared = Effect.gen(function* () {
 })
 const inside = <X>(ctx: Context.Context<never>, e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
 
-type How = "forget" | "timer" | "function" | "wake"
+type How = "trigger" | "timer" | "function" | "wake"
 const scenario = (how: How) => Effect.gen(function* () {
   const { build, closeDetached, storeScope, refuse } = yield* shared
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
   yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
-  refuse.when = how === "forget" ? (_t, e) => e === "Shem/adv126cnote"
+  refuse.when = how === "trigger" ? (_t, e) => e === "Shem/adv126cnote"
     : how === "timer" ? (_t, _e, tag) => tag === "DeliverLater"
     : how === "function" ? (_t, _e, tag) => tag === "Run"
     : (_t, e, tag) => e === "Shem/adv126cnote" || tag === "Wake"
@@ -109,7 +109,7 @@ const scenario = (how: How) => Effect.gen(function* () {
 }) as unknown as Effect.Effect<void, unknown, never>
 
 const run = Effect.gen(function* () {
-  yield* check("ADV126-C1 a forgotten request refused while its runner lived arrives, once, through the next runner", scenario("forget"))
+  yield* check("ADV126-C1 a triggered request refused while its runner lived arrives, once, through the next runner", scenario("trigger"))
   yield* check("ADV126-C1 a timer whose persisted copy was refused while its runner lived fires, once, through the next runner", scenario("timer"))
   yield* check("ADV126-C1 a function call whose Run was refused while its runner lived runs, once, through the next runner", scenario("function"))
   yield* check("ADV126-C1 an outbox whose wake was refused while a second runner lived is sent, once, through a third", scenario("wake"))

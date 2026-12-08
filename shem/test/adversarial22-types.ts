@@ -29,19 +29,19 @@ export const modeCaseRequestUnion = (useG: boolean) => Actor.implement(C)({
     succeed(1)] }
 })
 
-// 2. `client(id)` with an id typed without its definition is routed by the
+// 2. `request(id)` with an id typed without its definition is routed by the
 //    slots (`RefFromSlots`), which read a slot whose child is typed as a union
 //    (`Child.one(c ? D.methods.go : D.methods.stop)`) as awaiting each member's
 //    method, with either's argument: `call` refuses that slot (decision 203),
-//    and `client(id)` with the definition gives `Unrouted`.
+//    and `request(id)` with the definition gives `Unrouted`.
 const DM = Actor.define("dm22", { methods: {
   go: { argument: { n: Schema.Number }, result: Schema.Number },
   stop: { argument: { s: Schema.String }, result: Schema.Number } } })
 export const refFromUnionSlot = (useGo: boolean, id: Actor.Id<"dm22">) => Actor.implement(C)({
   children: { r: Child.one(useGo ? DM.methods.go : DM.methods.stop) },
-  methods: { go: ({ client, succeed }) => [
+  methods: { go: ({ request, succeed }) => [
     // @ts-expect-error the slot may await stop, not go (the request is then not an output), and go takes { n }
-    client(id).go({ s: "x" }),
+    request(id).go({ s: "x" }),
     succeed(1)] }
 })
 

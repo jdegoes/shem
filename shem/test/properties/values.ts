@@ -3,7 +3,7 @@
  * `values-model.ts`'s catalog (a string, -0, an integer, a literal union, null and undefined, an optional key, a brand,
  * a date, an option, a bigint, a tagged class, a record, a tuple with an optional element, a recursive tree, unknown,
  * and a symbol: a registered one crosses, an unregistered one must be refused) is carried at each position (a method's argument and result, its error, its
- * elements, the elements it receives, the constructor, the state, a forgotten request's argument, a receipt's result)
+ * elements, the elements it receives, the constructor, the state, a triggered request's argument, a receipt's result)
  * over each path (memory, SQLite with the provider rebuilt before the read, `Http.provider` over `Http.handler`). The
  * value that arrives is the value sent (`toJson` equality), or it is refused cleanly: an unregistered symbol before it
  * is sent, a receiving method and a receipt over `Http.provider` (which offers neither); never a garbled value, and
@@ -67,7 +67,7 @@ const check = (shape: Shape, position: Position, path: Path): Effect.Effect<Fail
     const seen = (yield* probe({ Effect, Exit, Ch, Actor, Invocation }, defs, position, value, other, r, inCtx, eq)) as Probe
     let after: Probe | undefined
     // (SQLite: the provider rebuilt over its store, and what the actor keeps read back)
-    if (dir && (position === "state" || position === "make" || position === "forgotten argument") && seen.t === "got") {
+    if (dir && (position === "state" || position === "make" || position === "triggered argument") && seen.t === "got") {
       yield* Scope.close(scope, Exit.void)
       const again = yield* Scope.make()
       const c2 = yield* Layer.buildWithScope(server, again)
@@ -96,7 +96,7 @@ finish(Effect.gen(function* () {
   const dims = [dimension("shape", SHAPES), dimension("position", POSITIONS), dimension("path", PATHS)]
   const cov = new Coverage("values", dims)
   const rows = combinations(dims, 0, rng(seedOf(`${seed}:values`)))
-  yield* shapePass("values: every Schema shape at every position (argument, result, error, elements both ways, constructor, state, forgotten argument, receipt) over memory, SQLite rebuilt and Http.provider: the value sent arrives, or is refused cleanly, never garbled", cov, rows,
+  yield* shapePass("values: every Schema shape at every position (argument, result, error, elements both ways, constructor, state, triggered argument, receipt) over memory, SQLite rebuilt and Http.provider: the value sent arrives, or is refused cleanly, never garbled", cov, rows,
     (row) => ({ shape: row["shape"] as Shape, position: row["position"] as Position, path: row["path"] as Path }), (x) => check(x.shape, x.position, x.path), (x) => `${x.shape} / ${x.position} / ${x.path}`)
   cov.report()
   console.log(`# ${rows.length} cases; ran in ${Date.now() - started} ms`)

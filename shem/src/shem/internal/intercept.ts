@@ -12,7 +12,7 @@
  * `around(argument, next, call)` runs in place of each call: it may run `next` (the call as made), `call(argument)`
  * (with an argument it chose), change what either answers, or answer without them. Laws: the identity interceptor
  * (`(_, next) => next`) changes nothing; two interceptors compose into one; `intercept` agrees with `interceptAll`
- * on its methods and leaves the rest alone. An intercepted call that answers one value has `trigger` and `schedule`,
+ * on its methods and leaves the rest alone. An intercepted call that answers one value has `trigger` and `triggerAt`,
  * which fork it in this process, as a composite's do; an intercepted actor call has no `submit` (a receipt names an
  * invocation of the actor, and the interceptor is not one).
  *
@@ -28,7 +28,7 @@ import type { ActorDefinitionBase, ActorId } from "./actor.js"
 import type { Fn, Sig, Signature, SignatureOf } from "./function.js"
 import type { ArgsAll, ArgsOf, ArgumentsOfSigs } from "./actor.js"
 import type { Call, MessageOf, NotUnion, SignatureOfMessage, Streams } from "./forms.js"
-import type { AnyClient, Client, ClientNeeds, FnClient, Implementation as _I, ProvidedFn } from "./launch.js"
+import type { AnyClient, Client, ClientRequirements, FnClient, Implementation as _I, ProvidedFn } from "./launch.js"
 import { intercept as interceptImplementation, oneValueClient } from "./launch.js"
 import { fnClient } from "./launch.js"
 import type { FnAvailableOf } from "./launch.js"
@@ -53,9 +53,9 @@ const wrap = (what: string, call: Call1, around: (argument: unknown, next: unkno
 }
 
 /** A function's client, intercepted (client-side): the client's type kept, its calls needing what `around`'s do too. */
-type Intercepted<C, R2> = FnClient<SigOfClient<C>, NeedsOf<C> | R2>
+type Intercepted<C, R2> = FnClient<SigOfClient<C>, RequirementsOf<C> | R2>
 type SigOfClient<C> = C extends { readonly "~signature"?: infer Sg extends Signature } ? Sg : never
-type NeedsOf<C> = C extends { readonly "~needs"?: () => infer R } ? R : never
+type RequirementsOf<C> = C extends { readonly "~requirements"?: () => infer R } ? R : never
 
 /**
  * Intercept a function. Given its definition, `Fn.intercept(F, around)` applies to an implementation of `F` (its
@@ -69,7 +69,7 @@ type InterceptedTarget<T, R2> = T extends Fn<infer Sg> & { readonly kind: "funct
   <A, E, R>(implementation: Layer.Layer<A | ProvidedFn<Sg>, E, R>): Layer.Layer<A | ProvidedFn<Sg>, E, R | R2>
   <C extends AnyClient & { readonly "~signature"?: Sg }>(client: C): Intercepted<C, R2>
 } : Intercepted<T, R2>
-export const fnIntercept: <T extends AnyClient | Fn<any>, R2 = never>(target: T, around: Around<SigOfTarget<T>, T extends AnyClient ? NeedsOf<T> : never, R2>) => InterceptedTarget<T, R2> = ((target: unknown, around: (argument: unknown, next: unknown, call: Call1) => unknown) => {
+export const fnIntercept: <T extends AnyClient | Fn<any>, R2 = never>(target: T, around: Around<SigOfTarget<T>, T extends AnyClient ? RequirementsOf<T> : never, R2>) => InterceptedTarget<T, R2> = ((target: unknown, around: (argument: unknown, next: unknown, call: Call1) => unknown) => {
   if (isClient(target)) return wrap("an intercepted client", target as unknown as Call1, around, target.schemas as never, target.description)
   const f = target as Fn<Signature>
   if ((f as { kind?: string })?.kind !== "function") throw new Error("Fn.intercept: give a function's definition, or a client")
@@ -91,11 +91,11 @@ type MethodSig<D extends ActorDefinitionBase<any, any, any>, K> = SignatureOf<D[
 declare const ID: unique symbol
 type MethodCallV<Sg extends Signature, R> = ((...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Call<Sg, R>) & (Streams<Sg> extends true ? {} : {
   readonly trigger: (...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Effect.Effect<void, never, R>
-  readonly schedule: (at: Date, ...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Effect.Effect<void, never, R>
+  readonly triggerAt: (at: Date, ...argument: ArgsAll<Sg["argument"], ArgumentsOfSigs<Sg>>) => Effect.Effect<void, never, R>
 })
-/** An actor's client, intercepted (client-side): each method a call, with `trigger` and `schedule` where it answers one
+/** An actor's client, intercepted (client-side): each method a call, with `trigger` and `triggerAt` where it answers one
  *  value, and no `submit`; `Actor.idOf` gives the actor it calls. */
-export type InterceptedClient<D extends ActorDefinitionBase<any, any, any>, R = ClientNeeds<D>> =
+export type InterceptedClient<D extends ActorDefinitionBase<any, any, any>, R = ClientRequirements<D>> =
   { readonly [K in keyof D["methods"] & string]: MethodCallV<MethodSig<D, K>, R> } & { readonly [ID]: ActorId<D["name"], D> }
 type ActorClientLike<D extends ActorDefinitionBase<any, any, any>> = Client<D> | InterceptedClient<D, any>
 /** A method's `before`: a function from its argument to its argument, failing as it fails (`Actor.before`). */
@@ -111,13 +111,13 @@ export interface BeforeAfter<D extends ActorDefinitionBase<any, any, any>, K> {
   readonly before?: Fn<BeforeSig<D, K, any>>
   readonly after?: Streams<MethodSig<D, K>> extends true ? never : Fn<AfterSig<D, K, any>>
 }
-type MethodSpec<D extends ActorDefinitionBase<any, any, any>, K, R2> = Around<MethodSig<D, K>, ClientNeeds<D>, R2> | BeforeAfter<D, K>
+type MethodSpec<D extends ActorDefinitionBase<any, any, any>, K, R2> = Around<MethodSig<D, K>, ClientRequirements<D>, R2> | BeforeAfter<D, K>
 type RecordArounds<D extends ActorDefinitionBase<any, any, any>, R2> = { readonly [K in keyof D["methods"] & string]?: MethodSpec<D, K, R2> }
-/** The functions a record of `{ before, after }` calls, as an implementation's needs. */
-type SpecNeeds<A> = { [K in keyof A]: A[K] extends { readonly before?: infer B; readonly after?: infer F } ? FnNeed<B> | FnNeed<F> : never }[keyof A]
-type FnNeed<F> = F extends Fn<infer Sg> ? FnAvailableOf<Sg> : never
+/** The functions a record of `{ before, after }` calls, as an implementation's requirements. */
+type SpecRequirements<A> = { [K in keyof A]: A[K] extends { readonly before?: infer B; readonly after?: infer F } ? FnRequirement<B> | FnRequirement<F> : never }[keyof A]
+type FnRequirement<F> = F extends Fn<infer Sg> ? FnAvailableOf<Sg> : never
 /** What a record's `around`s need beyond the calls they wrap. */
-type AroundNeeds<A> = { [K in keyof A]: A[K] extends (...a: never) => infer C ? (C extends Effect.Effect<any, any, infer R> ? R : C extends Channel.Channel<any, any, any, any, any, any, infer R> ? R : never) : never }[keyof A]
+type AroundRequirements<A> = { [K in keyof A]: A[K] extends (...a: never) => infer C ? (C extends Effect.Effect<any, any, infer R> ? R : C extends Channel.Channel<any, any, any, any, any, any, infer R> ? R : never) : never }[keyof A]
 /** Whether every method's interception is `{ before, after }`: then an implementation may be intercepted too. */
 type AllBeforeAfter<A> = { [K in keyof A]: A[K] extends (...a: never) => unknown ? false : true }[keyof A] extends true ? true : [keyof A] extends [never] ? true : false
 /** An interceptor of every message: parametric in the message, so each answers at its own type. */
@@ -132,7 +132,7 @@ const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, ar
       return interceptActorImplementation(where, d, serverSide(), client)
     }
     if (Layer.isLayer(client)) throw new Error(`${where}: give an actor's client, or its implementation (not a Layer)`)
-    if (typeof client !== "object" || client === null || !(ID_KEY in client)) throw new Error(`${where}: give an actor's client (Actor.client, Actor.attach or Actor.create)`)
+    if (typeof client !== "object" || client === null || !(ID_KEY in client)) throw new Error(`${where}: give an actor's client (Actor.client, Actor.fromId or Actor.create)`)
     const out: Record<string | symbol, unknown> = { [ID_KEY]: (client as Record<symbol, unknown>)[ID_KEY] }
     for (const [tag, m] of Object.entries(d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top> & { yields: Schema.Top; receives: Schema.Top }; description?: string }>)) {
       const call = (client as Record<string, Call1>)[tag]
@@ -150,9 +150,9 @@ const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, ar
  * intercepted): `Actor.intercept(Desk, { quote: around })(client)` is the client with `quote` intercepted (client-side).
  */
 export const actorIntercept = <D extends ActorDefinitionBase<any, any, any>, A extends RecordArounds<D, any>>(d: D, arounds: A): NotUnion<D, AllBeforeAfter<A> extends true ? {
-  <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/calls"?: SpecNeeds<A> }
-  (client: ActorClientLike<D>): InterceptedClient<D, ClientNeeds<D> | SpecNeeds<A>>
-} : (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | SpecNeeds<A> | Exclude<AroundNeeds<A>, ClientNeeds<D>>>> => {
+  <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/calls"?: SpecRequirements<A> }
+  (client: ActorClientLike<D>): InterceptedClient<D, ClientRequirements<D> | SpecRequirements<A>>
+} : (client: ActorClientLike<D>) => InterceptedClient<D, ClientRequirements<D> | SpecRequirements<A> | Exclude<AroundRequirements<A>, ClientRequirements<D>>>> => {
   if ((d as { kind?: string })?.kind !== "actor") throw new Error(`Actor.intercept: give an actor's definition`)
   const specs = (arounds ?? {}) as Record<string, unknown>
   for (const k of Object.keys(specs)) {
@@ -197,10 +197,10 @@ export const actorAfter = <D extends ActorDefinitionBase<any, any, any>, K exten
  * suits logging, metrics, retries, authorization by tag. `Actor.interceptAll(Desk, around)(client)` (client-side).
  */
 export const actorInterceptAll: {
-  <D extends ActorDefinitionBase<any, any, any>, R2 = never>(d: D, around: AroundAll<D, R2>): NotUnion<D, (client: ActorClientLike<D>) => InterceptedClient<D, ClientNeeds<D> | R2>>
+  <D extends ActorDefinitionBase<any, any, any>, R2 = never>(d: D, around: AroundAll<D, R2>): NotUnion<D, (client: ActorClientLike<D>) => InterceptedClient<D, ClientRequirements<D> | R2>>
   <D extends ActorDefinitionBase<any, any, any>, B extends Fn<BeforeAllSig<D, any>> | undefined = undefined, F extends Fn<AfterAllSig<D, any>> | undefined = undefined>(d: D, spec: { readonly before?: B; readonly after?: F }): NotUnion<D, {
-    <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/calls"?: FnNeed<B> | FnNeed<F> }
-    (client: ActorClientLike<D>): InterceptedClient<D, ClientNeeds<D> | FnNeed<B> | FnNeed<F>>
+    <I extends AnyActorImpl & { readonly definition: D }>(implementation: I): I & { readonly "~shem/calls"?: FnRequirement<B> | FnRequirement<F> }
+    (client: ActorClientLike<D>): InterceptedClient<D, ClientRequirements<D> | FnRequirement<B> | FnRequirement<F>>
   }>
 } = (d: ActorDefinitionBase<any, any, any>, around: unknown): never => {
   if ((d as { kind?: string })?.kind !== "actor") throw new Error(`Actor.interceptAll: give an actor's definition`)

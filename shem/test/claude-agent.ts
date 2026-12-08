@@ -72,7 +72,7 @@ const env = ShemProvider.host(ClaudeAgent.harness()).pipe(
   Layer.provide(Layer.merge(ClaudeAgent.layer(query, { allowedTools: ["Read"] }), ClaudeAgent.memorySessions)),
   Layer.provideMerge(ShemProvider.memory)
 )
-// Hosting the harness without `ClaudeAgent.run` does not compile: its needs are typed.
+// Hosting the harness without `ClaudeAgent.run` does not compile: its requirements are typed.
 // @ts-expect-error Fn.Available<"claude.run"> is missing
 export const missing: Layer.Layer<unknown, never, never> = ShemProvider.host(ClaudeAgent.harness()).pipe(Layer.provideMerge(ShemProvider.memory))
 
@@ -87,7 +87,7 @@ const program = Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Be brief.", workspace: null })
   const { events, reply } = yield* collect(h.prompt({ text: "Read it." }))
   assert.deepEqual(events.map((e) => e.type), ["text", "tool", "result", "text"])
-  assert.deepEqual([reply.text, reply.turns, reply.transcript.length], ["It says hello.", 2, 4])
+  assert.deepEqual([reply.text, reply.steps, reply.transcript.length], ["It says hello.", 2, 4])
   assert.deepEqual([calls[0]!.systemPrompt, calls[0]!.allowedTools, calls[0]!.resume], ["Be brief.", ["Read"], undefined])
   assert.equal((yield* collect(h.prompt({ text: "Again." }))).reply.text, "echo: Again.")
   assert.equal(calls[1]!.resume, "s-1")
@@ -115,16 +115,16 @@ const program = Effect.gen(function* () {
   const hang = yield* Effect.forkChild(collect(h.prompt({ text: "Hang." })))
   for (let i = 0; i < 200 && calls.length < 5; i++) yield* Effect.sleep(2)
   yield* Effect.sleep(10)
-  yield* h.abort()
+  yield* h.interrupt()
   const exit = yield* Fiber.await(hang)
   assert.ok(Exit.isFailure(exit) && Exit.hasInterrupts(exit))
   for (let i = 0; i < 200 && !interrupted; i++) yield* Effect.sleep(2)
   assert.equal(interrupted, true)
-  ok("CA4 abort interrupts the SDK's query")
+  ok("CA4 interrupt interrupts the SDK's query")
 
   // CA5. A run that hits the SDK's turn limit fails with the harness's failure.
   const failed = yield* Effect.exit(collect(h.prompt({ text: "Loop." })))
-  assert.ok(Exit.isFailure(failed) && JSON.stringify(failed.cause).includes("turn limit"))
+  assert.ok(Exit.isFailure(failed) && JSON.stringify(failed.cause).includes("step limit"))
   ok("CA5 the SDK's limits are the harness's failures")
 
   // CA6. Compact sends /compact; the summary becomes the history.
@@ -138,7 +138,7 @@ const program = Effect.gen(function* () {
   for (let i = 0; i < 200 && calls.length === before; i++) yield* Effect.sleep(2)
   assert.equal((yield* collect(h.prompt({ text: "Meanwhile." }))).reply.text, "echo: Meanwhile.")
   assert.deepEqual([calls[before]!.forkSession, calls[before + 1]!.forkSession], [undefined, true])
-  yield* h.abort()
+  yield* h.interrupt()
   yield* Fiber.await(long)
   ok("CA8 a prompt while another runs forks the SDK session")
 
@@ -155,7 +155,7 @@ const program = Effect.gen(function* () {
   }).pipe(Effect.provide(boot))
   const first = calls[calls.length - 1]!
   yield* Effect.gen(function* () {
-    const h2 = Actor.attach(Harness.Harness)(id)
+    const h2 = Actor.fromId(Harness.Harness)(id)
     assert.equal((yield* collect(h2.prompt({ text: "Two." }))).reply.text, "echo: Two.")
   }).pipe(Effect.provide(boot))
   assert.deepEqual([first.resume, typeof calls[calls.length - 1]!.resume], [undefined, "string"])

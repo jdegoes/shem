@@ -14,8 +14,8 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Layer, Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
-// ADV9-CF1: an id passed in an argument whose upsert key's Schema encoding differs from its JSON
+import { host } from "./shem-cloudflare.js"
+// ADV9-CF1: an id passed in an argument whose argument key's Schema encoding differs from its JSON
 const Day = Actor.define("day91", { make: { day: Schema.Date }, methods: { add: {}, value: { result: Schema.Number } } })
 const day = Actor.implement(Day)({
   state: Schema.Number, init: () => 0,
@@ -27,11 +27,11 @@ const day = Actor.implement(Day)({
 const Fwd = Actor.define("fwd91", { methods: { poke: { argument: { target: Actor.idSchema(Day) } } } })
 const fwd = Actor.implement(Fwd)({
   methods: {
-    poke: Child.invocation(Fwd.methods.poke, {
+    poke: Child.callee(Fwd.methods.poke, {
       state: Schema.Struct({ target: Actor.idSchema(Day) }), init: (a) => a,
       children: { add: Child.one(Day.methods.add) },
       on: {
-        start: ({ state, client }) => [client(state.target).add()],
+        start: ({ state, request }) => [request(state.target).add()],
         done: { add: ({ succeed }) => [succeed()] }
       }
     })
@@ -41,7 +41,7 @@ const fwd = Actor.implement(Fwd)({
 const Sleeper = Actor.define("sleeper92", { methods: { go: { result: Schema.String } } })
 const sleeper = Actor.implement(Sleeper)({
   methods: {
-    go: Child.invocation(Sleeper.methods.go, {
+    go: Child.callee(Sleeper.methods.go, {
       children: { long: Child.one(Timer.Sleep), short: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("long", { millis: Number.MAX_SAFE_INTEGER }), call("short", { millis: 50 })],
@@ -50,7 +50,7 @@ const sleeper = Actor.implement(Sleeper)({
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [day, fwd, sleeper], functions: Layer.empty })
+const { ShemActor, worker } = host({ actors: [day, fwd, sleeper], functions: Layer.empty })
 export { ShemActor }
 export default worker
 `
@@ -79,8 +79,8 @@ try {
   // inside an argument with canonicalKey (its JSON, keys sorted), and send() names the Durable
   // Object by that: the same constructor argument names two objects.
   await check("ADV9-CF1 an id passed in an argument reaches the object the Worker reaches with that key", async () => {
-    const target = { actor: "day91", key: 'upsert:{"day":"2026-01-01"}' }
-    const poke = (await within(3000, call("fwd91", "upsert:", "poke", { target }))).trim()
+    const target = { actor: "day91", key: 'arg:{"day":"2026-01-01"}' }
+    const poke = (await within(3000, call("fwd91", "arg:", "poke", { target }))).trim()
     assert.ok(poke.includes('"Success"'), `poke answered ${poke}`)
     const v = (await within(3000, call("day91", target.key, "value", undefined))).trim()
     assert.equal(v, '{"_tag":"Success","value":1}', `the actor the Worker reaches for ${target.key} answered ${v}: the add went to another object`)
@@ -88,7 +88,7 @@ try {
   // A sleep of Number.MAX_SAFE_INTEGER is scheduled (decision 190 skips only Infinity) at a time
   // past the end of dates; the short sleep beside it must still wake its invocation.
   await check("ADV9-CF2 a sleep longer than a date can hold does not stop a short one beside it", async () => {
-    const r = (await within(3000, call("sleeper92", "upsert:", "go", undefined))).trim()
+    const r = (await within(3000, call("sleeper92", "arg:", "go", undefined))).trim()
     assert.equal(r, '{"_tag":"Success","value":"woke"}', `go answered ${r}`)
   })
 } finally { await mf.dispose() }

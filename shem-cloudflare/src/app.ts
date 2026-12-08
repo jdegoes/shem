@@ -1,4 +1,4 @@
-/** The sample application served from Cloudflare: a counter, a desk that
+/** The sample application hosted on Cloudflare: a counter, a desk that
  *  prices an item while racing a timer, a front actor calling the counter. */
 import { Effect, Schema } from "effect"
 import { Actor, Child, Fn, Timer } from "shem"
@@ -14,14 +14,14 @@ export const counter = Actor.implement(Counter)({
 export const Desk = Actor.define("desk", { methods: { quote: { argument: { item: Schema.String, wait: Schema.Number }, result: Schema.String } } })
 export const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.invocation(Desk.methods.quote, {
+    quote: Child.callee(Desk.methods.quote, {
       state: Schema.Struct({ item: Schema.String, wait: Schema.Number }),
       init: (a) => a,
       children: { price: Child.one(Price), timer: Child.one(Timer.Sleep), next: Child.one(Counter.methods.next) },
       on: {
-        start: ({ state, client }) => [client(Price)({ item: state.item }), client(Timer.Sleep)({ millis: state.wait })],
+        start: ({ state, request }) => [request(Price)({ item: state.item }), request(Timer.Sleep)({ millis: state.wait })],
         done: {
-          price: ({ client }) => [client(Actor.upsert(Counter)({ start: 0 })).next()],
+          price: ({ request }) => [request(Actor.idFor(Counter)({ start: 0 })).next()],
           next: ({ state, input, succeed }) => [succeed(input.ok ? `${state.item} #${input.result}` : "?")],
           timer: ({ succeed }) => [succeed("timed out")]
         }
@@ -34,11 +34,11 @@ export const desk = Actor.implement(Desk)({
 export const Alarm = Actor.define("alarm", { methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String } } })
 export const alarm = Actor.implement(Alarm)({
   methods: {
-    ring: Child.invocation(Alarm.methods.ring, {
+    ring: Child.callee(Alarm.methods.ring, {
       state: Schema.Number,
       init: ({ millis }) => millis,
       children: { timer: Child.one(Timer.Sleep) },
-      on: { start: ({ state, client }) => [client(Timer.Sleep)({ millis: state })], done: { timer: ({ succeed }) => [succeed("rang")] } }
+      on: { start: ({ state, request }) => [request(Timer.Sleep)({ millis: state })], done: { timer: ({ succeed }) => [succeed("rang")] } }
     })
   }
 })
@@ -47,7 +47,7 @@ export const alarm = Actor.implement(Alarm)({
 export const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
 export const ticker = Actor.implement(Ticker)({
   methods: {
-    count: Child.invocation(Ticker.methods.count, {
+    count: Child.callee(Ticker.methods.count, {
       on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] }
     })
   }
@@ -61,14 +61,14 @@ export const job = Actor.implement(Job)({
   state: Schema.String,
   init: () => "none",
   methods: {
-    run: Child.invocation(Job.methods.run, {
+    run: Child.callee(Job.methods.run, {
       children: { work: Child.one(Work) },
       on: {
-        start: ({ state, client }) => [client(Work)({ millis: state.millis })],
+        start: ({ state, request }) => [request(Work)({ millis: state.millis })],
         done: { work: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { run: ({ input }) => (input.ok ? { state: input.result } : undefined) } }
+  on: { ended: { run: ({ input }) => (input.ok ? { state: input.result } : undefined) } }
 })

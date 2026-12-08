@@ -1,5 +1,5 @@
 /**
- * The ambient environment, untyped (as on Golem): what the provider offers
+ * The registry, untyped (as on Golem): what the provider offers
  * at runtime, its reflected metadata (names, descriptions, JSON Schemas),
  * and dynamic calls with JSON in and JSON out, for code without static
  * types, such as AI agents choosing tools. Typed code uses definitions and
@@ -8,7 +8,7 @@
 import { Effect, Exit, Option, Schema } from "effect"
 import { jsonCodec } from "./json.js"
 import type { ActorDefinitionBase } from "./actor.js"
-import { upsertId } from "./actor.js"
+import { idForArgument } from "./actor.js"
 import { fresh, IdempotencyKey } from "../Idempotency.js"
 import type { Definition, Signature } from "./function.js"
 import type { FunctionService, Provider } from "./launch.js"
@@ -43,9 +43,9 @@ export interface ActorEntry {
 export interface Registry {
   readonly functions: ReadonlyArray<FunctionEntry>
   readonly actors: ReadonlyArray<ActorEntry>
-  /** Call an ambient function with JSON. */
+  /** Call a registered function with JSON. */
   readonly call: (fn: string, argument: Json) => Effect.Effect<Json, DynamicError>
-  /** Invoke a method of the actor of type `actor` for constructor input `key` (upsert), with JSON. */
+  /** Invoke a method of the actor of type `actor` for constructor input `key` (get-or-create), with JSON. */
   readonly invoke: (actor: string, key: Json, method: string, argument: Json) => Effect.Effect<Json, DynamicError>
 }
 
@@ -118,7 +118,7 @@ export const makeRegistry = (provider: Provider, functions: ReadonlyArray<Functi
       return Effect.gen(function* () {
         const ctor = yield* decode(d.constructorSchema, key)
         const a = yield* decode(m.schemas.argument, argument)
-        const id = yield* provider.start(actor, { id: upsertId(d, ctor) })
+        const id = yield* provider.start(actor, { id: idForArgument(d, ctor) })
         const client = provider.client(d, id) as unknown as (msg: unknown) => Effect.Effect<unknown, unknown>
         return yield* settle(m, client({ _tag: method, argument: a }))
       })

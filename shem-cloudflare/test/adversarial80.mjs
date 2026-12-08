@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Child, Fn } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV80-CF1: a numbered wire the object already applied (a restored sender's outbox sends it again) is dropped
 // before the object is loaded (shem-cloudflare.ts deliver: the \`from:\` check returns [] ahead of \`load\`), so a
 // restored object woken only by such a wire neither sends its own stored outbox nor re-runs its function calls:
@@ -28,14 +28,14 @@ const tally = Actor.implement(Tally)({
 const Bumper = Actor.define("bumper80cf", { methods: { go: { result: Schema.Number }, peek: { result: Schema.Number } } })
 const bumper = Actor.implement(Bumper)({
   methods: {
-    go: Child.invocation(Bumper.methods.go, {
+    go: Child.callee(Bumper.methods.go, {
       children: { f: Child.one(Warm), b: Child.one(Tally.methods.bump) },
-      on: { start: ({ call }) => [call("f", 1), call("b", undefined, Actor.upsert(Tally)())], done: { f: () => [], b: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ call }) => [call("f", 1), call("b", undefined, Actor.idFor(Tally)())], done: { f: () => [], b: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     }),
     peek: ({ succeed }) => [succeed(0)]
   }
 })
-const { ShemActor, worker } = serve({ actors: [tally, bumper], functions: warm })
+const { ShemActor, worker } = host({ actors: [tally, bumper], functions: warm })
 export { ShemActor }
 export default worker
 `
@@ -66,13 +66,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV80-CF1 a restored object woken only by a numbered wire it already applied sends its stored outbox", async () => {
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv80-store-"))
-  const key = encodeURIComponent("upsert:")
-  const name = "bumper80cf/upsert:"
+  const key = encodeURIComponent("arg:")
+  const name = "bumper80cf/arg:"
   // a numbered wire from the tally's outbox (a one-turn peek, answered to no one), as a restored tally sends it again
   const numbered = async (mf, seq) => {
     const ns = await mf.getDurableObjectNamespace("SHEM")
     return ns.get(ns.idFromName(name)).fetch("https://shem/deliver", { method: "POST",
-      body: JSON.stringify({ name, from: "tally80cf/upsert:", seq, wire: { t: "invoke", handle: "h-peek", method: "peek", argument: null, key: "h-peek", replyTo: { kind: "void" } } }) }).then((r) => r.text())
+      body: JSON.stringify({ name, from: "tally80cf/arg:", seq, wire: { t: "invoke", handle: "h-peek", method: "peek", argument: null, key: "h-peek", replyTo: { kind: "void" } } }) }).then((r) => r.text())
   }
   const first = make(dir)
   await post(first, `/bumper80cf/${key}/peek`)

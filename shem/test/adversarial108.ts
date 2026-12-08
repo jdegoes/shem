@@ -40,12 +40,12 @@ const B1 = Actor.define("adv108b1", { make: { r: Schema.String }, methods: { fee
 const a1 = Actor.implement(A1)({
   state: Schema.Array(Schema.String), init: () => [],
   children: { b: Child.many(B1.methods.feed) },
-  methods: { start: ({ call }) => [call("b", undefined as never, Actor.upsert(B1)({ r: "x" }))], log: ({ state, succeed }) => [succeed(state)] },
+  methods: { start: ({ call }) => [call("b", undefined as never, Actor.idFor(B1)({ r: "x" }))], log: ({ state, succeed }) => [succeed(state)] },
   on: { yielded: { b: ({ state }) => ({ state: [...state, "an element"] }) }, done: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
 })
 const b1 = Actor.implement(B1)({
   methods: {
-    feed: Child.invocation(B1.methods.feed, {
+    feed: Child.callee(B1.methods.feed, {
       state: Schema.Number, init: () => 0,
       children: { t: Child.many(Timer.Sleep) },
       on: { start: ({ call }: any) => [call("t", { millis: 30 })], done: { t: ({ state, emit, call, succeed }: any) => state === 0 ? { state: 1, do: [emit(1), call("t", { millis: 30 })] } : [succeed(1)] } }
@@ -95,8 +95,8 @@ const adv2 = Effect.gen(function* () {
   }), env))
   // (TestRuntime, the reference: an interrupted timer is gone)
   const rt = new TestRuntime().register(nap)
-  rt.invoke(Actor.upsert(N)(), N.methods.nap, undefined as never); rt.run()
-  rt.invoke(Actor.upsert(N)(), N.methods.stop, undefined as never); rt.run()
+  rt.invoke(Actor.idFor(N)(), N.methods.nap, undefined as never); rt.run()
+  rt.invoke(Actor.idFor(N)(), N.methods.stop, undefined as never); rt.run()
   assert.deepEqual({ ...got, runtime: rt.timers.size }, { set: 1, open: 0, left: 0, runtime: 0 }, "an interrupted sleep's timer stayed in the store (and armed) until it fell due")
 }) as unknown as Effect.Effect<void, unknown, never>
 // ADV108-3: the same leak across a crash: the turn interrupting the sleep is saved, and the process dies before the
@@ -134,12 +134,12 @@ const B4 = Actor.define("adv108b4", { methods: { feed: { yields: Schema.Number, 
 const a4 = Actor.implement(A4)({
   state: Schema.Array(Schema.String), init: () => [],
   children: { b: Child.one(B4.methods.feed) },
-  methods: { start: ({ call }) => [call("b", undefined as never, Actor.upsert(B4)())], log: ({ state, succeed }) => [succeed(state)] },
+  methods: { start: ({ call }) => [call("b", undefined as never, Actor.idFor(B4)())], log: ({ state, succeed }) => [succeed(state)] },
   // (the first element ends the request: the second, already sent, is never held by the caller)
   on: { yielded: { b: ({ state, children, interrupt }) => ({ state: [...state, "an element"], do: state.length === 0 && children.b ? [interrupt(children.b)] : [] }) } }
 })
 const b4 = Actor.implement(B4)({
-  methods: { feed: Child.invocation(B4.methods.feed, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ emit, call }: any) => [emit(1), emit(2), call("t", { millis: 1e9 })], done: { t: ({ succeed }: any) => [succeed(1)] } } } as never) } as never
+  methods: { feed: Child.callee(B4.methods.feed, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ emit, call }: any) => [emit(1), emit(2), call("t", { millis: 1e9 })], done: { t: ({ succeed }: any) => [succeed(1)] } } } as never) } as never
 })
 const adv4 = Effect.gen(function* () {
   const { map, store } = mapStore()
@@ -150,7 +150,7 @@ const adv4 = Effect.gen(function* () {
     return yield* Actor.client(A4)().log()
   }), env))
   assert.deepEqual(log, ["an element"], "the control: the caller heard one element and ended the request")
-  const snapshot = map.get("adv108b4/upsert:") ?? ""
+  const snapshot = map.get("adv108b4/arg:") ?? ""
   assert.ok(snapshot !== "" && !snapshot.includes("\"emitted\""), `the callee's snapshot keeps the elements of an invocation its caller ended: ${snapshot.slice(0, 300)}`)
 }) as unknown as Effect.Effect<void, unknown, never>
 
@@ -165,14 +165,14 @@ const Q = Actor.define("adv108q", { methods: { go: { argument: Schema.Number, re
 const p5 = Actor.implement(P)({ methods: { ping: ({ succeed }) => [succeed(1)] } })
 const q5 = Actor.implement(Q)({
   methods: {
-    go: Child.invocation(Q.methods.go, {
+    go: Child.callee(Q.methods.go, {
       state: Schema.Number, init: (n: number) => n, children: { p: Child.one(P.methods.ping) },
-      on: { start: ({ call }: any) => [call("p", undefined, Actor.upsert(P)())], done: { p: ({ state, call, succeed }: any) => state > 1 ? { state: state - 1, do: [call("p", undefined, Actor.upsert(P)())] } : [succeed(0)] } }
+      on: { start: ({ call }: any) => [call("p", undefined, Actor.idFor(P)())], done: { p: ({ state, call, succeed }: any) => state > 1 ? { state: state - 1, do: [call("p", undefined, Actor.idFor(P)())] } : [succeed(0)] } }
     } as never),
     // (a request the caller ends itself: a sleep's, interrupted in the turn after)
-    cut: Child.invocation(Q.methods.cut, {
+    cut: Child.callee(Q.methods.cut, {
       state: Schema.Number, init: () => 0, children: { p: Child.one(P.methods.ping), z: Child.one(Timer.Sleep) },
-      on: { start: ({ call }: any) => [call("p", undefined, Actor.upsert(P)()), call("z", { millis: 1e9 })], done: { p: ({ children, interrupt, succeed }: any) => [interrupt(children.z), succeed(1)] } }
+      on: { start: ({ call }: any) => [call("p", undefined, Actor.idFor(P)()), call("z", { millis: 1e9 })], done: { p: ({ children, interrupt, succeed }: any) => [interrupt(children.z), succeed(1)] } }
     } as never)
   } as never
 })
@@ -180,7 +180,7 @@ const adv5 = Effect.gen(function* () {
   const { store } = mapStore()
   const sys = new LocalSystem(store)
   sys.register(p5 as never); sys.register(q5 as never)
-  const call = (method: string, argument: unknown) => Effect.promise(() => new Promise<void>((done) => { sys.open(Q, Actor.upsert(Q)(), method, argument, `${method}-${argument}`, false, { element: () => {}, end: () => done() }) }))
+  const call = (method: string, argument: unknown) => Effect.promise(() => new Promise<void>((done) => { sys.open(Q, Actor.idFor(Q)(), method, argument, `${method}-${argument}`, false, { element: () => {}, end: () => done() }) }))
   yield* call("go", 500)
   yield* call("cut", undefined)
   const kept = (sys as unknown as { got: Map<string, number> })
@@ -200,13 +200,13 @@ const B6 = Actor.define("adv108b6", { methods: { feed: { yields: Schema.Number, 
 const a6 = Actor.implement(A6)({
   state: Schema.Array(Schema.String), init: () => [],
   children: { b: Child.many(B6.methods.feed) },
-  methods: { start: ({ call }) => [call("b", undefined as never, Actor.upsert(B6)())], log: ({ state, succeed }) => [succeed(state)] },
+  methods: { start: ({ call }) => [call("b", undefined as never, Actor.idFor(B6)())], log: ({ state, succeed }) => [succeed(state)] },
   on: { yielded: { b: ({ state, input }: any) => ({ state: [...state, `element ${String(input.value)}`] }) }, done: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
 })
 // (an element, a turn that sends none, then a second element and the end)
 const b6 = Actor.implement(B6)({
   methods: {
-    feed: Child.invocation(B6.methods.feed, {
+    feed: Child.callee(B6.methods.feed, {
       state: Schema.Number, init: () => 0, children: { t: Child.many(Timer.Sleep) },
       on: {
         start: ({ emit, call }: any) => ({ state: 0, do: [emit(1), call("t", { millis: 20 })] }),
@@ -232,7 +232,7 @@ const adv6 = Effect.gen(function* () {
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV108-1 memory/SQLite providers: an element whose turn the store refused is applied when retried, not dropped as one already had", adv1)
   yield* check("ADV108-2 memory/SQLite providers: an interrupted sleep's timer leaves the store, as on TestRuntime", adv2)
-  yield* check("ADV108-3 memory-durable/SQLite: after a restart, the timer of a sleep its actor no longer waits on is forgotten", adv3)
+  yield* check("ADV108-3 memory-durable/SQLite: after a restart, the timer of a sleep its actor no longer waits on is dropped", adv3)
   yield* check("ADV108-4 memory/SQLite providers: a callee lets go of the elements of an invocation its caller ended", adv4)
   yield* check("ADV108-6 memory/SQLite providers: a callee reloaded after its caller held its elements numbers the next one on, not from 0", adv6)
   yield* check("ADV108-5 memory/SQLite providers: the system's bookkeeping lets go of each request once it is answered or ended", adv5)

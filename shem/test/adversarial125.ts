@@ -1,6 +1,6 @@
 /**
  * Adversarial checks, pass 125: parity for the Cluster finding (shem-cluster/test/adversarial125.ts, ADV125-C1). On
- * Effect Cluster a send whose save the message storage refused once (an actor's forgotten request or request, a call
+ * Effect Cluster a send whose save the message storage refused once (an actor's triggered request or request, a call
  * from Effect code) was not sent again while the runner lived. On SQLite, with the store refusing the receiver's turn
  * once, the same sends must still be applied, once, on the running provider. Prints `ok - <name>` or `not ok - <name>`
  * per check; any failure exits non-zero.
@@ -27,15 +27,15 @@ const note = Actor.implement(Note)({
 const Poker = Actor.define("adv125poker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } }, ask: { result: Schema.Number } } })
 const poker = Actor.implement(Poker)({
   methods: {
-    poke: ({ argument, client }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: argument.n }).forget()],
-    ask: Child.invocation(Poker.methods.ask, {
+    poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()],
+    ask: Child.callee(Poker.methods.ask, {
       children: { e: Child.one(Note.methods.echo) },
-      on: { start: ({ client }) => [client(Actor.upsert(Note)({ r: "n" })).echo({ n: 7 })], done: { e: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ request }) => [request(Actor.idFor(Note)({ r: "n" })).echo({ n: 7 })], done: { e: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
   }
 })
 
-type How = "forget" | "request" | "outside"
+type How = "trigger" | "request" | "outside"
 const refusedOnce = (how: How) => Effect.runPromise(Effect.gen(function* () {
   const dir = mkdtempSync(join(tmpdir(), "shem-adv125-"))
   const storeScope = yield* Scope.make()
@@ -51,7 +51,7 @@ const refusedOnce = (how: How) => Effect.runPromise(Effect.gen(function* () {
   yield* inCtx(get)
   refuse.next = true
   let answered: string | undefined
-  if (how === "forget") yield* inCtx(Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
+  if (how === "trigger") yield* inCtx(Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
   else {
     const got = yield* Effect.exit(Effect.timeout(inCtx(how === "request" ? Actor.client(Poker)({ r: "p" }).ask()
       : Actor.client(Note)({ r: "n" }).echo({ n: 7 })), "5 seconds"))
@@ -72,13 +72,13 @@ const refusedOnce = (how: How) => Effect.runPromise(Effect.gen(function* () {
   return { answered, held }
 }) as Effect.Effect<{ answered: string | undefined; held: number }, unknown>)
 
-for (const how of ["forget", "request", "outside"] as const) {
-  await check(`ADV125-1 SQLite: ${how === "forget" ? "a forgotten request" : how === "request" ? "an actor's request" : "a call from Effect code"} whose receiver's turn the store refuses once`, async () => {
+for (const how of ["trigger", "request", "outside"] as const) {
+  await check(`ADV125-1 SQLite: ${how === "trigger" ? "a triggered request" : how === "request" ? "an actor's request" : "a call from Effect code"} whose receiver's turn the store refuses once`, async () => {
     const { answered, held } = await refusedOnce(how)
     console.log(`# ${how}: answered ${answered ?? "(nothing to answer)"}, the note holds ${held}`)
     // (a call whose turn the store refused may end interrupted, as documented; one that answers must be kept, once)
     if (answered === "7" && held !== 7) throw new Error(`the ${how} answered 7, and the note holds ${held}`)
-    if (answered === undefined && held !== 7) throw new Error(`the forgotten request was not applied once: the note holds ${held}`)
+    if (answered === undefined && held !== 7) throw new Error(`the triggered request was not applied once: the note holds ${held}`)
     if (answered !== undefined && answered !== "7" && held > 0) throw new Error(`the ${how} did not answer (${answered}) and the note holds ${held}`)
     if (answered !== undefined && answered.includes("TimeoutError")) throw new Error(`the ${how} hung`)
   })

@@ -28,9 +28,9 @@ export const manyThenTemplate117 = () => Actor.implement(D117)({ children: Objec
 // @ts-expect-error refused (decision 313): three records joined
 export const threeJoined117 = () => Actor.implement(D117)({ children: Object.assign(patN(Child.one(Y117.methods.s)), patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313), at a node too
-export const atRequest117 = () => Child.request(Y117.methods.s, { children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))) })
+export const atRequest117 = () => Child.caller(Y117.methods.s, { children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))) })
 // @ts-expect-error refused (decision 313), in an invocation child
-export const atInvocation117 = () => Actor.implement(D117)({ methods: { go: Child.invocation(D117.methods.go, { children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))) }) } })
+export const atInvocation117 = () => Actor.implement(D117)({ methods: { go: Child.callee(D117.methods.go, { children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))) }) } })
 // (and, the guide's refusal of slots that differ in kind: a `one` under one spelling and a `many` under the other)
 // @ts-expect-error refused (decision 313): the slot reads as never
 export const oneThenMany117 = () => Actor.implement(D117)({ children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.many(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
@@ -41,6 +41,6 @@ export const unlinkedSpellings117 = () => Actor.implement(D117)({ children: Obje
 // @ts-expect-error children: the key `${number}` is not a string literal (decision 313)
 export const linkedBeside117 = () => Actor.implement(D117)({
   children: Object.assign({ k: Child.linked(Y117.methods.s) }, patN(Child.one(Y117.methods.s)), patT(Child.one(Y117.methods.s))),
-  startWith: { k: () => ({ to: Actor.upsert(Y117)(), argument: 1 }) },
+  startWith: { k: () => ({ to: Actor.idFor(Y117)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("x")] }
 })

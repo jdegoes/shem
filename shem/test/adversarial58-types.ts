@@ -27,7 +27,7 @@ export const errorOptional58 = (c: boolean) => {
 export const makeOptional58 = (c: boolean) => {
   const D = Actor.define("m58", { ...(c ? { make: Schema.Number } : {}), methods: { go: {} } })
   // (the limit) D's actors take a number to construct when c holds
-  return Actor.upsert(D)()
+  return Actor.idFor(D)()
 }
 export const methodResultOptional58 = (c: boolean) => {
   const D = Actor.define("mr58", { methods: { go: { ...(c ? { result: Schema.Number } : {}) } } })

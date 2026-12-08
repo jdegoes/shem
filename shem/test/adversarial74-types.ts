@@ -16,7 +16,7 @@ export const toolValueOptional74 = () => {
   return params
 }
 
-// 2. `Harness.native({ as })` and `ClaudeAgent.harness({ as })` take any `D extends HarnessDefinition<any>`, which a
+// 2. `Harness.loop({ as })` and `ClaudeAgent.harness({ as })` take any `D extends HarnessDefinition<any>`, which a
 //    definition with the harness's methods and more (or with a narrower result) satisfies structurally; the
 //    implementation is typed as implementing `D` and hosting it provides `D`'s evidence. At run time it implements
 //    only the harness's methods: `extra` has no handler (its invocation crashes the turn and ends interrupted), and
@@ -33,7 +33,7 @@ const Plus74 = Actor.define("plus74", {
     prompt: { argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, yields: Harness.Event, result: Harness.Reply, error: Harness.Failure },
     steer: { argument: { text: Schema.String } },
     compact: { result: Schema.String, error: Schema.Literal("model failed") },
-    abort: {},
+    interrupt: {},
     history: { result: Schema.Array(Model.Entry) },
     extra: { result: Schema.Number }
   }
@@ -44,21 +44,21 @@ const Narrow74 = Actor.define("narrow74", {
     prompt: { argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, yields: Harness.Event, result: Harness.Reply, error: Harness.Failure },
     steer: { argument: { text: Schema.String } },
     compact: { result: Schema.Literal("ok"), error: Schema.Literal("model failed") },
-    abort: {},
+    interrupt: {},
     history: { result: Schema.Array(Model.Entry) }
   }
 })
 declare const query74: ClaudeAgent.QueryFunction
 export const harnessAsAnyDefinition74 = () => {
   // (each builds: typed by `HarnessDefinition<N>`, a lookalike gives no evidence of its own; refused when run)
-  const plus = Harness.native({ as: Plus74 })
+  const plus = Harness.loop({ as: Plus74 })
   const narrow = ClaudeAgent.harness({ as: Narrow74 })
   const model = Model.scripted(() => ({ text: "hi" }))
   const extra = Effect.gen(function* () {
     const p = yield* Actor.create(Plus74)({ instructions: "x", workspace: null })
     return yield* p.extra()
   })
-  // @ts-expect-error the native harness implements no `extra`: hosting it gives no evidence for Plus74
+  // @ts-expect-error the loop harness implements no `extra`: hosting it gives no evidence for Plus74
   const ranExtra: Effect.Effect<number> = extra.pipe(Effect.provide(ShemProvider.host(plus).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))))
   const compacted = Effect.gen(function* () {
     const n = yield* Actor.create(Narrow74)({ instructions: "x", workspace: null })
@@ -70,7 +70,7 @@ export const harnessAsAnyDefinition74 = () => {
   // a harness made by `Harness.named` still serves under its own name
   const Named74 = Harness.named("named74")
   const named: Effect.Effect<string, "model failed"> = Effect.flatMap(Actor.create(Named74)({ instructions: "x", workspace: null }), (h) => h.compact())
-    .pipe(Effect.provide(ShemProvider.host(Harness.native({ as: Named74 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))))
+    .pipe(Effect.provide(ShemProvider.host(Harness.loop({ as: Named74 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))))
   return [ranExtra, ranCompact, named]
 }
 
@@ -81,7 +81,7 @@ const Feeder74 = Actor.define("feeder74", { methods: { run: { argument: { q: Sch
 export const startWithSeesArgument74 = () =>
   Actor.implement(Feeder74)({
     methods: {
-      run: Child.invocation(Feeder74.methods.run, {
+      run: Child.callee(Feeder74.methods.run, {
         children: { feed: Child.linked(Watch74) },
         // rejects a correct program: the state a linked child starts from is the invocation's argument
         startWith: { feed: (s) => ({ q: s.q }) },
@@ -96,13 +96,13 @@ export const startWithSeesArgument74 = () =>
 export const stoppingAfterLinkedEnd74 = () =>
   Actor.implement(Feeder74)({
     methods: {
-      run: Child.invocation(Feeder74.methods.run, {
+      run: Child.callee(Feeder74.methods.run, {
         state: Schema.String,
         init: ({ q }) => q,
         children: { feed: Child.linked(Watch74) },
         startWith: { feed: (q) => ({ q }) },
         on: {
-          stopping: ({ children, input, emit }) => input.cause.kind !== "child" ? [] : [
+          stopping: ({ children, input, emit }) => input.reason.kind !== "child" ? [] : [
             // @ts-expect-error the linked child that ended (the cause names it) is gone: no handle here
             emit(children.feed.id)
           ]
@@ -140,7 +140,7 @@ export const keysDropped74 = () => [
         // @ts-expect-error enter takes no options: the key is read as `to` and dropped
         enter("phase", "looking", { q: argument.q }, { key: "k2" }),
         // @ts-expect-error enter takes no options: the key is dropped
-        enter("phase", "pinging", { n: 1 }, Actor.upsert(Pinged74)(), { key: "k3" })
+        enter("phase", "pinging", { n: 1 }, Actor.idFor(Pinged74)(), { key: "k3" })
       ]
     }
   })

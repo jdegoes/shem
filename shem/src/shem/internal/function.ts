@@ -150,7 +150,7 @@ export type SigKind = "function" | "method" | "create" | "core"
 export interface Sig<N extends string, O extends string, A, R, E, Y, Rc, K extends SigKind = "function"> {
   readonly name: N; readonly owner: O
   /** what the signature is, as a type (declared only): a user's function, an actor's method, or one of
-   *  Shem's own (a creation, a timer). Needs are told apart by it, not by names a helper may leave generic. */
+   *  Shem's own (a creation, a timer). Requirements are told apart by it, not by names a helper may leave generic. */
   readonly kind?: K
   readonly argument: A; readonly result: R; readonly error: E
   readonly yields: Y; readonly receives: Rc

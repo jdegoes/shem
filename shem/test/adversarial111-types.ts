@@ -22,7 +22,7 @@ const viaUnion111 = (k: "c0" | "c1"): "c0" | "c1" => k
 // (1: T1. `call` and `enter` given a key typed by the pattern (`` `c${string}` ``, or `string`), or a union of keys,
 // read the pattern's slot alone (a union, `"c0" | "c1"`, is the pattern alone: the pattern absorbs the literals it
 // covers). Such a key may hold "c0", the literal the pattern covers, whose slot is its own (the guide, Running: "A
-// literal key that a pattern beside it covers ... is its own slot: `call`, `enter`, `client(F)` and the needs read its
+// literal key that a pattern beside it covers ... is its own slot: `call`, `enter`, `request(F)` and the requirements read its
 // child, not the pattern's"). So a call typed for the pattern's child reached c0's child, and the handler crashed on
 // the argument ("a handler crashed: SchemaError(Expected number)"), or on c0's kind: a modes slot called ("TypeError:
 // Cannot read properties of undefined (reading 'target')"), a `one` entered ("no actor for ..."). types-slots' `keys`
@@ -78,7 +78,7 @@ export const patternKeyEnterAbsent111 = () => Actor.implement(P111)({
 const Q111 = Actor.define("q111", { methods: { m: { argument: Schema.Number, result: Schema.Number } } })
 export const patternNodeChild111 = () =>
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-  Child.one(Child.request(Q111.methods.m, { children: lit111(Child.modes({ a: Schema.Void }), Child.one(F111)), on: { start: () => [] } }))
+  Child.one(Child.caller(Q111.methods.m, { children: lit111(Child.modes({ a: Schema.Void }), Child.one(F111)), on: { start: () => [] } }))
 // (a key typed `string` beside a literal: the same)
 const rec111 = <S,>(s: S): Record<string, S> => ({ d1: s })
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
@@ -139,7 +139,7 @@ export const otherLiteralHandle111 = () => Actor.implement(P111)({
   } }
 })
 
-// (3: T1 by the letter of decision 297, made a documented limit. A `done`, `yielded` or `served` table held in a
+// (3: T1 by the letter of decision 297, made a documented limit. A `done`, `yielded` or `ended` table held in a
 // variable typed with an index signature (`Record<string, H>`) is not checked at each key: TypeScript does not compare a
 // source's index signature with a target's optional properties (`const o: { a?: string } = r`, with `r:
 // Record<string, number>`, compiles in plain TypeScript). A handler typed for one child's outcome then heard another's

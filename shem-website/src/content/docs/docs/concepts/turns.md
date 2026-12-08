@@ -19,7 +19,7 @@ const counter = Actor.implement(Counter)({
 })
 ```
 
-## Decide, evolve, effects
+## Decide, evolve, outputs
 
 A turn has three steps. **Decide** chooses what to do with the input and
 records it as a **decision**. **Evolve** applies the decision to the state.
@@ -35,14 +35,15 @@ ran on which input, and that record is the decision.
 
 A turn processes one **input**. It is either a **message**, one of the
 actor's methods invoked, or a **signal**, a fact the runtime tells a node
-about itself and its children:
+about itself and its children (the name is Akka Typed's, whose signals
+these follow):
 
 - it started (`start`);
 - an element arrived on its own invocation (`received`);
 - a child yielded an element (`yielded`);
 - a child ended (`done`), or an invocation it
   [serves](/docs/concepts/invocations/#handles-and-serving) ended in a
-  way it did not make (`served`);
+  way it did not make (`ended`);
 - it is stopping (`stopping`).
 
 The handler context's `input` field holds it.
@@ -57,7 +58,7 @@ saved with the open routes, so a restart resumes from the last turn.
 ## Purity
 
 Handlers are pure. The engine may run one more than once for a turn, to
-replay or to compute effects, so a side effect in a handler could happen
+replay or to compute outputs, so a side effect in a handler could happen
 twice or never. Side effects belong in functions, which run outside the
 turn and are not replayed. A request is delivered at least once, so a
 function with side effects uses its
@@ -72,7 +73,7 @@ time over its own state, so that state is consistent.
 ## No message ordering
 
 Shem keeps no order between messages. Requests in flight at once, triggers
-and scheduled calls against calls, timers, forgotten requests, replies,
+and `triggerAt` calls against calls, timers, triggered requests, replies,
 and a stream's elements and its end may arrive in any order, even from one
 sender to one actor.
 

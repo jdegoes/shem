@@ -70,18 +70,18 @@ const adv2 = check("ADV50-2 WorkspaceLocal: an upload refused because a parent i
 }) as never)
 
 // ---------------------------------------------------------------- ADV50-3
-// `Harness.native`'s `contextFiles` are "read from the workspace into the system prompt" (the guide). Every
+// `Harness.loop`'s `contextFiles` are "read from the workspace into the system prompt" (the guide). Every
 // file is read at once (Harness.ts `start`: one `ctx:<file>` request each) and `onContext` appends each as
 // its answer arrives (`context: [...c.state.context, { file, text }]`), so the system prompt's order is the
 // order the reads finished in: a slower read (a bigger file, a remote sandbox) moves its file after the
 // others, and the same harness gets a different system prompt from run to run (and a different one on
 // Workspace.files, whose reads answer in order).
-const adv3 = check("ADV50-3 Harness.native puts its context files in the system prompt in the order listed, whichever read answers first", Effect.gen(function* () {
+const adv3 = check("ADV50-3 Harness.loop puts its context files in the system prompt in the order listed, whichever read answers first", Effect.gen(function* () {
   const model = Model.scripted((a) => ({ text: a.system }))
   const slowRead = Fn.implement(Workspace.Sandbox.read)(({ path }) => Effect.as(Effect.sleep(path === "A.md" ? 200 : 0), `text of ${path}`))
   const env = Layer.mergeAll(
     ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(slowRead), Layer.provide(WorkspaceMemory.layer)),
-    ShemProvider.host(Harness.native({ contextFiles: ["A.md", "B.md"] })).pipe(Layer.provide(model))
+    ShemProvider.host(Harness.loop({ contextFiles: ["A.md", "B.md"] })).pipe(Layer.provide(model))
   ).pipe(Layer.provideMerge(ShemProvider.memory))
   const text = yield* (Effect.gen(function* () {
     const ws = yield* Actor.create(Workspace.Workspace)({ name: "w" })

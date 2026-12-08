@@ -9,7 +9,7 @@ const Host40 = Actor.define("host40", { methods: { go: {}, wait: { argument: Sch
 /** A Layer hosting Host40 that needs price40 and the provider. */
 type HostedWithPrice40 = Layer.Layer<Actor.AvailableOf<typeof Host40>, never, ShemProvider.ShemProvider | Fn.AvailableOf<Fn.SignatureOf<typeof Price40>>>
 /** `wait` handled by an invocation child that calls price40. */
-const waitByPrice40 = Child.invocation(Host40.methods.wait, { children: { p: Child.many(Price40) }, on: { start: ({ state, call }) => [call("p", state)] } })
+const waitByPrice40 = Child.callee(Host40.methods.wait, { children: { p: Child.many(Price40) }, on: { start: ({ state, call }) => [call("p", state)] } })
 
 // 1. (Over-tight.) A helper generic over the whole implementation, constrained by the natural bound
 //    `Actor.Implementation<D, ST, S>`, keeps the implementation's own type `I` (nothing is erased: `host`

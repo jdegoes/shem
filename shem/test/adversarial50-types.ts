@@ -12,7 +12,7 @@ const E50 = Actor.define("e50", { methods: { none: { result: Schema.Number }, nu
 export const invokeGenericKey = <K extends keyof typeof E50.methods>(rt: TestRuntime, id: Actor.Id<"e50">, k: K) =>
   // @ts-expect-error `k` may be "num", which takes a number: the argument may not be left out
   rt.invoke(id, E50.methods[k])
-export const useInvokeGenericKey = (rt: TestRuntime) => invokeGenericKey(rt, Actor.upsert(E50)(), "num")
+export const useInvokeGenericKey = (rt: TestRuntime) => invokeGenericKey(rt, Actor.idFor(E50)(), "num")
 
 // 2. (Over-tight; regression of decision 231.) `TestRuntime.provide` reads the definition's name through a
 //    conditional on `run` (`Sg["name"] extends `shem.${string}` | `create:${string}` ? never : SyncFunction<Sg>`),
@@ -66,9 +66,9 @@ export const unionKeyVoidMember = (k: "none" | "num", id: Actor.Id<"e50", typeof
   // (the limit) `k` may be "num", which takes a number
   yield* cl[k].trigger()
   const ok = Actor.implement(Dv50)({
-    methods: { go: ({ client, succeed }) => [
+    methods: { go: ({ request, succeed }) => [
       // (the limit) `k` may be "num", which takes a number
-      client(id)[k]().forget(),
+      request(id)[k]().trigger(),
       succeed(1)] }
   })
   return ok

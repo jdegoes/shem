@@ -2,7 +2,7 @@
  * Adversarial regressions, pass 66, on Effect Cluster: each check is a bug an
  * adversarial read found (it failed before its fix; decision 249). Prints `ok - <name>` or
  * `not ok - <name>` per check; any failure exits non-zero. These run real
- * socket runners (`serve`) in this process, on a SQLite file in a temporary
+ * socket runners (`host`) in this process, on a SQLite file in a temporary
  * directory.
  */
 import assert from "node:assert/strict"
@@ -48,11 +48,11 @@ const raw = (port: number, text: string) => Effect.promise(() => new Promise<str
 }))
 const adv1 = check("ADV66-1 a request target the Node adapter cannot parse is answered, and does not crash the runner", Effect.scoped(Effect.gen(function* () {
   const http = base + 1
-  yield* Layer.build(ShemCluster.serve({ actors: [box as never], sqlite: join(dir, "adv1.db"), runner: { port: base }, http: { port: http } }) as never)
-  const get = Effect.promise(() => fetch(`http://127.0.0.1:${http}/adv66box/upsert%3A/get`, { method: "POST" }).then((r) => r.text(), (e) => `failed: ${String(e)}`))
+  yield* Layer.build(ShemCluster.host({ actors: [box as never], sqlite: join(dir, "adv1.db"), runner: { port: base }, http: { port: http } }) as never)
+  const get = Effect.promise(() => fetch(`http://127.0.0.1:${http}/adv66box/arg%3A/get`, { method: "POST" }).then((r) => r.text(), (e) => `failed: ${String(e)}`))
   assert.equal(yield* get, "7")
-  const absolute = yield* raw(http, `POST http://x/adv66box/upsert%3A/get HTTP/1.1\r\nHost: 127.0.0.1:${http}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
-  const badHost = yield* raw(http, `POST /adv66box/upsert%3A/get HTTP/1.1\r\nHost: a b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+  const absolute = yield* raw(http, `POST http://x/adv66box/arg%3A/get HTTP/1.1\r\nHost: 127.0.0.1:${http}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+  const badHost = yield* raw(http, `POST /adv66box/arg%3A/get HTTP/1.1\r\nHost: a b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
   assert.deepEqual({ uncaught, answered: [absolute.startsWith("HTTP/1.1 "), badHost.startsWith("HTTP/1.1 ")], after: yield* get },
     { uncaught: [], answered: [true, true], after: "7" }, `absolute-form: ${absolute}; bad host: ${badHost}`)
 })) as never)
@@ -63,7 +63,7 @@ const adv1 = check("ADV66-1 a request target the Node adapter cannot parse is an
 // that `init` (to the new actor's entity) and the answer (to the caller's `ShemCall`) to different destinations,
 // concurrently, from whichever runner holds the creator. The new actor is known as created only once its own
 // entity applies the `init` (shem-cluster.ts `deliver` saves `~created/...`), so a caller on another runner that
-// gets the id first is refused by `start`'s check (`Actor.attach` dies "no actor ..."), though the creation
+// gets the id first is refused by `start`'s check (`Actor.fromId` dies "no actor ..."), though the creation
 // succeeded. On memory (and with one runner) the id always works.
 const Made = Actor.define("adv66made", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const made = Actor.implement(Made)({ state: Schema.Number, init: ({ n }: any) => n, methods: { get: ({ state, succeed }: any) => [succeed(state)] } } as never)
@@ -73,7 +73,7 @@ const maker = Actor.implement(Maker)({
   state: Schema.Number,
   init: ({ k }: any) => k,
   methods: {
-    go: Child.invocation(Maker.methods.go, {
+    go: Child.callee(Maker.methods.go, {
       children: { mk: Child.one(Actor.create(Made)) },
       on: { start: ({ state, call }: any) => [call("mk", { n: state.n })], done: { mk: ({ input, succeed }: any) => [succeed(input.result)] } }
     } as never)
@@ -82,18 +82,18 @@ const maker = Actor.implement(Maker)({
 const adv2 = check("ADV66-2 an id an actor created and answered is usable at once from another runner, as on memory", Effect.scoped(Effect.gen(function* () {
   const sqlite = join(dir, "adv2.db")
   const serving = { actors: [made, maker] as never, sqlite }
-  const other = yield* Effect.forkScoped(Layer.launch(ShemCluster.serve({ ...serving, runner: { port: base + 10 } }) as never))
+  const other = yield* Effect.forkScoped(Layer.launch(ShemCluster.host({ ...serving, runner: { port: base + 10 } }) as never))
   const results = yield* (Effect.gen(function* () {
     yield* Effect.sleep("6 seconds")   // (both runners hold shards by then)
     const out: Array<number | string> = []
     for (let i = 0; i < 40; i++) {
       const c = Actor.client(Maker)({ k: i })
       const id = yield* ((c as any).go({ n: i }) as Effect.Effect<any>)
-      const r = yield* Effect.exit(Actor.attach(Made)(id).get() as Effect.Effect<number>)
+      const r = yield* Effect.exit(Actor.fromId(Made)(id).get() as Effect.Effect<number>)
       out.push(Exit.isSuccess(r) ? r.value : String(r.cause).split("\n")[0]!.slice(0, 80))
     }
     return out
-  }).pipe(Effect.provide(ShemCluster.serve({ ...serving, runner: { port: base + 11 } }) as never)) as Effect.Effect<Array<number | string>>)
+  }).pipe(Effect.provide(ShemCluster.host({ ...serving, runner: { port: base + 11 } }) as never)) as Effect.Effect<Array<number | string>>)
   yield* Fiber.interrupt(other)
   assert.deepEqual(results.filter((r) => typeof r === "string"), [], `${results.filter((r) => typeof r === "string").length} of 40 failed`)
 })) as never)
@@ -111,15 +111,15 @@ const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++
 const Tick = Actor.define("adv66tick", { methods: {
   count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String },
   wait: { argument: { to: Schema.Number, gap: Schema.Number }, result: Schema.String } } })
-const stepping = (m: any, emits: boolean) => Child.invocation(m, {
+const stepping = (m: any, emits: boolean) => Child.callee(m, {
   state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
   init: ({ to, gap }: any) => ({ to, gap, n: 0 }),
   children: { t: Child.one(Nap) },
   on: {
-    start: ({ state, emit, client }: any) => ({ state: { ...state, n: 1 }, do: [...(emits ? [emit(1)] : []), client(Nap)({ millis: state.gap })] }),
+    start: ({ state, emit, request }: any) => ({ state: { ...state, n: 1 }, do: [...(emits ? [emit(1)] : []), request(Nap)({ millis: state.gap })] }),
     done: {
-      t: ({ state, emit, client, succeed }: any) => state.n >= state.to ? [succeed("done")]
-        : { state: { ...state, n: state.n + 1 }, do: [...(emits ? [emit(state.n + 1)] : []), client(Nap)({ millis: state.gap })] }
+      t: ({ state, emit, request, succeed }: any) => state.n >= state.to ? [succeed("done")]
+        : { state: { ...state, n: state.n + 1 }, do: [...(emits ? [emit(state.n + 1)] : []), request(Nap)({ millis: state.gap })] }
     }
   }
 } as never)

@@ -19,19 +19,19 @@ const Host35 = Actor.define("host35", { methods: { go: {}, wait: { argument: Sch
 export const callInMethods = () => Actor.implement(Host35)({
   methods: {
     go: () => [],
-    wait: Child.invocation(Host35.methods.wait, { on: { start: ({ call }) => [
+    wait: Child.callee(Host35.methods.wait, { on: { start: ({ call }) => [
       // @ts-expect-error `price` is no child of this invocation node: it declares none
       call("price", 1)] } })
   }
 })
 export const doneInChildren = () => Actor.implement(Host35)({
-  children: { r: Child.many(Child.request(Price35, { on: { done: {
+  children: { r: Child.many(Child.caller(Price35, { on: { done: {
     // @ts-expect-error `x` is no child: the handler would never run
     x: () => [] } } })) },
   methods: { go: () => [], wait: () => [] }
 })
 export const yieldedInMethods = () => Actor.implement(Host35)({
-  methods: { go: () => [], wait: Child.invocation(Host35.methods.wait, { on: { yielded: {
+  methods: { go: () => [], wait: Child.callee(Host35.methods.wait, { on: { yielded: {
     // @ts-expect-error `x` is no child: the handler would never run
     x: () => [] } } }) }
 })
@@ -41,17 +41,17 @@ export const callInModeCase = () => Child.modes({ a: Child.mode({ on: { start: (
 export const doneInModeCase = () => Child.modes({ a: Child.mode({ on: { done: {
   // @ts-expect-error `x` is no child: the handler would never run
   x: () => [] } } }) })
-export const childrenInLinked = () => Child.request(Price35, { children: { r: Child.linked(Child.request(Price35, { on: { start: ({ children }) => {
+export const childrenInLinked = () => Child.caller(Price35, { children: { r: Child.linked(Child.caller(Price35, { on: { start: ({ children }) => {
   // @ts-expect-error this request has no children: `x` is no slot
   const _x = children.x; return [] } } })) }, startWith: { r: () => 1 } })
 export const coreInMethods = () => Actor.implement(Host35)({
-  methods: { go: () => [], wait: Core.invocation(Host35.methods.wait, { decision: Schema.Number, decide: () => 1, effects: ({ call }) => [
+  methods: { go: () => [], wait: Core.callee(Host35.methods.wait, { decision: Schema.Number, decide: () => 1, outputs: ({ call }) => [
     // @ts-expect-error `price` is no child of this node
     call("price", 1)] }) }
 })
 // (already refused, for contrast: bound to a const, `S` takes its default, `{}`)
 export const standalone = () => {
-  const inv = Child.invocation(Host35.methods.wait, { on: { start: ({ call }) => [
+  const inv = Child.callee(Host35.methods.wait, { on: { start: ({ call }) => [
     // @ts-expect-error (already refused) `price` is no child
     call("price", 1)] } })
   return Actor.implement(Host35)({ methods: { go: () => [], wait: inv } })

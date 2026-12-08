@@ -12,7 +12,7 @@ const Host77 = Actor.define("host77", { methods: { go: { argument: { q: Schema.S
 const Price77 = Fn.define("price77", { argument: { item: Schema.String }, result: Schema.Number })
 export const deadSlots77 = () => [
   // @ts-expect-error an invocation node in a `Child.many` is never started (no `call` takes it): it serves no caller
-  Child.many(Child.invocation(Host77.methods.go, { on: { start: ({ succeed }) => [succeed(1)] } })),
+  Child.many(Child.callee(Host77.methods.go, { on: { start: ({ succeed }) => [succeed(1)] } })),
   // @ts-expect-error a mode in a `Child.one` is never started (no `call` or `enter` takes it)
   Child.one(Child.mode({ result: Schema.Number, on: { start: ({ succeed }) => [succeed(2)] } })),
   // @ts-expect-error a Schema (a mode that holds data) belongs in `Child.modes`: in a `Child.one` it never starts
@@ -29,11 +29,11 @@ export const requestSlots77 = () =>
       fs: Child.many(Price77),
       m: Child.many(Host77.methods.poke),
       mk: Child.one(Actor.create(Host77)),
-      r: Child.one(Child.request(Price77, { on: { start: () => [] } })),
+      r: Child.one(Child.caller(Price77, { on: { start: () => [] } })),
       md: Child.modes({ idle: Schema.Null, busy: Child.mode({ result: Schema.Number }) })
     },
     methods: {
-      go: Child.invocation(Host77.methods.go, { on: { start: ({ succeed }) => [succeed(0)] } }),
+      go: Child.callee(Host77.methods.go, { on: { start: ({ succeed }) => [succeed(0)] } }),
       poke: ({ succeed, call }) => [succeed(0), call("f", { item: "tea" }), call("fs", { item: "tea" }, { key: "k" })]
     }
   })
@@ -64,12 +64,12 @@ const Chat77 = Actor.define("chat77", { methods: { talk: { receives: Schema.Stri
 export const childStopping77 = () =>
   Actor.implement(Chat77)({
     methods: {
-      talk: Child.invocation(Chat77.methods.talk, {
+      talk: Child.callee(Chat77.methods.talk, {
         on: {
           received: ({ input, emit }) => [emit(input.value)],
           stopping: ({ emit }) => [emit("bye")]
         }
       })
     },
-    on: { start: () => [], served: { talk: () => [] } }
+    on: { start: () => [], ended: { talk: () => [] } }
   })

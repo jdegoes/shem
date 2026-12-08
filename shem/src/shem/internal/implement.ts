@@ -6,7 +6,7 @@
  *
  *   - a **one-turn method**: a handler that runs in a single turn and ends
  *     the invocation there (a void method ends by itself), or
- *   - an **invocation child actor**, `Child.invocation(Def.methods.m, { ... })`,
+ *   - an **invocation child actor**, `Child.callee(Def.methods.m, { ... })`,
  *     which handles each invocation for as long as it lasts (streaming,
  *     waiting on requests of its own, and so on).
  *
@@ -14,7 +14,7 @@
  * returns the outputs, or `{ state, do }` to change state as well, or
  * `undefined` to ignore the message. Compiled to the foundation (node.ts):
  * decide logs a `Step` (which handler, which message); evolve re-runs the
- * handler for its state; effects re-runs it for its outputs. Both see the
+ * handler for its state; outputs re-runs it for its outputs. Both see the
  * state from before the turn. The Step's codec is derived from Schemas the
  * actor already has, so the log is serializable with nothing declared.
  */
@@ -24,7 +24,7 @@ import type { Definition, Incoming, PureSchema, Signature, SignatureOf, Token } 
 import type { ChildrenKeys, UsesKeys, NoInferU, AnyDef, Codec, Ctx, Def, In, KeyString, MemberKeys, MkSpec, UsesOf, Modes, One, Ops, Out, ProvidesField, Slot, Slots, Spec, SpecOf, StartWithField, StoppingChildren, TypeOf, UnlinkedChildren } from "./node.js"
 import { isInlineMode, make, ops, parkOut, refusePrototypeKey, schemaCodec, servedSlot } from "./node.js"
 import { checkJson } from "./json.js"
-import type { MethodDefs, RequestsOf } from "./needs.js"
+import type { MethodDefs, RequestsOf } from "./requirements.js"
 
 /** The decision a handler-style node logs: the handler it ran, and the message. */
 export interface Step { readonly on: string; readonly key?: string; readonly input: unknown }
@@ -39,10 +39,10 @@ type WithNumbers<K> = K | (K extends `${infer N extends number}` ? (`${N}` exten
 /** What a handler returns: outputs; or a new state and outputs; or nothing (ignore the message). */
 export type Reaction<V> = ReadonlyArray<Out> | { readonly state: V; readonly do?: ReadonlyArray<Out> } | undefined
 /** A `stopping` handler: its context's linked children may be gone (`StoppingChildren`). */
-// (a stopping turn may send and end invocations, not start requests: no `call`, `enter`, `interrupt` or `client`, as
+// (a stopping turn may send and end invocations, not start requests: no `call`, `enter`, `interrupt` or `request`, as
 // the engine refuses them there, decision 258; and only an invocation's yields an element, to its caller: a request's
 // or a mode's parent hears its end, not its elements, decision 259)
-export type StoppingHandler<C extends Spec, S> = (ctx: Omit<Ctx<C, S>, "children" | "client"> & { readonly children: StoppingChildren<S> } & { readonly input: InOf<C, S, "Stopping"> } & Omit<Ops<C, S>, "call" | "enter" | "interrupt" | (C["role"] extends "invocation" ? never : "emit")>) => Reaction<C["state"]>
+export type StoppingHandler<C extends Spec, S> = (ctx: Omit<Ctx<C, S>, "children" | "request"> & { readonly children: StoppingChildren<S> } & { readonly input: InOf<C, S, "Stopping"> } & Omit<Ops<C, S>, "call" | "enter" | "interrupt" | (C["role"] extends "invocation" ? never : "emit")>) => Reaction<C["state"]>
 export type Handler<C extends Spec, S, I> = (ctx: Ctx<C, S> & { readonly input: I } & Ops<C, S>) => Reaction<C["state"]>
 
 /** The children whose end a `done` handler hears: the unlinked ones, but a modes slot whose every case is a Schema
@@ -103,9 +103,9 @@ export type TurnOps<C extends Spec, S, Sg extends Signature> = Omit<Ops<C, S>, "
   fail(...error: FailArgs<Sg["error"]>): Out
   /**
    * Keeps this invocation open past the turn, parked: it goes on exactly as if the method were implemented by
-   * `Child.invocation(method, {})`, an invocation that handles nothing. Its handle is in `serving[method]`; a later
+   * `Child.callee(method, {})`, an invocation that handles nothing. Its handle is in `serving[method]`; a later
    * turn ends it (`succeedFor`, `failFor`), or streams to it (`emitFor`); an end the actor did not make (its caller
-   * interrupting it) is heard by `on.served[method]`, as for an invocation child's. Parking and ending one
+   * interrupting it) is heard by `on.ended[method]`, as for an invocation child's. Parking and ending one
    * invocation in one turn is a defect (decision 348).
    */
   park(): Out
@@ -113,7 +113,7 @@ export type TurnOps<C extends Spec, S, Sg extends Signature> = Omit<Ops<C, S>, "
 export type TurnHandler<C extends Spec, S, Sg extends Signature> =
   (ctx: Omit<Ctx<C, S>, "caller"> & { readonly argument: Sg["argument"]; readonly caller: Incoming<Sg> } & TurnOps<C, S, Sg>) => Reaction<C["state"]>
 /** An invocation child actor that handles a method's invocations. */
-// (by the parts that say what it is, not its handlers' contexts: as `AnyDef & { … }`, its `decide` and `effects` were
+// (by the parts that say what it is, not its handlers' contexts: as `AnyDef & { … }`, its `decide` and `outputs` were
 // compared with the general node's, `Ops<any, any>`, whose `call` an invocation whose children are a `Record<string, …>`
 // does not match either way, so such an invocation was refused as a method's, adversarial pass 108)
 export type InvocationDef<Sg extends Signature> = {
@@ -132,7 +132,7 @@ export interface ActorHandlers<C extends Spec, S> extends Omit<Handlers<C, S>, "
   readonly stopping?: never
   /** an invocation of one of my methods, handled by an invocation child actor, ended */
   // (with the sentinel key too: an actor with no methods has an empty table, which is not checked for excess keys)
-  readonly served?: { readonly [K in (keyof C["serving"] & string) | NoChild]?: K extends NoChild ? never : Handler<C, S, By<InOf<C, S, "Served">, "method", K>> }
+  readonly ended?: { readonly [K in (keyof C["serving"] & string) | NoChild]?: K extends NoChild ? never : Handler<C, S, By<InOf<C, S, "Ended">, "method", K>> }
 }
 type RootSpec<D, ST> = Cx<"actor", NoSig, V0<ST>, never, never, never, {}, MethodSigs<D>, MethodSigs<D>, D>
 type NoSig = { readonly name: ""; readonly owner: ""; readonly argument: unknown; readonly result: never; readonly error: never; readonly yields: never; readonly receives: never }
@@ -157,8 +157,8 @@ type InvocationKeys<MI> = { [K in keyof MI]: [Extract<MI[K], Def<any, any>>] ext
 // (none for a one-turn method: its `Extract` is never, which a non-distributive test would read as a Def)
 type MethodSlots<MI> = { readonly [K in keyof MI as [Extract<MI[K], Def<any, any>>] extends [never] ? never : Extract<MI[K], Def<any, any>> extends Def<infer Sp, any> ? (0 extends 1 & Sp["uses"] ? never : `method:${K & (string | number)}`) : never]: One<Extract<MI[K], Def<any, any>>, false> }
 
-type EachInvariant<R> = R extends unknown ? (needs: R) => R : never
-type NeedsMarker<R> = [R] extends [never] ? { readonly none: true } : { readonly some: EachInvariant<R> }
+type EachInvariant<R> = R extends unknown ? (requirements: R) => R : never
+type RequirementsMarker<R> = [R] extends [never] ? { readonly none: true } : { readonly some: EachInvariant<R> }
 /** Any implemented actor, for what takes implementations (hosting, serving): structural, so one
  *  whose definition is generic (a helper's `Harness.named(name)`) fits too, where `ActorImpl<any, …>`
  *  would compare its handlers' contexts against the general case. */
@@ -186,7 +186,7 @@ export type ActorImpl<D extends ActorDefinitionBase<any, any, any>, ST, S extend
    *  whose methods request nothing (one-turn methods, or invocation children that call nothing) fits */
   // (each request held invariantly, the set covariantly: an annotation may name more requests than the
   // implementation makes, not fewer; and a helper's generic `MI` is no "requests nothing")
-  readonly "~shem/methodNeeds"?: NeedsMarker<RequestsOf<MethodDefs<MI>>>
+  readonly "~shem/methodRequirements"?: RequirementsMarker<RequestsOf<MethodDefs<MI>>>
   /** the definition `Actor.implement` implemented (declared only): an object naming a definition
    *  is not an implementation, nor is one implementation relabelled with another's definition */
   readonly "~shem/implements": (definition: D) => D
@@ -194,7 +194,7 @@ export type ActorImpl<D extends ActorDefinitionBase<any, any, any>, ST, S extend
 
 // ---------------------------------------------------------------- compile
 
-const Cause = Schema.Union([
+const StopReason = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ended") }),
   Schema.Struct({ kind: Schema.Literal("parent") }),
   Schema.Struct({ kind: Schema.Literal("child"), child: Schema.String })
@@ -220,23 +220,23 @@ const messageSchema = (node: AnyDef, on: string, key?: string): Schema.Top => {
       const ds = defsOf(node.children[key!]!)
       return Schema.Struct({ _tag: tag("Done"), child: tag(key!), key: Schema.String, ...outcome(anyOf(ds.map((c) => c.schemas.result)), anyOf(ds.map((c) => c.schemas.error))) })
     }
-    case "served": {
+    case "ended": {
       const m = (node.children[key!] as Slot & { def: AnyDef }).def.target!
-      return Schema.Struct({ _tag: tag("Served"), method: tag(key!), key: Schema.String, ...outcome(m.schemas.result, m.schemas.error) })
+      return Schema.Struct({ _tag: tag("Ended"), method: tag(key!), key: Schema.String, ...outcome(m.schemas.result, m.schemas.error) })
     }
     case "methods": return Schema.Struct({ _tag: tag("Invoked"), method: tag(key!), key: Schema.String, argument: node.turns[key!]!.schemas.argument, caller: Schema.Struct({ id: Schema.String }) })
-    default: return Schema.Struct({ _tag: tag("Stopping"), cause: Cause })
+    default: return Schema.Struct({ _tag: tag("Stopping"), reason: StopReason })
   }
 }
 
 type H = (ctx: unknown) => Reaction<unknown>
-/** Compile a handler table to decide / evolve / effects. */
+/** Compile a handler table to decide / evolve / outputs. */
 /** A key no child has: the `done` and `yielded` tables always hold it, typed never (see `Handlers`). */
 type NoChild = "~no such child"
 const compile = (role: Spec["role"], cfg: Record<string, any>, extra: Record<string, unknown> = {}): AnyDef => {
   const { on: table = {}, methods: _m, ...rest } = cfg as { on?: Record<string, unknown>; methods?: unknown }
   // (a state is written as its Schema's JSON, as a part is: one `define` would refuse is refused here, decision 257)
-  if (Schema.isSchema(cfg["state"])) checkJson(`${role === "actor" ? "Actor.implement" : `Child.${role}`}: the state`, cfg["state"] as Schema.Top)
+  if (Schema.isSchema(cfg["state"])) checkJson(`${role === "actor" ? "Actor.implement" : `Child.${role === "invocation" ? "callee" : role === "request" ? "caller" : role}`}: the state`, cfg["state"] as Schema.Top)
   // (a `done` or `yielded` handler for no child is refused by the types only: at runtime, an optional or union
   // slot absent, or linked, this time is no mistake (decision 216))
   const turnHandlers = (extra["turnHandlers"] ?? {}) as Record<string, H>
@@ -251,7 +251,7 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, extra: Record<str
     switch (m._tag) {
       case "Yielded": return ["yielded", m["child"] as string]
       case "Done": return ["done", m["child"] as string]
-      case "Served": return ["served", m["method"] as string]
+      case "Ended": return ["ended", m["method"] as string]
       case "Invoked": return ["methods", m["method"] as string]
       default: return [m._tag.charAt(0).toLowerCase() + m._tag.slice(1), undefined]
     }
@@ -319,7 +319,7 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, extra: Record<str
       const r = runChecked(ctx, step)
       return r !== undefined && !Array.isArray(r) && "state" in (r as object) ? (r as { state: unknown }).state : state
     },
-    effects: (ctx: Record<string, unknown> & { decision: Step }) => {
+    outputs: (ctx: Record<string, unknown> & { decision: Step }) => {
       const r = runChecked(ctx, ctx.decision)
       return r === undefined ? [] : Array.isArray(r) ? r : ((r as { do?: ReadonlyArray<Out> }).do ?? [])
     }
@@ -333,7 +333,7 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, extra: Record<str
  *
  *     const clock = Actor.implement(Clock)({
  *       methods: {
- *         wait: Child.invocation(Clock.methods.wait, {}), // parked until the clock ends it
+ *         wait: Child.callee(Clock.methods.wait, {}), // parked until the clock ends it
  *         tick: ({ serving, succeedFor }) =>             // one turn: ends every waiting invocation
  *           Object.values(serving.wait).map((h) => succeedFor(h, "tock"))
  *       }
@@ -363,13 +363,13 @@ export const implement = <D extends ActorDefinitionBase<any, any, any>>(definiti
     if (typeof impl === "function") {
       turns[k] = m; turnHandlers[k] = impl as H
       // a one-turn method's invocation parked (`park()`) goes on as one an invocation child that handles nothing holds
-      children[k] = servedSlot(invocation(m as never, {} as never) as AnyDef)
+      children[k] = servedSlot(callee(m as never, {} as never) as AnyDef)
     } else children[k] = servedSlot(impl as AnyDef)
     served.push(k)
   }
-  // `served` hears an invocation of a method end (an invocation child's, or a parked one's): not one of another name
-  for (const k of Object.keys((cfg as { on?: { served?: object } }).on?.served ?? {}))
-    if (!served.includes(k)) throw new Error(`Actor.implement(${definition.name}): on.served.${k} would never run (${k} is not a method)`)
+  // `ended` hears an invocation of a method end (an invocation child's, or a parked one's): not one of another name
+  for (const k of Object.keys((cfg as { on?: { ended?: object } }).on?.ended ?? {}))
+    if (!served.includes(k)) throw new Error(`Actor.implement(${definition.name}): on.ended.${k} would never run (${k} is not a method)`)
   // the actor itself is never removed and has no invocation of its own: stopping and received would never run
   for (const k of ["stopping", "received"] as const)
     if ((cfg as { on?: Record<string, unknown> }).on?.[k] !== undefined) throw new Error(`Actor.implement(${definition.name}): on.${k} would never run (the actor itself ${k === "stopping" ? "is never removed" : "has no invocation of its own"})`)
@@ -389,7 +389,7 @@ export const isImplementation = (impl: unknown): boolean =>
   typeof impl === "object" && impl !== null && (impl as { definition?: unknown }).definition !== undefined && (impl as Record<symbol, unknown>)[IMPLEMENTS] === (impl as { definition?: unknown }).definition
 
 /** A child actor that handles each invocation of `m`, for as long as it lasts. */
-export const invocation = <Sg extends Signature, ST extends PureSchema | undefined = undefined, S extends Slots = {}, U = {}>(
+export const callee = <Sg extends Signature, ST extends PureSchema | undefined = undefined, S extends Slots = {}, U = {}>(
   m: Method<Sg>, cfg: NodeConfig<Cx<"invocation", Sg, InvocationState<ST, Sg>, Sg["result"], Sg["error"], Sg["yields"], U>, Sg, ST, S, U>
 ): Def<MkSpec<"invocation", Sg, InvocationState<ST, Sg>, Step, Sg["result"], Sg["error"], Sg["yields"], UsesOf<U, S>, never>, NoInferU<S>> =>
   // without a state of its own, an invocation holds its argument
@@ -402,7 +402,7 @@ type InvocationState<ST, Sg extends Signature> = [ST] extends [undefined] ? Sg["
  *  passes elements up. It ends with its callee unless it ends first. */
 // (and a choice of definitions, `c ? F : G`: an invariant `Definition<Sg>` infers `Sg` from its first member alone, so
 // a second signature reads the definition's own type, decision 291)
-export const request: {
+export const caller: {
   <Sg extends Signature, ST extends PureSchema | undefined = undefined, S extends Slots = {}, ES extends PureSchema | undefined = undefined, U = {}>(
     d: Definition<Sg>,
     cfg: { readonly emit?: ES } & NodeConfig<Cx<"request", Sg, V0<ST>, Sg["result"], Sg["error"], TypeOf<ES>, U>, Sg, ST, S, U>
@@ -414,7 +414,7 @@ export const request: {
 } = (d: Definition<any>, cfg: object) => compile("request", cfg as never, { target: d }) as never
 type SignatureOfU<D> = D extends Definition<infer Sg> ? Sg : never
 // (one node type, its signature as given, so a helper generic over a signature decides its `uses`; a definition
-// typed as a union is read across its members where it is called: `call`, `client` and `startWith`)
+// typed as a union is read across its members where it is called: `call`, `request` and `startWith`)
 type RequestDef<Sg extends Signature, V, E, U, S extends Slots> = Def<MkSpec<"request", Sg, V, Step, Sg["result"], Sg["error"], E, U, never>, S>
 
 type ModeSig<IS> = { readonly name: ""; readonly owner: ""; readonly argument: TypeOf<IS, undefined>; readonly result: never; readonly error: never; readonly yields: never; readonly receives: never }

@@ -45,18 +45,18 @@ const Parent = Actor.define("adv106parent", { make: { r: Schema.String }, method
 const parent = Actor.implement(Parent)({
   state: Schema.Array(Schema.String), init: () => [],
   methods: {
-    go: Child.invocation(Parent.methods.go, {
+    go: Child.callee(Parent.methods.go, {
       state: Schema.Array(Schema.String), init: () => [],
       children: { feed: Child.one(Feeder.methods.feed) },
       on: {
-        start: ({ call, self }) => [call("feed", undefined, Actor.upsert(Feeder)({ r: JSON.parse(self.key.replace(/^upsert:/, "")).r as string }))],
+        start: ({ call, self }) => [call("feed", undefined, Actor.idFor(Feeder)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r as string }))],
         yielded: { feed: ({ state, input }) => ({ state: [...state, `element ${String((input as { value?: unknown }).value ?? input)}`] }) },
         done: { feed: ({ state, succeed }) => [succeed([...state, "end"].join(", "))] }
       }
     }),
     heard: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ state, input }) => ({ state: [...state, input.ok ? input.result : "interrupted"] }) } }
+  on: { ended: { go: ({ state, input }) => ({ state: [...state, input.ok ? input.result : "interrupted"] }) } }
 })
 const adv6 = check("ADV106-6 Cluster: an actor's stream reaches its caller's end once, no element twice, across a runner restart", Effect.gen(function* () {
   const cl = yield* clusterLayer(ShemProvider.host(feeder, parent) as never)

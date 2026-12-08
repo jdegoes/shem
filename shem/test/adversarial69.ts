@@ -33,7 +33,7 @@ const adv1 = check("ADV69-1 a part typed never by a template literal with a neve
     const x = c()
     const called = Effect.isEffect(x) ? yield* (x as Effect.Effect<number>) : "a Channel"
     const handle = yield* Http.handler(TlBox)
-    const status = yield* Effect.promise(() => handle(new Request("http://shem/adv691box/upsert%3A/get", { method: "POST" })).then((r) => r.status))
+    const status = yield* Effect.promise(() => handle(new Request("http://shem/adv691box/arg%3A/get", { method: "POST" })).then((r) => r.status))
     return { called, status }
   }).pipe(Effect.provide(Layer.merge(tlYields, ShemProvider.host(tlBox)).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<unknown>)
   assert.deepEqual(got, { called: 1, status: 200 })
@@ -43,7 +43,7 @@ const adv1 = check("ADV69-1 a part typed never by a template literal with a neve
 // (Decision 243, incomplete.) actor.ts `nothingAst` ("takes nothing": void or undefined, or a union of them) needs
 // every member of a union to be void or undefined, so a union of void and a part typed never
 // (`Schema.Union([Schema.Void, Schema.Never])`, whose Type `void | never` is void) is read as taking an argument:
-// `Http.handler` answers 400 to a call with no body (a `Schema.Void` function answers 200), and a native harness
+// `Http.handler` answers 400 to a call with no body (a `Schema.Void` function answers 200), and a loop harness
 // offers its tool with a required `value` (a `Schema.Void` tool takes nothing), where its types say it takes
 // nothing, as for `void | undefined` (ADV62-1).
 const VoidOrNever = Schema.Union([Schema.Void, Schema.Never])
@@ -55,7 +55,7 @@ const adv2 = check("ADV69-2 an argument of void | never takes nothing, as a void
   let seen: ReadonlyArray<Model.ToolSpec> | undefined
   const model = Model.scripted((a) => { seen ??= a.tools; return { text: "done" } })
   const env = Layer.mergeAll(
-    ShemProvider.host(Harness.native({ tools: [VnFn, VFn], workspaceTools: false })).pipe(Layer.provide(Layer.mergeAll(model, vnFn, vFn))),
+    ShemProvider.host(Harness.loop({ tools: [VnFn, VFn], workspaceTools: false })).pipe(Layer.provide(Layer.mergeAll(model, vnFn, vFn))),
     vnFn, vFn
   ).pipe(Layer.provideMerge(ShemProvider.memory))
   const statuses = yield* (Effect.gen(function* () {

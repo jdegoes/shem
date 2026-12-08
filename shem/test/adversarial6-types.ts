@@ -65,7 +65,7 @@ export const partlyKnownToolNames = (clock: Actor.Id<"clock6", typeof Clock>, su
   Fn.toolkit(Actor.tool(Clock.methods.wait, { to: clock, name: ab }), Actor.tool(Clock.methods.wait, { to: clock, name: "a" }))
 ]
 
-// 5. `client(id).m(…)` and `client(F)(…)` route a request to the child whose
+// 5. `request(id).m(…)` and `request(F)(…)` route a request to the child whose
 //    target has the same owner and name (`SlotFor`), not the same
 //    signature, but type the argument by the id's definition (or by F):
 //    a request typed by one definition goes to a child built for another
@@ -77,14 +77,14 @@ const PriceSku = Fn.define("price6", { argument: { sku: Schema.Number }, result:
 const Root5 = Actor.define("root6e", { methods: { go: { result: Schema.Number } } })
 export const routedByNameOnly = () => Actor.implement(Root5)({
   methods: {
-    go: Child.invocation(Root5.methods.go, {
+    go: Child.callee(Root5.methods.go, {
       children: { m: Child.one(B1.methods.m), p: Child.one(Price1) },
       on: {
-        start: ({ client }) => {
+        start: ({ request }) => {
           // @ts-expect-error child m requests B1's m (argument { n: number }); B2's m is another method
-          const toActor: Out = client(Actor.upsert(B2)()).m({ s: "not a number" })
+          const toActor: Out = request(Actor.idFor(B2)()).m({ s: "not a number" })
           // @ts-expect-error child p requests Price1 (argument { item }); PriceSku is another function
-          const toFunction: Out = client(PriceSku)({ sku: 1 })
+          const toFunction: Out = request(PriceSku)({ sku: 1 })
           return [toActor, toFunction]
         },
         done: { m: ({ input, succeed }) => [succeed(input.ok ? input.result : 0)] }
@@ -104,7 +104,7 @@ const Approver = Actor.define("approver6", { methods: {
   decide: { argument: { yes: Schema.Boolean } } } })
 export const widenedHandle = () => Actor.implement(Approver)({
   methods: {
-    approve: Child.invocation(Approver.methods.approve, {}),
+    approve: Child.callee(Approver.methods.approve, {}),
     decide: ({ serving, succeedFor, failFor }) => {
       // (decision 189: a handle holds its signature invariantly, so widening it is refused too)
       // @ts-expect-error approve's handles are not handles of every signature
@@ -139,7 +139,7 @@ export const twoImplementationsOneType = () => {
 // 8. `Fn.toolkit`'s handlers call a method tool's actor through the
 //    provider (`provider.start(to.actor, …)`), but its Layer requires only
 //    `ShemProvider`, not `Actor.Available` for the actor type, as
-//    `Actor.attach(Clock)(id)` does for the same call from Effect code: with
+//    `Actor.fromId(Clock)(id)` does for the same call from Effect code: with
 //    clock6 hosted nowhere it compiles, and the memory provider's `start`
 //    throws ("no implementation of clock6 is hosted") on the first tool call.
 export const toolkitWithoutActor = (clock: Actor.Id<"clock6", typeof Clock>) => {

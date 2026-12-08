@@ -1,5 +1,5 @@
 // Adversarial compile-time checks, pass 113 (a type-safety review, under decision 297): the public API outside the
-// slot keys passes 109 to 112 worked over (provider `serve`s, client forms, receipts, Http, MCP, tools, options).
+// slot keys passes 109 to 112 worked over (provider `host`s, client forms, receipts, Http, MCP, tools, options).
 // Type-only: every check is inside a function never called. A plain line that errors is a correct program the types
 // reject; a `@ts-expect-error` line, a wrong program they accept, or a correct one they reject at a documented limit.
 import { Effect, Layer, Schema } from "effect"
@@ -8,7 +8,7 @@ import { Actor, Fn, ShemProvider } from "../src/shem/index.js"
 // (1: T1. A method tool bound to an id typed by its actor type's name alone (`Actor.Id<"ap113">`, as a helper's
 // parameter is typed) made `Fn.toolkit`'s handlers need `ActorEvidence<"ap113", any>`, which the evidence of any
 // definition of that name met. The guide (Workspaces and tools): "its handlers need that actor type available (the
-// definition its id names), as `Actor.attach` does"; and (Checked at compile time) "a different definition of the
+// definition its id names), as `Actor.fromId` does"; and (Checked at compile time) "a different definition of the
 // same name does not count, for actors as for functions". With another definition of the name hosted, whose `approve`
 // answers a number, the program compiled and the handlers' Layer died when built: "Error: Fn.toolkit: the ap113
 // available here has no method approve like the tool's". It now needs `ActorWithMethod<"ap113", "approve", Sg>`

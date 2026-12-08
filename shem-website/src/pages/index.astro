@@ -41,7 +41,7 @@ export const counter = Actor.implement(Counter)({
     next: ({ state, succeed }) =>
       ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
-    watch: Child.invocation(Counter.methods.watch, {
+    watch: Child.callee(Counter.methods.watch, {
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }
@@ -64,7 +64,7 @@ const env = ShemProvider.host(counter).pipe(
 const program = Effect.gen(function* () {
   const c = Actor.client(Counter)({ start: 0 })
   yield* c.add({ by: 5 })
-  yield* c.add.schedule(new Date(Date.now() + 60_000), { by: 1 })
+  yield* c.add.triggerAt(new Date(Date.now() + 60_000), { by: 1 })
   return yield* c.next()                // 6 on the first run
 })
 
@@ -81,7 +81,7 @@ const h = yield* Actor.create(Harness.Harness)({
 yield* Ch.runForEach(h.prompt({ text: "Fix the README" }),
   (e: Harness.Event) => Effect.log(e))
 
-yield* h.steer.trigger({ text: "Be brief." }) // next turn
+yield* h.steer.trigger({ text: "Be brief." }) // next step
 yield* h.compact()                            // summarize
 
 // a Schema in, decoded data out
@@ -99,7 +99,7 @@ const pains = [
   {
     pain: "The tool was there on your laptop and missing in production.",
     title: "Availability, checked",
-    body: "An actor's needs are computed from its implementation. Run it without a function it calls and the program does not compile.",
+    body: "An actor's requirements are computed from its implementation. Run it without a function it calls and the program does not compile.",
     href: withBase("/docs/guides/running/")
   },
   {
@@ -135,7 +135,7 @@ const more = [
   { icon: "❯", title: "Command line", body: "shem run calls an actor's method from a shell, with the meaning of an HTTP call.", href: withBase("/docs/guides/cli/") },
   { icon: "◎", title: "Receipts", body: "Submit an invocation, keep its receipt as data, attach to it from any process.", href: withBase("/docs/guides/durability/") },
   { icon: "◷", title: "Timers and schedules", body: "Durable timers that fire after a restart, and schedules built from them.", href: withBase("/docs/guides/policies/") },
-  { icon: "⟲", title: "Policies and budgets", body: "Retries with derived keys, timeouts, and budgets that model turns spend.", href: withBase("/docs/guides/policies/") },
+  { icon: "⟲", title: "Policies and budgets", body: "Retries with derived keys, timeouts, and budgets that model steps spend.", href: withBase("/docs/guides/policies/") },
   { icon: "⧉", title: "Composition", body: "Compose clients into new ones, with laws, and intercept functions, actors and clients.", href: withBase("/docs/concepts/pieces/") },
   { icon: "≋", title: "Two forms", body: "Every actor speaks a message form and a method form, translated losslessly.", href: withBase("/docs/concepts/turns/") }
 ]
@@ -159,11 +159,11 @@ const faqs = [
   },
   {
     q: "How is an agent an actor?",
-    a: "A harness is an actor whose methods are prompt, steer, abort, compact and history. Its model turns and tool calls are requests it makes, so they are saved, retried and replayed like any other. On a durable provider, a crash mid-prompt resumes the loop, not the conversation from scratch."
+    a: "A harness is an actor whose methods are prompt, steer, interrupt, compact and history. Its model steps and tool calls are requests it makes, so they are saved, retried and replayed like any other. On a durable provider, a crash mid-prompt resumes the loop, not the conversation from scratch."
   },
   {
     q: "Which models can I use?",
-    a: "Any Effect AI LanguageModel through Harness.native, or Claude Code itself through ClaudeAgent.harness, which implements the same Harness definition over the Claude Agent SDK. Callers do not change when you swap."
+    a: "Any Effect AI LanguageModel through Harness.loop, or Claude Code itself through ClaudeAgent.harness, which implements the same Harness definition over the Claude Agent SDK. Callers do not change when you swap."
   },
   {
     q: "What does a provider do?",
@@ -271,7 +271,7 @@ const faqs = [
             </p>
             <p>
               An actor handles one message per <strong>turn</strong>. It decides, evolves its
-              state, then asks for effects, which happen outside it. That is the whole model:
+              state, then produces outputs, whose requests run outside it. That is the whole model:
               everything else in Shem is built from it.
             </p>
             <a class="more" href={withBase("/docs/the-model/")}>The model on one page <span aria-hidden="true">→</span></a>
@@ -297,7 +297,7 @@ const faqs = [
               <ol>
                 <li><b>decide</b><small>read the message</small></li>
                 <li><b>evolve</b><small>next state, saved</small></li>
-                <li><b>effects</b><small>requests, sent after</small></li>
+                <li><b>outputs</b><small>requests, sent after</small></li>
               </ol>
             </div>
           </figure>
@@ -330,13 +330,13 @@ const faqs = [
             <p class="eyebrow">// agents</p>
             <h2>The agent loop, <em>as an actor.</em></h2>
             <p>
-              A <strong>harness</strong> runs the loop: model turns and tool calls are requests
+              A <strong>harness</strong> runs the loop: model steps and tool calls are requests
               it makes, so on a durable provider a crash mid-prompt resumes where it stopped. Give it a workspace, tools
               from your functions, and MCP servers.
             </p>
             <ul class="checks">
               <li>Stream every event: text, tool calls, their results</li>
-              <li>Steer a running prompt, abort it, compact the history</li>
+              <li>Steer a running prompt, interrupt it, compact the history</li>
               <li>Ask for a Schema and get decoded, typed data back</li>
               <li>Swap in the Claude Agent SDK; callers do not change</li>
             </ul>

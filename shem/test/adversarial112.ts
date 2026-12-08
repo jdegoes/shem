@@ -77,7 +77,7 @@ const W2 = Actor.define("adv112w2", { methods: { watch: { yields: Schema.Number 
 const w2 = Actor.implement(W2)({
   state: Schema.Number, init: () => 0,
   methods: {
-    watch: Child.invocation(W2.methods.watch, {
+    watch: Child.callee(W2.methods.watch, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 80 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
     }),

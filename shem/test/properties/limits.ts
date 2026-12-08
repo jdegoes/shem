@@ -14,7 +14,7 @@
  *   file in new directories, a new file in an existing directory, over an existing file), and the step of an upload
  *   that passes the limit (its first, a middle, its last file);
  * - stores (a memory store and a SQLite store, each wrapped to refuse writes as a full store does): the write that
- *   is refused (an actor's first snapshot, a later turn's snapshot, a creation's record, a forgotten request's entry,
+ *   is refused (an actor's first snapshot, a later turn's snapshot, a creation's record, a triggered request's entry,
  *   a timer's entry, a submitted invocation's client record) and how (refused once; refused for good: a byte cap
  *   the actor's state has outgrown, lifted before the restart).
  *
@@ -59,7 +59,7 @@ const FILL = 300_000_000
 const checkWs = (c: WsCase): Effect.Effect<Failure | undefined> => Effect.scoped(Effect.gen(function* () {
   const scope = yield* Effect.scope
   const ctx = yield* Layer.buildWithScope(Layer.merge(WorkspaceMemory.layer, quietLogs), scope)
-  // (each call run in ctx, where the Sandbox functions are: a client's calls carry their need, decision 340)
+  // (each call run in ctx, where the Sandbox functions are: a client's calls carry their requirement, decision 340)
   const fns = Object.fromEntries((["upload", "write", "edit", "read", "list"] as const).map((op) => [op, (a: unknown) =>
     Effect.provide((Fn.client(Workspace.Sandbox[op] as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>)(a), ctx)])) as Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>
   const workspace = "limits"
@@ -169,7 +169,7 @@ const Recv = Actor.define("limrecv", {
   methods: { add: { argument: { s: Schema.String }, result: Schema.Number }, later: { argument: { s: Schema.String }, result: Schema.String }, log: { result: Schema.Array(Schema.String) } }
 })
 /** `later`: a durable timer of the handler's own (20 ms), then its text, which the actor keeps once served. */
-const later = Child.invocation(Recv.methods.later, {
+const later = Child.callee(Recv.methods.later, {
   state: Schema.String, init: (a: any) => a.s,
   children: { t: Child.many(Timer.Sleep) },
   on: { start: ({ state, call }: any) => ({ state, do: [call("t", { millis: 20 })] }), done: { t: ({ state, succeed }: any) => [succeed(state)] } }
@@ -181,18 +181,18 @@ const recv = Actor.implement(Recv)({
     later,
     log: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { served: { later: ({ state, input }: any) => ({ state: input.ok ? [...state, input.result] : state }) } }
+  on: { ended: { later: ({ state, input }: any) => ({ state: input.ok ? [...state, input.result] : state }) } }
 } as never)
 const Made = Actor.define("limmade", { make: { tag: Schema.String }, methods: { tag: { result: Schema.String } } })
 const made = Actor.implement(Made)({ state: Schema.String, init: (a: any) => a.tag, methods: { tag: ({ state, succeed }: any) => [succeed(state)] } } as never)
 const Fwd = Actor.define("limfwd", { make: { r: Schema.String }, methods: { go: { argument: { s: Schema.String } } } })
 const fwd = Actor.implement(Fwd)({
-  methods: { go: ({ self, argument, client }: any) => [client(Actor.upsert(Recv)({ r: JSON.parse(self.key.replace(/^upsert:/, "")).r })).add({ s: argument.s }).forget()] }
+  methods: { go: ({ self, argument, request }: any) => [request(Actor.idFor(Recv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r })).add({ s: argument.s }).trigger()] }
 } as never)
 
 const storeDims = [
   dimension("store", ["memory store", "SQLite store"] as const),
-  dimension("refused write", ["an actor's first snapshot", "a later turn's snapshot", "a creation's record", "a forgotten request's entry", "a timer's entry", "a handler's timer entry", "a submitted invocation's client record"] as const),
+  dimension("refused write", ["an actor's first snapshot", "a later turn's snapshot", "a creation's record", "a triggered request's entry", "a timer's entry", "a handler's timer entry", "a submitted invocation's client record"] as const),
   dimension("how", ["refused once", "refused until the restart"] as const)
 ]
 interface StoreCase { readonly store: string; readonly refused: string; readonly how: string; readonly text: string }
@@ -240,14 +240,14 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
   switch (c.refused) {
     case "an actor's first snapshot": case "a later turn's snapshot": refusing.test = recvKey(target); break
     case "a creation's record": refusing.test = (k) => k.startsWith("shem-init:limmade/"); break
-    case "a forgotten request's entry": refusing.test = (k) => k.startsWith("~forgotten"); break
+    case "a triggered request's entry": refusing.test = (k) => k.startsWith("~triggered"); break
     case "a timer's entry": case "a handler's timer entry": refusing.test = (k) => k.startsWith("~timer"); break
     case "a submitted invocation's client record": refusing.test = (k) => k === "~clients"; break
   }
   const op: Effect.Effect<unknown, unknown> =
     c.refused === "a creation's record" ? Effect.map(inCtx(Actor.create(Made)({ tag: c.text }) as never), (id) => { createdId = id; return id })
-    : c.refused === "a forgotten request's entry" ? inCtx(Actor.client(Fwd)({ r: target }).go({ s: c.text }))
-    : c.refused === "a timer's entry" ? inCtx(Actor.client(Recv)({ r: target }).add.schedule(new Date(Date.now() + 150), { s: c.text }))
+    : c.refused === "a triggered request's entry" ? inCtx(Actor.client(Fwd)({ r: target }).go({ s: c.text }))
+    : c.refused === "a timer's entry" ? inCtx(Actor.client(Recv)({ r: target }).add.triggerAt(new Date(Date.now() + 150), { s: c.text }))
     : c.refused === "a handler's timer entry" ? inCtx(Actor.client(Recv)({ r: target }).later({ s: c.text }))
     : c.refused === "a submitted invocation's client record" ? inCtx(Actor.client(Recv)({ r: target }).add.submit({ s: c.text }))
     : inCtx(Actor.client(Recv)({ r: target }).add({ s: c.text }))
@@ -270,8 +270,8 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
   const later = yield* quick(inCtx(Actor.client(Recv)({ r: target }).add({ s: "later" })))
   const result = (): Failure | undefined => {
     if (uncaught.length > 0) return fail(`(a) the store's refusal was thrown where no one catches it (the process would have crashed): ${uncaught.splice(0).join("; ")}`)
-    if (!hit) return c.refused === "a timer's entry" || c.refused === "a submitted invocation's client record" || c.refused === "a forgotten request's entry" ? undefined : fail(`the refusal was never hit (the case does not write what it names)`)
-    // a refused schedule, creation or submission takes no effect
+    if (!hit) return c.refused === "a timer's entry" || c.refused === "a submitted invocation's client record" || c.refused === "a triggered request's entry" ? undefined : fail(`the refusal was never hit (the case does not write what it names)`)
+    // a refused triggerAt, creation or submission takes no effect
     if (!answered && (c.refused === "a timer's entry" || c.refused === "a creation's record" || c.refused === "a submitted invocation's client record") && (c.refused === "a creation's record" ? restored.startsWith("created") : restored.includes(JSON.stringify(c.text))))
       return fail(`(a) its caller heard a failure, yet it took effect: ${restored.slice(0, 120)}`)
     // (b) the running provider and the store agree
@@ -279,7 +279,7 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
     if (shown !== restored) return fail(`(b) the running provider showed ${cut(shown)}, the store held ${cut(restored)} (caller heard ${answered ? "success" : "a failure"}; before: ${cut(JSON.stringify(before))})`)
     // (a) a success the store does not hold
     const durable = c.refused === "a creation's record" ? restored.startsWith("created") : restored.includes(JSON.stringify(c.text))
-    // (a forgotten request is applied at least once, decision 286: its sender's success promises it)
+    // (a triggered request is applied at least once, decision 286: its sender's success promises it)
     if (answered && !durable) return fail(`(a) the caller heard success, but after a restart the store holds no trace of it: ${restored.slice(0, 120)}`)
     if (Exit.isFailure(later)) return fail(`(c) after the store had room again, a later call failed: ${String(later.cause).split("\n")[0]}`)
     return undefined

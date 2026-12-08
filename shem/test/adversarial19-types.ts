@@ -17,7 +17,7 @@ const B = Actor.define("b19", { methods: { go: { result: Schema.Number } } })
 const F = Fn.define("f19", { result: Schema.Number })
 const a = Actor.implement(A)({ methods: { go: ({ succeed }) => [succeed(1)] } })
 const b = Actor.implement(B)({ children: { c: Child.many(Actor.create(A)) }, methods: { go: ({ call, succeed }) => [call("c"), succeed(1)] } })
-export const hostMaybeNeeds = (withA: boolean) => {
+export const hostMaybeRequires = (withA: boolean) => {
   // @ts-expect-error b creates a19, which may not be hosted
   const env: Layer.Layer<never, never, never> = ShemProvider.host(b, ...(withA ? [a] : [])).pipe(Layer.provide(ShemProvider.memory))
   return env
@@ -44,7 +44,7 @@ export const remoteFunctionsArray = (fs: ReadonlyArray<typeof F>) => {
   return l
 }
 // (control, not a hole: b alone is refused)
-export const hostNeedsControl = () => {
+export const hostRequiresControl = () => {
   // @ts-expect-error b creates a19, which is not hosted
   const env: Layer.Layer<never, never, never> = ShemProvider.host(b).pipe(Layer.provide(ShemProvider.memory))
   return env

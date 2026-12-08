@@ -1,6 +1,6 @@
 /**
  * The `Harness` definition over the Claude Agent SDK: Claude Code as a
- * library, implementing the same definition as `Harness.native`. Pick it by
+ * library, implementing the same definition as `Harness.loop`. Pick it by
  * hosting it; callers do not change.
  *
  *     const harnesses = ShemProvider.host(ClaudeAgent.harness()).pipe(
@@ -21,7 +21,7 @@
  *   so a restored harness resumes its conversation.
  * - **Steering** joins the run at its next event (a message to the running
  *   session, which the SDK reads after the tool calls in flight).
- * - **Abort** interrupts the run, which interrupts the SDK's query.
+ * - **Interrupt** interrupts the run, which interrupts the SDK's query.
  * - **Structured output** turns the result's Schema into the SDK's
  *   `outputFormat`; `Harness.structured` decodes it as with any harness.
  * - **Compact** sends `/compact` to the session.
@@ -44,12 +44,12 @@ import * as Model from "./Model.js"
 import { Workspace } from "./Workspace.js"
 import { idSchema, respelled } from "./internal/actor.js"
 import { define as defineFn } from "./internal/function.js"
-import { implement as implementActor, invocation } from "./internal/implement.js"
+import { implement as implementActor, callee } from "./internal/implement.js"
 import type { ActorImpl } from "./internal/implement.js"
 import { implement as implementFn, Store } from "./internal/launch.js"
 import { one } from "./internal/node.js"
 import type { Norm, One } from "./internal/node.js"
-import { aborted, bookkeepingFields, servedCompact, servedPrompt, steered, steeringStart } from "./internal/bookkeeping.js"
+import { interruptedAll, bookkeepingFields, endedCompact, endedPrompt, steered, steeringStart } from "./internal/bookkeeping.js"
 import type { Outcome, Serving } from "./internal/bookkeeping.js"
 import type { Token } from "./internal/function.js"
 import { refuseNonObject, shown } from "./internal/options.js"
@@ -163,7 +163,7 @@ const outputFormat = (representation: Schema.Json) => {
   return { type: "json_schema", schema }
 }
 const failureOf = (subtype: string): Harness.Failure =>
-  subtype === "error_max_turns" ? "turn limit" : subtype === "error_max_budget_usd" ? "budget exceeded" : "model failed"
+  subtype === "error_max_turns" ? "step limit" : subtype === "error_max_budget_usd" ? "budget exceeded" : "model failed"
 
 /** A queue the SDK reads as its prompt: messages pushed in, until closed. */
 const inbox = () => {
@@ -220,7 +220,7 @@ export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransfo
   // Steering: each element the caller sends is a message to the running session.
   // (counting what reached the session: steering that arrives after the run's last event is not taken, and the
   // harness keeps it for the next prompt)
-  // (and recorded in the transcript, as the native harness records the steering it takes)
+  // (and recorded in the transcript, as the loop harness records the steering it takes)
   const transcript: Array<Model.Entry> = []
   let taken = 0
   yield* Effect.forkIn(Effect.forever(Effect.flatMap(upstream, (text) => Effect.sync(() => { if (input.push(text)) { taken++; transcript.push({ role: "user", text }) } }))).pipe(Effect.ignore), scope)
@@ -262,7 +262,7 @@ export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransfo
       // (a "success" that reports an API error is a failed turn: its text is the error, not a reply)
       ended = m.subtype === "success" && m.is_error === true ? { ok: false, error: "model failed" }
         : m.subtype === "success"
-        ? { ok: true, result: { text: m.result ?? "", turns: m.num_turns ?? 0, transcript, steered: taken, ...(m.structured_output === undefined ? {} : { data: m.structured_output }) } }
+        ? { ok: true, result: { text: m.result ?? "", steps: m.num_turns ?? 0, transcript, steered: taken, ...(m.structured_output === undefined ? {} : { data: m.structured_output }) } }
         : { ok: false, error: failureOf(m.subtype ?? "") }
       finished = true
       input.close()
@@ -288,7 +288,7 @@ export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransfo
 
 // ---------------------------------------------------------------- the harness
 
-// (its steering and compactions kept as the native harness keeps them: one bookkeeping, internal/bookkeeping.ts)
+// (its steering and compactions kept as the loop harness keeps them: one bookkeeping, internal/bookkeeping.ts)
 const RootState = Schema.Struct({
   instructions: Schema.String,
   workspace: Schema.NullOr(idSchema(Workspace)),
@@ -315,7 +315,7 @@ const fromOf = (s: PromptState, steers: ReadonlyArray<string>): number => {
 }
 
 type Ctx = {
-  state: PromptState; scope: { harness: Provided }; self: { actor: string; key: string }
+  state: PromptState; provided: { harness: Provided }; self: { actor: string; key: string }
   call: (...a: Array<unknown>) => unknown; send: (to: unknown, value: unknown) => unknown; emit: (e: Harness.Event) => unknown
   succeed: (r: unknown) => unknown; fail: (e: Harness.Failure) => unknown
   children: { run: unknown }
@@ -325,21 +325,21 @@ type Done = { input: { ok: boolean; result?: RunResult; error?: Harness.Failure 
 
 /** The harness over the SDK. Needs `ClaudeAgent.Run` available. `as`
  *  names the harness definition it implements (default `Harness.Harness`). */
-// (the definition is the one `as` gives, or `Harness`, as the native harness's)
+// (the definition is the one `as` gives, or `Harness`, as the loop harness's)
 type ClaudeHarness<D extends Harness.HarnessDefinition<any>> = ActorImpl<D, typeof RootState, { readonly run: One<Norm<typeof Run>, false> }, unknown>
 export function harness(options?: { readonly as?: Harness.Harness }): ClaudeHarness<Harness.Harness>
-// (typed by `HarnessDefinition<N>`, not `as`'s own type, as `Harness.native`: a lookalike gives no evidence)
+// (typed by `HarnessDefinition<N>`, not `as`'s own type, as `Harness.loop`: a lookalike gives no evidence)
 export function harness<N extends string>(options: { readonly as: Harness.HarnessDefinition<N> }): ClaudeHarness<Harness.HarnessDefinition<N>>
 export function harness(options: { readonly as?: Harness.HarnessDefinition<any> } = {}): unknown {
   const definition: Harness.HarnessDefinition<any> = Harness.harnessDefinitionOf("ClaudeAgent.harness", options.as)
   const uses = { harness: {} as Token<Provided> }
   /** New steering since this prompt last looked: sent to the running session. */
   const steer = (c: Ctx) => {
-    const fresh = c.scope.harness.steers.slice(c.state.seen)
+    const fresh = c.provided.harness.steers.slice(c.state.seen)
     if (fresh.length === 0 || !c.children.run) return { state: c.state, do: [] as Array<unknown> }
-    return { state: { ...c.state, seen: c.scope.harness.steers.length }, do: fresh.map((t) => c.send(c.children.run, `[steering] ${t}`)) }
+    return { state: { ...c.state, seen: c.provided.harness.steers.length }, do: fresh.map((t) => c.send(c.children.run, `[steering] ${t}`)) }
   }
-  const prompt = invocation(definition.methods.prompt as never, {
+  const prompt = callee(definition.methods.prompt as never, {
     state: PromptState as never,
     init: ({ text, result }: { text: string; result?: Schema.Json }) => ({ text, seen: 0, result: result ?? null, sent: text, started: 0 }),
     uses,
@@ -347,9 +347,9 @@ export function harness(options: { readonly as?: Harness.HarnessDefinition<any> 
     on: {
       start: (c: Ctx) => {
         // steering some prompt already took is not given again
-        const steers = c.scope.harness.steers, from = steeringStart(c.scope.harness)
+        const steers = c.provided.harness.steers, from = steeringStart(c.provided.harness)
         const text = [c.state.text, ...steers.slice(from).map((s) => `[steering] ${s}`)].join("\n\n")
-        const run = { conversation: conversationOf(c.self), system: c.scope.harness.instructions, prompt: text, ...(c.state.result === null ? {} : { result: c.state.result }) }
+        const run = { conversation: conversationOf(c.self), system: c.provided.harness.instructions, prompt: text, ...(c.state.result === null ? {} : { result: c.state.result }) }
         return { state: { ...c.state, seen: steers.length, sent: text, started: steers.length, from }, do: [c.call("run", run)] }
       },
       yielded: {
@@ -362,16 +362,16 @@ export function harness(options: { readonly as?: Harness.HarnessDefinition<any> 
         run: (c: Ctx & Done) => c.input.ok
           // (the transcript records what the session was given; `steered` counts what reached it, so steering
           // that came too late stays for the next prompt)
-          ? [c.succeed({ text: c.input.result!.text, turns: c.input.result!.turns, transcript: [{ role: "user", text: c.state.sent }, ...c.input.result!.transcript], ...(c.input.result!.data === undefined ? {} : { data: c.input.result!.data }), steered: c.state.started + (c.input.result!.steered ?? 0), from: fromOf(c.state, c.scope.harness.steers) })]
+          ? [c.succeed({ text: c.input.result!.text, steps: c.input.result!.steps, transcript: [{ role: "user", text: c.state.sent }, ...c.input.result!.transcript], ...(c.input.result!.data === undefined ? {} : { data: c.input.result!.data }), steered: c.state.started + (c.input.result!.steered ?? 0), from: fromOf(c.state, c.provided.harness.steers) })]
           : [c.fail(c.input.error ?? "model failed")]
       }
     }
   } as never)
-  const compact = invocation(definition.methods.compact as never, {
+  const compact = callee(definition.methods.compact as never, {
     uses,
     children: { run: one(Run) },
     on: {
-      start: (c: Ctx) => [c.call("run", { conversation: conversationOf(c.self), system: c.scope.harness.instructions, prompt: "/compact" })],
+      start: (c: Ctx) => [c.call("run", { conversation: conversationOf(c.self), system: c.provided.harness.instructions, prompt: "/compact" })],
       done: { run: (c: Ctx & Done) => [c.input.ok ? c.succeed(c.input.result!.text) : c.fail("model failed")] }
     }
   } as never)
@@ -386,18 +386,18 @@ export function harness(options: { readonly as?: Harness.HarnessDefinition<any> 
       prompt,
       compact,
       steer: ({ state, argument, serving }: { state: RootState; argument: { text: string }; serving: Serving }) => ({ state: steered(state, argument.text, serving) }),
-      abort: ({ state, serving, interrupt }: { state: RootState; serving: Serving; interrupt: (h: unknown) => unknown }) =>
-        ({ state: aborted(state, serving), do: Object.values(serving.prompt).map((h) => interrupt(h)) }),
+      interrupt: ({ state, serving, interrupt }: { state: RootState; serving: Serving; interrupt: (h: unknown) => unknown }) =>
+        ({ state: interruptedAll(state, serving), do: Object.values(serving.prompt).map((h) => interrupt(h)) }),
       history: ({ state, succeed }: { state: RootState; succeed: (r: unknown) => unknown }) => [succeed(state.history)]
     },
     on: {
-      served: {
-        // as the native harness: steering is dropped up to where prompts read it once none is open,
+      ended: {
+        // as the loop harness: steering is dropped up to where prompts read it once none is open,
         // and what a compaction did not see is kept after its summary
         prompt: ({ state, input, serving }: { state: RootState; input: Outcome<Harness.Reply>; serving: Serving }) =>
-          ({ state: servedPrompt(state, input, serving) }),
+          ({ state: endedPrompt(state, input, serving) }),
         compact: ({ state, input, serving }: { state: RootState; input: Outcome<string>; serving: Serving }) =>
-          ({ state: servedCompact(state, input, serving) })
+          ({ state: endedCompact(state, input, serving) })
       }
     }
   } as never) as never

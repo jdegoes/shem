@@ -26,17 +26,17 @@ so (see `src/shem-golem.ts` and decision 145):
 
 ```ts
 // src/main.ts
-import { serve } from "./shem-golem.js"
+import { host } from "./shem-golem.js"
 import { counter, desk, price } from "./app.js"
 
-serve({ actors: [counter, desk], functions: price })
+host({ actors: [counter, desk], functions: price })
 ```
 
-`serve`'s types check that `functions` implements every function the
+`host`'s types check that `functions` implements every function the
 actors call and needs at most Golem's host services (`RetryClient`,
 `QuotaClient`, ...; provide others, such as `budget`, first). Actors they
-create may live in another component (`src/serve-types.ts` holds the
-checks), and that a native harness's tool checks hold (no name used
+create may live in another component (`src/host-types.ts` holds the
+checks), and that a loop harness's tool checks hold (no name used
 twice, no tool bound to an actor whose method is not the tool's).
 
 Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
@@ -51,8 +51,8 @@ whole application (`src/cards.ts`): it may read `GOLEM_AGENT_ID`, invoke
 by (and itself, for timers), invoke the function worker only if it calls
 functions, and push to inboxes only if it streams. One actor cannot know
 who will call it, but the application can: its callers are the
-implementations that request or create it. A forgotten call
-(`.forget()`, with no child to await it) is not among an actor's
+implementations that request or create it. A triggered call
+(`.trigger()`, with no child to await it) is not among an actor's
 requirements: a component lists the types such calls reach (`reaches` in
 `scripts/cards.ts`), or Golem denies them. `npm run cards` prints the
 cards for `golem.yaml`; `test.sh` fails if they are stale. Verified on a
@@ -66,9 +66,9 @@ call (a card per worker, in `golem.yaml`), not one Shem can derive.
 ## Several components
 
 Every Shem actor agent has the same shape (`Shem<Name>`, id `{ key }`,
-`deliver`), so a component reaches actors of types served elsewhere by
+`deliver`), so a component reaches actors of types hosted elsewhere by
 name, and ids stay location transparent. Each component serving Shem
-names its helper agents with a `scope` (`serve({ actors, scope: "other" })`
+names its helper agents with a `scope` (`host({ actors, scope: "other" })`
 gives `ShemOtherCall`, `ShemOtherFunction`, `ShemOtherInbox`). This app's
 `other/` component serves a `relay` that calls the main component's
 `counter`; the `cross-component` check covers it. It also serves a
@@ -87,13 +87,13 @@ per component and shares the root `package.json`.
 Each function call runs in its own `ShemFunction` worker agent (Effects and
 streaming functions alike, through Shem's `executeCall`), so its `functions`
 Layer is built per call: keep state in actors or Golem services, not in a
-function's Layer. Its build may not fail (`serve` takes a Layer with no
+function's Layer. Its build may not fail (`host` takes a Layer with no
 error, where Cloudflare's and Cluster's take one that may fail): provide a
 failing one's error before. Through a helper generic over the whole actor
-list (`<As extends ReadonlyArray<AnyActorImpl>>`) `serve`'s checks read
-nothing (TypeScript reads the list's needs through its constraint): call
-`serve` with the list itself (Cloudflare's and Cluster's refuse such a
-helper outright). A harness runs here: its model turns are streaming
+list (`<As extends ReadonlyArray<AnyActorImpl>>`) `host`'s checks read
+nothing (TypeScript reads the list's requirements through its constraint): call
+`host` with the list itself (Cloudflare's and Cluster's refuse such a
+helper outright). A harness runs here: its model steps are streaming
 function calls (the `harness` check). A harness with a workspace uses
 `Workspace.files`, whose files are the workspace agent's state (no shell
 runs in a component): the `scribe` and `workspace` checks.
@@ -162,22 +162,22 @@ golem server run --clean -Y   # in another terminal
 script uses). It forces a full build (the copied Shem changes without the
 components' sources changing). Start the server with `--clean` after
 changing the application: an agent keeps the component revision it was
-created at, so a singleton (`upsert:`) from an earlier run would keep
+created at, so a singleton (`arg:`) from an earlier run would keep
 running old code. Agents keyed by the run (counters, relays, harness
 sessions) are fresh every run.
 
 ```sh
 golem agent invoke -L 'ShemCall("c1")' \
-  invoke counter 'upsert:{"start":5}' next ''
+  invoke counter 'arg:{"start":5}' next ''
 # "{\"_tag\":\"Success\",\"value\":6}"
 golem agent invoke -L 'ShemCall("c2")' \
-  stream ticker 'upsert:' count '{"to":3}'
+  stream ticker 'arg:' count '{"to":3}'
 # one line per element as it arrives, then the exit
 ```
 
 ## Calls from outside, over HTTP
 
-`serve({ ..., http: "/shem" })` adds the `ShemHttp` router, serving
+`host({ ..., http: "/shem" })` adds the `ShemHttp` router, serving
 Shem's `Http.handler` routes (`POST /shem/<actor>/<key>/<method>`). A
 literal mount path is checked when compiled, as Golem's `Http.mount`
 checks it, without `{variable}` segments, which a router cannot mount; a
@@ -208,7 +208,7 @@ an ephemeral router (`golem agent invoke ... stream` is live).
   to a call's input or inbox agent after the end stays in that agent's
   state, unread.
 - Keys from outside are respelled canonically, using the definition for
-  actor types served here and the key's JSON for types served by
+  actor types hosted here and the key's JSON for types hosted by
   another component.
 
 ## Not yet
@@ -221,18 +221,18 @@ an ephemeral router (`golem agent invoke ... stream` is live).
   its component serves, and cannot tell whether a created id exists: for
   another component's actors, and for a `create:` id never created, what
   `Http.handler` answers 404 or 400 comes back 409 (interrupted).
-- Two actor types whose agent names are one cannot be served by one app.
+- Two actor types whose agent names are one cannot be hosted by one app.
   Golem compares agent names in kebab-case, a run of capitals one word, so
   `counter` and `Counter`, `my-x` and `myX`, and `abc`, `ABC` and `a-b-c`
-  are each one name. `serve` refuses them in one component, and refuses an
+  are each one name. `host` refuses them in one component, and refuses an
   actor type whose agent name is a helper agent's (`call`, `function`,
   `inbox`, `function-input`, `http`; `other-call` under `scope: "other"`).
   The router answers 404 for a name it does not serve whose agent name is
-  a served type's or a helper's. `scripts/names-check.ts` checks these
+  a hosted type's or a helper's. `scripts/names-check.ts` checks these
   when `test.sh` runs, before deploying. Across components, nothing checks.
 - Golem takes agent ids of at most 512 bytes. An actor whose key would make
   a longer one (a constructor argument of a few hundred characters, such as
-  a harness's instructions) is served by an agent keyed `h:` and the key's
+  a harness's instructions) is hosted by an agent keyed `h:` and the key's
   SHA-256; every wire to it carries the whole key, which the agent keeps in
   its state. Shorter keys are agent keys as they are (the `long-key` checks).
   A wire Golem still refuses is logged and dropped, and an invocation it

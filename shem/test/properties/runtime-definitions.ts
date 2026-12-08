@@ -30,7 +30,7 @@
  * registered definition's types ever reaches the caller as the other's.
  *
  * Actor requests (pass 120): an actor's child may name another definition of a registered actor type's name ("calls to
- * other actors by id are not needs"), which compiles on every provider. A provider's host decodes what comes back through
+ * other actors by id are not requirements"), which compiles on every provider. A provider's host decodes what comes back through
  * the caller's child's Schemas and what the caller sends through the callee's (host.ts `receive`): an end that does not
  * decode ends the request interrupted, an element that does not decode is dropped, an argument that does not decode
  * ends the call interrupted. TestRuntime decoded through the callee's Schemas only, and the receiving turn crashed.
@@ -39,7 +39,7 @@
  * `many`, a `modes` case) and how the callee ends (success or failure). 8 x 3 x 2 = 48 cases, each run on memory and on
  * TestRuntime. The oracle: TestRuntime answers what memory answers.
  * Creations (pass 120): `Child.one(Actor.create(B2))` with another definition B1 of the name registered. A creation is a
- * need, so on a provider the types refuse it; TestRuntime keeps no actor types, and handed B1's `init` the value B2's
+ * requirement, so on a provider the types refuse it; TestRuntime keeps no actor types, and handed B1's `init` the value B2's
  * constructor took (T1). At run time a provider's host decodes the constructor argument through B1's Schema (here the
  * implementations are built loosely, so memory runs it). Dimensions: the creating child's definition beside the registered one (the same object; another of
  * the same meaning; its constructor differs; its constructor is wider, so the value does not fit the registered one; its
@@ -79,8 +79,8 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.gen(fun
   const first = cs.timing === "registered first"
   if (first) rt.register(reg)
   const loose = rt as unknown as Loose
-  // (an upsert id: one that needs no registration to be made)
-  const id = Actor.upsert(Reg)(0)
+  // (an argument id: one that needs no registration to be made)
+  const id = Actor.idFor(Reg)(0)
   let refused = false, answered: unknown, got = false
   try {
     if (cs.entry === "create") { const make = loose.create(c.d); if (!first) rt.register(reg); make(c.make); rt.run(); got = true; answered = 0 }
@@ -126,13 +126,13 @@ const provided: Record<FnCase["relation"], { readonly f: Fn.Definition<any>; rea
 const Caller = Actor.define("prdefsc", { methods: { go: { result: Schema.Number } } })
 const answer = (input: { readonly ok: boolean; readonly result?: number }) => input.ok && input.result !== undefined ? input.result : -1
 const callers2: Record<FnCase["site"], Actor.AnyImplementation<typeof Caller>> = {
-  "one": Actor.implement(Caller)({ methods: { go: Child.invocation(Caller.methods.go, {
+  "one": Actor.implement(Caller)({ methods: { go: Child.callee(Caller.methods.go, {
     children: { f: Child.one(Req) },
     on: { start: ({ call }) => [call("f", 1)], done: { f: ({ input, succeed }) => [succeed(answer(input))] } } }) } }),
-  "many": Actor.implement(Caller)({ methods: { go: Child.invocation(Caller.methods.go, {
+  "many": Actor.implement(Caller)({ methods: { go: Child.callee(Caller.methods.go, {
     children: { f: Child.many(Req) },
     on: { start: ({ call }) => [call("f", 1)], done: { f: ({ input, succeed }) => [succeed(answer(input))] } } }) } }),
-  "modes case": Actor.implement(Caller)({ methods: { go: Child.invocation(Caller.methods.go, {
+  "modes case": Actor.implement(Caller)({ methods: { go: Child.callee(Caller.methods.go, {
     children: { m: Child.modes({ f: Req }) },
     on: { start: ({ enter }) => [enter("m", "f", 1)], done: { m: ({ input, succeed }) => [succeed(answer(input))] } } }) } })
 }
@@ -146,7 +146,7 @@ const runFnCase = (cs: FnCase): Failure | undefined => {
     const rt = new TestRuntime()
     if (cs.order === "registered first") loose(rt.register(callers2[cs.site])).provide(p.f, run)
     else loose(rt).provide(p.f, run).register(callers2[cs.site])
-    const h = rt.invoke(Actor.upsert(Caller)(), Caller.methods.go, undefined); rt.run()
+    const h = rt.invoke(Actor.idFor(Caller)(), Caller.methods.go, undefined); rt.run()
     heard = rt.inbox.find((l) => l.startsWith(`${h.id} `))
   } catch (e) { if (/different definition/.test(String(e))) refused = true; else return fail(`threw another error: ${String(e)}`) }
   if (p.same) {
@@ -162,7 +162,7 @@ interface ReqCase { readonly relation: typeof REQ_RELATIONS[number]; readonly si
 const N = Schema.Number, S = Schema.String
 const Callee = Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, yields: N, receives: N } } })
 // (yields its argument, then ends on the element it hears: 0 fails, another succeeds with it + 40; or after 50 ms, -1)
-const callee = Actor.implement(Callee)({ methods: { go: Child.invocation(Callee.methods.go, {
+const callee = Actor.implement(Callee)({ methods: { go: Child.callee(Callee.methods.go, {
   children: { t: Child.one(Timer.Sleep) },
   on: {
     start: ({ state, emit, call }) => [emit(state), call("t", { millis: 50 })],
@@ -187,11 +187,11 @@ const summary = (n: number, input: { readonly ok: boolean; readonly result?: unk
 /** The requester for a case (built loosely: each view's types differ by design, and the oracle compares values). */
 const requesterOf = (cs: ReqCase): Actor.AnyImplementation<typeof Requester> => {
   const v = views[cs.relation]
-  const L = Child as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly modes: (x: unknown) => unknown; readonly request: (m: unknown, o: unknown) => unknown; readonly invocation: (m: unknown, o: unknown) => unknown }
-  const req = L.request((v.d.methods as Record<string, unknown>).go, { on: { start: ({ callee: h, send }: any) => [send(h, v.element(cs.ending))] } })
-  const to = Actor.upsert(Callee)()
+  const L = Child as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly modes: (x: unknown) => unknown; readonly caller: (m: unknown, o: unknown) => unknown; readonly callee: (m: unknown, o: unknown) => unknown }
+  const req = L.caller((v.d.methods as Record<string, unknown>).go, { on: { start: ({ callee: h, send }: any) => [send(h, v.element(cs.ending))] } })
+  const to = Actor.idFor(Callee)()
   const children = cs.site === "one" ? { c: L.one(req) } : cs.site === "many" ? { c: L.many(req) } : { c: L.modes({ q: req }) }
-  return (Actor.implement(Requester) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Requester>)({ methods: { go: L.invocation(Requester.methods.go, {
+  return (Actor.implement(Requester) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Requester>)({ methods: { go: L.callee(Requester.methods.go, {
     state: Schema.Number, init: () => 0, children,
     on: {
       start: ({ call, enter }: any) => [cs.site === "modes case" ? enter("c", "q", v.argument, to) : call("c", v.argument, to)],
@@ -209,7 +209,7 @@ const runReqCase = (cs: ReqCase): Effect.Effect<Failure | undefined> => Effect.g
     Effect.timeout("5 seconds"), Effect.provide(hosted(requester, callee)), Effect.exit)
   if (!Exit.isSuccess(memory)) return fail(`on memory the call failed: ${String(memory.cause).split("\n")[0]}`)
   const rt = new TestRuntime().register(requester).register(callee)
-  const h = rt.invoke(Actor.upsert(Requester)(), Requester.methods.go, undefined); rt.run(); rt.advance(100)
+  const h = rt.invoke(Actor.idFor(Requester)(), Requester.methods.go, undefined); rt.run(); rt.advance(100)
   const heard = rt.inbox.filter((l) => l.startsWith(`${h.id} `)).map((l) => l.slice(h.id.length + 1))
   return JSON.stringify(heard) === JSON.stringify([`= ${JSON.stringify(memory.value)}`]) ? undefined : fail(`memory answered ${JSON.stringify(memory.value)}, TestRuntime ${JSON.stringify(heard)}`)
 }).pipe(Effect.catchCause((cause) => Effect.succeed(fail(`the case failed: ${String(cause).split("\n")[0]}`))))
@@ -228,10 +228,10 @@ const makers: Record<CreateCase["relation"], { readonly d: Actor.Definition<"prd
 const Creator = Actor.define("prdefsk", { methods: { go: { result: Schema.String } } })
 const creatorOf = (cs: CreateCase): Actor.AnyImplementation<typeof Creator> => {
   const m = makers[cs.relation]
-  const L = Child as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly modes: (x: unknown) => unknown; readonly invocation: (m: unknown, o: unknown) => unknown }
+  const L = Child as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly modes: (x: unknown) => unknown; readonly callee: (m: unknown, o: unknown) => unknown }
   const create = Actor.create(m.d) as unknown
   const children = { c: cs.site === "one" ? L.one(create) : cs.site === "many" ? L.many(create) : L.modes({ q: create }), g: L.one(Made.methods.get) }
-  return (Actor.implement(Creator) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Creator>)({ methods: { go: L.invocation(Creator.methods.go, {
+  return (Actor.implement(Creator) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Creator>)({ methods: { go: L.callee(Creator.methods.go, {
     children,
     on: {
       start: ({ call, enter }: any) => [cs.site === "modes case" ? enter("c", "q", m.make) : call("c", m.make)],
@@ -248,7 +248,7 @@ const runCreateCase = (cs: CreateCase): Effect.Effect<Failure | undefined> => Ef
     Effect.timeout("5 seconds"), Effect.provide(hosted(creator, made)), Effect.exit)
   if (!Exit.isSuccess(memory)) return fail(`on memory the call failed: ${String(memory.cause).split("\n")[0]}`)
   const rt = new TestRuntime().register(creator).register(made)
-  const h = rt.invoke(Actor.upsert(Creator)(), Creator.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Creator)(), Creator.methods.go, undefined); rt.run()
   const heard = rt.inbox.filter((l) => l.startsWith(`${h.id} `)).map((l) => l.slice(h.id.length + 1))
   return JSON.stringify(heard) === JSON.stringify([`= ${JSON.stringify(memory.value)}`]) ? undefined : fail(`memory answered ${JSON.stringify(memory.value)}, TestRuntime ${JSON.stringify(heard)}`)
 }).pipe(Effect.catchCause((cause) => Effect.succeed(fail(`the case failed: ${String(cause).split("\n")[0]}`))))

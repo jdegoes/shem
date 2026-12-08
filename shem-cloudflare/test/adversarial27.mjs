@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV27-CF1: a self-call made at the actor's root (a one-turn method's call into a root slot) puts two
 // root children under one handle: the request node [p, ""] and the callee's invocation [approve, h].
 // succeedFor(h) (the guide's approval pattern) goes through the engine's holderOf, whose childByHandle
@@ -27,13 +27,13 @@ const appr = Actor.implement(Appr)({
   children: { p: Child.one(Appr.methods.approve) },
   on: { done: { p: ({ input }) => ({ state: input.ok ? input.result : -1, do: [] }) } },
   methods: {
-    approve: Child.invocation(Appr.methods.approve, {}),
+    approve: Child.callee(Appr.methods.approve, {}),
     go: ({ call, self }) => [call("p", undefined, self)],
     decide: ({ serving, argument, succeedFor }) => Object.values(serving.approve).map((h) => succeedFor(h, argument)),
     get: ({ state, serving, succeed }) => [succeed({ got: state, open: Object.keys(serving.approve).length })]
   }
 })
-const { ShemActor, worker } = serve({ actors: [appr] })
+const { ShemActor, worker } = host({ actors: [appr] })
 export { ShemActor }
 export default worker
 `
@@ -59,7 +59,7 @@ const post = async (path, body) => {
 
 try {
   await check("ADV27-CF1 succeedFor on an invocation an actor serves to its own root-level request ends it (the request hears done)", async () => {
-    const at = `/appr27cf/${encodeURIComponent("upsert:")}`
+    const at = `/appr27cf/${encodeURIComponent("arg:")}`
     const go = await post(`${at}/go`)
     const decide = await post(`${at}/decide`, "42")
     await new Promise((r) => setTimeout(r, 200))

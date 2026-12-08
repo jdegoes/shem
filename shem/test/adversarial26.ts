@@ -39,7 +39,7 @@ const adv261 = check("ADV26-1 TestRuntime: a start that throws in a linked child
     return yield* Effect.exit(Effect.timeout(c.ok(), "1 second"))
   }).pipe(Effect.provide(ShemProvider.host(linked1).pipe(Layer.provide(Fn.implement(Echo1)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(linked1).provide(Echo1, (n) => ({ ok: true, result: n }))
-  const h = rt.invoke(Actor.upsert(Linked1)(), Linked1.methods.ok, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Linked1)(), Linked1.methods.ok, undefined); rt.run()
   assert.deepEqual({ memory: Exit.isSuccess(onMemory) ? onMemory.value : String(onMemory), inbox: rt.inbox }, { memory: 7, inbox: [`${h.id} = 7`] })
 }) as never)
 
@@ -53,14 +53,14 @@ const adv261 = check("ADV26-1 TestRuntime: a start that throws in a linked child
 const Svc2 = Actor.define("svc262", { methods: { hold: { result: Schema.Number }, count: { result: Schema.Number } } })
 const svc2 = Actor.implement(Svc2)({
   methods: {
-    hold: Child.invocation(Svc2.methods.hold, {}),
+    hold: Child.callee(Svc2.methods.hold, {}),
     count: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)]
   }
 })
 const Caller2 = Actor.define("caller262", { methods: { go: {} } })
 const caller2 = Actor.implement(Caller2)({
-  children: { p: Child.one(Child.request(Svc2.methods.hold, { on: { start: () => { throw new Error("bang") } } })) },
-  methods: { go: ({ call }) => [call("p", undefined, Actor.upsert(Svc2)())] }
+  children: { p: Child.one(Child.caller(Svc2.methods.hold, { on: { start: () => { throw new Error("bang") } } })) },
+  methods: { go: ({ call }) => [call("p", undefined, Actor.idFor(Svc2)())] }
 })
 const adv262 = check("ADV26-2 TestRuntime: a request whose opening turn crashes at the actor's root is ended at its callee, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
@@ -71,8 +71,8 @@ const adv262 = check("ADV26-2 TestRuntime: a request whose opening turn crashes 
     return yield* Effect.timeout(s.count(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller2).pipe(Layer.provideMerge(ShemProvider.host(svc2)), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller2).register(svc2)
-  rt.invoke(Actor.upsert(Caller2)(), Caller2.methods.go, undefined); rt.run()
-  const h = rt.invoke(Actor.upsert(Svc2)(), Svc2.methods.count, undefined); rt.run()
+  rt.invoke(Actor.idFor(Caller2)(), Caller2.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Svc2)(), Svc2.methods.count, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, count: rt.inbox.find((l) => l.startsWith(h.id)) }, { memory: 0, count: `${h.id} = 0` })
 }) as never)
 
@@ -91,11 +91,11 @@ const adv262 = check("ADV26-2 TestRuntime: a request whose opening turn crashes 
 const Self3 = Actor.define("self263", { methods: { go: {}, hold: {}, count: { result: Schema.Number } } })
 const self3 = Actor.implement(Self3)({
   methods: {
-    go: Child.invocation(Self3.methods.go, {
+    go: Child.callee(Self3.methods.go, {
       children: { p: Child.one(Self3.methods.hold) },
       on: { start: ({ call, self }) => [call("p", undefined, self as never)] }
     }),
-    hold: Child.invocation(Self3.methods.hold, {}),
+    hold: Child.callee(Self3.methods.hold, {}),
     count: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)]
   }
 })
@@ -110,7 +110,7 @@ const adv263 = check("ADV26-3 memory (ActorHost) and TestRuntime: interrupting a
     return [before, yield* Effect.timeout(c.count(), "1 second")]
   }).pipe(Effect.provide(ShemProvider.host(self3).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(self3)
-  const id = Actor.upsert(Self3)()
+  const id = Actor.idFor(Self3)()
   const g = rt.invoke(id, Self3.methods.go, undefined); rt.run()
   const b = rt.invoke(id, Self3.methods.count, undefined); rt.run()
   rt.interrupt(g); rt.run()
@@ -134,7 +134,7 @@ const adv264 = check("ADV26-4 TestRuntime: a method's result reaches its caller 
     return yield* Effect.timeout(c.get(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(users4).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(users4)
-  const h = rt.invoke(Actor.upsert(Users4)(), Users4.methods.get, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Users4)(), Users4.methods.get, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox }, { memory: { name: "ann" }, inbox: [`${h.id} = {"name":"ann"}`] })
 }) as never)
 
@@ -144,7 +144,7 @@ const adv264 = check("ADV26-4 TestRuntime: a method's result reaches its caller 
 // (`ActorHost.receive`: `decodeWith(method.schemas.receives, ...)`).
 const Sink5 = Actor.define("sink265", { methods: { put: { receives: Schema.Struct({ n: Schema.Number }), result: Schema.String } } })
 const sink5 = Actor.implement(Sink5)({
-  methods: { put: Child.invocation(Sink5.methods.put, { on: { received: ({ input, succeed }) => [succeed(Object.keys(input.value).join(","))] } }) }
+  methods: { put: Child.callee(Sink5.methods.put, { on: { received: ({ input, succeed }) => [succeed(Object.keys(input.value).join(","))] } }) }
 })
 const adv265 = check("ADV26-5 TestRuntime: an element a client sends reaches the method through its Schema (an undeclared key is dropped), as on memory", Effect.gen(function* () {
   const el = { n: 1, extra: true }
@@ -154,7 +154,7 @@ const adv265 = check("ADV26-5 TestRuntime: an element a client sends reaches the
     return yield* Effect.timeout(Effect.flip(Effect.forever(pull)), "1 second")
   }).pipe(Effect.scoped, Effect.provide(ShemProvider.host(sink5).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(sink5)
-  const h = rt.invoke(Actor.upsert(Sink5)(), Sink5.methods.put, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Sink5)(), Sink5.methods.put, undefined); rt.run()
   rt.send(h, el); rt.run()
   assert.deepEqual({ memory: String((onMemory as { value?: unknown }).value ?? onMemory), inbox: rt.inbox }, { memory: "n", inbox: [`${h.id} = "n"`] })
 }) as never)
@@ -170,8 +170,8 @@ const adv265 = check("ADV26-5 TestRuntime: an element a client sends reaches the
 const Self6 = Actor.define("self266", { methods: { nums: { yields: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
 const self6 = Actor.implement(Self6)({
   methods: {
-    nums: Child.invocation(Self6.methods.nums, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
-    go: Child.invocation(Self6.methods.go, {
+    nums: Child.callee(Self6.methods.nums, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
+    go: Child.callee(Self6.methods.go, {
       state: Schema.Array(Schema.Number), init: () => [],
       children: { p: Child.one(Self6.methods.nums) },
       on: {
@@ -188,7 +188,7 @@ const adv266 = check("ADV26-6 memory (ActorHost): a method an actor calls on its
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(self6).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(self6)
-  const h = rt.invoke(Actor.upsert(Self6)(), Self6.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Self6)(), Self6.methods.go, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox }, { memory: [1, 2, 3], inbox: [`${h.id} = [1,2,3]`] })
 }) as never)
 
@@ -203,9 +203,9 @@ const adv266 = check("ADV26-6 memory (ActorHost): a method an actor calls on its
 const Self7 = Actor.define("self267", { methods: { echo: { receives: Schema.Number, result: Schema.Number }, go: { result: Schema.Number } } })
 const self7 = Actor.implement(Self7)({
   methods: {
-    echo: Child.invocation(Self7.methods.echo, { on: { received: ({ input, succeed }) => [succeed(input.value * 10)] } }),
-    go: Child.invocation(Self7.methods.go, {
-      children: { p: Child.one(Child.request(Self7.methods.echo, { on: { start: ({ callee, send }) => [send(callee, 4)] } })) },
+    echo: Child.callee(Self7.methods.echo, { on: { received: ({ input, succeed }) => [succeed(input.value * 10)] } }),
+    go: Child.callee(Self7.methods.go, {
+      children: { p: Child.one(Child.caller(Self7.methods.echo, { on: { start: ({ callee, send }) => [send(callee, 4)] } })) },
       on: {
         start: ({ call, self }) => [call("p", undefined, self as never)],
         done: { p: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
@@ -219,7 +219,7 @@ const adv267 = check("ADV26-7 TestRuntime: an element a node sends on a self-cal
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(self7).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(self7)
-  const h = rt.invoke(Actor.upsert(Self7)(), Self7.methods.go, undefined); rt.run()
+  const h = rt.invoke(Actor.idFor(Self7)(), Self7.methods.go, undefined); rt.run()
   assert.deepEqual({ memory: onMemory, inbox: rt.inbox }, { memory: 40, inbox: [`${h.id} = 40`] })
 }) as never)
 

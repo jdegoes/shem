@@ -27,15 +27,15 @@ const desk = Actor.implement(Desk)({
     waiting: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)],
     heard: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { wait: ({ state, input }) => ({ state: [...state, input.ok ? "ok" : input.interrupted ? "interrupted" : "failed"] }) } }
+  on: { ended: { wait: ({ state, input }) => ({ state: [...state, input.ok ? "ok" : input.interrupted ? "interrupted" : "failed"] }) } }
 })
 const Caller = Actor.define("desk-pc-caller", { methods: { ask: { argument: { item: Schema.String }, result: Schema.String } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    ask: Child.invocation(Caller.methods.ask, {
+    ask: Child.callee(Caller.methods.ask, {
       children: { q: Child.one(Desk.methods.quote) },
       on: {
-        start: ({ state, call }) => [call("q", state, Actor.upsert(Desk)())],
+        start: ({ state, call }) => [call("q", state, Actor.idFor(Desk)())],
         done: { q: ({ input, succeed }) => [succeed(input.ok ? `price ${input.result}` : `refused ${String(input.error)}`)] }
       }
     })
@@ -53,7 +53,7 @@ const until = <A>(probe: Effect.Effect<A, unknown, any>, done: (a: A) => boolean
 })
 const program = Effect.gen(function* () {
   const d = Actor.client(Desk)()
-  // P. park: open past its turn, ended by a later turn; its caller's interruption heard by on.served
+  // P. park: open past its turn, ended by a later turn; its caller's interruption heard by on.ended
   const f = yield* Effect.forkChild(d.wait())
   yield* until(d.waiting(), (n) => n === 1)
   assert.equal(yield* d.open(), 1)

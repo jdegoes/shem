@@ -1,9 +1,9 @@
 // Adversarial compile-time checks, pass 89: type-safety holes an adversarial read found (decision 272).
 // Type-only: every check is inside a function never called. Each line marked "rejects a correct program" fails to
 // compile while the hole is open; each `@ts-expect-error` is unused while it is open.
-// (1: the harness bookkeeping helpers decision 271 exports from `Harness` (`servedPrompt`, `servedCompact`,
+// (1: the harness bookkeeping helpers decision 271 exports from `Harness` (`endedPrompt`, `endedCompact`,
 // `aborted`) return their argument's own type `S`, though they delete its steering marks and compaction lists
-// (`withoutMarks`, `withoutLists`, cast `as S`), and `servedPrompt` takes `{ ok: true }` without the `result` it
+// (`withoutMarks`, `withoutLists`, cast `as S`), and `endedPrompt` takes `{ ok: true }` without the `result` it
 // reads (`input.result!.transcript`): a state whose `taken` is required reads a number that is gone, and a
 // success without its reply compiles and throws a TypeError.
 // 2: `Invocation.attach(D)` takes only `Receipt<SignatureOf<D["methods"][keyof D["methods"]]>>`, which a receipt
@@ -17,12 +17,12 @@ import * as Bookkeeping from "../src/shem/internal/bookkeeping.js"
 // 1. The bookkeeping helpers (decision 272: no longer exported from `Harness`, and typed as they behave)
 export const bookkeeping89 = (serving: Bookkeeping.Serving) => {
   // @ts-expect-error the helpers are internal: `Harness` exports none of them
-  Harness.aborted
-  const s = Bookkeeping.aborted({ history: [], steers: ["a"], taken: 3 as number }, serving)
-  // @ts-expect-error `aborted` deletes `taken`: it is absent, not a number
+  Harness.interruptedAll
+  const s = Bookkeeping.interruptedAll({ history: [], steers: ["a"], taken: 3 as number }, serving)
+  // @ts-expect-error `interruptedAll` deletes `taken`: it is absent, not a number
   const n: number = s.taken
-  // @ts-expect-error a prompt that succeeded carries its reply, whose transcript `servedPrompt` reads
-  const t = Bookkeeping.servedPrompt({ history: [], steers: [] }, { ok: true, key: "k" }, serving)
+  // @ts-expect-error a prompt that succeeded carries its reply, whose transcript `endedPrompt` reads
+  const t = Bookkeeping.endedPrompt({ history: [], steers: [] }, { ok: true, key: "k" }, serving)
   return [n, t]
 }
 

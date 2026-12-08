@@ -3,17 +3,17 @@
 // none lost, none twice, in any order).
 //
 // The actors are delivery.ts's `makeDefinitions` (`ordrecv`, `ordsend`, `ordcallee`, `ordback`), which the repo's
-// app does not serve (test.sh's app stays as it is): they are served by a COPY of this app, deployed under another
+// app does not host (test.sh's app stays as it is): they are hosted by a COPY of this app, deployed under another
 // app name and HTTP domain. To deploy it (from code/shem-golem; minutes):
 //
 //   C=<scratch>/golem-copy; rsync -a --exclude golem-temp --exclude other ./ $C/; cd $C
-//   rm -f "$C"/src/serve*-types.ts "$C"/src/app.ts "$C"/package-lock.json
+//   rm -f "$C"/src/host*-types.ts "$C"/src/app.ts "$C"/package-lock.json
 //   # package.json: "shem": "file:<abs>/code/shem", and the cards script's esbuild path made absolute
 //   # src/ordering.ts: `import { Schema } from "effect"; import { Actor, Child, Timer } from "shem"`, then
 //   #   delivery.ts's makeDefinitions (verbatim), then
 //   #   export const orderingActors = [d.recv, d.send, d.backRecv, d.backer] where d = makeDefinitions(Schema, Actor, Child, Timer)
 //   # src/actors.ts: export { orderingActors as mainActors } from "./ordering.js"
-//   # src/main.ts:   (serve as any)({ actors: mainActors, http: "/shem" })   (the definitions are untyped)
+//   # src/main.ts:   (host as any)({ actors: mainActors, http: "/shem" })   (the definitions are untyped)
 //   # scripts/cards.ts: cards([{ component: "shemgolem108:effect-main", actors: mainActors }])
 //   # golem.yaml: app: shemgolem108; one component shemgolem108:effect-main (dir ""); httpApi domain
 //   #   shem108.localhost:9006; `agents:` replaced by `npm run cards`'s output
@@ -24,11 +24,11 @@
 // What it checks, per (sender, receiver) pair, by delivery.ts's rules, in any order:
 //
 // - main: `ordsend.go` (invoked through the ShemCall waiter, `golem agent invoke`) sends `ordrecv` a plan of turns of
-//   forgotten requests, awaited requests, replies, emitting requests and durable timers whose end forgets; meanwhile
-//   Effect code outside Golem (Shem's Http.provider over the copy's ShemHttp router) calls, triggers and schedules
+//   triggered requests, awaited requests, replies, emitting requests and durable timers whose end triggers; meanwhile
+//   Effect code outside Golem (Shem's Http.provider over the copy's ShemHttp router) calls, triggers and triggerAts
 //   `ordrecv.mark`. The receiver's log must hold `snd:0..n-1` once each (n = the plan's sends), each reply once, each
 //   emitting child's elements 0,1,2 and its end; Effect code's sends once each;
-// - callee: `ordback.ask` makes `ordcallee.back` send its caller forgotten requests, requests and elements in the
+// - callee: `ordback.ask` makes `ordcallee.back` send its caller triggered requests, requests and elements in the
 //   turns its plan lists, then a reply or a failure; the caller's log must hold each of those once;
 // - restart (properties-restarts.mjs, or SHEM_GOLEM_ORDERING_PART=restart): the same two, with the sender, the
 //   receiver, the callee or the caller agent crashed (`golem agent simulate-crash`) or interrupted and resumed
@@ -133,14 +133,14 @@ const restart = async (how, receiver, sender) => {
 
 // ---------------------------------------------------------------- main: the handler sender and Effect code to one receiver
 
-const HKINDS = ["forget", "request", "reply", "emit", "timer"]
-const FXKINDS = ["none", "call", "trigger", "schedule-past", "schedule-now", "schedule-future"]
+const HKINDS = ["trigger", "request", "reply", "emit", "timer"]
+const FXKINDS = ["none", "call", "trigger", "triggerAt-past", "triggerAt-now", "triggerAt-future"]
 const AHEAD = 60
 let cases = 0
 let restartsDone = 0, restartsMidRun = 0
 const runMain = async (c) => {
   const rid = `g${base}-${++cases}`
-  const key = `upsert:${JSON.stringify({ r: rid })}`
+  const key = `arg:${JSON.stringify({ r: rid })}`
   // (both agents exist before the case starts, so a restart finds them)
   await Promise.all([ask(Send, rid, "report"), ask(Recv, rid, "log")])
   const go = invoke("ordsend", key, "go", JSON.stringify({ plan: c.plan }))
@@ -148,10 +148,10 @@ const runMain = async (c) => {
   const fx = [], troubles = []
   for (const [seq, kind] of c.fx.entries()) {
     const issued = Date.now()
-    const at = kind === "schedule-past" ? new Date(issued - 5000) : kind === "schedule-now" ? new Date(issued) : kind === "schedule-future" ? new Date(issued + AHEAD) : undefined
+    const at = kind === "triggerAt-past" ? new Date(issued - 5000) : kind === "triggerAt-now" ? new Date(issued) : kind === "triggerAt-future" ? new Date(issued + AHEAD) : undefined
     const arg = { from: "fx", seq }
-    const send = Effect.suspend(() => { const m = Actor.client(Recv)({ r: rid }); return kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.schedule(at, arg) })
-    // (a scheduled call holds its lane in this process: not awaited, so later sends are made meanwhile)
+    const send = Effect.suspend(() => { const m = Actor.client(Recv)({ r: rid }); return kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.triggerAt(at, arg) })
+    // (a call triggered at a time holds its lane in this process: not awaited, so later sends are made meanwhile)
     const p = run(send).catch((e) => troubles.push(`fx ${seq} (${kind}): ${String(e).split("\n")[0].slice(0, 200)}`))
     if (kind === "call") await p
     fx.push({ seq, kind, issued, due: at === undefined ? issued : Math.max(issued, at.getTime()), ...(at ? { at: at.getTime() } : {}) })
@@ -161,19 +161,19 @@ const runMain = async (c) => {
   const restartOut = await restarted
   if (restartOut.when !== undefined) { restartsDone++; if (restartOut.when < goEnd) restartsMidRun++ }
   const want = c.plan.flat().length
-  let served = [], log = []
+  let hosted = [], log = []
   for (const t0 = Date.now(); Date.now() - t0 < 90000;) {
-    served = await ask(Send, rid, "report"); log = await ask(Recv, rid, "log")
-    if (Array.isArray(served) && served.length > 0 && Array.isArray(log) && log.filter((l) => l.startsWith("fx:")).length >= c.fx.length && log.filter((l) => l.startsWith("snd:")).length >= want) break
+    hosted = await ask(Send, rid, "report"); log = await ask(Recv, rid, "log")
+    if (Array.isArray(hosted) && hosted.length > 0 && Array.isArray(log) && log.filter((l) => l.startsWith("fx:")).length >= c.fx.length && log.filter((l) => l.startsWith("snd:")).length >= want) break
     await sleep(300)
   }
   await sleep(1500)   // (a little longer: a send applied twice shows)
-  served = await ask(Send, rid, "report"); log = await ask(Recv, rid, "log")
-  if (!Array.isArray(served)) { troubles.push(`report: ${served.error}`); served = [] }
+  hosted = await ask(Send, rid, "report"); log = await ask(Recv, rid, "log")
+  if (!Array.isArray(hosted)) { troubles.push(`report: ${hosted.error}`); hosted = [] }
   if (!Array.isArray(log)) { troubles.push(`log: ${log.error}`); log = [] }
   let report
-  if (served.length !== 1) report = `served ${served.length} times: ${show(served)}`
-  else { try { report = JSON.parse(served[0]) } catch { report = `served ${served[0]}` } }
+  if (hosted.length !== 1) report = `hosted ${hosted.length} times: ${show(hosted)}`
+  else { try { report = JSON.parse(hosted[0]) } catch { report = `hosted ${hosted[0]}` } }
   return { rid, go: goOut.text, goMs: goOut.ms, restart: restartOut, log, report, fx, troubles }
 }
 /** delivery.ts's judge, plus the count the plan makes (memory's: every planned send, timers' at their end). */
@@ -223,7 +223,7 @@ const mainCase = (row, restartShape) => {
 
 // ---------------------------------------------------------------- callee: the callee to its caller
 
-const CKINDS = ["forget", "request", "element"]
+const CKINDS = ["trigger", "request", "element"]
 const CRESTARTS = ["none", "crash callee", "crash caller", "interrupt callee", "interrupt caller"]
 const expectedBack = (c) => { const out = []; let seq = 0; for (const t of c.plan) for (const k of t) out.push(`${k === "element" ? "el" : "note"}:${seq++}`); return [...out, `end:${c.end}`] }
 const judgeBack = (c, log, atLeastOnce) => {
@@ -234,7 +234,7 @@ const judgeBack = (c, log, atLeastOnce) => {
 }
 const runBack = async (c) => {
   const rid = `b${base}-${++cases}`
-  const key = `upsert:${JSON.stringify({ r: rid })}`
+  const key = `arg:${JSON.stringify({ r: rid })}`
   await ask(Back, rid, "log")
   const started = invoke("ordback", key, "ask", JSON.stringify({ plan: c.plan, end: c.end }))
   const how = c.restart.replace("callee", "receiver").replace("caller", "sender")
@@ -309,20 +309,20 @@ const mainDims = [
 ]
 const backDims = [dimension("first callee send", CKINDS), dimension("second callee send", CKINDS), dimension("callee turns", ["one turn", "two turns"]), dimension("end", ["reply", "failure"])]
 if (parts.includes("main")) {
-  await pass("Golem delivery: a handler's forgets, requests, replies, emitting requests and timers, and Effect code's calls, triggers and schedules (Http.provider), each applied once, none lost, in any order; each reply and each of a child's elements arrives",
+  await pass("Golem delivery: a handler's triggers, requests, replies, emitting requests and timers, and Effect code's calls, triggers and triggerAts (Http.provider), each applied once, none lost, in any order; each reply and each of a child's elements arrives",
     new Coverage("golem delivery", mainDims), pairwise(mainDims), (row) => mainCase(row, "none"), runMain, (c, x) => judge(c, x, false), showMain, showMainRun, (x) => duplicates(x.log))
 }
 if (parts.includes("callee")) {
-  await pass("Golem delivery, the callee to its caller: forgets, requests, elements and the reply or failure each arrive, none lost, nothing never sent",
+  await pass("Golem delivery, the callee to its caller: triggers, requests, elements and the reply or failure each arrive, none lost, nothing never sent",
     new Coverage("golem callee to caller", backDims), pairwise(backDims), backCase, runBack, (c, x) => judgeBack(c, x.log, false), showBack, showBackRun, (x) => duplicates(x.log))
 }
 if (parts.includes("restart")) {
   const rDims = [dimension("first handler send", HKINDS), dimension("second handler send", HKINDS), dimension("handler turns", ["one turn", "two turns"]),
-    dimension("restart", RESTARTS.slice(1)), dimension("first fx send", ["none", "call", "trigger", "schedule-future"])]
+    dimension("restart", RESTARTS.slice(1)), dimension("first fx send", ["none", "call", "trigger", "triggerAt-future"])]
   await pass("Golem delivery across a crash or an interrupt (sender or receiver agent): each send applied at least once, none lost; each reply and each of a child's elements arrives",
     new Coverage("golem delivery across a restart", rDims), pairwise(rDims), (row) => mainCase(row), runMain, (c, x) => judge(c, x, true), showMain, showMainRun, (x) => duplicates(x.log))
   const rbDims = [...backDims, dimension("restart", CRESTARTS.slice(1))]
-  await pass("Golem callee to caller across a crash or an interrupt (callee or caller agent): forgets, requests, elements and the end each at least once",
+  await pass("Golem callee to caller across a crash or an interrupt (callee or caller agent): triggers, requests, elements and the end each at least once",
     new Coverage("golem callee to caller across a restart", rbDims), pairwise(rbDims), backCase, runBack, (c, x) => judgeBack(c, x.log, true), showBack, showBackRun, (x) => duplicates(x.log))
 }
 if (restartsDone > 0) console.log(`# ${restartsMidRun} of ${restartsDone} handler-sender restarts landed before \`go\` answered (the rest after its end, while late sends and Effect code's may still be in flight)`)

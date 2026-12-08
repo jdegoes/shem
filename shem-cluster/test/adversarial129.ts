@@ -1,7 +1,7 @@
 /**
  * Adversarial checks, pass 129, on Effect Cluster (run time, under decision 297). Decision 321 made `Fn.implement` and
  * `Fn.intercept` leave the idempotency key out of the context they provide inside each call. These check that the
- * key paths through Cluster still give an implementation its invocation's key: a published function called through
+ * key paths through Cluster still give an implementation its invocation's key: a registered function called through
  * `ShemProvider.remote` with no key (a fresh one each call), with the caller's key (and a function it calls keeps it),
  * under `Policy.retry` from the caller and from the implementation's own policy (each attempt its own key), and an
  * actor's request (a key derived from its invocation's, another for another invocation).
@@ -35,28 +35,28 @@ const flaky = Fn.implement(Flaky)(() => Effect.flatMap(read("flaky"), (k) => ++t
 const Asker = Actor.define("adv129casker", { methods: { go: { result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    go: Child.invocation(Asker.methods.go, {
+    go: Child.callee(Asker.methods.go, {
       children: { f: Child.one(Inner) },
-      on: { start: ({ client }) => [client(Inner)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+      on: { start: ({ request }) => [request(Inner)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
     })
   }
 })
 
-const published = Layer.mergeAll(ShemProvider.publish(Inner), ShemProvider.publish(Outer), ShemProvider.publish(Flaky)).pipe(
+const registered = Layer.mergeAll(ShemProvider.register(Inner), ShemProvider.register(Outer), ShemProvider.register(Flaky)).pipe(
   Layer.provide(Layer.mergeAll(inner, outer.pipe(Layer.provide(inner)), flaky)))
 const env = Layer.mergeAll(
   ShemProvider.remote({ functions: [Inner, Outer, Flaky] }),
   ShemProvider.host(asker).pipe(Layer.provide(ShemProvider.remote({ functions: [Inner] })))
-).pipe(Layer.provideMerge(published), Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore), Layer.provide(Logger.layer([])))
+).pipe(Layer.provideMerge(registered), Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore), Layer.provide(Logger.layer([])))
 
 const program = Effect.gen(function* () {
-  yield* check("ADV129C-1 a published function called with no key reads a fresh key, another each call", Effect.gen(function* () {
+  yield* check("ADV129C-1 a registered function called with no key reads a fresh key, another each call", Effect.gen(function* () {
     seen.inner = []
     const c = Fn.client(Inner)
     yield* c(); yield* c()
     if (seen.inner!.length !== 2 || seen.inner!.some((k) => k === "undefined" || k === "") || seen.inner![0] === seen.inner![1]) yield* fail(`the calls read ${JSON.stringify(seen.inner)}`)
   }))
-  yield* check("ADV129C-2 the caller's key reaches a published function, and a function it calls keeps it", Effect.gen(function* () {
+  yield* check("ADV129C-2 the caller's key reaches a registered function, and a function it calls keeps it", Effect.gen(function* () {
     const got = yield* Fn.client(Outer)().pipe(Idempotency.withIdempotencyKey("k-129"))
     if (got !== "k-129|k-129") yield* fail(`answered ${got}`)
   }))

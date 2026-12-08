@@ -1,4 +1,4 @@
-// Effect code outside Golem calling Shem actors served by this application,
+// Effect code outside Golem calling Shem actors hosted by this application,
 // with Shem's client API over the ShemHttp router (Http.provider). Run by
 // test.sh: node scripts/http-client.mjs <start>
 import { Effect, Layer, Schema } from "effect"

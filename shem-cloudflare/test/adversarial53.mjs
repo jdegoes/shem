@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV53-CF1: \`Timer.Sleep\` takes any number of millis, so a timer's \`at\` (host.ts \`begin\`: now + millis) may
 // be fractional. shem-cloudflare.ts \`schedule\` calls \`storage.setAlarm(at)\`, which keeps whole milliseconds
 // (it truncates: \`getAlarm()\` answers floor(at)), so the alarm runs at floor(at), when Date.now() is floor(at) < at.
@@ -26,7 +26,7 @@ import { serve } from "./shem-cloudflare.js"
 const One = Actor.define("one53cf", { methods: { rest: { result: Schema.String } } })
 const one = Actor.implement(One)({
   methods: {
-    rest: Child.invocation(One.methods.rest, {
+    rest: Child.callee(One.methods.rest, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ call }) => [call("t", { millis: 30.5 })], done: { t: ({ succeed }) => [succeed("rested")] } }
     })
@@ -35,7 +35,7 @@ const one = Actor.implement(One)({
 const Frac = Actor.define("frac53cf", { methods: { order: { result: Schema.String } } })
 const frac = Actor.implement(Frac)({
   methods: {
-    order: Child.invocation(Frac.methods.order, {
+    order: Child.callee(Frac.methods.order, {
       children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep) },
       on: {
         // "b" is due 0.8 ms before "a": "b" ends first, the invocation succeeds "b"
@@ -45,7 +45,7 @@ const frac = Actor.implement(Frac)({
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [one, frac] })
+const { ShemActor, worker } = host({ actors: [one, frac] })
 export { ShemActor }
 export default worker
 `
@@ -77,7 +77,7 @@ try {
   await check("ADV53-CF1 a sleep of a fractional number of millis ends", async () => {
     const seen = {}
     for (let i = 0; i < 10; i++) {
-      const r = await post(`/one53cf/${encodeURIComponent("upsert:")}/rest`)
+      const r = await post(`/one53cf/${encodeURIComponent("arg:")}/rest`)
       seen[r.text] = (seen[r.text] ?? 0) + 1
     }
     assert.deepEqual(seen, { '"rested"': 10 })
@@ -85,7 +85,7 @@ try {
   await check("ADV53-CF2 a timer due earlier within the same millisecond fires first (as on TestRuntime and memory)", async () => {
     const seen = {}
     for (let i = 0; i < 10; i++) {
-      const r = await post(`/frac53cf/${encodeURIComponent("upsert:")}/order`)
+      const r = await post(`/frac53cf/${encodeURIComponent("arg:")}/order`)
       seen[r.text] = (seen[r.text] ?? 0) + 1
     }
     assert.deepEqual(seen, { '"b"': 10 })

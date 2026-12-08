@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV36-CF1: an actor creates an actor whose init throws. The creation completes with the new id (the host
 // completes it), and a call to that id is answered interrupted (409) on memory, SQLite and Cluster (a recorded
 // creation, decision 217). On Cloudflare the created object never stored a host, so the call is 404.
@@ -20,7 +20,7 @@ const thr = Actor.implement(Thr)({ state: Schema.Number, init: () => { throw new
 const Maker = Actor.define("maker36cf", { methods: { make: { result: Schema.String } } })
 const maker = Actor.implement(Maker)({
   methods: {
-    make: Child.invocation(Maker.methods.make, {
+    make: Child.callee(Maker.methods.make, {
       children: { c: Child.one(Actor.create(Thr)) },
       on: {
         start: ({ call }) => [call("c", { n: 1 })],
@@ -29,7 +29,7 @@ const maker = Actor.implement(Maker)({
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [thr, maker] })
+const { ShemActor, worker } = host({ actors: [thr, maker] })
 export { ShemActor }
 export default worker
 `
@@ -59,7 +59,7 @@ const post = async (path, body) => {
 
 try {
   await check("ADV36-CF1 a call to an actor-created actor whose init throws is answered interrupted (409), as on memory and Cluster, not 404", async () => {
-    const made = await post(`/maker36cf/${encodeURIComponent("upsert:")}/make`)
+    const made = await post(`/maker36cf/${encodeURIComponent("arg:")}/make`)
     assert.equal(made.status, 200, made.text)
     const key = JSON.parse(made.text)
     assert.ok(key.startsWith("create:"), made.text)

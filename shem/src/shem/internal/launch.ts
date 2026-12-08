@@ -13,8 +13,8 @@ import type { ClashesAny } from "./tools.js"
  *   (`ShemProvider.remote({ actors: [D] })`).
  *
  * Either way only the definition is needed to call or create, type-safely.
- * Ambient actors and functions are the untyped side: what the provider
- * offers at runtime, discovered and called dynamically (`ShemProvider.ambient`,
+ * The registry is the untyped side: what the provider
+ * offers at runtime, discovered and called dynamically (`ShemProvider.registry`,
  * registry.ts).
  */
 import { Cause, Context, Data, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Schema, Stream } from "effect"
@@ -22,14 +22,14 @@ import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
 import type { ActorDefinitionBase, ActorId, ArgsAll, ArgsOf, ArgumentsOfSigs, ConstructorArgs, ConstructorOf, CreateSig } from "./actor.js"
-import { createDefinition, upsertId, canonicalId, respelled } from "./actor.js"
+import { createDefinition, idForArgument, canonicalId, respelled } from "./actor.js"
 import type { Definition, Exit as WireExit, Fn, IsMethod, ReservedName, Schemas, Signature, SignatureOf } from "./function.js"
 import { refuseUnknownKeys } from "./function.js"
 import { refuseNonObject, refuseValue } from "./options.js"
 import type { Call, InputOf, MessageClient, MessageOf, NotUnion, SignatureOfMessage, Streams, UnionDefinition } from "./forms.js"
 import type { ActorImpl, AnyActorImpl } from "./implement.js"
 import { isImplementation } from "./implement.js"
-import type { AllRequests, CreationNeeds, FunctionNeeds } from "./needs.js"
+import type { AllRequests, CreationRequirements, FunctionRequirements } from "./requirements.js"
 /** What a running function reports: its elements and its end. */
 export interface FunctionEvents { readonly element: (v: unknown) => void; readonly end: (exit: WireExit) => void }
 /** A running function: elements sent to it, and interruption. */
@@ -178,64 +178,64 @@ type DefinitionOfImpl<I> = [I] extends [{ readonly "~shem/implements": (definiti
 type Unwrap<T> = T extends infer U ? U : never
 /** What an implementation needs: each function it may call and each actor
  *  it may create, available (computed from its types, transitively). */
-export type NeedsOf<I> = FnAvailableOf<FunctionNeeds<AllRequests<I>>> | ActorAvailableOf<CreationNeeds<AllRequests<I>>> | EachExtraNeeds<I> | EachExtraCalls<I>
-/** The needs implementations declare beyond their requests (a native harness's tool checks): for a `serve`. */
-export type DeclaredNeeds<As extends ReadonlyArray<unknown>> = { [K in keyof As]: ExtraNeeds<As[K]> }[number]
-/** Needs an implementation declares beyond its requests (`"~shem/needs"`, declared only): a native
+export type RequirementsOf<I> = FnAvailableOf<FunctionRequirements<AllRequests<I>>> | ActorAvailableOf<CreationRequirements<AllRequests<I>>> | EachExtraRequirements<I> | EachExtraCalls<I>
+/** The needs implementations declare beyond their requests (a loop harness's tool checks): for a provider's `host`. */
+export type DeclaredRequirements<As extends ReadonlyArray<unknown>> = { [K in keyof As]: ExtraRequirements<As[K]> }[number]
+/** Requirements an implementation declares beyond its requests (`"~shem/requirements"`, declared only): a loop
  *  harness's tool checks, as requirements no Layer provides. */
 // (each implementation of a union by itself: indexed access on a union keeps only the keys all share)
-type EachExtraNeeds<I> = I extends unknown ? ExtraNeeds<I> : never
+type EachExtraRequirements<I> = I extends unknown ? ExtraRequirements<I> : never
 // (read by indexed access, not a conditional on the whole implementation, which waits on a helper's
 // generic slots; an implementation without the field declares nothing)
-type ExtraNeeds<I> = Exclude<I["~shem/needs" & keyof I], undefined> extends infer X ? (unknown extends X ? never : X) : never
+type ExtraRequirements<I> = Exclude<I["~shem/requirements" & keyof I], undefined> extends infer X ? (unknown extends X ? never : X) : never
 /** Functions an implementation calls beyond its requests (`"~shem/calls"`, declared only, each `Fn.Available`):
- *  an intercepted implementation's `before` and `after` (decision 349). Unlike `"~shem/needs"`, functions a
- *  provider's Layer provides, so they are among `FunctionsNeeded`. */
+ *  an intercepted implementation's `before` and `after` (decision 349). Unlike `"~shem/requirements"`, functions a
+ *  provider's Layer provides, so they are among `FunctionsRequired`. */
 type EachExtraCalls<I> = I extends unknown ? ExtraCalls<I> : never
 type ExtraCalls<I> = Exclude<I["~shem/calls" & keyof I], undefined> extends infer X ? (unknown extends X ? never : X) : never
 
 /** The functions implementations `As` call (each `Fn.Available`). */
 // (from the function requests themselves: filtering all needs would wait on actor evidence, which a
 // helper's generic actor names leave unreduced)
-export type FunctionsNeeded<As extends ReadonlyArray<AnyActorImpl>> = FnAvailableOf<FunctionNeeds<AllRequests<As[number]>>> | EachExtraCalls<As[number]>
+export type FunctionsRequired<As extends ReadonlyArray<AnyActorImpl>> = FnAvailableOf<FunctionRequirements<AllRequests<As[number]>>> | EachExtraCalls<As[number]>
 /** The actor types implementations `As` create that are not among them. */
-// (element by element: an implementation's need of its own actor type is met wherever it is in the list, so even a
+// (element by element: an implementation's requirement of its own actor type is met wherever it is in the list, so even a
 // list typed as an array, which surely holds nothing, serves a self-creating or self-calling actor)
-export type ActorsNeeded<As extends ReadonlyArray<AnyActorImpl>> = EachActorsNeeded<As[number], DefinitionsOf<As>>
-type EachActorsNeeded<I, Ds> = I extends unknown ? Exclude<Extract<NeedsOf<I>, ActorEvidence<any, any>>, ActorAvailableOf<Ds | OwnDefinition<I>>> : never
+export type ActorsRequired<As extends ReadonlyArray<AnyActorImpl>> = EachActorsRequired<As[number], DefinitionsOf<As>>
+type EachActorsRequired<I, Ds> = I extends unknown ? Exclude<Extract<RequirementsOf<I>, ActorEvidence<any, any>>, ActorAvailableOf<Ds | OwnDefinition<I>>> : never
 type OwnDefinition<I> = I["definition" & keyof I]
 /** The actor types implementations `As` call (by name) that are not among them. */
 export type ActorTypesCalled<As extends ReadonlyArray<AnyActorImpl>> = EachTypeCalled<As[number], DefinitionsOf<As>>
 type EachTypeCalled<I, Ds> = I extends unknown ? MethodName<NotServed<CalledMethod<AllRequests<I>>, ServedMethod<Ds | OwnDefinition<I>>>> : never
-// each called method against the served ones, by signature (invariantly: one answering or failing more
+// each called method against the hosted ones, by signature (invariantly: one answering or failing more
 // is not the one called), with no narrowing, so it decides on a helper's generic names
 type NotServed<Called, Served> = Called extends unknown ? (true extends SameAsOne<Called, Served> ? never : Called) : never
 type SameAsOne<C, Served> = Served extends unknown ? ([(x: C) => C] extends [(x: Served) => Served] ? true : false) : never
-// (told by kind, or for a signature without one, by its owner, as needs are)
+// (told by kind, or for a signature without one, by its owner, as requirements are)
 type CalledMethod<Sg> = Sg extends unknown ? (IsMethod<Sg> extends true ? Sg : never) : never
 type ServedMethod<D> = D extends ActorDefinitionBase<any, any, any> ? { [K in keyof D["methods"]]: SignatureOf<D["methods"][K]> }[keyof D["methods"]] : never
 type MethodName<Sg> = Sg extends { readonly owner: infer O extends string; readonly name: infer N extends string } ? `${O}.${N}` : never
 /**
- * A provider's `serve` options, checked: `functions` is a Layer providing
+ * A provider's `host` options, checked: `functions` is a Layer providing
  * at least every function the actors call (a Layer providing more fits:
  * Layers are contravariant in what they provide) and needing at most
  * `Host`; it may be left out only when the actors call no function.
  */
 // (`FE`: what building `functions` may fail with, as the provider handles it: Cloudflare answers the call and builds
 // again, Cluster's runner fails to start; `never` where a provider assumes the build cannot fail, decision 268)
-export type ServeOptions<As extends ReadonlyArray<AnyActorImpl>, Host = never, FE = never> =
+export type HostOptions<As extends ReadonlyArray<AnyActorImpl>, Host = never, FE = never> =
   // (`functions` typed outside the condition, so it is checked even where the condition waits on a
   // helper's generic names; the condition says only whether it may be left out)
-  { readonly actors: As; readonly functions?: Layer.Layer<FunctionsNeeded<As>, FE, Host> }
+  { readonly actors: As; readonly functions?: Layer.Layer<FunctionsRequired<As>, FE, Host> }
     // (`{}`, not `unknown`: `undefined` is no Layer, so `functions: undefined`, or `c ? price : undefined`, is refused
     // where functions are needed, decision 269)
-    & ([FunctionsNeeded<As>] extends [never] ? {} : { readonly functions: {} })
-/** The actor types named twice among implementations (never if none is): for a `serve`'s check. */
-export type ServedTwice<As extends ReadonlyArray<unknown>> = TwiceNamed<As>
-/** For a `serve` whose actor types must all be served together, as its rest
- *  parameter (`...check: Served<ActorsNeeded<As>>`): none when `Missing` is
+    & ([FunctionsRequired<As>] extends [never] ? {} : { readonly functions: {} })
+/** The actor types named twice among implementations (never if none is): for a `host`'s check. */
+export type TwiceHosted<As extends ReadonlyArray<unknown>> = TwiceNamed<As>
+/** For a `host` whose actor types must all be hosted together, as its rest
+ *  parameter (`...check: HostedTogether<ActorsRequired<As>>`): none when `Missing` is
  *  empty, else one more argument no caller passes, whose type names it. */
-export type Served<Missing> = [Missing] extends [never] ? [] : [actor_types_not_served_here: Missing]
+export type HostedTogether<Missing> = [Missing] extends [never] ? [] : [actor_types_not_hosted_here: Missing]
 
 // ---------------------------------------------------------------- the provider
 
@@ -248,8 +248,8 @@ export interface Provider {
   readonly platform: string
   /** Host a local actor implementation; its function requests run on `functions`. */
   readonly host: (impl: AnyActorImpl, functions: ReadonlyMap<string, FunctionService>) => Effect.Effect<void>
-  /** Offer a local function to the environment (ambient, and callable from elsewhere). */
-  readonly publish: (f: FunctionService) => Effect.Effect<void>
+  /** Register a local function: in the registry, and callable from elsewhere. */
+  readonly register: (f: FunctionService) => Effect.Effect<void>
   /** Bring an actor to life wherever its implementation is hosted. */
   // (`definition`: the caller's, whose Schema encodes a creation's argument, as a call's argument is encoded with the
   // caller's: it may be another definition of the name that agrees with the hosted one on JSON, adversarial pass 127)
@@ -259,7 +259,7 @@ export interface Provider {
   /** Call a function implemented elsewhere. */
   readonly call: (name: string, argument: unknown) => ReturnType<FunctionService["call"]>
   /** What the environment offers, untyped: reflected entries and dynamic calls. */
-  readonly ambient: Effect.Effect<Registry>
+  readonly registry: Effect.Effect<Registry>
   /** Find the implementation backing a definition implemented elsewhere, or fail. */
   readonly resolve: (d: { readonly kind: "actor"; readonly definition: ActorDefinitionBase<any, any, any> } | { readonly kind: "function"; readonly definition: Definition<Signature> }) => Effect.Effect<void, Unavailable>
   /** Start an invocation whose outcome is kept; its receipt's handle. */
@@ -281,7 +281,7 @@ export interface ProviderEvent {
 /** No implementation backs a definition, or the one found does not match it. */
 export class Unavailable extends Data.TaggedError("Unavailable")<{ readonly kind: "actor" | "function"; readonly name: string; readonly reason: string }> {
   // `name` is the definition's (it shadows Error's), so the message carries the whole story
-  override get message(): string { return `Unavailable: the ${this.kind} ${this.name} (${this.reason}${this.kind === "function" && this.reason === "not published" ? ": give its implementation to ShemProvider.publish" : ""})` }
+  override get message(): string { return `Unavailable: the ${this.kind} ${this.name} (${this.reason}${this.kind === "function" && this.reason === "not registered" ? ": give its implementation to ShemProvider.register" : ""})` }
 }
 
 /** A definition's shape, for comparing a definition with the one an implementation was built from. */
@@ -348,12 +348,12 @@ const makeProvider = (store?: StoreService): Provider => {
   const pubsub = Effect.runSync(PubSub.unbounded<ProviderEvent>())
   sys.observer = (e) => { PubSub.publishUnsafe(pubsub, e) }
   const hosted = new Map<string, { impl: AnyActorImpl; functions: ReadonlyMap<string, FunctionService> }>()
-  const published = new Map<string, FunctionService>()
+  const registered = new Map<string, FunctionService>()
   // Function calls run here, through the implementations their actor was hosted with.
   sys.executor = (wire, answer) => {
     const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
     // (none here: the call is still answered, interrupted, as every other provider's `executeCall` answers it)
-    const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? published.get(wire.name)
+    const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name)
     const input = callInput()
     const fiber = Effect.runFork(executeCall(f, wire, (w) => Effect.sync(() => answer(w)), (m) => { sys.defect(m) }, input))
     return { send: (v) => input.offer(v), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
@@ -384,27 +384,27 @@ const makeProvider = (store?: StoreService): Provider => {
       sys.register(impl as never)
       sys.resume(impl.definition.name) // a previous process's work for this type, if any
     }),
-    publish: (f) => Effect.sync(() => { published.set(f.definition.name, f) }),
+    register: (f) => Effect.sync(() => { registered.set(f.definition.name, f) }),
     start: (actor, how) => Effect.sync(() => {
       if (!hosted.has(actor)) throw new Error(`no implementation of ${actor} is hosted`)
       if ("create" in how) return sys.create(actor, how.create, how.definition)
       // the key respelled through the definition, as every delivery respells it (a tool's `to`, a receipt's id)
       const id = { actor: how.id.actor, key: respelled(hosted.get(actor)!.impl.definition, how.id.key) } as ActorId<string>
-      // an upsert id whose actor cannot start (its `init` throws, its state does not encode) is still its id: calls
+      // an argument id whose actor cannot start (its `init` throws, its state does not encode) is still its id: calls
       // to it end interrupted, as on every other provider; a created id that names no actor is none
       // (and a created id whose creation is recorded, its actor unable to start, likewise)
-      if (!sys.ensure(id) && !id.key.startsWith("upsert:") && !sys.created(id)) throw new Error(`no actor ${id.actor}/${id.key}`)
+      if (!sys.ensure(id) && !id.key.startsWith("arg:") && !sys.created(id)) throw new Error(`no actor ${id.actor}/${id.key}`)
       return id
     }),
     client: (d, id) => sys.messageClient(d, id),
     call: (name, argument) => {
-      const f = published.get(name)
-      return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is published`))  // JSON in, JSON out
+      const f = registered.get(name)
+      return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is registered`))  // JSON in, JSON out
     },
-    ambient: Effect.sync(() => makeRegistry(provider, [...published.values()], [...hosted.values()].map((h) => h.impl.definition))),
+    registry: Effect.sync(() => makeRegistry(provider, [...registered.values()], [...hosted.values()].map((h) => h.impl.definition))),
     resolve: (r) => {
-      const found = r.kind === "actor" ? hosted.get(r.definition.name)?.impl.definition : published.get(r.definition.name)?.definition
-      if (!found) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not published" }))
+      const found = r.kind === "actor" ? hosted.get(r.definition.name)?.impl.definition : registered.get(r.definition.name)?.definition
+      if (!found) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" }))
       if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" }))
       return Effect.void
     },
@@ -413,9 +413,9 @@ const makeProvider = (store?: StoreService): Provider => {
     events: Stream.fromPubSub(pubsub),
     trigger: (d, id, message, at, key) => Effect.sync(() => {
       // with a time: a durable timer (with a store, it survives a restart), a time already passed too, so a call
-      // scheduled after its time does not overtake one scheduled before it, due no later and still waiting on its
+      // triggered for a time already passed does not overtake one triggered before it, due no later and still waiting on its
       // timer (its due time comes first, and ties go in the order set, adversarial pass 103); without one: at once
-      if (at) sys.scheduleInvoke(d, id, message._tag, message.argument, at.getTime(), key ?? fresh())
+      if (at) sys.invokeAt(d, id, message._tag, message.argument, at.getTime(), key ?? fresh())
       else sys.fire(d, id, message._tag, message.argument, key ?? fresh())
     })
   }
@@ -463,7 +463,7 @@ type UnionToIntersectionOf<U> = (U extends unknown ? (x: U) => void : never) ext
  * stay values (they compose); hosting installs them.
  */
 export const host = <const Is extends ReadonlyArray<AnyActorImpl>>(...impls: Is):
-  Layer.Layer<ProvidedImpls<Is>, never, ShemProvider | Exclude<NeedsOf<Is[number]>, ProvidedImpls<Is>> | HostedTwice<Is> | Relabelled<Is>> =>
+  Layer.Layer<ProvidedImpls<Is>, never, ShemProvider | Exclude<RequirementsOf<Is[number]>, ProvidedImpls<Is>> | HostedTwice<Is> | Relabelled<Is>> =>
   Layer.effectContext(Effect.gen(function* () {
     const provider = yield* ShemProvider
     const all = yield* Effect.context<never>()
@@ -488,7 +488,7 @@ const checkRemote = (defs: unknown): void => {
   refuseUnknownKeys("ShemProvider.remote", defs, ["functions", "actors"])
   // (Shem's own, a creation or a core capability such as `shem.sleep`, which no other process implements: named, as
   // `Fn.implement` names them; a creation, a function object, was refused as "not a list of function definitions",
-  // and `shem.sleep` failed the Layer as not published; adversarial pass 110)
+  // and `shem.sleep` failed the Layer as not registered; adversarial pass 110)
   const fs = (defs as { functions?: unknown }).functions
   if (Array.isArray(fs)) for (const f of fs) {
     const name = (f as { name?: unknown } | null)?.name
@@ -536,15 +536,15 @@ type ShemsOwnIn<Fs extends ReadonlyArray<unknown>> = Fs[number] extends infer F 
 /** Whether a signature is Shem's own, by its kind (a literal every definition fixes; `any` is not). */
 type ShemsOwnKind<Sg> = "kind" extends keyof Sg ? (NonNullable<Sg["kind" & keyof Sg]> extends "core" | "create" ? true : false) : false
 
-/** Offer local functions to the environment: ambient, and callable from elsewhere. */
-export const publish = <const Fs extends ReadonlyArray<Fn<any>>>(...fs: Fs): Layer.Layer<never, never, ShemProvider | FnAvailableOfDef<Fs[number]>> =>
+/** Register local functions: in the registry, and callable from elsewhere. */
+export const register = <const Fs extends ReadonlyArray<Fn<any>>>(...fs: Fs): Layer.Layer<never, never, ShemProvider | FnAvailableOfDef<Fs[number]>> =>
   Layer.effectDiscard(Effect.gen(function* () {
     const provider = yield* ShemProvider
     const all = yield* Effect.context<never>()
     for (const f of fs as ReadonlyArray<Definition<Signature>>) {
       const svc = Context.getUnsafe(all, fnKey(f.name)) as FunctionService
-      sameFunction(svc, f)   // (another definition's implementation of the name is not published as this one)
-      yield* provider.publish(svc)
+      sameFunction(svc, f)   // (another definition's implementation of the name is not registered as this one)
+      yield* provider.register(svc)
     }
   })) as never
 
@@ -552,20 +552,20 @@ export const publish = <const Fs extends ReadonlyArray<Fn<any>>>(...fs: Fs): Lay
  *  events, as Flue's `observe`); empty where the provider does not observe. */
 export const events: Stream.Stream<ProviderEvent, never, ShemProvider> =
   Stream.unwrap(Effect.map(Effect.service(ShemProvider), (p: Provider) => p.events ?? Stream.empty))
-/** The ambient environment, untyped: what the provider offers. */
-export const ambient: Effect.Effect<Registry, never, ShemProvider> = Effect.flatMap(ShemProvider, (p: Provider) => p.ambient)
+/** The registry, untyped: what the provider offers. */
+export const registry: Effect.Effect<Registry, never, ShemProvider> = Effect.flatMap(ShemProvider, (p: Provider) => p.registry)
 
 /** What an implementation may request: the functions it may call, the actor
  *  types whose methods it may call, the actor types it may create, and the
  *  core capabilities it uses. A provider derives permissions from it (on
- *  Golem, invoke grants). Mirrors `NeedsOf`, at runtime. */
-export interface Requirements {
+ *  Golem, invoke grants). Mirrors `RequirementsOf`, at runtime. */
+export interface Permissions {
   readonly functions: ReadonlyArray<string>
   readonly calls: ReadonlyArray<string>
   readonly creates: ReadonlyArray<string>
   readonly core: ReadonlyArray<string>
 }
-export const requirements = (impl: AnyActorImpl): Requirements => {
+export const permissions = (impl: AnyActorImpl): Permissions => {
   const functions = new Set<string>(), calls = new Set<string>(), creates = new Set<string>(), core = new Set<string>()
   const visit = (d: { children: Record<string, any> }) => {
     for (const slot of Object.values(d.children)) {
@@ -621,7 +621,7 @@ export const otherFunctions = (impls: ReadonlyArray<AnyActorImpl>, ctx: Context.
   return out
 }
 
-// ---------------------------------------------------------------- clients: the factory methods
+// ---------------------------------------------------------------- clients, from a definition
 
 declare const ID: unique symbol
 /** Fire and forget, on calls that are one value (not streams). */
@@ -630,7 +630,7 @@ type Triggers<Sg extends Signature, All = ArgumentsOfSigs<Sg>, R = never> = Stre
   /** Deliver now; do not await the result. */
   readonly trigger: (...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void, never, R>
   /** Deliver at a time; do not await the result. */
-  readonly schedule: (at: Date, ...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void, never, R>
+  readonly triggerAt: (at: Date, ...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<void, never, R>
 }
 /** A submitted invocation's receipt: serializable; any process sharing the
  *  provider's store can re-attach with `Invocation.attach`. */
@@ -646,13 +646,13 @@ type Submit<Sg extends Signature, All = ArgumentsOfSigs<Sg>, R = never> = {
 }
 type MethodCall<Sg extends Signature, All = ArgumentsOfSigs<Sg>, R = never> = ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg, R>) & Triggers<Sg, All, R> & Submit<Sg, All, R>
 /** What an actor client's calls need: the provider, and the actor available (hosted here, or reached). */
-export type ClientNeeds<D> = ShemProvider | ActorAvailableOf<D>
-/** An actor's client (method form, decision 340): a value, one call per method, each with `trigger`, `schedule`
- *  and `submit`; every call needs the provider and the actor (`Actor.ClientNeeds<D>`). `Actor.idOf(client)` gives
+export type ClientRequirements<D> = ShemProvider | ActorAvailableOf<D>
+/** An actor's client (method form, decision 340): a value, one call per method, each with `trigger`, `triggerAt`
+ *  and `submit`; every call needs the provider and the actor (`Actor.ClientRequirements<D>`). `Actor.idOf(client)` gives
  *  its id; `Actor.messageClient(D)(client)` its message form. */
 export type Client<D extends ActorDefinitionBase<any, any, any>> =
   // (only the methods every member of a union definition has: the one at runtime has no other)
-  { readonly [M in MessageOf<D> as M["_tag"] & SharedMethods<D>]: EachMethodCall<SignatureOfMessage<M>, ArgumentsOfSigs<SignatureOfMessage<Extract<MessageOf<D>, { readonly _tag: M["_tag"] }>>>, ClientNeeds<D>> } & { readonly [ID]: ActorId<D["name"], D> }
+  { readonly [M in MessageOf<D> as M["_tag"] & SharedMethods<D>]: EachMethodCall<SignatureOfMessage<M>, ArgumentsOfSigs<SignatureOfMessage<Extract<MessageOf<D>, { readonly _tag: M["_tag"] }>>>, ClientRequirements<D>> } & { readonly [ID]: ActorId<D["name"], D> }
 type SharedMethods<D> = keyof (D extends ActorDefinitionBase<any, any, any> ? D["methods"] : never)
 // (a method two members of a union definition share is a union of calls: its argument must fit each)
 type EachMethodCall<Sg extends Signature, All, R> = Sg extends unknown ? MethodCall<Sg, All, R> : never
@@ -671,7 +671,7 @@ const sameDefinition = (evidence: ActorDefinitionBase<any, any, any>, d: ActorDe
 }
 /**
  * An actor's client, a value (decision 346): each call starts the actor through the provider in its context
- * (`start`: an upsert's created if absent, an existing one reached), once per provider, then sends. The id is known
+ * (`start`: the actor for an argument created if absent, an existing one reached), once per provider, then sends. The id is known
  * now; one that does not decode is a defect of each call.
  */
 const clientOf = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, idError?: unknown, started?: { readonly provider: object; readonly id: ActorId<string> }) => {
@@ -701,7 +701,7 @@ const clientOf = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, id
       submit,
       // fire and forget, with the caller's idempotency key (or a fresh one)
       trigger: (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, undefined, k))),
-      schedule: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, at, k))))
+      triggerAt: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, at, k))))
     })
   }
   if (started !== undefined) senderOf(started.provider as Provider, started.id)
@@ -736,21 +736,21 @@ export const create = <D extends ActorDefinitionBase<any, any, any>>(d: D): Crea
 }
 
 /**
- * The client of the actor of `d` for this constructor argument (upsert, Golem's `client.get`), a value:
+ * The client of the actor of `d` for this constructor argument (get-or-create, Golem's `client.get`), a value:
  * `Actor.client(Counter)({ start: 0 })`. The same argument always reaches the same actor; its first call creates it.
  */
 export const client = <D extends ActorDefinitionBase<any, any, any>>(d: D) =>
   (...argument: ConstructorArgs<D>): Client<D> =>
-    clientOf(d, upsertId(d, argument[0]) as ActorId<string>) as never
+    clientOf(d, idForArgument(d, argument[0]) as ActorId<string>) as never
 
 /**
  * The client of an existing actor, by id (one created earlier, perhaps by another process), a value:
- * `Actor.attach(Counter)(id)`. Its calls need the provider and `Actor.Available<D>`.
+ * `Actor.fromId(Counter)(id)`. Its calls need the provider and `Actor.Available<D>`.
  */
 // (none for a definition typed as a union: an id of one member would be called with the other's Schemas)
-export const attach = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, (id: ActorId<D["name"], unknown>) => Client<D>> =>
+export const fromId = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, (id: ActorId<D["name"], unknown>) => Client<D>> =>
   ((id: ActorId<D["name"], unknown>) => {
-    // an upsert key respelled canonically (an id built by hand, or decoded from elsewhere); one that does not
+    // an argument key respelled canonically (an id built by hand, or decoded from elsewhere); one that does not
     // decode is a defect of each call
     try { return clientOf(d, canonicalId(d, id as ActorId<string>)) } catch (e) { return clientOf(d, id as ActorId<string>, e) }
   }) as never
@@ -795,7 +795,7 @@ const noEndOfInput = <O, E, D>(c: Channel.Channel<O, E, D, unknown, unknown, unk
  * them (Flue's interceptors; logging, caching, redaction, approval).
  * Neither runs the implementation until it is run. It wraps the
  * implementation's Layer, keeping whatever else that Layer provides, so it
- * composes with any implementation, a model's turns included:
+ * composes with any implementation, a model's steps included:
  *
  *     const logged = Fn.intercept(Price, (argument, next) =>
  *       Effect.tap(next, (n) => Effect.log(argument.item, n)))(price)
@@ -818,11 +818,11 @@ export const intercept = <Sg extends Signature>(f: Fn<Sg>,
  *  tool (decision 340). */
 export interface ClientSignature { readonly schemas: Schemas; readonly description?: string | undefined }
 /** A function's client (decision 340): a value, callable (an Effect, or a Channel if it streams), with `trigger` and
- *  `schedule`, and its Schemas. Its calls need `R`: for `Fn.client(F)`, `F` available. */
+ *  `triggerAt`, and its Schemas. Its calls need `R`: for `Fn.client(F)`, `F` available. */
 // (per signature: a function typed `Fn<A | B>` is a union of clients, so its argument must fit each)
 export type FnClient<Sg extends Signature, R = FnAvailableOf<Sg>, All = ArgumentsOfSigs<Sg>> = Sg extends unknown ? ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg, R>) & Triggers<Sg, All, R> & ClientSignature & ClientTypes<Sg, R> : never
-/** A client's signature and needs, as types (declared only): what composition reads. */
-export interface ClientTypes<Sg, R> { readonly "~signature"?: Sg; readonly "~needs"?: () => R }
+/** A client's signature and requirements, as types (declared only): what composition reads. */
+export interface ClientTypes<Sg, R> { readonly "~signature"?: Sg; readonly "~requirements"?: () => R }
 /** Any client, of any signature, needing anything. */
 export type AnyClient = ((...argument: never) => unknown) & ClientSignature
 /** The Schemas of a function that answers one value. */
@@ -830,7 +830,7 @@ export const oneValueSchemas = (s: { readonly argument: Schema.Top; readonly res
   ({ argument: s.argument, result: s.result, error: s.error, yields: Schema.Never, receives: Schema.Never }) as never
 /**
  * A client of calls that answer one value (decision 340): `call` with its Schemas and description, and `trigger` and
- * `schedule`, which run a call detached in this process (not durably), with the caller's idempotency key (or a fresh
+ * `triggerAt`, which run a call detached in this process (not durably), with the caller's idempotency key (or a fresh
  * one, fixed now) and context; a failure is logged, not dropped.
  */
 export const oneValueClient = (what: string, call: (argument?: unknown) => Effect.Effect<unknown, unknown, any>, schemas: Schemas, description?: string): unknown => {
@@ -840,15 +840,15 @@ export const oneValueClient = (what: string, call: (argument?: unknown) => Effec
     const logged = Effect.ignore(Effect.tapCause(c, (cause) => Effect.logWarning(`a triggered call of ${what} failed`, cause)))
     Effect.runFork(Effect.provide(delay > 0 ? Effect.andThen(Effect.sleep(delay), logged) : logged, ctx) as Effect.Effect<void>)
   })))
-  return Object.assign(call, { schemas, description, trigger: (a?: unknown) => fire(a), schedule: (at: Date, a?: unknown) => Effect.andThen(whenOf(what, at), fire(a, at)) })
+  return Object.assign(call, { schemas, description, trigger: (a?: unknown) => fire(a), triggerAt: (at: Date, a?: unknown) => Effect.andThen(whenOf(what, at), fire(a, at)) })
 }
-/** A scheduled call's time: a Date that is a time, or a defect (an Invalid Date ran the call at once, adversarial
+/** The time a call is triggered at: a Date that is a time, or a defect (an Invalid Date ran the call at once, adversarial
  *  pass 102). */
 const whenOf = (what: string, at: unknown): Effect.Effect<void> =>
-  at instanceof Date && !Number.isNaN(at.getTime()) ? Effect.void : Effect.die(new Error(`${what}.schedule: ${at instanceof Date ? "an Invalid Date" : String(at)} is not a time`))
+  at instanceof Date && !Number.isNaN(at.getTime()) ? Effect.void : Effect.die(new Error(`${what}.triggerAt: ${at instanceof Date ? "an Invalid Date" : String(at)} is not a time`))
 /** The client of function `f`, a value: `const price = Fn.client(Price)`. Its calls require `Fn.Available<F>`. */
 // (and a choice of definitions, `c ? F : G`: an invariant `Fn<Sg>` infers `Sg` from its first member alone, so the
-// second signature was refused; it reads the definition's own type, as `Child.request` does, adversarial pass 108)
+// second signature was refused; it reads the definition's own type, as `Child.caller` does, adversarial pass 108)
 export const fnClient: {
   <Sg extends Signature>(f: Fn<Sg>): FnClient<Sg>
   <D extends Fn<any>>(f: D): FnClient<SignatureOf<D>>

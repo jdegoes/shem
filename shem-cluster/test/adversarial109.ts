@@ -26,8 +26,8 @@ const internalsOf = (ctx: Context.Context<any>) => (Context.get(ctx, ShemProvide
 const Nap = Actor.define("adv109cnap", { methods: { nap: { argument: { millis: Schema.Number }, result: Schema.String }, race: { result: Schema.String } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    nap: Child.invocation(Nap.methods.nap, { state: Schema.Number, init: (a: any) => a.millis, children: { z: Child.one(Timer.Sleep) }, on: { start: ({ state, call }: any) => [call("z", { millis: state })], done: { z: ({ succeed }: any) => [succeed("woke")] } } } as never),
-    race: Child.invocation(Nap.methods.race, {
+    nap: Child.callee(Nap.methods.nap, { state: Schema.Number, init: (a: any) => a.millis, children: { z: Child.one(Timer.Sleep) }, on: { start: ({ state, call }: any) => [call("z", { millis: state })], done: { z: ({ succeed }: any) => [succeed("woke")] } } } as never),
+    race: Child.callee(Nap.methods.race, {
       children: { long: Child.one(Timer.Sleep), short: Child.one(Timer.Sleep) },
       on: { start: ({ call }: any) => [call("long", { millis: 1e9 }), call("short", { millis: 5 })], done: { short: ({ children, interrupt, succeed }: any) => [...(children.long ? [interrupt(children.long)] : []), succeed("short won")], long: () => undefined } }
     } as never)
@@ -60,7 +60,7 @@ const c1 = Effect.gen(function* () {
   }))
   assert.deepEqual(x, ["woke", "woke", "woke", "woke"])
   assert.deepEqual([...m.keys()].filter((k) => k.startsWith("~fired/")), [], "the store keeps a mark per timer")
-  const snap = JSON.parse(m.get("adv109cnap/upsert:") ?? "{}") as { fired?: ReadonlyArray<unknown> }
+  const snap = JSON.parse(m.get("adv109cnap/arg:") ?? "{}") as { fired?: ReadonlyArray<unknown> }
   assert.ok((snap.fired ?? []).length === 0, `the actor's snapshot keeps marks of timers both of whose copies came: ${JSON.stringify(snap.fired)}`)
 })
 
@@ -94,7 +94,7 @@ const c3 = Effect.gen(function* () {
 })
 
 // ---------------------------------------------------------------- ADV109-C4
-// Cluster's `serve` (src/shem-cluster.ts) checked only its options' keys: any `sqlite` value was taken, and any runner
+// Cluster's `host` (src/shem-cluster.ts) checked only its options' keys: any `sqlite` value was taken, and any runner
 // or http port (NaN, -1, 0, Infinity), found only when the runner listened; a port or host of another type failed
 // with "Schema validation failed", naming neither; a functions value that is no Layer, and actors that are no list,
 // were taken or died with a TypeError naming no option. Found by code/shem/test/properties/options-sites.ts.
@@ -106,27 +106,27 @@ const refuses = (f: () => unknown, ...words: ReadonlyArray<string>) => {
 }
 const c4 = Effect.sync(() => {
   const ok = { actors: [nap], sqlite: "x.db", runner: { port: 34431 } }
-  const serve = ShemCluster.serve as unknown as (o: unknown) => unknown
+  const host = ShemCluster.host as unknown as (o: unknown) => unknown
   for (const port of [Number.NaN, -1, 0, Infinity, 70000, 1.5, "80"]) {
-    refuses(() => serve({ ...ok, runner: { port } }), "port")
-    refuses(() => serve({ ...ok, http: { port } }), "http", "port")
+    refuses(() => host({ ...ok, runner: { port } }), "port")
+    refuses(() => host({ ...ok, http: { port } }), "http", "port")
   }
-  for (const sqlite of [undefined, "", 3, null]) refuses(() => serve({ ...ok, sqlite }), "sqlite")
-  refuses(() => serve({ ...ok, runner: { port: 34431, host: 3 } }), "host")
-  refuses(() => serve({ ...ok, runner: { port: 34431, listenHost: "" } }), "listenHost")
-  refuses(() => serve({ ...ok, http: { port: 8080, host: 3 } }), "host")
-  refuses(() => serve({ ...ok, runner: 3 }), "runner")
-  refuses(() => serve({ ...ok, functions: 3 }), "functions")
-  refuses(() => serve({ ...ok, actors: nap }), "actors")
-  refuses(() => serve({ ...ok, actors: [Nap] }), "actors")
-  refuses(() => serve("x"), "options")
-  serve(ok)
-  serve({ ...ok, runner: { port: 34431, host: null }, functions: null, http: { port: 8080 } })
+  for (const sqlite of [undefined, "", 3, null]) refuses(() => host({ ...ok, sqlite }), "sqlite")
+  refuses(() => host({ ...ok, runner: { port: 34431, host: 3 } }), "host")
+  refuses(() => host({ ...ok, runner: { port: 34431, listenHost: "" } }), "listenHost")
+  refuses(() => host({ ...ok, http: { port: 8080, host: 3 } }), "host")
+  refuses(() => host({ ...ok, runner: 3 }), "runner")
+  refuses(() => host({ ...ok, functions: 3 }), "functions")
+  refuses(() => host({ ...ok, actors: nap }), "actors")
+  refuses(() => host({ ...ok, actors: [Nap] }), "actors")
+  refuses(() => host("x"), "options")
+  host(ok)
+  host({ ...ok, runner: { port: 34431, host: null }, functions: null, http: { port: 8080 } })
 })
 
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV109-C1 a timer leaves no mark in the store once both its copies have come", c1 as never)
   yield* check("ADV109-C2 a send that went at once leaves no entry in the per-destination chain", c2 as never)
   yield* check("ADV109-C3 an interrupted sleep's on-time send stops", c3 as never)
-  yield* check("ADV109-C4 serve refuses a bad sqlite, runner or http port or host, functions and actors, naming each", c4 as never)
+  yield* check("ADV109-C4 host refuses a bad sqlite, runner or http port or host, functions and actors, naming each", c4 as never)
 })).then(() => process.exit(failed ? 1 : 0))

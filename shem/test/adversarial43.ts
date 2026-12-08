@@ -28,18 +28,18 @@ const made = Actor.implement(Made)({
   init: ({ n }: any) => n,
   children: { ping: Child.one(Ping) },
   methods: {},
-  on: { start: ({ client }: any) => [client(Ping)({ who: "made" })] }
+  on: { start: ({ request }: any) => [request(Ping)({ who: "made" })] }
 } as never)
 const Maker = Actor.define("adv43maker", { methods: { go: {} } })
 const maker = Actor.implement(Maker)({
-  children: { mk: Child.one(Child.request(Actor.create(Made) as never, { on: { start: () => { throw new Error("boom") } } } as never)) },
+  children: { mk: Child.one(Child.caller(Actor.create(Made) as never, { on: { start: () => { throw new Error("boom") } } } as never)) },
   methods: { go: ({ call }: any) => [call("mk", { n: 1 })] }
 } as never)
 
 const adv1 = check("ADV43-1a TestRuntime: the opening turn of a creation crashes: no creation, on TestRuntime as on memory", Effect.gen(function* () {
   const pings: Array<string> = []
   const rt = new TestRuntime().register(made as never).register(maker as never).provide(Ping as never, ((a: { who: string }) => { pings.push(`rt:${a.who}`); return { ok: true, result: undefined } }) as never)
-  yield* (rt.messageClient(Maker as never, Actor.upsert(Maker)() as never) as any)({ _tag: "go", argument: undefined })
+  yield* (rt.messageClient(Maker as never, Actor.idFor(Maker)() as never) as any)({ _tag: "go", argument: undefined })
   rt.run()
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping)(({ who }) => Effect.sync(() => { memPings.push(`mem:${who}`) }))
@@ -55,10 +55,10 @@ const adv1 = check("ADV43-1a TestRuntime: the opening turn of a creation crashes
 const Maker2 = Actor.define("adv43maker2", { methods: { go: {} } })
 const maker2 = Actor.implement(Maker2)({
   methods: {
-    go: Child.invocation(Maker2.methods.go, {
+    go: Child.callee(Maker2.methods.go, {
       provides: ({ caller }: any) => ({ inv: caller }),
       children: {
-        a: Child.one(Child.request(Ping as never, { uses: { inv: {} }, on: { start: ({ scope, interrupt }: any) => [interrupt(scope.inv)] } } as never)),
+        a: Child.one(Child.caller(Ping as never, { uses: { inv: {} }, on: { start: ({ provided, interrupt }: any) => [interrupt(provided.inv)] } } as never)),
         mk: Child.one(Actor.create(Made))
       },
       on: { start: ({ call }: any) => [call("a", { who: "a" }), call("mk", { n: 2 })] }
@@ -68,7 +68,7 @@ const maker2 = Actor.implement(Maker2)({
 const adv1b = check("ADV43-1b TestRuntime: a creation whose requester is gone before it opens: none, on TestRuntime as on memory", Effect.gen(function* () {
   const pings: Array<string> = []
   const rt = new TestRuntime().register(made as never).register(maker2 as never).provide(Ping as never, ((a: { who: string }) => { pings.push(`rt:${a.who}`); return { ok: true, result: undefined } }) as never)
-  const rtExit = yield* Effect.exit((rt.messageClient(Maker2 as never, Actor.upsert(Maker2)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
+  const rtExit = yield* Effect.exit((rt.messageClient(Maker2 as never, Actor.idFor(Maker2)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
   rt.run()
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping)(({ who }) => Effect.sync(() => { memPings.push(`mem:${who}`) }))
@@ -88,9 +88,9 @@ const adv1b = check("ADV43-1b TestRuntime: a creation whose requester is gone be
 const Maker3 = Actor.define("adv43maker3", { methods: { go: {} } })
 const maker3 = Actor.implement(Maker3)({
   methods: {
-    go: Child.invocation(Maker3.methods.go, {
+    go: Child.callee(Maker3.methods.go, {
       children: {
-        b: Child.one(Child.request(Ping as never, { emit: Schema.String, on: { start: ({ emit }: any) => [emit("again")] } } as never)),
+        b: Child.one(Child.caller(Ping as never, { emit: Schema.String, on: { start: ({ emit }: any) => [emit("again")] } } as never)),
         x: Child.one(Ping)
       },
       on: {
@@ -104,7 +104,7 @@ const maker3 = Actor.implement(Maker3)({
 const adv1c = check("ADV43-2 TestRuntime: a request superseded before it opens is never sent, on TestRuntime as on memory", Effect.gen(function* () {
   const pings: Array<string> = []
   const rt = new TestRuntime().register(maker3 as never).provide(Ping as never, ((a: { who: string }) => { pings.push(a.who); return { ok: true, result: undefined } }) as never)
-  yield* Effect.exit((rt.messageClient(Maker3 as never, Actor.upsert(Maker3)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
+  yield* Effect.exit((rt.messageClient(Maker3 as never, Actor.idFor(Maker3)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
   rt.run()
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping)(({ who }) => Effect.sync(() => { memPings.push(who) }))
@@ -123,9 +123,9 @@ const Clear3 = Actor.define("clear433", { methods: { set: { argument: Schema.Und
 const adv3 = check("ADV43-3 Core: a decision Schema admitting undefined (or void) is refused when the node is built", Effect.sync(() => {
   const refused = (f: () => unknown) => { try { f(); return false } catch { return true } }
   assert.deepEqual([
-    refused(() => Core.invocation(Clear3.methods.set, { decision: Schema.UndefinedOr(Schema.Number) as never, decide: () => undefined })),
-    refused(() => Core.invocation(Clear3.methods.set, { decision: Schema.Void as never, decide: () => undefined })),
-    refused(() => Core.invocation(Clear3.methods.set, { decision: Schema.Number, decide: () => 1 }))
+    refused(() => Core.callee(Clear3.methods.set, { decision: Schema.UndefinedOr(Schema.Number) as never, decide: () => undefined })),
+    refused(() => Core.callee(Clear3.methods.set, { decision: Schema.Void as never, decide: () => undefined })),
+    refused(() => Core.callee(Clear3.methods.set, { decision: Schema.Number, decide: () => 1 }))
   ], [true, true, false])
 }) as never)
 

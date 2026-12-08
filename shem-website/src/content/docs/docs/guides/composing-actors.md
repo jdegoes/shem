@@ -65,7 +65,7 @@ the function, as for any client that implements a definition:
 
 ```ts
 const desk = Actor.taggedUnion({
-  till: Actor.attach(Till)(tillId), stock: Actor.attach(Stock)(stockId) })
+  till: Actor.fromId(Till)(tillId), stock: Actor.fromId(Stock)(stockId) })
 yield* desk["till.pay"]({ amount: 3 })        // Till's pay, at tillId
 Actor.cases(desk)                             // the two clients, back
 ```
@@ -93,7 +93,7 @@ a third.
 ## The laws
 
 - `Actor.fn(D, "m")({ to, argument })` behaves as
-  `Actor.attach(D)(to).m(argument)`, on success, on error and on
+  `Actor.fromId(D)(to).m(argument)`, on success, on error and on
   interruption, and leaves the actor in the same state.
 - A call of a function implemented by a method's client behaves as the
   same call of the method, at the actor the route chooses.

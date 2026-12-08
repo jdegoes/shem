@@ -22,11 +22,11 @@ const envOf = (query: ClaudeAgent.QueryFunction) => ShemProvider.host(ClaudeAgen
   Layer.provideMerge(ShemProvider.memory))
 
 // ---------------------------------------------------------------- ADV41-1
-// "Steering joins the next model turn of each open prompt; given during a prompt's last turn, it joins the
+// "Steering joins the next model step of each open prompt; given during a prompt's last turn, it joins the
 // next prompt's first" (guide). ClaudeAgent's harness forwards steering to the run on each event it yields
 // and counts it as seen at once; the run, meanwhile, keeps pulling the SDK: the result that follows the last
 // event (as the SDK sends it, right after) ends the run and closes its inbox before the forwarded steering
-// reaches it, so `push` drops it. The reply says `steered: 1`, `served` drops it from `steers`, and no prompt
+// reaches it, so `push` drops it. The reply says `steered: 1`, `ended` drops it from `steers`, and no prompt
 // ever gets it: neither the SDK (a queued message would get a turn of its own) nor the next prompt.
 const adv411 = check("ADV41-1 ClaudeAgent: steering forwarded on a run's last event, as its result arrives, is not lost (the SDK answers it, or the next prompt gets it)", Effect.gen(function* () {
   let steered = (): void => {}
@@ -66,7 +66,7 @@ const adv411 = check("ADV41-1 ClaudeAgent: steering forwarded on a run's last ev
 }) as never)
 
 // ---------------------------------------------------------------- ADV41-2
-// ClaudeAgent's "history is a mirror of the SDK's session" (guide), and the native harness records steering a
+// ClaudeAgent's "history is a mirror of the SDK's session" (guide), and the loop harness records steering a
 // prompt took in its transcript (a `[steering] ...` user entry), so `history` holds it. ClaudeAgent starts a
 // prompt with the steering it takes joined to the text it sends the SDK, but records only the bare prompt text
 // in the transcript: the history lacks what the session was told.

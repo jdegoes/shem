@@ -68,7 +68,7 @@ const Approver4 = Actor.define("approver5", { methods: {
 export const plainHandle = () => Actor.implement(Approver4)({
   state: Schema.NullOr(Schema.Struct({ id: Schema.String })),
   methods: {
-    approve: Child.invocation(Approver4.methods.approve, {}),
+    approve: Child.callee(Approver4.methods.approve, {}),
     decide: ({ state, succeedFor, emitFor, failFor }) => state === null ? [] : [
       // @ts-expect-error approve's result is a boolean (an { id } is no typed handle)
       succeedFor(state, "not a boolean"),
@@ -104,7 +104,7 @@ const Other6 = Actor.define("other5", { methods: { x: { result: Schema.Number } 
 const Root6 = Actor.define("root5f", { methods: { go: { result: Schema.Number } } })
 // (Since pass 77, `Child.one` and `Child.many` refuse such children themselves, in the types and when built; the
 // slots below are typed by hand, so `call` is still checked against them.)
-const invNode6 = Child.invocation(Other6.methods.x, { on: { start: ({ succeed }) => [succeed(5)] } })
+const invNode6 = Child.callee(Other6.methods.x, { on: { start: ({ succeed }) => [succeed(5)] } })
 const modeNode6 = Child.mode({})
 export const notARequestSlots = () => [
   // @ts-expect-error an invocation node in a `Child.one` would never start (pass 77)

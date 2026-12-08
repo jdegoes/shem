@@ -2,13 +2,13 @@
 // code/shem/test/properties/timers.ts, pattern TM of the bug-pattern plan, decision 284). Trees of durable sleeps
 // (Durable Object alarms) with durations of 0, small whole and fractional numbers (ties likely), NaN, a negative
 // number, `Infinity`, 2^31 + 7, 4e12, 1e13 and a day either side of the start of 2189, each end setting more, some
-// after slow work, some interrupting a sibling, started on one Durable Object (by a Starter actor's forgotten request,
+// after slow work, some interrupting a sibling, started on one Durable Object (by a Starter actor's triggered request,
 // durable once its call answers), with Miniflare restarted over its
 // persisted storage at random points while timers are pending. The oracle is timers.ts's model (a timer's due time
 // is its setting turn's time plus its duration, not above 0 read as 0; none at or past 2189; ties in the order set):
 // every timer due ends once, none other does, in any order (decision 293: no order between messages, timers
 // included). A failure is checked again with every duration x10.
-// Calls scheduled with `schedule(at)` have no route into a Worker (it answers calls), so they are not generated here.
+// Calls triggered with `triggerAt(at)` have no route into a Worker (it answers calls), so they are not generated here.
 //
 // Each property prints `ok - <name>` or `not ok - <name>` with its first (shrunk) counterexample; a known cause's
 // check is marked `# TODO` and does not fail the file. Environment: SHEM_PROPERTY_RUNS (cases per property),
@@ -47,7 +47,7 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
   const T = Actor.define("tmrs", {
     methods: {
       go: { argument: GoArg, result: Schema.String },
-      status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+      status: { result: Schema.Struct({ endLog: Schema.Number, open: Schema.Number }) },
       stopAll: { result: Schema.Number },
       log: { result: Schema.Array(Schema.String) }
     }
@@ -67,7 +67,7 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
     while (Date.now() < until) {
     }
   };
-  const go = Child.invocation(T.methods.go, {
+  const go = Child.callee(T.methods.go, {
     state: GoState,
     init: (a) => ({ n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }),
     children: { s: Child.many(Timer.Sleep) },
@@ -107,20 +107,20 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
     }
   });
   const tmrs = Actor.implement(T)({
-    state: Schema.Struct({ served: Schema.Array(Schema.String) }),
-    init: () => ({ served: [] }),
+    state: Schema.Struct({ endLog: Schema.Array(Schema.String) }),
+    init: () => ({ endLog: [] }),
     methods: {
       go,
-      status: ({ state, serving, succeed }) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+      status: ({ state, serving, succeed }) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
       stopAll: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
-      log: ({ state, succeed }) => [succeed(state.served)]
+      log: ({ state, succeed }) => [succeed(state.endLog)]
     },
-    on: { served: { go: ({ state, input }) => ({ state: { served: [...state.served, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] } }) } }
+    on: { ended: { go: ({ state, input }) => ({ state: { endLog: [...state.endLog, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] } }) } }
   });
-  // (a program starts by a forgotten request from Starter, kept in its outbox once its call answers: a restart after
+  // (a program starts by a triggered request from Starter, kept in its outbox once its call answers: a restart after
   // that loses nothing)
   const Starter = Actor.define("tmrsstart", { methods: { kick: { argument: GoArg } } })
-  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, client }) => [client(Actor.upsert(T)()).go(argument).forget()] } })
+  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, request }) => [request(Actor.idFor(T)()).go(argument).trigger()] } })
   return { tmrs, starter }
 }
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-timers-"))
@@ -128,13 +128,13 @@ const workerOut = join(dir, "worker.mjs")
 await build({
   stdin: { contents: `import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const LAST = Date.UTC(2189, 0, 1), DAY = 864e5
 const millisOf = ${millisOf.toString()}
 const { tmrs, starter } = (${makeDefinitions.toString()})(Schema, Actor, Child, Timer, LAST, DAY, millisOf)
-const served = serve({ actors: [tmrs, starter] })
-export class ShemActor extends served.ShemActor {}
-export default served.worker
+const hosted = host({ actors: [tmrs, starter] })
+export class ShemActor extends hosted.ShemActor {}
+export default hosted.worker
 `, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: workerOut, external: ["cloudflare:*"], logLevel: "error"
 })
@@ -297,7 +297,7 @@ let caseNo = 0
 const onWorker = async (c, scale) => {
   const persist = mkdtempSync(join(dir, "persist-"))
   let mf = make(persist)
-  const key = encodeURIComponent(`upsert:`)
+  const key = encodeURIComponent(`arg:`)
   const actor = `tmrs`
   const troubles = []
   const post = async (method, body, to = actor, ms = 10000) => {
@@ -316,10 +316,10 @@ const onWorker = async (c, scale) => {
       else { stats.restarts++; await mf.dispose(); mf = make(persist) }
     }
     const progs = progsOf(c)
-    let status = { served: -1, open: -1 }
+    let status = { endLog: -1, open: -1 }
     for (let t = 0; t < 6000 * scale; t += 25) {
       const r = await post("status")
-      if (r.status === 200) { status = JSON.parse(r.body); if (status.served >= progs.length) break }
+      if (r.status === 200) { status = JSON.parse(r.body); if (status.endLog >= progs.length) break }
       await sleep(25)
     }
     await sleep(30 * scale)
@@ -327,15 +327,15 @@ const onWorker = async (c, scale) => {
     let open = -1
     for (let t = 0; t < 2000; t += 25) { const r = await post("status"); if (r.status === 200) { open = JSON.parse(r.body).open; if (open === 0) break } await sleep(25) }
     const log = await post("log")
-    const served = log.status === 200 ? JSON.parse(log.body) : [`<log failed: ${log.status} ${log.body}>`]
+    const endLog = log.status === 200 ? JSON.parse(log.body) : [`<log failed: ${log.status} ${log.body}>`]
     const heard = new Map()
-    for (const s of served) {
+    for (const s of endLog) {
       let h, n = NaN
       try { const o = JSON.parse(s); h = o.heard; n = o.n } catch { /* not a log */ }
-      if (h && Number.isFinite(n)) heard.set(n, heard.has(n) ? `served twice: ${JSON.stringify(heard.get(n))} and ${s}` : h)
-      else heard.set(-1 - heard.size, `served ${s}`)
+      if (h && Number.isFinite(n)) heard.set(n, heard.has(n) ? `heard ended twice: ${JSON.stringify(heard.get(n))} and ${s}` : h)
+      else heard.set(-1 - heard.size, `heard ended ${s}`)
     }
-    for (const p of progs) if (!heard.has(p.n)) heard.set(p.n, "never served")
+    for (const p of progs) if (!heard.has(p.n)) heard.set(p.n, "never heard ended")
     return { heard, open, troubles }
   } finally { await mf.dispose(); rmSync(persist, { recursive: true, force: true }) }
 }

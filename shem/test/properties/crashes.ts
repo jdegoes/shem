@@ -21,7 +21,7 @@
  * submission the kill cut short may run or not, but once at most.
  *
  * Checks, once everything settled after the last restart:
- * - (a) A's served heard exactly the interpreter's ends and the Sink its
+ * - (a) A's ended heard exactly the interpreter's ends and the Sink its
  *   tells, once each (at least once is allowed where the guide documents
  *   it, and the actors deduplicate by caller handle as in `restarts.ts`);
  * - (b) once A's root interrupts what it holds, nothing stays open;
@@ -67,7 +67,7 @@ const B = Actor.define("crb", {
 const A = Actor.define("cra", {
   methods: {
     go: { argument: ProgS, result: Schema.String, error: Schema.String },
-    status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+    status: { result: Schema.Struct({ endLog: Schema.Number, open: Schema.Number }) },
     stopAll: { result: Schema.Number },
     log: { result: Schema.Array(Schema.String) }
   }
@@ -91,7 +91,7 @@ const b = (Actor.implement(B) as any)({
   methods: {
     note: noted,
     read: ({ state, succeed }: any) => [succeed(state.log.join(","))],
-    work: (Child.invocation as any)(B.methods.work, {
+    work: (Child.callee as any)(B.methods.work, {
       state: Schema.Struct({ x: Schema.Number, r: Schema.Number }),
       init: ({ x }: { x: number }) => ({ x, r: 0 }),
       children: { f: Child.one(F), z: Child.one(Timer.Sleep) },
@@ -113,8 +113,8 @@ const NEVER = 1e9
 const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: ReadonlyArray<unknown> = []) => {
   const st: GoSt = { ...st0, log: [...st0.log, ...entries] }
   const out: Array<unknown> = [...first]
-  const bId = Actor.upsert(B)({ k: String(st.n) })
-  const tell = (s: string) => ctx.client(Actor.upsert(Sink)()).note({ s }).forget()
+  const bId = Actor.idFor(B)({ k: String(st.n) })
+  const tell = (s: string) => ctx.request(Actor.idFor(Sink)()).note({ s }).trigger()
   while (st.pc < st.steps.length) {
     const s = st.steps[st.pc]!
     st.pc++
@@ -142,7 +142,7 @@ const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: Rea
   out.push(ctx.succeed(`${st.n}|${st.log.join(" ")}`))
   return { state: st, do: out }
 }
-const go = (Child.invocation as any)(A.methods.go, {
+const go = (Child.callee as any)(A.methods.go, {
   state: GoState,
   init: (p: Prog) => ({ n: p.n, steps: p.steps, pc: 0, log: [], got: [], pending: 0 }),
   children: {
@@ -174,14 +174,14 @@ const go = (Child.invocation as any)(A.methods.go, {
   }
 })
 const a = (Actor.implement(A) as any)({
-  state: Schema.Struct({ served: Schema.Array(Schema.String) }), init: () => ({ served: [] }),
+  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }), init: () => ({ endLog: [] }),
   methods: {
     go,
-    status: ({ state, serving, succeed }: any) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+    status: ({ state, serving, succeed }: any) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
     stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
-    log: ({ state, succeed }: any) => [succeed(state.served)]
+    log: ({ state, succeed }: any) => [succeed(state.endLog)]
   },
-  on: { served: { go: ({ state, input }: any) => ({ state: { served: [...state.served, outcome(input)] } }) } }
+  on: { ended: { go: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, outcome(input)] } }) } }
 })
 
 const functions = Layer.mergeAll(
@@ -191,9 +191,9 @@ const functions = Layer.mergeAll(
 
 // ---------------------------------------------------------------- the reference interpreter
 
-interface Expected { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly holds: number }
+interface Expected { readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly holds: number }
 const reference = (progs: ReadonlyArray<Prog>): Expected => {
-  const served: Array<string> = [], sink: Array<string> = []
+  const endLog: Array<string> = [], sink: Array<string> = []
   let holds = 0
   for (const p of progs) {
     const log: Array<string> = [], blog: Array<string> = []
@@ -215,14 +215,14 @@ const reference = (progs: ReadonlyArray<Prog>): Expected => {
         case "cancel": log.push(`c:${fOf(s.x)}`); break
         case "tell": turn.push(`${p.n}:t${s.x}`); break
         case "crash": turn = []; ended = true; break
-        case "fail": served.push(`e${p.n}|${log.join(" ")}`); ended = true; break
+        case "fail": endLog.push(`e${p.n}|${log.join(" ")}`); ended = true; break
         case "hold": sink.push(`${p.n}:held:${log.join(" ")}`); holds++; ended = true; break
       }
       if (ended) break
     }
-    if (!ended) { commit(); served.push(`${p.n}|${log.join(" ")}`) }
+    if (!ended) { commit(); endLog.push(`${p.n}|${log.join(" ")}`) }
   }
-  return { served: [...served].sort(), sink: [...sink].sort(), holds }
+  return { endLog: [...endLog].sort(), sink: [...sink].sort(), holds }
 }
 // ---------------------------------------------------------------- cases (restarts.ts's programs; kills in place of restarts)
 
@@ -291,7 +291,7 @@ const dying = (inner: StoreService, limit: number | undefined, counter: { writes
     ...inner,
     save: write(inner.save.bind(inner))!,
     ...(inner.saveClients ? { saveClients: write(inner.saveClients.bind(inner)) } : {}),
-    // (a removal is a write too: a fired timer's, an applied forgotten request's entry, since pass 104)
+    // (a removal is a write too: a fired timer's, an applied triggered request's entry, since pass 104)
     ...(inner.remove ? { remove: write((id: string) => inner.remove!(id), "~remove") } : {})
   } as StoreService
 }
@@ -305,8 +305,8 @@ const mapStore = (): StoreService => {
 // ---------------------------------------------------------------- running a case
 
 interface Run {
-  readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly open: number; readonly settled: boolean
-  readonly afterRestart: { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string> }
+  readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly open: number; readonly settled: boolean
+  readonly afterRestart: { readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string> }
   /** Programs never submitted (the provider was dead), and those whose submission the kill cut short. */
   readonly skipped: ReadonlyArray<number>; readonly cut: ReadonlyArray<number>
   readonly writes: number
@@ -379,25 +379,25 @@ const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | unde
     let settled = false
     for (let t = 0; t < 4000; t += 10) {
       if (dead) yield* restart
-      const st = yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")
+      const st = yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")
       const sk = yield* safe(inCtx(Actor.client(Sink)().log()), [] as ReadonlyArray<string>, "the Sink's log")
       const optional = cut.length
-      if (st.served >= want.served.length - optional && sk.length >= want.sink.length - optional * 8 && st.open <= want.holds + optional && !dead) { settled = true; writesAtSettle = counter.writes; break }
+      if (st.endLog >= want.endLog.length - optional && sk.length >= want.sink.length - optional * 8 && st.open <= want.holds + optional && !dead) { settled = true; writesAtSettle = counter.writes; break }
       yield* Effect.sleep(10)
     }
     yield* wait(30)
     yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.stopAll())), 0, "stopAll")
     let open = -1
-    for (let t = 0; t < 2000; t += 10) { if (dead) yield* restart; open = (yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
-    const served = [...(yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort()
+    for (let t = 0; t < 2000; t += 10) { if (dead) yield* restart; open = (yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
+    const endLog = [...(yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     const sk = [...(yield* safe(inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     // (one more restart, with no limit: the same read back)
     generation = limits.length; yield* restart
     const afterRestart = {
-      served: [...(yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort(),
+      endLog: [...(yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort(),
       sink: [...(yield* safe(inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     }
-    return { served, sink: sk, open, settled, afterRestart, skipped, cut, writes: counter.writes, writesAtSettle, killedAt, lastKeys, troubles } satisfies Run
+    return { endLog, sink: sk, open, settled, afterRestart, skipped, cut, writes: counter.writes, writesAtSettle, killedAt, lastKeys, troubles } satisfies Run
   })
   return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Effect.andThen(Scope.close(scope, Exit.void), Scope.close(outer, Exit.void)), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
 }))
@@ -442,8 +442,8 @@ const heard = (c: CCase, r: Run, store: StoreName): Failure | undefined => {
   const maybe = c.progs.filter((p) => r.cut.includes(p.n))
   const want = reference(ran), extra = reference(maybe)
   const t = `${r.settled ? "" : "; it never settled"}; killed after write${r.killedAt.length > 1 ? "s" : ""} ${r.killedAt.join(" and ")} of ${r.writes} (the last landed: ${r.lastKeys.join(", ")})${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`
-  const s = agrees(r.served, want.served, extra.served)
-  if (s !== undefined) return fail(`${store}: A's served heard ${show(r.served)}, the interpreter says ${show(want.served)}${maybe.length > 0 ? ` (and maybe ${show(extra.served)})` : ""}: ${s}${t}`)
+  const s = agrees(r.endLog, want.endLog, extra.endLog)
+  if (s !== undefined) return fail(`${store}: A's ended heard ${show(r.endLog)}, the interpreter says ${show(want.endLog)}${maybe.length > 0 ? ` (and maybe ${show(extra.endLog)})` : ""}: ${s}${t}`)
   const k = agrees(r.sink, want.sink, extra.sink)
   if (k !== undefined) return fail(`${store}: the Sink heard ${show(r.sink)}, the interpreter says ${show(want.sink)}${maybe.length > 0 ? ` (and maybe ${show(extra.sink)})` : ""}: ${k}${t}`)
   return undefined
@@ -451,7 +451,7 @@ const heard = (c: CCase, r: Run, store: StoreName): Failure | undefined => {
 const closed = (_c: CCase, r: Run, store: StoreName): Failure | undefined =>
   r.open !== 0 ? fail(`${store}: A still serves ${r.open} invocation(s) after its root interrupted every one; killed after write(s) ${r.killedAt.join(", ")}${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`) : undefined
 const durable = (_c: CCase, r: Run, store: StoreName): Failure | undefined => {
-  if (r.afterRestart.served.join("\n") !== r.served.join("\n")) return fail(`${store}: after a last restart A's served reads ${show(r.afterRestart.served)}, before it ${show(r.served)}`)
+  if (r.afterRestart.endLog.join("\n") !== r.endLog.join("\n")) return fail(`${store}: after a last restart A's ended reads ${show(r.afterRestart.endLog)}, before it ${show(r.endLog)}`)
   if (r.afterRestart.sink.join("\n") !== r.sink.join("\n")) return fail(`${store}: after a last restart the Sink reads ${show(r.afterRestart.sink)}, before it ${show(r.sink)}`)
   return undefined
 }
@@ -472,7 +472,7 @@ if (one !== undefined) Effect.runPromise(Effect.gen(function* () {
   for (const [name, f] of [["a", heard], ["b", closed], ["c", durable]] as const) console.log(`(${name}): ${show(yield* over(f)(c))}`)
 })).then(() => process.exit(0))
 else finish(Effect.gen(function* () {
-  yield* property("(a) SQLite and memory-durable, the provider killed after a generated number of store writes (and again during recovery): A's served and the Sink hear what the interpreter says, once each", cases, over(heard), { ...options, known: KNOWN })
+  yield* property("(a) SQLite and memory-durable, the provider killed after a generated number of store writes (and again during recovery): A's ended and the Sink hear what the interpreter says, once each", cases, over(heard), { ...options, known: KNOWN })
   yield* property("(b) after the crashes, once A's root interrupts what it holds, nothing stays open", cases, over(closed), options)
   yield* property("(c) after the crashes, one more restart reads back the same", cases, over(durable), options)
   console.log(`# ${stats.cases} runs, ${stats.kills} kills (${stats.secondKills} runs killed again during recovery), ${stats.cutSubmissions} submissions cut short, ${stats.writes} store writes in all; ran in ${Date.now() - started} ms`)

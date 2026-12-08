@@ -10,7 +10,7 @@
 // at a point: `early` (1 to 3 ms after the first send), `mid` (8 to 20 ms), `during recovery` (the second fault 1 ms
 // after the first). The oracle, once quiet: the consistency judge (one serial order; each message applied once, at
 // least once after a restart or an eviction, at most once where a fault cut it; none lost, none invented; Http.provider's
-// triggers and scheduled calls are not durable, its guide says), and no leaked bookkeeping: the actor's storage keeps no
+// triggers and calls triggered at a time are not durable, its guide says), and no leaked bookkeeping: the actor's storage keeps no
 // outbox entry (`out:`) and no timer (`timer:`) once everything has gone.
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, SHEM_PROPERTY_FAST=1 (each shape once: `npm test`),
 // SHEM_FAULTS_CASE=<JSON> (one case).
@@ -74,7 +74,7 @@ const onWorker = (f) => quiet(async () => {
     await sleep(300)
     const leaks = []
     try {
-      const keys = await (await mf.dispatchFetch(`http://shem/__keys?name=${encodeURIComponent(`cnsact/upsert:${JSON.stringify({ r })}`)}`)).json()
+      const keys = await (await mf.dispatchFetch(`http://shem/__keys?name=${encodeURIComponent(`cnsact/arg:${JSON.stringify({ r })}`)}`)).json()
       for (const k of keys) if (k.startsWith("out:") || k.startsWith("timer:")) leaks.push(`the actor's storage keeps ${k}`)
     } catch (e) { leaks.push(`its storage could not be listed: ${String(e).slice(0, 120)}`) }
     return { o: { ...o, refused: faults.refused, restarted: faults.restarted }, leaks }

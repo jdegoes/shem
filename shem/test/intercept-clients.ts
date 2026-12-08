@@ -44,9 +44,9 @@ const program = Effect.gen(function* () {
   // I2. Laws: identity, and composition.
   const id = Fn.intercept(p, (_a, next) => next)
   for (const item of ["tea", "milk"]) assert.deepEqual(yield* outcome(id({ item })), yield* outcome(p({ item })))
-  type Needs = Fn.AvailableOf<Fn.SignatureOf<typeof Price>>
-  const plus1 = (_a: unknown, next: Effect.Effect<number, "unknown item", Needs>) => Effect.map(next, (n) => n + 1)
-  const times2 = (_a: unknown, next: Effect.Effect<number, "unknown item", Needs>) => Effect.map(next, (n) => n * 2)
+  type Requirement = Fn.AvailableOf<Fn.SignatureOf<typeof Price>>
+  const plus1 = (_a: unknown, next: Effect.Effect<number, "unknown item", Requirement>) => Effect.map(next, (n) => n + 1)
+  const times2 = (_a: unknown, next: Effect.Effect<number, "unknown item", Requirement>) => Effect.map(next, (n) => n * 2)
   const twice = Fn.intercept(Fn.intercept(p, plus1), times2)
   const once = Fn.intercept(p, (a, next) => times2(a, plus1(a, next)))
   for (const item of ["tea", "milk"]) assert.deepEqual(yield* outcome(twice({ item })), yield* outcome(once({ item })))

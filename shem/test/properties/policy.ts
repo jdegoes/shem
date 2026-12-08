@@ -139,9 +139,9 @@ const outcomeText = (input: { readonly ok: boolean; readonly result?: unknown; r
   input.ok ? `ok ${String(input.result)}` : input.interrupted ? "interrupted" : "error"
 const actor = (Actor.implement(A) as any)({
   state: Schema.String, init: () => "",
-  on: { served: { go: (cx: any) => ({ state: cx.input.ok ? String(cx.input.result) : cx.input.interrupted ? "interrupted" : "error" }) } },
+  on: { ended: { go: (cx: any) => ({ state: cx.input.ok ? String(cx.input.result) : cx.input.interrupted ? "interrupted" : "error" }) } },
   methods: {
-    go: (Child.invocation as any)(A.methods.go, {
+    go: (Child.callee as any)(A.methods.go, {
       children: { f: Child.one(F) },
       on: { start: (cx: any) => [cx.call("f", 1)], done: { f: (cx: any) => [cx.succeed(outcomeText(cx.input))] } }
     }),

@@ -19,11 +19,11 @@ const Counter = Actor.define("counter", {
 TypeScript prints the whole type it was checking, so an error can run to
 hundreds of characters. Its last lines say what is wrong:
 
-- `"sell" is not assignable to type "buy"`: a `Child.invocation` built for
+- `"sell" is not assignable to type "buy"`: a `Child.callee` built for
   another method.
 - `NotInChildren<"price">`: declare the function in `children`.
 - `Unrouted` is not assignable to `Out`: no child awaits this actor request;
-  `.forget()` it, or declare a child.
+  `.trigger()` it, or declare a child.
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
 - `"reslt" is not a key here (a misspelling?)`: a key a definition does not
@@ -56,9 +56,9 @@ hundreds of characters. Its last lines say what is wrong:
 
 - A request to an actor's method without an actor id, or with the id of
   another actor; a function request with an id.
-- `client(id)` with an id whose actor type is unknown: it offers no
+- `request(id)` with an id whose actor type is unknown: it offers no
   methods.
-- A request through `client` to a child built for another definition of
+- A request through `request` to a child built for another definition of
   that name.
 - A missing or wrong `startWith` for a linked child.
 - A children record, or `Child.modes` cases, whose keys are not all string
@@ -69,7 +69,7 @@ hundreds of characters. Its last lines say what is wrong:
   prototype, not an entry.
 - A linked child that is not a request, or a `Child.modes` case that is an
   invocation node.
-- A child's scope that its ancestors do not provide, and a `uses` the actor
+- A `uses` that a child's ancestors do not provide, and a `uses` the actor
   does not provide.
 
 ## Running and hosting
@@ -80,7 +80,7 @@ hundreds of characters. Its last lines say what is wrong:
 - Hosting two implementations of one actor type.
 - Hosting what `Actor.implement` did not make, such as a spread copy, and a
   union of implementations.
-- A provider's `serve` (Cloudflare, Golem) whose actors call a function its
+- A provider's `host` (Cloudflare, Golem) whose actors call a function its
   `functions` Layer does not implement.
 
 ## Functions, policies and tools
@@ -101,7 +101,7 @@ hundreds of characters. Its last lines say what is wrong:
 - A composite's call run without its parts available.
 - A client that does not fit the definition it implements: an argument
   it does not take, or a result or error the definition may not give.
-- A client tool (`Fn.tool`) given to `Harness.native`, which calls
+- A client tool (`Fn.tool`) given to `Harness.loop`, which calls
   functions by address: implement a definition with the client and list
   the definition instead.
 - A child that shares its name with a method (refused when built too).
@@ -133,7 +133,7 @@ a pattern of its own, such as `` `reviewer.${string}` ``.
   requirement in the types.
 - A definition typed as a union is one of its members at run time. Its
   clients offer only the methods every member has, and
-  `Actor.attach`, `Invocation.attach` and `Actor.tools` give nothing for
+  `Actor.fromId`, `Invocation.attach` and `Actor.tools` give nothing for
   it.
 - The types read children twelve levels deep.
 

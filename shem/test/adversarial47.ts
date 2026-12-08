@@ -26,7 +26,7 @@ const Kick = Fn.define("adv47.kick", {})
 const Shift = Actor.define("adv47shift", { methods: { go: {} } })
 const shift = Actor.implement(Shift)({
   children: {
-    a: Child.one(Child.request(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
+    a: Child.one(Child.caller(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
     m: Child.modes({ r: Ping, y: Schema.Number } as never)
   },
   methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "r", { n: 1 })] },
@@ -37,7 +37,7 @@ const adv1 = check("ADV47-1 a request mode replaced by another mode before it op
   const rt = new TestRuntime().register(shift as never)
     .provide(Ping as never, ((a: { n: number }) => { pings.push(a.n); return { ok: true, result: undefined } }) as never)
     .provide(Kick as never, (() => ({ ok: true, result: undefined })) as never)
-  yield* Effect.exit((rt.messageClient(Shift as never, Actor.upsert(Shift)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
+  yield* Effect.exit((rt.messageClient(Shift as never, Actor.idFor(Shift)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
   rt.run()
   const memPings: Array<number> = []
   const ping = Fn.implement(Ping)(({ n }) => Effect.sync(() => { memPings.push(n) }))
@@ -52,37 +52,37 @@ const adv1 = check("ADV47-1 a request mode replaced by another mode before it op
 
 // ---------------------------------------------------------------- ADV47-2
 // TestRuntime resolves a request's callee when the request is MADE (runtime.ts `step` -> `calleeOf` ->
-// `ensure`), which starts an upsert callee then and there, though since decision 225 the request itself is begun
+// `ensure`), which starts a callee for an argument then and there, though since decision 225 the request itself is begun
 // only at its opening, and since decision 228 not at all if its maker is removed before. On a provider's host a
 // callee starts only when the request's wire reaches it, so a request never sent starts nothing. Here mode x's
-// start calls actor B (an upsert id); x is replaced before the request opens. On memory B never starts; on
+// start calls actor B (an argument id); x is replaced before the request opens. On memory B never starts; on
 // TestRuntime B starts, and its own start runs (it pings).
 const Woken = Actor.define("adv47woken", { methods: { hello: {} } })
 const woken = Actor.implement(Woken)({
-  on: { start: ({ client }: any) => [client(Ping)({ n: 9 }).forget()] },
+  on: { start: ({ request }: any) => [request(Ping)({ n: 9 }).trigger()] },
   children: { p: Child.one(Ping) },
   methods: { hello: () => [] }
 } as never)
 const X = Child.mode({
   argument: Schema.Number, state: Schema.Number, init: (n: number) => n,
   children: { r: Child.one(Woken.methods.hello) },
-  on: { start: ({ client }: any) => [client(Actor.upsert(Woken)()).hello()] }
+  on: { start: ({ request }: any) => [request(Actor.idFor(Woken)()).hello()] }
 } as never)
 const Waker = Actor.define("adv47waker", { methods: { go: {} } })
 const waker = Actor.implement(Waker)({
   children: {
-    a: Child.one(Child.request(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
+    a: Child.one(Child.caller(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
     m: Child.modes({ x: X, y: Schema.Number } as never)
   },
   methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "x", 1)] },
   on: { yielded: { a: ({ enter, input }: any) => [enter("m", "y", input.value)] } }
 } as never)
-const adv2 = check("ADV47-2 TestRuntime: a request never sent (its maker removed before it opens) does not start its upsert callee, as on memory", Effect.gen(function* () {
+const adv2 = check("ADV47-2 TestRuntime: a request never sent (its maker removed before it opens) does not start its callee for an argument, as on memory", Effect.gen(function* () {
   const pings: Array<number> = []
   const rt = new TestRuntime().register(waker as never).register(woken as never)
     .provide(Ping as never, ((a: { n: number }) => { pings.push(a.n); return { ok: true, result: undefined } }) as never)
     .provide(Kick as never, (() => ({ ok: true, result: undefined })) as never)
-  yield* Effect.exit((rt.messageClient(Waker as never, Actor.upsert(Waker)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
+  yield* Effect.exit((rt.messageClient(Waker as never, Actor.idFor(Waker)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
   rt.run()
   const rtIds = rt.ids().map((i) => i.actor).sort()
   const memPings: Array<number> = []

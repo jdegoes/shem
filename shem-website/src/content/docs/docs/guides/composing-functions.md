@@ -63,7 +63,7 @@ Each operator is named after the Effect operator it behaves like.
 
 Every operator is dual, like Effect's: `Fn.race(f, g)` or
 `pipe(f, Fn.race(g))`. Composites nest freely, inline or piped. Every
-composite has `trigger` and `schedule`, as `Fn.client` does.
+composite has `trigger` and `triggerAt`, as `Fn.client` does.
 
 ## Errors and interruptions
 

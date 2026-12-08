@@ -53,9 +53,9 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
   let program: Effect.Effect<unknown, unknown, never>
   if (cs.path === "an actor's request") {
     const A = Actor.define(`${name}a`, { methods: { go: {} } }) as any
-    const a = (Actor.implement as any)(A)({ methods: { go: Child.invocation(A.methods.go, {
+    const a = (Actor.implement as any)(A)({ methods: { go: Child.callee(A.methods.go, {
       children: { f: Child.one(F) },
-      on: { start: ({ client }: any) => [client(F)()], done: { f: ({ succeed }: any) => [succeed()] } } }) } })
+      on: { start: ({ request }: any) => [request(F)()], done: { f: ({ succeed }: any) => [succeed()] } } }) } })
     const env = (ShemProvider.host as any)(a).pipe(Layer.provide(impl), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>
     program = ((Actor.client as any)(A)().go() as Effect.Effect<unknown>).pipe(Idempotency.withIdempotencyKey(CALL_KEY)).pipe(Effect.provide(env)) as Effect.Effect<unknown, unknown, never>
   } else if (cs.path === "Http.handler") {

@@ -2,7 +2,7 @@
 // provider. Codebase A implements Price and the counter and factory actors.
 // Codebase B implements the shop actor and holds only the definitions of
 // Price and Counter: it calls Price and creates counters type-safely, the
-// provider routing them to A. Ambient actors and functions are the untyped
+// provider routing them to A. The registry is the untyped
 // view of what the provider offers. The expected type errors at the end
 // must fail for the reasons given.
 import assert from "node:assert/strict"
@@ -38,7 +38,7 @@ const counter = Actor.implement(Counter)({
 })
 const factory = Actor.implement(Factory)({
   methods: {
-    spawn: Child.invocation(Factory.methods.spawn, {
+    spawn: Child.callee(Factory.methods.spawn, {
       state: Schema.Number,
       init: (start) => start,
       children: { make: Child.one(Actor.create(Counter)), next: Child.one(Counter.methods.next) },
@@ -52,7 +52,7 @@ const factory = Actor.implement(Factory)({
     })
   }
 })
-const codebaseA = Layer.mergeAll(ShemProvider.host(counter, factory), ShemProvider.publish(Price)).pipe(Layer.provide(price))
+const codebaseA = Layer.mergeAll(ShemProvider.host(counter, factory), ShemProvider.register(Price)).pipe(Layer.provide(price))
 
 // ---- Codebase B: implements the shop and a streaming Llm; Price and Counter only as definitions.
 const Llm = Fn.define("llm", { argument: Schema.String, yields: Schema.String, result: Schema.Number })
@@ -65,7 +65,7 @@ const Shop = Actor.define("shop", {
 })
 const shop = Actor.implement(Shop)({
   methods: {
-    quote: Child.invocation(Shop.methods.quote, {
+    quote: Child.callee(Shop.methods.quote, {
       state: Schema.String,
       init: (item) => item,
       children: { price: Child.one(Price) },
@@ -74,7 +74,7 @@ const shop = Actor.implement(Shop)({
         done: { price: ({ state, input, succeed }) => [succeed(input.ok ? `${state}: ${input.result}` : "error" in input ? `${state}: ${input.error}` : "?")] }
       }
     }),
-    write: Child.invocation(Shop.methods.write, {
+    write: Child.callee(Shop.methods.write, {
       state: Schema.String,
       init: (prompt) => prompt,
       children: { gen: Child.one(Llm) },
@@ -114,39 +114,39 @@ const program = Effect.gen(function* () {
   assert.deepEqual([yield* a.next(), yield* a.next(), yield* b.next()], [11, 12, 11])
   const same = Actor.client(Counter)({ start: 0 }), again = Actor.client(Counter)({ start: 0 })
   assert.deepEqual([yield* same.next(), yield* again.next()], [1, 2])
-  ok("L3 create and client (upsert) from the definition; named-field constructors")
+  ok("L3 create and client (by argument) from the definition; named-field constructors")
 
   // L4. Inside A, an actor creates actors by request; a singleton needs no argument.
   const f = Actor.client(Factory)()
   assert.equal(yield* f.spawn(100), 101)
   ok("L4 actors create actors by request")
 
-  // L5. Fire and forget: trigger now, schedule later; functions too.
+  // L5. Fire and forget: trigger now, triggerAt later; functions too.
   /** Poll until the counter shows `n` (triggers deliver concurrently). */
   const until = (n: number) => Effect.gen(function* () {
     for (let i = 0; i < 400; i++) { if ((yield* a.value()) === n) return n; yield* Effect.sleep(2) }
     return yield* a.value()
   })
-  yield* a.add.schedule(new Date(Date.now() + 60), { by: 100 })
+  yield* a.add.triggerAt(new Date(Date.now() + 60), { by: 100 })
   yield* a.add.trigger({ by: 5 })
-  assert.equal(yield* until(17), 17)          // the trigger arrived, the schedule not yet
-  assert.equal(yield* until(117), 117)        // then the schedule
+  assert.equal(yield* until(17), 17)          // the trigger arrived, the triggerAt not yet
+  assert.equal(yield* until(117), 117)        // then the triggerAt
   const p = Fn.client(Price)
   assert.equal(yield* p({ item: "tea" }), 3)
-  ok("L5 trigger and schedule on methods; function clients")
+  ok("L5 trigger and triggerAt on methods; function clients")
 
-  // L6. Ambient: the untyped view of what the provider offers.
-  const env = yield* ShemProvider.ambient
-  assert.deepEqual(env.functions.map((e) => [e.name, e.description]), [["price", "Price an item"]])
-  assert.deepEqual(env.actors.map((e) => e.name).sort(), ["counter", "factory", "shop"])
-  assert.deepEqual(env.actors.find((e) => e.name === "shop")!.methods.map((m) => [m.name, Object.keys(m.streams)]), [["quote", []], ["write", ["yields"]]])
-  assert.equal(yield* env.call("price", { item: "tea" }), 3)
-  assert.deepEqual(yield* Effect.flip(env.call("price", { item: "gold" })), { _tag: "Failure", error: "unknown item" })
-  assert.equal((yield* Effect.flip(env.call("price", 5)))._tag, "Invalid")
-  assert.equal(yield* env.invoke("counter", { start: 5 }, "next", null), 6)
-  assert.equal(yield* env.invoke("shop", null, "quote", "tea"), "tea: 3")
-  assert.equal((yield* Effect.flip(env.invoke("shop", null, "write", "x")))._tag, "Unsupported")
-  ok("L6 ambient: reflected entries and dynamic JSON calls")
+  // L6. The registry: the untyped view of what the provider offers.
+  const registry = yield* ShemProvider.registry
+  assert.deepEqual(registry.functions.map((e) => [e.name, e.description]), [["price", "Price an item"]])
+  assert.deepEqual(registry.actors.map((e) => e.name).sort(), ["counter", "factory", "shop"])
+  assert.deepEqual(registry.actors.find((e) => e.name === "shop")!.methods.map((m) => [m.name, Object.keys(m.streams)]), [["quote", []], ["write", ["yields"]]])
+  assert.equal(yield* registry.call("price", { item: "tea" }), 3)
+  assert.deepEqual(yield* Effect.flip(registry.call("price", { item: "gold" })), { _tag: "Failure", error: "unknown item" })
+  assert.equal((yield* Effect.flip(registry.call("price", 5)))._tag, "Invalid")
+  assert.equal(yield* registry.invoke("counter", { start: 5 }, "next", null), 6)
+  assert.equal(yield* registry.invoke("shop", null, "quote", "tea"), "tea: 3")
+  assert.equal((yield* Effect.flip(registry.invoke("shop", null, "write", "x")))._tag, "Unsupported")
+  ok("L6 registry: reflected entries and dynamic JSON calls")
 })
 
 // L7. A provider backs a definition implemented elsewhere, or fails trying:
@@ -158,7 +158,7 @@ const resolution = Effect.gen(function* () {
   const drift = yield* Effect.flip(Layer.build(ShemProvider.remote({ actors: [CounterV2] }).pipe(Layer.provide(ShemProvider.host(counter)), Layer.provide(ShemProvider.memory))).pipe(Effect.scoped))
   assert.deepEqual([drift._tag, drift.reason], ["Unavailable", "the implementation's definition differs"])
   const noFn = yield* Effect.flip(Layer.build(ShemProvider.remote({ functions: [Price] }).pipe(Layer.provide(ShemProvider.memory))).pipe(Effect.scoped))
-  assert.equal(noFn.reason, "not published")
+  assert.equal(noFn.reason, "not registered")
   ok("L7 remote definitions are resolved against the provider, or the Layer fails")
 
   // L8. Two definitions that agree on the encoded form: values cross as JSON,
@@ -167,7 +167,7 @@ const resolution = Effect.gen(function* () {
   const shout = Fn.implement(Shout)(({ s }) => Effect.succeed(`${s.toUpperCase()}!`))
   const ShoutN = Fn.define("shout", { argument: { s: Schema.NumberFromString }, result: Schema.String })
   const answer = yield* Effect.gen(function* () { return yield* Fn.client(ShoutN)({ s: 5 }) }).pipe(
-    Effect.provide(ShemProvider.remote({ functions: [ShoutN] }).pipe(Layer.provideMerge(ShemProvider.publish(Shout).pipe(Layer.provide(shout))), Layer.provideMerge(ShemProvider.memory))))
+    Effect.provide(ShemProvider.remote({ functions: [ShoutN] }).pipe(Layer.provideMerge(ShemProvider.register(Shout).pipe(Layer.provide(shout))), Layer.provideMerge(ShemProvider.memory))))
   assert.equal(answer, "5!")
   ok("L8 a remote call crosses as JSON: each side decodes with its own definition")
 })
@@ -188,8 +188,8 @@ export const typeOnly = () => {
   Fn.implement(Price)(() => Effect.succeed("three"))
   // @ts-expect-error price fails only with "unknown item"
   Fn.implement(Price)(() => Effect.fail("closed" as const))
-  // @ts-expect-error publishing needs the function available
-  Effect.runPromise(Layer.launch(ShemProvider.publish(Price)).pipe(Effect.provide(ShemProvider.memory)))
+  // @ts-expect-error registering needs the function available
+  Effect.runPromise(Layer.launch(ShemProvider.register(Price)).pipe(Effect.provide(ShemProvider.memory)))
   // @ts-expect-error a counter's constructor argument is { start: number }
   Actor.create(Counter)({ begin: 1 })
   // @ts-expect-error next takes no argument

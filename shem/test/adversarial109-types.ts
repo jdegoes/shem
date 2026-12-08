@@ -11,7 +11,7 @@ const P109 = Actor.define("p109", { methods: { go: { argument: Schema.Number }, 
 const pat109 = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })
 
 // (1: a literal key that a pattern beside it also matches, `c0` beside `` `c${string}` ``, held no child for
-// `client(F)`. Decision 301 refused a literal beside a pattern that covers it; decision 313 since refuses every
+// `request(F)`. Decision 301 refused a literal beside a pattern that covers it; decision 313 since refuses every
 // pattern key where the record is given.)
 const literalBesidePattern109 = <S,>(s: S): { c0: S } & Record<`c${string}`, S> => ({ c0: s }) as never
 export const literalBesidePatternRouted109 = () =>
@@ -19,21 +19,21 @@ export const literalBesidePatternRouted109 = () =>
   Actor.implement(P109)({ children: literalBesidePattern109(Child.one(F109)), methods: { go: () => [], poke: () => [] } })
 
 // (2: a function declared only in an optional slot (or, before decision 313, one keyed by a pattern) could not be
-// forgotten: with no slot surely awaiting it, `Route` read it as declared nowhere, `NotInChildren`, which has no
-// `forget`; it is a need all the same, and the run time sends it.)
-export const optionalDeclaredForget109 = (c: boolean) => Actor.implement(P109)({
+// triggered: with no slot surely awaiting it, `Route` read it as declared nowhere, `NotInChildren`, which has no
+// `trigger`; it is a requirement all the same, and the run time sends it.)
+export const optionalDeclaredTrigger109 = (c: boolean) => Actor.implement(P109)({
   children: { ...(c ? { f: Child.one(F109) } : {}), k: Child.one(K109) },
-  on: { start: (cx) => [cx.client(F109)(1).forget()] }, methods: { go: () => [], poke: () => [] }
+  on: { start: (cx) => [cx.request(F109)(1).trigger()] }, methods: { go: () => [], poke: () => [] }
 })
-// (a function declared nowhere is still refused, forgotten or not)
-export const undeclaredForget109 = () => Actor.implement(P109)({
+// (a function declared nowhere is still refused, triggered or not)
+export const undeclaredTrigger109 = () => Actor.implement(P109)({
   children: { k: Child.one(K109) },
-  // @ts-expect-error F109 is in no child: declare it (Child.one(F109)) so it is a need
-  on: { start: (cx) => [cx.client(F109)(1).forget()] }, methods: { go: () => [], poke: () => [] }
+  // @ts-expect-error F109 is in no child: declare it (Child.one(F109)) so it is a requirement
+  on: { start: (cx) => [cx.request(F109)(1).trigger()] }, methods: { go: () => [], poke: () => [] }
 })
 
 // (3, a documented limit: TypeScript drops a spread's index signatures, so a pattern-keyed record spread among other
-// children is gone from the types: decision 313 cannot refuse it, its calls are refused, and its function is no need,
+// children is gone from the types: decision 313 cannot refuse it, its calls are refused, and its function is no requirement,
 // so `host` builds without its Layer and the request is a defect ("no implementation of f109") when it runs.)
 const spreadImpl109 = Actor.implement(P109)({
   children: { ...pat109(Child.one(F109)), k: Child.one(K109) },
@@ -42,23 +42,23 @@ const spreadImpl109 = Actor.implement(P109)({
 })
 const kL109 = Fn.implement(K109)((n) => Effect.succeed(n))
 // (compiles at this limit, though F109 is needed: no `@ts-expect-error` can mark it, as it is accepted)
-export const spreadNeeds109 = () =>
+export const spreadRequirements109 = () =>
   Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P109)().poke(), ShemProvider.host(spreadImpl109).pipe(Layer.provide(kL109), Layer.provideMerge(ShemProvider.memory)))))
 // (intersected, the record is refused where it is given, decision 313)
 // @ts-expect-error children: the key `c${string}` is not a string literal
 export const intersectedImpl109 = () => Actor.implement(P109)({ children: Object.assign({ k: Child.one(K109) }, pat109(Child.one(F109))), methods: { go: () => [], poke: () => [] } })
 
 // (4, a documented limit: a helper generic over a whole signature cannot know its function answers one value (it may
-// stream), so its client has no `trigger` or `schedule`; the concrete call has both.)
+// stream), so its client has no `trigger` or `triggerAt`; the concrete call has both.)
 export const genericSchedule109 = <Sg extends Fn.Signature>(D: Fn.Fn<Sg>, a: Sg["argument"]) => Effect.gen(function* () {
   const f = Fn.client(D)
-  // @ts-expect-error a documented limit: a client generic over its signature may stream, so it has no schedule
-  return f.schedule(new Date(0), a)
+  // @ts-expect-error a documented limit: a client generic over its signature may stream, so it has no triggerAt
+  return f.triggerAt(new Date(0), a)
 })
 export const concreteSchedule109 = () => Effect.gen(function* () {
   const f = Fn.client(F109)
   yield* f.trigger(1)
-  return yield* f.schedule(new Date(0), 1)
+  return yield* f.triggerAt(new Date(0), 1)
 })
 
 // (5: a policy's timeout is a `Duration.Input`, a `DurationObject` among its forms; the types take `{ seconds: 1 }`,

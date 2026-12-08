@@ -20,5 +20,5 @@ export const bareCliAppUnderKey = () => {
   const a = Cli.app([CliA45], envCliA45)
   // @ts-expect-error the Layer hosts clia45, not clib45
   const spread: Cli.App = { [Cli.appKey]: { ...a[Cli.appKey], actors: [CliB45] } }
-  return [Cli.run(app, "clib45", "upsert:", "go", undefined, console.log), spread]
+  return [Cli.run(app, "clib45", "arg:", "go", undefined, console.log), spread]
 }

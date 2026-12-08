@@ -29,7 +29,7 @@ const mark = Actor.implement(Mark)({
 })
 
 // ---------------------------------------------------------------- ADV103-1
-// Two calls scheduled for one time on memory, the second once that time has passed (a moment later: the first's
+// two calls triggered for one time on memory, the second once that time has passed (a moment later: the first's
 // timer has not fired yet). Pass 103 kept them in the order set; decision 293 dropped order between messages, so the
 // oracle is now delivery: each lands once, none lost. The timers property found the original case.
 const adv1 = Effect.gen(function* () {
@@ -37,19 +37,19 @@ const adv1 = Effect.gen(function* () {
   for (let i = 0; i < 10; i++) {
     const m = Actor.client(Mark)({ i })
     const at = new Date(Date.now() + 2)
-    yield* m.mark.schedule(at, { label: "a" })
+    yield* m.mark.triggerAt(at, { label: "a" })
     busy(3)
-    yield* m.mark.schedule(at, { label: "b" })
+    yield* m.mark.triggerAt(at, { label: "b" })
     yield* Effect.sleep("30 millis")
     if ([...(yield* m.log())].sort().join("") !== "ab") wrong++
   }
-  assert.equal(wrong, 0, `of two calls scheduled for one time, one was lost or applied twice in ${wrong} of 10`)
+  assert.equal(wrong, 0, `of two calls triggered for one time, one was lost or applied twice in ${wrong} of 10`)
 }).pipe(Effect.provide(ShemProvider.host(mark).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV103-2
-// Calls `Http.provider` schedules at one Date (each sleeps in this process until due, then is sent). Pass 103 kept
-// them in the order scheduled; decision 293 dropped order between messages, so the oracle is now delivery: each lands
-// once, none lost. Here 300 pairs, each pair to an actor of its own, the second of each scheduled a millisecond or
+// Calls `Http.provider` triggers at one Date (each sleeps in this process until due, then is sent). Pass 103 kept
+// them in the order triggered; decision 293 dropped order between messages, so the oracle is now delivery: each lands
+// once, none lost. Here 300 pairs, each pair to an actor of its own, the second of each triggered a millisecond or
 // three after the first.
 const adv2 = Effect.scoped(Effect.gen(function* () {
   const sctx = yield* Layer.build(ShemProvider.host(mark).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
@@ -61,15 +61,15 @@ const adv2 = Effect.scoped(Effect.gen(function* () {
       const at = new Date(Date.now() + 300)
       for (let i = 0; i < 60; i++) {
         const m = Actor.client(Mark)({ i: 1000 * (round + 1) + i })
-        yield* m.mark.schedule(at, { label: "a" })
+        yield* m.mark.triggerAt(at, { label: "a" })
         busy(1 + (i % 3))
-        yield* m.mark.schedule(at, { label: "b" })
+        yield* m.mark.triggerAt(at, { label: "b" })
       }
       yield* Effect.sleep("300 millis")
       for (let i = 0; i < 60; i++) if ([...(yield* Actor.client(Mark)({ i: 1000 * (round + 1) + i }).log())].sort().join("") !== "ab") wrong++
     }), cctx)
   }
-  assert.equal(wrong, 0, `of 300 pairs of calls scheduled through Http.provider at one Date, ${wrong} lost a call or applied one twice`)
+  assert.equal(wrong, 0, `of 300 pairs of calls triggered through Http.provider at one Date, ${wrong} lost a call or applied one twice`)
 })) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV103-3
@@ -119,13 +119,13 @@ const Napper = Actor.define("adv103nap", { methods: { go: { result: Schema.Strin
 const napper = Actor.implement(Napper)({
   state: Schema.Array(Schema.String), init: () => [],
   methods: {
-    go: Child.invocation(Napper.methods.go, {
+    go: Child.callee(Napper.methods.go, {
       children: { z: Child.one(Timer.Sleep) },
-      on: { start: ({ client }) => [client(Timer.Sleep)({ millis: 20 })], done: { z: ({ succeed }) => [succeed("slept")] } }
+      on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 20 })], done: { z: ({ succeed }) => [succeed("slept")] } }
     }),
     log: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ state, input }) => ({ state: [...state, input.ok ? String(input.result) : "interrupted"] }) } }
+  on: { ended: { go: ({ state, input }) => ({ state: [...state, input.ok ? String(input.result) : "interrupted"] }) } }
 })
 const adv5 = Effect.gen(function* () {
   const m = new Map<string, string>()
@@ -163,7 +163,7 @@ const adv5 = Effect.gen(function* () {
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV103-7
-// A forgotten request (`.forget()`) has no child waiting on it, so recovery, which re-sends a restored actor's pending
+// A triggered request (`.trigger()`) has no child waiting on it, so recovery, which re-sends a restored actor's pending
 // requests, never sends it again; and the memory and SQLite providers kept it only in their in-memory queue
 // (local.ts `transport.send`). A crash after the sender's turn was saved and before its receiver applied it lost it
 // (the crashes property, once ADV103-5 was fixed). Here the store dies at the receiver's first write.
@@ -173,7 +173,7 @@ const notes = Actor.implement(Notes)({
   methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] }
 })
 const Teller = Actor.define("adv103teller", { methods: { tell: { argument: { s: Schema.String } } } })
-const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, client }) => [client(Actor.upsert(Notes)()).note({ s: argument.s }).forget()] } })
+const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, request }) => [request(Actor.idFor(Notes)()).note({ s: argument.s }).trigger()] } })
 const adv7 = Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined
@@ -192,14 +192,14 @@ const adv7 = Effect.gen(function* () {
   let log: ReadonlyArray<string> = []
   for (let i = 0; i < 50 && log.length === 0; i++) { yield* Effect.sleep("10 millis"); log = yield* Effect.provide(Actor.client(Notes)().log(), ctx2) }
   yield* Scope.close(second, Exit.void)
-  assert.deepEqual(log, ["kept"], "a forgotten request sent just before a crash never arrived after the restart")
+  assert.deepEqual(log, ["kept"], "a triggered request sent just before a crash never arrived after the restart")
 }) as unknown as Effect.Effect<void, unknown, never>
 
 Effect.runPromise(Effect.gen(function* () {
-  yield* check("ADV103-1 two calls scheduled for one time, one after that time has passed, each land once (memory)", adv1)
-  yield* check("ADV103-2 calls Http.provider schedules at one Date each land once", adv2)
+  yield* check("ADV103-1 two calls triggered for one time, one after that time has passed, each land once (memory)", adv1)
+  yield* check("ADV103-2 calls Http.provider triggers at one Date each land once", adv2)
   yield* check("ADV103-3 an upload refused for a name the filesystem cannot hold writes nothing (WorkspaceLocal, WorkspaceMemory)", adv3)
   yield* check("ADV103-4 WorkspaceMemory refuses a write under a file two levels up, as the other adapters do", adv4)
   yield* check("ADV103-5 a sleep whose timer fired just before a crash still ends after the restart (memory and SQLite providers)", adv5)
-  yield* check("ADV103-7 a forgotten request sent just before a crash arrives after the restart (memory and SQLite providers)", adv7)
+  yield* check("ADV103-7 a triggered request sent just before a crash arrives after the restart (memory and SQLite providers)", adv7)
 }).pipe(Effect.ensuring(Effect.sync(() => rmSync(root, { recursive: true, force: true })))) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

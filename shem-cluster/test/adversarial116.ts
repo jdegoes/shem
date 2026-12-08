@@ -24,7 +24,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const S = Actor.define("adv116cs", { methods: { go: { argument: Schema.Number } } })
 const s = Actor.implement(S)({
   methods: {
-    go: Child.invocation(S.methods.go, {
+    go: Child.callee(S.methods.go, {
       state: Schema.Number, init: (long: number) => long,
       children: { z: Child.one(Timer.Sleep), t: Child.one(Timer.Sleep) },
       on: {

@@ -13,12 +13,12 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const S = Actor.define("sleeper118cf", { methods: { go: { result: Schema.Array(Schema.String) }, poke: { result: Schema.Number } } })
 const sleeper = Actor.implement(S)({
   state: Schema.Number, init: () => 0,
   methods: {
-    go: Child.invocation(S.methods.go, {
+    go: Child.callee(S.methods.go, {
       state: Schema.Array(Schema.String), init: () => [],
       children: { t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
       on: {
@@ -32,9 +32,9 @@ const sleeper = Actor.implement(S)({
     poke: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] })
   }
 })
-const served = serve({ actors: [sleeper] })
-export class ShemActor extends served.ShemActor {}
-export default { fetch: (request, env) => served.worker.fetch(request, env) }
+const hosted = host({ actors: [sleeper] })
+export class ShemActor extends hosted.ShemActor {}
+export default { fetch: (request, env) => hosted.worker.fetch(request, env) }
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv118-"))
 const out = join(dir, "worker.mjs")
@@ -62,7 +62,7 @@ const saved = console.error
 try {
   console.error = () => {}
   await check("ADV118-CF1 an interrupted sleep's stored timer, firing later, does not end the slot's next sleep, nor the invocation twice", async () => {
-    const key = encodeURIComponent(`upsert:`)
+    const key = encodeURIComponent(`arg:`)
     const t0 = Date.now()
     const got = await post(`/sleeper118cf/${key}/go`, "")
     const took = Date.now() - t0

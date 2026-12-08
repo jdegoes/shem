@@ -1,16 +1,16 @@
 /**
- * The options objects of Shem's API and of each provider's `serve`, as declared shapes (decision 289; the
+ * The options objects of Shem's API and of each provider's `host`, as declared shapes (decision 289; the
  * coverage matrix's proposal 9), run by `options.ts`. Dimensions:
  *
  * - `site`: `ShemProvider.remote`, a policy (`Fn.implement`'s), `Http.hmacSha256`, `Http.signHmacSha256`,
- *   `Http.provider`, `WorkspaceRemote.layer`, `Harness.native`, `ClaudeAgent.layer`, `Model.withBudget`, and the
- *   `serve` of Cloudflare, Effect Cluster and Golem (their nested levels too: Cluster's `runner` and `http`, the
- *   native harness's `workspaceTools`);
- * - `key`: the key spelled right, one edit away (`maxTurn`), unrelated, misspelled one level down (where the site
+ *   `Http.provider`, `WorkspaceRemote.layer`, `Harness.loop`, `ClaudeAgent.layer`, `Model.withBudget`, and the
+ *   `host` of Cloudflare, Effect Cluster and Golem (their nested levels too: Cluster's `runner` and `http`, the
+ *   loop harness's `workspaceTools`);
+ * - `key`: the key spelled right, one edit away (`maxStep`), unrelated, misspelled one level down (where the site
  *   has a nested level), the options themselves no object, and a run-owned key (`ClaudeAgent.layer`'s);
  * - `value`: of the key's type, NaN, -1, 0, Infinity, of another type, empty (`""`, `[]`), null, undefined; each
  *   shape's every representative (a value of another type: a string, an array of numbers, a definition of the
- *   other kind, ...; of the key's type: every form it takes, a native harness's tools each kind of tool, a creation
+ *   other kind, ...; of the key's type: every form it takes, a loop harness's tools each kind of tool, a creation
  *   among them);
  * - `carrier`: the options written as a literal, held in a variable, or spread from a variable with the key
  *   written out.
@@ -21,10 +21,10 @@
  * the site refuses, when given its options, every key it does not read, naming it, every value it cannot use,
  * naming its key, and options that are no object; it takes every usable value (undefined and, where the site reads
  * it as not given, null). Valid options are then honoured where a probe can see it cheaply: an HMAC signature
- * made with them verifies with them and not with another secret; a native harness's `workspaceTools` and `tools`
+ * made with them verifies with them and not with another secret; a loop harness's `workspaceTools` and `tools`
  * decide its requirements.
  *
- * Cloudflare's and Cluster's `serve` run from their sources, bundled by esbuild against the Shem under test;
+ * Cloudflare's and Cluster's `host` run from their sources, bundled by esbuild against the Shem under test;
  * Golem's needs Golem's host (`golem:` modules), so it is checked by the types only.
  */
 import { Effect, Layer } from "effect"
@@ -74,11 +74,11 @@ const reps = (k: Kind, v: V): ReadonlyArray<string> => {
   }
   const valid: Record<Kind, ReadonlyArray<string>> = {
     count: ["3"], amount: ["2"], port: ["34500"], duration: [`"20 millis"`, "20", "{ seconds: 1 }", "[0, 20000000]", "{ seconds: 2, milliseconds: -500 }", "[2, -500000000]"], schedule: ["Schedule.recurs(2)"], string: [`"x"`], header: [`"x-signature"`],
-    secret: [`"s3cret"`], name: [`"llm-turns"`], mount: [`"/shem"`], function: ["fetchStub"], headers: [`{ "x-token": "t" }`, "signer"], strings: [`["AGENTS.md"]`],
+    secret: [`"s3cret"`], name: [`"llm-steps"`], mount: [`"/shem"`], function: ["fetchStub"], headers: [`{ "x-token": "t" }`, "signer"], strings: [`["AGENTS.md"]`],
     skills: [`[{ name: "s", description: "d", path: "s.md" }]`], workspaceTools: ["false", "true", `{ exclude: ["read"] }`], exclude: [`["read"]`],
     // (every shape of tool: a function, a core capability, a creation (a callable definition, refused as no tool when
     // given, adversarial pass 122), a bound and an unbound method tool, a spread of an actor's method tools)
-    tools: ["[Ping]", "[Timer.Sleep]", "[Actor.create(Ad)]", "[Actor.tool(Ad.methods.m, { to: Actor.upsert(Ad)() })]", "[Actor.tool(Ad.methods.m)]", "[...Actor.tools(Ad)(Actor.upsert(Ad)())]"],
+    tools: ["[Ping]", "[Timer.Sleep]", "[Actor.create(Ad)]", "[Actor.tool(Ad.methods.m, { to: Actor.idFor(Ad)() })]", "[Actor.tool(Ad.methods.m)]", "[...Actor.tools(Ad)(Actor.idFor(Ad)())]"],
     fnDefs: ["[Fd]"], actorDefs: ["[Ad]"], layer: ["fL"], impls: ["[impl]"], harness: ["Harness.Harness"], any: []
   }
   const wrong: Record<Kind, ReadonlyArray<string>> = {
@@ -160,7 +160,7 @@ const sites: ReadonlyArray<Site> = [
       { key: "prefix", kind: "string", runs: (v) => v === "valid" || v === "empty" || v === "undefined" }] })),
   ...(["Http.provider", "WorkspaceRemote.layer"] as const).map((n): Site => ({ name: n, base: "", call: (o) => `${n}("http://options.invalid", ${o})`,
     keys: [{ key: "fetch", kind: "function", runs: usual("function", true) }, { key: "headers", kind: "headers", runs: usual("headers", true) }] })),
-  { name: "Harness.native", base: "", call: (o) => `Harness.native(${o})`,
+  { name: "Harness.loop", base: "", call: (o) => `Harness.loop(${o})`,
     nested: { under: "workspaceTools", good: `{ exclude: ["read"] }`, bad: `{ exlude: ["read"] }` },
     keys: [
       { key: "tools", kind: "tools", runs: usual("tools", true) },
@@ -168,18 +168,18 @@ const sites: ReadonlyArray<Site> = [
       { key: "exclude", kind: "exclude", under: "workspaceTools", required: true, runs: usual("exclude", false, true) },
       { key: "contextFiles", kind: "strings", runs: usual("strings", true) },
       { key: "skills", kind: "skills", runs: usual("skills", true) },
-      // (a turn limit is a whole count of at least one; null reads as not given, decision 280's probe)
-      { key: "maxTurns", kind: "count", runs: (v) => v === "valid" || v === "null" || v === "undefined" },
+      // (a step limit is a whole count of at least one; null reads as not given, decision 280's probe)
+      { key: "maxSteps", kind: "count", runs: (v) => v === "valid" || v === "null" || v === "undefined" },
       { key: "as", kind: "harness", runs: usual("harness", true) }] },
   { name: "ClaudeAgent.layer", base: "", call: (o) => `ClaudeAgent.layer(queryStub, ${o})`, generic: true, owned: "systemPrompt",
     keys: [{ key: "cwd", kind: "any", runs: () => true }, { key: "model", kind: "any", runs: () => true }] },
-  { name: "Model.withBudget", base: `resource: "llm-turns", perTurn: 1`, call: (o) => `Model.withBudget(${o})`,
+  { name: "Model.withBudget", base: `resource: "llm-steps", perStep: 1`, call: (o) => `Model.withBudget(${o})`,
     keys: [
       { key: "resource", kind: "name", required: true, runs: (v) => v === "valid" || v === "empty" },
-      { key: "perTurn", kind: "amount", required: true, runs: (v) => v === "valid" || v === "0" }] },
-  { name: "Cloudflare serve", base: "actors: [impl]", call: (o) => `CF.serve(${o})`, provider: "cloudflare",
+      { key: "perStep", kind: "amount", required: true, runs: (v) => v === "valid" || v === "0" }] },
+  { name: "Cloudflare host", base: "actors: [impl]", call: (o) => `CF.host(${o})`, provider: "cloudflare",
     keys: [{ key: "actors", kind: "impls", required: true, runs: (v) => v === "valid" || v === "empty" }, { key: "functions", kind: "layer", runs: usual("layer", true) }] },
-  { name: "Cluster serve", base: `actors: [impl], sqlite: "options.db", runner: { port: 34500 }`, call: (o) => `CL.serve(${o})`, provider: "cluster",
+  { name: "Cluster host", base: `actors: [impl], sqlite: "options.db", runner: { port: 34500 }`, call: (o) => `CL.host(${o})`, provider: "cluster",
     nested: { under: "runner", good: "{ port: 34500 }", bad: "{ prot: 34500 }" },
     keys: [
       { key: "actors", kind: "impls", required: true, runs: (v) => v === "valid" || v === "empty" },
@@ -189,7 +189,7 @@ const sites: ReadonlyArray<Site> = [
       { key: "host", kind: "string", under: "runner", runs: (v) => v === "valid" || v === "undefined" || v === "null" },
       // (Cluster's `http` is `{ port, host? }`: its port is what varies, required once `http` is given)
       { key: "http", kind: "port", required: true, runs: (v) => v === "valid" }] },
-  { name: "Golem serve", base: "actors: [impl]", call: (o) => `GO.serve(${o})`, provider: "golem", typesOnly: true,
+  { name: "Golem host", base: "actors: [impl]", call: (o) => `GO.host(${o})`, provider: "golem", typesOnly: true,
     keys: [
       { key: "actors", kind: "impls", required: true, runs: (v) => v === "valid" || v === "empty" },
       { key: "functions", kind: "layer", runs: usual("layer", true) },
@@ -348,7 +348,7 @@ const compileBatch = (dir: string, pre: (forRun: boolean) => ReadonlyArray<strin
     })
   })
 
-/** Bundle a provider's sources (esbuild, as its own build does) against the Shem under test, so its `serve` runs here. */
+/** Bundle a provider's sources (esbuild, as its own build does) against the Shem under test, so its `host` runs here. */
 const bundle = (dir: string, p: "cloudflare" | "cluster"): string | undefined => {
   const esbuild = join(code, "shem-cloudflare/node_modules/.bin/esbuild")
   if (!existsSync(esbuild)) return undefined
@@ -371,7 +371,7 @@ const bundle = (dir: string, p: "cloudflare" | "cluster"): string | undefined =>
 /** Root causes found and reported, in code this pass could not change (`Http.ts`, the providers' sources; regressions
  *  in test/adversarial109-policy.ts): each prints as a marked (`# TODO`) check, the rest of the property guarding all else. */
 // (none left: the four found by pass 109's options suite, the HMAC helpers' values, Http.provider's, and Cloudflare's and
-// Cluster's serve values, are fixed; their regressions are hard checks in test/adversarial109-policy.ts)
+// Cluster's host values, are fixed; their regressions are hard checks in test/adversarial109-policy.ts)
 const KNOWN: ReadonlyArray<{ readonly bucket: string; readonly note: string; readonly test: (group: string) => boolean }> = []
 
 // ---------------------------------------------------------------- the pass
@@ -393,13 +393,13 @@ const caseRows = (): ReadonlyArray<Case> => {
   return out
 }
 
-/** The tools and system prompt of a native harness's first turn, per options: what each option, and each default, says. */
+/** The tools and system prompt of a loop harness's first turn, per options: what each option, and each default, says. */
 const HPing = Fn.define("optsping", { argument: { n: Schema.Number }, result: Schema.Number })
 const nativeHonoured = async (): Promise<ReadonlyArray<string>> => {
   const ws = ["upload", "read", "write", "edit", "list", "exec"]
   const cases: ReadonlyArray<readonly [string, unknown, (tools: ReadonlyArray<string>, system: string) => string | undefined]> = [
     ["defaults", undefined, (t, sys) => ws.every((w) => t.includes(w)) && sys.includes("AGENTS-TEXT") ? undefined : "default: every workspace tool and AGENTS.md"],
-    ["null as not given", { workspaceTools: null, tools: null, contextFiles: null, skills: null, maxTurns: null }, (t, sys) => ws.every((w) => t.includes(w)) && sys.includes("AGENTS-TEXT") ? undefined : "null reads as not given"],
+    ["null as not given", { workspaceTools: null, tools: null, contextFiles: null, skills: null, maxSteps: null }, (t, sys) => ws.every((w) => t.includes(w)) && sys.includes("AGENTS-TEXT") ? undefined : "null reads as not given"],
     ["workspaceTools false", { workspaceTools: false }, (t) => ws.some((w) => t.includes(w)) ? "a workspace tool offered" : undefined],
     ["exclude read", { workspaceTools: { exclude: ["read"] } }, (t, sys) => t.includes("read") || !t.includes("write") ? "exclude: read offered, or write not" : sys.includes("AGENTS-TEXT") ? undefined : "context files read without the read tool"],
     ["contextFiles", { contextFiles: ["NOTES.md"] }, (_t, sys) => sys.includes("NOTES-TEXT") && !sys.includes("AGENTS-TEXT") ? undefined : "contextFiles: NOTES.md only"],
@@ -413,7 +413,7 @@ const nativeHonoured = async (): Promise<ReadonlyArray<string>> => {
     const model = Model.scripted((a) => { seen ??= { tools: a.tools.map((t) => t.name), system: a.system ?? "" }; return { text: "done" } })
     const env = Layer.mergeAll(
       ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)),
-      ShemProvider.host((Harness.native as (o?: unknown) => never)(options)).pipe(Layer.provide(Layer.mergeAll(model, Fn.implement(HPing)(({ n }) => Effect.succeed(n)))))
+      ShemProvider.host((Harness.loop as (o?: unknown) => never)(options)).pipe(Layer.provide(Layer.mergeAll(model, Fn.implement(HPing)(({ n }) => Effect.succeed(n)))))
     ).pipe(Layer.provideMerge(ShemProvider.memory)) as unknown as Layer.Layer<never>
     const r = await Effect.runPromise(Effect.exit(Effect.gen(function* () {
       const w = yield* Actor.create(Workspace.Workspace)({ name: "opts" })
@@ -434,7 +434,7 @@ export const optionsObjects = Effect.promise(async () => {
     ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), mkdtempSync(join(process.env.SHEM_PROPERTY_SCRATCH, "options-sites-")))
     : mkdtempSync(join(tmpdir(), "shem-options-sites-"))
   const runnable = { cf: bundle(dir, "cloudflare"), cl: bundle(dir, "cluster") }
-  if (!runnable.cf || !runnable.cl) console.log(`# options objects: ${!runnable.cf ? "Cloudflare's" : ""}${!runnable.cf && !runnable.cl ? " and " : ""}${!runnable.cl ? "Cluster's" : ""} serve could not be bundled: checked by the types only`)
+  if (!runnable.cf || !runnable.cl) console.log(`# options objects: ${!runnable.cf ? "Cloudflare's" : ""}${!runnable.cf && !runnable.cl ? " and " : ""}${!runnable.cl ? "Cluster's" : ""} host could not be bundled: checked by the types only`)
   const cases = caseRows()
   const coverage = new Coverage("options objects", [site, keyShape, value, carrier])
   const programs = cases.map((c, i) => ({ ...programOf(c, i), show: show(c) }))
@@ -478,8 +478,8 @@ export const optionsObjects = Effect.promise(async () => {
     const okOther = await Effect.runPromise(Http.hmacSha256({ ...o, secret: "other" })(req, body))
     if (!okSame || okOther) add("honoured: an HMAC signature verifies with the options it was made with, and only those", `prefix ${JSON.stringify(prefix)}: same ${okSame}, another secret ${okOther}`)
   }
-  // honoured: a native harness's options decide its first turn (the tools offered, the system prompt), defaults applied
-  for (const h of await nativeHonoured()) add("honoured: a native harness's options (and their defaults) decide its first turn", h)
+  // honoured: a loop harness's options decide its first turn (the tools offered, the system prompt), defaults applied
+  for (const h of await nativeHonoured()) add("honoured: a loop harness's options (and their defaults) decide its first turn", h)
   coverage.report()
   const name = "options objects: tsc takes exactly the documented keys and value types; the run time refuses every unknown key and unusable value (naming it), takes the rest, and honours them"
   const unknown = [...groups].filter(([g]) => !KNOWN.some((k) => k.test(g)))

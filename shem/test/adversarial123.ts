@@ -1,11 +1,11 @@
 /**
  * Adversarial checks, pass 123: parity for the Cluster finding (shem-cluster/test/adversarial123.ts). On Effect Cluster
  * an actor whose runner stopped after it saved a turn and before that turn's sends reached the cluster sent them again
- * only when something else reached it: a forgotten request it sent was lost, and a receipt it answered waited for
+ * only when something else reached it: a triggered request it sent was lost, and a receipt it answered waited for
  * ever. On SQLite, which the guide's "hosting an actor type resumes its pending work" describes, both arrive: the
  * provider stops (its Layer's scope closes) right after the sender's turn is saved, a new provider over the same store
  * hosts the types, and the sender is never used again. Prints `ok - <name>` or `not ok - <name>` per check; any failure
- * exits non-zero. ADV123-2: the same for a scheduled call (`schedule(at)`), which Cluster answered before saving it.
+ * exits non-zero. ADV123-2: the same for a call triggered at a time (`triggerAt(at)`), which Cluster answered before saving it.
  */
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -24,7 +24,7 @@ const note = Actor.implement(Note)({
 })
 const Poker = Actor.define("adv123poker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, client }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: argument.n }).forget()] }
+  methods: { poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()] }
 })
 const Counter = Actor.define("adv123counter", { make: { r: Schema.String }, methods: { add: { argument: { by: Schema.Number }, result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
@@ -52,7 +52,7 @@ const twice = <A, B>(first: Effect.Effect<A, unknown, any>, then: (a: A) => Effe
   return b
 }) as Effect.Effect<B, unknown>)
 
-await check("ADV123-1 SQLite: a forgotten request a triggered actor sent arrives after its provider stops, the sender never used again", async () => {
+await check("ADV123-1 SQLite: a triggered request a triggered actor sent arrives after its provider stops, the sender never used again", async () => {
   const held = await twice(
     Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }),
     () => Effect.gen(function* () {
@@ -70,9 +70,9 @@ await check("ADV123-1 SQLite: a receipt ends after its provider stops right afte
   if (ended !== 5) throw new Error(`the receipt ended with ${ended}`)
 })
 
-await check("ADV123-2 SQLite: a scheduled call acknowledged right before its provider stops is applied after", async () => {
+await check("ADV123-2 SQLite: a call triggered at a time acknowledged right before its provider stops is applied after", async () => {
   const held = await twice(
-    Actor.client(Note)({ r: "sched" }).note.schedule(new Date(Date.now() + 300), { n: 3 }),
+    Actor.client(Note)({ r: "sched" }).note.triggerAt(new Date(Date.now() + 300), { n: 3 }),
     () => Effect.gen(function* () {
       let n = -1
       for (let i = 0; i < 40 && n !== 3; i++) { yield* Effect.sleep("50 millis"); n = yield* Actor.client(Note)({ r: "sched" }).get() }

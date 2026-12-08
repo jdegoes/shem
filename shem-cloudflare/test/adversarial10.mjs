@@ -13,7 +13,7 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 // ADV10-CF1: a second copy of shem (a library bundling its own, or a nested install): its
-// implementations are served by this provider, which comes with the first copy
+// implementations are hosted by this provider, which comes with the first copy
 const here = fileURLToPath(new URL("..", import.meta.url))
 const copy = mkdtempSync(join(tmpdir(), "shem-cf-copy-"))
 cpSync(join(here, "node_modules/shem/dist"), join(copy, "dist"), { recursive: true })
@@ -22,10 +22,10 @@ cpSync(join(here, "node_modules/shem/package.json"), join(copy, "package.json"))
 const source = `
 import { Layer, Schema } from "effect"
 import { Actor } from "shem-second-copy"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Greeter = Actor.define("greeter10", { methods: { hi: { result: Schema.String } } })
 const greeter = Actor.implement(Greeter)({ methods: { hi: ({ succeed }) => [succeed("hi")] } })
-const { ShemActor, worker } = serve({ actors: [greeter], functions: Layer.empty })
+const { ShemActor, worker } = host({ actors: [greeter], functions: Layer.empty })
 export { ShemActor }
 export default worker
 `
@@ -44,13 +44,13 @@ const check = async (name, f) => {
 }
 const within = (ms, p) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms))])
 
-await check("ADV10-CF1 an implementation made by a second copy of shem is served", async () => {
+await check("ADV10-CF1 an implementation made by a second copy of shem is hosted", async () => {
   const mf = new Miniflare({
     modules: true, scriptPath: out, modulesRoot: join(out, ".."), compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
     durableObjects: { SHEM: "ShemActor" }
   })
   try {
-    const r = await within(5000, mf.dispatchFetch("http://shem/call", { method: "POST", body: JSON.stringify({ actor: "greeter10", key: "upsert:", method: "hi" }) }))
+    const r = await within(5000, mf.dispatchFetch("http://shem/call", { method: "POST", body: JSON.stringify({ actor: "greeter10", key: "arg:", method: "hi" }) }))
     const text = (await r.text()).trim()
     assert.equal(text, '{"_tag":"Success","value":"hi"}', `the worker answered ${r.status}: ${text.slice(0, 300)}`)
   } finally { await mf.dispose() }

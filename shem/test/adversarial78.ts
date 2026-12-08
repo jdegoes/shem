@@ -27,7 +27,7 @@ const slow = Fn.implement(Slow)((ms) => Effect.sync(() => { const t = Date.now()
 const Nap = Actor.define("adv78nap", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    go: Child.invocation(Nap.methods.go, {
+    go: Child.callee(Nap.methods.go, {
       children: { f: Child.one(Slow), t: Child.one(Timer.Sleep) },
       on: {
         start: ({ state, call }) => [call("f", state)],
@@ -49,7 +49,7 @@ const adv1 = check("ADV78-1 memory: a sleep started after a slow call in the sam
 // ---------------------------------------------------------------- ADV78-2
 // Decision 260: "a stopping handler that throws is a defect, its turn skipped, and the removal goes on (decision
 // 167)". The engine's `remove` (internal/engine.ts) contains a throw from the handler, its decision's encoding
-// and its `effects`, but not the encoding of what the stopping turn sends: the host encodes an End's value
+// and its `outputs`, but not the encoding of what the stopping turn sends: the host encodes an End's value
 // (host.ts `endOn`: `mapExit(exit, this.method(i).schemas, encodeWith)`) and an Emit's element (`elementOn`)
 // in `plan`, for the whole turn. So a stopping `succeed` (or `emit`) whose value its method's Schema refuses
 // (here 1.5 for a `Schema.Int` result) crashes the turn that removes the node: the root's one-turn `kill` that
@@ -59,14 +59,14 @@ const adv1 = check("ADV78-1 memory: a sleep started after a slow call in the sam
 const Stuck = Actor.define("adv78stuck", { methods: { go: { result: Schema.Int }, kill: { result: Schema.Number } } })
 const stuck = Actor.implement(Stuck)({
   methods: {
-    go: Child.invocation(Stuck.methods.go, { on: { stopping: ({ succeed }) => [succeed(1.5)] } }),
+    go: Child.callee(Stuck.methods.go, { on: { stopping: ({ succeed }) => [succeed(1.5)] } }),
     // interrupt every waiting invocation, and say how many there were
     kill: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
 })
 const adv2 = check("ADV78-2 a stopping succeed whose value does not encode is that node's defect: the removal goes on (TestRuntime and memory)", Effect.gen(function* () {
   const rt = new TestRuntime().register(stuck)
-  const id = Actor.upsert(Stuck)()
+  const id = Actor.idFor(Stuck)()
   const go = rt.invoke(id, Stuck.methods.go, undefined as never); rt.run()
   const k1 = rt.invoke(id, Stuck.methods.kill, undefined as never); rt.run()
   const k2 = rt.invoke(id, Stuck.methods.kill, undefined as never); rt.run()
@@ -93,13 +93,13 @@ const adv2 = check("ADV78-2 a stopping succeed whose value does not encode is th
 const Chatty = Actor.define("adv78chatty", { methods: { go: { result: Schema.Number, yields: Schema.Int }, kill: { result: Schema.Number } } })
 const chatty = Actor.implement(Chatty)({
   methods: {
-    go: Child.invocation(Chatty.methods.go, { on: { stopping: ({ emit }) => [emit(1.5)] } }),
+    go: Child.callee(Chatty.methods.go, { on: { stopping: ({ emit }) => [emit(1.5)] } }),
     kill: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
 })
 const adv3 = check("ADV78-3 a stopping emit whose element does not encode is that node's defect: the removal goes on (TestRuntime)", Effect.gen(function* () {
   const rt = new TestRuntime().register(chatty)
-  const id = Actor.upsert(Chatty)()
+  const id = Actor.idFor(Chatty)()
   const go = rt.invoke(id, Chatty.methods.go, undefined as never); rt.run()
   const k1 = rt.invoke(id, Chatty.methods.kill, undefined as never); rt.run()
   const k2 = rt.invoke(id, Chatty.methods.kill, undefined as never); rt.run()

@@ -18,7 +18,7 @@ and the vocabulary in
   zero or more streamed elements each way, and exactly one end: a
   **result**, an **error**, or an **interruption**.
 - An actor processes one **input** per **turn** (a message or a signal):
-  decide, then evolve, then effects. Implementations are pure; the
+  decide, then evolve, then outputs. Implementations are pure; the
   invocations they request happen outside them.
 - An **actor id** names one concrete actor, local or remote.
 
@@ -117,7 +117,7 @@ const counter = Actor.implement(Counter)({
       ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
     // an invocation child actor: handles each `watch` for as long as it lasts
-    watch: Child.invocation(Counter.methods.watch, {
+    watch: Child.callee(Counter.methods.watch, {
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }
@@ -158,13 +158,13 @@ const Shop = Actor.define("shop", {
 })
 const shop = Actor.implement(Shop)({
   methods: {
-    buy: Child.invocation(Shop.methods.buy, {
+    buy: Child.callee(Shop.methods.buy, {
       children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
       on: {
-        start: ({ state, client }) => [client(Price)({ item: state.item })],
+        start: ({ state, request }) => [request(Price)({ item: state.item })],
         done: {
-          price: ({ input, client, fail }) => {
-            const counter = client(Actor.upsert(Counter)({ start: 0 }))
+          price: ({ input, request, fail }) => {
+            const counter = request(Actor.idFor(Counter)({ start: 0 }))
             return input.ok ? [counter.add({ by: input.result })]
               : input.interrupted ? [] : [fail(input.error)]
           },
@@ -179,7 +179,7 @@ const shop = Actor.implement(Shop)({
 An outcome is `{ ok: true, result }`, `{ ok: false, error }` or
 `{ ok: false, interrupted: true }`; test `ok`, then `interrupted`.
 
-## Clients: the factory methods
+## Clients: from a definition
 
 ```ts
 const program = Effect.gen(function* () {
@@ -187,34 +187,34 @@ const program = Effect.gen(function* () {
   const fresh = yield* Actor.create(Counter)({ start: 0 }) // a new actor
   yield* c.next()                                       // an Effect
   yield* c.add.trigger({ by: 5 })                       // fire and forget
-  yield* c.add.schedule(new Date(Date.now() + 1000), { by: 1 })
+  yield* c.add.triggerAt(new Date(Date.now() + 1000), { by: 1 })
   const p = Fn.client(Price)
   yield* p({ item: "tea" })
 })
 ```
 
 - `Actor.client(D)(argument)` is the client of the one actor of `D` for
-  that constructor argument (upsert; created on first use, as Golem's
-  `client.get`); `Actor.create(D)(argument)` creates a fresh one. An actor
+  that constructor argument (get-or-create: created on first use, as
+  Golem's `client.get`); `Actor.create(D)(argument)` creates a fresh one. An actor
   without `make` is a singleton: `Actor.client(Shop)()`. Equal arguments
   give the same actor, however their JSON is spelled.
 - Calls check their argument against the definition when they run: one
   that does not conform (1.5 for a `Schema.Int`) is a defect; so is a
   result, error or element that does not, local implementation or remote.
-  A call scheduled at an Invalid Date is a defect too.
+  A `triggerAt` at an Invalid Date is a defect too.
 - A client has one call per method: an `Effect<result, error, R>`, or a
   `Channel` of its yields, error, result and receives (its environment
   `R`, the seventh parameter) if the method streams; `R` is what the call
-  needs. Calls
-  that are one value also have `trigger` and `schedule`. A `yields` or
+  requires. Calls
+  that are one value also have `trigger` and `triggerAt`. A `yields` or
   `receives` typed never streams nothing: `Schema.Never`, an empty union
   or enum, a template with a part that is never, or a suspension of one
   (the limit: a `Schema.declare` typed
   never, whose shape cannot be read, and a suspension over a Schema
   declared later, not yet there when it is defined, run as streaming).
-- `Actor.client(D)(argument)` and `Actor.attach(D)(id)` are values: no
+- `Actor.client(D)(argument)` and `Actor.fromId(D)(id)` are values: no
   `yield*`. Each call needs the provider and the actor available
-  (`Actor.ClientNeeds<D>`) and starts the actor (an upsert's created) on
+  (`Actor.ClientRequirements<D>`) and starts the actor (created if absent) on
   its first call, once per provider; `Actor.create`, which makes an
   actor, stays an Effect of a client. A malformed id is a defect of each
   call.
@@ -232,8 +232,8 @@ const program = Effect.gen(function* () {
 | --- | --- | --- |
 | the one actor for an argument | `Actor.client(D)(argument)` | a client |
 | a new actor | `Actor.create(D)(argument)` | an Effect of a client |
-| an actor whose id I have | `Actor.attach(D)(id)` | a client |
-| the id for an argument (no call) | `Actor.upsert(D)(argument)` | an id |
+| an actor whose id I have | `Actor.fromId(D)(id)` | a client |
+| the id for an argument (no call) | `Actor.idFor(D)(argument)` | an id |
 | a function | `Fn.client(F)` | a client |
 | a method, as a function | `Actor.fn(D, "m")` | a function client |
 | function clients composed | `Fn.andThen`, `Fn.zip`, ... | a function client |
@@ -248,7 +248,7 @@ const env = Layer.mergeAll(
   ShemProvider.host(counter),                       // local implementations
   ShemProvider.remote({ functions: [Price] })       // implemented elsewhere
 ).pipe(
-  Layer.provide(ShemProvider.publish(Price)),       // ...where it is offered
+  Layer.provide(ShemProvider.register(Price)),       // ...where it is offered
   Layer.provide(price),
   Layer.provideMerge(ShemProvider.memory))          // the platform
 Effect.runPromise(program.pipe(Effect.provide(env)))
@@ -302,15 +302,15 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
   fewer, a record spread among them that its type does not show, or a
   choice of two helpers' records, which TypeScript reduces to the
   smaller, `{ f, k } | { k }` to `{ k }`) runs every slot, but the types
-  do not see the others, nor ask for their `startWith` or needs (a
+  do not see the others, nor ask for their `startWith` or requirements (a
   linked one without a `startWith` entry is a defect when its parent
   begins, naming it).
 - Type children with a type alias, not an `interface`: an interface has
   no index signature, so the types refuse it, though the run time reads
-  both alike. `client(F)` awaits its outcome only at a child surely
+  both alike. `request(F)` awaits its outcome only at a child surely
   there: a function only an optional or linked slot, a modes case or one
-  member of a slot typed as a union declares is forgotten (it is a need
-  all the same), or called by its key with `call`.
+  member of a slot typed as a union declares is triggered (it is a
+  requirement all the same), or called by its key with `call`.
 - Records joined by `Object.assign` should not hold one key twice:
   TypeScript types the join as their intersection, which reads such a
   key as both children, while the run time holds one. Where the two
@@ -320,15 +320,16 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
 - The types read an actor's children twelve levels deep. Deeper requests
   are a requirement no Layer provides ("children nest deeper than Shem's
   types read"): flatten them.
-- An actor's needs are computed from its implementation: each function it
+- An actor's requirements are computed from its implementation
+  (`Actor.RequirementsOf`): each function it
   may call and each actor it may create, available, transitively. A
   missing one is a compile error where the program runs.
 - A function's Layer (`Fn.implement`) serves those it is provided to: give
   it to each host that calls it, or merge it into the whole environment
   (`Layer.provideMerge(price)`) so plain Effect code can call it too.
-- `ShemProvider.ambient` is the untyped view of what the provider offers:
+- `ShemProvider.registry` is the untyped view of what the provider offers:
   entries with JSON Schemas and dynamic calls with JSON;
-  `ShemProvider.publish(F)` offers a local function there.
+  `ShemProvider.register(F)` offers a local function there.
 
 ## Workspaces and tools
 
@@ -353,21 +354,21 @@ const quoteTool = Fn.tool(Fn.andThen(Fn.client(Parse), Fn.client(Price)),
 A client becomes a tool with `Fn.tool(client, { name, description? })`,
 taking the client's Schemas and, unless one is given, its description.
 Such a tool is client-side: `Fn.toolkit` and `Mcp.serve` take it, and
-their handlers need what its calls need. `Harness.native` refuses it in
+their handlers need what its calls need. `Harness.loop` refuses it in
 its types and when built, because a durable turn calls functions by
 address; implement a definition `F` with the client
 (`Fn.implement(F)(client)`) and list `F` instead
 (`test/tools-clients.ts`).
 
-One list of tools serves Effect AI (`Fn.toolkit`) and a native harness
-(`Harness.native({ tools })`). Names are unique, calls are one value, and
+One list of tools serves Effect AI (`Fn.toolkit`) and a loop harness
+(`Harness.loop({ tools })`). Names are unique, calls are one value, and
 an actor's method is a tool only through `Actor.tool` (it names its
 actor): the types check a literal list, and either is refused when built
 (a spread such as `...wsTools` included). `Fn.toolkit` calls each method
 tool's actor itself, so its types take only bound ones (`{ to }`), and
 its handlers need that actor type available (the definition its id
 names, or for an id typed by its name alone, `Actor.Id<"approver">`, one
-of that name whose method answers as the tool's), as `Actor.attach`
+of that name whose method answers as the tool's), as `Actor.fromId`
 does. `Actor.tool`'s options are read by their type, a union of forms
 member by member; one limit: a declared union type with a misspelled key
 in a member after the first is not refused.
@@ -407,7 +408,7 @@ protocol-level one such as McpTest's `makeClient` gives:
 
 ```ts
 const env = Layer.unwrap(Effect.map(Mcp.tools(client), (mcp) =>
-  ShemProvider.host(Harness.native({ tools: mcp.definitions }))
+  ShemProvider.host(Harness.loop({ tools: mcp.definitions }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)))))
 ```
 
@@ -422,7 +423,7 @@ const Report = Schema.Struct({
   summary: Schema.String, issues: Schema.Array(Schema.String) })
 const env = Layer.mergeAll(
   ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)),
-  ShemProvider.host(Harness.native({ tools: [Price] }))
+  ShemProvider.host(Harness.loop({ tools: [Price] }))
     .pipe(Layer.provide(Layer.mergeAll(Model.languageModel, price)))
 ).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(languageModel))
 
@@ -431,19 +432,19 @@ const h = yield* Actor.create(Harness.Harness)({
   instructions: "You maintain this repository.", workspace: Actor.idOf(ws) })
 const reply = yield* Ch.runForEach(h.prompt({ text: "Fix the README" }),
   (e: Harness.Event) => Effect.log(e))   // text, tool calls, their results
-yield* h.steer.trigger({ text: "Be brief." })  // joins the next turn
+yield* h.steer.trigger({ text: "Be brief." })  // joins the next step
 yield* h.compact()                             // summarize the history
 const { data } = yield* Harness.structured(h, Report)("Review it.") // decoded
 ```
 
-Steering joins the next model turn of each open prompt; given during a
-prompt's last turn, it joins the next prompt's first. A prompt that
+Steering joins the next model step of each open prompt; given during a
+prompt's last step, it joins the next prompt's first. A prompt that
 starts while others run starts after the steering given so far (theirs),
-so steering is never given twice. `abort` ends the open prompts
+so steering is never given twice. `interrupt` ends the open prompts
 and drops their steering. `compact` replaces the history it summarized;
 what prompts add while it runs stays after the summary.
 
-Options of `Harness.native`: `tools` (Shem functions and actors' methods,
+Options of `Harness.loop`: `tools` (Shem functions and actors' methods,
 `Actor.tool(method, { to })`; a method tool without `to` is bound by each
 instance: `Actor.create(Harness.Harness)({ instructions, workspace,
 bindings: { approve: approverId } })`, so harnesses of one type can ask
@@ -454,23 +455,23 @@ from none, so it names a different actor; `ClaudeAgent.harness` has the
 SDK's own tools and ignores it), `workspaceTools` (all, none, or `{
 exclude: [...] }`), `contextFiles` (read from the workspace into the
 system prompt; default `AGENTS.md`), `skills` (listed by name; the model
-reads one when it needs it), `maxTurns`, and `as` (a named harness type).
-Tool names are unique: a name used twice is a need no Layer provides,
+reads one when it needs it), `maxSteps`, and `as` (a named harness type).
+Tool names are unique: a name used twice is a requirement no Layer provides,
 and a clash with a workspace method, or with `finish` (the harness's own
 tool for a structured result), is refused when the harness is built.
 
-`Harness.native` runs the agent loop as an actor: model turns are
-`Model.Turn` requests (`Model.languageModel` over Effect AI, or
+`Harness.loop` runs the agent loop as an actor: model steps are
+`Model.Step` requests (`Model.languageModel` over Effect AI, or
 `Model.scripted` for tests); tools are the workspace's methods (when the
 harness has a workspace) and the given `tools` (functions, and actors'
 methods). A prompt streams
 `Harness.Event`s and ends with a `Harness.Reply`; it fails with
-`"model failed"`, `"turn limit"` (`maxTurns`) or `"budget exceeded"`
+`"model failed"`, `"step limit"` (`maxSteps`) or `"budget exceeded"`
 (`Harness.structured` adds `SchemaError` if the result does not decode).
-`abort` interrupts open prompts: their callers see an interruption, and
-an aborted prompt adds nothing to the history (work its tools did stays
+`interrupt` interrupts open prompts: their callers see an interruption, and
+an interrupted prompt adds nothing to the history (work its tools did stays
 done). Tests script the model with `Model.scripted`: a function from the
-turn's argument (`messages`, `tools`) to a reply `{ text, calls? }`, each
+step's argument (`messages`, `tools`) to a reply `{ text, calls? }`, each
 call `{ id, name, params }`, or an Effect of one (a slow or failing
 model). A tool's result reaches the model encoded by its Schema.
 
@@ -481,7 +482,7 @@ type):
 ```ts
 const Reviewer = Harness.named("reviewer")
 const reviewers = ShemProvider.host(
-  Harness.native({ as: Reviewer, tools: [Lint] })
+  Harness.loop({ as: Reviewer, tools: [Lint] })
 ).pipe(Layer.provide(Layer.merge(reviewModel, lint)))
 const r = yield* Actor.create(Reviewer)({
   instructions: "Review.", workspace: null })
@@ -505,7 +506,7 @@ behind a function: `ClaudeAgent.Run` streams the run's events and
 receives steering while it runs. Each harness actor is one SDK session
 (the `Sessions` service maps it to the SDK's session id; `memorySessions`
 keeps them in this process, a durable one resumes across processes);
-`abort` interrupts the query; a result Schema becomes the SDK's
+`interrupt` interrupts the query; a result Schema becomes the SDK's
 `outputFormat`; `compact` sends `/compact`. Use `storeSessions` instead
 of `memorySessions` on a durable provider, so a restored harness resumes
 its SDK conversation. Each run sets `systemPrompt`, `resume`,
@@ -524,7 +525,7 @@ real SDK (`examples/claude-agent-live.mjs`; needs a Claude login).
 
 What differs when you swap: the SDK's files are its `cwd`, not the Shem
 workspace (the constructor's `workspace` is kept but unused); its tools
-are the SDK's own (`allowedTools`, `mcpServers`), so `Harness.native`'s
+are the SDK's own (`allowedTools`, `mcpServers`), so `Harness.loop`'s
 `tools` do not carry over: serve Shem functions over MCP (`Mcp.serve`,
 behind an MCP transport) and list that server in `mcpServers`; its
 history is a mirror of the SDK's session.
@@ -555,7 +556,7 @@ const env = app.pipe(Layer.provideMerge(ShemProvider.persistent),
 const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))
 const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
 // after a restart
-const h2 = Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
+const h2 = Actor.fromId(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
 ```
 
 Each turn's state is snapshotted into the store, with the open routes; a
@@ -564,10 +565,10 @@ resumes its pending work (re-sending unfinished requests, to functions
 and to actors, at least once, with the same idempotency key, each followed
 by the elements its caller had sent it that the callee may not hold; a
 request to an actor type hosted later waits for it). A `trigger` is kept
-in the store until its actor has applied it, as a forgotten request is,
+in the store until its actor has applied it, as a triggered request is,
 so one acknowledged before a restart is applied after it. Timers and
-scheduled actor calls are kept in the store too, so they fire after a
-restart (a scheduled function call, `Fn.client(F).schedule`, runs in this
+actor calls sent with `triggerAt` are kept in the store too, so they fire
+after a restart (a function's, `Fn.client(F).triggerAt`, runs in this
 process). A `Store` without `ids` cannot say which actors it holds: its
 actors resume their pending requests when each is first used after the
 restart (a call, a timer's or another actor's message), not when the type
@@ -604,9 +605,9 @@ defect and its call ends as interrupted.
 | Provider | Program side | Callers outside |
 | --- | --- | --- |
 | memory, SQLite | `ShemProvider.memory`, `.persistent` | `Http.handler` |
-| Effect Cluster | `serve` (`code/shem-cluster`) | its runners' `Http` routes |
-| Golem | `serve` (`code/shem-golem`) | Golem's `invoke`, `stream` |
-| Cloudflare | `serve` (`code/shem-cloudflare`) | the Worker (`Http`'s routes) |
+| Effect Cluster | `host` (`code/shem-cluster`) | its runners' `Http` routes |
+| Golem | `host` (`code/shem-golem`) | Golem's `invoke`, `stream` |
+| Cloudflare | `host` (`code/shem-cloudflare`) | the Worker (`Http`'s routes) |
 
 Effect programs (clients, `create`, `trigger`, `submit`, receiving
 methods) run on the first two, the same program on either. A provider
@@ -641,12 +642,12 @@ the rest).
 
 ```ts
 yield* p({ item: "tea" }).pipe(Policy.retry(Schedule.recurs(3))) // derived keys
-model.pipe(Model.withBudget({ resource: "llm-turns", perTurn: 1 })) // turns spend
+model.pipe(Model.withBudget({ resource: "llm-steps", perStep: 1 })) // steps spend
 const slow = Fn.implement(Slow)(run, { timeout: "20 millis", retry })
 children: { timeout: Child.one(Timer.Sleep) }  // a core capability:
-  // then client(Timer.Sleep)({ millis: 5000 }); its outcome is done.timeout
+  // then request(Timer.Sleep)({ millis: 5000 }); its outcome is done.timeout
 const budget = yield* Budget.Budget; yield* budget.spend("llm-tokens", 600)
-Actor.requirements(impl) // { functions, calls, creates, core }: permissions
+Actor.permissions(impl) // { functions, calls, creates, core }: permissions
 ```
 
 A policy applies to functions that answer one value (retrying a stream
@@ -654,11 +655,11 @@ would repeat elements its caller has seen); bound a stream with a timer.
 `Fn.implement` refuses a `timeout` that is no duration of zero or more
 (NaN, a negative number, a malformed string).
 
-Options objects (`Harness.native`'s, a policy, `Model.withBudget`'s,
+Options objects (`Harness.loop`'s, a policy, `Model.withBudget`'s,
 `Http.provider`'s, `ShemProvider.remote`'s, the HMAC helpers', Cloudflare's
-`serve`) refuse a key they do not read, naming it and the key it may be a
+`host`) refuse a key they do not read, naming it and the key it may be a
 misspelling of: a variable passes TypeScript's excess-key check, and the
-key would otherwise be ignored. `Model.withBudget` refuses a `perTurn`
+key would otherwise be ignored. `Model.withBudget` refuses a `perStep`
 that is no finite count. They refuse a value of another type too,
 naming its option (a string of context files, a `retry` that is no
 `Schedule`, a `fetch` that is no function), and options that are no
@@ -675,13 +676,13 @@ call)` runs in place of each call and may run `next` (the call as made),
 `call(argument)` (the implementation with an argument of its own, as for
 redaction), change the answer, or answer without either; neither runs
 until it is run, and the rest of the implementation's Layer is kept. A
-model's turns are a function, so they intercept the same way:
+model's steps are a function, so they intercept the same way:
 
 ```ts
 const checked = Fn.intercept(Price, ({ item }, next) =>
   Effect.tap(next, (n) => Effect.log(item, n)))(price)
-const counted = Fn.intercept(Model.Turn, (_argument, next) =>
-  Ch.unwrap(Effect.as(Effect.log("a turn"), next)))(model)
+const counted = Fn.intercept(Model.Step, (_argument, next) =>
+  Ch.unwrap(Effect.as(Effect.log("a step"), next)))(model)
 ```
 
 An actor's client is intercepted method by method,
@@ -689,7 +690,7 @@ An actor's client is intercepted method by method,
 message at once, `Actor.interceptAll(D, (message, next) => …)(client)`,
 whose interceptor is parametric in the message. Both are client-side and keep
 the client's id; an intercepted call that answers one value keeps
-`trigger` and `schedule` (run here) and has no `submit`. The laws
+`trigger` and `triggerAt` (run here) and has no `submit`. The laws
 (identity, composition, `intercept` agreeing with `interceptAll`) are
 checked in `test/intercept-clients.ts`.
 
@@ -737,7 +738,7 @@ types check it fits `F`:
 ```ts
 const parse = Fn.client(Parse), price = Fn.client(Price)
 const quote = Fn.andThen(parse, price)        // or pipe(parse, Fn.andThen(price))
-yield* quote({ text: "tea" })                 // needs Parse and Price
+yield* quote({ text: "tea" })                 // requires Parse and Price
 const quoteFn = Fn.implement(Quote)(quote)    // Quote, by name, for others
 const shown = Fn.map(price, Schema.String, (n) => `$${n}`)
 const lookup = Fn.taggedUnion({ price, stock: Fn.client(Stock) })
@@ -798,7 +799,7 @@ nesting associative up to renaming tags) are checked in
 
 ```ts
 const desk = Actor.taggedUnion({
-  till: Actor.attach(Till)(tillId), stock: Actor.attach(Stock)(stockId) })
+  till: Actor.fromId(Till)(tillId), stock: Actor.fromId(Stock)(stockId) })
 yield* desk["till.pay"]({ amount: 3 })        // Till's pay, at tillId
 ```
 
@@ -814,13 +815,13 @@ yield* Stream.runForEach(ShemProvider.events, log) // every wire, process-wide
 const handle = yield* Http.handler(Counter, Harness.Harness)
 // POST /counter/<key>/next -> JSON; streaming methods -> NDJSON
 const fns = yield* Http.handler(Price)            // POST /fn/price
-const key = encodeURIComponent(Actor.idOf(c).key) // upsert:{"start":0}
+const key = encodeURIComponent(Actor.idOf(c).key) // arg:{"start":0}
 ```
 
 Functions are served too, at `POST /fn/<name>` (the Cloudflare Worker
 and the Golem router serve actors only). The body is the method's
 argument as JSON (none for a method without one). The key is the actor
-id's key, URI-encoded: `upsert:<argument as JSON>` (`upsert:` for a
+id's key, URI-encoded: `arg:<argument as JSON>` (`arg:` for a
 singleton), respelled canonically. (Names travel as they are: an actor's
 name may not hold `/`, and no actor, method or function may be named `.`
 or `..`, which a URL path resolves away, nor hold a lone surrogate, which
@@ -837,7 +838,7 @@ goes away (cancels the stream, aborts the request) interrupts the
 invocation. A request with `Prefer: respond-async` to a method that does
 not stream is fire and forget: 202 once its invocation is sent to the
 actor (Cluster's and Cloudflare's routers answer it too; `Http.provider`'s
-`trigger` and `schedule` send it, so such a call is not tied to its
+`trigger` and `triggerAt` send it, so such a call is not tied to its
 request: a client that goes away after the 202 does not interrupt it).
 
 Webhooks: `Http.verified(verify)` wraps any fetch handler so only verified
@@ -871,9 +872,9 @@ export default Cli.app([Counter, Harness.Harness], env)
 ```
 
 ```sh
-shem run ./dist/app.js counter 'upsert:{"start":0}' next
+shem run ./dist/app.js counter 'arg:{"start":0}' next
 shem run ./dist/app.js harness \
-  'upsert:{"instructions":"Help.","workspace":null}' \
+  'arg:{"instructions":"Help.","workspace":null}' \
   prompt '{"text":"hi"}'          # elements line by line, then the end
 ```
 
@@ -897,18 +898,22 @@ defect, and the invocation it belongs to ends as interrupted.
 | `received` | (invocation, request) an element arrived on my own invocation |
 | `yielded.<child>` | a child yielded an element |
 | `done.<child>` | an unlinked child ended (see below) |
-| `served.<method>` | (actor) an invocation of my method ended |
+| `ended.<method>` | (actor) one I serve ended in a way I did not make |
 | `stopping` | (not the actor) I am being removed: my last turn |
 | `methods.<method>` | (actor) a one-turn method was invoked |
 
 The context's `input` is what the turn processes (a signal or a message).
-`done` and `served` carry `ok` with `result`, or `ok: false` with `error`
+A **signal** is a fact the runtime tells a node about itself and its
+children (it started, an element arrived, a child yielded or ended, an
+invocation it serves ended, it is stopping), named after Akka Typed's
+signals; a `stopping` handler's input carries the stop's `reason`.
+`done` and `ended` carry `ok` with `result`, or `ok: false` with `error`
 or `interrupted`. A handler that could never run is refused when the
 implementation is built: `received` where nothing is received (a method
 that receives nothing, a callee that yields nothing), an actor's own
 `stopping` or `received`. (A `yielded` handler for a child that emits
 nothing is let be, and never runs: on a slot typed as a union it is
-meant for the member that emits.) Write a `yielded`, `done` or `served`
+meant for the member that emits.) Write a `yielded`, `done` or `ended`
 table as an object literal: one held in a variable typed with an index
 signature (`Record<string, H>`) is not checked at each key, as TypeScript
 does not compare an index signature with optional properties, so a
@@ -918,9 +923,11 @@ invocation gets its argument through `init` (or, without a `state`, as its
 state).
 The context also has `state`, `children` (handles of the requests and
 modes I started), `serving` (actor: handles of my open invocations, by
-method), `caller` (invocation: my own handle), `callee` (request: my own
-handle), `scope` (what my ancestors provide), `self` (my actor's id),
-`client`, and the operations. A `Child.many` slot's handles and each
+method), `caller` (invocation: my handle on the caller), `callee`
+(request: my handle on the callee), `provided` (what my ancestors
+provide), `self` (my actor's id), `request` (builds requests:
+`request(F)(argument)`, `request(id).m(argument)`), and the operations.
+A `Child.many` slot's handles and each
 method's `serving` are records keyed by invocation id: a handle read by
 a key that is not there is undefined, though TypeScript types an index
 signature's read as present, so check one read by a key before using it.
@@ -929,7 +936,7 @@ signature's read as present, so check one read by a key before using it.
 
 | Operation | Effect |
 | --- | --- |
-| `emit(v)` | yield an element to my caller (or my parent) |
+| `emit(v)` | yield an element of my `yields` to my caller (or parent) |
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
@@ -970,24 +977,24 @@ or, in `modes`, a Schema (a mode that only holds data).
 ```ts
 children: { wait: Child.one(Clock.methods.wait), price: Child.one(Price) },
 on: {
-  start: ({ client, state }) => [
-    client(clockId).wait(),                          // outcome: done.wait
-    client(clockId).note({ text: "hi" }).forget()    // fire and forget
+  start: ({ request, state }) => [
+    request(clockId).wait(),                          // outcome: done.wait
+    request(clockId).note({ text: "hi" }).trigger()   // fire and forget
   ],
-  done: { wait: ({ client }) => [client(Price)({ item: "tea" })] }
+  done: { wait: ({ request }) => [request(Price)({ item: "tea" })] }
 }
 ```
 
-`client(id)` gives the actor's methods (typed from its definition when
-the id carries it, as ids from `Actor.upsert`, `Actor.create` and
-`Actor.idSchema` do); `client(F)` a function. The outcome arrives at the
+`request(id)` gives the actor's methods (typed from its definition when
+the id carries it, as ids from `Actor.idFor`, `Actor.create` and
+`Actor.idSchema` do); `request(F)` a function. The outcome arrives at the
 child that requests that method or function; a request no child awaits
-is only allowed with `.forget()`, which sends it and drops the outcome.
+is only allowed with `.trigger()`, which sends it and drops the outcome.
 Shem's one consistency guarantee is per actor: an actor runs one turn at
 a time over its own state, so that state is consistent. Shem keeps no
 order between messages: requests in flight at once, triggers and
-scheduled calls against calls, timers, forgotten requests, replies, and a
-stream's elements and its end may arrive in any order, even from one
+`triggerAt` calls against calls, timers, triggered requests, replies,
+and a stream's elements and its end may arrive in any order, even from one
 sender to one actor. Each message is applied at least once (once where a
 provider documents it), none is lost, and a retry is deduplicated. A
 stream's elements are delivered at least once until its end arrives; an
@@ -995,9 +1002,9 @@ element that arrives after its end is dropped, on every provider (no
 handler runs for it after `done`, and nothing of it is kept). Where
 order matters, let the receiver's state say what comes next, or await one
 call before making the next.
-A forgotten argument is encoded through its Schema when the client knows
-it: `client(F)`, or an id of an actor type this process defined (from
-`Actor.upsert`, state, an argument or a creation alike). Otherwise it goes
+A triggered request's argument is encoded through its Schema when the client knows
+it: `request(F)`, or an id of an actor type this process defined (from
+`Actor.idFor`, state, an argument or a creation alike). Otherwise it goes
 as plain JSON, so keep such arguments JSON-shaped. One that does not
 encode is a defect, and only that request is dropped.
 `call(child, argument, to?)` names the child explicitly. Creating is a
@@ -1019,10 +1026,10 @@ const ticker = Actor.implement(Ticker)({
   init: ({ every }) => ({ every, ticks: 0 }),
   children: { wait: Child.one(Timer.Sleep) },
   on: {
-    start: ({ state, client }) => [client(Timer.Sleep)({ millis: state.every })],
-    done: { wait: ({ state, client }) => ({
+    start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
+    done: { wait: ({ state, request }) => ({
       state: { ...state, ticks: state.ticks + 1 },
-      do: [client(Timer.Sleep)({ millis: state.every })] }) }
+      do: [request(Timer.Sleep)({ millis: state.every })] }) }
   },
   methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }
 })
@@ -1036,16 +1043,16 @@ const Approver = Actor.define("approver", { methods: {
   approve: { argument: { what: Schema.String }, result: Schema.Boolean },
   decide: { argument: { yes: Schema.Boolean } } } })
 const approver = Actor.implement(Approver)({ methods: {
-  approve: Child.invocation(Approver.methods.approve, {}),
+  approve: Child.callee(Approver.methods.approve, {}),
   decide: ({ serving, argument, succeedFor }) =>
     Object.values(serving.approve).map((h) => succeedFor(h, argument.yes)) } })
 ```
 
 A one-turn method may do the same with `park()` (decision 348): its
-invocation then goes on exactly as `Child.invocation(m, {})` would hold
+invocation then goes on exactly as `Child.callee(m, {})` would hold
 it. Its handle is in `serving[m]`, a later turn ends it or streams to it,
 and an end the actor did not make (its caller interrupting) is heard by
-`on.served[m]`. The turn that parks may change state too, so a call can
+`on.ended[m]`. The turn that parks may change state too, so a call can
 be parked and remembered at once (batching, coalescing, rate limits):
 
 ```ts
@@ -1065,10 +1072,10 @@ callers of several methods keeps each method's handles apart). A node may
 end, or interrupt, a handle its ancestors hold.
 
 Handlers are pure: the engine may run one more than once for a turn (to
-replay, to compute effects), so side effects belong in functions, which
+replay, to compute outputs), so side effects belong in functions, which
 run outside the turn and are not replayed (a request is delivered at
 least once, so a function with side effects uses its idempotency key).
-Calls to other actors by id are not needs (an actor
+Calls to other actors by id are not requirements (an actor
 may live in another process or component); an actor type that is never
 hosted holds its wires, and the provider warns.
 
@@ -1096,13 +1103,13 @@ Every type is inferred from values. The compiler rejects:
 - a key `__proto__` in a children record, `Child.modes` cases, a `uses`
   record or an actor's methods (an object literal takes it as the
   record's prototype, not an entry);
-- a child's scope that its ancestors do not provide;
+- a `uses` that the child's ancestors do not provide;
 - an output not built by an operation;
 - running a program whose actors need a function or actor that is not
   available (by definition: a different definition of the same name does
   not count, for actors as for functions; two definitions of one function
   name merged into one Layer leave only the last, so a client or an actor
-  of the other is refused when it calls; Cloudflare and Golem serve that
+  of the other is refused when it calls; Cloudflare and Golem host that
   name as unimplemented; but two definitions of one name, one a subtype
   of the other (a narrower argument, result, error or constructor), are
   told apart only when it runs: the narrower passes for the wider, and a
@@ -1111,14 +1118,14 @@ Every type is inferred from values. The compiler rejects:
 - hosting two implementations of one actor type (the second would never
   run; a different definition under a hosted name is also refused when
   the Layer is built);
-- a request through `client` to a child built for another definition of
+- a request through `request` to a child built for another definition of
   that name (requests are routed by signature; two children awaiting one
   name with different signatures are refused when the node is built, as
   the runtime routes by name);
-- a provider's `serve` (Cloudflare, Golem) whose actors call a function
+- a provider's `host` (Cloudflare, Golem) whose actors call a function
   its `functions` Layer does not implement, or (Cloudflare, where every
-  actor type is served together) create or call an actor type it does not
-  serve;
+  actor type is hosted together) create or call an actor type it does not
+  host;
 - an `Actor.Implementation<D, ST, S>` annotation on an implementation
   whose methods are invocation children that request things (it would
   erase them; name the methods' type, or drop the annotation). A helper
@@ -1140,7 +1147,7 @@ Every type is inferred from values. The compiler rejects:
   `Schema.Codec<A, I>` (no services, value type `A`);
 - a function given where an actor's method is expected, or a method where
   a function is (`Fn.implement`, `Fn.client`, `Http.handler`, `Actor.tool`);
-- `client(id)` with an id whose actor type is unknown (`ActorId<string>`,
+- `request(id)` with an id whose actor type is unknown (`ActorId<string>`,
   or `self` below the actor itself: an invocation's names its actor's
   type, so `call` takes it, but not the definition): it offers no
   methods;
@@ -1162,7 +1169,7 @@ Every type is inferred from values. The compiler rejects:
   which would be hosted: it provides neither); hosting one actor type
   twice is a requirement no Layer provides, so the program does not run;
 - an implementation's method key that names no method (and, when the
-  implementation is built, an `on.served` handler for a method handled in
+  implementation is built, an `on.ended` handler for a method handled in
   one turn: it would never run).
 
 Generic helpers (a function generic in a name, say
@@ -1171,11 +1178,11 @@ used, with one limit: TypeScript cannot tell whether a name constrained
 only as `string` is another name in the list, so the duplicate checks
 (an actor type hosted twice, a tool name used twice) do not reduce.
 Constrain such a name to a pattern of its own (`` `reviewer.${string}`
-``) and they do. And in a helper, `client(id)` routes through an id
+``) and they do. And in a helper, `request(id)` routes through an id
 typed with its definition (`Actor.Id<N, typeof D>`): one without it is
 routed by the children's slots, keyed by the helper's generic name,
 which TypeScript cannot decide (`call(child, …)` works either way); so
-is `client(F)` for a function whose signature is generic. A helper
+is `request(F)` for a function whose signature is generic. A helper
 generic over a whole signature (`<Sg extends Fn.Signature>(f: Fn.Fn<Sg>,
 …)`) takes a request's arguments as `...args: Fn.CallArgs<Sg>` and
 passes them on (`call("s", ...args)`, or `enter` of a request mode), and
@@ -1183,7 +1190,7 @@ a linked child's start as `start: Fn.StartOf<Sg>`: whether the signature
 is a union or a method is undecided inside it, so an argument typed
 `Sg["argument"]` fits neither, while these are checked where the helper
 is used. Nor is it known there to answer one value (it may stream), so
-its client has no `trigger` or `schedule`.
+its client has no `trigger` or `triggerAt`.
 Likewise, evidence is keyed by a definition's name: definitions whose
 names are not one literal (a runtime `string`, or a union such as `c ?
 "a" : "b"`) share it, so one's implementation satisfies another's
@@ -1193,11 +1200,11 @@ with `Child.one` or `Child.many`, not as a `Child.modes` case, where
 TypeScript does not decide the `provides` check. A definition typed as a
 union (`c ? D1 : D2`, `Fn<A | B>`) is one of them at runtime: its
 clients, constructors and messages offer only the methods every member
-has, and take arguments fitting every member; `Actor.attach`,
+has, and take arguments fitting every member; `Actor.fromId`,
 `Invocation.attach`, `Actor.tools`, `Actor.methodClient` and
 `Actor.messageClient` give nothing for one (an id or call fit for one
 member would go to the other); through a helper generic over a whole
-definition, `attach` and `Invocation.attach` require what no Layer
+definition, `fromId` and `Invocation.attach` require what no Layer
 provides and the clients are `never`, while `Actor.tools` and
 `TestRuntime.messageClient` applied there are not checked;
 `TestRuntime.invoke`, `send` and `provide` refuse a union signature, and
@@ -1227,18 +1234,18 @@ argument: C)`) to pass a constructor argument.
 A slot typed as a union (`c ? Child.one(G) : Child.many(G)`), or an
 optional one, is read member by member: a `startWith` must fit every
 linked member, `done` handles any unlinked one, and handlers see every
-member's handle. `call`, `enter` and `client(F)` take a slot only when it
+member's handle. `call`, `enter` and `request(F)` take a slot only when it
 is surely one child awaiting requests: not optional, never linked, and
 its members one child (`Child.one(c ? G : H)` is not).
 
 TypeScript prints the whole type it was checking, so an error can run to
 hundreds of characters; its last lines say what is wrong:
 
-- `"sell" is not assignable to type "buy"`: a `Child.invocation` built
+- `"sell" is not assignable to type "buy"`: a `Child.callee` built
   for another method.
 - `NotInChildren<"price">`: declare the function in `children`.
 - `Unrouted` is not assignable to `Out`: no child awaits this actor
-  request; `.forget()` it, or declare a child.
+  request; `.trigger()` it, or declare a child.
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
 - `"reslt" is not a key here (a misspelling?)`: a key a definition does
@@ -1246,18 +1253,18 @@ hundreds of characters; its last lines say what is wrong:
 - `"nxt" is not a method of counter`: an implementation's method key the
   definition does not have.
 
-Children computed at runtime from values (as the native harness's tools
+Children computed at runtime from values (as the loop harness's tools
 are) are beyond the static slot types: such an implementation is written
 against the dynamic level, and its type, declared by hand, still carries
-its needs. A `uses` keyed by a template-literal pattern (`cfg${string}`)
+its requirements. A `uses` keyed by a template-literal pattern (`cfg${string}`)
 is read as using nothing (TypeScript's inference drops such an index
 signature); key it by `string`, or by its literal keys.
 
 ## The foundation
 
-`import * as Core from "shem/core"`: `Core.invocation` and `Core.request`
+`import * as Core from "shem/core"`: `Core.callee` and `Core.caller`
 take `decide` (returning a decision with a `decision` Schema), `evolve`
-and `effects`. The handler API compiles to it: its decision is a `Step`
+and `outputs`. The handler API compiles to it: its decision is a `Step`
 (the handler and the input), whose codec is derived from Schemas the
 actor already has.
 
@@ -1266,8 +1273,8 @@ actor already has.
 The names follow a few rules, so one can be guessed from another:
 
 - A definition is a noun in PascalCase (`Workspace.Workspace`,
-  `Harness.Harness`, `Model.Turn`); its implementations are named by what
-  backs them (`Workspace.sandboxed`, `Workspace.files`, `Harness.native`,
+  `Harness.Harness`, `Model.Step`); its implementations are named by what
+  backs them (`Workspace.sandboxed`, `Workspace.files`, `Harness.loop`,
   `ClaudeAgent.harness`, `Model.languageModel`, `Model.scripted`). An
   implementation that takes options is a function; one that does not is a
   value.
@@ -1291,8 +1298,8 @@ The names follow a few rules, so one can be guessed from another:
 | File | Contents |
 | --- | --- |
 | `Fn.ts` | `define`, `implement`, `andThen`, `orElse`, `intercept`, ... |
-| `Actor.ts` | `define`, `implement`, `attach`, `fn`, `taggedUnion`, ... |
-| `Child.ts` | `one`, `linked`, `many`, `modes`; `invocation`, ... |
+| `Actor.ts` | `define`, `implement`, `fromId`, `fn`, `taggedUnion`, ... |
+| `Child.ts` | `one`, `linked`, `many`, `modes`; `callee`, `caller`, `mode` |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |
 | `Meta.ts` | provider metadata, extended by declaration merging |
 | `Provider.ts` | the provider SPI (`shem/provider`) |
@@ -1300,10 +1307,10 @@ The names follow a few rules, so one can be guessed from another:
 | `WorkspaceLocal.ts` | the local-directory adapter (`shem/workspace-local`) |
 | `WorkspaceRemote.ts` | a sandbox over HTTP (`shem/workspace-remote`) |
 | `Workspace.ts` | the Workspace actor and its `Sandbox` functions |
-| `Model.ts` | `Model.Turn`, entries, Effect AI and scripted models |
-| `Harness.ts` | the `Harness` definition and the native implementation |
+| `Model.ts` | `Model.Step`, entries, Effect AI and scripted models |
+| `Harness.ts` | the `Harness` definition and `Harness.loop` |
 | `ClaudeAgent.ts` | `Harness` over the Claude Agent SDK |
-| `Idempotency.ts` | ambient idempotency keys and their derivation |
+| `Idempotency.ts` | idempotency keys in context, and their derivation |
 | `Invocation.ts` | receipts and re-attaching to submitted invocations |
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
 | `Http.ts` | a fetch handler over actors; a client provider; webhooks |
@@ -1320,8 +1327,8 @@ The names follow a few rules, so one can be guessed from another:
 | `internal/forms.ts` | message and method forms, calls |
 | `internal/runtime.ts` | the deterministic runtime (`TestRuntime`) |
 | `internal/launch.ts` | availability, hosting, remote, clients |
-| `internal/needs.ts` | needs computed from implementation types |
-| `internal/registry.ts` | the ambient (untyped) registry |
+| `internal/requirements.ts` | requirements computed from implementation types |
+| `internal/registry.ts` | the untyped registry |
 | `internal/path.ts` | actor keys as URL path segments; JSON Schema refs |
 
 Run `npm test` in `code/shem`.

@@ -14,15 +14,15 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { serve } from "./shem-cloudflare.js"
-// ADV20-CF1: a key that is neither an upsert key nor a created id ("foo") names no actor. Http.handler
+import { host } from "./shem-cloudflare.js"
+// ADV20-CF1: a key that is neither an argument key nor a created id ("foo") names no actor. Http.handler
 // (memory, SQLite, Cluster) answers it 404 ("no such actor": provider.start fails), and so does this
 // Worker for a created id never created; but ShemActor.call checks only the "create:" prefix, so "foo"
 // goes on to deliver, load() finds no host, and the caller hears interruption: 409 (Http.provider: an
 // interruption, not a defect), or a 200 NDJSON stream ending interrupted for a streaming method.
 const Plain = Actor.define("plain20cf", { methods: { go: { result: Schema.Number }, tick: { yields: Schema.Number, result: Schema.Number } } })
 const plain = Actor.implement(Plain)({ methods: { go: ({ succeed }) => [succeed(1)], tick: ({ succeed }) => [succeed(1)] } })
-const { ShemActor, worker } = serve({ actors: [plain] })
+const { ShemActor, worker } = host({ actors: [plain] })
 export { ShemActor }
 export default worker
 `
@@ -47,7 +47,7 @@ const post = async (path, body) => {
 }
 
 try {
-  await check("ADV20-CF1 a key that names no actor (neither upsert: nor create:) answers 404 on the Worker's routes, as Http.handler answers", async () => {
+  await check("ADV20-CF1 a key that names no actor (neither arg: nor create:) answers 404 on the Worker's routes, as Http.handler answers", async () => {
     const http = await post("/plain20cf/foo/go")
     assert.equal(http.status, 404, `POST /plain20cf/foo/go answered ${http.status} ${http.text.trim()}`)
     const streamed = await post("/plain20cf/foo/tick")

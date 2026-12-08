@@ -14,7 +14,7 @@ const charge = Fn.implement(Charge)(() => Effect.map(Effect.service(Idempotency.
 const Shop = Actor.define("shop", { make: { id: Schema.String }, methods: { pay: { result: Schema.Array(Schema.String) } } })
 const shop = Actor.implement(Shop)({
   methods: {
-    pay: Child.invocation(Shop.methods.pay, {
+    pay: Child.callee(Shop.methods.pay, {
       state: Schema.Array(Schema.String),
       init: () => [],
       children: { first: Child.one(Charge), second: Child.one(Charge) },

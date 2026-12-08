@@ -26,7 +26,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // ("a timer's turn", refused once and until the restart).
 const Nap = Actor.define("adv108cnap", { methods: { nap: { result: Schema.String } } })
 const nap = Actor.implement(Nap)({
-  methods: { nap: Child.invocation(Nap.methods.nap, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ call }: any) => [call("z", { millis: 300 })], done: { z: ({ succeed }: any) => [succeed("woke")] } } } as never) } as never
+  methods: { nap: Child.callee(Nap.methods.nap, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ call }: any) => [call("z", { millis: 300 })], done: { z: ({ succeed }: any) => [succeed("woke")] } } } as never) } as never
 })
 const c1 = Effect.gen(function* () {
   const m = new Map<string, string>()

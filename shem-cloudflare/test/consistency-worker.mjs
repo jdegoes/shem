@@ -16,9 +16,9 @@ export const buildWorker = async (prefix) => {
     stdin: { contents: `import { Effect, Schema } from "effect"
   import { Actor, Child, Fn, Timer } from "shem"
   import { makeConsistency } from "shem/test-properties/consistency"
-  import { serve } from "./shem-cloudflare.js"
+  import { host } from "./shem-cloudflare.js"
   const { cons, src, relay, Echo } = makeConsistency(Schema, Actor, Child, Timer, Fn)
-  const served = serve({ actors: [cons, src, relay], functions: Fn.implement(Echo)(({ id }) => Effect.as(Effect.sleep(Math.floor(Math.random() * 3)), id)) })
+  const hosted = host({ actors: [cons, src, relay], functions: Fn.implement(Echo)(({ id }) => Effect.as(Effect.sleep(Math.floor(Math.random() * 3)), id)) })
   // (a refused commit: the first put of cnsact whose snapshot's log holds an id in REFUSE, once each; an eviction:
   // once, at cnsact's first commit applying another object's wire, when EVICT is set)
   const refused = []
@@ -44,7 +44,7 @@ export const buildWorker = async (prefix) => {
     if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(guarded(txn, state, env)), ...r)
     return v.bind(t)
   } })
-  export class ShemActor extends served.ShemActor {
+  export class ShemActor extends hosted.ShemActor {
     constructor(state, env) {
       super(new Proxy(state, { get: (t, k) => k === "storage" ? guarded(t.storage, t, env) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env)
       const fetch = this.fetch.bind(this)
@@ -56,9 +56,9 @@ export const buildWorker = async (prefix) => {
       const url = new URL(request.url)
       if (url.pathname === "/__faults") return Response.json({ refused, evicted })
       if (url.pathname === "/__keys") return env.SHEM.get(env.SHEM.idFromName(url.searchParams.get("name"))).fetch("https://shem/__keys")
-      return served.worker.fetch(request, env, ctx)
+      return hosted.worker.fetch(request, env, ctx)
     },
-    ...(served.worker.scheduled ? { scheduled: served.worker.scheduled } : {})
+    ...(hosted.worker.scheduled ? { scheduled: hosted.worker.scheduled } : {})
   }
   `, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
     bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: workerOut, external: ["cloudflare:*"], logLevel: "error"

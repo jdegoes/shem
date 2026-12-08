@@ -7,7 +7,7 @@
 // kind a run without refusals makes until it settles, so refusals fall inside deliveries, alarms and outbox sends.
 //
 // Checks, after pass 107's invariant: a program whose kick answered, and every program a refusal could not touch, is
-// served exactly the interpreter's end, and the Sink holds its tells once each; a program whose kick a refusal broke
+// heard ended exactly as the interpreter's end, and the Sink holds its tells once each; a program whose kick a refusal broke
 // may have run or not, once at most; nothing stays open once A's root interrupts what it holds; and the actors
 // recover: everything settles once the store takes writes again.
 //
@@ -43,7 +43,7 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer) => {
   const A = Actor.define("rsa", {
     methods: {
       go: { argument: ProgS, result: Schema.String, error: Schema.String },
-      status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+      status: { result: Schema.Struct({ endLog: Schema.Number, open: Schema.Number }) },
       stopAll: { result: Schema.Number },
       log: { result: Schema.Array(Schema.String) }
     }
@@ -64,7 +64,7 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer) => {
     methods: {
       note: noted,
       read: ({ state, succeed }) => [succeed(state.log.join(","))],
-      work: Child.invocation(B.methods.work, {
+      work: Child.callee(B.methods.work, {
         state: Schema.Struct({ x: Schema.Number, r: Schema.Number }),
         init: ({ x }) => ({ x, r: 0 }),
         children: { f: Child.one(F), z: Child.one(Timer.Sleep) },
@@ -83,8 +83,8 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer) => {
   const proceed = (ctx, st0, entries, first = []) => {
     const st = { ...st0, log: [...st0.log, ...entries] };
     const out = [...first];
-    const bId = Actor.upsert(B)({ k: String(st.n) });
-    const tell = (s) => ctx.client(Actor.upsert(Sink)()).note({ s }).forget();
+    const bId = Actor.idFor(B)({ k: String(st.n) });
+    const tell = (s) => ctx.request(Actor.idFor(Sink)()).note({ s }).trigger();
     while (st.pc < st.steps.length) {
       const s = st.steps[st.pc];
       st.pc++;
@@ -139,7 +139,7 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer) => {
     out.push(ctx.succeed(`${st.n}|${st.log.join(" ")}`));
     return { state: st, do: out };
   };
-  const go = Child.invocation(A.methods.go, {
+  const go = Child.callee(A.methods.go, {
     state: GoState,
     init: (p) => ({ n: p.n, steps: p.steps, pc: 0, log: [], got: [], pending: 0 }),
     children: {
@@ -179,25 +179,25 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer) => {
     }
   });
   const a = Actor.implement(A)({
-    state: Schema.Struct({ served: Schema.Array(Schema.String) }),
-    init: () => ({ served: [] }),
+    state: Schema.Struct({ endLog: Schema.Array(Schema.String) }),
+    init: () => ({ endLog: [] }),
     methods: {
       go,
-      status: ({ state, serving, succeed }) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+      status: ({ state, serving, succeed }) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
       stopAll: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
-      log: ({ state, succeed }) => [succeed(state.served)]
+      log: ({ state, succeed }) => [succeed(state.endLog)]
     },
-    on: { served: { go: ({ state, input }) => ({ state: { served: [...state.served, outcome(input)] } }) } }
+    on: { ended: { go: ({ state, input }) => ({ state: { endLog: [...state.endLog, outcome(input)] } }) } }
   });
   const functions = Layer.mergeAll(
     Fn.implement(F)(({ x }) => x % 5 === 4 ? Effect.fail(`f${x}`) : x % 7 === 6 ? Effect.die(new Error("planned defect")) : Effect.as(Effect.sleep(`${x % 3 * 2} millis`), 2 * x + 1)),
     Fn.implement(Double)(({ x }) => Effect.succeed(2 * x)),
     Fn.implement(Negate)(({ x }) => Effect.succeed(-x))
   );
-  // (a program starts by a forgotten request from Starter, kept in Starter's outbox once its call answers: a cut of A
+  // (a program starts by a triggered request from Starter, kept in Starter's outbox once its call answers: a cut of A
   // later breaks no caller's wait)
   const Starter = Actor.define("rsstart", { methods: { kick: { argument: ProgS } } })
-  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, client }) => [client(Actor.upsert(A)()).go(argument).forget()] } })
+  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, request }) => [request(Actor.idFor(A)()).go(argument).trigger()] } })
   return { a, b, sink, kid, starter, functions }
 }
 /** The refusal: a count of the objects' writes of the planned kind (module-wide); the k-th throws, once or until lifted. */
@@ -229,12 +229,12 @@ const workerOutOf = (variant) => join(dir, `worker-${variant}.mjs`)
 const workerSource = [
   `import { Effect, Layer, Schema } from "effect"`,
   `import { Actor, Child, Fn, Timer } from "shem"`,
-  `import { serve } from "./shem-cloudflare.js"`,
+  `import { host } from "./shem-cloudflare.js"`,
   `import { limitedStorage } from ${JSON.stringify(new URL("./limits-shim.mjs", import.meta.url).pathname)}`,
   `const { a, b, sink, kid, starter, functions } = (${makeDefinitions.toString()})(Schema, Actor, Child, Fn, Timer, Effect, Layer)`,
-  `const served = serve({ actors: [a, b, sink, kid, starter], functions })`,
+  `const hosted = host({ actors: [a, b, sink, kid, starter], functions })`,
   cutSource,
-  `export class ShemActor extends served.ShemActor {
+  `export class ShemActor extends hosted.ShemActor {
   constructor(state, env) {
     const self = { name: "?", actor: undefined }
     super(new Proxy(state, { get: (t, k) => k === "storage" ? counted(limitedStorage(t.storage, __VARIANT__), t, () => self.name, () => self.actor?.calls?.size ?? 0) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env)
@@ -248,7 +248,7 @@ export default {
     const path = new URL(request.url).pathname
     if (path === "/plan") { const { limit, kind, once, keep, lift } = await request.json(); if (lift) { plan.refusing = false; plan.limit = Infinity; return new Response("ok") } plan.limit = limit ?? Infinity; if (kind) plan.kind = kind; plan.once = once !== false; plan.refusing = false; if (!keep) { plan.writes = 0; plan.cuts = [] } return new Response("ok") }
     if (path === "/count") return new Response(JSON.stringify({ writes: plan.writes, cuts: plan.cuts }))
-    return served.worker.fetch(request, env)
+    return hosted.worker.fetch(request, env)
   }
 }`
 ].join("\n")
@@ -262,7 +262,7 @@ for (const variant of ["kv", "sqlite"]) await build({
 
 const fOf = (x) => x % 5 === 4 ? `ef${x}` : x % 7 === 6 ? "i" : `${2 * x + 1}`
 const reference = (progs) => {
-  const served = [], sink2 = [];
+  const endLog = [], sink2 = [];
   let holds = 0;
   for (const p of progs) {
     const log = [], blog = [];
@@ -313,7 +313,7 @@ const reference = (progs) => {
           ended = true;
           break;
         case "fail":
-          served.push(`e${p.n}|${log.join(" ")}`);
+          endLog.push(`e${p.n}|${log.join(" ")}`);
           ended = true;
           break;
         case "hold":
@@ -326,10 +326,10 @@ const reference = (progs) => {
     }
     if (!ended) {
       commit();
-      served.push(`${p.n}|${log.join(" ")}`);
+      endLog.push(`${p.n}|${log.join(" ")}`);
     }
   }
-  return { served: [...served].sort(), sink: [...sink2].sort(), holds };
+  return { endLog: [...endLog].sort(), sink: [...sink2].sort(), holds };
 };
 
 
@@ -419,7 +419,7 @@ const onWorker = async (c, limit) => {
     try { const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
     catch (e) { return { status: 0, body: String(e).slice(0, 200) } }
   }
-  const call = (actor, method, body, ms) => post(`/${actor}/${encodeURIComponent("upsert:")}/${method}`, body, ms)
+  const call = (actor, method, body, ms) => post(`/${actor}/${encodeURIComponent("arg:")}/${method}`, body, ms)
   try {
     await post("/plan", { limit, kind: c.kind, once: c.how === "refused once" })
     // (a refusal until lifted is lifted 300 ms after it first falls)
@@ -439,7 +439,7 @@ const onWorker = async (c, limit) => {
       const sk = await call("rssink", "log")
       if (st.status === 200 && sk.status === 200) {
         const s = JSON.parse(st.body), k = JSON.parse(sk.body)
-        if (s.served >= want.served.length && k.length >= want.sink.length && s.open <= want.holds) { settled = true; settledAt = JSON.parse((await post("/count")).body).writes; break }
+        if (s.endLog >= want.endLog.length && k.length >= want.sink.length && s.open <= want.holds) { settled = true; settledAt = JSON.parse((await post("/count")).body).writes; break }
       }
       await sleep(25)
     }
@@ -455,7 +455,7 @@ const onWorker = async (c, limit) => {
     const log = await read("rsa"), sk = await read("rssink")
     const count = JSON.parse((await post("/count")).body)
     return {
-      served: log.status === 200 ? JSON.parse(log.body).sort() : [`<log: ${log.status} ${log.body}>`],
+      endLog: log.status === 200 ? JSON.parse(log.body).sort() : [`<log: ${log.status} ${log.body}>`],
       sink: sk.status === 200 ? JSON.parse(sk.body).sort() : [`<log: ${sk.status} ${sk.body}>`],
       open, settled, writes: count.writes, settledAt, cuts: count.cuts, lifted,
       answered: c.progs.filter((p) => answers.get(p.n)?.status === 200).map((p) => p.n)
@@ -482,20 +482,20 @@ const runOnce = (c) => {
   })())
   return memo.get(key)
 }
-/** `agrees`, with one program `p` perturbed (a refusal of a request's turn: its caller hears interruption): its served
+/** `agrees`, with one program `p` perturbed (a refusal of a request's turn: its caller hears interruption): its ended
  *  entry (or one interrupted) and its tells set aside, once each at most. */
 const agreesBut = (r, required, optional, p) => {
   const others = required.filter((q) => q.n !== p.n)
   const want = reference(others), maybe = reference([...optional, p])
   const mine = (e) => e === "i" || e.startsWith(`${p.n}|`) || e.startsWith(`e${p.n}|`)
-  const served = [...r.served]
-  const at = served.findIndex(mine)
-  if (at >= 0) served.splice(at, 1)
-  if (served.some(mine)) return `program ${p.n} was served twice`
+  const endLog = [...r.endLog]
+  const at = endLog.findIndex(mine)
+  if (at >= 0) endLog.splice(at, 1)
+  if (endLog.some(mine)) return `program ${p.n} was heard ended twice`
   const sink = r.sink.filter((e) => !e.startsWith(`${p.n}:`))
   const tells = r.sink.filter((e) => e.startsWith(`${p.n}:`))
   if (new Set(tells).size !== tells.length) return `the Sink holds a tell of program ${p.n} twice`
-  return agrees(served, want.served, maybe.served.filter((e) => !mine(e))) ?? agrees(sink, want.sink, maybe.sink.filter((e) => !e.startsWith(`${p.n}:`)))
+  return agrees(endLog, want.endLog, maybe.endLog.filter((e) => !mine(e))) ?? agrees(sink, want.sink, maybe.sink.filter((e) => !e.startsWith(`${p.n}:`)))
 }
 const check = async (c) => {
   const r = await runOnce(c)
@@ -508,16 +508,16 @@ const check = async (c) => {
   stats.optional += optional.length
   const want = reference(required), maybe = reference(optional)
   const t = `${r.settled ? "" : "; it never settled"}; ${r.cuts.length > 0 ? `refused write(s) ${r.cuts.slice(0, 4).map((x) => `${x.at} (${x.op} ${x.key} on ${x.name}${x.calls > 0 ? `, ${x.calls} function call(s) in flight` : ""})`).join(", ")}${r.cuts.length > 4 ? ` and ${r.cuts.length - 4} more` : ""}` : "no refusal"} of ${r.writes} writes; answered: ${JSON.stringify(r.answered)}`
-  const exact = agrees(r.served, want.served, maybe.served) ?? agrees(r.sink, want.sink, maybe.sink)
+  const exact = agrees(r.endLog, want.endLog, maybe.endLog) ?? agrees(r.sink, want.sink, maybe.sink)
   // (a refusal may perturb one program: the one whose request's turn it refused)
   if (exact !== undefined && !(r.cuts.length > 0 && required.some((p) => agreesBut(r, required, optional, p) === undefined)))
-    return { reason: `Cloudflare: A's served heard ${JSON.stringify(r.served)} and the Sink ${JSON.stringify(r.sink)}, the interpreter says ${JSON.stringify(want.served)} and ${JSON.stringify(want.sink)}${optional.length > 0 ? ` (and maybe ${JSON.stringify(maybe.served)})` : ""}: ${exact}${t}` }
-  // (and the actors recover: a program whose kick answered, and that does not hold, ends by itself, served once, even
+    return { reason: `Cloudflare: A's ended heard ${JSON.stringify(r.endLog)} and the Sink ${JSON.stringify(r.sink)}, the interpreter says ${JSON.stringify(want.endLog)} and ${JSON.stringify(want.sink)}${optional.length > 0 ? ` (and maybe ${JSON.stringify(maybe.endLog)})` : ""}: ${exact}${t}` }
+  // (and the actors recover: a program whose kick answered, and that does not hold, ends by itself, heard ended once, even
   // one a refusal perturbed: a lost delivery, a timer's end or a function's answer, left it waiting for ever)
   for (const p of required) {
     if (p.steps.some((x) => x.t === "hold" || x.t === "crash")) continue
-    const mine = r.served.filter((e) => e.startsWith(`${p.n}|`) || e.startsWith(`e${p.n}|`))
-    if (mine.length !== 1 && !(mine.length === 0 && r.served.includes("i"))) return { reason: `Cloudflare: program ${p.n} (its kick answered) was served ${mine.length} times: A's served heard ${JSON.stringify(r.served)}${t}` }
+    const mine = r.endLog.filter((e) => e.startsWith(`${p.n}|`) || e.startsWith(`e${p.n}|`))
+    if (mine.length !== 1 && !(mine.length === 0 && r.endLog.includes("i"))) return { reason: `Cloudflare: program ${p.n} (its kick answered) was heard ended ${mine.length} times: A's ended heard ${JSON.stringify(r.endLog)}${t}` }
   }
   if (r.open !== 0) return { reason: `Cloudflare: A still serves ${r.open} invocation(s) after its root interrupted every one${t}` }
   return undefined

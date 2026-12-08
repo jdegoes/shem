@@ -24,7 +24,7 @@ const thr1 = Actor.implement(Thr1)({ state: Schema.Number, init: (): number => {
 const Maker1 = Actor.define("maker361", { methods: { make: { result: Schema.String } } })
 const maker1 = Actor.implement(Maker1)({
   methods: {
-    make: Child.invocation(Maker1.methods.make, {
+    make: Child.callee(Maker1.methods.make, {
       children: { c: Child.one(Actor.create(Thr1)) },
       on: {
         start: ({ call }) => [call("c", { n: 1 })],
@@ -37,15 +37,15 @@ const prog1 = Effect.gen(function* () {
   const m = Actor.client(Maker1)()
   const key = yield* m.make()
   const id = { actor: "thr361", key } as Actor.Id<"thr361">
-  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.attach(Thr1)(id).get(), "2 seconds")))
+  const viaFromId = kind(yield* Effect.exit(Effect.timeout(Actor.fromId(Thr1)(id).get(), "2 seconds")))
   const handle = yield* (Http.handler(Thr1) as unknown as Effect.Effect<Http.Handler>)
   const http = yield* Effect.promise(() => handle(new Request(`http://shem/thr361/${encodeURIComponent(key)}/get`, { method: "POST" })).then((r) => r.status))
-  return { attached, http }
+  return { viaFromId, http }
 })
-const adv361 = check("ADV36-1 Cluster: an actor-created actor that cannot start is answered interrupted when attached by its id (409), as on memory, not a die or a 404", Effect.gen(function* () {
+const adv361 = check("ADV36-1 Cluster: an actor-created actor that cannot start is answered interrupted when reached by its id (Actor.fromId) (409), as on memory, not a die or a 404", Effect.gen(function* () {
   const onMemory = yield* (prog1.pipe(Effect.provide(ShemProvider.host(thr1, maker1).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<unknown>)
   const onCluster = yield* (prog1.pipe(Effect.provide(ShemProvider.host(thr1, maker1).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore)))) as Effect.Effect<unknown>)
-  assert.deepEqual({ onCluster, onMemory }, { onCluster: { attached: "interrupted", http: 409 }, onMemory: { attached: "interrupted", http: 409 } })
+  assert.deepEqual({ onCluster, onMemory }, { onCluster: { viaFromId: "interrupted", http: 409 }, onMemory: { viaFromId: "interrupted", http: 409 } })
 }) as never)
 
 Effect.runPromise(Effect.gen(function* () {

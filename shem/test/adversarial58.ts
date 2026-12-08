@@ -17,24 +17,24 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // A callee that records the order in which its two waiting invocations are interrupted by their caller
-// (each method's `served` turn appends its letter).
+// (each method's `ended` turn appends its letter).
 const B = Actor.define("adv58b", { methods: { waitA: {}, waitB: {}, log: { result: Schema.Array(Schema.String) } } })
 const b = Actor.implement(B)({
   state: Schema.Array(Schema.String), init: () => [],
   methods: {
-    waitA: Child.invocation(B.methods.waitA, {} as never),
-    waitB: Child.invocation(B.methods.waitB, {} as never),
+    waitA: Child.callee(B.methods.waitA, {} as never),
+    waitB: Child.callee(B.methods.waitB, {} as never),
     log: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { served: { waitA: ({ state }: any) => ({ state: [...state, "A"] }), waitB: ({ state }: any) => ({ state: [...state, "B"] }) } }
+  on: { ended: { waitA: ({ state }: any) => ({ state: [...state, "A"] }), waitB: ({ state }: any) => ({ state: [...state, "B"] }) } }
 } as never)
 /** The callee's log after one `go` of `a` (whose invocation crashes), on TestRuntime and on memory. */
 const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(function* () {
   const rt = new TestRuntime().register(a as never).register(b as never)
-  rt.invoke((Actor.upsert as any)(A)() as never, A.methods.go as never, undefined as never)
+  rt.invoke((Actor.idFor as any)(A)() as never, A.methods.go as never, undefined as never)
   rt.run()
   after(rt)
-  const f = Effect.runFork((rt.messageClient(B as never, Actor.upsert(B)() as never) as any)({ _tag: "log", argument: undefined }) as Effect.Effect<ReadonlyArray<string>>)
+  const f = Effect.runFork((rt.messageClient(B as never, Actor.idFor(B)() as never) as any)({ _tag: "log", argument: undefined }) as Effect.Effect<ReadonlyArray<string>>)
   rt.run()
   const testRuntime = yield* Fiber.join(f)
   const orig = { error: console.error, log: console.log }
@@ -51,8 +51,8 @@ const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(fu
 
 // ---------------------------------------------------------------- ADV58-1
 // A crash interrupts the invocation's requests in another order on TestRuntime than on every provider.
-// A provider's host (host.ts `crashed`) first runs the Remove turn, whose effects interrupt the removed subtree's
-// requests in post-order (engine.ts `effects`, `del`: `postOrder` = the subtree's nodes reversed, so the request
+// A provider's host (host.ts `crashed`) first runs the Remove turn, whose outputs interrupt the removed subtree's
+// requests in post-order (engine.ts `outputs`, `del`: `postOrder` = the subtree's nodes reversed, so the request
 // opened last is told first), and only then the requests left over. TestRuntime's `crashed` (runtime.ts) tells the
 // callees itself BEFORE its Remove step, walking `this.routes` in insertion order (the request opened first is told
 // first); its own Remove step, as a normal removal (an invocation that succeeds with its requests open), keeps the
@@ -61,10 +61,10 @@ const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(fu
 const A1 = Actor.define("adv58a1", { methods: { go: {} } })
 const a1 = Actor.implement(A1)({
   methods: {
-    go: Child.invocation(A1.methods.go, {
+    go: Child.callee(A1.methods.go, {
       children: { b1: Child.one(B.methods.waitA), b2: Child.one(B.methods.waitB), s: Child.one(Timer.Sleep) },
       on: {
-        start: ({ call }: any) => [call("b1", undefined, Actor.upsert(B)()), call("b2", undefined, Actor.upsert(B)()), call("s", { millis: 10 })],
+        start: ({ call }: any) => [call("b1", undefined, Actor.idFor(B)()), call("b2", undefined, Actor.idFor(B)()), call("s", { millis: 10 })],
         done: { s: () => { throw new Error("boom") } }
       }
     } as never)
@@ -80,32 +80,32 @@ const adv1 = check("ADV58-1 TestRuntime: a crash interrupts the invocation's req
 // [b (B.waitB), c (a request node to B.waitA whose start throws)]: memory interrupts waitB then waitA (["B","A"]);
 // TestRuntime waitA then waitB (["A","B"]).
 const A2 = Actor.define("adv58a2", { methods: { go: {} } })
-const crashy = Child.request(B.methods.waitA, { on: { start: () => { throw new Error("boom") } } } as never)
+const crashy = Child.caller(B.methods.waitA, { on: { start: () => { throw new Error("boom") } } } as never)
 const a2 = Actor.implement(A2)({
   methods: {
-    go: Child.invocation(A2.methods.go, {
+    go: Child.callee(A2.methods.go, {
       children: { b: Child.one(B.methods.waitB), c: Child.one(crashy as never) },
-      on: { start: ({ call }: any) => [call("b", undefined, Actor.upsert(B)()), call("c", undefined, Actor.upsert(B)())] }
+      on: { start: ({ call }: any) => [call("b", undefined, Actor.idFor(B)()), call("c", undefined, Actor.idFor(B)())] }
     } as never)
   }
 } as never)
 const adv2 = check("ADV58-2 TestRuntime: a crash in a request's opening turn tells that request's callee after the invocation's other requests, as a provider's host does", both(A2, a2, () => {}) as never)
 
 // ---------------------------------------------------------------- ADV58-3
-// A Shem function served with `Mcp.serve` and imported back with `Mcp.tools` / `Mcp.publish` changes a string
+// A Shem function served with `Mcp.serve` and imported back with `Mcp.tools` / `Mcp.register` changes a string
 // result that reads as JSON into another value. Effect AI's MCP server answers a result whose JSON is a string as
 // that raw text (McpProtocol `unwrapStringStructuredContent`: `"123"` goes as the text `123`, not `"123"`), and
 // `Mcp.ts` `functionOf` reads a single text block as JSON (`JSON.parse(t)`, "as Mcp.serve answers"), so the string
 // "123" comes back as the number 123, "true" as true, "null" as null (a string that is not JSON, "hello", survives).
 const Echo = Fn.define("adv58echo", { argument: { v: Schema.String }, result: Schema.String })
 const echo = Fn.implement(Echo)(({ v }) => Effect.succeed(v))
-const adv3 = check("ADV58-3 Mcp: a string result that reads as JSON comes back from Mcp.serve through Mcp.publish as the same string", Effect.scoped(Effect.gen(function* () {
+const adv3 = check("ADV58-3 Mcp: a string result that reads as JSON comes back from Mcp.serve through Mcp.register as the same string", Effect.scoped(Effect.gen(function* () {
   const client = yield* McpTest.makeClient(Mcp.serve(Echo).pipe(Layer.provide(echo)), { protocols: [McpProtocol.v2025_11_25] })
   const got = yield* (Effect.gen(function* () {
-    yield* Mcp.publish(client)
-    const ambient = yield* ShemProvider.ambient
+    yield* Mcp.register(client)
+    const registry = yield* ShemProvider.registry
     const out: Array<unknown> = []
-    for (const v of ["hello", "123", "true", "null"]) out.push(yield* ambient.call("adv58echo", { v }))
+    for (const v of ["hello", "123", "true", "null"]) out.push(yield* registry.call("adv58echo", { v }))
     return out
   }).pipe(Effect.provide(ShemProvider.memory)))
   assert.deepEqual(got, ["hello", "123", "true", "null"])

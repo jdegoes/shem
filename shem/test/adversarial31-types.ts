@@ -19,7 +19,7 @@ export const approverNamed = <const N extends `approver31.${string}`>(name: N) =
   const A = Actor.define(name, approvalSpec31)
   return Actor.implement(A)({
     methods: {
-      approve: Child.invocation(A.methods.approve, {}),
+      approve: Child.callee(A.methods.approve, {}),
       decide: ({ serving, argument, succeedFor, emitFor, failFor }) => [
         // correct: ending a waiting approve invocation with its boolean result
         ...Object.values(serving.approve).map((h) => succeedFor(h,
@@ -43,12 +43,12 @@ export const approverNamed = <const N extends `approver31.${string}`>(name: N) =
 export const senderNamed = <const N extends `sum31.${string}`>(name: N) => {
   const Sum = Fn.define(name, { receives: Schema.Number, result: Schema.Number })
   const Go = Actor.define("go31", { methods: { go: { receives: Schema.Number, result: Schema.Number } } })
-  const asChild = Child.request(Sum, { on: { start: ({ callee, send }) => [
+  const asChild = Child.caller(Sum, { on: { start: ({ callee, send }) => [
     // correct: a request sending its callee a number (Sum receives numbers)
     send(callee,
       1)
   ] } })
-  const asParent = Child.invocation(Go.methods.go, {
+  const asParent = Child.callee(Go.methods.go, {
     children: { s: Child.one(Sum) },
     on: {
       start: ({ call }) => [call("s")],
@@ -66,7 +66,7 @@ export const senderNamed = <const N extends `sum31.${string}`>(name: N) => {
 // 3. A linked request to an actor's method that takes no argument must
 //    still spell `argument: undefined` in `startWith`: `StartOf` is
 //    `{ to; argument: Sg["argument"] }`, where every other way of starting
-//    a request (`call`, `client(id).m()`, `enter`, a function's `startWith`)
+//    a request (`call`, `request(id).m()`, `enter`, a function's `startWith`)
 //    leaves a void argument out.
 const Clock31 = Actor.define("clock31", { methods: { wait: { result: Schema.String } } })
 const Waiter31 = Actor.define("waiter31", { methods: { go: {} } })
@@ -74,7 +74,7 @@ export const startWithVoidMethod = () => Actor.implement(Waiter31)({
   children: { w: Child.linked(Clock31.methods.wait) },
   startWith: {
     // correct: the method takes nothing, so only its actor is named
-    w: () => ({ to: Actor.upsert(Clock31)() })
+    w: () => ({ to: Actor.idFor(Clock31)() })
   },
   methods: { go: () => [] }
 })

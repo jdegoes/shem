@@ -11,7 +11,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Child, Fn, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV79-CF1: a timer is stored only when the object's outbox is flushed, after the snapshot that holds its sleep
 // (shem-cloudflare.ts: transport.schedule pushes onto \`outbox\`, flushed outside the lock behind the turn's other
 // sends). Here the turn also calls a function whose Layer takes 1.5 s to build (\`send\` awaits \`functionContext()\`),
@@ -23,7 +23,7 @@ const Napper = Actor.define("napper79cf", { methods: { go: { result: Schema.Stri
 const napper = Actor.implement(Napper)({
   state: Schema.Array(Schema.String), init: () => [],
   methods: {
-    go: Child.invocation(Napper.methods.go, {
+    go: Child.callee(Napper.methods.go, {
       children: { f: Child.one(Warm), t: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("f", 1), call("t", { millis: 300 })],
@@ -32,7 +32,7 @@ const napper = Actor.implement(Napper)({
     }),
     peek: ({ state, succeed }) => [succeed(JSON.stringify(state))]
   },
-  on: { served: { go: ({ state, input }) => ({ state: [...state, input.ok ? String(input.result) : "ended"] }) } }
+  on: { ended: { go: ({ state, input }) => ({ state: [...state, input.ok ? String(input.result) : "ended"] }) } }
 })
 // ADV79-CF2: a timer set, as the alarm that just fired ends, for that alarm's own millisecond is lost: a sleep of 0 ms
 // (or less, read as 0) started when an alarm's timer ends falls due at once (\`at = now\`, the clock still at the
@@ -42,7 +42,7 @@ const napper = Actor.implement(Napper)({
 const Loop = Actor.define("loop79cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const loop = Actor.implement(Loop)({
   methods: {
-    go: Child.invocation(Loop.methods.go, {
+    go: Child.callee(Loop.methods.go, {
       state: Schema.Struct({ n: Schema.Number, left: Schema.Number }), init: (left) => ({ n: 0, left }),
       children: { t: Child.one(Timer.Sleep) },
       on: {
@@ -63,14 +63,14 @@ const tally = Actor.implement(Tally)({
 const Bumper = Actor.define("bumper79cf", { methods: { go: { result: Schema.Number }, peek: { result: Schema.Number } } })
 const bumper = Actor.implement(Bumper)({
   methods: {
-    go: Child.invocation(Bumper.methods.go, {
+    go: Child.callee(Bumper.methods.go, {
       children: { f: Child.one(Warm), b: Child.one(Tally.methods.bump) },
-      on: { start: ({ call }) => [call("f", 1), call("b", undefined, Actor.upsert(Tally)())], done: { f: () => [], b: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ call }) => [call("f", 1), call("b", undefined, Actor.idFor(Tally)())], done: { f: () => [], b: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     }),
     peek: ({ succeed }) => [succeed(0)]
   }
 })
-const { ShemActor, worker } = serve({ actors: [napper, loop, tally, bumper], functions: warm })
+const { ShemActor, worker } = host({ actors: [napper, loop, tally, bumper], functions: warm })
 export { ShemActor }
 export default worker
 `
@@ -101,7 +101,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is still building survives an eviction", async () => {
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
-  const key = encodeURIComponent("upsert:")
+  const key = encodeURIComponent("arg:")
   const first = make(dir)
   // (the caller of go goes with the first process; served records the invocation's end)
   void post(first, `/napper79cf/${key}/go`, 1500)
@@ -121,7 +121,7 @@ await check("ADV79-CF2 a loop of zero-length sleeps ends (each timer set as the 
     const t = setTimeout(() => ac.abort(), 8000)
     let got = "waiting"
     try {
-      const r = await mf.dispatchFetch(`http://shem/loop79cf/${encodeURIComponent("upsert:")}/go`, { method: "POST", body: "40", signal: ac.signal })
+      const r = await mf.dispatchFetch(`http://shem/loop79cf/${encodeURIComponent("arg:")}/go`, { method: "POST", body: "40", signal: ac.signal })
       got = `${r.status} ${await r.text()}`
     } catch { /* still waiting */ } finally { clearTimeout(t) }
     assert.equal(got, "200 40", "40 sleeps of 0 ms in a row did not end in 8 seconds")
@@ -129,7 +129,7 @@ await check("ADV79-CF2 a loop of zero-length sleeps ends (each timer set as the 
 })
 await check("ADV79-CF3 a request to another actor made in a turn whose function call's Layer is still building survives an eviction, and arrives once", async () => {
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
-  const key = encodeURIComponent("upsert:")
+  const key = encodeURIComponent("arg:")
   const first = make(dir)
   void post(first, `/bumper79cf/${key}/go`, 1500)
   await sleep(700)
@@ -145,14 +145,14 @@ await check("ADV79-CF4 a numbered wire sent again (a restored sender's outbox) i
   const mf = make(mkdtempSync(join(tmpdir(), "shem-cf-adv79-dup-")))
   try {
     const ns = await mf.getDurableObjectNamespace("SHEM")
-    const name = "tally79cf/upsert:"
+    const name = "tally79cf/arg:"
     const deliver = (handle, seq) => ns.get(ns.idFromName(name)).fetch("https://shem/deliver", { method: "POST",
-      body: JSON.stringify({ name, from: "bumper79cf/upsert:", seq, wire: { t: "invoke", handle, method: "bump", argument: null, key: handle, replyTo: { kind: "void" } } }) }).then((r) => r.text())
+      body: JSON.stringify({ name, from: "bumper79cf/arg:", seq, wire: { t: "invoke", handle, method: "bump", argument: null, key: handle, replyTo: { kind: "void" } } }) }).then((r) => r.text())
     await deliver("h1", 1)
     await deliver("h1-again", 1)   // the same send again (its handle aside): dropped
     await deliver("h2", 2)
     await deliver("h1-late", 1)    // an earlier one, after a later one: dropped
-    assert.equal(await post(mf, `/tally79cf/${encodeURIComponent("upsert:")}/count`), "200 2")
+    assert.equal(await post(mf, `/tally79cf/${encodeURIComponent("arg:")}/count`), "200 2")
   } finally { await mf.dispose() }
 })
 process.exit(failed ? 1 : 0)

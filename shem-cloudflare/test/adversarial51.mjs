@@ -11,11 +11,11 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child, Timer } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 // ADV51-CF1: every pending timer of an object is kept in ONE stored value ("timers", shem-cloudflare.ts
 // \`schedule\`), read and rewritten whole on each new timer, and a timer whose sleep was abandoned (a timeout
 // that lost its race: the sleep's node is gone) stays in it until it is due. Each entry carries its wire and
-// the actor's address (its key: an upsert key holds the constructor argument, a harness's instructions, say).
+// the actor's address (its key: an argument key holds the constructor argument, a harness's instructions, say).
 // Once the list outgrows what one stored value may hold (SQLITE_TOOBIG), \`schedule\` throws (logged by the
 // flush), so every later sleep of that actor is never scheduled and never ends.
 const Racer = Actor.define("racer51cf", { make: { pad: Schema.String }, methods: {
@@ -24,21 +24,21 @@ const Racer = Actor.define("racer51cf", { make: { pad: Schema.String }, methods:
 const racer = Actor.implement(Racer)({
   methods: {
     // a request raced against a long timeout: the short wait wins, the hour-long timeout is abandoned
-    quick: Child.invocation(Racer.methods.quick, {
+    quick: Child.callee(Racer.methods.quick, {
       children: { timeout: Child.one(Timer.Sleep), work: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("timeout", { millis: 3600000 }), call("work", { millis: 1 })],
         done: { timeout: ({ succeed }) => [succeed("timed out")], work: ({ succeed }) => [succeed("quick")] }
       }
     }),
-    nap: Child.invocation(Racer.methods.nap, {
+    nap: Child.callee(Racer.methods.nap, {
       state: Schema.Number, init: ({ ms }) => ms,
       children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, client }) => [client(Timer.Sleep)({ millis: state })], done: { t: ({ succeed }) => [succeed("rested")] } }
+      on: { start: ({ state, request }) => [request(Timer.Sleep)({ millis: state })], done: { t: ({ succeed }) => [succeed("rested")] } }
     })
   }
 })
-const { ShemActor, worker } = serve({ actors: [racer] })
+const { ShemActor, worker } = host({ actors: [racer] })
 export { ShemActor }
 export default worker
 `
@@ -69,7 +69,7 @@ const post = async (path, body) => {
 try {
   await check("ADV51-CF1 abandoned timeouts do not stop an actor's timers: a sleep still ends after many requests raced against timeouts", async () => {
     // a 30 KB constructor argument (a long system prompt, say): 80 abandoned timeouts make about 2.4 MB of timers
-    const key = encodeURIComponent("upsert:" + JSON.stringify({ pad: "x".repeat(30000) }))
+    const key = encodeURIComponent("arg:" + JSON.stringify({ pad: "x".repeat(30000) }))
     for (let i = 0; i < 80; i++) {
       const q = await post(`/racer51cf/${key}/quick`)
       assert.deepEqual(q, { status: 200, text: '"quick"' }, `request ${i}`)

@@ -61,7 +61,7 @@ const adv392 = check("ADV39-2 Model.languageModel: a turn whose stream finishes 
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     const exit = yield* Effect.exit(Ch.runDrain(h.prompt({ text: "go" })))
     return Exit.isSuccess(exit) ? `succeeded: ${JSON.stringify((exit.value as Harness.Reply).text)}` : String(exit.cause).includes("model failed") ? "model failed" : kind(exit)
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ workspaceTools: false, contextFiles: [] })).pipe(
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ workspaceTools: false, contextFiles: [] })).pipe(
     Layer.provide(Model.languageModel), Layer.provideMerge(ShemProvider.memory), Layer.provide(finishing(reason)))))
   // (a normal finish still succeeds)
   assert.deepEqual({ stop: yield* outcome("stop"), error: yield* outcome("error") }, { stop: "succeeded: \"Partial\"", error: "model failed" })

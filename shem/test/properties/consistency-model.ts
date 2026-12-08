@@ -10,7 +10,7 @@
  * - nothing invented: every id in the log was sent;
  * - each message applied once (at least once after a restart, where the delivery is durable; at most once where a
  *   fault cut it: a refused turn of a message a caller waits on, a call the restart cut), and a turn that throws
- *   applies nothing; a refused turn of a message no caller waits on (a trigger, a timer, a forgotten request) is
+ *   applies nothing; a refused turn of a message no caller waits on (a trigger, a timer, a triggered request) is
  *   retried, and the message is applied at least once (pass 111);
  * - nothing lost: every message no fault touched is in the log;
  * - one serial order: every answer `add` gave (to Effect code, to another actor's handler, to the actor itself) is a
@@ -19,7 +19,7 @@
  */
 
 /** How a message reaches the actor (decision 289's message-kind dimension). */
-export const KINDS = ["call", "trigger", "schedule past", "schedule now", "schedule future", "submit", "handler request", "handler forget", "timer", "element", "function answer"] as const
+export const KINDS = ["call", "trigger", "triggerAt past", "triggerAt now", "triggerAt future", "submit", "handler request", "handler trigger", "timer", "element", "function answer"] as const
 export type Kind = (typeof KINDS)[number]
 /** How the messages are sent at once. */
 export const CONCURRENCY = ["one sender, k in flight", "k senders", "the actor to itself", "mixed"] as const
@@ -42,7 +42,7 @@ export interface Msg {
 export interface Case { readonly msgs: ReadonlyArray<Msg> }
 
 /** The kinds Effect code sends directly (the rest are sent by handlers, or set off by a call that returns at once). */
-export const EFFECT_KINDS: ReadonlyArray<Kind> = ["call", "trigger", "schedule past", "schedule now", "schedule future", "submit"]
+export const EFFECT_KINDS: ReadonlyArray<Kind> = ["call", "trigger", "triggerAt past", "triggerAt now", "triggerAt future", "submit"]
 /** Kinds whose append happens in a later turn of the actor's own (a timer, a stream's element, a function's answer):
  *  set off by an awaited call to `later`, `pull` or `viaFn`. */
 export const INDIRECT: ReadonlyArray<Kind> = ["timer", "element", "function answer"]
@@ -65,7 +65,7 @@ export const caseOf = (r: () => number, row: { readonly kind: Kind; readonly con
     const method = turn === "a turn that throws" ? "boom" : turn === "multi-turn invocation" && !INDIRECT.includes(kind) ? "slow" : "add"
     const viaOf = (): Msg["via"] => {
       if (row.concurrency === "the actor to itself" && main) return "self"
-      if (kind === "handler request" || kind === "handler forget") return row.concurrency === "mixed" && r() < 0.3 ? "self" : "relay"
+      if (kind === "handler request" || kind === "handler trigger") return row.concurrency === "mixed" && r() < 0.3 ? "self" : "relay"
       return "effect"
     }
     const via = viaOf()
@@ -74,7 +74,7 @@ export const caseOf = (r: () => number, row: { readonly kind: Kind; readonly con
     // (one refusal per case, on the first message of the row: its turn's snapshot refused once)
     const refuse = main && turn === "a refused store write" && !refused
     if (refuse) refused = true
-    msgs.push({ id: `m${i}`, kind: via === "self" ? (kind === "handler request" || kind === "call" || kind === "submit" ? "handler request" : "handler forget") : kind, method, via, sender, ...(refuse ? { refuse } : {}) })
+    msgs.push({ id: `m${i}`, kind: via === "self" ? (kind === "handler request" || kind === "call" || kind === "submit" ? "handler request" : "handler trigger") : kind, method, via, sender, ...(refuse ? { refuse } : {}) })
   }
   return { msgs }
 }
@@ -99,19 +99,19 @@ export interface Observed {
 }
 
 // (a trigger too, pass 111: decision 297's G1 names it; a provider whose triggers are not durable says so in `notDurable`)
-const DURABLE: ReadonlyArray<Kind> = ["trigger", "schedule past", "schedule now", "schedule future", "submit", "handler request", "handler forget", "timer", "element", "function answer"]
+const DURABLE: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt now", "triggerAt future", "submit", "handler request", "handler trigger", "timer", "element", "function answer"]
 /** Kinds no caller waits on: a turn of theirs the store refuses is held and retried, not answered interrupted, so the
  *  refusal does not excuse their loss (pass 111: a refused trigger's retry was held only in memory, and a restart lost
  *  it). */
-const HELD: ReadonlyArray<Kind> = ["trigger", "schedule past", "schedule now", "schedule future", "handler forget", "timer", "element", "function answer"]
+const HELD: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt now", "triggerAt future", "handler trigger", "timer", "element", "function answer"]
 
 /** How a provider delivers: `atLeastOnce`, at least once for durable messages even without a fault; `notDurable`, the
- *  kinds it documents as not durable across a restart (`Http.provider` sends `trigger` and `schedule` from the client's
+ *  kinds it documents as not durable across a restart (`Http.provider` sends `trigger` and `triggerAt` from the client's
  *  process, without awaiting them: its guide). */
 export interface Delivery { readonly atLeastOnce?: boolean; readonly notDurable?: ReadonlyArray<Kind> }
 /** The kinds `Http.provider` sends without keeping them (`Http.ts`: "`trigger` sends the request without awaiting it;
- *  `schedule` waits in this process, so it is not durable"). */
-export const HTTP_NOT_DURABLE: ReadonlyArray<Kind> = ["trigger", "schedule past", "schedule now", "schedule future"]
+ *  `triggerAt` waits in this process, so it is not durable"). */
+export const HTTP_NOT_DURABLE: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt now", "triggerAt future"]
 /** Why a run breaks per-actor consistency, or undefined (decision 293: in any order). */
 export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.stringify, delivery: Delivery = {}): string | undefined => {
   const atLeastOnce = delivery.atLeastOnce ?? false
@@ -187,11 +187,11 @@ export const makeConsistency = (Schema: any, Actor: any, Child: any, Timer: any,
     make: { r: Schema.String, n: Schema.Number },
     methods: { go: { argument: Schema.Struct({ sends: Sends }), result: Schema.String } }
   })
-  const rOf = (self: any): string => JSON.parse(String(self.key).replace(/^upsert:/, "")).r as string
-  const consOf = (r: string) => Actor.upsert(Cons)({ r })
+  const rOf = (self: any): string => JSON.parse(String(self.key).replace(/^arg:/, "")).r as string
+  const consOf = (r: string) => Actor.idFor(Cons)({ r })
   const State = Schema.Struct({ log: Schema.Array(Schema.String), pending: Schema.Array(Schema.String), replies: Schema.Array(Schema.String) })
   const append = (st: any, id: string) => ({ ...st, log: [...st.log, id] })
-  const slow = Child.invocation(Cons.methods.slow, {
+  const slow = Child.callee(Cons.methods.slow, {
     state: Schema.Struct({ id: Schema.String }), init: (a: any) => ({ id: a.id }),
     children: { z: Child.one(Timer.Sleep) },
     on: { start: ({ call }: any) => [call("z", { millis: 1 })], done: { z: ({ state, succeed }: any) => [succeed(state.id)] } }
@@ -205,16 +205,16 @@ export const makeConsistency = (Schema: any, Actor: any, Child: any, Timer: any,
       slow,
       later: ({ state, argument, call }: any) => { if (argument.boom) throw new Error("planned"); return { state: { ...state, pending: [...state.pending, argument.id] }, do: [call("z", { millis: 1 })] } },
       viaFn: ({ argument, call }: any) => { if (argument.boom) throw new Error("planned"); return [call("f", { id: argument.id })] },
-      pull: ({ self, argument, call }: any) => { if (argument.boom) throw new Error("planned"); return [call("feed", { ids: [argument.id] }, Actor.upsert(Src)({ r: rOf(self) }))] },
-      selfDo: ({ self, argument, call, client }: any) => {
+      pull: ({ self, argument, call }: any) => { if (argument.boom) throw new Error("planned"); return [call("feed", { ids: [argument.id] }, Actor.idFor(Src)({ r: rOf(self) }))] },
+      selfDo: ({ self, argument, call, request }: any) => {
         const me = consOf(rOf(self))
         if (argument.kind === "handler request") return [call(argument.method === "slow" ? "meSlow" : argument.method === "boom" ? "meBoom" : "me", { id: argument.id }, me)]
-        return [(client(me) as any)[argument.method]({ id: argument.id }).forget()]
+        return [(request(me) as any)[argument.method]({ id: argument.id }).trigger()]
       },
       log: ({ state, succeed }: any) => [succeed({ log: state.log, replies: state.replies })]
     },
     on: {
-      served: { slow: ({ state, input }: any) => input.ok ? { state: append(state, input.result) } : undefined },
+      ended: { slow: ({ state, input }: any) => input.ok ? { state: append(state, input.result) } : undefined },
       done: {
         z: ({ state }: any) => state.pending.length === 0 ? undefined : { state: { ...append(state, state.pending[0]), pending: state.pending.slice(1) } },
         f: ({ state, input }: any) => input.ok ? { state: append(state, input.result) } : undefined,
@@ -234,18 +234,18 @@ export const makeConsistency = (Schema: any, Actor: any, Child: any, Timer: any,
     const st = { ...ctx.state, open: ctx.state.open - 1, replies: reply ? [...ctx.state.replies, reply] : ctx.state.replies, failed: ctx.state.failed + (reply === undefined ? 1 : 0) }
     return { state: st, do: st.open === 0 ? [ctx.succeed(JSON.stringify({ replies: st.replies, failed: st.failed }))] : [] }
   }
-  const relayGo = Child.invocation(Relay.methods.go, {
+  const relayGo = Child.callee(Relay.methods.go, {
     state: Schema.Struct({ sends: Sends, open: Schema.Number, replies: Schema.Array(Schema.String), failed: Schema.Number }),
     init: (a: any) => ({ sends: a.sends, open: 0, replies: [], failed: 0 }),
     children: { add: Child.many(Cons.methods.add), slow: Child.many(Cons.methods.slow), boom: Child.many(Cons.methods.boom) },
     on: {
-      start: ({ state, self, call, client, succeed }: any) => {
+      start: ({ state, self, call, request, succeed }: any) => {
         const to = consOf(rOf(self))
         const out: Array<unknown> = []
         let open = 0
         for (const s of state.sends) {
           if (s.kind === "handler request") { out.push(call(s.method, { id: s.id }, to)); open++ }
-          else out.push((client(to) as any)[s.method]({ id: s.id }).forget())
+          else out.push((request(to) as any)[s.method]({ id: s.id }).trigger())
         }
         const st = { ...state, open }
         return { state: st, do: open === 0 ? [...out, succeed(JSON.stringify({ replies: [], failed: 0 }))] : out }
@@ -323,8 +323,8 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
       switch (m.kind) {
         // (fire and forget: `none` once the send returned, `unsent` if it never did, a restart cutting it)
         case "trigger": return sent(m, f.trigger(arg))
-        case "schedule past": case "schedule now": case "schedule future":
-          return sent(m, f.schedule(new Date(Date.now() + (m.kind === "schedule past" ? -5000 : m.kind === "schedule now" ? 0 : 60)), arg))
+        case "triggerAt past": case "triggerAt now": case "triggerAt future":
+          return sent(m, f.triggerAt(new Date(Date.now() + (m.kind === "triggerAt past" ? -5000 : m.kind === "triggerAt now" ? 0 : 60)), arg))
         case "submit": return Effect.flatMap(Effect.exit(f.submit(arg)), (x: any) => Exit.isSuccess(x) ? outcome(m, attach(x.value)) : Effect.sync(() => { heard[m.id] = { t: "unsent" } }))
         default: return outcome(m, f(arg))
       }

@@ -10,23 +10,23 @@ import type { AnyActorImpl } from "../src/shem/Provider.js"
 // 1. (Over-tight, from decision 190.) `host`'s `NotOneImpl` check is a
 //    conditional type over each implementation's type, deferred while that
 //    type mentions a type parameter, so a generic helper can no longer host
-//    a native harness for any harness definition, nor host an
+//    a loop harness for any harness definition, nor host an
 //    implementation it is given. Both compiled before decision 190.
 export const hostHarnessOf = <D extends Harness.HarnessDefinition<any>>(d: D) =>
-  // rejects a correct program: hosting a native harness implementing D
-  ShemProvider.host(Harness.native({ as: d }))
+  // rejects a correct program: hosting a loop harness implementing D
+  ShemProvider.host(Harness.loop({ as: d }))
 export const hostGiven = <I extends AnyActorImpl>(impl: I) =>
   // rejects a correct program: hosting the one implementation given
   ShemProvider.host(impl)
 
 // 2. (Incomplete, decision 189.) Decision 189 lets a generic helper host a
-//    native harness under a name it is given (adversarial7-types.ts, 6),
+//    loop harness under a name it is given (adversarial7-types.ts, 6),
 //    but only alone: beside any other implementation (the workspace it
 //    works in, as the guide hosts them) `TwiceNamed` is deferred on the
 //    generic name, and the call is refused.
 export const hostNamedWithWorkspace = <const N extends `reviewer.${string}`>(name: N) =>
   // rejects a correct program: a named harness and the workspace, side by side
-  ShemProvider.host(Harness.native({ as: Harness.named(name) }), Workspace.files)
+  ShemProvider.host(Harness.loop({ as: Harness.named(name) }), Workspace.files)
 
 // 3. (Over-tight, from decision 190.) `Actor.tool(method, { to })` checks
 //    the id with `HasMethod<D, Sg>`, a conditional type deferred while D is

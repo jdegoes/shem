@@ -22,7 +22,7 @@ const note = Actor.implement(Note)({
 })
 const Poker = Actor.define("adv124cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, client }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: argument.n }).forget()] }
+  methods: { poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()] }
 })
 // runners over one memory store and one message storage whose `saveRequest` takes 300 ms (as in ADV123)
 const slowRunner = Effect.gen(function* () {
@@ -54,7 +54,7 @@ const inside = <X>(ctx: Context.Context<never>, e: Effect.Effect<X, unknown, any
 // wake had the same id, which the message storage drops as a duplicate, so the sends were never sent again (G1, G2).
 const c1 = Effect.gen(function* () {
   const { hook, build, closeDetached, storeScope } = yield* slowRunner
-  // runner 1: the triggered poker's turn is saved, its forgotten request cut off by the stop
+  // runner 1: the triggered poker's turn is saved, its triggered request cut off by the stop
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
   yield* inside(ctx, Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
@@ -85,12 +85,12 @@ const c1 = Effect.gen(function* () {
 
 // ---------------------------------------------------------------- ADV124-C2
 // The README: "A creation, and a trigger due now, from Effect code return once the actor has applied them; a `submit`,
-// and a `schedule(at)` or trigger due later, return once the invocation is saved in the message storage" (G7), and what
+// and a `triggerAt(at)` or trigger due later, return once the invocation is saved in the message storage" (G7), and what
 // Shem acknowledged survives (G1). The wait ended when the send's fiber ended, whether or not the send succeeded: an
 // operation whose save the message storage refused (as decision 298's refused store write, a G1 bug) answered as if
 // kept, and was lost. So did one whose save a stop of its runner cut off (a client used while its Layer closes, which
 // the guide asks not to do: noted). Each now answers only once handed over, and is interrupted otherwise.
-type Op = "schedule" | "trigger" | "submit" | "create"
+type Op = "triggerAt" | "trigger" | "submit" | "create"
 const racing = (op: Op, fault: "stop" | "refusal") => Effect.gen(function* () {
   const { build, closeDetached, storeScope, refuse } = yield* slowRunner
   let scope = yield* Scope.make()
@@ -100,7 +100,7 @@ const racing = (op: Op, fault: "stop" | "refusal") => Effect.gen(function* () {
   // (the note exists first, so the operation's only save is its own)
   yield* inside(ctx, Actor.client(Note)({ r }).get())
   if (fault === "refusal") refuse.next = true
-  const fiber = yield* Effect.forkDetach(inside(ctx, op === "create" ? Effect.map(Actor.create(Note)({ r }), (c) => { created = c }) : Effect.suspend(() => { const c = Actor.client(Note)({ r }); return op === "schedule" ? c.note.schedule(new Date(Date.now() + 400), { n: 3 }) : op === "trigger" ? c.note.trigger({ n: 3 }) : Effect.asVoid(c.note.submit({ n: 3 })) })))
+  const fiber = yield* Effect.forkDetach(inside(ctx, op === "create" ? Effect.map(Actor.create(Note)({ r }), (c) => { created = c }) : Effect.suspend(() => { const c = Actor.client(Note)({ r }); return op === "triggerAt" ? c.note.triggerAt(new Date(Date.now() + 400), { n: 3 }) : op === "trigger" ? c.note.trigger({ n: 3 }) : Effect.asVoid(c.note.submit({ n: 3 })) })))
   if (fault === "stop") { yield* Effect.sleep("100 millis"); yield* closeDetached(scope) }
   const acked = yield* Effect.exit(Effect.timeout(Fiber.join(fiber), "5 seconds"))
   if (fault === "refusal") yield* closeDetached(scope)
@@ -113,7 +113,7 @@ const racing = (op: Op, fault: "stop" | "refusal") => Effect.gen(function* () {
     if (op === "create") {
       const made = created
       if (made === undefined) break
-      const got = yield* Effect.exit(Effect.timeout(inside(ctx, Effect.suspend(() => { const c = Actor.attach(Note)(Actor.idOf(made)); return Effect.andThen(c.note({ n: 3 }), c.get()) })), "3 seconds"))
+      const got = yield* Effect.exit(Effect.timeout(inside(ctx, Effect.suspend(() => { const c = Actor.fromId(Note)(Actor.idOf(made)); return Effect.andThen(c.note({ n: 3 }), c.get()) })), "3 seconds"))
       held = Exit.isSuccess(got) ? got.value : -2
     } else held = yield* inside(ctx, Actor.client(Note)({ r }).get())
   }
@@ -132,7 +132,7 @@ const quick = Fn.implement(Quick)(() => Effect.succeed(5))
 const Asker = Actor.define("adv124casker", { make: { r: Schema.String }, methods: { ask: { result: Schema.Number } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    ask: Child.invocation(Asker.methods.ask, {
+    ask: Child.callee(Asker.methods.ask, {
       children: { q: Child.one(Quick) },
       on: { start: ({ call }) => [call("q", undefined)], done: { q: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
@@ -177,7 +177,7 @@ const c3 = Effect.gen(function* () {
 const run = Effect.gen(function* () {
   yield* check("ADV124-C1 an outbox whose wake's resend is cut off by a stop is sent by the next runner", c1)
   yield* check("ADV124-C3 a function call whose end is cut off by its runner's stop runs again and answers", c3)
-  for (const op of ["schedule", "trigger", "submit", "create"] as const) {
+  for (const op of ["triggerAt", "trigger", "submit", "create"] as const) {
     yield* check(`ADV124-C2 a ${op} whose save the message storage refuses answers only if kept`, racing(op, "refusal"))
     yield* check(`ADV124-C2 a ${op} racing its runner's stop answers only if kept`, racing(op, "stop"))
   }

@@ -28,7 +28,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const Pair = Actor.define("adv52pair", { methods: { order: { result: Schema.String } } })
 const pair = Actor.implement(Pair)({
   methods: {
-    order: Child.invocation(Pair.methods.order, {
+    order: Child.callee(Pair.methods.order, {
       children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep) },
       on: {
         // "a" is scheduled first: it ends first, and the invocation succeeds "a"
@@ -53,7 +53,7 @@ const tied = (seen: Record<string, number>) => (seen["a"] ?? 0) + (seen["b"] ?? 
 const adv1 = check("ADV52-1 timers due at the same time each end, none lost, on memory and Effect Cluster (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   // TestRuntime: the first of equal times
   const rt = new TestRuntime().register(pair as never)
-  const fiber = Effect.runFork((rt.messageClient(Pair as never, Actor.upsert(Pair)() as never) as any)({ _tag: "order", argument: undefined }) as Effect.Effect<string>)
+  const fiber = Effect.runFork((rt.messageClient(Pair as never, Actor.idFor(Pair)() as never) as any)({ _tag: "order", argument: undefined }) as Effect.Effect<string>)
   yield* Effect.sleep(10)
   rt.advance(100)
   const rtOrder = yield* Effect.exit(Effect.timeout(Fiber.join(fiber), "2 seconds"))

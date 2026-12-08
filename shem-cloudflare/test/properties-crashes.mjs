@@ -7,10 +7,10 @@
 // drawn over the writes a run without a cut makes until it settles, so cuts fall inside deliveries, alarms (which the runtime then
 // retries) and outbox sends alike.
 //
-// Programs are started through the Worker by a Starter actor's one-turn `kick`, which sends A's `go` as a forgotten
+// Programs are started through the Worker by a Starter actor's one-turn `kick`, which sends A's `go` as a triggered
 // request (kept in Starter's outbox once its turn commits). A program whose kick answered is required; one whose
 // kick the cut broke may have run or not, but at most once. Checks, once everything
-// settled: A's served and the Sink hear exactly the interpreter's ends and tells, once each (B and the Sink
+// settled: A's ended and the Sink hear exactly the interpreter's ends and tells, once each (B and the Sink
 // deduplicate by caller handle, as restarts.ts allows: requests are re-sent at least once), and nothing stays open
 // after A's root interrupts what it holds.
 //
@@ -47,7 +47,7 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause) 
   const A = Actor.define("rsa", {
     methods: {
       go: { argument: ProgS, result: Schema.String, error: Schema.String },
-      status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+      status: { result: Schema.Struct({ endLog: Schema.Number, open: Schema.Number }) },
       stopAll: { result: Schema.Number },
       log: { result: Schema.Array(Schema.String) }
     }
@@ -68,7 +68,7 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause) 
     methods: {
       note: noted,
       read: ({ state, succeed }) => [succeed(state.log.join(","))],
-      work: Child.invocation(B.methods.work, {
+      work: Child.callee(B.methods.work, {
         state: Schema.Struct({ x: Schema.Number, r: Schema.Number }),
         init: ({ x }) => ({ x, r: 0 }),
         children: { f: Child.one(F), z: Child.one(Timer.Sleep) },
@@ -87,8 +87,8 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause) 
   const proceed = (ctx, st0, entries, first = []) => {
     const st = { ...st0, log: [...st0.log, ...entries] };
     const out = [...first];
-    const bId = Actor.upsert(B)({ k: String(st.n) });
-    const tell = (s) => ctx.client(Actor.upsert(Sink)()).note({ s }).forget();
+    const bId = Actor.idFor(B)({ k: String(st.n) });
+    const tell = (s) => ctx.request(Actor.idFor(Sink)()).note({ s }).trigger();
     while (st.pc < st.steps.length) {
       const s = st.steps[st.pc];
       st.pc++;
@@ -146,7 +146,7 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause) 
     out.push(ctx.succeed(`${st.n}|${st.log.join(" ")}`));
     return { state: st, do: out };
   };
-  const go = Child.invocation(A.methods.go, {
+  const go = Child.callee(A.methods.go, {
     state: GoState,
     init: (p) => ({ n: p.n, steps: p.steps, pc: 0, log: [], got: [], pending: 0 }),
     children: {
@@ -161,7 +161,7 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause) 
       kv: Child.one(Kid.methods.value),
       l: Child.one(Timer.Sleep),
       cf: Child.one(F),
-      fq: Child.one(Child.request(FRecv, { on: { start: ({ callee, send }) => [send(callee, 4)] } }))
+      fq: Child.one(Child.caller(FRecv, { on: { start: ({ callee, send }) => [send(callee, 4)] } }))
     },
     on: {
       start: (ctx) => proceed(ctx, ctx.state, []),
@@ -188,15 +188,15 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause) 
     }
   });
   const a = Actor.implement(A)({
-    state: Schema.Struct({ served: Schema.Array(Schema.String) }),
-    init: () => ({ served: [] }),
+    state: Schema.Struct({ endLog: Schema.Array(Schema.String) }),
+    init: () => ({ endLog: [] }),
     methods: {
       go,
-      status: ({ state, serving, succeed }) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+      status: ({ state, serving, succeed }) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
       stopAll: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
-      log: ({ state, succeed }) => [succeed(state.served)]
+      log: ({ state, succeed }) => [succeed(state.endLog)]
     },
-    on: { served: { go: ({ state, input }) => ({ state: { served: [...state.served, outcome(input)] } }) } }
+    on: { ended: { go: ({ state, input }) => ({ state: { endLog: [...state.endLog, outcome(input)] } }) } }
   });
   const functions = Layer.mergeAll(
     Fn.implement(F)(({ x }) => x % 5 === 4 ? Effect.fail(`f${x}`) : x % 7 === 6 ? Effect.die(new Error("planned defect")) : Effect.as(Effect.sleep(`${x % 3 * 2} millis`), 2 * x + 1)),
@@ -204,10 +204,10 @@ const makeDefinitions = (Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause) 
     Fn.implement(Negate)(({ x }) => Effect.succeed(-x)),
     Fn.implement(FRecv)(() => Fn.fold(0, (_, n) => Cause.Done(n * 10 + 2)))
   );
-  // (a program starts by a forgotten request from Starter, kept in Starter's outbox once its call answers: a cut of A
+  // (a program starts by a triggered request from Starter, kept in Starter's outbox once its call answers: a cut of A
   // later breaks no caller's wait)
   const Starter = Actor.define("rsstart", { methods: { kick: { argument: ProgS } } })
-  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, client }) => [client(Actor.upsert(A)()).go(argument).forget()] } })
+  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, request }) => [request(Actor.idFor(A)()).go(argument).trigger()] } })
   return { a, b, sink, kid, starter, functions }
 }
 /** The storage cut: a count of the objects' writes (module-wide); the write after the planned number aborts its object. */
@@ -236,11 +236,11 @@ const workerOut = join(dir, "worker.mjs")
 const workerSource = [
   `import { Cause, Effect, Layer, Schema } from "effect"`,
   `import { Actor, Child, Fn, Timer } from "shem"`,
-  `import { serve } from "./shem-cloudflare.js"`,
+  `import { host } from "./shem-cloudflare.js"`,
   `const { a, b, sink, kid, starter, functions } = (${makeDefinitions.toString()})(Schema, Actor, Child, Fn, Timer, Effect, Layer, Cause)`,
-  `const served = serve({ actors: [a, b, sink, kid, starter], functions })`,
+  `const hosted = host({ actors: [a, b, sink, kid, starter], functions })`,
   cutSource,
-  `export class ShemActor extends served.ShemActor {
+  `export class ShemActor extends hosted.ShemActor {
   constructor(state, env) {
     const self = { name: "?", actor: undefined }
     super(new Proxy(state, { get: (t, k) => k === "storage" ? counted(t.storage, t, () => self.name, () => self.actor?.calls?.size ?? 0) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env)
@@ -254,7 +254,7 @@ export default {
     const path = new URL(request.url).pathname
     if (path === "/plan") { const { limit, keep, inFlight } = await request.json(); plan.limit = limit ?? Infinity; plan.inFlight = inFlight === true; if (!keep) { plan.writes = 0; plan.cuts = [] } return new Response("ok") }
     if (path === "/count") return new Response(JSON.stringify({ writes: plan.writes, cuts: plan.cuts }))
-    return served.worker.fetch(request, env)
+    return hosted.worker.fetch(request, env)
   }
 }`
 ].join("\n")
@@ -267,7 +267,7 @@ await build({
 
 const fOf = (x) => x % 5 === 4 ? `ef${x}` : x % 7 === 6 ? "i" : `${2 * x + 1}`
 const reference = (progs) => {
-  const served = [], sink2 = [];
+  const endLog = [], sink2 = [];
   let holds = 0;
   for (const p of progs) {
     const log = [], blog = [];
@@ -321,7 +321,7 @@ const reference = (progs) => {
           ended = true;
           break;
         case "fail":
-          served.push(`e${p.n}|${log.join(" ")}`);
+          endLog.push(`e${p.n}|${log.join(" ")}`);
           ended = true;
           break;
         case "hold":
@@ -334,10 +334,10 @@ const reference = (progs) => {
     }
     if (!ended) {
       commit();
-      served.push(`${p.n}|${log.join(" ")}`);
+      endLog.push(`${p.n}|${log.join(" ")}`);
     }
   }
-  return { served: [...served].sort(), sink: [...sink2].sort(), holds };
+  return { endLog: [...endLog].sort(), sink: [...sink2].sort(), holds };
 };
 
 
@@ -430,7 +430,7 @@ const onWorker = async (c, limit) => {
     try { const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
     catch (e) { return { status: 0, body: String(e).slice(0, 200) } }
   }
-  const call = (actor, method, body, ms) => post(`/${actor}/${encodeURIComponent("upsert:")}/${method}`, body, ms)
+  const call = (actor, method, body, ms) => post(`/${actor}/${encodeURIComponent("arg:")}/${method}`, body, ms)
   try {
     await post("/plan", { limit, inFlight })
     const answers = new Map()
@@ -446,7 +446,7 @@ const onWorker = async (c, limit) => {
       const sk = await call("rssink", "log")
       if (st.status === 200 && sk.status === 200) {
         const s = JSON.parse(st.body), k = JSON.parse(sk.body)
-        if (s.served >= want.served.length && k.length >= want.sink.length && s.open <= want.holds) { settled = true; settledAt = JSON.parse((await post("/count")).body).writes; break }
+        if (s.endLog >= want.endLog.length && k.length >= want.sink.length && s.open <= want.holds) { settled = true; settledAt = JSON.parse((await post("/count")).body).writes; break }
       }
       await sleep(25)
     }
@@ -460,7 +460,7 @@ const onWorker = async (c, limit) => {
     const log = await read("rsa"), sk = await read("rssink")
     const count = JSON.parse((await post("/count")).body)
     return {
-      served: log.status === 200 ? JSON.parse(log.body).sort() : [`<log: ${log.status} ${log.body}>`],
+      endLog: log.status === 200 ? JSON.parse(log.body).sort() : [`<log: ${log.status} ${log.body}>`],
       sink: sk.status === 200 ? JSON.parse(sk.body).sort() : [`<log: ${sk.status} ${sk.body}>`],
       open, settled, writes: count.writes, settledAt, cuts: count.cuts,
       answered: c.progs.filter((p) => answers.get(p.n)?.status === 200).map((p) => p.n)
@@ -498,8 +498,8 @@ const check = async (c) => {
   stats.optional += optional.length
   const want = reference(required), maybe = reference(optional)
   const t = `${r.settled ? "" : "; it never settled"}; ${r.cuts.length > 0 ? `cut at write ${r.cuts.map((x) => `${x.at} (${x.op} ${x.key} on ${x.name}${x.calls > 0 ? `, ${x.calls} function call(s) in flight` : ""})`).join(", ")}` : "no cut"} of ${r.writes}; answered: ${JSON.stringify(r.answered)}`
-  const s = agrees(r.served, want.served, maybe.served)
-  if (s !== undefined) return { reason: `Cloudflare: A's served heard ${JSON.stringify(r.served)}, the interpreter says ${JSON.stringify(want.served)}${optional.length > 0 ? ` (and maybe ${JSON.stringify(maybe.served)})` : ""}: ${s}${t}` }
+  const s = agrees(r.endLog, want.endLog, maybe.endLog)
+  if (s !== undefined) return { reason: `Cloudflare: A's ended heard ${JSON.stringify(r.endLog)}, the interpreter says ${JSON.stringify(want.endLog)}${optional.length > 0 ? ` (and maybe ${JSON.stringify(maybe.endLog)})` : ""}: ${s}${t}` }
   const k = agrees(r.sink, want.sink, maybe.sink)
   if (k !== undefined) return { reason: `Cloudflare: the Sink heard ${JSON.stringify(r.sink)}, the interpreter says ${JSON.stringify(want.sink)}${optional.length > 0 ? ` (and maybe ${JSON.stringify(maybe.sink)})` : ""}: ${k}${t}` }
   if (r.open !== 0) return { reason: `Cloudflare: A still serves ${r.open} invocation(s) after its root interrupted every one${t}` }
@@ -507,7 +507,7 @@ const check = async (c) => {
 }
 const started = Date.now()
 try {
-  await property("Cloudflare, an object aborted at a generated storage write (in a delivery, an alarm or an outbox send): A's served and the Sink hear what the interpreter says, once each, and nothing stays open", process.env.SHEM_CRASHES_CASE ? 1 : runs(10),
+  await property("Cloudflare, an object aborted at a generated storage write (in a delivery, an alarm or an outbox send): A's ended and the Sink hear what the interpreter says, once each, and nothing stays open", process.env.SHEM_CRASHES_CASE ? 1 : runs(10),
     process.env.SHEM_CRASHES_CASE ? () => JSON.parse(process.env.SHEM_CRASHES_CASE) : generate, check, { shrink: shrinkCase, display: showCase, known: KNOWN })
   console.log(`# ${stats.cases} cases, ${stats.cuts} cuts (${stats.cutsInTimers} in a timer's write), ${stats.optional} programs whose call the cut broke, ${stats.writes} storage writes; ran in ${Date.now() - started} ms`)
 } finally { rmSync(dir, { recursive: true, force: true }) }

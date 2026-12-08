@@ -10,7 +10,7 @@ const F33 = Fn.define("f33", { argument: Schema.Number, result: Schema.String })
 // 1. `on.done` and `on.yielded` are mapped types over the node's (unlinked)
 //    children. When that key set is empty they are `{}`, and TypeScript does
 //    no excess-property check against `{}`: a handler keyed by a child the
-//    node does not have (forgotten `children`, a misspelling, or a linked
+//    node does not have (triggered `children`, a misspelling, or a linked
 //    child, whose end is no `Done`) compiles and never runs. With one
 //    matching child present the same key is refused (see `withSibling`).
 export const doneNoChildren = () => Actor.implement(Host33)({
@@ -26,19 +26,19 @@ export const yieldedNoChildren = () => Actor.implement(Host33)({
   methods: { go: () => [], wait: () => [] }
 })
 export const doneOnlyLinked = () => Actor.implement(Host33)({
-  children: { c: Child.linked(Child.request(F33, {})) },
+  children: { c: Child.linked(Child.caller(F33, {})) },
   on: { done: {
     // @ts-expect-error a linked child's end ends its parent: it is never a `Done`
     c: () => [] } },
   startWith: { c: () => 1 },
   methods: { go: () => [], wait: () => [] }
 })
-export const doneInRequest = () => Child.request(F33, {
+export const doneInRequest = () => Child.caller(F33, {
   on: { done: {
     // @ts-expect-error `price` is no child: the handler would never run
     price: () => [] } }
 })
-export const yieldedInInvocation = () => Child.invocation(Host33.methods.wait, {
+export const yieldedInInvocation = () => Child.callee(Host33.methods.wait, {
   on: { yielded: {
     // @ts-expect-error `price` is no child: the handler would never run
     price: () => [] } }
@@ -50,7 +50,7 @@ export const doneInMode = () => Child.mode({
 })
 // (already refused, for contrast: one unlinked sibling makes the key set non-empty)
 export const withSibling = () => Actor.implement(Host33)({
-  children: { c: Child.linked(Child.request(F33, {})), p: Child.one(F33) },
+  children: { c: Child.linked(Child.caller(F33, {})), p: Child.one(F33) },
   on: { done: {
     // @ts-expect-error (already refused) a linked child has no `done`
     c: () => [] } },

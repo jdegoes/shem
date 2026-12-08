@@ -5,7 +5,7 @@
  *
  *     POST /<actor>/<key>/<method>   body: the argument, encoded (JSON)
  *
- * The key is URL-encoded (an upsert key holds the constructor argument).
+ * The key is URL-encoded (an argument key holds the constructor argument).
  * The response is the encoded result (200), the encoded error (422),
  * interruption (409), or a defect (500); a body that is not JSON or does
  * not decode is 400. A streaming method answers NDJSON, one line per
@@ -229,7 +229,7 @@ export const hmacSha256 = (options: { readonly header: string; readonly secret: 
 
 /**
  * A client-only provider over an `Http.handler` endpoint (a Shem
- * application served on memory, SQLite or Effect Cluster, or on Cloudflare,
+ * application hosted on memory, SQLite or Effect Cluster, or on Cloudflare,
  * whose Worker serves the same routes), so Effect code elsewhere calls
  * those actors with the ordinary client API:
  *
@@ -246,7 +246,7 @@ export const hmacSha256 = (options: { readonly header: string; readonly secret: 
  * are called at `POST /fn/<name>`. It hosts nothing, and it cannot create
  * actors, submit, attach receipts, or send a running invocation elements:
  * those fail with a message saying so. `trigger` sends the request without
- * awaiting it; `schedule` waits in this process, so it is not durable.
+ * awaiting it; `triggerAt` waits in this process, so it is not durable.
  */
 export const provider = (url: string, options: {
   readonly fetch?: typeof fetch
@@ -360,8 +360,8 @@ export const provider = (url: string, options: {
   const p: Provider = {
     platform: `http:${base}`,
     host: () => unsupported("host actors (host them where its endpoint runs)"),
-    publish: () => unsupported("publish functions"),
-    start: (_actor, how) => "create" in how ? unsupported("create actors (use an upsert id, or attach to an id you have)") : Effect.succeed(how.id),
+    register: () => unsupported("register functions"),
+    start: (_actor, how) => "create" in how ? unsupported("create actors (use Actor.idFor, or an id you have)") : Effect.succeed(how.id),
     client: (d, id) => ((message: { readonly _tag: string; readonly argument: unknown }) => call(d, id, message._tag, message.argument)) as never,
     // a function: POST /fn/<name>, JSON in and out (`remote` decodes with the caller's definition)
     call: (name, argument) => {
@@ -369,13 +369,13 @@ export const provider = (url: string, options: {
       if (!f) return unsupported(`call ${name}: resolve it first (ShemProvider.remote({ functions: [...] }))`) as never
       return callFunction(f, argument) as never
     },
-    ambient: unsupported("list what the endpoint offers"),
+    registry: unsupported("list what the endpoint offers"),
     // an endpoint serves what it serves: a definition it does not have shows up as a 404 on use
     resolve: (r) => Effect.sync(() => { if (r.kind === "function") functions.set(r.definition.name, r.definition) }),
     submit: () => unsupported("submit invocations"),
     attach: () => unsupported("attach to receipts"),
     trigger: (d, id, message, at, key) => Effect.sync(() => {
-      // not durable: sent from this process (a scheduled call sleeps here until due), and a failure is logged rather
+      // not durable: sent from this process (a call triggered at a time sleeps here until due), and a failure is logged rather
       // than dropped; sent fire and forget, answered once the endpoint has it, so no order between calls (decision 293)
       const run = Effect.ignore(Effect.tapCause(Effect.provideService(call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>, IdempotencyKey, key),
         (cause) => Effect.logWarning(`a triggered call of ${id.actor}.${message._tag} through ${base} failed`, cause)))

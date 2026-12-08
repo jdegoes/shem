@@ -31,13 +31,13 @@ const hang1 = Fn.implement(Hang1)(({ tag }) => Effect.andThen(Effect.sync(() => 
 const Machine1 = Actor.define("machine51", { methods: { go: {}, which: { result: Schema.String } } })
 const machine1 = Actor.implement(Machine1)({
   children: {
-    c: Child.one(Child.request(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
+    c: Child.one(Child.caller(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
     m: Child.modes({ a: Hang1, b: Hang1 })
   },
   on: { yielded: { c: ({ enter }) => [enter("m", "b", { tag: "b" })] } },
   methods: {
     // c is opened first; its start emits, and the actor enters b (after a)
-    go: ({ client, enter }) => [client(Hang1)({ tag: "c" }), enter("m", "a", { tag: "a" })],
+    go: ({ request, enter }) => [request(Hang1)({ tag: "c" }), enter("m", "a", { tag: "a" })],
     which: ({ children, succeed }) => [succeed(children.m?.mode ?? "none")]
   }
 })

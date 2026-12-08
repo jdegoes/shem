@@ -12,10 +12,10 @@ package of its own, so Shem's core carries no Cluster code.
 ```ts title="src/main.ts"
 import { Layer } from "effect"
 import { NodeRuntime } from "@effect/platform-node"
-import { serve } from "./shem-cluster.js"
+import { host } from "./shem-cluster.js"
 import { counter, desk, price } from "./app.js"
 
-Layer.launch(serve({
+Layer.launch(host({
   actors: [counter, desk], functions: price,
   sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8431 }
 })).pipe(NodeRuntime.runMain)
@@ -48,7 +48,7 @@ holds sends, as memory and SQLite restore a type's actors. So a runner
 killed at any point loses nothing and sends nothing twice.
 
 From Effect code, a creation and a trigger due now return once the actor
-has applied them. A `submit`, and a `schedule(at)` or trigger due later,
+has applied them. A `submit`, and a `triggerAt(at)` or trigger due later,
 return once the invocation is saved in the message storage, so a runner
 that ends right after still has it delivered; one that a stop cuts off is
 interrupted, never answered as if kept. Every other send is tried again,
@@ -62,7 +62,7 @@ state.
 
 ## Serving
 
-`serve` takes:
+`host` takes:
 
 | Option | Meaning |
 | --- | --- |
@@ -85,13 +85,13 @@ node dist/src/main.js --sqlite cluster.db --port 34431 --http 8431
 node dist/src/main.js --sqlite cluster.db --port 34432 --http 8432
 ```
 
-`serve`'s types check that the program is whole: `functions` implements
+`host`'s types check that the program is whole: `functions` implements
 every function the actors call, and every actor type they create or call
 is among `actors`, since every runner serves every actor type.
 
 ## Composing by hand
 
-`serve` builds three pieces, also exported:
+`host` builds three pieces, also exported:
 
 - `runner(options)`: Effect Cluster's socket runner and Shem's `Store`
   (`sqliteStore`) in the same file. `shardingDefaults` makes the cluster

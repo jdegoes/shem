@@ -11,8 +11,8 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { serve } from "./shem-cloudflare.js"
-// ADV45-CF1: a forgotten call carries its argument as plain JSON (host.ts \`plan\`, pass 44), not the callee's
+import { host } from "./shem-cloudflare.js"
+// ADV45-CF1: a triggered call carries its argument as plain JSON (host.ts \`plan\`, pass 44), not the callee's
 // Schema JSON: an undefined field (Schema.UndefinedOr, null in the Schema's JSON) is dropped, the callee's
 // decode reports a missing key, and the call never runs. TestRuntime runs it.
 const Notes = Actor.define("notes45cf", { methods: { opt: { argument: { a: Schema.UndefinedOr(Schema.Number) } }, seen: { result: Schema.Array(Schema.String) } } })
@@ -21,8 +21,8 @@ const notes = Actor.implement(Notes)({
   methods: { opt: ({ state, argument }) => ({ state: [...state, "opt " + argument.a] }), seen: ({ state, succeed }) => [succeed(state)] }
 })
 const Sender = Actor.define("sender45cf", { methods: { go: {} } })
-const sender = Actor.implement(Sender)({ methods: { go: ({ client }) => [client(Actor.upsert(Notes)()).opt({ a: undefined }).forget()] } })
-const { ShemActor, worker } = serve({ actors: [notes, sender] })
+const sender = Actor.implement(Sender)({ methods: { go: ({ request }) => [request(Actor.idFor(Notes)()).opt({ a: undefined }).trigger()] } })
+const { ShemActor, worker } = host({ actors: [notes, sender] })
 export { ShemActor }
 export default worker
 `
@@ -51,11 +51,11 @@ const post = async (path, body) => {
 }
 
 try {
-  await check("ADV45-CF1 a forgotten call with an undefined field runs, as on TestRuntime", async () => {
-    const go = await post(`/sender45cf/${encodeURIComponent("upsert:")}/go`)
+  await check("ADV45-CF1 a triggered call with an undefined field runs, as on TestRuntime", async () => {
+    const go = await post(`/sender45cf/${encodeURIComponent("arg:")}/go`)
     assert.equal(go.status, 200, go.text)
     await new Promise((r) => setTimeout(r, 300))
-    const seen = await post(`/notes45cf/${encodeURIComponent("upsert:")}/seen`)
+    const seen = await post(`/notes45cf/${encodeURIComponent("arg:")}/seen`)
     assert.deepEqual({ status: seen.status, text: seen.text }, { status: 200, text: '["opt undefined"]' })
   })
 } finally { await mf.dispose() }

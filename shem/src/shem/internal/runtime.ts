@@ -8,15 +8,15 @@
  * encoded through its Schemas, so `replay` proves the log round-trips.
  *
  * It implements `Actor.create(d)` for every registered `d`: creating an
- * actor is a request whose result is the new actor's id. Upsert ids need no
- * driver: an actor with an upsert id starts on its first invocation.
+ * actor is a request whose result is the new actor's id. Argument ids need no
+ * driver: an actor with an argument id starts on its first invocation.
  *
  * Function implementations here are synchronous stand-ins (`provide`);
  * providers run functions as Effects (`ShemProvider`). Durability lives in
  * providers, not here.
  */
 import type { ActorDefinitionBase as ActorDefinition, ActorId } from "./actor.js"
-import { respelled, showId, upsertId, upsertInput } from "./actor.js"
+import { respelled, showId, idForArgument, argumentOf } from "./actor.js"
 import type { ConstructorArgs } from "./actor.js"
 import type { Definition, Exit, Fn, Incoming, Outgoing, ReservedName, Signature } from "./function.js"
 import type { AnyActorImpl } from "./implement.js"
@@ -157,18 +157,18 @@ export class Runtime {
     this.deliver(showId(id), { _tag: "Began" }, true)
     return true
   }
-  /** Whether an actor of this id runs here (an upsert id starts it). */
+  /** Whether an actor of this id runs here (an argument id starts it). */
   private ensure(id: ActorId<string>): boolean {
     if (this.running.has(showId(id))) return true
-    if (!id.key.startsWith("upsert:")) return false
+    if (!id.key.startsWith("arg:")) return false
     const impl = this.impls.get(id.actor)
     if (!impl) return false
     // a key that does not decode starts nothing: a defect, as a provider's (not an exception out of the caller)
     let input: unknown
-    try { input = upsertInput(impl.definition, id) } catch (e) { this.defects.push(`${showId(id)}: ${String(e)}`); return false }
+    try { input = argumentOf(impl.definition, id) } catch (e) { this.defects.push(`${showId(id)}: ${String(e)}`); return false }
     return this.start(id, input)
   }
-  /** An id as providers key it: an upsert key respelled through its definition (one actor however spelled). */
+  /** An id as providers key it: an argument key respelled through its definition (one actor however spelled). */
   private canon(id: ActorId<string>): ActorId<string> {
     const impl = this.impls.get(id.actor)
     return { actor: id.actor, key: respelled(impl?.definition, id.key) } as ActorId<string>
@@ -202,7 +202,7 @@ export class Runtime {
     id = this.canon(id) as never
     if (!this.ensure(id)) {
       // an actor that could not start (its key, init or initial state refused: a defect): interrupted, as on a provider
-      if (this.impls.has(id.actor) && (id.key.startsWith("upsert:") || this.refused.has(showId(id)))) {
+      if (this.impls.has(id.actor) && (id.key.startsWith("arg:") || this.refused.has(showId(id)))) {
         const l = this.listeners.get(h.id)
         if (l) { this.listeners.delete(h.id); l.end({ _tag: "Interrupt" }) } else this.inbox.push(`${h.id} interrupted`)
         return h
@@ -217,11 +217,11 @@ export class Runtime {
     return h
   }
   /**
-   * Effect code calling a running actor, in message form: each message
+   * Effect code calling an actor, in message form: each message
    * becomes an invocation, seen as a call (an Effect, or a Channel if the
    * method streams). `Actor.methodClient(D)(client)` gives the method form.
    */
-  // (the id's actor type is D's, as `Actor.attach` requires: an id of unknown type is not one)
+  // (the id's actor type is D's, as `Actor.fromId` requires: an id of unknown type is not one)
   // (none for a definition typed as a union: a message would be checked against either member's)
   messageClient<D extends ActorDefinition<any, any, any>>(d: D, id: ActorId<D["name"]>): IsUnion<D> extends true ? never : MessageClient<MessageOf<D>> {
     this.sameDefinition("messageClient", d)
@@ -284,7 +284,7 @@ export class Runtime {
         const { to, message, guard, call } = this.queue.shift()!
         if (call) { call(); continue }
         // an outcome or element for a request the node no longer holds (replaced since) is not delivered to its replacement
-        if (guard !== undefined && (message._tag === "Ended" || message._tag === "Element")) {
+        if (guard !== undefined && (message._tag === "Closed" || message._tag === "Element")) {
           const r = this.running.get(to)
           if (r && get(r.state, message.path)?.handle?.id !== guard) continue
         }
@@ -335,7 +335,7 @@ export class Runtime {
     // values it sends (elements, request arguments, through their Schemas) all succeed, or none of it
     // happens: a defect, the state as it was, and what the input belonged to ended interrupted
     let ops: ReadonlyArray<Op> | undefined, next: NodeState, line: string
-    const effects: Array<{ readonly o: ReturnType<Engine["effects"]> extends Iterable<infer E> ? E : never; readonly value?: unknown }> = []
+    const outputs: Array<{ readonly o: ReturnType<Engine["outputs"]> extends Iterable<infer E> ? E : never; readonly value?: unknown }> = []
     try {
       // Invocations cross the wire as messages: through the actor's message codec.
       const wire: ActorIn = message._tag === "Invoked" ? { ...message, message: r.engine.messages.decode(r.engine.messages.encode(message.message)) as AnyMessage } : message
@@ -345,18 +345,18 @@ export class Runtime {
       line = JSON.stringify(ops.map((op: Op) => r.engine.encode(op)))
       // the new state must encode, as a provider's host snapshots it before committing
       r.engine.snapshot(next)
-      for (const o of r.engine.effects(r.state, ops)) {
-        if (o._tag === "Send") effects.push({ o, value: this.wired(key, o.to.id, o.value, o.toCaller) })
+      for (const o of r.engine.outputs(r.state, ops)) {
+        if (o._tag === "Send") outputs.push({ o, value: this.wired(key, o.to.id, o.value, o.toCaller) })
         else if (o._tag === "Request") {
           const target = r.engine.targetAt([...o.path, o.slot, o.key ?? "_"]) ?? r.engine.targetAt([...o.path, o.slot, o.key ?? ""])
-          // (a forgotten request through the Schema its client knew, as a provider's host encodes it; one that does
+          // (a triggered request through the Schema its client knew, as a provider's host encodes it; one that does
           // not encode is a defect, and only it is dropped)
           const schema = target?.schemas.argument ?? o.request.argumentSchema
-          if (o.forget && !target) {
-            try { effects.push({ o, value: schema ? fromJson(schema, toJson(schema, o.request.argument)) : JSON.parse(JSON.stringify(o.request.argument ?? null)) }) }
-            catch (e) { effects.push({ o: { _tag: "Defect", message: `a forgotten ${o.request.name}'s argument does not encode: ${String(e)}` } }) }
-          } else effects.push({ o, value: schema ? fromJson(schema, toJson(schema, o.request.argument)) : o.request.argument })
-        } else effects.push({ o })
+          if (o.trigger && !target) {
+            try { outputs.push({ o, value: schema ? fromJson(schema, toJson(schema, o.request.argument)) : JSON.parse(JSON.stringify(o.request.argument ?? null)) }) }
+            catch (e) { outputs.push({ o: { _tag: "Defect", message: `a triggered ${o.request.name}'s argument does not encode: ${String(e)}` } }) }
+          } else outputs.push({ o, value: schema ? fromJson(schema, toJson(schema, o.request.argument)) : o.request.argument })
+        } else outputs.push({ o })
       }
     } catch (e) {
       this.crashed(key, r, message, e)
@@ -389,11 +389,11 @@ export class Runtime {
     // a request whose place a later request of this turn takes (`one` called again) never opens and is never
     // sent, as on a provider's host
     const superseded = new Set<number>()
-    effects.forEach(({ o }, i) => {
-      if (o._tag !== "Request" || o.forget || o.key === undefined) return
-      if (effects.slice(i + 1).some(({ o: p }) => p._tag === "Request" && !p.forget && p.key === o.key && p.slot === o.slot && p.path.length === o.path.length && p.path.every((x, n) => o.path[n] === x))) superseded.add(i)
+    outputs.forEach(({ o }, i) => {
+      if (o._tag !== "Request" || o.trigger || o.key === undefined) return
+      if (outputs.slice(i + 1).some(({ o: p }) => p._tag === "Request" && !p.trigger && p.key === o.key && p.slot === o.slot && p.path.length === o.path.length && p.path.every((x, n) => o.path[n] === x))) superseded.add(i)
     })
-    for (const [i, { o, value }] of effects.entries()) {
+    for (const [i, { o, value }] of outputs.entries()) {
       if (superseded.has(i)) continue
       switch (o._tag) {
         case "Send": this.sendFrom(me, o.to, value, o.toCaller); break
@@ -406,9 +406,9 @@ export class Runtime {
           const target = r.engine.targetAt([...o.path, o.slot, o.key ?? "_"]) ?? r.engine.targetAt([...o.path, o.slot, o.key ?? ""])
           const schema = target?.schemas.argument ?? o.request.argumentSchema
           const request = schema ? { ...o.request, argument: value, argumentSchema: schema } : { ...o.request, argument: value }
-          const callee = this.calleeOf(request, key, o.forget === true)
+          const callee = this.calleeOf(request, key, o.trigger === true)
           const reqKey = keyFor(o.path)
-          if (o.forget) { // fire and forget: no child awaits the outcome
+          if (o.trigger) { // fire and forget: no child awaits the outcome
             if (!callee) break
             this.routes.set(h.id, { caller: { kind: "void" }, callerPath: [], callee, calleePath: [request.name, h.id], open: true })
             later.push(() => this.begin(callee, h, request, reqKey))
@@ -534,7 +534,7 @@ export class Runtime {
       // to start is its defect; calls to it then end interrupted)
       const actor = req.name.slice(7)
       // (through the registered definition's constructor Schema, as a provider's host decodes it: the caller's may be
-      // another definition of the name ("calls to other actors by id are not needs"); one that does not decode starts
+      // another definition of the name ("calls to other actors by id are not requirements"); one that does not decode starts
       // nothing, a defect, and its id's calls end interrupted, pass 120)
       const cs = this.impls.get(actor)?.definition.constructorSchema
       let input: unknown = req.argument, decoded = true
@@ -601,7 +601,7 @@ export class Runtime {
     if (to.kind !== "actor") return
     // decoded at the receiving end through its own Schema, as a provider's host decodes it (`receive`): the caller's
     // child's `yields`, the callee's method's `receives`; they differ when the caller's child names another definition
-    // of the callee's name ("calls to other actors by id are not needs"), and one that does not decode is a defect,
+    // of the callee's name ("calls to other actors by id are not requirements"), and one that does not decode is a defect,
     // dropped (pass 120: the other side's Schema let it through, and the receiver's turn crashed on it)
     if (r.caller.kind === "actor" && r.callee.kind === "actor") {
       const callee = this.calleeMethod(r)?.schemas, caller = this.callerTarget(r)?.schemas
@@ -642,6 +642,6 @@ export class Runtime {
       return void this.inbox.push(exit._tag === "Success" ? `${h.id} = ${this.inboxJson(sc?.result, exit.value)}` : exit._tag === "Failure" ? `${h.id} ! ${this.inboxJson(sc?.error, exit.error)}` : `${h.id} interrupted`)
     }
     if (to.kind !== "actor") return
-    this.deliver(to.id, { _tag: "Ended", path: toCaller ? r.callerPath : r.calleePath, ...(toCaller ? { exit } : {}) }, front, toCaller ? h.id : undefined)
+    this.deliver(to.id, { _tag: "Closed", path: toCaller ? r.callerPath : r.calleePath, ...(toCaller ? { exit } : {}) }, front, toCaller ? h.id : undefined)
   }
 }

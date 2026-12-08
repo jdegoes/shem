@@ -31,7 +31,7 @@ const sendAll = (platform: typeof ShemProvider.memory) => Effect.runPromise(Effe
   const c = Fn.client(Sent)
   return yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), c()))
 }).pipe(Effect.timeout("3 seconds"), Effect.provide(ShemProvider.remote({ functions: [Sent] }).pipe(
-  Layer.provide(ShemProvider.publish(Heard)), Layer.provide(heard), Layer.provideMerge(platform)))))
+  Layer.provide(ShemProvider.register(Heard)), Layer.provide(heard), Layer.provideMerge(platform)))))
 
 await check("ADV127-1 a remote function hears each element its caller sends as a value of its own Schema (it heard the caller's numbers as its strings)", async () => {
   const seen = await sendAll(ShemProvider.memory)

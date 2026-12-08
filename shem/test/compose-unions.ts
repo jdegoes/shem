@@ -44,7 +44,7 @@ const program = Effect.gen(function* () {
   // C1. Routing: the union's `a.m` is part a's `m`: same outcomes, same state.
   const d = parts("one")
   const desk = Actor.taggedUnion(d)
-  const t = Actor.attach(Till)(Actor.idOf(d.till))
+  const t = Actor.fromId(Till)(Actor.idOf(d.till))
   const s = Actor.client(Stock)({ name: "one" })
   assert.deepEqual(Object.keys(desk).sort(), ["stock.take", "till.pay", "till.total"])
   assert.deepEqual(yield* outcome(desk["till.pay"]({ amount: 3 })), { result: 3 })
@@ -55,11 +55,11 @@ const program = Effect.gen(function* () {
   assert.deepEqual(yield* outcome(s.take("tea")), { result: 0 })
   assert.deepEqual(yield* outcome(desk["stock.take"]("tea")), { error: "none" })
   yield* desk["till.pay"].trigger({ amount: 1 })                     // the part's call, trigger included
-  assert.equal(typeof desk["till.pay"].schedule, "function")
+  assert.equal(typeof desk["till.pay"].triggerAt, "function")
   ok("C1 a union routes a.m to part a: same outcomes and state as the part's client")
 
   // C2. Each part stays itself: another union of the same actor sees the same state; cases gives the parts back.
-  const again = Actor.taggedUnion({ t: Actor.attach(Till)(Actor.idOf(d.till)) })
+  const again = Actor.taggedUnion({ t: Actor.fromId(Till)(Actor.idOf(d.till)) })
   assert.equal(yield* again["t.total"](), yield* t.total())
   assert.equal(Actor.cases(desk).till, d.till)
   assert.deepEqual(Object.keys(Actor.cases(desk)), ["till", "stock"])
@@ -90,7 +90,7 @@ const program = Effect.gen(function* () {
   // C6. What the types cannot see is refused when called.
   assert.throws(() => (Actor.taggedUnion as any)({ "a.b": d.till }), /may not be empty or hold/)
   assert.throws(() => (Actor.taggedUnion as any)({ "": d.till }), /may not be empty or hold/)
-  assert.throws(() => (Actor.taggedUnion as any)({ a: Till }), /not an actor's client \(attach it/)
+  assert.throws(() => (Actor.taggedUnion as any)({ a: Till }), /not an actor's client \(make its client/)
   assert.throws(() => (Actor.cases as any)(d.till), /not a union of actors/)
   ok("C6 a bad key, a definition given for a client, and cases of a plain client are refused")
 })

@@ -1,6 +1,6 @@
 // Property suite: values at every Schema position on the Cloudflare provider, under Miniflare (the Cloudflare half of
 // code/shem/test/properties/values.ts, pass 109): every shape of Shem's value catalog at every position Effect code
-// reaches through `Http.provider` over the Worker (argument and result, error, elements, constructor, state, a forgotten
+// reaches through `Http.provider` over the Worker (argument and result, error, elements, constructor, state, a triggered
 // request's argument between two Durable Objects), also with Miniflare restarted over its storage before what the actor
 // keeps is read back. A receiving method and a receipt are not offered over HTTP: refused, saying so. The value sent
 // arrives (`toJson` equality), or is refused cleanly (an unregistered symbol, before it is sent); never garbled. The
@@ -27,11 +27,11 @@ await build({
   stdin: { contents: `import { Option, Schema } from "effect"
 import { Actor, Child } from "shem"
 import { makeValueActors, shapeOf, SHAPES } from "shem/test-properties/values"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const all = SHAPES.flatMap((s) => { const { v, rel } = makeValueActors(Schema, Actor, Child, s, shapeOf(Schema, Option, s).schema); return [v, rel] })
-const served = serve({ actors: all })
-export const ShemActor = served.ShemActor
-export default served.worker
+const hosted = host({ actors: all })
+export const ShemActor = hosted.ShemActor
+export default hosted.worker
 `, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: workerOut, external: ["cloudflare:*"], logLevel: "error"
 })
@@ -60,7 +60,7 @@ const check = (shape, position, path) => quiet(async () => {
       const r = `fv${++runs}`
       const seen = await Effect.runPromise(probe({ Effect, Exit, Ch, Actor }, defs, position, value, other, r, inCtx, eq))
       let after
-      if (path === "Cloudflare restarted" && ["state", "make", "forgotten argument"].includes(position) && seen.t === "got") {
+      if (path === "Cloudflare restarted" && ["state", "make", "triggered argument"].includes(position) && seen.t === "got") {
         await mf.dispose(); mf = make(persist)
         const x = await Effect.runPromise(Effect.exit(Effect.timeout(inCtx(Actor.client(defs.V)({ r, m: position === "make" ? value : other }).read()), "8 seconds")))
         after = Exit.isSuccess(x) ? { t: "got", value: x.value } : { t: "refused", why: String(x.cause).split("\n")[0] }

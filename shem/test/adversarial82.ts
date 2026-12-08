@@ -44,11 +44,11 @@ const adv1 = check("ADV82-1 a method named __proto__ is a method of its definiti
     const c: any = (Actor.client as any)(D)()
     const direct = typeof c[P] === "function" ? yield* (c[P]() as Effect.Effect<number>) : `no call (${typeof c[P]})`
     const handle = yield* (Http.handler(D) as Effect.Effect<Http.Handler>)
-    const r = yield* Effect.promise(() => handle(new Request(`http://shem/adv82m/upsert%3A/${P}`, { method: "POST" })))
+    const r = yield* Effect.promise(() => handle(new Request(`http://shem/adv82m/arg%3A/${P}`, { method: "POST" })))
     return { direct, http: `${r.status} ${yield* Effect.promise(() => r.text())}` }
   })).pipe(Effect.provide(ShemProvider.host(impl).pipe(Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>))
   const rt = new TestRuntime().register(impl as never)
-  const h = rt.invoke((Actor.upsert as any)(D)() as never, D.methods[P], undefined as never); rt.run()
+  const h = rt.invoke((Actor.idFor as any)(D)() as never, D.methods[P], undefined as never); rt.run()
   const onRt = rt.inbox.find((x) => x.startsWith(h.id))?.slice(h.id.length + 1)
   assert.deepEqual({ ...got, testRuntime: onRt }, { direct: 7, http: "200 7", testRuntime: "= 7" })
 }) as never)
@@ -67,7 +67,7 @@ const adv2 = check("ADV82-2 a mode named __proto__ is a mode: its parent's done 
     const D = Actor.define(`adv82mode-${mode === P ? "proto" : mode}`, { methods: { go: { result: Schema.String } } })
     let impl: any
     try {
-      impl = Actor.implement(D)({ methods: { go: Child.invocation(D.methods.go, {
+      impl = Actor.implement(D)({ methods: { go: Child.callee(D.methods.go, {
         children: { m: Child.modes({ other: Child.mode({ result: Schema.Number, on: { start: ({ succeed }: any) => [succeed(1)] } } as never), [mode]: Child.mode({ result: Schema.String, on: { start: ({ succeed }: any) => [succeed("m")] } } as never) } as never) },
         on: { start: ({ enter }: any) => [enter("m", mode)], done: { m: ({ input, succeed }: any) => [succeed(input.ok ? String(input.result) : "not ok")] } }
       } as never) } } as never)
@@ -83,15 +83,15 @@ const adv2 = check("ADV82-2 a mode named __proto__ is a mode: its parent's done 
 // function named "__proto__" (which `Fn.define` accepts) becomes the table's prototype. Effect's `toHandlers` reads
 // the table's own entries (`Object.entries`), so the tool has no handler, and calling it dies ("Cannot read
 // properties of undefined (reading 'context')"); `Mcp.serve`, built on the same table, answers "internal server
-// error". A native harness (which keeps its tools in a Map) calls the same tool fine, and so does `Http.handler`.
+// error". A loop harness (which keeps its tools in a Map) calls the same tool fine, and so does `Http.handler`.
 const Proto = Fn.define(P, { argument: { x: Schema.String }, result: Schema.String })
 const proto = Fn.implement(Proto)(({ x }) => Effect.succeed(`f(${x})`))
-const adv3 = check("ADV82-3 a function named __proto__ is a tool: Fn.toolkit and Mcp.serve call it, as a native harness does", Effect.gen(function* () {
+const adv3 = check("ADV82-3 a function named __proto__ is a tool: Fn.toolkit and Mcp.serve call it, as a loop harness does", Effect.gen(function* () {
   const harness = yield* Effect.gen(function* () {
     const h: any = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     const r: any = yield* Ch.runDrain(h.prompt({ text: "go" }))
     return r.transcript.find((e: any) => e.role === "tool")?.result
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Proto], workspaceTools: false })).pipe(
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Proto], workspaceTools: false })).pipe(
     Layer.provide(Layer.merge(proto, Model.scripted((t: any) => t.messages.some((m: any) => m.role === "tool") ? { text: "done" } : { text: "", calls: [{ id: "t", name: P, params: { x: "1" } as never }] }))),
     Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>))
   const toolkit = yield* Effect.map(Effect.exit(Effect.scoped(Effect.gen(function* () {
@@ -119,7 +119,7 @@ const adv3 = check("ADV82-3 a function named __proto__ is a tool: Fn.toolkit and
 // store. An actor type's name may contain ":" (only "/", "", "." and ".." are refused), so the snapshot of an actor
 // of a type named "shem-init:<t>" has the very form of a creation record of type <t>: on a restart, `resume(<t>)`
 // (local.ts: `k.startsWith(INIT + actorType + "/")`) takes it for one, and starts an actor of type <t> under
-// that key, which nobody created or called (its init runs: here with the other type's upsert argument); and
+// that key, which nobody created or called (its init runs: here with the other type's argument key); and
 // `resume("shem-init:<t>")` takes <t>'s creation records for its own snapshots ("Cannot read properties of
 // undefined (reading 'state')", logged). The store entry for timers is named so no actor id can be it ("~timers");
 // this one is not.

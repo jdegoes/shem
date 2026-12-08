@@ -9,7 +9,7 @@ const Host37 = Actor.define("host37", { methods: { go: {}, wait: { argument: Sch
 /** A Layer hosting Host37 that needs only the provider (no function). */
 type Hosted37 = Layer.Layer<Actor.AvailableOf<typeof Host37>, never, ShemProvider.ShemProvider>
 /** `wait` handled by an invocation child that calls price37. */
-const waitByPrice37 = Child.invocation(Host37.methods.wait, { children: { p: Child.many(Price37) }, on: {
+const waitByPrice37 = Child.callee(Host37.methods.wait, { children: { p: Child.many(Price37) }, on: {
   start: ({ state, call }) => [call("p", state)],
   done: { p: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } })
 
@@ -17,7 +17,7 @@ const waitByPrice37 = Child.invocation(Host37.methods.wait, { children: { p: Chi
 //    from its methods' implementations `MI` (`_methods?: MI`, covariant). `Actor.Implementation<D, ST, S>`,
 //    the annotation users write (as pass 36's checks do), leaves `MI` at `unknown`, and an implementation
 //    whose methods are handled by invocation children is assignable to it: the invocation children's
-//    requests are erased, so `ShemProvider.host` (and every `serve`) no longer requires
+//    requests are erased, so `ShemProvider.host` (and every `host`) no longer requires
 //    `Fn.Available<price37>`, and the program compiles without providing the function its actor calls.
 // (decision 219: the annotation itself is refused, as it would erase the methods' requests; name `MI`, or drop
 // the annotation)

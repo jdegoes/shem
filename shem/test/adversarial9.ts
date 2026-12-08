@@ -18,7 +18,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // ---------------------------------------------------------------- ADV9-1
 // Decision 190 respells a request's actor key canonically in host.ts
 // `addressOf`, with `canonicalKey`: the key's JSON with its object keys
-// sorted, without the definition. Every way in from outside (`Actor.attach`,
+// sorted, without the definition. Every way in from outside (`Actor.fromId`,
 // `Http.handler`, Cloudflare's Worker, Golem's `prepare`) respells with
 // `canonicalId`: the key decoded and re-encoded through the constructor's
 // Schema. The two disagree whenever the Schema's encoding is not the JSON as
@@ -37,25 +37,25 @@ const day1 = Actor.implement(Day1)({
 const Fwd1 = Actor.define("fwd91", { methods: { poke: { argument: { target: Actor.idSchema(Day1) } } } })
 const fwd1 = Actor.implement(Fwd1)({
   methods: {
-    poke: Child.invocation(Fwd1.methods.poke, {
+    poke: Child.callee(Fwd1.methods.poke, {
       state: Schema.Struct({ target: Actor.idSchema(Day1) }), init: (a: { target: unknown }) => a,
       children: { add: Child.one(Day1.methods.add) },
       on: {
-        start: ({ state, client }: any) => [client(state.target).add()],
+        start: ({ state, request }: any) => [request(state.target).add()],
         done: { add: ({ succeed }: any) => [succeed()] }
       }
     } as never)
   }
 } as never)
-const adv91 = (label: string, env: Layer.Layer<any, any, never>) => check(`ADV9-1 (${label}) an id passed in an argument reaches the actor that Actor.attach and Http reach with that key`, Effect.gen(function* () {
+const adv91 = (label: string, env: Layer.Layer<any, any, never>) => check(`ADV9-1 (${label}) an id passed in an argument reaches the actor that Actor.fromId and Http reach with that key`, Effect.gen(function* () {
   // the same constructor argument, { day: 2026-01-01 }, as a person (or a URL) spells it
-  const target = { actor: "day91", key: `upsert:{"day":"2026-01-01"}` }
+  const target = { actor: "day91", key: `arg:{"day":"2026-01-01"}` }
   const fwd = Actor.client(Fwd1)()
   yield* (fwd as any).poke({ target })
   // the same key, from outside
-  const c = Actor.attach(Day1)(target as never)
+  const c = Actor.fromId(Day1)(target as never)
   const v = yield* c.value()
-  assert.equal(v, 1, `the actor Actor.attach reaches for ${target.key} holds ${v}: the poke's add went to another actor`)
+  assert.equal(v, 1, `the actor Actor.fromId reaches for ${target.key} holds ${v}: the poke's add went to another actor`)
 }).pipe(Effect.provide(env)) as never)
 const memEnv1 = ShemProvider.host(day1, fwd1 as never).pipe(Layer.provideMerge(ShemProvider.memory))
 
@@ -74,13 +74,13 @@ const memEnv1 = ShemProvider.host(day1, fwd1 as never).pipe(Layer.provideMerge(S
 const Pong2 = Actor.define("pong92", { methods: { ping: { result: Schema.String } } })
 const pong2 = Actor.implement(Pong2)({ methods: { ping: ({ succeed }) => [succeed("pong")] } })
 const Sleeper2 = Actor.define("sleeper92", { methods: { go: { result: Schema.String } } })
-const pongId2 = Actor.upsert(Pong2)()
+const pongId2 = Actor.idFor(Pong2)()
 const sleeper2 = Actor.implement(Sleeper2)({
   methods: {
-    go: Child.invocation(Sleeper2.methods.go, {
+    go: Child.callee(Sleeper2.methods.go, {
       children: { t: Child.one(Timer.Sleep), p: Child.one(Pong2.methods.ping) },
       on: {
-        start: ({ client }: any) => [client(Timer.Sleep)({ millis: Number.MAX_SAFE_INTEGER }), client(pongId2).ping()],
+        start: ({ request }: any) => [request(Timer.Sleep)({ millis: Number.MAX_SAFE_INTEGER }), request(pongId2).ping()],
         done: { p: ({ input, succeed }: any) => [succeed(input.ok ? input.result : "not ok")] }
       }
     } as never)
@@ -99,7 +99,7 @@ const memEnv2 = ShemProvider.host(sleeper2 as never, pong2).pipe(Layer.provideMe
 // named for a timer or a creation (host.ts `begin`, `core`) and never sends
 // it. `Mcp.tools` builds function definitions from an MCP server's tool
 // names without that check. "shem.sleep" is a valid MCP tool name (letters,
-// digits, `_`, `-`, `.`): a native harness given that server's tools takes
+// digits, `_`, `-`, `.`): a loop harness given that server's tools takes
 // the model's call for a timer (its params have no `millis`, so it fires at
 // once), answers it with null, and the server's tool never runs. A tool named
 // `create:<type>` likewise creates an actor of that type from the model's
@@ -118,7 +118,7 @@ const adv93 = check("ADV9-3 an MCP tool named like a Shem core function is the s
   const reply = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Look things up.", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "look up x" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: mcp.value.definitions, workspaceTools: false }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: mcp.value.definitions, workspaceTools: false }))
     .pipe(Layer.provide(Layer.merge(model3, mcp.value.layer)), Layer.provideMerge(ShemProvider.memory))))
   assert.deepEqual(mcpCalls3, ["shem.sleep"], `the MCP server's tool was never called (the model heard: ${reply.text})`)
 }) as never)
@@ -126,7 +126,7 @@ const adv93 = check("ADV9-3 an MCP tool named like a Shem core function is the s
 // ---------------------------------------------------------------- ADV9-4
 // "A tool call is answered whatever id the model gives it" (decision 190,
 // ADV8-5). Some models give every call of a turn the same id (an empty one,
-// from some OpenAI-compatible servers). The native harness keys each call's
+// from some OpenAI-compatible servers). The loop harness keys each call's
 // request `tool:<id>` and matches answers by id (Harness.ts `onTool`,
 // `settle`): the first answer to arrive is taken as the answer of every call
 // with that id (`waiting.filter((id) => id !== call.id)` drops them all, and
@@ -143,7 +143,7 @@ const adv94 = check("ADV9-4 each tool call is answered with its own result when 
   const reply = yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Use tools.", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "go" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Echo4, Upper4], workspaceTools: false, maxTurns: 3 }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Echo4, Upper4], workspaceTools: false, maxSteps: 3 }))
     .pipe(Layer.provide(Layer.mergeAll(model4, echo4, upper4)), Layer.provideMerge(ShemProvider.memory))))
   const answers = reply.transcript.filter((e: any) => e.role === "tool").map((e: any) => `${e.name}=${JSON.stringify(e.result)}`)
   assert.deepEqual(answers, ["echo94=\"one\"", "upper94=\"TWO\""], `the model heard ${JSON.stringify(answers)}`)
@@ -153,7 +153,7 @@ const adv94 = check("ADV9-4 each tool call is answered with its own result when 
 // A request to an actor that cannot start ends as interrupted, and the
 // requesting node hears it (`done`, not ok), on every provider (decisions 183,
 // 185). Decision 190's `canonicalKey` in host.ts `addressOf` runs while the
-// turn is planned and throws for an upsert key that is not JSON
+// turn is planned and throws for an argument key that is not JSON
 // (`JSON.parse`): the whole turn crashes instead (host.ts `turnOnce` →
 // `crashed`), and the invocation that made the request ends interrupted
 // without its handler hearing anything. A key that is JSON but not the
@@ -161,21 +161,21 @@ const adv94 = check("ADV9-4 each tool call is answered with its own result when 
 const Fwd5 = Actor.define("fwd95", { methods: { poke: { argument: { target: Actor.idSchema(Day1) }, result: Schema.String } } })
 const fwd5 = Actor.implement(Fwd5)({
   methods: {
-    poke: Child.invocation(Fwd5.methods.poke, {
+    poke: Child.callee(Fwd5.methods.poke, {
       state: Schema.Struct({ target: Actor.idSchema(Day1) }), init: (a: { target: unknown }) => a,
       children: { add: Child.one(Day1.methods.add) },
       on: {
-        start: ({ state, client }: any) => [client(state.target).add()],
+        start: ({ state, request }: any) => [request(state.target).add()],
         done: { add: ({ input, succeed }: any) => [succeed(input.ok ? "added" : "the add did not happen")] }
       }
     } as never)
   }
 } as never)
-const adv95 = check("ADV9-5 a request to an actor whose upsert key is not JSON ends, and its requester hears so", Effect.gen(function* () {
+const adv95 = check("ADV9-5 a request to an actor whose argument key is not JSON ends, and its requester hears so", Effect.gen(function* () {
   const fwd = Actor.client(Fwd5)()
-  const notTheCtor = yield* Effect.exit((fwd as any).poke({ target: { actor: "day91", key: `upsert:{"day":"not a date"}` } }))
+  const notTheCtor = yield* Effect.exit((fwd as any).poke({ target: { actor: "day91", key: `arg:{"day":"not a date"}` } }))
   assert.ok(Exit.isSuccess(notTheCtor) && notTheCtor.value === "the add did not happen", `with a key that is JSON, poke answered ${String(notTheCtor)}`)
-  const notJson = yield* Effect.exit((fwd as any).poke({ target: { actor: "day91", key: `upsert:{day` } }))
+  const notJson = yield* Effect.exit((fwd as any).poke({ target: { actor: "day91", key: `arg:{day` } }))
   assert.ok(Exit.isSuccess(notJson) && notJson.value === "the add did not happen", `with a key that is not JSON, poke answered ${String(notJson)}`)
 }).pipe(Effect.provide(ShemProvider.host(day1, fwd5 as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
 

@@ -51,7 +51,7 @@ const adv1 = Effect.sync(() => {
 // ---------------------------------------------------------------- ADV99-2
 // The same root cause in the engine: a child's `Done` message carries its result under an optional key
 // (`outcome`, internal/implement.ts:172), so a result whose Schema has null and undefined goes through `omitting`.
-// A native harness calling a tool whose result is `NullishOr(SomeClass)` crashed on the tool's answer ("a handler
+// A loop harness calling a tool whose result is `NullishOr(SomeClass)` crashed on the tool's answer ("a handler
 // crashed: SchemaError: Expected C"), and the prompt's caller heard only an interruption. Found by the grammar
 // property's provider paths.
 class Answer99 extends Schema.Class<Answer99>("Answer99")({ k: Schema.String }) {}
@@ -59,7 +59,7 @@ const adv2 = Effect.gen(function* () {
   const F = Fn.define("adv99nullish", { argument: { x: Schema.String }, result: Schema.NullishOr(Answer99) })
   const f = Fn.implement(F)(() => Effect.succeed(new Answer99({ k: "a" })))
   const scripted = Model.scripted((t) => t.messages.some((m) => m.role === "tool") ? { text: "done" } : { text: "", calls: [{ id: "f", name: F.name, params: { x: "a" } as never }] })
-  const env = ShemProvider.host(Harness.native({ tools: [F], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, f)), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>
+  const env = ShemProvider.host(Harness.loop({ tools: [F], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, f)), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>
   const exit = yield* Effect.exit(Effect.gen(function* () {
     const h = (yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })) as unknown as { prompt: (a: unknown) => Ch.Channel<unknown, unknown, { transcript: ReadonlyArray<{ role: string; result?: unknown; failed?: boolean }> }> }
     return yield* Ch.runDrain(h.prompt({ text: "go" }))
@@ -137,9 +137,9 @@ const adv5 = Effect.gen(function* () {
   const exit = yield* Effect.exit(call({ x: "a" }))
   assert.ok(Exit.isSuccess(exit), `the MCP tool failed: ${Exit.isFailure(exit) ? String(exit.cause).split("\n")[0] : ""}`)
   assert.deepEqual(exit.value, { acks: [{}] })
-  // (and a native harness, whose tool answer event holds the result as `Schema.Json`: it crashed, "Expected JSON value")
+  // (and a loop harness, whose tool answer event holds the result as `Schema.Json`: it crashed, "Expected JSON value")
   const scripted = Model.scripted((t) => t.messages.some((m) => m.role === "tool") ? { text: "done" } : { text: "", calls: [{ id: "f", name: F.name, params: { x: "a" } as never }] })
-  const env = ShemProvider.host(Harness.native({ tools: [F], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, f)), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>
+  const env = ShemProvider.host(Harness.loop({ tools: [F], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, f)), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>
   const h = yield* Effect.exit(Effect.gen(function* () {
     const harness = (yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })) as unknown as { prompt: (a: unknown) => Ch.Channel<unknown, unknown, { transcript: ReadonlyArray<{ role: string; result?: unknown }> }> }
     return yield* Ch.runDrain(harness.prompt({ text: "go" }))
@@ -180,7 +180,7 @@ const adv7 = Effect.sync(() => {
   const D = Actor.define("adv99big", { methods: { big: { result: Schema.BigInt }, when: { result: Schema.ReadonlyMap(Schema.String, Schema.Number) } } })
   const impl = Actor.implement(D)({ methods: { big: ({ succeed }) => [succeed(5n)], when: ({ succeed }) => [succeed(new Map([["a", 1]]))] } })
   const rt = new TestRuntime().register(impl)
-  const id = Actor.upsert(D)()
+  const id = Actor.idFor(D)()
   const h = rt.invoke(id, D.methods.big, undefined)
   try { rt.run() } catch (e) { assert.fail(`run() threw: ${String(e).split("\n")[0]}`) }
   assert.equal(rt.inbox.find((l) => l.startsWith(`${h.id} `)), `${h.id} = ${JSON.stringify(toJson(Schema.BigInt, 5n))}`)
@@ -191,10 +191,10 @@ const adv7 = Effect.sync(() => {
 
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV99-1 an optional key of null, undefined and an encoded member (a class, NumberFromString) carries its values (encode died with a SchemaError)", adv1)
-  yield* check("ADV99-2 a native harness's tool whose result is NullishOr(a class) answers the model (the harness crashed on the Done message)", adv2)
+  yield* check("ADV99-2 a loop harness's tool whose result is NullishOr(a class) answers the model (the harness crashed on the Done message)", adv2)
   yield* check("ADV99-3 OptionFromNullOr and OptionFromOptionalKey over null and undefined carry their values (encode died with a SchemaError)", adv3)
   yield* check("ADV99-4 a recursive union of untagged structs has a finite codec: its JSON Schema builds and Fn.toolkit takes it (the stack overflowed)", adv4)
-  yield* check("ADV99-5 a Schema.Class with no fields, nested in a tool's result, crosses Mcp.serve and a native harness (it failed, and crashed the harness, as not JSON)", adv5)
+  yield* check("ADV99-5 a Schema.Class with no fields, nested in a tool's result, crosses Mcp.serve and a loop harness (it failed, and crashed the harness, as not JSON)", adv5)
   yield* check("ADV99-6 Http.provider's actor client returns a failing Effect for an argument that does not encode (it threw when the call was made)", adv6)
   yield* check("ADV99-7 TestRuntime's inbox writes a result through its Schema's JSON (a bigint result threw out of run())", adv7)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

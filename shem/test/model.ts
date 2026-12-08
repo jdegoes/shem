@@ -1,6 +1,6 @@
 // Model.languageModel over Effect AI: a fake LanguageModel provider (built
-// with LanguageModel.make) streams text deltas and a tool call; one turn
-// through Model.Turn, then a whole native harness exchange on it.
+// with LanguageModel.make) streams text deltas and a tool call; one step
+// through Model.Step, then a whole loop harness exchange on it.
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
 import * as Ch from "effect/Channel"
@@ -23,15 +23,15 @@ const fake = Layer.effect(LanguageModel.LanguageModel, LanguageModel.make({
 }))
 
 const program = Effect.gen(function* () {
-  // M1. One turn: deltas are elements, the tool call is in the result.
-  const turn = Fn.client(Model.Turn)
+  // M1. One step: deltas are elements, the tool call is in the result.
+  const step = Fn.client(Model.Step)
   const deltas: string[] = []
-  const r = yield* (Ch.runForEach(turn({ system: "s", messages: [{ role: "user", text: "hi" }], tools: [{ name: "read", description: "Read", parameters: Harness.representation(Schema.Struct({ path: Schema.String })) }] }) as never,
+  const r = yield* (Ch.runForEach(step({ system: "s", messages: [{ role: "user", text: "hi" }], tools: [{ name: "read", description: "Read", parameters: Harness.representation(Schema.Struct({ path: Schema.String })) }] }) as never,
     (d: string) => Effect.sync(() => { deltas.push(d) })) as Effect.Effect<{ text: string; calls: ReadonlyArray<Model.ToolCall> }>)
   assert.deepEqual([deltas, r.text, r.calls.map((c) => [c.name, c.params])], [["Reading"], "Reading", [["read", { path: "a.txt" }]]])
-  ok("M1 Model.Turn over Effect AI: deltas streamed, tool calls returned, not executed")
+  ok("M1 Model.Step over Effect AI: deltas streamed, tool calls returned, not executed")
 
-  // M2. A native harness on it: the tool runs in the workspace; the model sees the result.
+  // M2. A loop harness on it: the tool runs in the workspace; the model sees the result.
   const ws = yield* Actor.create(Workspace.Workspace)({ name: "m" })
   yield* ws.upload({ files: { "a.txt": "hello" } })
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Be useful.", workspace: Actor.idOf(ws) })
@@ -41,13 +41,13 @@ const program = Effect.gen(function* () {
   assert.equal(reply.text, "All done.")
   assert.deepEqual(reply.transcript.filter((e) => e.role === "tool").map((e) => e.role === "tool" ? e.result : null), ["hello"])
   assert.ok(seen.some((s) => s.includes("read") && s.includes("exec")))
-  ok("M2 a native harness over Effect AI's LanguageModel, with workspace tools")
+  ok("M2 a loop harness over Effect AI's LanguageModel, with workspace tools")
 })
 
 const env = Layer.mergeAll(
   Model.languageModel,
   ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)),
-  ShemProvider.host(Harness.native()).pipe(Layer.provide(Model.languageModel))
+  ShemProvider.host(Harness.loop()).pipe(Layer.provide(Model.languageModel))
 ).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(fake))
 
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })

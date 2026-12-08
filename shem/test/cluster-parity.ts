@@ -19,11 +19,11 @@ const Sum = Actor.define("sum", {
 })
 const sum = Actor.implement(Sum)({
   methods: {
-    feed: Child.invocation(Sum.methods.feed, {
+    feed: Child.callee(Sum.methods.feed, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
     }),
-    echo: Child.invocation(Sum.methods.echo, {
+    echo: Child.callee(Sum.methods.echo, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, emit, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + 1, do: [emit(input.value * 10)] } }
     })
@@ -39,7 +39,7 @@ const parity = (label: string) => Effect.gen(function* () {
   const s = Actor.client(Sum)()
   assert.equal(yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), s.feed())), 3)
   assert.deepEqual(Array.from(yield* Ch.runCollect(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), s.echo()))), [10, 20])
-  const ghost = yield* Effect.exit(Actor.attach(Counter)({ actor: "counter", key: "create:nope" }).next())
+  const ghost = yield* Effect.exit(Actor.fromId(Counter)({ actor: "counter", key: "create:nope" }).next())
   assert.ok(Exit.isFailure(ghost), "an id that names no actor fails")
   ok(`${label}: methods that receive; an id that names no actor fails`)
 })

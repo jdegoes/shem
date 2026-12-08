@@ -14,7 +14,7 @@
  * - `failed send` (Http only): the next request fails in the network, lost before the server (the request) or after
  *   it (the response), at random;
  *
- * each at a point of the same shapes: `mid-turn` (at a write a turn holds before its snapshot: a forgotten request's,
+ * each at a point of the same shapes: `mid-turn` (at a write a turn holds before its snapshot: a triggered request's,
  * a timer's or a creation's entry), `between save and send` (at an actor's snapshot: a `refuse` refuses that save, a
  * `restart` dies just after it lands, before what the turn sends is stored anywhere), `during recovery` (at a write a
  * provider makes while it is built after a restart, or in the 30 ms after: every such case restarts once halfway).
@@ -22,18 +22,18 @@
  *
  * Checks, once everything settled, A's root interrupted what it holds, and one more restart (no fault) read back:
  *
- * - (a) the interpreter's outcome: every program no fault perturbed is served exactly the interpreter's end, and the
+ * - (a) the interpreter's outcome: every program no fault perturbed is heard ended exactly as the interpreter's end, and the
  *   Sink holds its tells once each (re-sent requests are at least once, deduplicated by handle as in `restarts.ts`);
  *   a program a fault perturbed (an `interrupt`, a `refuse` of a request's turn: its caller hears interruption, a
- *   `failed send` of its call) is served at most once, and the Sink holds only its tells;
+ *   `failed send` of its call) is heard ended at most once, and the Sink holds only its tells;
  * - no element after an end: a `feed`'s elements and end are logged together, so a lost, repeated or late element
  *   shows in its log entry;
  * - durable: the last restart reads back the same;
- * - no leaked store entry once quiescent: no `~timer/` (an interrupted sleep's timer included), no `~forgotten/`,
+ * - no leaked store entry once quiescent: no `~timer/` (an interrupted sleep's timer included), no `~triggered/`,
  *   and no actor's snapshot keeps `emitted` elements of an invocation it no longer serves.
  *
  * Pass 110: a `twins x` step (two sleeps set in one turn) and a store that cannot list its ids (`memory-durable, cannot
- * list ids`: timers and forgotten requests each in one entry, `~timers` and `~forgotten`, checked for leaks too).
+ * list ids`: timers and triggered requests each in one entry, `~timers` and `~triggered`, checked for leaks too).
  *
  * Pass 111: an `frecv x` step (a request node to a function that receives, its opening turn sending the element) and a
  * third fault target, `a sending turn`: a `restart` or `refuse` falls at the snapshot of a turn that opens a request and
@@ -67,7 +67,7 @@ const ProgS = Schema.Struct({ n: Schema.Number, steps: Schema.Array(StepS) })
 const F = Fn.define("flf", { argument: { x: Schema.Number }, result: Schema.Number, error: Schema.String })
 const Double = Fn.define("fldbl", { argument: { x: Schema.Number }, result: Schema.Number })
 const Negate = Fn.define("flneg", { argument: { x: Schema.Number }, result: Schema.Number })
-/** Effect code a handler runs through a function (handlers have no `schedule` or `trigger` of their own): a scheduled
+/** Effect code a handler runs through a function (handlers have no `triggerAt` or `trigger` of their own): a scheduled
  *  call, 2 ms ahead, and a trigger, each of the Sink's `note` (pass 109). */
 const HSched = Fn.define("flhsched", { argument: { s: Schema.String } })
 const HTrig = Fn.define("flhtrig", { argument: { s: Schema.String } })
@@ -95,7 +95,7 @@ const B = Actor.define("flb", {
 const A = Actor.define("fla", {
   methods: {
     go: { argument: ProgS, result: Schema.String, error: Schema.String },
-    status: { result: Schema.Struct({ served: Schema.Number, open: Schema.Number }) },
+    status: { result: Schema.Struct({ endLog: Schema.Number, open: Schema.Number }) },
     stopAll: { result: Schema.Number },
     log: { result: Schema.Array(Schema.String) }
   }
@@ -109,7 +109,7 @@ const feedCount = (x: number) => 1 + (x % 3)
 const feedEntry = (x: number) => `d:${Array.from({ length: feedCount(x) }, (_, i) => x * 10 + i).join(",")}:${feedCount(x)}`
 
 const Logged = Schema.Struct({ seen: Schema.Array(Schema.String), log: Schema.Array(Schema.String) })
-// (a note a function sends, scheduled or triggered, is deduplicated by its content: the function runs at least once,
+// (a note a function sends, triggered at a time or at once, is deduplicated by its content: the function runs at least once,
 // each run a new caller, pass 109)
 const noted = ({ state, argument, caller }: any) => state.seen.includes(caller.id) || (/:[hg]\d/.test(argument.s) && state.log.includes(argument.s)) ? [] : { state: { seen: [...state.seen, caller.id], log: [...state.log, argument.s] } }
 const sink = (Actor.implement(Sink) as any)({
@@ -122,7 +122,7 @@ const b = (Actor.implement(B) as any)({
   methods: {
     note: noted,
     read: ({ state, succeed }: any) => [succeed(state.log.join(","))],
-    work: (Child.invocation as any)(B.methods.work, {
+    work: (Child.callee as any)(B.methods.work, {
       state: Schema.Struct({ x: Schema.Number, r: Schema.Number }),
       init: ({ x }: { x: number }) => ({ x, r: 0 }),
       children: { f: Child.one(F), z: Child.one(Timer.Sleep) },
@@ -135,37 +135,37 @@ const b = (Actor.implement(B) as any)({
       }
     }),
     // (two elements in its first turn, then a sleep that never ends: its caller ends it on the first element)
-    burst: (Child.invocation as any)(B.methods.burst, {
+    burst: (Child.callee as any)(B.methods.burst, {
       state: Schema.Struct({ x: Schema.Number }), init: ({ x }: { x: number }) => ({ x }),
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ state, emit, call }: any) => [emit(state.x * 10), emit(state.x * 10 + 1), call("t", { millis: NEVER })], done: { t: ({ succeed }: any) => [succeed(0)] } }
     }),
     // (pass 109) a linked sleep that never ends, removed with the invocation once its function answers
-    lnk: (Child.invocation as any)(B.methods.lnk, {
+    lnk: (Child.callee as any)(B.methods.lnk, {
       state: Schema.Struct({ x: Schema.Number }), init: ({ x }: { x: number }) => ({ x }),
       children: { w: Child.linked(Timer.Sleep), f: Child.one(F) },
       startWith: { w: () => ({ millis: NEVER }) },
       on: { start: ({ state, call }: any) => [call("f", { x: state.x })], done: { f: ({ input, succeed }: any) => [succeed(input.ok ? input.result : -1)] } }
     }),
     // (the element its caller's request node sends, received: the answer)
-    recv: (Child.invocation as any)(B.methods.recv, { on: { received: ({ input, succeed }: any) => [succeed(Number(input?.value ?? input) * 10 + 1)] } }),
+    recv: (Child.callee as any)(B.methods.recv, { on: { received: ({ input, succeed }: any) => [succeed(Number(input?.value ?? input) * 10 + 1)] } }),
     // (a linked sleep of 1 to 3 ms: once it ends, the invocation's stopping turn emits and answers)
-    stp: (Child.invocation as any)(B.methods.stp, {
+    stp: (Child.callee as any)(B.methods.stp, {
       state: Schema.Struct({ x: Schema.Number }), init: ({ x }: { x: number }) => ({ x }),
       children: { w: Child.linked(Timer.Sleep) },
       startWith: { w: (s: { x: number }) => ({ millis: 1 + (s.x % 3) }) },
-      on: { stopping: ({ state, input, emit, succeed }: any) => input.cause.kind === "child" ? [emit(state.x), succeed(state.x + 100)] : [] }
+      on: { stopping: ({ state, input, emit, succeed }: any) => input.reason.kind === "child" ? [emit(state.x), succeed(state.x + 100)] : [] }
     }),
     // (an invocation with nothing of its own to do: it pokes its own actor, whose `poke` ends it)
-    wait: (Child.invocation as any)(B.methods.wait, {
+    wait: (Child.callee as any)(B.methods.wait, {
       state: Schema.Struct({ x: Schema.Number, how: Schema.String }), init: (a: { x: number; how: string }) => a,
-      on: { start: ({ state, self, client }: any) => [client(self).poke({ x: state.x, how: state.how }).forget()] }
+      on: { start: ({ state, self, request }: any) => [request(self).poke({ x: state.x, how: state.how }).trigger()] }
     }),
     poke: ({ serving, argument, emitFor, succeedFor, failFor }: any) => Object.values(serving.wait).flatMap((h) =>
       argument.how === "emitFor" ? [emitFor(h, argument.x), succeedFor(h, argument.x + 7)] : argument.how === "succeedFor" ? [succeedFor(h, argument.x + 7)] : [failFor(h, `pf${argument.x}`)]),
     // (one element per turn, each after a 1 ms timer, then the end after one more)
     // (for an odd x, a quiet turn, sending nothing, after each element: the callee saves once its caller holds them all)
-    feed: (Child.invocation as any)(B.methods.feed, {
+    feed: (Child.callee as any)(B.methods.feed, {
       state: Schema.Struct({ x: Schema.Number, i: Schema.Number, q: Schema.Boolean }),
       init: ({ x }: { x: number }) => ({ x, i: 0, q: false }),
       children: { t: Child.one(Timer.Sleep) },
@@ -189,8 +189,8 @@ const NEVER = 1e9
 const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: ReadonlyArray<unknown> = []) => {
   const st: GoSt = { ...st0, log: [...st0.log, ...entries] }
   const out: Array<unknown> = [...first]
-  const bId = Actor.upsert(B)({ k: String(st.n) })
-  const tell = (s: string) => ctx.client(Actor.upsert(Sink)()).note({ s }).forget()
+  const bId = Actor.idFor(B)({ k: String(st.n) })
+  const tell = (s: string) => ctx.request(Actor.idFor(Sink)()).note({ s }).trigger()
   while (st.pc < st.steps.length) {
     const s = st.steps[st.pc]!
     st.pc++
@@ -229,7 +229,7 @@ const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: Rea
   out.push(ctx.succeed(`${st.n}|${st.log.join(" ")}`))
   return { state: st, do: out }
 }
-const go = (Child.invocation as any)(A.methods.go, {
+const go = (Child.callee as any)(A.methods.go, {
   state: GoState,
   init: (p: Prog) => ({ n: p.n, steps: p.steps, pc: 0, log: [], got: [], pending: 0 }),
   children: {
@@ -239,9 +239,9 @@ const go = (Child.invocation as any)(A.methods.go, {
     lk: Child.one(B.methods.lnk), sp: Child.one(B.methods.stp), wt: Child.one(B.methods.wait), hs: Child.one(HSched), hg: Child.one(HTrig),
     zz: Child.many(Timer.Sleep),
     // (a request node: its opening turn sends the callee one element, 4)
-    rq: Child.one((Child.request as any)(B.methods.recv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } })),
+    rq: Child.one((Child.caller as any)(B.methods.recv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } })),
     // (pass 111: the same, to a function that receives)
-    fq: Child.one((Child.request as any)(FRecv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } }))
+    fq: Child.one((Child.caller as any)(FRecv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } }))
   },
   on: {
     start: (ctx: any) => proceed(ctx, ctx.state, []),
@@ -287,14 +287,14 @@ const go = (Child.invocation as any)(A.methods.go, {
   }
 })
 const a = (Actor.implement(A) as any)({
-  state: Schema.Struct({ served: Schema.Array(Schema.String) }), init: () => ({ served: [] }),
+  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }), init: () => ({ endLog: [] }),
   methods: {
     go,
-    status: ({ state, serving, succeed }: any) => [succeed({ served: state.served.length, open: Object.keys(serving.go).length })],
+    status: ({ state, serving, succeed }: any) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
     stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
-    log: ({ state, succeed }: any) => [succeed(state.served)]
+    log: ({ state, succeed }: any) => [succeed(state.endLog)]
   },
-  on: { served: { go: ({ state, input }: any) => ({ state: { served: [...state.served, outcome(input)] } }) } }
+  on: { ended: { go: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, outcome(input)] } }) } }
 })
 
 /** The network's delay on function answers (the `delay` fault): how many answers still wait, and how long at most. */
@@ -305,19 +305,19 @@ const functions = Layer.mergeAll(
     x % 5 === 4 ? Effect.fail(`f${x}`) : x % 7 === 6 ? Effect.die(new Error("planned defect")) : Effect.as(Effect.sleep(`${(x % 3) * 2} millis`), 2 * x + 1))),
   (Fn.implement(Double) as any)(({ x }: { x: number }) => Effect.as(Effect.sleep(extra()), 2 * x)),
   (Fn.implement(Negate) as any)(({ x }: { x: number }) => Effect.as(Effect.sleep(extra()), -x)),
-  // (Effect code a handler runs through a function: its provider's own client, scheduled 2 ms ahead, or triggered)
-  (Fn.implement(HSched) as any)(({ s }: { s: string }) => Actor.client(Sink)().note.schedule(new Date(Date.now() + 2), { s })),
+  // (Effect code a handler runs through a function: its provider's own client, triggered for 2 ms ahead, or at once)
+  (Fn.implement(HSched) as any)(({ s }: { s: string }) => Actor.client(Sink)().note.triggerAt(new Date(Date.now() + 2), { s })),
   (Fn.implement(HTrig) as any)(({ s }: { s: string }) => Actor.client(Sink)().note.trigger({ s })),
   (Fn.implement(FRecv) as any)(() => Fn.fold(0, (_: number, n: number) => Cause.Done(n * 10 + 2)))) as unknown as Layer.Layer<never>
 
 // ---------------------------------------------------------------- the reference interpreter
 
-interface Expected { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly holds: number; readonly tells: ReadonlyArray<string> }
-/** What one program does: its end (if it is served), the Sink's entries, whether it holds; and its tells, in order. */
-/** One program: its served entry (none if it crashes or holds), its Sink entries, and its tells in order; `refused`:
+interface Expected { readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly holds: number; readonly tells: ReadonlyArray<string> }
+/** What one program does: its end (if ended hears one), the Sink's entries, whether it holds; and its tells, in order. */
+/** One program: its ended entry (none if it crashes or holds), its Sink entries, and its tells in order; `refused`:
  *  the step whose request the store refused (its caller hears interruption: the step's outcome is `i`). */
-interface One { readonly served?: string; readonly sink: ReadonlyArray<string>; readonly tells: ReadonlyArray<string>; readonly holds: boolean }
-/** `ranBefore`: the refused step is a scheduled call or a trigger (`hsched`, `htrig`) whose function ran once and
+interface One { readonly endLog?: string; readonly sink: ReadonlyArray<string>; readonly tells: ReadonlyArray<string>; readonly holds: boolean }
+/** `ranBefore`: the refused step is a call triggered at a time or a trigger (`hsched`, `htrig`) whose function ran once and
  *  sent its call, its answer then lost with a restart (the caller's turn applying it refused, say); re-sent at least
  *  once (the guide's "re-sending unfinished requests ... at least once"), the run again had its store write refused,
  *  so the caller hears interruption while the first run's call still lands (pass 117). */
@@ -325,7 +325,7 @@ const referenceOne = (p: Prog, refused?: number, ranBefore = false): One => {
   const log: Array<string> = [], blog: Array<string> = [], sink: Array<string> = [], tells: Array<string> = []
   let turn: Array<string> = []
   const commit = () => { sink.push(...turn); tells.push(...turn); turn = [] }
-  let served: string | undefined, holds = false, ended = false
+  let endLog: string | undefined, holds = false, ended = false
   p.steps.forEach((s, j) => {
     if (ended) return
     if (s.t !== "tell" && s.t !== "crash" && !(s.t === "many" && s.xs.length === 0)) commit()
@@ -344,7 +344,7 @@ const referenceOne = (p: Prog, refused?: number, ranBefore = false): One => {
       case "feed": log.push(i ? "d::i" : feedEntry(s.x)); break
       case "cut": log.push(i ? "u:i" : `u:${s.x * 10}`); break
       case "crash": turn = []; ended = true; break
-      case "fail": served = `e${p.n}|${log.join(" ")}`; ended = true; break
+      case "fail": endLog = `e${p.n}|${log.join(" ")}`; ended = true; break
       case "hold": sink.push(`${p.n}:held:${log.join(" ")}`); holds = true; ended = true; break
       case "linked": { const r = fOf(s.x); log.push(i ? "l:i" : `l:${r.startsWith("e") || r === "i" ? -1 : r}`); break }
       case "request": log.push(i ? "q:i" : "q:41"); break
@@ -353,25 +353,25 @@ const referenceOne = (p: Prog, refused?: number, ranBefore = false): One => {
       case "emitFor": case "succeedFor": log.push(i ? "w:i" : `w:${s.x + 7}`); break
       case "failFor": log.push(i ? "w:i" : `w:epf${s.x}`); break
       // (sent by the function, not by the turn: kept whatever the program does next)
-      // (a store refusing the write that keeps the scheduled call or the trigger fails it, and the function with it:
+      // (a store refusing the write that keeps the call triggered at a time or the trigger fails it, and the function with it:
       // its caller hears interruption, and nothing reaches the Sink, pass 111)
       case "hsched": if (i) { log.push("h:i"); if (ranBefore) { sink.push(`${p.n}:h${s.x}`); tells.push(`${p.n}:h${s.x}`) } break } log.push("h:u"); sink.push(`${p.n}:h${s.x}`); tells.push(`${p.n}:h${s.x}`); break
       case "htrig": if (i) { log.push("g:i"); if (ranBefore) { sink.push(`${p.n}:g${s.x}`); tells.push(`${p.n}:g${s.x}`) } break } log.push("g:u"); sink.push(`${p.n}:g${s.x}`); tells.push(`${p.n}:g${s.x}`); break
       case "twins": log.push("Z"); break
     }
   })
-  if (!ended) { commit(); served = `${p.n}|${log.join(" ")}` }
-  return { ...(served !== undefined ? { served } : {}), sink, tells, holds }
+  if (!ended) { commit(); endLog = `${p.n}|${log.join(" ")}` }
+  return { ...(endLog !== undefined ? { endLog } : {}), sink, tells, holds }
 }
 /** The steps whose request goes to an actor (a turn the store may refuse, its caller then hearing interruption). */
 const REQUESTS: ReadonlyArray<StepKind> = ["work", "note", "read", "spawn", "feed", "cut", "linked", "request", "stopping", "emitFor", "succeedFor", "failFor"]
-/** And the steps whose function writes to the store from Effect code (a scheduled call's timer, a trigger kept until
+/** And the steps whose function writes to the store from Effect code (the timer of a call triggered at a time, a trigger kept until
  *  applied, pass 111): a refused write fails the function, its caller hearing interruption. */
 const REFUSABLE: ReadonlyArray<StepKind> = [...REQUESTS, "hsched", "htrig"]
 const reference = (progs: ReadonlyArray<Prog>): Expected => {
   const ones = progs.map((p) => referenceOne(p))
   return {
-    served: ones.flatMap((o) => o.served !== undefined ? [o.served] : []).sort(), sink: ones.flatMap((o) => o.sink).sort(),
+    endLog: ones.flatMap((o) => o.endLog !== undefined ? [o.endLog] : []).sort(), sink: ones.flatMap((o) => o.sink).sort(),
     holds: ones.filter((o) => o.holds).length, tells: ones.flatMap((o) => o.tells)
   }
 }
@@ -438,8 +438,8 @@ interface Injector {
 }
 const isSnapshot = (key: string) => !key.startsWith("~") && !key.startsWith("shem-init:")
 const eligible = (inj: Injector, key: string, op: "save" | "remove" | "clients"): boolean =>
-  // (a store that cannot list its ids keeps them all in one entry each, `~forgotten` and `~timers`, pass 110)
-  inj.point === "mid-turn" ? op === "save" && (key.startsWith("~forgotten/") || key.startsWith("~timer/") || key === "~forgotten" || key === "~timers" || key.startsWith("shem-init:"))
+  // (a store that cannot list its ids keeps them all in one entry each, `~triggered` and `~timers`, pass 110)
+  inj.point === "mid-turn" ? op === "save" && (key.startsWith("~triggered/") || key.startsWith("~timer/") || key === "~triggered" || key === "~timers" || key.startsWith("shem-init:"))
   : inj.point === "between save and send" ? op === "save" && isSnapshot(key)
   : inj.recovering
 /** A store over `inner` whose faults fall at their eligible writes. */
@@ -491,7 +491,7 @@ const faulty = (inner: StoreService, inj: Injector): StoreService => {
     ...(inner.remove ? { remove: write((id: string) => inner.remove!(id), "remove", (k: string) => k) } : {})
   } as StoreService
 }
-/** A store in memory; `listing`: whether it lists its ids (and removes), or keeps timers and forgotten requests each in
+/** A store in memory; `listing`: whether it lists its ids (and removes), or keeps timers and triggered requests each in
  *  one entry (pass 110). */
 const mapStore = (listing = true): StoreService & { readonly map: Map<string, string> } => {
   const m = new Map<string, string>()
@@ -502,9 +502,9 @@ const mapStore = (listing = true): StoreService & { readonly map: Map<string, st
 // ---------------------------------------------------------------- running a case
 
 interface Run {
-  readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly rawSink: ReadonlyArray<string>
+  readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string>; readonly rawSink: ReadonlyArray<string>
   readonly open: number; readonly settled: boolean
-  readonly afterRestart: { readonly served: ReadonlyArray<string>; readonly sink: ReadonlyArray<string> }
+  readonly afterRestart: { readonly endLog: ReadonlyArray<string>; readonly sink: ReadonlyArray<string> }
   /** programs a fault interrupted (their invocation, through the client); programs whose start a fault cut (a
    *  submission refused or cut short by a death, a call cut by a restart or lost in the network: run once or not);
    *  refusals that fell (each may refuse one request's turn, its caller hearing interruption); and how each program's
@@ -525,10 +525,10 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => process.
   return Effect.ensuring(body, Effect.sync(() => { Object.assign(console, saved) }))
 })
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
-// (the Sink hosted once, and given to the functions too: the handler's schedule and trigger reach it through a client)
+// (the Sink hosted once, and given to the functions too: the handler's triggerAt and trigger reach it through a client)
 const sinkHost = (ShemProvider.host as any)(sink) as Layer.Layer<never, never, any>
-const served = functions.pipe(Layer.provideMerge(sinkHost)) as unknown as Layer.Layer<never, never, any>
-const app = Layer.mergeAll((ShemProvider.host as any)(a).pipe(Layer.provide(served)), (ShemProvider.host as any)(b).pipe(Layer.provide(served)),
+const hostedFunctions = functions.pipe(Layer.provideMerge(sinkHost)) as unknown as Layer.Layer<never, never, any>
+const app = Layer.mergeAll((ShemProvider.host as any)(a).pipe(Layer.provide(hostedFunctions)), (ShemProvider.host as any)(b).pipe(Layer.provide(hostedFunctions)),
   sinkHost, (ShemProvider.host as any)(kid)) as unknown as Layer.Layer<never, never, ShemProvider.ShemProvider>
 const stats = { runs: 0, fired: new Map<string, number>(), perturbed: 0, variants: 0 }
 
@@ -663,14 +663,14 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     let settled = false
     for (let t = 0; t < 6000; t += 10) {
       if (inj.dead) yield* restart
-      const st = yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")
+      const st = yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")
       const sk = yield* safe(inCtx(Actor.client(Sink)().log()), [] as ReadonlyArray<string>, "the Sink's log")
       const slack = inj.fired.length + cut.size + lostUnknown
       // (and every program that does not hold has ended, as its client heard: a refused turn retried later is waited for)
       // (one that holds is waited for until it tells the Sink it holds: a refused turn retried later delayed it, and A's
       // root interrupted it before it got there, a flaw of the test, not of Shem, pass 115)
       const waiting = c.progs.some((p) => running.has(p.n) && (!p.steps.some((x) => x.t === "hold") || !sk.some((x) => x.startsWith(`${p.n}:held:`))))
-      if (!waiting && st.served >= want.served.length - slack && sk.length >= want.sink.length - slack * 8 && st.open <= want.holds + slack && !inj.dead) { settled = true; break }
+      if (!waiting && st.endLog >= want.endLog.length - slack && sk.length >= want.sink.length - slack * 8 && st.open <= want.holds + slack && !inj.dead) { settled = true; break }
       yield* Effect.sleep(10)
     }
     yield* wait(250)
@@ -678,9 +678,9 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     const heardAtSettle = Object.fromEntries(c.progs.map((p) => [p.n, heard.get(p.n) ?? (running.has(p.n) ? "running" : "none")]))
     yield* reading(() => Effect.flatMap(ca(), (x) => inCtx(x.stopAll())), 0, "stopAll")
     let open = -1
-    for (let t = 0; t < 2000; t += 10) { if (inj.dead) yield* restart; open = (yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
+    for (let t = 0; t < 2000; t += 10) { if (inj.dead) yield* restart; open = (yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
     yield* wait(250)
-    const served = [...(yield* reading(() => Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort()
+    const endLog = [...(yield* reading(() => Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     const rawSink = yield* reading(() => inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>
     // (one more restart, no fault: the same read back, and what the store holds once quiet)
     const faults = inj.faults
@@ -688,14 +688,14 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     yield* restart
     yield* Effect.sleep(250)
     const afterRestart = {
-      served: [...(yield* reading(() => Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort(),
+      endLog: [...(yield* reading(() => Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort(),
       sink: [...(yield* reading(() => inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     }
     ;(inj as { faults: ReadonlyArray<Fault> }).faults = faults
     const leaks: Array<string> = []
     for (const k of inner.ids?.() ?? [...(inner.map?.keys() ?? [])]) {
-      if (k.startsWith("~timer/") || k.startsWith("~forgotten/")) { const v = inner.load(k); if (v) leaks.push(`${k.split("/")[0]} entry ${v.slice(0, 160)}`) }
-      else if (k === "~timers" || k === "~forgotten") { const v = inner.load(k); if (v && v !== "[]") leaks.push(`${k} entry ${v.slice(0, 160)}`) }
+      if (k.startsWith("~timer/") || k.startsWith("~triggered/")) { const v = inner.load(k); if (v) leaks.push(`${k.split("/")[0]} entry ${v.slice(0, 160)}`) }
+      else if (k === "~timers" || k === "~triggered") { const v = inner.load(k); if (v && v !== "[]") leaks.push(`${k} entry ${v.slice(0, 160)}`) }
       else if (isSnapshot(k)) {
         const v = inner.load(k)
         if (v && v.includes("\"emitted\"")) leaks.push(`${k}'s snapshot keeps emitted elements: ${v.slice(v.indexOf("\"emitted\""), v.indexOf("\"emitted\"") + 160)}`)
@@ -703,7 +703,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     }
     // (a request lost in the network whose program is not known: every program may have been it)
     if (lostUnknown > 0) for (const p of c.progs) cut.add(p.n)
-    return { served, sink: [...rawSink].sort(), rawSink, open, settled, afterRestart, interrupted: [...interrupted], cut: [...cut],
+    return { endLog, sink: [...rawSink].sort(), rawSink, open, settled, afterRestart, interrupted: [...interrupted], cut: [...cut],
       refusals: inj.fired.filter((f) => f.startsWith("refuse")).length, heard: heardAtSettle, elements: inj.elements, sending: inj.sending, leaks, fired: inj.fired, eligible: inj.count, troubles }
   })
   return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Effect.andThen(Scope.close(scope, Exit.void), Scope.close(outer, Exit.void)), Effect.sync(() => { slow.left = 0; if (dir) rmSync(dir, { recursive: true, force: true }) }))))
@@ -717,40 +717,40 @@ const check = (c: Case, r: Run): Failure | undefined => {
   const t = `; faults fired: ${r.fired.join(", ") || "none"} (of ${r.eligible} eligible writes, ${r.elements} element turns)${r.interrupted.length > 0 ? `; interrupted programs ${r.interrupted.join(", ")}` : ""}${r.cut.length > 0 ? `; cut programs ${r.cut.join(", ")}` : ""}; client calls ${JSON.stringify(r.heard)}${r.settled ? "" : "; it never settled"}${r.troubles.length > 0 ? `; troubles: ${r.troubles.slice(0, 3).join("; ")}` : ""}`
   const sg = multiset(r.sink)
   for (const [k, n] of sg) if (n > 1) return fail(`(a) the Sink holds ${show(k)} ${n} times${t}`)
-  // (an invocation its client interrupted is served "i": each such entry is one interrupted program's)
-  const ins = r.served.filter((x) => x === "i").length
-  if (ins > r.interrupted.length + r.cut.length) return fail(`(a) A's served heard ${ins} interrupted invocation(s), and the faults interrupted ${r.interrupted.length} (${show(r.served)})${t}`)
+  // (an invocation its client interrupted is heard ended "i": each such entry is one interrupted program's)
+  const ins = r.endLog.filter((x) => x === "i").length
+  if (ins > r.interrupted.length + r.cut.length) return fail(`(a) A's ended heard ${ins} interrupted invocation(s), and the faults interrupted ${r.interrupted.length} (${show(r.endLog)})${t}`)
   let refusals = r.refusals
   for (const p of c.progs) {
     const want = referenceOne(p)
-    const mine = r.served.filter((x) => ofProg(x) === p.n)
+    const mine = r.endLog.filter((x) => ofProg(x) === p.n)
     const sink = r.sink.filter((x) => ofProg(x) === p.n)
-    if (mine.length > 1) return fail(`(a) program ${p.n} was served ${mine.length} times: ${show(mine)}${t}`)
+    if (mine.length > 1) return fail(`(a) program ${p.n} was heard ended ${mine.length} times: ${show(mine)}${t}`)
     // (one whose start a fault cut: run once, or not; one its client interrupted: run to its end, or interrupted)
     if (r.cut.includes(p.n)) continue
     const restarted = r.fired.some((f) => f.startsWith("restart"))
     const variants = [want, ...p.steps.flatMap((s, j) => REFUSABLE.includes(s.t) ? [referenceOne(p, j), ...(restarted && (s.t === "hsched" || s.t === "htrig") ? [referenceOne(p, j, true)] : [])] : [])]
     const tellsOk = (o: One) => sink.every((x) => o.sink.includes(x) || (x.includes(":held:") && o.holds))
     if (r.interrupted.includes(p.n)) {
-      if (mine.length === 1 && mine[0] !== want.served && !(refusals > 0 && variants.some((v) => v.served === mine[0]))) return fail(`(a) program ${p.n}, interrupted by its client, was served ${show(mine[0])}, the interpreter says ${show(want.served)}${t}`)
+      if (mine.length === 1 && mine[0] !== want.endLog && !(refusals > 0 && variants.some((v) => v.endLog === mine[0]))) return fail(`(a) program ${p.n}, interrupted by its client, was heard ended ${show(mine[0])}, the interpreter says ${show(want.endLog)}${t}`)
       if (!tellsOk(want) && !(refusals > 0 && variants.some(tellsOk))) return fail(`(a) program ${p.n}, interrupted by its client, told the Sink ${show(sink)}, the interpreter says ${show(want.sink)}${t}`)
       continue
     }
     // exactly the interpreter's, or (a refusal falling on one of its requests' turns) its variant with that request
-    // interrupted; served (unless it crashes or holds), and the Sink holding its tells
-    const fits = (o: One) => (o.served === undefined ? mine.length === 0 : mine.length === 1 && mine[0] === o.served) && sink.length === o.sink.length && o.sink.every((x) => sink.includes(x))
-    // (checked first: a program that crashes as planned is served nothing and its client hears interruption, as one
+    // interrupted; heard ended (unless it crashes or holds), and the Sink holding its tells
+    const fits = (o: One) => (o.endLog === undefined ? mine.length === 0 : mine.length === 1 && mine[0] === o.endLog) && sink.length === o.sink.length && o.sink.every((x) => sink.includes(x))
+    // (checked first: a program that crashes as planned is heard ended with nothing and its client hears interruption, as one
     // whose first turn a refusal fell on; taken for the latter, it used up the refusal another program's request had)
     if (fits(want)) continue
     // (a refusal of its first turn: its client heard interruption, and it never ran)
     if (mine.length === 0 && sink.length === 0 && refusals > 0 && r.heard[p.n] === "interrupted") { refusals--; continue }
     const v = refusals > 0 ? variants.find(fits) : undefined
     if (v !== undefined) { refusals--; stats.variants++; continue }
-    return fail(`(a) program ${p.n} was served ${show(mine)} and told the Sink ${show(sink)}, the interpreter says ${show(want.served ?? "nothing")} and ${show(want.sink)}${r.refusals > 0 ? " (or one request of it interrupted by a refusal)" : ""}${t}`)
+    return fail(`(a) program ${p.n} was heard ended ${show(mine)} and told the Sink ${show(sink)}, the interpreter says ${show(want.endLog ?? "nothing")} and ${show(want.sink)}${r.refusals > 0 ? " (or one request of it interrupted by a refusal)" : ""}${t}`)
   }
   // (no order between a program's tells is checked: decision 293 keeps none between messages)
   if (r.open !== 0) return fail(`(b) A still serves ${r.open} invocation(s) after its root interrupted every one${t}`)
-  if (r.afterRestart.served.join("\n") !== r.served.join("\n")) return fail(`(c) after a last restart A's served reads ${show(r.afterRestart.served)}, before it ${show(r.served)}${t}`)
+  if (r.afterRestart.endLog.join("\n") !== r.endLog.join("\n")) return fail(`(c) after a last restart A's ended reads ${show(r.afterRestart.endLog)}, before it ${show(r.endLog)}${t}`)
   if (r.afterRestart.sink.join("\n") !== r.sink.join("\n")) return fail(`(c) after a last restart the Sink reads ${show(r.afterRestart.sink)}, before it ${show(r.sink)}${t}`)
   if (r.leaks.length > 0) return fail(`(d) once quiet, the store keeps ${r.leaks.length} leaked entr${r.leaks.length === 1 ? "y" : "ies"}: ${r.leaks.slice(0, 3).join("; ")}${t}`)
   return undefined

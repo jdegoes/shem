@@ -16,7 +16,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 
 // ---------------------------------------------------------------- ADV46-1
 // Pass 45 drops a removed node's requests only when it is removed in the SAME turn that made them (engine.ts
-// `effects`, case "del"). A request still waiting in the opening queue of one step (host.ts `step`;
+// `outputs`, case "del"). A request still waiting in the opening queue of one step (host.ts `step`;
 // runtime.ts `opening`) is begun if SOME node is at its requester's path. Here one turn makes request `a` and
 // enters mode x (1), whose start makes request r. `a`'s opening turn emits, and the parent re-enters x (2): the
 // first mode is replaced at the same path. Its request r (n = 1) is still sent and opens under the second mode,
@@ -31,7 +31,7 @@ const Kick = Fn.define("adv46.kick", {})
 const Again = Actor.define("adv46again", { methods: { go: {} } })
 const again = Actor.implement(Again)({
   children: {
-    a: Child.one(Child.request(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
+    a: Child.one(Child.caller(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
     m: Child.modes({ x: X } as never)
   },
   methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "x", 1)] },
@@ -42,7 +42,7 @@ const adv1 = check("ADV46-1 a request made by a mode replaced before the request
   const rt = new TestRuntime().register(again as never)
     .provide(Ping as never, ((a: { n: number }) => { pings.push(a.n); return { ok: true, result: undefined } }) as never)
     .provide(Kick as never, (() => ({ ok: true, result: undefined })) as never)
-  yield* Effect.exit((rt.messageClient(Again as never, Actor.upsert(Again)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
+  yield* Effect.exit((rt.messageClient(Again as never, Actor.idFor(Again)() as never) as any)({ _tag: "go", argument: undefined }) as Effect.Effect<unknown, unknown>)
   rt.run()
   const memPings: Array<number> = []
   const ping = Fn.implement(Ping)(({ n }) => Effect.sync(() => { memPings.push(n) }))
@@ -56,10 +56,10 @@ const adv1 = check("ADV46-1 a request made by a mode replaced before the request
 }) as never)
 
 // ---------------------------------------------------------------- ADV46-2
-// Pass 45 encodes a forgotten call through the definition an `Actor.upsert` id carries in a non-enumerable
+// Pass 45 encodes a triggered call through the definition an `Actor.idFor` id carries in a non-enumerable
 // symbol (actor.ts `withDefinition`). An id kept in state keeps that symbol while its actor stays in memory
 // (the host's state is never round-tripped), but a restored actor decodes its state through `idSchema`, a plain
-// Struct, and the symbol is gone. So the same forgotten call behaves differently before and after a restart:
+// Struct, and the symbol is gone. So the same triggered call behaves differently before and after a restart:
 // before, `{ a: undefined }` goes through the Schema (null) and runs; after, it goes as plain JSON (the key
 // dropped), the callee's decode fails, and the call is lost.
 const Notes = Actor.define("adv46notes", { methods: { opt: { argument: { a: Schema.UndefinedOr(Schema.Number) } }, seen: { result: Schema.Array(Schema.String) } } })
@@ -74,10 +74,10 @@ const notes = Actor.implement(Notes)({
 const Keeper = Actor.define("adv46keeper", { methods: { poke: {} } })
 const keeper = Actor.implement(Keeper)({
   state: Schema.Struct({ to: Actor.idSchema(Notes) }),
-  init: () => ({ to: Actor.upsert(Notes)() }),
-  methods: { poke: ({ client, state }: any) => [client(state.to).opt({ a: undefined }).forget()] }
+  init: () => ({ to: Actor.idFor(Notes)() }),
+  methods: { poke: ({ request, state }: any) => [request(state.to).opt({ a: undefined }).trigger()] }
 } as never)
-const adv2 = check("ADV46-2 persistent: a forgotten call through an upsert id kept in state encodes the same after a restart as before it", Effect.gen(function* () {
+const adv2 = check("ADV46-2 persistent: a triggered call through an argument id kept in state encodes the same after a restart as before it", Effect.gen(function* () {
   const saved = new Map<string, string>()
   let clients: string | undefined
   const disk = Layer.succeed(ShemProvider.Store, {
@@ -96,23 +96,23 @@ const adv2 = check("ADV46-2 persistent: a forgotten call through an upsert id ke
 }) as never)
 
 // ---------------------------------------------------------------- ADV46-3
-// Pass 45 encodes a forgotten request's argument through the Schema its client knew (`client(F)`), on a
+// Pass 45 encodes a triggered request's argument through the Schema its client knew (`request(F)`), on a
 // provider's host (host.ts `plan`): one that does not encode is a defect, and the request is dropped. TestRuntime
-// (runtime.ts `step`) passes a forgotten request's argument through only a child's target Schema, which a
-// forgotten request has none of, so it ignores `argumentSchema`: its function stand-in runs with an argument the
+// (runtime.ts `step`) passes a triggered request's argument through only a child's target Schema, which a
+// triggered request has none of, so it ignores `argumentSchema`: its function stand-in runs with an argument the
 // Schema refuses (1.5 for a `Schema.Int`), and with undeclared keys a provider's wire drops.
 const Count = Fn.define("adv46.count", { argument: { n: Schema.Int } })
 const Fire = Actor.define("adv46fire", { methods: { go: { argument: Schema.Number } } })
 const fire = Actor.implement(Fire)({
-  // (the child only makes the function's implementation reach a provider's host: the call is forgotten)
+  // (the child only makes the function's implementation reach a provider's host: the call is triggered)
   children: { c: Child.one(Count) },
-  methods: { go: ({ client, argument }: any) => [client(Count)({ n: argument, extra: true }).forget()] }
+  methods: { go: ({ request, argument }: any) => [request(Count)({ n: argument, extra: true }).trigger()] }
 } as never)
-const adv3 = check("ADV46-3 TestRuntime: a forgotten function call's argument goes through the function's Schema, as on memory", Effect.gen(function* () {
+const adv3 = check("ADV46-3 TestRuntime: a triggered function call's argument goes through the function's Schema, as on memory", Effect.gen(function* () {
   const seen: Array<string> = []
   const rt = new TestRuntime().register(fire as never)
     .provide(Count as never, ((a: unknown) => { seen.push(JSON.stringify(a)); return { ok: true, result: undefined } }) as never)
-  for (const n of [1.5, 2]) yield* Effect.exit((rt.messageClient(Fire as never, Actor.upsert(Fire)() as never) as any)({ _tag: "go", argument: n }) as Effect.Effect<unknown, unknown>)
+  for (const n of [1.5, 2]) yield* Effect.exit((rt.messageClient(Fire as never, Actor.idFor(Fire)() as never) as any)({ _tag: "go", argument: n }) as Effect.Effect<unknown, unknown>)
   rt.run()
   const memSeen: Array<string> = []
   const count = Fn.implement(Count)((a) => Effect.sync(() => { memSeen.push(JSON.stringify(a)) }))

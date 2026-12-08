@@ -72,7 +72,7 @@ const offeredFields = (inputSchema: unknown) => Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Echo.", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "echo" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: mcp.definitions, workspaceTools: false }))
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: mcp.definitions, workspaceTools: false }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)), Layer.provideMerge(ShemProvider.memory))))
   return { offered, fields: (Harness.fromRepresentation(offered as never).ast as { propertySignatures?: ReadonlyArray<{ name: PropertyKey }> }).propertySignatures?.map((p) => String(p.name)) }
 })

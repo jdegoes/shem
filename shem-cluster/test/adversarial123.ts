@@ -28,7 +28,7 @@ const counter = Actor.implement(Counter)({
   state: Schema.Number, init: () => 0,
   methods: {
     add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
-    hold: Child.invocation(Counter.methods.hold, {
+    hold: Child.callee(Counter.methods.hold, {
       state: Schema.Number, init: ({ ms }) => ms,
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("held")] } }
@@ -75,11 +75,11 @@ const C1_EXPECTED = ["busy submit fast: true", "busy attach: 1", "hold attach: h
 // message is applied at least once ..., none is lost" and "a new provider restores actors on first use, and hosting an
 // actor type resumes its pending work" (memory and SQLite restore every stored actor when its type is hosted, G6).
 // On Cluster an actor is restored only when a message reaches its entity: one whose last turn's sends were cut off
-// was never restored, so a forgotten request it sent never arrived, and a receipt it answered waited for ever (G5).
+// was never restored, so a triggered request it sent never arrived, and a receipt it answered waited for ever (G5).
 // Hosting an actor type now wakes each stored actor of that type whose outbox holds sends (a persisted `Wake`), and
 // the woken actor sends them again under their ids.
 // Here the message storage's `saveRequest` takes 300 ms (a database's write under load), and the first runner stops as
-// its Layer's scope closes (the documented way): (a) right after a trigger whose turn sends a forgotten request
+// its Layer's scope closes (the documented way): (a) right after a trigger whose turn sends a triggered request
 // answers; (b) right after the actor's turn for a submit is saved. A second runner over the same storage never uses the
 // sending actor.
 const Note = Actor.define("adv123cnote", { make: { r: Schema.String }, methods: { note: { argument: { n: Schema.Number } }, get: { result: Schema.Number } } })
@@ -89,7 +89,7 @@ const note = Actor.implement(Note)({
 })
 const Poker = Actor.define("adv123cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, client }) => [client(Actor.upsert(Note)({ r: "n" })).note({ n: argument.n }).forget()] }
+  methods: { poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()] }
 })
 const slowRunner = Effect.gen(function* () {
   const storeScope = yield* Scope.make()
@@ -116,7 +116,7 @@ const c2a = Effect.gen(function* () {
   yield* closeDetached(scope)
   scope = yield* Scope.make()
   ctx = yield* build(scope)
-  // (the forgotten request arrives once the poker's sends are sent again; the poker is never used)
+  // (the triggered request arrives once the poker's sends are sent again; the poker is never used)
   let held = -1
   for (let i = 0; i < 20 && held !== 7; i++) {
     yield* Effect.sleep("300 millis")
@@ -150,12 +150,12 @@ const c2b = Effect.gen(function* () {
   assert.ok(Exit.isSuccess(ended) && ended.value === 5, `the receipt, whose invocation ran before its runner stopped, ended with 5 (it ended ${String(Exit.isSuccess(ended) ? ended.value : ended.cause)})`)
 }) as unknown as Effect.Effect<void, unknown, never>
 // ---------------------------------------------------------------- ADV123-C3
-// A scheduled call (`schedule(at)`) is kept as a persisted `DeliverLater`. Its acknowledgement and a stop right after.
+// A call triggered at a time (`triggerAt(at)`) is kept as a persisted `DeliverLater`. Its acknowledgement and a stop right after.
 const c3 = Effect.gen(function* () {
   const { build, closeDetached, storeScope } = yield* slowRunner
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
-  yield* inside(ctx, Actor.client(Note)({ r: "sched" }).note.schedule(new Date(Date.now() + 500), { n: 3 }))
+  yield* inside(ctx, Actor.client(Note)({ r: "sched" }).note.triggerAt(new Date(Date.now() + 500), { n: 3 }))
   yield* closeDetached(scope)
   scope = yield* Scope.make()
   ctx = yield* build(scope)
@@ -166,7 +166,7 @@ const c3 = Effect.gen(function* () {
   }
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)
-  assert.equal(held, 3, `the scheduled call acknowledged before its runner stopped was applied (the note holds ${held})`)
+  assert.equal(held, 3, `the call triggered at a time acknowledged before its runner stopped was applied (the note holds ${held})`)
 }) as unknown as Effect.Effect<void, unknown, never>
 
 const run = Effect.gen(function* () {
@@ -182,8 +182,8 @@ const run = Effect.gen(function* () {
     if (wrong.length > 0) return yield* Effect.fail(wrong.join("\n"))
   }))
   yield* Scope.close(scope, Exit.void)
-  yield* check("ADV123-C2 a forgotten request a triggered actor sent arrives after its runner stops, the sender never used again", c2a)
-  yield* check("ADV123-C3 a scheduled call acknowledged right before its runner stops is applied", c3)
+  yield* check("ADV123-C2 a triggered request a triggered actor sent arrives after its runner stops, the sender never used again", c2a)
+  yield* check("ADV123-C3 a call triggered at a time acknowledged right before its runner stops is applied", c3)
   yield* check("ADV123-C2 a receipt ends after its actor's runner stops right after the invocation's turn is saved", c2b)
 })
 await Effect.runPromise(run)

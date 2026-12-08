@@ -44,7 +44,7 @@
  * A second property takes a sample of accepted Schemas and values through
  * every provider path, as the arrivals suite does: memory, SQLite (a state
  * read back after a restart), TestRuntime (the state replayed from its
- * log), `Http.handler`, `Http.provider`, a native harness's tool,
+ * log), `Http.handler`, `Http.provider`, a loop harness's tool,
  * `Fn.toolkit` and `Mcp.serve` → `Mcp.tools`: each path gives the value
  * back, or refuses it (never garbles it).
  *
@@ -464,7 +464,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
       return text === "" ? null : JSON.parse(text) as unknown
     })
     yield* path("Http.handler fn", post(`/fn/${F.name}`))
-    yield* path("Http.handler method", post(`/${D.name}/${encodeURIComponent("upsert:")}/put`))
+    yield* path("Http.handler method", post(`/${D.name}/${encodeURIComponent("arg:")}/put`))
     const remote = ShemProvider.remote({ actors: [D], functions: [F] } as never).pipe(Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })))
     yield* Effect.scoped(Effect.gen(function* () {
       const rctx = yield* Layer.build(remote as unknown as Layer.Layer<never>)
@@ -476,7 +476,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
     }))
 
     // tools: Fn.toolkit's handlers
-    const tk = Fn.toolkit(F as never, Actor.tool(D.methods.put as never, { to: Actor.upsert(D)() as never, name: "put" }) as never)
+    const tk = Fn.toolkit(F as never, Actor.tool(D.methods.put as never, { to: Actor.idFor(D)() as never, name: "put" }) as never)
     yield* Effect.scoped(Effect.gen(function* () {
       const hctx = yield* Layer.build(Layer.provide(tk.handlers as Layer.Layer<never, never, never>, Layer.succeedContext(ctx)) as Layer.Layer<never>)
       const kit = (yield* Effect.provide(tk.toolkit as never as Effect.Effect<{ handle: (n: string, p: unknown) => Effect.Effect<Stream.Stream<{ encodedResult: unknown; isFailure?: boolean }>> }>, hctx))
@@ -509,7 +509,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
   label = "TestRuntime"
   try {
     const rt = new TestRuntime().register(impl as never)
-    const id = Actor.upsert(D)()
+    const id = Actor.idFor(D)()
     rt.invoke(id as never, D.methods.put as never, v as never)
     rt.run()
     const r = received.has(label) ? { received: received.get(label), hasReceived: true } : { hasReceived: false }
@@ -519,11 +519,11 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
     out["TestRuntime replay"] = { ...r, got: replayed }
   } catch (e) { out["TestRuntime"] = { hasReceived: false, failed: String(e).split("\n")[0]!.slice(0, 200) } }
 
-  // a native harness's tools (its model scripted to call both)
+  // a loop harness's tools (its model scripted to call both)
   label = "harness"
   const scripted = Model.scripted((t) => t.messages.some((m) => m.role === "tool") ? { text: "done" }
     : { text: "", calls: [{ id: "f", name: F.name, params: params() as never }] })
-  const henv = ShemProvider.host(Harness.native({ tools: [F as never], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, fnLayer)), Layer.provideMerge(ShemProvider.memory))
+  const henv = ShemProvider.host(Harness.loop({ tools: [F as never], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, fnLayer)), Layer.provideMerge(ShemProvider.memory))
   const hexit = yield* Effect.exit(Effect.timeout(Effect.gen(function* () {
     const h = (yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })) as unknown as { prompt: (a: unknown) => Ch.Channel<unknown, unknown, { transcript: ReadonlyArray<{ role: string; id?: string; result?: unknown; failed?: boolean }> }> }
     return yield* Ch.runDrain(h.prompt({ text: "go" }))
@@ -594,7 +594,7 @@ finish(Effect.gen(function* () {
   for (const [k, c] of [...stats.effectRefused].sort((a, b) => b[1] - a[1]).slice(0, 6)) console.log(`#   Effect refused ${c}: ${k}`)
   console.log(`# possible over-refusals (refused at encode, carried exactly by Effect's own codec): ${stats.overRefusalCount}`)
   for (const o of stats.overRefusals) console.log(`#   ${o}`)
-  yield* property("on a sample, every provider path (memory, SQLite after a restart, TestRuntime and its replay, Http.handler, Http.provider, Fn.toolkit, Mcp.serve → Mcp.tools, a native harness's tool) carries the value as toJson does, or refuses it", grammar(3), pathsAgree,
+  yield* property("on a sample, every provider path (memory, SQLite after a restart, TestRuntime and its replay, Http.handler, Http.provider, Fn.toolkit, Mcp.serve → Mcp.tools, a loop harness's tool) carries the value as toJson does, or refuses it", grammar(3), pathsAgree,
     { runs: Math.max(20, Math.floor(runs(400) / 10)), size: 10, display: showG, limit: "900 seconds", known: PATHS_KNOWN })
   console.log(`# json-grammar ran in ${Date.now() - started} ms`)
 }))

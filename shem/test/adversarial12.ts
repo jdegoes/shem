@@ -57,7 +57,7 @@ const adv121 = check("ADV12-1 Fn.toolkit and Mcp.serve read a tool call's JSON p
 // ---------------------------------------------------------------- ADV12-2
 // A function that takes no argument (`Fn.define("now", { result })`, whose
 // argument Schema is `Void`) is a tool like any other: the guide lists
-// `Mcp.serve(...)` for Shem functions, and the native harness takes it
+// `Mcp.serve(...)` for Shem functions, and the loop harness takes it
 // ("models send {} for no arguments"). But `toolOf` passes `Void` as the
 // tool's parameters, whose JSON Schema is `{"type":"null"}`; Effect AI's
 // McpServer requires an object root (`Tool.EmptyParams` for none), so the
@@ -114,9 +114,9 @@ const Order2 = Fn.define("order124", { argument: { b: Schema.Number, a: Schema.S
 const Root4 = Actor.define("root124", { methods: { go: {}, again: {} } })
 const adv124 = check("ADV12-4 two children of one signature (a description, a field order apart) are not refused as split routes", Effect.sync(() => {
   const wrong: Array<string> = []
-  try { Actor.implement(Root4)({ methods: { go: Child.invocation(Root4.methods.go, { children: { a: Child.one(Desc1), b: Child.many(Desc2) } }), again: () => [] } }) }
+  try { Actor.implement(Root4)({ methods: { go: Child.callee(Root4.methods.go, { children: { a: Child.one(Desc1), b: Child.many(Desc2) } }), again: () => [] } }) }
   catch (e) { wrong.push(`described: ${String(e).slice(0, 120)}`) }
-  try { Actor.implement(Root4)({ methods: { go: Child.invocation(Root4.methods.go, { children: { a: Child.one(Order1), b: Child.many(Order2) } }), again: () => [] } }) }
+  try { Actor.implement(Root4)({ methods: { go: Child.callee(Root4.methods.go, { children: { a: Child.one(Order1), b: Child.many(Order2) } }), again: () => [] } }) }
   catch (e) { wrong.push(`reordered: ${String(e).slice(0, 120)}`) }
   assert.deepEqual(wrong, [])
 }))
@@ -128,9 +128,9 @@ const adv124 = check("ADV12-4 two children of one signature (a description, a fi
 // one for "/" itself is answered 404 "not under /".
 const adv125 = check("ADV12-5 Http.mounted(\"/\") passes every request through", Effect.promise(async () => {
   const handle = Http.mounted("/")(async (r) => new Response(new URL(r.url).pathname))
-  const r = await handle(new Request("http://shem/counter/upsert%3A/next", { method: "POST" }))
+  const r = await handle(new Request("http://shem/counter/arg%3A/next", { method: "POST" }))
   return [r.status, await r.text()] as const
-}).pipe(Effect.map(([status, text]) => { assert.equal(status, 200, text); assert.equal(text, "/counter/upsert%3A/next") })) as never)
+}).pipe(Effect.map(([status, text]) => { assert.equal(status, 200, text); assert.equal(text, "/counter/arg%3A/next") })) as never)
 
 Effect.runPromise(Effect.gen(function* () {
   yield* adv121

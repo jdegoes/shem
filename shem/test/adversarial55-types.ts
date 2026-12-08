@@ -9,7 +9,7 @@ const H55 = Fn.define("h55", { argument: { s: Schema.String }, result: Schema.Nu
 const A55 = Actor.define("a55", { methods: { m: { argument: { s: Schema.String }, result: Schema.Number } } })
 declare const aid55: Actor.Id<"a55", typeof A55>
 declare const cfg55: Fn.Token<{ readonly k: number }>
-const gUses55 = Child.one(Child.request(G55, { uses: { cfg: cfg55 }, on: { start: ({ scope }) => { scope.cfg.k.toFixed(); return [] } } }))
+const gUses55 = Child.one(Child.caller(G55, { uses: { cfg: cfg55 }, on: { start: ({ provided }) => { provided.cfg.k.toFixed(); return [] } } }))
 const gOne55 = Child.one(G55)
 const hOne55 = Child.one(H55)
 const gLinked55 = Child.linked(G55)
@@ -25,7 +25,7 @@ declare const kidsGH55: { readonly g: typeof gOne55 } | { readonly h: typeof hOn
 
 // 1. `UsedBy` reads children typed as a union of records through a homomorphic mapped type, which distributes,
 //    then indexes it by `keyof S` (the keys every member shares): with disjoint keys that is never, so nothing
-//    is used. The child g uses { cfg }, which the actor need not provide (scope.cfg is undefined), and a
+//    is used. The child g uses { cfg }, which the actor need not provide (provided.cfg is undefined), and a
 //    `provides` for it is refused as an unknown key.
 export const usedByUnion55 = (): void => {
   // @ts-expect-error g may be there, and uses { cfg }, which the actor does not provide
@@ -38,23 +38,23 @@ export const usedByUnionProvided55 = () => Actor.implement(Self55)({
   methods: { run: ({ succeed }) => [succeed(1)] }
 })
 
-// 2. `client` routing (`SlotFor`) of children typed as a union of records: its homomorphic mapped type distributes,
+// 2. `request` routing (`SlotFor`) of children typed as a union of records: its homomorphic mapped type distributes,
 //    so the key one member routes to counts though another member's g is linked, or a modes slot, which the
-//    runtime's `find` skips: the request reaches no child, and `client` gives `{ forget }` alone, not an output.
+//    runtime's `find` skips: the request reaches no child, and `request` gives `{ trigger }` alone, not an output.
 export const clientLinkedMember55 = () => Actor.implement(Self55)({
   children: kidsLinked55,
   startWith: { g: () => ({ s: "x" }) },
-  methods: { run: ({ client, succeed }) => {
+  methods: { run: ({ request, succeed }) => {
     // @ts-expect-error g may be linked: no child awaits the request, which is no output
-    const o: Out = client(G55)({ s: "x" })
+    const o: Out = request(G55)({ s: "x" })
     return [o, succeed(1)]
   } }
 })
 export const clientModesMember55 = () => Actor.implement(Self55)({
   children: kidsMethod55,
-  methods: { run: ({ client, succeed }) => {
+  methods: { run: ({ request, succeed }) => {
     // @ts-expect-error g may be a modes slot: no child awaits the request, which is no output
-    const o: Out = client(aid55).m({ s: "x" })
+    const o: Out = request(aid55).m({ s: "x" })
     return [o, succeed(1)]
   } }
 })
@@ -93,19 +93,19 @@ export const yieldedUnion55 = () => Actor.implement(Self55)({
   methods: { run: ({ succeed }) => [succeed(1)] }
 })
 
-// 5. `client(F)` of a definition typed as a union routes to a slot whose request signature is that union
-//    (`Child.request(d1, …)`): `Same` compares the two unions whole. The slot holds one member at runtime, d2
-//    may be the other (d1 is f55u, d2 g55u), and `client` then gives `{ forget }` alone. Decision 236 closed
-//    this for `client(id)` (`RefFromSlots`); the relay form (`Child.one(d1)`) is refused already.
+// 5. `request(F)` of a definition typed as a union routes to a slot whose request signature is that union
+//    (`Child.caller(d1, …)`): `Same` compares the two unions whole. The slot holds one member at runtime, d2
+//    may be the other (d1 is f55u, d2 g55u), and `request` then gives `{ trigger }` alone. Decision 236 closed
+//    this for `request(id)` (`RefFromSlots`); the relay form (`Child.one(d1)`) is refused already.
 const Fu55 = Fn.define("f55u", { argument: { s: Schema.String }, result: Schema.Number })
 const Gu55 = Fn.define("g55u", { argument: { s: Schema.String }, result: Schema.Number })
 declare const d1u55: Fn.Definition<Fn.SignatureOf<typeof Fu55> | Fn.SignatureOf<typeof Gu55>>
 declare const d2u55: Fn.Definition<Fn.SignatureOf<typeof Fu55> | Fn.SignatureOf<typeof Gu55>>
 export const clientUnionSlot55 = () => Actor.implement(Self55)({
-  children: { u: Child.one(Child.request(d1u55, {})) },
-  methods: { run: ({ client, succeed }) => {
+  children: { u: Child.one(Child.caller(d1u55, {})) },
+  methods: { run: ({ request, succeed }) => {
     // @ts-expect-error the slot may await f55u while d2 is g55u: the request may reach no child
-    const o: Out = client(d2u55)({ s: "x" })
+    const o: Out = request(d2u55)({ s: "x" })
     return [o, succeed(1)]
   } }
 })

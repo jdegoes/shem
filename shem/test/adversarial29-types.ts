@@ -21,7 +21,7 @@ const Cents29 = Schema.Number.pipe(Schema.decodeTo(Schema.Number, {
 }))
 const Ctr29 = Actor.define("ctr29", { methods: { add: { argument: { n: Schema.Number }, result: Schema.Number } } })
 const F29 = Fn.define("f29", { argument: Schema.Number, result: Schema.Number })
-export const implementationSchemasNeedingServices = () => {
+export const implementationSchemasRequiringServices = () => {
   const actor = Actor.implement(Ctr29)({
     // @ts-expect-error the state's Schema needs Rate29 to encode and decode, which Shem never provides
     state: Cents29,
@@ -29,9 +29,9 @@ export const implementationSchemasNeedingServices = () => {
     methods: { add: ({ argument, succeed }) => [succeed(argument.n)] }
   })
   // @ts-expect-error a Core decision's Schema needing Rate29: every decision is logged through it
-  const decided = Core.invocation(Ctr29.methods.add, { decision: Cents29, decide: () => 1 })
+  const decided = Core.callee(Ctr29.methods.add, { decision: Cents29, decide: () => 1 })
   // @ts-expect-error a request's emit Schema needing Rate29: its elements are logged through it
-  const emitting = Child.request(F29, { emit: Cents29 })
+  const emitting = Child.caller(F29, { emit: Cents29 })
   // @ts-expect-error an inline mode Schema needing Rate29: the mode's state is stored through it
   const modes = Child.modes({ counting: Cents29 })
   return [actor, decided, emitting, modes]

@@ -186,25 +186,25 @@ const box = Actor.implement(Box)({
     boom: () => { throw new Error("handler threw") },
     badOut: ({ state, succeed }) => ({ state: state + 100, do: [succeed(0.5)] }),
     badState: ({ state }) => ({ state: state + 0.5 }),
-    hang: Child.invocation(Box.methods.hang, {}),
+    hang: Child.callee(Box.methods.hang, {}),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)],
-    callFn: Child.invocation(Box.methods.callFn, {
+    callFn: Child.callee(Box.methods.callFn, {
       children: { f: Child.one(Fails) },
-      on: { start: ({ state, client }) => [client(Fails)({ how: state.how })], done: { f: ({ input, succeed }) => [succeed(said(input as Outcome0))] } }
+      on: { start: ({ state, request }) => [request(Fails)({ how: state.how })], done: { f: ({ input, succeed }) => [succeed(said(input as Outcome0))] } }
     }),
-    spawn: Child.invocation(Box.methods.spawn, {
+    spawn: Child.callee(Box.methods.spawn, {
       children: { mk: Child.one(Actor.create(Bad)), hi: Child.one(Bad.methods.hi) },
       on: {
         start: ({ state, call }) => [call("mk", { bad: state.bad })],
         done: {
-          mk: ({ input, client, succeed }) => input.ok ? [client(input.result).hi()] : [succeed(`created: ${said(input as Outcome0)}`)],
+          mk: ({ input, request, succeed }) => input.ok ? [request(input.result).hi()] : [succeed(`created: ${said(input as Outcome0)}`)],
           hi: ({ input, succeed }) => [succeed(`hi: ${said(input as Outcome0)}`)]
         }
       }
     }),
-    orphan: Child.invocation(Box.methods.orphan, {
+    orphan: Child.callee(Box.methods.orphan, {
       children: { hi: Child.one(Bad.methods.hi) },
-      on: { start: ({ client }) => [client(NEVER_MADE as never as Actor.Id<"ubad", typeof Bad>).hi()], done: { hi: ({ input, succeed }) => [succeed(`hi: ${said(input as Outcome0)}`)] } }
+      on: { start: ({ request }) => [request(NEVER_MADE as never as Actor.Id<"ubad", typeof Bad>).hi()], done: { hi: ({ input, succeed }) => [succeed(`hi: ${said(input as Outcome0)}`)] } }
     })
   }
 })
@@ -219,9 +219,9 @@ type Op =
   | { readonly op: "fn"; readonly how: How }
   | { readonly op: "spawn"; readonly bad: boolean }
   | { readonly op: "orphan" }
-  | { readonly op: "upsert"; readonly bad: boolean }
+  | { readonly op: "arg"; readonly bad: boolean }
   | { readonly op: "create"; readonly bad: boolean }
-  | { readonly op: "attachNever" }
+  | { readonly op: "fromIdNever" }
   | { readonly op: "interrupt" }
   | { readonly op: "restart" }
 const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
@@ -231,9 +231,9 @@ const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
   Arbitrary.map(elementOf(HOWS), (how): Op => ({ op: "fn", how })),
   Arbitrary.map(elementOf([false, true]), (bad): Op => ({ op: "spawn", bad })),
   Arbitrary.Constant<Op>({ op: "orphan" }),
-  Arbitrary.map(elementOf([false, true]), (bad): Op => ({ op: "upsert", bad })),
+  Arbitrary.map(elementOf([false, true]), (bad): Op => ({ op: "arg", bad })),
   Arbitrary.map(elementOf([false, true]), (bad): Op => ({ op: "create", bad })),
-  Arbitrary.Constant<Op>({ op: "attachNever" }),
+  Arbitrary.Constant<Op>({ op: "fromIdNever" }),
   Arbitrary.Constant<Op>({ op: "interrupt" }),
   Arbitrary.Constant<Op>({ op: "restart" }))
 const sequences = Arbitrary.array(opArb, { minLength: 1, maxLength: 10 })
@@ -249,8 +249,8 @@ const expected = (ops: ReadonlyArray<Op>): ReadonlyArray<string> => {
       case "fn": return o.how === "ok" ? "ok 1" : o.how === "fail" ? 'error "nope"' : "defect"
       case "spawn": return `ok ${JSON.stringify(o.bad ? "hi: interrupted" : 'hi: ok "hi"')}`
       case "orphan": return `ok ${JSON.stringify("hi: interrupted")}`
-      case "upsert": case "create": return o.bad ? "interrupted" : 'ok "hi"'
-      case "attachNever": return "defect"
+      case "arg": case "create": return o.bad ? "interrupted" : 'ok "hi"'
+      case "fromIdNever": return "defect"
       case "interrupt": return "open 0"
       case "restart": return "restarted"
     }
@@ -284,9 +284,9 @@ const clientRun = (inCtx: <A>(e: Effect.Effect<A, unknown, any>) => Effect.Effec
     case "spawn": return on((b) => b.spawn!({ bad: o.bad }))
     case "orphan": return on((b) => b.orphan!())
     case "fn": return timed(inCtx(Fn.client(Fails)({ how: o.how })))
-    case "upsert": return timed(inCtx(Actor.client(Bad)({ bad: o.bad }).hi()))
+    case "arg": return timed(inCtx(Actor.client(Bad)({ bad: o.bad }).hi()))
     case "create": return offers.create ? timed(inCtx(Effect.flatMap(Actor.create(Bad)({ bad: o.bad }), (c) => c.hi()))) : Effect.succeed(SKIP)
-    case "attachNever": return timed(inCtx(Actor.attach(Bad)(NEVER_MADE as never).hi()))
+    case "fromIdNever": return timed(inCtx(Actor.fromId(Bad)(NEVER_MADE as never).hi()))
     case "interrupt": return Effect.gen(function* () {
       const b = yield* boxC()
       const f = yield* Effect.forkChild(b.hang!())

@@ -1,5 +1,5 @@
 import { Harness, Model, Workspace } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 import { Layer } from "effect"
 import { alarm, counter, desk, job, price, ticker, work } from "./app.js"
 
@@ -9,8 +9,8 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
   : { text: `heard: ${a.messages.length}` })
 /** A harness with a workspace: `Workspace.files` keeps the files in the
  *  workspace object's storage (a Worker has no filesystem or shell). */
-const scribe = Harness.native({ as: Harness.named("scribe"), contextFiles: [] })
-const { ShemActor, worker } = serve({ actors: [counter, desk, alarm, ticker, job, Harness.native({ workspaceTools: false }), scribe, Workspace.files],
+const scribe = Harness.loop({ as: Harness.named("scribe"), contextFiles: [] })
+const { ShemActor, worker } = host({ actors: [counter, desk, alarm, ticker, job, Harness.loop({ workspaceTools: false }), scribe, Workspace.files],
   functions: Layer.mergeAll(price, work, model) })
 export { ShemActor }
 export default worker

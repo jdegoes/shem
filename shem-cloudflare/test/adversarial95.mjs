@@ -11,12 +11,12 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Count = Actor.define("count95cf", { methods: { count: { result: Schema.Number }, bump: {} } })
 const count = Actor.implement(Count)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const Padded = Actor.define("padded95cf", { make: { pad: Schema.String }, methods: { ping: { result: Schema.Number } } })
 const padded = Actor.implement(Padded)({ methods: { ping: ({ succeed }) => [succeed(1)] } })
-const served = serve({ actors: [count, padded] })
+const hosted = host({ actors: [count, padded] })
 // What V8's serializer (the structured clone a Durable Object's storage writes) takes for a JSON-like value, in bytes
 // (as test/adversarial94.mjs, which checks it against Node's own v8.serialize)
 const varint = (n) => { let b = 1; while (n >= 128) { n = Math.floor(n / 128); b++ } return b }
@@ -54,7 +54,7 @@ const limitedStorage = (storage) => new Proxy(storage, { get: (t, k) => {
   if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(limitedStorage(txn)), ...r)
   return v.bind(t)
 } })
-export class ShemActor extends served.ShemActor {
+export class ShemActor extends hosted.ShemActor {
   constructor(state, env) {
     const s = env.KV_LIMITS === "1" ? limitedStorage(state.storage) : state.storage
     super(new Proxy(state, { get: (t, k) => k === "storage" ? s : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env)
@@ -70,7 +70,7 @@ export class ShemActor extends served.ShemActor {
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname
-    if (path !== "/seed" && path !== "/deliver") return served.worker.fetch(request, env)
+    if (path !== "/seed" && path !== "/deliver") return hosted.worker.fetch(request, env)
     const body = await request.json()
     return env.SHEM.get(env.SHEM.idFromName(body.name)).fetch(\`https://shem\${path}\`, { method: "POST", body: JSON.stringify(body) })
   }
@@ -101,17 +101,17 @@ const answer = async (mf, path, body, ms = 20000) => {
 // But it reads the old key only where it is at most 2 KiB (`MAX_KEY_BYTES`, KV-backed objects' key limit): a
 // SQLite-backed object (Cloudflare's default backend, the only one on Workers Free) takes keys of up to 8 MB with their
 // value (https://developers.cloudflare.com/durable-objects/platform/limits/), so before pass 94 it stored the old key
-// for a sender whose name was over 2 KiB (a long upsert key, the case decision 277 names), and that record is now
+// for a sender whose name was over 2 KiB (a long argument key, the case decision 277 names), and that record is now
 // ignored. A sender restored after the upgrade re-sends what it had not seen go (its stored outbox, same numbers), and
 // the receiver applies a wire it had already applied: here a bump numbered 5, recorded as applied under the old key,
 // is applied again.
 const sqlite = make(true)
 try {
   await check("ADV95-CF1 a SQLite-backed object's old from: key over 2 KiB (stored before pass 94) still drops a wire it applied", async () => {
-    const name = "count95cf/upsert:"
-    const count = () => answer(sqlite, `/count95cf/${encodeURIComponent("upsert:")}/count`, "")
+    const name = "count95cf/arg:"
+    const count = () => answer(sqlite, `/count95cf/${encodeURIComponent("arg:")}/count`, "")
     assert.equal(await count(), "200 0")
-    const sender = "old95cf/upsert:" + JSON.stringify({ pad: "y".repeat(3000) })
+    const sender = "old95cf/arg:" + JSON.stringify({ pad: "y".repeat(3000) })
     await sqlite.dispatchFetch("http://shem/seed", { method: "POST", body: JSON.stringify({ name, entries: { [`from:${sender}`]: 5 } }) })
     const bump = { t: "invoke", handle: "h5", method: "bump", argument: null, key: "h5", replyTo: { kind: "client", id: "nobody-h5" } }
     await sqlite.dispatchFetch("http://shem/deliver", { method: "POST", body: JSON.stringify({ name, wire: bump, from: sender, seq: 5 }) })
@@ -120,25 +120,25 @@ try {
 } finally { await sqlite.dispose() }
 
 // ADV95-CF2: every wire's write stores the object's name whole (`entries.name = name` in `deliver`), and that name is
-// `<actor>/<key>`, the key an upsert's constructor argument as JSON. Decision 277 bounded every other value (snapshot
+// `<actor>/<key>`, the key an argument key's constructor argument as JSON. Decision 277 bounded every other value (snapshot
 // and wire chunks of 60,000 characters, a sender's name hashed), but not this one: on a KV-backed object, whose values
 // serialize to at most 128 KiB (https://developers.cloudflare.com/durable-objects/api/storage-api/), an actor whose
 // constructor argument is over 128 KiB (a harness's `instructions`, say: its key is
-// `upsert:{"instructions":...,"workspace":...}`) has every write refused, so each of its invocations is dropped and
+// `arg:{"instructions":...,"workspace":...}`) has every write refused, so each of its invocations is dropped and
 // answered interrupted. (The same actor with a 1 KiB argument answers.)
 const kv = make(false)
 try {
-  await check("ADV95-CF2 an actor whose upsert key is over 128 KiB answers on a KV-backed object (its name is a stored value)", async () => {
-    const call = (pad) => answer(kv, "/call", JSON.stringify({ actor: "padded95cf", key: "upsert:" + JSON.stringify({ pad }), method: "ping" }))
+  await check("ADV95-CF2 an actor whose argument key is over 128 KiB answers on a KV-backed object (its name is a stored value)", async () => {
+    const call = (pad) => answer(kv, "/call", JSON.stringify({ actor: "padded95cf", key: "arg:" + JSON.stringify({ pad }), method: "ping" }))
     assert.equal(await call("x".repeat(1000)), `200 {"_tag":"Success","value":1}`, "the control: a 1 KiB key answers")
     assert.equal(await call("x".repeat(140000)), `200 {"_tag":"Success","value":1}`)
   })
   // ADV95-CF3 (CF1's fix on a KV-backed object): the old from: key, tried whatever its length, is refused by a
   // KV-backed object's storage when over 2 KiB; that refusal is nothing stored, and the wire is applied once.
   await check("ADV95-CF3 a KV-backed object applies, once, a wire from a sender whose old from: key it would refuse", async () => {
-    const name = "count95cf/upsert:"
-    const count = () => answer(kv, `/count95cf/${encodeURIComponent("upsert:")}/count`, "")
-    const sender = "long95cf/upsert:" + JSON.stringify({ pad: "z".repeat(3000) })
+    const name = "count95cf/arg:"
+    const count = () => answer(kv, `/count95cf/${encodeURIComponent("arg:")}/count`, "")
+    const sender = "long95cf/arg:" + JSON.stringify({ pad: "z".repeat(3000) })
     const bump = { t: "invoke", handle: "k1", method: "bump", argument: null, key: "k1", replyTo: { kind: "client", id: "nobody-k1" } }
     const n0 = Number((await count()).split(" ")[1])
     for (let i = 0; i < 2; i++) await kv.dispatchFetch("http://shem/deliver", { method: "POST", body: JSON.stringify({ name, wire: bump, from: sender, seq: 1 }) })

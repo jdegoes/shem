@@ -22,8 +22,8 @@ type Label = Fn.SignatureOf<typeof Approver.methods.label>
 type LooseApprove = { readonly name: "approve"; readonly owner: "approver7"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly yields: unknown; readonly receives: unknown }
 export const widenedHandles = () => Actor.implement(Approver)({
   methods: {
-    approve: Child.invocation(Approver.methods.approve, {}),
-    label: Child.invocation(Approver.methods.label, {}),
+    approve: Child.callee(Approver.methods.approve, {}),
+    label: Child.callee(Approver.methods.label, {}),
     decide: ({ serving, succeedFor, failFor }) => {
       // (decision 189: a handle holds its signature invariantly, so neither widening compiles, and a
       // handle typed by several methods at once is refused by the operations)
@@ -45,7 +45,7 @@ export const widenedHandles = () => Actor.implement(Approver)({
 //    definition of that name meets it, so hosting another "clock7" (whose
 //    wait takes { n } and answers a number) satisfies a toolkit built from
 //    Clock's wait. The handlers do not check the definition at runtime
-//    either (`Actor.attach` does, through `sameDefinition`).
+//    either (`Actor.fromId` does, through `sameDefinition`).
 const Clock = Actor.define("clock7", { methods: { wait: { result: Schema.String } } })
 const Clock2 = Actor.define("clock7", { methods: { wait: { argument: { n: Schema.Number }, result: Schema.Number } } })
 const clock2 = Actor.implement(Clock2)({ methods: { wait: ({ succeed, argument }) => [succeed(argument.n)] } })
@@ -56,8 +56,8 @@ export const toolkitOtherDefinition = (clock: Actor.Id<"clock7", typeof Clock>) 
   return layer
 }
 
-// 3. Decision 188 routes `client` requests by signature in the types
-//    (`SlotFor`/`Same`), but the runtime (`clientFor`'s `find`) still routes
+// 3. Decision 188 routes `request` requests by signature in the types
+//    (`SlotFor`/`Same`), but the runtime (`requestFor`'s `find`) still routes
 //    by owner and name, to the first such child: with children for B1's m and
 //    B2's m (one name, two signatures), the types send the request below to
 //    m2 (B2's), while the runtime calls m1, encoding { s } with B1's Schema
@@ -69,14 +69,14 @@ const P2 = Fn.define("price7", { argument: { sku: Schema.Number }, result: Schem
 const Root3 = Actor.define("root7c", { methods: { go: { result: Schema.String } } })
 export const routedByNameAtRuntime = () => Actor.implement(Root3)({
   methods: {
-    go: Child.invocation(Root3.methods.go, {
+    go: Child.callee(Root3.methods.go, {
       children: { m1: Child.one(B1.methods.m), m2: Child.one(B2.methods.m), p1: Child.one(P1), p2: Child.one(P2) },
       on: {
-        start: ({ client }) => {
+        start: ({ request }) => {
           // (decision 193: such children are refused when the node is built, a check in the types
           // being undecidable in generic helpers; each request below then goes to its own child)
-          const toActor: Out = client(Actor.upsert(B2)()).m({ s: "x" })
-          const toFunction: Out = client(P2)({ sku: 1 })
+          const toActor: Out = request(Actor.idFor(B2)()).m({ s: "x" })
+          const toFunction: Out = request(P2)({ sku: 1 })
           return [toActor, toFunction]
         },
         done: { m2: ({ input, succeed }) => [succeed(input.ok ? input.result : "")] }
@@ -105,9 +105,9 @@ export const receiptOfAnotherDefinition = (stored: unknown) => Effect.gen(functi
 //    called hosted twice; in the other order it passes. (Decision 188 skips
 //    such names for tool lists; memory and Cluster check hosting at runtime.)
 export const hostNamedAtRuntime = (name: string) => [
-  ShemProvider.host(Harness.native(), Harness.native({ as: Harness.named(name) })),   // accepted
+  ShemProvider.host(Harness.loop(), Harness.loop({ as: Harness.named(name) })),   // accepted
   // rejects a correct program: the same two harnesses, in the other order
-  ShemProvider.host(Harness.native({ as: Harness.named(name) }), Harness.native())
+  ShemProvider.host(Harness.loop({ as: Harness.named(name) }), Harness.loop())
 ]
 
 // 6. An implementation of a definition whose name is a type parameter is not
@@ -120,12 +120,12 @@ export const hostGenericActor = <const N extends `counter.${string}`>(name: N) =
   // rejects a correct program: hosting an implementation of D
   return ShemProvider.host(Actor.implement(D)({ methods: { get: ({ succeed }) => [succeed(1)] } }))
 }
-// rejects a correct program: hosting a native harness under a generic name
-export const hostGenericHarness = <const N extends `reviewer.${string}`>(name: N) => ShemProvider.host(Harness.native({ as: Harness.named(name) }))
+// rejects a correct program: hosting a loop harness under a generic name
+export const hostGenericHarness = <const N extends `reviewer.${string}`>(name: N) => ShemProvider.host(Harness.loop({ as: Harness.named(name) }))
 
 // 7. Decision 188 lets a generic helper call `Fn.define`, but its result is
 //    `Reserved<N, Fn<…>>`, a conditional type deferred while N is a type
-//    parameter: `remote` (and `publish`) then provide
+//    parameter: `remote` (and `register`) then provide
 //    `FnAvailableOfDef<Reserved<…>>`, which does not discharge the
 //    `Fn.Available` the client needs.
 export const remoteGenericFunction = <const N extends `price.${string}`>(name: N) => {

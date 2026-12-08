@@ -102,7 +102,7 @@ const adv5 = Effect.promise(async () => {
 // ---------------------------------------------------------------- ADV102-6
 // `Fn.implement(F)(run, { timeout })` takes any `timeout` and applies it on each call (Policy.apply,
 // `Effect.timeoutOption`): NaN (or a negative number, or `{}`) is read as no time at all, so every call ends interrupted
-// at once, with nothing said; "nope" or null dies on every call. `Harness.native` refuses a `maxTurns` that is no turn
+// at once, with nothing said; "nope" or null dies on every call. `Harness.loop` refuses a `maxSteps` that is no turn
 // limit and `Budget.memory` a limit that is no count (decisions 278, 280); a timeout that is no duration should be
 // refused when the implementation is built (the options property).
 const Slow = Fn.define("adv102slow", { result: Schema.Number })
@@ -116,29 +116,29 @@ const adv6 = Effect.gen(function* () {
 // ---------------------------------------------------------------- ADV102-7
 // Option objects are read key by key and never checked for keys they do not read. A misspelled key in an object
 // literal is a compile error, but one in a variable (or built by a helper) passes TypeScript's excess-key check and is
-// silently ignored at run time: `Harness.native({ maxTurn: 2 })` runs 16 turns, `Fn.implement`'s `{ timeot }` never
-// times out, `Model.withBudget({ resourc, perTurn })` spends nothing, and `Http.provider`'s `{ fetchh }` or
+// silently ignored at run time: `Harness.loop({ maxStep: 2 })` runs 16 turns, `Fn.implement`'s `{ timeot }` never
+// times out, `Model.withBudget({ resourc, perStep })` spends nothing, and `Http.provider`'s `{ fetchh }` or
 // `{ header }` falls back to the global fetch or sends no headers. Decision 263 refuses a reaction's misspelled key at
 // run time for this reason; these should be refused when built (the options property).
 const Ping = Fn.define("adv102ping", { result: Schema.Number })
 const adv7 = Effect.gen(function* () {
   const unread: Array<string> = []
-  // Harness.native
-  const nativeOptions = { tools: [Ping], workspaceTools: false as const, maxTurn: 2 }
-  if (refusal(() => Harness.native(nativeOptions)) === undefined) unread.push("Harness.native's maxTurn")
+  // Harness.loop
+  const nativeOptions = { tools: [Ping], workspaceTools: false as const, maxStep: 2 }
+  if (refusal(() => Harness.loop(nativeOptions)) === undefined) unread.push("Harness.loop's maxStep")
   // Fn.implement's policy
   const policy = { timeot: "1 millis" }
   if (refusal(() => Fn.implement(Ping)(() => Effect.succeed(1), policy as never)) === undefined) unread.push("Fn.implement's timeot")
-  // Model.withBudget: refused when applied, or what a turn does with it
-  const budgetOptions = { resourc: "turns", perTurn: 5 }
+  // Model.withBudget: refused when applied, or what a step does with it
+  const budgetOptions = { resourc: "steps", perStep: 5 }
   const budgetRefused = refusal(() => Model.withBudget(budgetOptions as never))
   const turned = budgetRefused !== undefined ? Exit.fail("refused") : yield* Effect.exit(Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     return yield* Ch.runDrain(h.prompt({ text: "go" }))
-  }).pipe(Effect.provide(ShemProvider.host(Harness.native({ workspaceTools: false })).pipe(
-    Layer.provide(Model.scripted(() => ({ text: "hi" })).pipe(Model.withBudget(budgetOptions as never), Layer.provide(Budget.memory({ turns: 1 })))),
+  }).pipe(Effect.provide(ShemProvider.host(Harness.loop({ workspaceTools: false })).pipe(
+    Layer.provide(Model.scripted(() => ({ text: "hi" })).pipe(Model.withBudget(budgetOptions as never), Layer.provide(Budget.memory({ steps: 1 })))),
     Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))), Effect.scoped))
-  if (Exit.isSuccess(turned)) unread.push("Model.withBudget's resourc (a turn of 5 against a limit of 1 ran)")
+  if (Exit.isSuccess(turned)) unread.push("Model.withBudget's resourc (a step of 5 against a limit of 1 ran)")
   // Http.provider
   const providerOptions = { fetchh: fetch }
   if (refusal(() => Http.provider("http://shem.invalid", providerOptions as never)) === undefined) unread.push("Http.provider's fetchh")
@@ -146,18 +146,18 @@ const adv7 = Effect.gen(function* () {
 }) as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV102-8
-// A client's `schedule(at)` with an Invalid Date runs the call at once: an actor's (launch.ts, `at.getTime() >
+// A client's `triggerAt(at)` with an Invalid Date runs the call at once: an actor's (launch.ts, `at.getTime() >
 // Date.now()` is false for NaN, so it is sent as a trigger) and a function's (`Math.max(0, NaN)` is NaN, not over 0,
 // so no delay). A time that is no time should be refused, as a sleep of NaN is defined (decision 191) and a date past
-// 2189 never fires (the guide); here the scheduled call happened (the options property).
+// 2189 never fires (the guide); here the call triggered at a time happened (the options property).
 const Ticks = Actor.define("adv102ticks", { methods: { tick: {}, count: { result: Schema.Number } } })
 const ticks = Actor.implement(Ticks)({ state: Schema.Number, init: () => 0, methods: { tick: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const adv8 = Effect.gen(function* () {
   const t = Actor.client(Ticks)()
-  const scheduled = yield* Effect.exit(t.tick.schedule(new Date(Number.NaN)))
-  if (Exit.isFailure(scheduled)) return
+  const sent = yield* Effect.exit(t.tick.triggerAt(new Date(Number.NaN)))
+  if (Exit.isFailure(sent)) return
   yield* Effect.sleep("100 millis")
-  assert.equal(yield* t.count(), 0, "a call scheduled at an Invalid Date was accepted and ran at once")
+  assert.equal(yield* t.count(), 0, "a call triggered at an Invalid Date was accepted and ran at once")
 }).pipe(Effect.provide(ShemProvider.host(ticks).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))) as Effect.Effect<void, unknown, never>
 
 Effect.runPromise(Effect.gen(function* () {
@@ -167,6 +167,6 @@ Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV102-4 a name holding a lone surrogate (no URL spelling) is refused by define, or reached through Http.provider", adv4)
   yield* check("ADV102-5 Http.mounted refuses a prefix with an encoded dot segment, or can be reached under it", adv5)
   yield* check("ADV102-6 Fn.implement refuses a timeout that is no duration (NaN interrupted every call at once)", adv6)
-  yield* check("ADV102-7 misspelled option keys (Harness.native, Fn.implement's policy, Model.withBudget, Http.provider) are refused, not ignored", adv7)
-  yield* check("ADV102-8 a client's schedule refuses an Invalid Date (it ran the call at once)", adv8)
+  yield* check("ADV102-7 misspelled option keys (Harness.loop, Fn.implement's policy, Model.withBudget, Http.provider) are refused, not ignored", adv7)
+  yield* check("ADV102-8 a client's triggerAt refuses an Invalid Date (it ran the call at once)", adv8)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

@@ -33,7 +33,7 @@ const storeOf = (listed: boolean, faults: { readonly refuse?: (k: string) => boo
 // ---------------------------------------------------------------- ADV111-1
 // A trigger from Effect code whose turn the store refused was acknowledged (the trigger succeeded) and held only in
 // memory for a retry: a restart before the retry lost it (G1). `LocalSystem.fire` (internal/local.ts) queued the
-// invocation without storing it; it now goes as a forgotten request does, kept in the store until its actor applies it.
+// invocation without storing it; it now goes as a triggered request does, kept in the store until its actor applies it.
 const T1 = Actor.define("adv111t1", { methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
 const t1 = Actor.implement(T1)({
   state: Schema.Number, init: () => 0,
@@ -73,7 +73,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
 const S2 = Actor.define("adv111s2", { methods: { sum: { receives: Schema.Number, result: Schema.Number } } })
 const s2 = Actor.implement(S2)({
   methods: {
-    sum: Child.invocation(S2.methods.sum, {
+    sum: Child.callee(S2.methods.sum, {
       state: Schema.Number, init: () => 0,
       on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
     })
@@ -83,10 +83,10 @@ const A2 = Actor.define("adv111a2", { methods: { go: {}, result: { result: Schem
 const a2 = Actor.implement(A2)({
   state: Schema.Number, init: () => -1,
   methods: {
-    go: Child.invocation(A2.methods.go, {
+    go: Child.callee(A2.methods.go, {
       children: { s: Child.one(S2.methods.sum), t: Child.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.upsert(S2)()), call("t", { millis: 80 })],
+        start: ({ call }) => [call("s", undefined, Actor.idFor(S2)()), call("t", { millis: 80 })],
         done: {
           t: ({ children, send }) => children.s ? [send(children.s, 5), send(children.s, 2), send(children.s, 0)] : [],
           s: ({ input, succeed }) => input.ok ? [succeed()] : []
@@ -95,7 +95,7 @@ const a2 = Actor.implement(A2)({
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ input }) => ({ state: input.ok ? 1 : 0 }) } }
+  on: { ended: { go: ({ input }) => ({ state: input.ok ? 1 : 0 }) } }
 })
 const adv2 = (listed: boolean, die: boolean) => silently(Effect.gen(function* () {
   // (the process dies just after the snapshot of A's turn that sends the elements lands: every later write is lost)
@@ -131,7 +131,7 @@ const A3 = Actor.define("adv111a3", { methods: { go: { result: Schema.Number }, 
 const a3 = Actor.implement(A3)({
   state: Schema.Number, init: () => -1,
   methods: {
-    go: Child.invocation(A3.methods.go, {
+    go: Child.callee(A3.methods.go, {
       children: { s: Child.one(Sum3), t: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("s", undefined), call("t", { millis: 80 })],
@@ -143,7 +143,7 @@ const a3 = Actor.implement(A3)({
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { served: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
 })
 const adv3 = (listed: boolean, die: boolean) => silently(Effect.gen(function* () {
   const st = { dieAfterA: false, dead: false }

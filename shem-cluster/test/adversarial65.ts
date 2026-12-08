@@ -30,15 +30,15 @@ const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++
 const Tick = Actor.define("adv65tick", { methods: { count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
 const tick = Actor.implement(Tick)({
   methods: {
-    count: Child.invocation(Tick.methods.count, {
+    count: Child.callee(Tick.methods.count, {
       state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
       init: ({ to, gap }) => ({ to, gap, n: 0 }),
       children: { t: Child.one(Nap) },
       on: {
-        start: ({ state, emit, client }) => ({ state: { ...state, n: 1 }, do: [emit(1), client(Nap)({ millis: state.gap })] }),
+        start: ({ state, emit, request }) => ({ state: { ...state, n: 1 }, do: [emit(1), request(Nap)({ millis: state.gap })] }),
         done: {
-          t: ({ state, emit, client, succeed }) => state.n >= state.to ? [succeed("done")]
-            : { state: { ...state, n: state.n + 1 }, do: [emit(state.n + 1), client(Nap)({ millis: state.gap })] }
+          t: ({ state, emit, request, succeed }) => state.n >= state.to ? [succeed("done")]
+            : { state: { ...state, n: state.n + 1 }, do: [emit(state.n + 1), request(Nap)({ millis: state.gap })] }
         }
       }
     })

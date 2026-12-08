@@ -11,7 +11,7 @@
  * Both are ordinary functions, implemented with `Fn.implement` and hosted beside the actor on any provider; their
  * answers come back as any request's do, logged, so a restart replays them. While one runs, the call is parked
  * (decision 348); the implementation sees nothing of it: its state, children and `serving` are its own, and it hears
- * by `on.served` only invocations it parked itself.
+ * by `on.ended` only invocations it parked itself.
  *
  * Laws: the identity functions (`before` answering its argument, `after` answering the outcome) change nothing; an
  * implementation intercepted twice runs the outer `before` first and the outer `after` last.
@@ -146,7 +146,7 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
   }
   const invoked = (m: string, key: string, argument: unknown) => ({ _tag: "Invoked", method: m, key, argument, caller: { id: key } })
   const innerDecide = (ctx: Record<string, unknown>, input: unknown) => inner.decide({ ...innerCtx(ctx), input } as never)
-  const innerEffects = (ctx: Record<string, unknown>, dd: unknown): ReadonlyArray<Out> => inner.effects?.({ ...innerCtx(ctx), decision: dd, ...ops } as never) ?? []
+  const innerOutputs = (ctx: Record<string, unknown>, dd: unknown): ReadonlyArray<Out> => inner.outputs?.({ ...innerCtx(ctx), decision: dd, ...ops } as never) ?? []
   const handleOf = (o: Out): string | undefined => (o as { _tag: string; handle?: { id: string } })._tag === "End" ? (o as { handle?: { id: string } }).handle?.id : undefined
   const exitOf = (o: Out): Exit => (o as unknown as { exit: Exit }).exit
   /** The calls `outs` answer that this interception's `after` answers in their place: their keys and outcomes. */
@@ -200,7 +200,7 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
       }
       return { k: "answer", m, key, exit }
     }
-    if (i._tag === "Served" && intercepted(i["method"] as string)) {
+    if (i._tag === "Ended" && intercepted(i["method"] as string)) {
       const m = i["method"] as string, key = i["key"] as string, ph = phaseOf(s, m, key)
       if (ph !== undefined && ph.p !== "method") return { k: "cancel", m, key }
     }
@@ -218,7 +218,7 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
     const capture = (s: Wrapped, x: unknown): Wrapped => {
       if (x === undefined) return s
       let out = s
-      for (const c of captured(st, innerEffects(ctx, x))) out = setPhase(out, c.m, c.key, { p: "after" })
+      for (const c of captured(st, innerOutputs(ctx, x))) out = setPhase(out, c.m, c.key, { p: "after" })
       return out
     }
     switch (dd.k) {
@@ -226,13 +226,13 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
         let s = capture(withInner(dd.d), dd.d)
         // an invocation it parked ended by its caller: no longer held
         const i = (ctx as { input?: Record<string, unknown> }).input
-        if (i?.["_tag"] === "Served") s = setPhase(s, i["method"] as string, i["key"] as string, undefined)
+        if (i?.["_tag"] === "Ended") s = setPhase(s, i["method"] as string, i["key"] as string, undefined)
         return s
       }
       case "before": return setPhase(st, dd.m, dd.key, { p: "before" })
       case "run": {
         let s = withInner(dd.d)
-        const outs = dd.d === undefined ? [] : innerEffects(ctx, dd.d)
+        const outs = dd.d === undefined ? [] : innerOutputs(ctx, dd.d)
         const r = runOutcome(dd, outs)
         const hasAfter = specs[dd.m]!.after !== undefined
         s = setPhase(s, dd.m, dd.key, !hasAfter ? undefined : r.exit !== undefined && r.exit._tag !== "Interrupt" ? { p: "after" } : r.exit === undefined ? { p: "method", argument: dd.argument } : undefined)
@@ -243,7 +243,7 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
     }
   }
 
-  const effects = (ctx: Record<string, unknown> & { decision: Decision }): ReadonlyArray<Out> => {
+  const outputs = (ctx: Record<string, unknown> & { decision: Decision }): ReadonlyArray<Out> => {
     const dd = ctx.decision
     const s = ctx["state"] as Wrapped
     const route = (outs: ReadonlyArray<Out>, except?: string): Array<Out> => {
@@ -252,11 +252,11 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
     }
     switch (dd.k) {
       case "inner": {
-        return route(innerEffects(ctx, dd.d))
+        return route(innerOutputs(ctx, dd.d))
       }
       case "before": return [ops.call(slot("before", dd.m), specs[dd.m]!.sum ? { _tag: dd.m, argument: dd.argument } : dd.argument, { key: dd.key } as never), parkOut()]
       case "run": {
-        const outs = dd.d === undefined ? [] : innerEffects(ctx, dd.d)
+        const outs = dd.d === undefined ? [] : innerOutputs(ctx, dd.d)
         const r = runOutcome(dd, outs)
         const hasAfter = specs[dd.m]!.after !== undefined
         // its own end: to after, or as it is; a park: kept in the turn that received the call (else parked already)
@@ -311,7 +311,7 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
     init: (input: never) => ({ inner: inner.init ? inner.init(input) : null, own: {} }),
     ...(startWith ? { startWith } : {}),
     ...(inner.provides ? { provides: (ctx: Record<string, unknown>) => inner.provides!(innerCtx(ctx) as never) } : {}),
-    decide, evolve, effects
+    decide, evolve, outputs
   }
   // the definition it implements, as `Actor.implement` marks it (not enumerable: a spread drops it)
   for (const k of Object.getOwnPropertySymbols(inner)) Object.defineProperty(out, k, { value: inner[k], enumerable: false })

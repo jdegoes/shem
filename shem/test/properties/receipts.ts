@@ -44,9 +44,9 @@ const r = Actor.implement(R)({
   state: Schema.Number, init: () => 0,
   methods: {
     one: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
-    later: Child.invocation(R.methods.later, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ call }) => [call("t", { millis: 30 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
-    timed: Child.invocation(R.methods.timed, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 400 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
-    burst: Child.invocation(R.methods.burst, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] } }),
+    later: Child.callee(R.methods.later, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ call }) => [call("t", { millis: 30 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
+    timed: Child.callee(R.methods.timed, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 400 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
+    burst: Child.callee(R.methods.burst, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] } }),
     total: ({ state, succeed }) => [succeed(state)]
   }
 })
@@ -87,7 +87,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     type Hear = (ctx: typeof ctx1) => Effect.Effect<Heard, unknown>
     const one = (v: unknown): Heard => ({ elements: [], value: v })
     const many = (es: ReadonlyArray<number>): Heard => ({ elements: es, value: undefined })
-    const submitted: Effect.Effect<Hear, unknown, Actor.ClientNeeds<typeof R>> =
+    const submitted: Effect.Effect<Hear, unknown, Actor.ClientRequirements<typeof R>> =
       cs.method === "one value, one turn" ? Effect.map(c1.one.submit({ by: 5 }), (x): Hear => (ctx) => Effect.provide(Effect.map(Effect.flatMap(Invocation.attach(R)(x), (call) => call), one), ctx))
       : cs.method === "one value, after a timer" ? Effect.map(c1.later.submit(), (x): Hear => (ctx) => Effect.provide(Effect.map(Effect.flatMap(Invocation.attach(R)(x), (call) => call), one), ctx))
       : cs.method === "a stream, a timer between" ? Effect.map(c1.timed.submit(), (x): Hear => (ctx) => Effect.provide(Effect.map(Effect.flatMap(Invocation.attach(R)(x), (call) => Ch.runCollect(call)), many), ctx))

@@ -11,7 +11,7 @@
  *
  * The paths: client calls, triggers, the message form and a submitted
  * receipt, `Http.handler` (encoded body, no body, `null`), `Http.provider`
- * in front of `Http.handler`, a native harness's tools (`Model.scripted`
+ * in front of `Http.handler`, a loop harness's tools (`Model.scripted`
  * sending the params), `Fn.toolkit`'s handlers, `Mcp.serve` → `Mcp.tools`,
  * and a one-turn method that never calls `succeed` (auto-end), where its
  * result has a void member.
@@ -147,7 +147,7 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
       ...(leaveOut ? [["no body", undefined] as const] : []), ...(typed.voidish ? [["null body", "null"] as const] : [])]
     for (const [b, body] of bodies) {
       yield* path(`Http.handler fn, ${b}`, "fn", Effect.orDie(Effect.tryPromise(() => Effect.runPromise(post(`/fn/${F.name}`, body)))))
-      yield* path(`Http.handler method, ${b}`, "method", Effect.orDie(Effect.tryPromise(() => Effect.runPromise(post(`/${M.name}/${encodeURIComponent("upsert:")}/m`, body)))))
+      yield* path(`Http.handler method, ${b}`, "method", Effect.orDie(Effect.tryPromise(() => Effect.runPromise(post(`/${M.name}/${encodeURIComponent("arg:")}/m`, body)))))
     }
     const remote = ShemProvider.remote({ actors: [M], functions: [F] } as never).pipe(Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })))
     yield* Effect.scoped(Effect.gen(function* () {
@@ -162,7 +162,7 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
     }))
 
     // tools: Fn.toolkit's handlers
-    const id = Actor.upsert(M)()
+    const id = Actor.idFor(M)()
     const tk = Fn.toolkit(F as never, Actor.tool(M.methods.m as never, { to: id as never, name: "mt" }) as never)
     yield* Effect.scoped(Effect.gen(function* () {
       const hctx = yield* Layer.build(Layer.provide(tk.handlers as Layer.Layer<never, never, never>, Layer.succeedContext(ctx)) as Layer.Layer<never>)
@@ -189,14 +189,14 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
     }).pipe(Effect.catchCause((cause) => Effect.sync(() => { out["MCP fn tool"] = { got: { failed: `the MCP round trip could not be set up: ${String(cause).split("\n")[0]}` } } }))))
   }))
 
-  // tools: a native harness (its model scripted to call both tools)
+  // tools: a loop harness (its model scripted to call both tools)
   for (const left of leaveOut ? [false, true] : [false]) {
     const lo = left ? ", left out" : ""
     const params = paramsOf(left)
     const scripted = Model.scripted((t) => t.messages.some((m) => m.role === "tool") ? { text: "done" }
       : { text: "", calls: [{ id: "f", name: F.name, params: params as never }, { id: "m", name: "mt", params: params as never }] })
     const env = Layer.mergeAll(
-      ShemProvider.host(Harness.native({ tools: [F as never, Actor.tool(M.methods.m as never, { to: Actor.upsert(M)() as never, name: "mt" })], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, fnLayer))),
+      ShemProvider.host(Harness.loop({ tools: [F as never, Actor.tool(M.methods.m as never, { to: Actor.idFor(M)() as never, name: "mt" })], workspaceTools: false }) as never).pipe(Layer.provide(Layer.merge(scripted, fnLayer))),
       ShemProvider.host(impl as never)).pipe(Layer.provideMerge(ShemProvider.memory))
     label = `harness${lo}`
     const exit = yield* Effect.exit(Effect.timeout(Effect.gen(function* () {
@@ -269,7 +269,7 @@ finish(Effect.gen(function* () {
     return firstOf(bodies.flatMap(([b, left]) => [`Http.handler fn, ${b}`, `Http.handler method, ${b}`].map((name) => compare(c, name, o[name], { left, json: true }))))
   }), options)
   yield* property("Http.provider in front of Http.handler arrives as memory's direct call", cases, over([["Http.provider fn", { json: false }], ["Http.provider method", { json: false }]]), options)
-  yield* property("a native harness's tools (Model.scripted sending the params) arrive as memory's direct call, the model hearing r's JSON", cases, over([["harness fn tool", { json: true }], ["harness method tool", { json: true }]]), options)
+  yield* property("a loop harness's tools (Model.scripted sending the params) arrive as memory's direct call, the model hearing r's JSON", cases, over([["harness fn tool", { json: true }], ["harness method tool", { json: true }]]), options)
   yield* property("Fn.toolkit's handlers arrive as memory's direct call, answering r's JSON", cases, over([["Fn.toolkit fn tool", { json: true }], ["Fn.toolkit method tool", { json: true }]]), options)
   yield* property("Mcp.serve, then Mcp.tools, arrives as memory's direct call, answering r's JSON", cases, over([["MCP fn tool", { json: true }]]), options)
   yield* property("a one-turn method that never calls succeed, its result with a void member, ends with undefined (as succeed())", cases, (c) => Effect.map(outcomes(c), (o) =>

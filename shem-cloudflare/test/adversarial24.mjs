@@ -11,9 +11,9 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Schema } from "effect"
 import { Actor, Child } from "shem"
-import { serve } from "./shem-cloudflare.js"
-// ADV24-CF1: a forgotten creation never creates the actor. ActorHost.plan (shem host.ts) sends a
-// forgotten request straight to its address, the function "create:leaf24cf", bypassing begin (which
+import { host } from "./shem-cloudflare.js"
+// ADV24-CF1: a triggered creation never creates the actor. ActorHost.plan (shem host.ts) sends a
+// triggered request straight to its address, the function "create:leaf24cf", bypassing begin (which
 // answers create: and shem.sleep locally); the Durable Object finds no such function ("no
 // implementation of create:leaf24cf") and the actor never starts, so its start never reports to seen24cf.
 const Seen = Actor.define("seen24cf", { methods: { saw: { argument: Schema.Number }, seen: { result: Schema.Array(Schema.Number) } } })
@@ -24,15 +24,15 @@ const seen = Actor.implement(Seen)({
 const Leaf = Actor.define("leaf24cf", { make: { n: Schema.Number }, methods: { n: { result: Schema.Number } } })
 const leaf = Actor.implement(Leaf)({
   state: Schema.Number, init: ({ n }) => n,
-  on: { start: ({ state, client }) => [client(Actor.upsert(Seen)()).saw(state).forget()] },
+  on: { start: ({ state, request }) => [request(Actor.idFor(Seen)()).saw(state).trigger()] },
   methods: { n: ({ state, succeed }) => [succeed(state)] }
 })
 const Maker = Actor.define("maker24cf", { methods: { make: { argument: Schema.Number } } })
 const maker = Actor.implement(Maker)({
   children: { c: Child.one(Actor.create(Leaf)) },
-  methods: { make: ({ argument, client }) => [client(Actor.create(Leaf))({ n: argument }).forget()] }
+  methods: { make: ({ argument, request }) => [request(Actor.create(Leaf))({ n: argument }).trigger()] }
 })
-const { ShemActor, worker } = serve({ actors: [maker, leaf, seen] })
+const { ShemActor, worker } = host({ actors: [maker, leaf, seen] })
 export { ShemActor }
 export default worker
 `
@@ -57,12 +57,12 @@ const post = async (path, body) => {
 }
 
 try {
-  await check("ADV24-CF1 a forgotten creation (client(Actor.create(D))(arg).forget()) creates the actor", async () => {
-    const made = await post(`/maker24cf/${encodeURIComponent("upsert:")}/make`, "7")
+  await check("ADV24-CF1 a triggered creation (request(Actor.create(D))(arg).trigger()) creates the actor", async () => {
+    const made = await post(`/maker24cf/${encodeURIComponent("arg:")}/make`, "7")
     assert.equal(made.status, 200, `make answered ${made.status} ${made.text}`)
     let last
     for (let i = 0; i < 20; i++) {
-      last = await post(`/seen24cf/${encodeURIComponent("upsert:")}/seen`)
+      last = await post(`/seen24cf/${encodeURIComponent("arg:")}/seen`)
       if (last.status === 200 && last.text === "[7]") return
       await new Promise((r) => setTimeout(r, 100))
     }

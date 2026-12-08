@@ -42,7 +42,7 @@ durable provider for one machine.
 | one input to an actor | a turn on the host's queue |
 | the actor's state and routes | a snapshot each turn (persistent) |
 | a function call | run in this process by the executor |
-| a timer, a scheduled actor call | stored, fired after a restart (persistent) |
+| a timer, a `triggerAt` call | stored, fired after a restart (persistent) |
 | a trigger | kept until its actor has applied it (persistent) |
 | a receipt | kept in the store, attachable from any process over it |
 
@@ -80,7 +80,7 @@ as its clients, or an `Http.handler` built from it, are used.
 
 - One process. For several processes sharing actors, use
   [Effect Cluster](/docs/providers/cluster/).
-- A scheduled function call, `Fn.client(F).schedule`, runs in this
+- A function's `triggerAt` call, `Fn.client(F).triggerAt`, runs in this
   process and is not kept in the store.
 - A `Store` that cannot list the actors it holds resumes each actor's
   pending requests when the actor is first used after a restart, not when

@@ -74,8 +74,8 @@ const adv4 = Effect.sync(() => {
 })
 
 // ---------------------------------------------------------------- ADV96-5
-// ADV96-1 names actors too: an upsert id is the constructor argument's JSON (`toJson`), so with a nested union as
-// `make`, the distinct arguments `{ b: "x" }` and `{}` are one actor (both keys `upsert:{}`), and the `{ b: "x" }`
+// ADV96-1 names actors too: an argument id is the constructor argument's JSON (`toJson`), so with a nested union as
+// `make`, the distinct arguments `{ b: "x" }` and `{}` are one actor (both keys `arg:{}`), and the `{ b: "x" }`
 // actor's init receives `{}`.
 const K = Actor.define("adv96key", { make: nested, methods: { who: { result: Schema.String }, bump: { result: Schema.Number } } })
 const k = Actor.implement(K)({
@@ -128,7 +128,7 @@ Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV96-2 a function whose argument is a nested union of structs receives its value over HTTP as memory's direct call does", adv2)
   yield* check("ADV96-3 a union of Schema.Class members carries an instance of the later class as itself (it arrived as an empty earlier class)", adv3)
   yield* check("ADV96-4 a union of a struct and a record carries a record value exactly (it arrived as {})", adv4)
-  yield* check("ADV96-5 distinct constructor arguments of a nested union of structs name distinct actors (both were upsert:{})", adv5)
+  yield* check("ADV96-5 distinct constructor arguments of a nested union of structs name distinct actors (both were arg:{})", adv5)
   yield* check("ADV96-6 a class's field of struct union, and a member whose encoding renames keys, cross JSON exactly", adv6)
   yield* check("ADV96-7 a union of a struct and a class with the same JSON is refused when defined; a tagged class is carried", adv7)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

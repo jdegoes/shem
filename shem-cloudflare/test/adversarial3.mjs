@@ -22,12 +22,12 @@ const call = async (actor, key, method, argument) =>
 const lines = async (r) => (await r.text()).trim().split("\n").map((l) => JSON.parse(l))
 
 try {
-  // An actor that cannot start (its constructor, or its upsert id, throws) does not exist: on the
+  // An actor that cannot start (its constructor, or its argument id, throws) does not exist: on the
   // memory, SQLite and Cluster... providers its caller hears interruption. In a Durable Object the
   // throw rejects the delivery, and the request waits for ever.
   await check("ADV3-CF1 a request to an actor that cannot start ends, rather than waiting for ever", async () => {
-    // "upsert:" without the workspace's constructor argument ({ name }): starting it throws
-    const scribeKey = "upsert:" + JSON.stringify({ instructions: "Scribe.", workspace: { actor: "workspace", key: "upsert:" } })
+    // "arg:" without the workspace's constructor argument ({ name }): starting it throws
+    const scribeKey = "arg:" + JSON.stringify({ instructions: "Scribe.", workspace: { actor: "workspace", key: "arg:" } })
     const events = await within(5000, call("scribe", scribeKey, "prompt", { text: "Note it." }).then(lines))
     const result = events.find((e) => e.element?.type === "result")
     assert.ok(result, `no tool result event: ${JSON.stringify(events)}`)

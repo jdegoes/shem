@@ -70,23 +70,23 @@ const adv342 = check("ADV34-2 Http.handler POST /fn/<name>: an implementation th
 }).pipe(Effect.provide(Layer.mergeAll(throw2, throwS2).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV34-3
-// The ambient registry's dynamic call of a published function whose implementation throws when called. Its
+// The registry's dynamic call of a registered function whose implementation throws when called. Its
 // type is `Effect<Json, DynamicError>`, and `settle` (registry.ts) ends a defect `Interrupted` (logged), as
 // decision 215 made it for an outcome that does not encode. But `call` evaluates `f.call(a)` as an argument
 // to `settle` inside the `Effect.flatMap` callback, outside the `Effect.exit` that `settle` wraps it in, so
 // the throw is a die of the whole dynamic call, outside its declared error channel.
 const Throw3 = Fn.define("throw343", { argument: { n: Schema.Number }, result: Schema.Number })
 const throw3 = Fn.implement(Throw3)((() => { throw new Error("boom") }) as never)
-const adv343 = check("ADV34-3 ambient registry call: an implementation that throws when called ends the call Interrupted (a DynamicError), not a die", Effect.gen(function* () {
-  const registry = yield* ShemProvider.ambient
+const adv343 = check("ADV34-3 registry call: an implementation that throws when called ends the call Interrupted (a DynamicError), not a die", Effect.gen(function* () {
+  const registry = yield* ShemProvider.registry
   const e = yield* Effect.exit(registry.call("throw343", { n: 1 }))
   assert.deepEqual(Exit.isSuccess(e) ? e.value : Option.match(Exit.findErrorOption(e), { onNone: () => (Exit.hasDies(e) ? "died" : "interrupted"), onSome: (x) => x }), { _tag: "Interrupted" })
-}).pipe(Effect.provide(ShemProvider.publish(Throw3).pipe(Layer.provide(throw3), Layer.provideMerge(ShemProvider.memory)))) as never)
+}).pipe(Effect.provide(ShemProvider.register(Throw3).pipe(Layer.provide(throw3), Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV34-4
-// An upserted actor that cannot start (its `init` throws, or its initial state does not encode: decision 212,
+// An actor for an argument that cannot start (its `init` throws, or its initial state does not encode: decision 212,
 // "the actor does not start, and its callers hear interruption, on every provider"). On Effect Cluster the
-// call is answered interrupted (ClusterProvider `start` returns the upsert id; the entity's `absent` answers
+// call is answered interrupted (ClusterProvider `start` returns the argument id; the entity's `absent` answers
 // the invocation `Interrupt`), Cloudflare's Worker answers 409 (shem-cloudflare/test/adversarial30.mjs CF1,
 // "answered interrupted (409), as on memory"), and `TestRuntime`'s message client hears the interruption
 // (decision 211). On memory (and SQLite) `provider.start` throws instead (launch.ts `start`: `if
@@ -97,11 +97,11 @@ const Thr4 = Actor.define("thr344", { methods: { get: { result: Schema.Number } 
 const thr4 = Actor.implement(Thr4)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const kind4 = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
 const call4 = Effect.map(Effect.exit(Effect.timeout(Actor.client(Thr4)().get(), "2 seconds")), kind4)
-const adv344 = check("ADV34-4 memory: an upserted actor that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404 (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
+const adv344 = check("ADV34-4 memory: an actor for an argument that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404 (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const client = yield* call4
     const handle = yield* (Http.handler(Thr4) as unknown as Effect.Effect<Http.Handler>)
-    const r = yield* Effect.promise(() => handle(new Request(`http://shem/thr344/${encodeURIComponent("upsert:")}/get`, { method: "POST" })))
+    const r = yield* Effect.promise(() => handle(new Request(`http://shem/thr344/${encodeURIComponent("arg:")}/get`, { method: "POST" })))
     return { client, http: { status: r.status, body: yield* Effect.promise(() => r.text()) } }
   }).pipe(Effect.provide(ShemProvider.host(thr4).pipe(Layer.provideMerge(ShemProvider.memory))))
   assert.deepEqual({ onMemory }, { onMemory: { client: "interrupted", http: { status: 409, body: JSON.stringify({ interrupted: true }) } } })

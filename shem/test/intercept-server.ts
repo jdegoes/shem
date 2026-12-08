@@ -40,10 +40,10 @@ const Caller = Actor.define("desk-caller-x", { methods: { ask: { argument: { ite
 const caller = Actor.implement(Caller)({
   children: { q: Child.one(Desk.methods.quote) },
   methods: {
-    ask: Child.invocation(Caller.methods.ask, {
+    ask: Child.callee(Caller.methods.ask, {
       children: { q: Child.one(Desk.methods.quote) },
       on: {
-        start: ({ state, call }) => [call("q", state, Actor.upsert(Desk)())],
+        start: ({ state, call }) => [call("q", state, Actor.idFor(Desk)())],
         done: { q: ({ input, succeed }) => [succeed(input.ok ? `price ${input.result}` : `refused ${String(input.error)}`)] }
       }
     })
@@ -195,7 +195,7 @@ Effect.runPromise(Effect.gen(function* () {
   yield* onProvider("SQLite", () => ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, `x${++n}.db`)))), true)
   // X9. What cannot be intercepted server-side is refused, naming why.
   const Inv = Actor.define("desk-inv-x", { methods: { m: { result: Schema.Number } } })
-  const inv = Actor.implement(Inv)({ methods: { m: Child.invocation(Inv.methods.m, { on: { start: ({ succeed }) => [succeed(1)] } }) } })
+  const inv = Actor.implement(Inv)({ methods: { m: Child.callee(Inv.methods.m, { on: { start: ({ succeed }) => [succeed(1)] } }) } })
   const Before = Actor.before(Inv, "m", "desk-inv-x.m.before")
   assert.throws(() => Actor.intercept(Inv, { m: { before: Before } })(inv), /handled by an invocation child; server-side interception wraps a method's turn/)
   assert.throws(() => (Actor.intercept as any)(Desk, { quote: { before: 1 } }), /quote.before is not a function's definition/)
@@ -207,8 +207,8 @@ Effect.runPromise(Effect.gen(function* () {
 // X10 (type-only)
 export const typeOnly = () => {
   // an implementation intercepted needs its functions where it is hosted
-  const needs: Layer.Layer<never, never, Fn.AvailableOf<Fn.SignatureOf<typeof Check>>> = Layer.empty as never
-  void needs
+  const requirements: Layer.Layer<never, never, Fn.AvailableOf<Fn.SignatureOf<typeof Check>>> = Layer.empty as never
+  void requirements
   // @ts-expect-error before answers the method's argument
   Fn.implement(Check)(() => Effect.succeed(1))
   // @ts-expect-error an around intercepts a client only

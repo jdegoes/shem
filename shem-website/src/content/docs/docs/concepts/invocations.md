@@ -26,7 +26,9 @@ An invocation has:
   and those it **receives** from its caller;
 - exactly one end: a **result**, an **error**, or an **interruption**.
 
-The two sides are the **caller** and the **callee**. The signature in the
+The two sides are the **caller** and the **callee**. In a handler, the
+`caller` field is the handle on the caller (an invocation's) and `callee`
+the handle on the callee (a request's). The signature in the
 definition gives the Schema of each part. **Call** and **invoke** name the
 act; the invocation is the thing from start to end.
 
@@ -65,8 +67,9 @@ yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
   Fn.client(Sum)()))                                // 3
 ```
 
-Actor methods stream the same way. An invocation child yields with `emit`
-and hears its caller's elements in its `received` handler.
+Actor methods stream the same way. An invocation child yields with `emit`,
+which sends what its signature `yields`, and hears its caller's elements
+in its `received` handler.
 
 ## Handles and serving
 
@@ -78,7 +81,7 @@ can stream to the invocation or end it: `emitFor(h, v)`,
 `succeedFor(h, v)`, `failFor(h, e)` or `interrupt(h)`. When one ends
 in a way the actor did not make (not by its own `succeedFor`, `failFor`
 or `interrupt`), because its invocation child ended it or its caller
-interrupted it, the actor hears `served`.
+interrupted it, the actor hears `ended`.
 
 An invocation stays open past its first turn when an invocation child
 handles it, or when a one-turn method parks it with `park()`; see

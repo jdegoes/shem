@@ -7,14 +7,14 @@
  * unbound so each harness instance binds it (its constructor's `bindings`).
  * `Actor.tools(D)(id)` gives every method of one actor (a workspace's).
  *
- * The same list serves a native harness (`Harness.native({ tools })`) and
+ * The same list serves a loop harness (`Harness.loop({ tools })`) and
  * Effect AI (`Fn.toolkit(...tools)`: a `Toolkit` and the Layer of its
  * handlers). A tool's name must be unique in its list, which the types
  * check. Failures go back to the model (`failureMode: "return"`).
  *
  * A client is a tool once named (decision 345): `Fn.tool(client, { name })`,
  * a composite included, its Schemas its own. Such a tool is client-side, so
- * `Fn.toolkit` and `Mcp.serve` take it; `Harness.native` does not, since a
+ * `Fn.toolkit` and `Mcp.serve` take it; `Harness.loop` does not, since a
  * durable turn calls functions by address (give it a definition, or
  * implement a definition with the client: `Fn.implement(F)(client)`).
  *
@@ -36,7 +36,7 @@ import type { NotUnion, Streams } from "./forms.js"
 import type { ActorAvailableOf, ActorEvidence, ActorWithMethod, FnAvailableOf } from "./launch.js"
 import { actorKey, fingerprint, fnClient, ShemProvider } from "./launch.js"
 import type { AnyClient } from "./launch.js"
-import type { NeedsOfClient, SignatureOfClient } from "./compose.js"
+import type { RequirementsOfClient, SignatureOfClient } from "./compose.js"
 import { dual } from "effect/Function"
 
 /** The Effect AI tool of a signature. */
@@ -68,14 +68,14 @@ export interface MethodTool<Sg extends Signature = Signature, N extends string =
 }
 /** A tool: a function's definition, or an actor's method. */
 export type AnyTool = Fn<any> | MethodTool<any, any, boolean>
-/** A client named as a tool (`Fn.tool`): a signature `Sg`, the name `N`, and its calls' needs `R`. */
+/** A client named as a tool (`Fn.tool`): a signature `Sg`, the name `N`, and its calls' requirements `R`. */
 export interface ClientTool<Sg extends Signature = Signature, N extends string = string, R = unknown> {
   readonly _tag: "ClientTool"
   readonly name: N
   readonly description?: string | undefined
   readonly client: AnyClient
   readonly "~signature"?: Sg
-  readonly "~needs"?: () => R
+  readonly "~requirements"?: () => R
 }
 /** What `Fn.toolkit` and `Mcp.serve` take: tools, named clients included. */
 export type ToolkitTool = AnyTool | ClientTool<any, any, any>
@@ -86,8 +86,8 @@ type ClientToolOptions<N extends string> = { readonly name: N; readonly descript
  * Schemas are the client's; its description is the one given, else the client's. A client that streams is refused.
  */
 export const tool: {
-  <C extends AnyClient, const N extends string>(client: C, options: ClientToolOptions<N>): ClientTool<SignatureOfClient<C>, N, NeedsOfClient<C>>
-  <const N extends string>(options: ClientToolOptions<N>): <C extends AnyClient>(client: C) => ClientTool<SignatureOfClient<C>, N, NeedsOfClient<C>>
+  <C extends AnyClient, const N extends string>(client: C, options: ClientToolOptions<N>): ClientTool<SignatureOfClient<C>, N, RequirementsOfClient<C>>
+  <const N extends string>(options: ClientToolOptions<N>): <C extends AnyClient>(client: C) => ClientTool<SignatureOfClient<C>, N, RequirementsOfClient<C>>
 } = dual(2, (client: AnyClient, options: ClientToolOptions<string>): ClientTool => {
   if (typeof client !== "function" || typeof (client as { schemas?: unknown }).schemas !== "object")
     throw new Error(`Fn.tool: not a client${(client as { kind?: string })?.kind === "function" ? " (a function's definition is a tool as it is)" : ""}`)
@@ -174,9 +174,9 @@ type MethodToolsOf<D extends ActorDefinitionBase<any, any, any>, Ex extends stri
 }[Exclude<keyof D["methods"] & string, Ex>]
 /** Every method of one actor as tools bound to it (streaming ones left out):
  *  `Actor.tools(Workspace)(wsId, { exclude: ["upload"] })`. */
-// (none for a definition typed as a union, as `Actor.attach`)
+// (none for a definition typed as a union, as `Actor.fromId`)
 // (only what a tuple surely holds is excluded in the types: a list typed as an array, or a union of lists, may
-// exclude none at runtime, so every tool, and its actor's need, stays)
+// exclude none at runtime, so every tool, and its actor's requirement, stays)
 export const methodTools = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, <const Ex extends ReadonlyArray<keyof D["methods"] & string> = []>(to: ActorId<D["name"], unknown>, options?: { readonly exclude?: Ex }) => ReadonlyArray<MethodToolsOf<D, SurelyExcluded<Ex>>>> =>
   ((to: ActorId<string, unknown>, options?: { readonly exclude?: ReadonlyArray<string> }) => {
     const excluded = new Set<string>(options?.exclude ?? [])
@@ -191,7 +191,7 @@ export const methodTools = <D extends ActorDefinitionBase<any, any, any>>(d: D):
 export const checkTools = (where: string, tools: ReadonlyArray<ToolkitTool>): void => {
   for (const t0 of tools) {
     if (isClientTool(t0)) {
-      if (where === "Harness.native") throw new Error(`Harness.native: the tool ${t0.name} is a client; a durable turn calls functions by address, so give a definition (implement a definition with the client: Fn.implement(F)(client))`)
+      if (where === "Harness.loop") throw new Error(`Harness.loop: the tool ${t0.name} is a client; a durable turn calls functions by address, so give a definition (implement a definition with the client: Fn.implement(F)(client))`)
       if (t0.client.schemas.yields.ast._tag !== "Never" || t0.client.schemas.receives.ast._tag !== "Never")
         throw new Error(`${where}: ${t0.name} streams; a streaming function or method cannot be a tool (a tool call is one value)`)
       continue
@@ -259,14 +259,14 @@ type ToolsOf<Ts extends ReadonlyArray<ToolkitTool>> = number extends Ts["length"
   // would type every name: either is known only at runtime)
   : { readonly [K in keyof Ts & `${number}` as [Ts[K]] extends [UnionToIntersection<Ts[K]>] ? (OneLiteral<ToolName<Ts[K]>> extends true ? ToolName<Ts[K]> : never) : never]: ToolOf<SigOfTool<Ts[K]>, ToolName<Ts[K]>> }
 type FunctionsOf<Ts extends ReadonlyArray<ToolkitTool>> = Exclude<Ts[number], MethodTool<any, any, any> | ClientTool<any, any, any>>
-/** The actor types method tools call (Effect code reaching an actor needs it available, as `Actor.attach` does). */
+/** The actor types method tools call (Effect code reaching an actor needs it available, as `Actor.fromId` does). */
 type ToolActors<Ts extends ReadonlyArray<ToolkitTool>> = Extract<Ts[number], MethodTool<any, any, any, any>> extends infer T
   // (a definition without the tool's method is a requirement no Layer provides: in the requirements, not
   // in Actor.tool's arguments, so a generic helper's tool, whose definition is not known, still builds)
   // (a method known only at runtime, `Fn.MethodTool`'s `Signature`, names no actor type: checked when built)
   ? (T extends MethodTool<infer Sg, any, any, infer D> ? (unknown extends D ? (KnownAtRuntime<Sg> extends true ? never : ActorWithMethod<Sg["owner"], Sg["name"], Sg>) : ActorAvailableOf<D> | NoSuchMethod<D, Sg>) : never) : never
 /** Each function tool's evidence, element by element (an `any` signature would swallow a union). */
-type FnNeedsOf<Ts extends ReadonlyArray<ToolkitTool>> = (FunctionsOf<Ts> extends infer F ? (F extends Definition<infer Sg> ? FnAvailableOf<Sg> : never) : never)
+type FnRequirementsOf<Ts extends ReadonlyArray<ToolkitTool>> = (FunctionsOf<Ts> extends infer F ? (F extends Definition<infer Sg> ? FnAvailableOf<Sg> : never) : never)
   | (Extract<Ts[number], ClientTool<any, any, any>> extends infer T ? (T extends ClientTool<any, any, infer R> ? R : never) : never)
 /** What is not a tool, as a requirement no Layer provides (in the result, not the arguments, so a
  *  helper forwarding its list builds): a streaming function or method, an unbound method tool. */
@@ -297,7 +297,7 @@ export const toolkitForMcp = (...tools: ReadonlyArray<ToolkitTool>): { readonly 
 }
 export const toolkit = <const Ts extends ReadonlyArray<ToolkitTool>>(...tools: Ts): {
   readonly toolkit: Toolkit.Toolkit<ToolsOf<Ts>>
-  readonly handlers: Layer.Layer<Tool.HandlersFor<ToolsOf<Ts>>, never, FnNeedsOf<Ts> | ToolActors<Ts> | NamedTwice<Ts> | NotATool<Ts> | ([Extract<Ts[number], MethodTool<any, any, any>>] extends [never] ? never : ShemProvider)>
+  readonly handlers: Layer.Layer<Tool.HandlersFor<ToolsOf<Ts>>, never, FnRequirementsOf<Ts> | ToolActors<Ts> | NamedTwice<Ts> | NotATool<Ts> | ([Extract<Ts[number], MethodTool<any, any, any>>] extends [never] ? never : ShemProvider)>
 } => {
   const list = tools as unknown as ReadonlyArray<ToolkitTool>
   checkTools("Fn.toolkit", list)

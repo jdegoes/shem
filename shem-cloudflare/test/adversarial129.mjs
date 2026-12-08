@@ -13,7 +13,7 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Schedule, Schema } from "effect"
 import { Actor, Child, Fn, Idempotency } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Inner = Fn.define("adv129finner", { result: Schema.String })
 const inner = Fn.implement(Inner)(() => Effect.map(Effect.service(Idempotency.IdempotencyKey), (k) => String(k)))
 const Outer = Fn.define("adv129fouter", { result: Schema.String })
@@ -32,19 +32,19 @@ const flaky = Fn.implement(Flaky)(() => Effect.flatMap(Effect.service(Idempotenc
 const Asker = Actor.define("adv129fasker", { methods: { go: { result: Schema.String }, flaky: { result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    go: Child.invocation(Asker.methods.go, {
+    go: Child.callee(Asker.methods.go, {
       children: { f: Child.one(Outer) },
-      on: { start: ({ client }) => [client(Outer)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+      on: { start: ({ request }) => [request(Outer)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
     }),
-    flaky: Child.invocation(Asker.methods.flaky, {
+    flaky: Child.callee(Asker.methods.flaky, {
       children: { f: Child.one(Flaky) },
-      on: { start: ({ client }) => [client(Flaky)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+      on: { start: ({ request }) => [request(Flaky)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
     })
   }
 })
-const served = serve({ actors: [asker], functions: Layer.mergeAll(inner, outer.pipe(Layer.provide(inner)), flaky) })
-export class ShemActor extends served.ShemActor {}
-export default { fetch: (request, env) => served.worker.fetch(request, env) }
+const hosted = host({ actors: [asker], functions: Layer.mergeAll(inner, outer.pipe(Layer.provide(inner)), flaky) })
+export class ShemActor extends hosted.ShemActor {}
+export default { fetch: (request, env) => hosted.worker.fetch(request, env) }
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv129-"))
 const out = join(dir, "worker.mjs")
@@ -65,7 +65,7 @@ const check = async (name, f) => {
 /** The answer's JSON value (a string result), or the status and body. */
 const post = async (method, key, ms = 30000) => {
   try {
-    const r = await mf.dispatchFetch(`http://shem/adv129fasker/${encodeURIComponent("upsert:")}/${method}`, { method: "POST", body: "", headers: key === undefined ? {} : { "idempotency-key": key }, signal: AbortSignal.timeout(ms) })
+    const r = await mf.dispatchFetch(`http://shem/adv129fasker/${encodeURIComponent("arg:")}/${method}`, { method: "POST", body: "", headers: key === undefined ? {} : { "idempotency-key": key }, signal: AbortSignal.timeout(ms) })
     const text = await r.text()
     return r.status === 200 ? JSON.parse(text) : `${r.status} ${text.slice(0, 200)}`
   } catch (e) { return `no answer in ${ms / 1000} s` }

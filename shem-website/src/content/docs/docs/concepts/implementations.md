@@ -16,7 +16,7 @@ const counter = Actor.implement(Counter)({
     next: ({ state, succeed }) =>
       ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
-    watch: Child.invocation(Counter.methods.watch, {
+    watch: Child.callee(Counter.methods.watch, {
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }
@@ -78,15 +78,15 @@ A one-turn method ends in its turn, unless it parks its invocation
 ## Invocation child actors
 
 A method that takes several steps, streams, or waits for something is an
-**invocation child actor**: `Child.invocation(D.methods.m, { ... })`.
+**invocation child actor**: `Child.callee(D.methods.m, { ... })`.
 Shem starts one child per call. It makes requests, hears their outcomes,
 and ends when it decides.
 
 ```ts
-buy: Child.invocation(Shop.methods.buy, {
+buy: Child.callee(Shop.methods.buy, {
   children: { price: Child.one(Price) },
   on: {
-    start: ({ state, client }) => [client(Price)({ item: state.item })],
+    start: ({ state, request }) => [request(Price)({ item: state.item })],
     done: {
       price: ({ input, succeed, fail }) =>
         input.ok ? [succeed(input.result)]
@@ -106,7 +106,7 @@ A one-turn method may output `park()` to keep its invocation open past
 its turn. The invocation goes on exactly as an invocation child with no
 handlers would hold it: its **handle** is in `serving[m]`, a later turn
 ends it or streams to it with `succeedFor` or `emitFor`, and an end the
-actor did not make (its caller interrupting) is heard by `on.served[m]`.
+actor did not make (its caller interrupting) is heard by `on.ended[m]`.
 The turn that parks may change state too, so a call can be remembered
 and parked at once, for batching, coalescing or rate limits:
 

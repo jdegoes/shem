@@ -30,11 +30,11 @@ const hang1 = Fn.implement(Hang1)(({ tag }) => Effect.andThen(Effect.sync(() => 
 const Machine1 = Actor.define("machine61", { methods: { go: {} } })
 const machine1 = Actor.implement(Machine1)({
   children: {
-    c: Child.one(Child.request(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
+    c: Child.one(Child.caller(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
     m: Child.modes({ a: Hang1 })
   },
   on: { yielded: { c: ({ enter }) => [enter("m", "a", { tag: "a2" })] } },
-  methods: { go: ({ client, enter }) => [client(Hang1)({ tag: "c" }), enter("m", "a", { tag: "a1" })] }
+  methods: { go: ({ request, enter }) => [request(Hang1)({ tag: "c" }), enter("m", "a", { tag: "a1" })] }
 })
 const adv61 = check("ADV6-1 re-entering a request mode before its request opened runs the latest Enter's request", Effect.gen(function* () {
   const c = Actor.client(Machine1)()
@@ -48,11 +48,11 @@ const adv61 = check("ADV6-1 re-entering a request mode before its request opened
 // `succeedFor(h, v)` ends "another invocation I serve" (README, Ops). The
 // engine handles it only when the node issuing it is the invocation node's
 // parent (`childByHandle(path, …)` in engine.ts `structural`), and End is not
-// among the outputs `effects` turns into wires: from any deeper node (a mode,
+// among the outputs `outputs` turns into wires: from any deeper node (a mode,
 // here, holding the waiting caller's handle, kept in state with
 // `Fn.incomingSchema` as the README says) it is dropped without a defect,
 // and the caller waits for ever. (`emitFor` on the same handle works from any
-// node: effects send it.)
+// node: outputs send it.)
 const Approver2 = Actor.define("approver62", { methods: {
   approve: { result: Schema.Boolean },
   decide: {}, which: { result: Schema.String } } })
@@ -61,7 +61,7 @@ const approver2 = Actor.implement(Approver2)({
   children: { m: Child.modes({ deciding: Child.mode({ argument: HandleArg2, state: HandleArg2, init: (a: { h: unknown }) => a,
     on: { start: ({ state, succeedFor }: any) => [succeedFor(state.h, true)] } } as never) }) },
   methods: {
-    approve: Child.invocation(Approver2.methods.approve, {}),
+    approve: Child.callee(Approver2.methods.approve, {}),
     decide: (({ serving, enter }: any) => Object.values(serving.approve).map((h) => enter("m", "deciding", { h }))) as never,
     which: (({ children, succeed }: any) => [succeed(children.m?.mode ?? "none")]) as never
   }
@@ -94,7 +94,7 @@ const stopper3 = Actor.implement(Stopper3)({
       on: { start: ({ state, interrupt }: any) => [interrupt(state.h)] } } as never) })
   },
   methods: {
-    go: (({ client }: any) => [client(Hang3)()]) as never,
+    go: (({ request }: any) => [request(Hang3)()]) as never,
     stop: (({ children, enter }: any) => children.c ? [enter("m", "stopping", { h: children.c })] : []) as never
   }
 } as never)

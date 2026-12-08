@@ -44,8 +44,8 @@ const localEnv = (name: string) => ShemProvider.host(Workspace.sandboxed).pipe(
 const dirOf = (name: string) => join(root, name, readdirSync(join(root, name))[0]!)
 
 // ---------------------------------------------------------------- ADV106-1
-// A turn that makes a request and then forgets one to the same actor (`do: [call("req", a, id),
-// client(id).mark(b).forget()]`). Pass 106 made the forgotten one go out after the request; decision 293 dropped
+// A turn that makes a request and then triggers one to the same actor (`do: [call("req", a, id),
+// request(id).mark(b).trigger()]`). Pass 106 made the triggered one go out after the request; decision 293 dropped
 // order between messages, so the oracle is now delivery: on TestRuntime and memory, each is applied once, none lost.
 const Rcv = Actor.define("adv106rcv", { make: { r: Schema.String }, methods: {
   mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
@@ -57,18 +57,18 @@ const Snd = Actor.define("adv106snd", { make: { r: Schema.String }, methods: { g
 const snd = Actor.implement(Snd)({
   children: { req: Child.many(Rcv.methods.mark) },
   methods: {
-    go: ({ self, call, client }) => {
-      const to = Actor.upsert(Rcv)({ r: JSON.parse(self.key.replace(/^upsert:/, "")).r as string })
-      return [call("req", { label: "first: a request" }, to), client(to).mark({ label: "second: forgotten" }).forget()]
+    go: ({ self, call, request }) => {
+      const to = Actor.idFor(Rcv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r as string })
+      return [call("req", { label: "first: a request" }, to), request(to).mark({ label: "second: triggered" }).trigger()]
     }
   }
 })
 const adv1 = Effect.gen(function* () {
   // the reference: TestRuntime
   const rt = new TestRuntime().register(rcv).register(snd)
-  rt.invoke(Actor.upsert(Snd)({ r: "t" }), Snd.methods.go, undefined as never)
+  rt.invoke(Actor.idFor(Snd)({ r: "t" }), Snd.methods.go, undefined as never)
   rt.run()
-  const f = Effect.runFork(Actor.methodClient(Rcv)(rt.messageClient(Rcv, Actor.upsert(Rcv)({ r: "t" }))).log())
+  const f = Effect.runFork(Actor.methodClient(Rcv)(rt.messageClient(Rcv, Actor.idFor(Rcv)({ r: "t" }))).log())
   rt.run()
   const onRuntime = yield* Fiber.join(f)
   const onMemory = yield* Effect.provide(Effect.gen(function* () {
@@ -76,8 +76,8 @@ const adv1 = Effect.gen(function* () {
     yield* Effect.sleep("100 millis")
     return yield* Actor.client(Rcv)({ r: "m" }).log()
   }), ShemProvider.host(rcv, snd).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))
-  assert.deepEqual({ onRuntime: [...onRuntime].sort(), onMemory: [...onMemory].sort() }, { onRuntime: ["first: a request", "second: forgotten"], onMemory: ["first: a request", "second: forgotten"] },
-    "a request and a forgotten request made in one turn, to the same actor, were not each applied once")
+  assert.deepEqual({ onRuntime: [...onRuntime].sort(), onMemory: [...onMemory].sort() }, { onRuntime: ["first: a request", "second: triggered"], onMemory: ["first: a request", "second: triggered"] },
+    "a request and a triggered request made in one turn, to the same actor, were not each applied once")
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV106-2
@@ -168,7 +168,7 @@ const adv5 = Effect.gen(function* () {
 }).pipe(Effect.provide(Layer.merge(WorkspaceMemory.layer, quiet))) as unknown as Effect.Effect<void, unknown, never>
 
 Effect.runPromise(Effect.gen(function* () {
-  yield* check("ADV106-1 a request and a forgotten request made in one turn are each applied once (TestRuntime and memory)", adv1)
+  yield* check("ADV106-1 a request and a triggered request made in one turn are each applied once (TestRuntime and memory)", adv1)
   yield* check("ADV106-2 Http.provider: a trigger then a call to one actor each land once", adv2)
   yield* check("ADV106-3 WorkspaceLocal: an interrupted upload stops (or finishes) before the next edit, and is all or nothing", adv3)
   yield* check("ADV106-4 WorkspaceLocal: a write in place that fails part way (EFBIG) leaves the file as it was", adv4)

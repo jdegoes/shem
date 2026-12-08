@@ -35,7 +35,7 @@ export const besideString116 = () => Actor.implement(D116)({ children: Object.as
 // @ts-expect-error refused (decision 313): a number index beside an unlinked number index
 export const besideNumber116 = () => Actor.implement(D116)({ children: Object.assign(patN(Child.one(Y116.methods.s)), patN2(Child.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313), at a node too
-export const atRequest116 = () => Child.request(Y116.methods.s, { children: Object.assign(patC(Child.one(Y116.methods.s)), patCA(Child.linked(Y116.methods.s))) })
+export const atRequest116 = () => Child.caller(Y116.methods.s, { children: Object.assign(patC(Child.one(Y116.methods.s)), patCA(Child.linked(Y116.methods.s))) })
 
 // (2: noted, not a bug under 297: TypeScript's own typing of `Object.assign`, whose intersection claims the overwritten
 // key holds both children. Two records joined that both hold `k`, an unlinked and a linked child: `k` read as never,
@@ -52,11 +52,11 @@ export const unlinkedPatterns116 = () => Actor.implement(D116)({ children: Objec
 // @ts-expect-error children: the key `c${string}` is not a string literal (decision 313)
 export const linkedBesidePattern116 = () => Actor.implement(D116)({
   children: Object.assign({ k: Child.linked(Y116.methods.s) }, patC(Child.one(Y116.methods.s))),
-  startWith: { k: () => ({ to: Actor.upsert(Y116)(), argument: 1 }) },
+  startWith: { k: () => ({ to: Actor.idFor(Y116)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("x")] }
 })
 export const disjointKeys116 = () => Actor.implement(D116)({
   children: Object.assign({ k: Child.one(Y116.methods.s) }, { j: Child.linked(Y116.methods.s) }),
-  startWith: { j: () => ({ to: Actor.upsert(Y116)(), argument: 1 }) },
+  startWith: { j: () => ({ to: Actor.idFor(Y116)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("x")] }
 })

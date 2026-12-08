@@ -1,6 +1,6 @@
 /**
  * Adversarial checks, pass 124: parity for the Cluster finding (shem-cluster/test/adversarial124.ts, ADV124-C2). On
- * Effect Cluster a creation, trigger, schedule or submit whose save the message storage refused answered as if kept,
+ * Effect Cluster a creation, trigger, triggerAt or submit whose save the message storage refused answered as if kept,
  * and was lost. On SQLite, with the store refusing the operation's first save, an operation that answers must be kept
  * (applied once by a new provider over the store); a submit's refused save is its invocation's turn, so its receipt
  * must end (it ends interrupted, as a call whose turn the store refused), before and after a restart, and not hang. Prints `ok - <name>` or `not ok - <name>` per check; any failure
@@ -22,7 +22,7 @@ const note = Actor.implement(Note)({
   methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] }
 })
 
-type Op = "create" | "trigger" | "schedule" | "submit"
+type Op = "create" | "trigger" | "triggerAt" | "submit"
 /** The operation with the store refusing its first save; then, on a new provider over the store, what the note holds. */
 const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
   const dir = mkdtempSync(join(tmpdir(), "shem-adv124-"))
@@ -42,7 +42,7 @@ const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
   refuse.next = true
   const acked = yield* Effect.exit(Effect.timeout(inCtx(op === "create" ? Effect.map(Actor.create(Note)({ r: "c" }), (c) => { made = c })
     : Effect.suspend(() => { const c = Actor.client(Note)({ r: "n" }); return op === "trigger" ? c.note.trigger({ n: 3 })
-      : op === "schedule" ? c.note.schedule(new Date(Date.now() + 200), { n: 3 }) : Effect.map(c.note.submit({ n: 3 }), (r) => { attachIt = () => Effect.flatMap(Invocation.attach(Note)(r), (call) => call) }) })), "3 seconds"))
+      : op === "triggerAt" ? c.note.triggerAt(new Date(Date.now() + 200), { n: 3 }) : Effect.map(c.note.submit({ n: 3 }), (r) => { attachIt = () => Effect.flatMap(Invocation.attach(Note)(r), (call) => call) }) })), "3 seconds"))
   yield* Effect.sleep("300 millis")
   // (a receipt given: its end, on this provider)
   const r0 = attachIt
@@ -56,7 +56,7 @@ const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
     if (op === "create") {
       const m = made
       if (m === undefined) break
-      const got = yield* Effect.exit(Effect.timeout(inCtx(Effect.suspend(() => { const c = Actor.attach(Note)(Actor.idOf(m)); return Effect.andThen(c.note({ n: 3 }), c.get()) })), "2 seconds"))
+      const got = yield* Effect.exit(Effect.timeout(inCtx(Effect.suspend(() => { const c = Actor.fromId(Note)(Actor.idOf(m)); return Effect.andThen(c.note({ n: 3 }), c.get()) })), "2 seconds"))
       held = Exit.isSuccess(got) ? got.value : -2
     } else held = yield* inCtx(Actor.client(Note)({ r: "n" }).get())
   }
@@ -69,7 +69,7 @@ const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
   return { acked: Exit.isSuccess(acked) ? "success" : String(acked.cause).split("\n")[0]!, held, receiptEnds: r0 === undefined ? undefined : ended(before) && ended(after) }
 }) as Effect.Effect<{ acked: string; held: number; receiptEnds: boolean | undefined }, unknown>)
 
-for (const op of ["create", "trigger", "schedule", "submit"] as const) {
+for (const op of ["create", "trigger", "triggerAt", "submit"] as const) {
   await check(`ADV124-1 SQLite: a ${op} whose save the store refuses answers only if kept`, async () => {
     const { acked, held, receiptEnds } = await refused(op)
     console.log(`# ${op}: answered ${acked}, the note holds ${held}`)

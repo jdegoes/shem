@@ -1,28 +1,28 @@
 /**
- * Harnesses: a general-purpose agent as a running actor.
+ * Harnesses: a general-purpose agent as an actor.
  *
- * `Harness` is one definition (prompt, steer, compact, abort, history),
- * with implementations as values, the Effect way: `Harness.native(...)`
+ * `Harness` is one definition (prompt, steer, compact, interrupt, history),
+ * with implementations as values, the Effect way: `Harness.loop(...)`
  * runs the agent loop as a Shem actor (this file), and `ClaudeAgent.harness()`
  * runs the Claude Agent SDK behind the same definition; an adapter over any
  * other harness (Pi, Flue) is one more implementation. Pick one by hosting
  * it, and host several side by side under `Harness.named(...)` types.
  *
- * The native loop: each `prompt` invocation requests a model turn
- * (`Model.Turn`), streams its text to the caller, starts every tool call
- * the turn returns at once (workspace methods by default, plus Shem
- * functions), and when all have answered takes the next turn; it ends when
+ * The loop: each `prompt` invocation requests a model step
+ * (`Model.Step`), streams its text to the caller, starts every tool call
+ * the step returns at once (workspace methods by default, plus Shem
+ * functions), and when all have answered takes the next step; it ends when
  * the model answers without tool calls, or, if a result Schema was given,
  * when the model calls `finish` with arguments that decode; it fails when
- * the turn budget runs out. Steering (`steer`) is kept by the actor and joins
- * the next turn; `abort` interrupts open prompts; `compact` summarizes the
+ * the step budget runs out. Steering (`steer`) is kept by the actor and joins
+ * the next step; `interrupt` interrupts open prompts; `compact` summarizes the
  * conversation, which is the actor's state (Shem's memory). Every model and
  * tool call is a request, so the whole loop is logged and replayed.
  *
  * Its children (one per tool) are computed from option values at runtime,
  * which the handler API's static slot types cannot express, so this file is
  * written against the dynamic level (`as never` at the seams); its type
- * (`Native<Fs>`) is still computed, so its needs are checked where it runs.
+ * (`Loop<Fs>`) is still computed, so its requirements are checked where it runs.
  */
 import { Effect, Exit, Schema } from "effect"
 import * as Ch from "effect/Channel"
@@ -33,9 +33,9 @@ import type { ActorId, NamelessActor } from "./internal/actor.js"
 import type { Definition, Fn, Signature, SignatureOf, Token } from "./internal/function.js"
 import { isDefinition, refuseUnknownKeys } from "./internal/function.js"
 import { isStringArray, refuseNonObject, refuseValue, shown } from "./internal/options.js"
-import { implement as implementActor, invocation } from "./internal/implement.js"
+import { implement as implementActor, callee } from "./internal/implement.js"
 import type { ActorImpl } from "./internal/implement.js"
-import type { Client, ClientNeeds } from "./internal/launch.js"
+import type { Client, ClientRequirements } from "./internal/launch.js"
 import { fingerprint } from "./internal/launch.js"
 import { many, one } from "./internal/node.js"
 import type { Many, Norm, One } from "./internal/node.js"
@@ -51,11 +51,11 @@ export const Event = Schema.Union([
   Schema.Struct({ type: Schema.Literal("result"), id: Schema.String, name: Schema.String, failed: Schema.Boolean, result: Schema.Json })
 ])
 export type Event = typeof Event.Type
-/** How a prompt ends: the final text, the turns it took, what it added to the
+/** How a prompt ends: the final text, the steps it took, what it added to the
  *  conversation, and the structured result if one was asked for (encoded). */
 export const Reply = Schema.Struct({
   text: Schema.String,
-  turns: Schema.Number,
+  steps: Schema.Number,
   transcript: Schema.Array(Model.Entry),
   data: Schema.optional(Schema.Unknown),
   /** how far into the harness's steering the prompt read (the harness's bookkeeping) */
@@ -65,9 +65,9 @@ export const Reply = Schema.Struct({
   from: Schema.optionalKey(Schema.Number)
 })
 export type Reply = typeof Reply.Type
-/** How a prompt fails: the model failed, the turn limit was reached, or a
+/** How a prompt fails: the model failed, the step limit was reached, or a
  *  spending budget ran out. */
-export const Failure = Schema.Literals(["model failed", "turn limit", "budget exceeded"])
+export const Failure = Schema.Literals(["model failed", "step limit", "budget exceeded"])
 export type Failure = typeof Failure.Type
 
 const harnessSpec = {
@@ -84,9 +84,9 @@ const harnessSpec = {
       argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, // a SchemaRepresentation
       yields: Event, result: Reply, error: Failure
     },
-    steer: { description: "Add guidance; it joins the next model turn", argument: { text: Schema.String } },
+    steer: { description: "Add guidance; it joins the next model step", argument: { text: Schema.String } },
     compact: { description: "Summarize the conversation", result: Schema.String, error: Schema.Literal("model failed") },
-    abort: { description: "Stop the exchanges in flight" },
+    interrupt: { description: "Stop the exchanges in flight" },
     history: { description: "The conversation so far", result: Schema.Array(Model.Entry) }
   }
 } as const
@@ -99,7 +99,7 @@ export type Harness = typeof Harness
  * implementation, as functions are provided per hosted type):
  *
  *     const Reviewer = Harness.named("reviewer")
- *     ShemProvider.host(Harness.native({ as: Reviewer, tools: [Lint] }))
+ *     ShemProvider.host(Harness.loop({ as: Reviewer, tools: [Lint] }))
  *       .pipe(Layer.provide(Layer.merge(reviewModel, lint)))
  *     const r = yield* Actor.create(Reviewer)({ instructions, workspace: null })
  */
@@ -136,7 +136,7 @@ import { checkJson, fromJson, jsonCodec, toJson } from "./internal/json.js"
 // (its values cross JSON, the model's finish params decoded through it: a Schema whose values cannot cross it exactly
 // is refused when applied, as every definition's part is, `checkJson`; adversarial pass 94)
 export const structured = <A, I, N extends string = "harness">(client: Client<HarnessDefinition<N>>, schema: Schema.Codec<A, I>) =>
-  (checkJson("Harness.structured: the schema", schema), (text: string): Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError, ClientNeeds<HarnessDefinition<N>>> =>
+  (checkJson("Harness.structured: the schema", schema), (text: string): Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError, ClientRequirements<HarnessDefinition<N>>> =>
     Effect.gen(function* () {
       // (the Schema of its JSON as Shem writes it, `jsonRepresentation`: what the model is shown and its finish params
       // are checked against is what `jsonCodec(schema)` reads back, `{"$undefined":true}` included; one taking
@@ -146,10 +146,10 @@ export const structured = <A, I, N extends string = "harness">(client: Client<Ha
       // `data` is the result encoded (JSON, as the model gave it): decoded through the Schema's JSON form
       const data = yield* Schema.decodeUnknownEffect(jsonCodec(schema) as unknown as Schema.Codec<A, unknown>)(reply.data)
       return { data, reply }
-    }) as Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError, ClientNeeds<HarnessDefinition<N>>>)
+    }) as Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError, ClientRequirements<HarnessDefinition<N>>>)
 
 // (a harness root's steering and compaction bookkeeping, shared with `ClaudeAgent.harness`: internal/bookkeeping.ts)
-import { aborted, bookkeepingFields, servedCompact, servedPrompt, steered, steeringStart, summarized } from "./internal/bookkeeping.js"
+import { interruptedAll, bookkeepingFields, endedCompact, endedPrompt, steered, steeringStart, summarized } from "./internal/bookkeeping.js"
 import type { Outcome, Serving } from "./internal/bookkeeping.js"
 
 const RootState = Schema.Struct({
@@ -167,9 +167,9 @@ const PromptState = Schema.Struct({
   /** where it began reading steering (it took `[from, seen)`; absent in a state stored before pass 88: worked out
    *  from the steering entries it took, `fromOf`) */
   from: Schema.optionalKey(Schema.Number),
-  turns: Schema.Number,
+  steps: Schema.Number,
   result: Schema.NullOr(Schema.Json),
-  /** the tool calls of the last turn, in order, and those still running */
+  /** the tool calls of the last step, in order, and those still running */
   batch: Schema.Array(Model.ToolCall),
   waiting: Schema.Array(Schema.String),
   answers: Schema.Array(Model.Entry),
@@ -180,8 +180,8 @@ const PromptState = Schema.Struct({
 })
 type PromptState = typeof PromptState.Type
 
-/** Options of the native harness. */
-export interface NativeOptions<Ts extends ReadonlyArray<AnyTool>, D extends HarnessDefinition<any> = Harness> {
+/** Options of the loop harness. */
+export interface LoopOptions<Ts extends ReadonlyArray<AnyTool>, D extends HarnessDefinition<any> = Harness> {
   /** The harness definition it implements (default `Harness`; `Harness.named(...)` for another). */
   readonly as?: D
   /** Tools besides the workspace's methods: Shem functions, and actors'
@@ -193,29 +193,29 @@ export interface NativeOptions<Ts extends ReadonlyArray<AnyTool>, D extends Harn
   readonly tools?: Ts
   /** The workspace's methods as tools (default: all); exclude some, or none. */
   readonly workspaceTools?: boolean | { readonly exclude: ReadonlyArray<keyof typeof Workspace.methods> }
-  /** Files read from the workspace before the first turn and added to the
+  /** Files read from the workspace before the first step and added to the
    *  system prompt when present (default: `["AGENTS.md"]`). */
   readonly contextFiles?: ReadonlyArray<string>
   /** Skills: listed in the system prompt by name and description; the model
    *  reads a skill's file from the workspace when it needs it (progressive
    *  disclosure, as Flue's skills). */
   readonly skills?: ReadonlyArray<Skill>
-  /** The most model turns one prompt may take (default 16). */
-  readonly maxTurns?: number
+  /** The most model steps one prompt may take (default 16). */
+  readonly maxSteps?: number
 }
 /** A skill: what it is for, and where its instructions live in the workspace. */
 export interface Skill { readonly name: string; readonly description: string; readonly path: string }
 
 /**
- * `native`'s options, checked when given: a key it does not read (a misspelled one in a variable, adversarial pass
+ * `loop`'s options, checked when given: a key it does not read (a misspelled one in a variable, adversarial pass
  * 102), and a value of another type, which was read as something else (a string of context files letter by letter, a
  * `workspaceTools` of `"yes"` as every tool, an `exclude` naming no workspace method as nothing excluded) or died
  * later with a TypeError naming no option (adversarial pass 109). null reads as not given, as undefined does.
  */
-const checkNative = (options: unknown): void => {
-  const where = "Harness.native"
+const checkLoop = (options: unknown): void => {
+  const where = "Harness.loop"
   refuseNonObject(where, options)
-  refuseUnknownKeys(where, options, ["tools", "workspaceTools", "contextFiles", "skills", "maxTurns", "as"])
+  refuseUnknownKeys(where, options, ["tools", "workspaceTools", "contextFiles", "skills", "maxSteps", "as"])
   const o = (options ?? {}) as Record<string, unknown>
   const given = (k: string) => o[k] !== undefined && o[k] !== null
   // (each a function's definition or a method tool: a creation, `Actor.create(D)`, is a function definition that is itself
@@ -238,31 +238,31 @@ const checkNative = (options: unknown): void => {
 }
 
 /** A tool typed `any` (a list of `Fn.AnyTool`) stands for a function known only at runtime, as an MCP
- *  tool does (an `any` request would absorb every other need, the model's included). */
+ *  tool does (an `any` request would absorb every other requirement, the model's included). */
 // (`unknown extends Sg` holds of any alone, and decides on a helper's generic signature, which `0 extends 1 & Sg` does not)
 type KnownTool<T> = unknown extends T ? Fn<Signature> : T extends Definition<infer Sg> ? (unknown extends Sg ? Fn<Signature> : T) : T
 /** A method tool typed by `any` (a list of `Fn.AnyTool`): it says nothing of its actor, so no slot. */
 // (or known only at runtime, as `Fn.MethodTool`'s `Signature`: a kindless request would read as a function's)
 type AnySig<T> = T extends MethodTool<infer Sg, any, any> ? KnownAtRuntime<Sg> : false
-/** The native harness's requests, as a type, so its needs (the model and its
+/** The loop harness's requests, as a type, so its requirements (the model and its
  *  function tools) are computed like any actor's. */
 type FunctionTools<Ts extends ReadonlyArray<AnyTool>> = Exclude<Ts[number], MethodTool<any, any, any>>
 // (a union of lists, `c ? [Lint] : []`, read list by list: its slots a union of records, read per member, decision 251)
-type NativeSlots<Ts extends ReadonlyArray<AnyTool>> = Ts extends unknown ? NativeSlotsOf<Ts> : never
-type NativeSlotsOf<Ts extends ReadonlyArray<AnyTool>> =
-  { readonly model: One<Norm<typeof Model.Turn>, false> } &
+type LoopSlots<Ts extends ReadonlyArray<AnyTool>> = Ts extends unknown ? LoopSlotsOf<Ts> : never
+type LoopSlotsOf<Ts extends ReadonlyArray<AnyTool>> =
+  { readonly model: One<Norm<typeof Model.Step>, false> } &
   // (keyed by place in the list, not by name: a generic helper's names are not known, and keys must reduce;
   // a list whose length is not known, an array or a spread, has its function tools under one key)
   // (by part: a tool typed as a union of a function and a method tool has both slots)
   { readonly [K in keyof Ts & `${number}` as [Exclude<Ts[K], MethodTool<any, any, any>>] extends [never] ? never : `fn:${K}`]: Many<Norm<KnownTool<Exclude<Ts[K], MethodTool<any, any, any>>>>> } &
   (number extends Ts["length"] ? { readonly "fn:*": Many<Norm<KnownTool<FunctionTools<Ts>>>> } : {}) &
-  // method tools, as requests to their actors' methods (so the actor types it calls are known: Cloudflare's serve)
+  // method tools, as requests to their actors' methods (so the actor types it calls are known: Cloudflare's host)
   // (keyed by place too: a tool named by a helper's generic name keys nothing that reduces otherwise)
   { readonly [K in keyof Ts & `${number}` as [Extract<Ts[K], MethodTool<any, any, any>>] extends [never] ? never : AnySig<Extract<Ts[K], MethodTool<any, any, any>>> extends false ? `tool:${K}` : never]: Many<Norm<Extract<Ts[K], MethodTool<any, any, any>>["method"]>> } &
   (number extends Ts["length"] ? { readonly [T in Extract<Ts[number], MethodTool<any, any, any>> as AnySig<T> extends false ? "tool:*" : never]: Many<Norm<T["method"]>> } : {})
-export type Native<Ts extends ReadonlyArray<AnyTool>, D extends HarnessDefinition<any> = Harness> = ActorImpl<D, typeof RootState, NativeSlots<Ts>, unknown>
-  // its tools' checks, as needs no Layer provides: a name used twice, a bound tool whose id's definition lacks its method
-  & { readonly "~shem/needs"?: NamedTwice<Ts> | MethodsMissing<Ts> | StreamingTool<Ts> }
+export type Loop<Ts extends ReadonlyArray<AnyTool>, D extends HarnessDefinition<any> = Harness> = ActorImpl<D, typeof RootState, LoopSlots<Ts>, unknown>
+  // its tools' checks, as requirements no Layer provides: a name used twice, a bound tool whose id's definition lacks its method
+  & { readonly "~shem/requirements"?: NamedTwice<Ts> | MethodsMissing<Ts> | StreamingTool<Ts> }
 
 /** A tool as the model sees it: its parameters' JSON as Shem reads it (`jsonRepresentation`), as a representation. */
 // (an argument whose JSON is not an object goes as `{ value }`: models want an object root, as MCP servers do)
@@ -288,7 +288,7 @@ const FINISH = "finish"
 /** How steering appears to the model. */
 const STEERING = "[steering] "
 /** Where a prompt began reading steering: its `from`, or, in a state stored before pass 88 (none), worked out from
- *  what it took: `seen` less the steering entries its turns added (after its own text). A prompt that started while
+ *  what it took: `seen` less the steering entries its steps added (after its own text). A prompt that started while
  *  others ran began past the steering given so far, not at 0 (read as 0, its reply marked steering it never had). */
 const fromOf = (s: { readonly from?: number; readonly seen: number; readonly entries: ReadonlyArray<Model.Entry> }): number =>
   s.from ?? Math.max(0, s.seen - s.entries.slice(1).filter((e) => e.role === "user" && e.text.startsWith(STEERING)).length)
@@ -297,22 +297,22 @@ const systemOf = (instructions: string, context: ReadonlyArray<{ readonly file: 
   [instructions, ...context.map((c) => `\n\n# ${c.file}\n\n${c.text}`),
     ...(skills.length === 0 ? [] : ["\n\n# Skills\n\nRead a skill's file before using it.\n", ...skills.map((k) => `\n- ${k.name}: ${k.description} (${k.path})`)])].join("")
 
-/** The native harness: the agent loop as a Shem actor. Needs `Model.Turn`
+/** The loop harness: the agent loop as a Shem actor. It requires `Model.Step`
  *  and its function tools available; workspace methods go to the workspace
  *  named in the constructor. */
 // (the definition is the one `as` gives, or `Harness`: a type argument naming another, without `as`, would
 // claim a definition the implementation does not have)
-export function native<const Ts extends ReadonlyArray<AnyTool> = []>(options?: NativeOptions<Ts, Harness> & { readonly as?: Harness }): Native<Ts, Harness>
+export function loop<const Ts extends ReadonlyArray<AnyTool> = []>(options?: LoopOptions<Ts, Harness> & { readonly as?: Harness }): Loop<Ts, Harness>
 // (typed by `HarnessDefinition<N>`, not `as`'s own type: a lookalike, with another method or a narrower part, fits
 // the bound structurally, and would be typed, and give evidence, as implemented)
-export function native<const Ts extends ReadonlyArray<AnyTool> = [], N extends string = string>(options: NativeOptions<Ts, HarnessDefinition<N>> & { readonly as: HarnessDefinition<N> }): Native<Ts, HarnessDefinition<N>>   // N from `as`
-export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDefinition<any>> = {}): unknown {
+export function loop<const Ts extends ReadonlyArray<AnyTool> = [], N extends string = string>(options: LoopOptions<Ts, HarnessDefinition<N>> & { readonly as: HarnessDefinition<N> }): Loop<Ts, HarnessDefinition<N>>   // N from `as`
+export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinition<any>> = {}): unknown {
   // (a key it does not read, a misspelled one in a variable, is refused, not ignored: adversarial pass 102)
-  checkNative(options)
-  const definition: HarnessDefinition<any> = harnessDefinitionOf("Harness.native", options.as ?? undefined)
-  const maxTurns = options.maxTurns ?? 16
-  // a turn limit is a whole count of at least one (NaN set none; decision 280)
-  if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new Error(`Harness.native: maxTurns ${maxTurns} is not a turn limit`)
+  checkLoop(options)
+  const definition: HarnessDefinition<any> = harnessDefinitionOf("Harness.loop", options.as ?? undefined)
+  const maxSteps = options.maxSteps ?? 16
+  // a step limit is a whole count of at least one (NaN set none; decision 280)
+  if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new Error(`Harness.loop: maxSteps ${maxSteps} is not a step limit`)
   const excluded = new Set<string>(typeof options.workspaceTools === "object" && options.workspaceTools !== null ? options.workspaceTools.exclude as ReadonlyArray<string> : [])
   const wsMethods = options.workspaceTools === false ? [] :
     Object.values(Workspace.methods as Record<string, Definition<Signature>>).filter((m) => !excluded.has(m.name))
@@ -320,7 +320,7 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
   const fns = given.filter((t) => !isMethodTool(t)) as ReadonlyArray<Definition<Signature>>
   const actorTools = given.filter(isMethodTool)
   // a tool call is one value, and a method names its actor (checked as Fn.toolkit checks them)
-  checkTools("Harness.native", given)
+  checkTools("Harness.loop", given)
   const contextFiles = options.contextFiles ?? ["AGENTS.md"]
   const skills = options.skills ?? []
   // a tool name means one tool: a function or actor tool named like a workspace method (an MCP
@@ -328,7 +328,7 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
   // (and none takes `finish`, the harness's own tool for a structured result)
   const names = [FINISH, ...wsMethods.map((m) => m.name), ...fns.map((f) => f.name), ...actorTools.map((t) => t.name)]
   const twice = names.filter((n, i) => names.indexOf(n) !== i)
-  if (twice.length > 0) throw new Error(`Harness.native: tool name${twice.length > 1 ? "s" : ""} ${[...new Set(twice)].map((n) => `"${n}"`).join(", ")} used twice; exclude the workspace's (workspaceTools: { exclude: [...] }) or rename the tool`)
+  if (twice.length > 0) throw new Error(`Harness.loop: tool name${twice.length > 1 ? "s" : ""} ${[...new Set(twice)].map((n) => `"${n}"`).join(", ")} used twice; exclude the workspace's (workspaceTools: { exclude: [...] }) or rename the tool`)
   // each tool's Schemas encode what it answers into the transcript (JSON, as the model sees it)
   // where a tool's call goes: the workspace, a function (null), an actor, or this instance's binding
   const tools = new Map<string, { slot: string; to: "workspace" | "bound" | { readonly actor: string; readonly key: string } | null; schemas: Definition<Signature>["schemas"]; owner?: string }>([
@@ -339,7 +339,7 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
   const wsSpecs = wsMethods.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument))
   const otherSpecs = [...fns.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument)),
     ...actorTools.map((t) => spec(t.name, t.method.description ?? t.name, t.method.schemas.argument))]
-  const children: Record<string, unknown> = { model: one(Model.Turn) }
+  const children: Record<string, unknown> = { model: one(Model.Step) }
   for (const m of wsMethods) children[`ws:${m.name}`] = many(m as never)
   for (const f of fns) children[`fn:${f.name}`] = many(f as never)
   for (const t of actorTools) children[`actor:${t.name}`] = many(t.method as never)
@@ -347,24 +347,24 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
   const readCtx = !wsMethods.some((m) => m.name === "read") && contextFiles.length > 0 ? "ctx:read" : "ws:read"
   if (readCtx === "ctx:read") children["ctx:read"] = many(Workspace.methods.read as never)
 
-  type Ctx = { state: PromptState; scope: { harness: Provided }; call: (...a: Array<unknown>) => unknown; emit: (e: Event) => unknown; succeed: (r: Reply) => unknown; fail: (e: Failure) => unknown }
-  /** The tools of a turn: workspace methods only if there is a workspace; `finish` if a result is asked for. */
-  const turnSpecs = (s: PromptState, workspace: RootState["workspace"]) => {
+  type Ctx = { state: PromptState; provided: { harness: Provided }; call: (...a: Array<unknown>) => unknown; emit: (e: Event) => unknown; succeed: (r: Reply) => unknown; fail: (e: Failure) => unknown }
+  /** The tools of a step: workspace methods only if there is a workspace; `finish` if a result is asked for. */
+  const stepSpecs = (s: PromptState, workspace: RootState["workspace"]) => {
     const specs = workspace === null ? otherSpecs : [...wsSpecs, ...otherSpecs]
     return s.result === null ? specs : [...specs, spec(FINISH, "Call when done, with the final result", fromRepresentation(s.result), true)]
   }
-  /** The next model turn, taking any new steering; or the budget's end. */
-  const nextTurn = (s: PromptState, c: Ctx, extra: ReadonlyArray<Model.Entry> = []) => {
-    if (s.turns >= maxTurns) return { state: s, do: [c.fail("turn limit")] }
-    const steering = c.scope.harness.steers.slice(s.seen).map((text): Model.Entry => ({ role: "user", text: `${STEERING}${text}` }))
-    const state: PromptState = { ...s, entries: [...s.entries, ...extra, ...steering], seen: c.scope.harness.steers.length, turns: s.turns + 1, batch: [], waiting: [], answers: [], at: [] }
-    return { state, do: [c.call("model", { system: systemOf(c.scope.harness.instructions, state.context, skills), messages: [...c.scope.harness.history, ...state.entries], tools: turnSpecs(state, c.scope.harness.workspace) })] }
+  /** The next model step, taking any new steering; or the budget's end. */
+  const nextStep = (s: PromptState, c: Ctx, extra: ReadonlyArray<Model.Entry> = []) => {
+    if (s.steps >= maxSteps) return { state: s, do: [c.fail("step limit")] }
+    const steering = c.provided.harness.steers.slice(s.seen).map((text): Model.Entry => ({ role: "user", text: `${STEERING}${text}` }))
+    const state: PromptState = { ...s, entries: [...s.entries, ...extra, ...steering], seen: c.provided.harness.steers.length, steps: s.steps + 1, batch: [], waiting: [], answers: [], at: [] }
+    return { state, do: [c.call("model", { system: systemOf(c.provided.harness.instructions, state.context, skills), messages: [...c.provided.harness.history, ...state.entries], tools: stepSpecs(state, c.provided.harness.workspace) })] }
   }
   const failed = (call: Model.ToolCall, result: unknown): Model.Entry => ({ role: "tool", id: call.id, name: call.name, result, failed: true })
-  /** All tool answers are in: add them in call order, then take the next turn. */
+  /** All tool answers are in: add them in call order, then take the next step. */
   const settle = (s: PromptState, c: Ctx) => {
     const ordered = s.batch.map((_, i) => s.answers[s.at.indexOf(i)]!).filter(Boolean)
-    return nextTurn({ ...s, entries: [...s.entries, ...ordered] }, c)
+    return nextStep({ ...s, entries: [...s.entries, ...ordered] }, c)
   }
 
   const onModel = (c: Ctx & { input: { ok: boolean; result?: { text: string; calls: ReadonlyArray<Model.ToolCall> }; error?: string } }) => {
@@ -378,18 +378,18 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
       // (a result taking nothing: its finish tool takes the empty object, and the result is null, JSON's nothing)
       const resultSchema = fromRepresentation(s.result!) as Schema.Top, data = takesNothingOf(resultSchema) ? null : paramsOf(resultSchema, finish.params)
       try { fromJson(resultSchema, data) } catch (e) { mismatch = String(e) }
-      // every call of the turn is answered before the history goes on (a model API refuses a call left without
-      // its result): the turn's other calls are not run, beside a finish
-      const others = r.calls.filter((x) => x !== finish).map((x) => failed(x, `not run: the turn called ${FINISH}`))
+      // every call of the step is answered before the history goes on (a model API refuses a call left without
+      // its result): the step's other calls are not run, beside a finish
+      const others = r.calls.filter((x) => x !== finish).map((x) => failed(x, `not run: the step called ${FINISH}`))
       if (mismatch === undefined) {
         const entries = [...s.entries, { role: "tool", id: finish.id, name: FINISH, result: data as Schema.Json, failed: false } as Model.Entry, ...others]
-        return { state: { ...s, entries }, do: [c.succeed({ text: r.text, turns: s.turns, transcript: entries, data, steered: s.seen, from: fromOf(s) })] }
+        return { state: { ...s, entries }, do: [c.succeed({ text: r.text, steps: s.steps, transcript: entries, data, steered: s.seen, from: fromOf(s) })] }
       }
-      return nextTurn(s, c, [failed(finish, `the result does not match its Schema: ${mismatch}`), ...others])
+      return nextStep(s, c, [failed(finish, `the result does not match its Schema: ${mismatch}`), ...others])
     }
     if (r.calls.length === 0) {
-      if (s.result === null) return { state: s, do: [c.succeed({ text: r.text, turns: s.turns, transcript: s.entries, steered: s.seen, from: fromOf(s) })] }
-      return nextTurn(s, c, [{ role: "user", text: `Call the ${FINISH} tool with the result.` }])
+      if (s.result === null) return { state: s, do: [c.succeed({ text: r.text, steps: s.steps, transcript: s.entries, steered: s.seen, from: fromOf(s) })] }
+      return nextStep(s, c, [{ role: "user", text: `Call the ${FINISH} tool with the result.` }])
     }
     // Start every tool call at once; unknown tools answer at once.
     const out: Array<unknown> = []
@@ -401,7 +401,7 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
     // and must not land among the context reads' `ctx:` keys)
     for (const [i, call] of r.calls.entries()) {
       const found = tools.get(call.name)
-      const tool = found?.to === "workspace" && c.scope.harness.workspace === null ? undefined : found
+      const tool = found?.to === "workspace" && c.provided.harness.workspace === null ? undefined : found
       if (!tool) { answer(i, failed(call, `unknown tool ${call.name}`)); continue }
       // the model's params are JSON: decoded by the tool's Schema, or the model hears what was wrong
       let params: unknown
@@ -416,9 +416,9 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
       } catch (e) { answer(i, failed(call, `invalid arguments for ${call.name}: ${String(e)}`)); continue }
       out.push(c.emit({ type: "tool", id: call.id, name: call.name, params: call.params }))
       // (its own entry only: a tool named `toString` is not bound by Object's)
-      const bound = tool.to === "bound" && Object.hasOwn(c.scope.harness.bindings, call.name) ? c.scope.harness.bindings[call.name] : undefined
+      const bound = tool.to === "bound" && Object.hasOwn(c.provided.harness.bindings, call.name) ? c.provided.harness.bindings[call.name] : undefined
       // a binding is constructor data (it may come over HTTP): its key is respelled canonically
-      const to = tool.to === "workspace" ? c.scope.harness.workspace : tool.to === "bound" ? (bound ? { actor: bound.actor, key: respelled(undefined, bound.key) } : null) : tool.to
+      const to = tool.to === "workspace" ? c.provided.harness.workspace : tool.to === "bound" ? (bound ? { actor: bound.actor, key: respelled(undefined, bound.key) } : null) : tool.to
       // a method tool this instance did not bind: the model hears so
       if (tool.to === "bound" && to === null) { answer(i, failed(call, `the tool ${call.name} is not bound for this harness (its constructor's bindings)`)); continue }
       // a binding names an actor of the tool's method's type: another type's same-named method is not the tool (decision 254)
@@ -443,7 +443,7 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
     const next = settle(s, c)
     return { state: next.state, do: [event, ...next.do] }
   }
-  /** A context file answered (or is missing): when all have, take the first turn. */
+  /** A context file answered (or is missing): when all have, take the first step. */
   const onContext = (c: Ctx & { input: { key: string; ok: boolean; result?: unknown } }) => {
     if (!c.state.waiting.includes(c.input.key)) return undefined
     const file = c.input.key.slice("ctx:".length)
@@ -451,38 +451,38 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
     const at = (f: string) => contextFiles.indexOf(f)
     const context = c.input.ok ? [...c.state.context, { file, text: String(c.input.result) }].sort((a, b) => at(a.file) - at(b.file)) : c.state.context
     const s: PromptState = { ...c.state, waiting: c.state.waiting.filter((k) => k !== c.input.key), context }
-    return s.waiting.length > 0 ? { state: s } : nextTurn(s, c)
+    return s.waiting.length > 0 ? { state: s } : nextStep(s, c)
   }
   const done: Record<string, unknown> = { model: onModel }
   if (readCtx === "ctx:read") done["ctx:read"] = onContext
   for (const t of tools.values()) done[t.slot] = onTool
   const uses = { harness: {} as Token<Provided> }
 
-  const prompt = invocation(definition.methods.prompt as never, {
+  const prompt = callee(definition.methods.prompt as never, {
     state: PromptState as never,
     init: ({ text, result }: { text: string; result?: Schema.Json }) =>
-      ({ entries: [{ role: "user", text }], seen: 0, turns: 0, result: result ?? null, batch: [], waiting: [], answers: [], at: [], context: [] }),
+      ({ entries: [{ role: "user", text }], seen: 0, steps: 0, result: result ?? null, batch: [], waiting: [], answers: [], at: [], context: [] }),
     uses,
     children,
     on: {
       start: (c0: Ctx) => {
         // steering some prompt already took is not given again: start where the reading stands
-        const at = steeringStart(c0.scope.harness)
+        const at = steeringStart(c0.provided.harness)
         const c = { ...c0, state: { ...c0.state, seen: at, from: at } }
         // Read context files from the workspace first, if there is one.
-        if (c.scope.harness.workspace === null || contextFiles.length === 0) return nextTurn(c.state, c)
+        if (c.provided.harness.workspace === null || contextFiles.length === 0) return nextStep(c.state, c)
         const pending = contextFiles.map((f) => `ctx:${f}`)
-        return { state: { ...c.state, waiting: pending }, do: contextFiles.map((f) => c.call(readCtx, { path: f }, c.scope.harness.workspace, { key: `ctx:${f}` })) }
+        return { state: { ...c.state, waiting: pending }, do: contextFiles.map((f) => c.call(readCtx, { path: f }, c.provided.harness.workspace, { key: `ctx:${f}` })) }
       },
       yielded: { model: ({ input, emit }: { input: { value: string }; emit: Ctx["emit"] }) => [emit({ type: "text", text: input.value })] },
       done
     }
   } as never)
-  const compact = invocation(definition.methods.compact as never, {
+  const compact = callee(definition.methods.compact as never, {
     uses,
-    children: { model: one(Model.Turn) },
+    children: { model: one(Model.Step) },
     on: {
-      start: ({ scope, call }: Ctx) => [call("model", { system: "Summarize this conversation so far, keeping every fact needed to continue it.", messages: summarized(scope.harness), tools: [] })],
+      start: ({ provided, call }: Ctx) => [call("model", { system: "Summarize this conversation so far, keeping every fact needed to continue it.", messages: summarized(provided.harness), tools: [] })],
       done: { model: ({ input, succeed, fail }: { input: { ok: boolean; result?: { text: string } }; succeed: (s: string) => unknown; fail: Ctx["fail"] }) => [input.ok ? succeed(input.result!.text) : fail("model failed")] }
     }
   } as never)
@@ -498,21 +498,21 @@ export function native(options: NativeOptions<ReadonlyArray<AnyTool>, HarnessDef
       compact,
       // (the root's view is taken first: a prompt that started since its last turn is recorded where it began)
       steer: ({ state, argument, serving }: { state: RootState; argument: { text: string }; serving: Serving }) => ({ state: steered(state, argument.text, serving) }),
-      // the open prompts end, interrupted (removed by their parent: no `served` turn), so their steering goes here
-      abort: ({ state, serving, interrupt }: { state: RootState; serving: Serving; interrupt: (h: unknown) => unknown }) =>
-        ({ state: aborted(state, serving), do: Object.values(serving.prompt).map((h) => interrupt(h)) }),
+      // the open prompts end, interrupted (removed by their parent: no `ended` turn), so their steering goes here
+      interrupt: ({ state, serving, interrupt }: { state: RootState; serving: Serving; interrupt: (h: unknown) => unknown }) =>
+        ({ state: interruptedAll(state, serving), do: Object.values(serving.prompt).map((h) => interrupt(h)) }),
       history: ({ state, succeed }: { state: RootState; succeed: (r: unknown) => unknown }) => [succeed(state.history)]
     },
     on: {
-      served: {
+      ended: {
         // steering is dropped once no prompt is open (each open prompt keeps its place in it), but
         // only what the ended prompt took: steering given during its last turn joins the next prompt's
         // first (a failed prompt's steering, from its recorded start, goes with it)
         prompt: ({ state, input, serving }: { state: RootState; input: Outcome<Reply>; serving: Serving }) =>
-          ({ state: servedPrompt(state, input, serving) }),
+          ({ state: endedPrompt(state, input, serving) }),
         // (each compaction keeps after its summary what prompts added while it ran, its own list: decision 185)
         compact: ({ state, input, serving }: { state: RootState; input: Outcome<string>; serving: Serving }) =>
-          ({ state: servedCompact(state, input, serving) })
+          ({ state: endedCompact(state, input, serving) })
       }
     }
   } as never) as never

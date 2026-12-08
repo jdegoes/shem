@@ -17,17 +17,17 @@ import { Miniflare } from "miniflare"
 const source = `
 import { Effect, Schema } from "effect"
 import { Actor, Child, Fn } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Sink = Actor.define("sink103cf", { methods: { take: { argument: Schema.Number, result: Schema.Number } } })
 const sink = Actor.implement(Sink)({ state: Schema.Number, init: () => 0, methods: { take: ({ state, argument, succeed }) => ({ state: state + argument, do: [succeed(state + argument)] }) } })
 const Sender = Actor.define("sender103cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const sender = Actor.implement(Sender)({
   methods: {
-    go: Child.invocation(Sender.methods.go, {
+    go: Child.callee(Sender.methods.go, {
       state: Schema.Number, init: (n) => n,
       children: { take: Child.one(Sink.methods.take) },
       on: {
-        start: ({ state, call }) => [call("take", state, Actor.upsert(Sink)())],
+        start: ({ state, call }) => [call("take", state, Actor.idFor(Sink)())],
         done: { take: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
       }
     })
@@ -39,7 +39,7 @@ const slow = Fn.implement(Slow)((n) => Effect.map(Effect.sleep("100 millis"), ()
 const Worker = Actor.define("worker103cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const worker = Actor.implement(Worker)({
   methods: {
-    go: Child.invocation(Worker.methods.go, {
+    go: Child.callee(Worker.methods.go, {
       state: Schema.Number, init: (n) => n,
       children: { f: Child.one(Slow) },
       on: { start: ({ state, call }) => [call("f", state)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
@@ -49,14 +49,14 @@ const worker = Actor.implement(Worker)({
 const Front = Actor.define("front103cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const front = Actor.implement(Front)({
   methods: {
-    go: Child.invocation(Front.methods.go, {
+    go: Child.callee(Front.methods.go, {
       state: Schema.Number, init: (n) => n,
       children: { w: Child.one(Worker.methods.go) },
-      on: { start: ({ state, call }) => [call("w", state, Actor.upsert(Worker)())], done: { w: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ state, call }) => [call("w", state, Actor.idFor(Worker)())], done: { w: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
     })
   }
 })
-const served = serve({ actors: [sink, sender, worker, front], functions: slow })
+const hosted = host({ actors: [sink, sender, worker, front], functions: slow })
 // (the sink's object evicted once, at its first write that marks a sender's wire applied; the worker's once, at its
 // first write after its function call has answered)
 let cut = false, cutWorker = false, answered = false
@@ -72,10 +72,10 @@ const cutting = (storage, state) => new Proxy(storage, { get: (t, k) => {
   if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(cutting(txn, state)), ...r)
   return v.bind(t)
 } })
-export class ShemActor extends served.ShemActor {
+export class ShemActor extends hosted.ShemActor {
   constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? cutting(t.storage, t) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
 }
-export default served.worker
+export default hosted.worker
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv103-"))
 const out = join(dir, "worker.mjs")
@@ -103,7 +103,7 @@ const saved = console.error
 try {
   console.error = () => {}
   await check("ADV103-CF1 a send whose receiver is evicted while applying it is sent again, not dropped (the call answers)", async () => {
-    assert.equal(await post(`/sender103cf/${encodeURIComponent("upsert:")}/go`, "5"), "200 5")
+    assert.equal(await post(`/sender103cf/${encodeURIComponent("arg:")}/go`, "5"), "200 5")
   })
   // ADV103-CF2: a function call runs in its caller's object (`send`, case "function"), and its answer is applied there;
   // an eviction loses the call with the object's memory, and the comment on `outKey` says "a lost function call is
@@ -113,7 +113,7 @@ try {
   // evicted as it commits its function's answer; its caller, another actor, never hears (the crashes property, met with
   // ADV103-CF1's sends kept: a cut at a timer's write while applying a function's answer).
   await check("ADV103-CF2 an object evicted while applying its function call's answer still answers its caller (the call is re-run)", async () => {
-    assert.equal(await post(`/front103cf/${encodeURIComponent("upsert:")}/go`, "21", 15000), "200 42")
+    assert.equal(await post(`/front103cf/${encodeURIComponent("arg:")}/go`, "21", 15000), "200 42")
   })
 } finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

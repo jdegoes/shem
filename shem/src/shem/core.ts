@@ -1,5 +1,5 @@
 /**
- * The foundation: node types written directly as decide / evolve / effects,
+ * The foundation: node types written directly as decide / evolve / outputs,
  * with a Schema for every decision. The handler API (implement.ts) compiles
  * to this; use it when an actor's decisions should be domain values in the
  * log rather than handler steps.
@@ -20,7 +20,7 @@ type Cx<R extends "invocation" | "request" | "mode", Sg extends Signature, ST, X
 // (a decision is never `undefined`: `decide`'s undefined means none, so a Schema admitting it would drop decisions;
 // refused when the node is built, as a check on a generic Schema could not decide it)
 // (and a state is kept as its Schema's JSON: one whose values cannot cross JSON exactly is refused, as the handler
-// API's `Child.invocation` and `Child.request` refuse it, decision 257)
+// API's `Child.callee` and `Child.caller` refuse it, decision 257)
 const decisionChecked = <A extends { readonly decision?: unknown; readonly state?: unknown }>(where: string, cfg: A): A => {
   const ds = cfg.decision as Schema.Top | undefined
   if (ds !== undefined && Schema.is(ds as never)(undefined)) throw new Error("Core: a decision's Schema may not admit undefined (decide's undefined means no decision)")
@@ -38,16 +38,16 @@ export type CoreConfig<C extends import("./internal/node.js").Spec, Sg extends S
   readonly uses?: { readonly [K in keyof U]: Token<U[K]> }
   readonly decide?: (ctx: Ctx<C, S> & { readonly input: In<C, S> }) => TypeOf<DS> | undefined
   readonly evolve?: (state: V0<ST>, decision: TypeOf<DS>, ctx: Ctx<C, S>) => V0<ST>
-  readonly effects?: (ctx: Ctx<C, S> & { readonly decision: TypeOf<DS> } & Ops<C, S>) => ReadonlyArray<Out>
+  readonly outputs?: (ctx: Ctx<C, S> & { readonly decision: TypeOf<DS> } & Ops<C, S>) => ReadonlyArray<Out>
 } & InitField<ST, Sg["argument"]> & StartWithField<S, V0<ST>> & ProvidesField<C, S, U>
 
-/** A child actor handling each invocation of `m`, written as decide / evolve / effects. */
-export const invocation = <Sg extends Signature, ST extends PureSchema | undefined = undefined, DS extends PureSchema | undefined = undefined, S extends Slots = {}, U = {}>(
+/** A child actor handling each invocation of `m`, written as decide / evolve / outputs. */
+export const callee = <Sg extends Signature, ST extends PureSchema | undefined = undefined, DS extends PureSchema | undefined = undefined, S extends Slots = {}, U = {}>(
   m: Method<Sg>, cfg: CoreConfig<Cx<"invocation", Sg, ST, Sg["result"], Sg["error"], Sg["yields"], U>, Sg, ST, DS, S, U>
 ): Def<MkSpec<"invocation", Sg, V0<ST>, TypeOf<DS>, Sg["result"], Sg["error"], Sg["yields"], UsesOf<U, S>, never>, NoInfer<S>> =>
-  make("invocation", { ...decisionChecked("Core.invocation", cfg), target: m }) as never
-/** A child actor for one request of `d`, written as decide / evolve / effects. */
-export const request = <Sg extends Signature, ST extends PureSchema | undefined = undefined, DS extends PureSchema | undefined = undefined, S extends Slots = {}, ES extends PureSchema | undefined = undefined, U = {}>(
+  make("invocation", { ...decisionChecked("Core.callee", cfg), target: m }) as never
+/** A child actor for one request of `d`, written as decide / evolve / outputs. */
+export const caller = <Sg extends Signature, ST extends PureSchema | undefined = undefined, DS extends PureSchema | undefined = undefined, S extends Slots = {}, ES extends PureSchema | undefined = undefined, U = {}>(
   d: Definition<Sg>, cfg: { readonly emit?: ES } & CoreConfig<Cx<"request", Sg, ST, Sg["result"], Sg["error"], TypeOf<ES>, U>, Sg, ST, DS, S, U>
 ): Def<MkSpec<"request", Sg, V0<ST>, TypeOf<DS>, Sg["result"], Sg["error"], TypeOf<ES>, UsesOf<U, S>, never>, NoInfer<S>> =>
-  make("request", { ...decisionChecked("Core.request", cfg), target: d }) as never
+  make("request", { ...decisionChecked("Core.caller", cfg), target: d }) as never

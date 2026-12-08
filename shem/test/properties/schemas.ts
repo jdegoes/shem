@@ -384,11 +384,11 @@ const program = Effect.gen(function* () {
   yield* property("voidMember(s) iff a parameter typed by s may be left out (a void member)", descs, against(["voidMember"]), over)
   yield* property("mayBeLeftOut(s) iff Shem's types let the argument be left out (voidish, or a void member)", descs, against(["mayBeLeftOut"]), over)
 
-  // (upsertInput reads a key with no input as a singleton's when the constructor's Schema accepts undefined)
+  // (argumentOf reads a key with no input as a singleton's when the constructor's Schema accepts undefined)
   // (no direct self-recursion: Schema.is recurses on it without end for a value not of its base, Effect's limit)
   // (no brand: `Schema.is` is Effect's, and a brand is TypeScript's alone, the guide's limit, src/shem/README.md, "Definitions")
   const undefinedDisagrees = (d: Desc) => !parts(d).some((p) => (p.t === "SelfRec" && p.via === "direct") || p.t === "Brand") && accepts(build(d), undefined) !== verdictsOf(model(d)).acceptsUndefined
-  yield* property("Schema.is(s)(undefined) iff undefined extends the type of s (upsertInput's test for a singleton's key)", descs,
+  yield* property("Schema.is(s)(undefined) iff undefined extends the type of s (argumentOf's test for a singleton's key)", descs,
     (d) => undefinedDisagrees(d) ? fail(`Schema.is(s)(undefined) is ${accepts(build(d), undefined)}, undefined extends its type: ${verdictsOf(model(d)).acceptsUndefined}`) : undefined,
     { runs: RUNS, size: SIZE, display: showDesc, shrink: shrinkDesc })
 

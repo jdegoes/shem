@@ -20,7 +20,7 @@ const Approver = Actor.define("approver", {
 })
 const approver = Actor.implement(Approver)({
   methods: {
-    approve: Child.invocation(Approver.methods.approve, {}),
+    approve: Child.callee(Approver.methods.approve, {}),
     rule: ({ argument, serving, succeedFor }) => Object.values(serving.approve).map((h) => succeedFor(h, argument.decision)),
     pending: ({ serving, succeed }) => [succeed(Object.keys(serving.approve).length)]
   }
@@ -43,7 +43,7 @@ const model = Model.scripted((a) => {
 const Orchestrator = Actor.define("orchestrator", { methods: { research: { argument: { topics: Schema.Array(Schema.String) }, result: Schema.Array(Schema.String) } } })
 const orchestrator = Actor.implement(Orchestrator)({
   methods: {
-    research: Child.invocation(Orchestrator.methods.research, {
+    research: Child.callee(Orchestrator.methods.research, {
       state: Schema.Struct({ topics: Schema.Array(Schema.String), answers: Schema.Record(Schema.String, Schema.String) }),
       init: ({ topics }) => ({ topics, answers: {} }),
       children: { make: Child.many(Actor.create(Harness.Harness)), ask: Child.many(Harness.Harness.methods.prompt) },
@@ -71,7 +71,7 @@ const review = Fn.implement(Review)(({ text }) => Effect.gen(function* () {
   return data
 }))
 
-const harnesses = ShemProvider.host(Harness.native({
+const harnesses = ShemProvider.host(Harness.loop({
   // unbound: each harness instance names its approver (its constructor's bindings)
   tools: [Actor.tool(Approver.methods.approve)],
   skills: [{ name: "triage", description: "Sort issues", path: "skills/triage.md" }]
@@ -88,7 +88,7 @@ const drain = Ch.runDrain
 const program = Effect.gen(function* () {
   // F1. Human in the loop inside a harness: its approve tool is a request to an actor
   //     that answers when a person rules.
-  const h = yield* Actor.create(Harness.Harness)({ instructions: "Spend carefully.", workspace: null, bindings: { approve: Actor.upsert(Approver)() } })
+  const h = yield* Actor.create(Harness.Harness)({ instructions: "Spend carefully.", workspace: null, bindings: { approve: Actor.idFor(Approver)() } })
   const run = yield* Effect.forkChild(drain(h.prompt({ text: "Buy the license." })))
   const ap = Actor.client(Approver)()
   for (let i = 0; i < 200 && (yield* ap.pending()) === 0; i++) yield* Effect.sleep(2)
@@ -129,20 +129,20 @@ const program = Effect.gen(function* () {
   yield* Effect.sleep(10)                              // let the subscription start
   for (let i = 0; i < 4; i++) yield* ap.pending()
   const events = Array.from(yield* Fiber.join(seen))
-  assert.ok(events.some((e) => e.actor === "approver/upsert:" && e.wire === "invoke" && e.method === "pending"))
+  assert.ok(events.some((e) => e.actor === "approver/arg:" && e.wire === "invoke" && e.method === "pending"))
   ok("F4 process-wide events")
 
   // F5. HTTP ingress: actors' methods over fetch, derived from definitions.
   const handle = yield* Http.handler(Approver, Harness.Harness)
-  const res = yield* Effect.promise(() => handle(new Request("http://x/approver/upsert%3A/pending", { method: "POST" })))
+  const res = yield* Effect.promise(() => handle(new Request("http://x/approver/arg%3A/pending", { method: "POST" })))
   assert.deepEqual([res.status, yield* Effect.promise(() => res.json())], [200, 0])
   const created = yield* Actor.create(Harness.Harness)({ instructions: "Echo.", workspace: null })
   const id = Actor.idOf(created)
   const streamed = yield* Effect.promise(() => handle(new Request(`http://x/harness/${encodeURIComponent(id.key)}/prompt`, { method: "POST", body: JSON.stringify({ text: "hi" }) })))
   const lines = (yield* Effect.promise(() => streamed.text())).trim().split("\n").map((l) => JSON.parse(l))
   assert.deepEqual([lines[0], lines[lines.length - 1].result.text], [{ element: { type: "text", text: "echo: hi" } }, "echo: hi"])
-  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/approver/upsert%3A/nope", { method: "POST" })))).status, 404)
-  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/approver/upsert%3A/pending", { method: "POST", body: "{not json" })))).status, 400)
+  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/approver/arg%3A/nope", { method: "POST" })))).status, 404)
+  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/approver/arg%3A/pending", { method: "POST", body: "{not json" })))).status, 400)
   ok("F5 HTTP ingress: JSON for calls, NDJSON for streams")
 
   // F6. Workspace context: AGENTS.md joins the system prompt.
@@ -183,16 +183,16 @@ const sideBySide = Effect.gen(function* () {
 const Cron = Actor.define("cron", { methods: { run: { argument: { every: Schema.Number, times: Schema.Number }, result: Schema.Number } } })
 const cron = Actor.implement(Cron)({
   methods: {
-    run: Child.invocation(Cron.methods.run, {
+    run: Child.callee(Cron.methods.run, {
       state: Schema.Struct({ every: Schema.Number, left: Schema.Number, ran: Schema.Number }),
       init: ({ every, times }) => ({ every, left: times, ran: 0 }),
       children: { wait: Child.one(Timer.Sleep) },
       on: {
-        start: ({ state, client }) => [client(Timer.Sleep)({ millis: state.every })],
+        start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
         done: {
           // the job runs here (a request, a trigger); then the next wait
-          wait: ({ state, client, succeed }) => state.left > 1
-            ? { state: { ...state, left: state.left - 1, ran: state.ran + 1 }, do: [client(Timer.Sleep)({ millis: state.every })] }
+          wait: ({ state, request, succeed }) => state.left > 1
+            ? { state: { ...state, left: state.left - 1, ran: state.ran + 1 }, do: [request(Timer.Sleep)({ millis: state.every })] }
             : [succeed(state.ran + 1)]
         }
       }
@@ -206,18 +206,18 @@ const recurring = Effect.gen(function* () {
   ok("F9 a recurring schedule: an actor that waits on a durable timer and repeats")
 })
 // F10. Interceptors: around a tool (see its argument, change its answer) and
-// around the model's turns (count them), by wrapping their implementations.
+// around the model's steps (count them), by wrapping their implementations.
 let turns = 0
 const seenTexts: Array<string> = []
 const interceptedLint = Fn.intercept(Lint, ({ text }, next) =>
   Effect.map(Effect.andThen(Effect.sync(() => { seenTexts.push(text) }), next), (r) => `${r} (checked)`))(lint)
-const countedModel = Fn.intercept(Model.Turn, (_argument, next) => Ch.unwrap(Effect.sync(() => { turns++; return next })))(reviewModel)
+const countedModel = Fn.intercept(Model.Step, (_argument, next) => Ch.unwrap(Effect.sync(() => { turns++; return next })))(reviewModel)
 const Checker = Harness.named("checker")
 const intercepted = Effect.gen(function* () {
   const c = yield* Actor.create(Checker)({ instructions: "Review.", workspace: null })
   assert.equal((yield* drain(c.prompt({ text: "Go." }))).text, "review: too long (checked)")
   assert.deepEqual([seenTexts, turns], [["draft"], 2])
-  ok("F10 interceptors: around a tool's calls and a model's turns")
+  ok("F10 interceptors: around a tool's calls and a model's steps")
 })
 
 // F11. Verified webhooks: only requests signed with the shared secret reach actors.
@@ -227,7 +227,7 @@ const webhooks = Effect.gen(function* () {
   const key = yield* Effect.promise(() => crypto.subtle.importKey("raw", new TextEncoder().encode("s3cret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]))
   const mac = new Uint8Array(yield* Effect.promise(() => crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))))
   const signature = "sha256=" + Array.from(mac, (x) => x.toString(16).padStart(2, "0")).join("")
-  const post = (headers: Record<string, string>) => Effect.promise(() => handle(new Request("http://x/cron/upsert%3A/run", { method: "POST", body, headers })))
+  const post = (headers: Record<string, string>) => Effect.promise(() => handle(new Request("http://x/cron/arg%3A/run", { method: "POST", body, headers })))
   assert.equal((yield* post({ "x-signature": signature })).status, 200)
   assert.equal((yield* post({ "x-signature": "sha256=" + "0".repeat(64) })).status, 401)
   assert.equal((yield* post({})).status, 401)
@@ -236,14 +236,14 @@ const webhooks = Effect.gen(function* () {
   const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(body)])
   const bomMac = new Uint8Array(yield* Effect.promise(() => crypto.subtle.sign("HMAC", key, bytes)))
   const bomSig = "sha256=" + Array.from(bomMac, (x) => x.toString(16).padStart(2, "0")).join("")
-  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/cron/upsert%3A/run", { method: "POST", body: bytes, headers: { "x-signature": bomSig } })))).status, 200)
+  assert.equal((yield* Effect.promise(() => handle(new Request("http://x/cron/arg%3A/run", { method: "POST", body: bytes, headers: { "x-signature": bomSig } })))).status, 200)
   ok("F11 verified webhooks: an HMAC-signed request reaches its actor; others get 401")
 })
 const sideEnv = Layer.mergeAll(
-  ShemProvider.host(Harness.native({ as: Reviewer, tools: [Lint], workspaceTools: false })).pipe(Layer.provide(Layer.merge(reviewModel, lint))),
-  ShemProvider.host(Harness.native({ as: Writer, workspaceTools: false })).pipe(Layer.provide(writeModel)),
+  ShemProvider.host(Harness.loop({ as: Reviewer, tools: [Lint], workspaceTools: false })).pipe(Layer.provide(Layer.merge(reviewModel, lint))),
+  ShemProvider.host(Harness.loop({ as: Writer, workspaceTools: false })).pipe(Layer.provide(writeModel)),
   ShemProvider.host(cron),
-  ShemProvider.host(Harness.native({ as: Checker, tools: [Lint], workspaceTools: false })).pipe(Layer.provide(Layer.merge(countedModel, interceptedLint)))
+  ShemProvider.host(Harness.loop({ as: Checker, tools: [Lint], workspaceTools: false })).pipe(Layer.provide(Layer.merge(countedModel, interceptedLint)))
 ).pipe(Layer.provideMerge(ShemProvider.memory))
 
 Effect.runPromise(program.pipe(Effect.provide(env), Effect.andThen(Effect.all([sideBySide, recurring, intercepted, webhooks], { discard: true }).pipe(Effect.provide(sideEnv))))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

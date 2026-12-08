@@ -22,35 +22,35 @@ declare const aid54: Actor.Id<"a54", typeof A54>
 declare const aUntyped54: Actor.Id<"a54">
 declare const abUntyped54: Actor.Id<"a54" | "b54">
 
-// 1. `client(F)` of a definition typed as a union of a method and a function, with a request child for it:
+// 1. `request(F)` of a definition typed as a union of a method and a function, with a request child for it:
 //    `ClientIn`'s overload asks `IsMethod<Sg>` of the whole union (false for a method | function), so it gives a
 //    function-form `Build`, with no actor id, and the slot routes it. If the definition is the method, the request
 //    names no actor ("no actor for …"). `call("u", …)` on the same child is refused since decision 235.
 export const clientMixed54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.request(dMix54, {})) },
-  // @ts-expect-error the definition may be a54's method m, whose request names its actor: client(id)
-  methods: { run: ({ client, succeed }) => [client(dMix54)({ s: "x" }), succeed(1)] }
+  children: { u: Child.one(Child.caller(dMix54, {})) },
+  // @ts-expect-error the definition may be a54's method m, whose request names its actor: request(id)
+  methods: { run: ({ request, succeed }) => [request(dMix54)({ s: "x" }), succeed(1)] }
 }) }
 
-// 2. `client(id)` with an id that carries no definition is routed by the slots (`RefFromSlots`), whose `infer`
+// 2. `request(id)` with an id that carries no definition is routed by the slots (`RefFromSlots`), whose `infer`
 //    reads a union request's signature as one record: owner "a54", name "m" | "n" (or owners "a54" | "b54"). Each
 //    name becomes a key whose request is `Routed`, but the slot holds one of them at runtime; a request for the
-//    other finds no child, and `client` gives `{ forget }` alone, not an output. (A regression of decision 235:
+//    other finds no child, and `request` gives `{ trigger }` alone, not an output. (A regression of decision 235:
 //    decision 234's per-member `RequestDef` made the slot no one child, so it offered nothing.)
 export const clientIdUnionSlot54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.request(dMN54, {})) },
-  methods: { run: ({ client, succeed }) => [
+  children: { u: Child.one(Child.caller(dMN54, {})) },
+  methods: { run: ({ request, succeed }) => [
     // @ts-expect-error the slot may await n, not m: the request may reach no child
-    client(aUntyped54).m({ s: "x" }),
+    request(aUntyped54).m({ s: "x" }),
     // @ts-expect-error the slot may await m, not n: the request may reach no child
-    client(aUntyped54).n({ s: "x" }),
+    request(aUntyped54).n({ s: "x" }),
     succeed(1)] }
 }) }
 export const clientIdUnionOwner54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.request(dAB54, {})) },
-  methods: { run: ({ client, succeed }) => [
+  children: { u: Child.one(Child.caller(dAB54, {})) },
+  methods: { run: ({ request, succeed }) => [
     // @ts-expect-error the slot may await b54's m while the id names a54, or the reverse
-    client(abUntyped54).m({ s: "x" }),
+    request(abUntyped54).m({ s: "x" }),
     succeed(1)] }
 }) }
 
@@ -58,7 +58,7 @@ export const clientIdUnionOwner54 = (): void => { Actor.implement(Self54)({
 //    `{ to, argument }` (`AcrossStartOf` makes `argument: void` required), where one such method starts with
 //    `{ to }` alone (`OneStartOf`, and decision 235's "as `call` reads it"). Before decision 234 this built.
 export const startUnionVoidMethods54 = Actor.implement(Self54)({
-  children: { u: Child.linked(Child.request(dVW54, {})) },
+  children: { u: Child.linked(Child.caller(dVW54, {})) },
   startWith: { u: () => ({ to: aid54 }) },
   methods: { run: ({ succeed }) => [succeed(1)] }
 })
@@ -66,6 +66,6 @@ export const startUnionVoidMethods54 = Actor.implement(Self54)({
 // (decision 236) A correct program: an id carrying no definition still routes to a slot of one signature.
 declare const dM54: Fn.Definition<Sg54<typeof A54.methods.m>>
 export const clientIdOneSlot54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.request(dM54, {})) },
-  methods: { run: ({ client, succeed }) => [client(aUntyped54).m({ s: "x" }), succeed(1)] }
+  children: { u: Child.one(Child.caller(dM54, {})) },
+  methods: { run: ({ request, succeed }) => [request(aUntyped54).m({ s: "x" }), succeed(1)] }
 }) }

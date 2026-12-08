@@ -48,5 +48,5 @@ export const runUnionOfApps = (prod: boolean) => {
   const ab = Cli.app([CliA46, CliB46], envAB46)
   const app = prod ? a : ab
   // rejects a correct program: running one of two applications
-  return Cli.run(app, "clia46", "upsert:", "go", undefined, console.log)
+  return Cli.run(app, "clia46", "arg:", "go", undefined, console.log)
 }

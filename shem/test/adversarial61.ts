@@ -35,10 +35,10 @@ const adv1 = check("ADV61-1 Http.handler and shem run: a method whose argument i
   const results = yield* (Effect.gen(function* () {
     const handle = yield* Http.handler(Bell, Tick)
     const post = (path: string) => Effect.promise(async () => { const r = await handle(new Request(`http://x${path}`, { method: "POST" })); return `${r.status} ${await r.text()}` })
-    return { ding: yield* post("/adv61bell/upsert%3A/ding"), ring: yield* post("/adv61bell/upsert%3A/ring"), tick: yield* post("/fn/adv61tick") }
+    return { ding: yield* post("/adv61bell/arg%3A/ding"), ring: yield* post("/adv61bell/arg%3A/ring"), tick: yield* post("/fn/adv61tick") }
   }).pipe(Effect.provide(env)) as Effect.Effect<{ ding: string; ring: string; tick: string }>)
   const lines: Array<string> = []
-  const code = yield* Effect.promise(() => Cli.run(Cli.app([Bell], ShemProvider.host(bell).pipe(Layer.provideMerge(ShemProvider.memory))), "adv61bell", "upsert:", "ring", undefined, (l: string) => { lines.push(l) }))
+  const code = yield* Effect.promise(() => Cli.run(Cli.app([Bell], ShemProvider.host(bell).pipe(Layer.provideMerge(ShemProvider.memory))), "adv61bell", "arg:", "ring", undefined, (l: string) => { lines.push(l) }))
   assert.deepEqual({ ...results, cli: `${code} ${lines.join("|")}` },
     { ding: `200 "dinged"`, ring: `200 "rang"`, tick: `200 "ticked"`, cli: `0 "rang"` })
 }) as never)
@@ -54,7 +54,7 @@ const adv1 = check("ADV61-1 Http.handler and shem run: a method whose argument i
 const Nap = Actor.define("adv61nap", { methods: { go: { argument: Schema.Number, result: Schema.String } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    go: Child.invocation(Nap.methods.go, {
+    go: Child.callee(Nap.methods.go, {
       children: { t: Child.one(Timer.Sleep) },
       on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("fired")] } }
     })
@@ -70,7 +70,7 @@ const adv2 = check("ADV61-2 TestRuntime: a sleep ending past 2189 from now is ne
     return yield* Effect.match(Effect.timeout(c.go(millis), "300 millis"), { onSuccess: (v) => v, onFailure: () => "waiting" })
   }).pipe(Effect.provide(ShemProvider.host(nap).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(nap)
-  rt.invoke(Actor.upsert(Nap)(), Nap.methods.go, millis); rt.run()
+  rt.invoke(Actor.idFor(Nap)(), Nap.methods.go, millis); rt.run()
   const scheduled = rt.timers.size
   rt.advance(millis)
   assert.deepEqual({ hostNeverSchedules, memory: onMemory, scheduled, inbox: rt.inbox.length },

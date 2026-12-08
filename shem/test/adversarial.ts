@@ -31,7 +31,7 @@ const hang = Fn.implement(Hang)(({ tag }) => Effect.andThen(Effect.sync(() => { 
 const Twice = Actor.define("twice", { methods: { run: { result: Schema.Number } } })
 const twice = Actor.implement(Twice)({
   methods: {
-    run: Child.invocation(Twice.methods.run, {
+    run: Child.callee(Twice.methods.run, {
       children: { h: Child.one(Hang), t: Child.one(Timer.Sleep) },
       on: {
         start: ({ call }) => [call("h", { tag: "a" }), call("h", { tag: "b" }), call("t", { millis: 20 })],
@@ -51,19 +51,19 @@ const adv1 = check("ADV1 a second call on a Child.one slot leaves no request run
 }).pipe(Effect.provide(ShemProvider.host(twice).pipe(Layer.provideMerge(hang), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV2
-// The native harness clears steering once no prompt is open, in `served`;
-// `abort` interrupts prompts, which runs no `served`, so steering an aborted
+// The loop harness clears steering once no prompt is open, in `ended`;
+// `interrupt` interrupts prompts, which runs no `ended`, so steering an interrupted
 // prompt already took is given again to the next prompt.
 const Slow = Fn.define("slow", { description: "Slow work", result: Schema.String })
 const slow = Fn.implement(Slow)(() => Effect.as(Effect.sleep(40), "done"))
-const secondTurn: Array<ReadonlyArray<Model.Entry>> = []
+const secondStep: Array<ReadonlyArray<Model.Entry>> = []
 const firstOfTwo: Array<ReadonlyArray<Model.Entry>> = []
 const model = Model.scripted((a) => {
   const prompt = a.messages.find((m) => m.role === "user" && !m.text.startsWith("[steering]"))
   const text = prompt && prompt.role === "user" ? prompt.text : ""
   if (text === "one") {
     if (!a.messages.some((m) => m.role === "tool")) return { text: "", calls: [{ id: "s1", name: "slow", params: {} }] }
-    secondTurn.push(a.messages)
+    secondStep.push(a.messages)
     return Effect.never                                  // the second turn hangs: it is aborted
   }
   firstOfTwo.push(a.messages)
@@ -73,14 +73,14 @@ const adv2 = check("ADV2 steering an aborted prompt took is not given again to t
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
   const one = yield* Effect.forkChild(Effect.exit(Ch.runForEach(h.prompt({ text: "one" }),
     (e: Harness.Event) => e.type === "tool" ? h.steer.trigger({ text: "be brief" }) : Effect.void)))
-  for (let i = 0; i < 100 && secondTurn.length === 0; i++) yield* Effect.sleep("10 millis")
-  assert.ok(secondTurn[0]?.some((m) => m.role === "user" && m.text === "[steering] be brief"), "the first prompt's second turn took the steering")
-  yield* h.abort()
+  for (let i = 0; i < 100 && secondStep.length === 0; i++) yield* Effect.sleep("10 millis")
+  assert.ok(secondStep[0]?.some((m) => m.role === "user" && m.text === "[steering] be brief"), "the first prompt's second step took the steering")
+  yield* h.interrupt()
   assert.ok(Exit.hasInterrupts(yield* Fiber.join(one)))
   yield* Ch.runDrain(h.prompt({ text: "two" }))
   const steering = firstOfTwo[0]!.filter((m) => m.role === "user" && m.text.startsWith("[steering]"))
   assert.deepEqual(steering, [], `the next prompt's first turn: ${JSON.stringify(firstOfTwo[0])}`)
-}).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Slow] })).pipe(
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Slow] })).pipe(
   Layer.provide(Layer.mergeAll(model, slow)), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV3
@@ -104,9 +104,9 @@ const adv3 = check("ADV3 WorkspaceLocal: writing through a dangling link does no
 const Job = Actor.define("job", { methods: { slow: { result: Schema.Number } } })
 const job = Actor.implement(Job)({
   methods: {
-    slow: Child.invocation(Job.methods.slow, {
+    slow: Child.callee(Job.methods.slow, {
       children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ client }) => [client(Timer.Sleep)({ millis: 50 })], done: { t: ({ succeed }) => [succeed(7)] } }
+      on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 50 })], done: { t: ({ succeed }) => [succeed(7)] } }
     })
   }
 })
@@ -134,12 +134,12 @@ const box = Actor.implement(Box)({
 const Maker = Actor.define("maker", { methods: { make: { result: Schema.Number } } })
 const maker = Actor.implement(Maker)({
   methods: {
-    make: Child.invocation(Maker.methods.make, {
+    make: Child.callee(Maker.methods.make, {
       children: { c: Child.one(Actor.create(Box)), n: Child.one(Box.methods.next) },
       on: {
         start: ({ call }) => [call("c", { start: 41 })],
         done: {
-          c: ({ input, client }) => input.ok ? [client(input.result).next()] : [],
+          c: ({ input, request }) => input.ok ? [request(input.result).next()] : [],
           n: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
         }
       }

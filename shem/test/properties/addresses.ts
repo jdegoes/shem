@@ -19,7 +19,7 @@
  *    spelled several ways; an optional `Date` with and without
  *    milliseconds), its key spelled with fields permuted, an extra field the
  *    Schema drops, every character escaped, whitespace: each spelling bumps
- *    one counter through the client, `Actor.attach` of `Actor.upsert`,
+ *    one counter through the client, `Actor.fromId` of `Actor.idFor`,
  *    `Http.handler` (the key percent-encoded and as `~` base64url), Http.provider and
  *    `Cli.run`. Every bump must answer, and all reach one actor (the counts
  *    run 1, 2, ...).
@@ -51,7 +51,7 @@ import { Coverage, diagonal, dimension, shapePass } from "./shapes.js"
 
 const PLAIN = ["a", "abc", "Abc", "ABC", "a-b-c", "a_b_c", "a1b", "a1-b"] as const
 const PROTO = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", "__defineGetter__"] as const
-const RESERVED = ["shem.x", "shem.sleep", "create:x", "create:a", "shem-init:x", "finish", "fn", "call", "deliver", "upsert:", "~"] as const
+const RESERVED = ["shem.x", "shem.sleep", "create:x", "create:a", "shem-init:x", "finish", "fn", "call", "deliver", "arg:", "~"] as const
 const ODD = ["", ".", "..", "...", ".a", "a.", "a/b", "/", "a\\b", "~a", "%", "%2F", "%2e", "%2e%2e", "a%20b", "a b", " a", "?", "#", "a?b=c", "a#b", "é", "é", "日本", "😀", "\u0001", "\u001f", "\u007f", "\u0085", "\u009f", "a b", "\ud800", "a\nb", "a\tb", "+", "&", "'", "\""] as const
 const nameArb = oneOf<string>(elementOf(PLAIN), elementOf(PROTO), elementOf(RESERVED), elementOf(ODD))
 
@@ -133,9 +133,9 @@ const namesExact = (c: NameCase) => Effect.gen(function* () {
       const answer = m === "who" ? `who:${n}` : `m:${m}`
       const where = `the actor ${show(n)}'s method ${show(m)}`
       want(`${where} by the client`, yield* via(server.ctx, callOf(d, m)), `ok ${JSON.stringify(answer)}`, n, m)
-      want(`${where} by Http.handler`, yield* post(handle, `/${enc(n)}/${keySegment("upsert:")}/${enc(m)}`), `200 ${JSON.stringify(answer)}`, n, m)
+      want(`${where} by Http.handler`, yield* post(handle, `/${enc(n)}/${keySegment("arg:")}/${enc(m)}`), `200 ${JSON.stringify(answer)}`, n, m)
       want(`${where} by Http.provider`, yield* via(client.ctx, callOf(d, m)), `ok ${JSON.stringify(answer)}`, n, m)
-      want(`${where} by Cli.run`, yield* cli(actorDefs, server.ctx, n, "upsert:", m), `0 ${JSON.stringify(answer)}`, n, m)
+      want(`${where} by Cli.run`, yield* cli(actorDefs, server.ctx, n, "arg:", m), `0 ${JSON.stringify(answer)}`, n, m)
     }
   }
   if (okF) {
@@ -153,11 +153,11 @@ const shrinkName = (c: NameCase): ReadonlyArray<NameCase> => (Object.keys(c) as 
 
 // ---------------------------------------------------------------- keys
 
-const STRINGS = ["k", "", "a/b", "a\\b", "~x", "%", "%2F", "100%", "a b", "é", "😀", "\u0000", "\u001f", "\u007f", " ", "\ud800", "x\udc00y", "\"", "upsert:", "{}", "x".repeat(2100)] as const
+const STRINGS = ["k", "", "a/b", "a\\b", "~x", "%", "%2F", "100%", "a b", "é", "😀", "\u0000", "\u001f", "\u007f", " ", "\ud800", "x\udc00y", "\"", "arg:", "{}", "x".repeat(2100)] as const
 const NUMBERS = [0, -0, 1, 1.5, -7, 1e21, 1e-7, 2 ** 53] as const
 interface KeyValue { readonly s: string; readonly n: number; readonly d?: number }
 interface Spelling { readonly order: "as" | "reversed"; readonly extra: boolean; readonly escape: boolean; readonly space: boolean; readonly number: "as" | "exp" | "decimal"; readonly date: "as" | "noMillis" | "offset" }
-type Entry = "client" | "attach" | "http" | "httpTilde" | "provider" | "cli"
+type Entry = "client" | "fromId" | "http" | "httpTilde" | "provider" | "cli"
 interface KeyCase { readonly value: KeyValue; readonly bumps: ReadonlyArray<{ readonly entry: Entry; readonly spelling: Spelling }> }
 const spellingArb: Arbitrary.Arbitrary<Spelling> = Arbitrary.all({
   order: elementOf(["as", "reversed"] as const), extra: elementOf([false, true]), escape: elementOf([false, true]), space: elementOf([false, true]),
@@ -166,7 +166,7 @@ const spellingArb: Arbitrary.Arbitrary<Spelling> = Arbitrary.all({
 const keyCases: Arbitrary.Arbitrary<KeyCase> = Arbitrary.all({
   value: Arbitrary.map(Arbitrary.all({ s: elementOf(STRINGS), s2: elementOf(STRINGS), n: elementOf(NUMBERS), d: elementOf([undefined, 0, 1_600_000_000_123, 1_600_000_000_000]) }),
     ({ s, s2, n, d }): KeyValue => ({ s: s === s2 ? s : s + s2, n, ...(d === undefined ? {} : { d }) })),
-  bumps: Arbitrary.array(Arbitrary.all({ entry: elementOf<Entry>(["client", "http", "httpTilde", "provider", "cli", "attach"]), spelling: spellingArb }), { minLength: 1, maxLength: 5 })
+  bumps: Arbitrary.array(Arbitrary.all({ entry: elementOf<Entry>(["client", "http", "httpTilde", "provider", "cli", "fromId"]), spelling: spellingArb }), { minLength: 1, maxLength: 5 })
 })
 const Keyed = Actor.define("akeyed", {
   make: { s: Schema.String, n: Schema.Number, d: Schema.optionalKey(Schema.Date) },
@@ -212,10 +212,10 @@ const keysReachOne = (c: KeyCase) => Effect.gen(function* () {
   const bumpOf = (cl: any) => cl.bump() as Effect.Effect<number>
   const via = (ctx: Ctx, e: Effect.Effect<unknown, unknown, any>) => Effect.map(Effect.exit(Effect.timeout(Effect.provide(e, ctx), "3 seconds")), exitText)
   for (const b of c.bumps) {
-    const key = `upsert:${keyText(c.value, b.spelling)}`
+    const key = `arg:${keyText(c.value, b.spelling)}`
     switch (b.entry) {
       case "client": got.push(yield* via(server.ctx, bumpOf(Actor.client(Keyed)(v)))); break
-      case "attach": got.push(yield* via(server.ctx, bumpOf(Actor.attach(Keyed)(Actor.upsert(Keyed)(v))))); break
+      case "fromId": got.push(yield* via(server.ctx, bumpOf(Actor.fromId(Keyed)(Actor.idFor(Keyed)(v))))); break
       case "provider": got.push(yield* via(client.ctx, bumpOf(Actor.client(Keyed)(v)))); break
       case "http": {
         const r = yield* post(handle, `/akeyed/${encodeURIComponent(key)}/bump`)
@@ -237,7 +237,7 @@ const keysReachOne = (c: KeyCase) => Effect.gen(function* () {
   for (let i = 0; i < got.length; i++) {
     if (got[i] !== `ok ${i + 1}`) {
       const b = c.bumps[i]!
-      return fail(`bump ${i + 1} by ${b.entry} with the key upsert:${keyText(c.value, b.spelling).slice(0, 200)} answered ${show(got[i])}, not "ok ${i + 1}" (all answers: ${got.map((x) => show(x.slice(0, 80))).join(", ")})`)
+      return fail(`bump ${i + 1} by ${b.entry} with the key arg:${keyText(c.value, b.spelling).slice(0, 200)} answered ${show(got[i])}, not "ok ${i + 1}" (all answers: ${got.map((x) => show(x.slice(0, 80))).join(", ")})`)
     }
   }
   return undefined
@@ -268,8 +268,8 @@ const mountsExact = (segs: ReadonlyArray<string>) => Effect.gen(function* () {
   // a URL resolves them, then each percent-encoded
   const want = segs.map(decoded).reduce<Array<string>>((at, s) => s === "." ? at : s === ".." ? at.slice(0, -1) : [...at, s], [])
   const spelled = want.map((s) => encodeURIComponent(s)).join("/")
-  const reach = yield* post(mounted, `${spelled === "" ? "" : `/${spelled}`}/aping/${keySegment("upsert:")}/ping`)
-  const other = yield* post(mounted, `/elsewhere-${want.length}/aping/${keySegment("upsert:")}/ping`)
+  const reach = yield* post(mounted, `${spelled === "" ? "" : `/${spelled}`}/aping/${keySegment("arg:")}/ping`)
+  const other = yield* post(mounted, `/elsewhere-${want.length}/aping/${keySegment("arg:")}/ping`)
   yield* server.close
   if (reach !== `200 "pong"`) return fail(`under Http.mounted(${show(prefix)}), the prefix spelled ${show(spelled)} answered ${show(reach)}, not 200`)
   if (want.length > 0 && !other.startsWith("404 ")) return fail(`under Http.mounted(${show(prefix)}), another prefix answered ${show(other)}, not 404`)
@@ -300,14 +300,14 @@ const echo = Actor.implement(Echo)({ state: Schema.Number, init: () => 0, method
 const EchoFn = Fn.define("aechofn", { argument: { x: Schema.Number }, result: Schema.Number })
 const echoFn = Fn.implement(EchoFn)(({ x }) => Effect.succeed(x))
 const keyOf = (k: Req["key"]): { readonly segment: string; readonly raw: string } => {
-  const good = 'upsert:{"k":"a/b"}'
+  const good = 'arg:{"k":"a/b"}'
   switch (k) {
     case "percent": return { segment: encodeURIComponent(good), raw: good }
     case "tilde": return { segment: tilde(good), raw: good }
     case "badTilde": return { segment: "~!!", raw: "~!!" }
-    case "notJson": return { segment: encodeURIComponent("upsert:{"), raw: "upsert:{" }
-    case "wrongShape": return { segment: encodeURIComponent('upsert:{"k":1}'), raw: 'upsert:{"k":1}' }
-    case "singleton": return { segment: encodeURIComponent("upsert:"), raw: "upsert:" }
+    case "notJson": return { segment: encodeURIComponent("arg:{"), raw: "arg:{" }
+    case "wrongShape": return { segment: encodeURIComponent('arg:{"k":1}'), raw: 'arg:{"k":1}' }
+    case "singleton": return { segment: encodeURIComponent("arg:"), raw: "arg:" }
     case "neverCreated": return { segment: encodeURIComponent("create:never-made"), raw: "create:never-made" }
     case "empty": return { segment: "", raw: "" }
   }

@@ -12,12 +12,12 @@ import { Actor, Http, ShemProvider } from "shem"
 const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
-import { serve } from "./shem-cloudflare.js"
+import { host } from "./shem-cloudflare.js"
 const Count = Actor.define("count102cf", { make: { k: Schema.String }, methods: { bump: { result: Schema.Number } } })
 const count = Actor.implement(Count)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
-const served = serve({ actors: [count] })
-export class ShemActor extends served.ShemActor {}
-export default served.worker
+const hosted = host({ actors: [count] })
+export class ShemActor extends hosted.ShemActor {}
+export default hosted.worker
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv102-"))
 const out = join(dir, "worker.mjs")
@@ -46,7 +46,7 @@ try {
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.host(count).pipe(Layer.provideMerge(ShemProvider.memory)), scope))
   const handle = await Effect.runPromise(Effect.provide(Http.handler(Count), ctx))
   await check("ADV102-CF1 the Worker answers a request to a route that is not there 404 whatever its body, as Http.handler does (it answered 400 for a body that is not JSON)", async () => {
-    const key = encodeURIComponent('upsert:{"k":"a"}')
+    const key = encodeURIComponent('arg:{"k":"a"}')
     for (const path of [`/nobody/${key}/bump`, `/count102cf/${key}/missing`, `/count102cf/${key}/constructor`]) {
       const h = (await handle(new Request(`http://shem${path}`, { method: "POST", body: "{nope" }))).status
       const w = (await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body: "{nope" })).status

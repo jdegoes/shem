@@ -28,7 +28,7 @@ pure, the snapshot is all an actor needs to continue.
 | actor state | restored when the actor is first used |
 | unfinished requests | re-sent, at least once, with the same idempotency key |
 | triggers | applied, if acknowledged but not yet applied |
-| timers and scheduled actor calls | fire as scheduled |
+| timers and `triggerAt` calls | fire at their time |
 
 ## Resuming pending work
 
@@ -48,13 +48,13 @@ may run more than once. Give side effects an idempotency key; see
 A `trigger` is kept in the store until its actor has applied it, so one
 acknowledged before a restart is applied after it.
 
-Timers (`Timer.Sleep`) and scheduled actor calls (`c.add.schedule(...)`)
+Timers (`Timer.Sleep`) and `triggerAt` calls (`c.add.triggerAt(...)`)
 are kept in the store, so they fire after a restart. A recurring schedule
 built from `Timer.Sleep` therefore survives restarts; see
 [Patterns](/docs/guides/patterns/).
 
 :::caution[Scheduled function calls]
-A scheduled function call, `Fn.client(F).schedule`, runs in this process.
+A function's `triggerAt` call, `Fn.client(F).triggerAt`, runs in this process.
 It is not kept in the store.
 :::
 
@@ -68,10 +68,10 @@ const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))
 const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
 
 // after a restart
-const h2 = Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
+const h2 = Actor.fromId(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
 ```
 
-Ids decoded with `Actor.idSchema` carry their definition, so `client(id)`
+Ids decoded with `Actor.idSchema` carry their definition, so `request(id)`
 inside an actor is typed from it. An actor that is found by its
 constructor argument needs no saved id: `Actor.client(D)(argument)` names
 the same actor again.

@@ -1,12 +1,12 @@
 ---
 title: Tools
-description: Turn Shem functions and actor methods into tools for a native harness or Effect AI, and connect MCP servers both ways.
+description: Turn Shem functions and actor methods into tools for a loop harness or Effect AI, and connect MCP servers both ways.
 ---
 
 A **tool** is something a model may call. In Shem, a tool is a function's
 definition, a named client (`Fn.tool(client, { name })`, a composite
 included), or an actor's method bound to an actor. One list of tools
-serves both a native harness and Effect AI, and MCP servers plug in as
+serves both a loop harness and Effect AI, and MCP servers plug in as
 functions too.
 
 ```ts
@@ -16,7 +16,7 @@ const wsTools = Actor.tools(Workspace.Workspace)(Actor.idOf(ws),
   { exclude: ["upload"] })
 
 const ai = Fn.toolkit(Price, approve, ...wsTools)        // for Effect AI
-const harness = Harness.native({ tools: [Price, approve] }) // for a harness
+const harness = Harness.loop({ tools: [Price, approve] }) // for a harness
 ```
 
 ## Functions as tools
@@ -28,7 +28,7 @@ the function's implementation, so the harness host needs that
 implementation:
 
 ```ts
-ShemProvider.host(Harness.native({ tools: [Price] }))
+ShemProvider.host(Harness.loop({ tools: [Price] }))
   .pipe(Layer.provide(Layer.mergeAll(Model.languageModel, price)))
 ```
 
@@ -51,7 +51,7 @@ the handlers need what the client's calls need.
 
 A client tool is [client-side](/docs/concepts/pieces/), so `Fn.toolkit` and
 `Mcp.serve` take it but
-`Harness.native` does not. A native harness is a durable actor, and its
+`Harness.loop` does not. A loop harness is a durable actor, and its
 turns call functions by address so that each request can be logged and
 replayed. To give it a composite, implement a definition with the composite
 first, `Fn.implement(Quote)(quote)`, and list `Quote`.
@@ -62,7 +62,7 @@ An actor's method is a tool only through `Actor.tool`, which names the
 actor it calls:
 
 - `Actor.tool(method, { to: id })` binds the tool to one actor.
-- `Actor.tool(method)` without `to` leaves it unbound. A native harness
+- `Actor.tool(method)` without `to` leaves it unbound. A loop harness
   binds it per instance, through its constructor's `bindings`.
 
 A call to a method tool is a request to that actor, which may take as long
@@ -81,7 +81,7 @@ actor type available.
 
 ## Rules for a tool list
 
-- Names are unique. A name used twice is a need no Layer provides; in a
+- Names are unique. A name used twice is a requirement no Layer provides; in a
   harness, a clash with a workspace method or with `finish` is refused
   when the harness is built.
 - Calls are one value: a streaming function is not a tool.
@@ -116,7 +116,7 @@ definitions and a Layer that implements them:
 
 ```ts
 const env = Layer.unwrap(Effect.map(Mcp.tools(client), (mcp) =>
-  ShemProvider.host(Harness.native({ tools: mcp.definitions }))
+  ShemProvider.host(Harness.loop({ tools: mcp.definitions }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)))))
 ```
 
