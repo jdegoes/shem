@@ -1,33 +1,840 @@
 ---
-// The Effect Days 2026 talk (decisions 343 to 345). Not linked from the site.
-// This is the shell's sample deck: each slide exercises one engine feature,
-// to be replaced by the talk once its arc is settled.
+// The Effect Days 2026 talk, "Introducing Shem: Principled Agents & Beyond"
+// (decision 353): 22 static slides, laid out on the 1920×1080 stage.
+// Not linked from the site. Each slide's look is in src/styles/talk-deck.css
+// under its own class (.s1 to .s22). The cues are terse on purpose: John
+// speaks the story, and the slides carry its marks.
 import Deck from "../../components/talk/Deck.astro"
 import Slide from "../../components/talk/Slide.astro"
-import Cue from "../../components/talk/Cue.astro"
-import CrashDemo from "../../components/talk/demos/CrashDemo.vue"
+import Code from "../../components/talk/Code.astro"
+import "../../styles/talk-deck.css"
+import { withBase } from "../../site"
+
+const img = (f: string) => withBase(`/talk/${f}`)
+
+// ── Slide 2: a golem built from oplog bricks ──────────────────────────────
+const BW = 34, BH = 22, GX = 38, GY = 26
+const RAMP = ["#3a1d10", "#5a2a14", "#d9572b", "#f08a5d", "#ffb48f"]
+const hash = (a: number, b: number) => {
+  const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453
+  return s - Math.floor(s)
+}
+type Part = [number, number, number, number] // x0 y0 x1 y1
+const PARTS: Part[] = [
+  [1096, 70, 1268, 236], // head
+  [1146, 222, 1218, 258], // neck
+  [992, 258, 1372, 560], // chest and shoulders
+  [1026, 560, 1338, 640], // waist
+  [1034, 640, 1330, 704], // hips
+  [1040, 704, 1162, 892], // left leg
+  [1202, 704, 1324, 892], // right leg
+  [916, 284, 990, 640], // hanging arm
+  [1372, 284, 1446, 452], // reaching upper arm
+  [1446, 400, 1610, 470] // reaching forearm and hand
+]
+const bricks: { x: number; y: number; fill: string; o: number }[] = []
+const inPart = (cx: number, cy: number) =>
+  PARTS.some(([a, b, c, d], i) =>
+    i === 0 // the head is an ellipse
+      ? ((cx - (a + c) / 2) / ((c - a) / 2)) ** 2 + ((cy - (b + d) / 2) / ((d - b) / 2)) ** 2 <= 1
+      : cx >= a && cx <= c && cy >= b && cy <= d)
+for (let y = 84; y < 892; y += GY) {
+  const row = Math.round((y - 84) / GY)
+  for (let x = 900 + (row % 2 ? GX / 2 : 0); x < 1640; x += GX) {
+    const cx = x + BW / 2, cy = y + BH / 2
+    if (!inPart(cx, cy)) continue
+    const lift = 1 - (cy - 84) / 808 // 1 at the head, 0 at the feet
+    const light = 0.15 + 0.85 * (1 - lift) * (0.55 + 0.45 * hash(x, y))
+    const k = Math.min(RAMP.length - 1, Math.floor(light * RAMP.length))
+    bricks.push({ x, y, fill: RAMP[k], o: 0.55 + 0.45 * (1 - lift * 0.6) })
+  }
+}
+const floor: { x: number; y: number; fill: string; o: number }[] = []
+for (const [i, y] of [900, 926].entries())
+  for (let x = -20 + (i ? GX / 2 : 0); x < 1940; x += GX) {
+    const age = x / 1920
+    floor.push({ x, y, fill: age > 0.55 ? RAMP[2 + Math.floor(hash(x, y) * 2)] : RAMP[Math.floor(hash(x, y) * 2)], o: 0.35 + 0.6 * age })
+  }
+const embers = Array.from({ length: 26 }, (_, i) => ({
+  x: 940 + hash(i, 3) * 520,
+  y: 120 + hash(i, 7) * 420,
+  r: 1 + hash(i, 11) * 1.6,
+  o: 0.2 + hash(i, 13) * 0.3
+}))
+
+// ── Slide 3 ───────────────────────────────────────────────────────────────
+const competed = [
+  ["Flue", ""],
+  ["Pi", ""],
+  ["Inngest", "Agents"],
+  ["Cloudflare Agents", "Execution"],
+  ["LangGraph", "execution"],
+  ["Mastra", "agents"],
+  ["Vercel", "Agent"]
+]
+
+// ── Slide 6: an agent ─────────────────────────────────────────────────────
+const flueAgent = `
+export function Triage() {
+  useModel('anthropic/claude-sonnet-4-6');
+  useSandbox(local());
+  useSkill(triage);
+  useSkill(verify);
+  useTool(openIssue);
+  useTool(searchCode);
+
+  return \`
+Triage a bug report end-to-end: reproduce the bug,
+diagnose the root cause, verify whether the behavior is
+intentional, and attempt a fix.
+
+...\`;
+}`
+const shemAgent = `
+const Triage = Harness.named("triage")
+
+const triage = ShemProvider.host(Harness.loop({
+  as: Triage,
+  tools: [OpenIssue, SearchCode],
+  skills: [triageSkill, verifySkill]
+})).pipe(Layer.provide(Layer.mergeAll(
+  Model.languageModel, openIssue, searchCode)))
+
+const agent = yield* Actor.create(Triage)({
+  workspace: Actor.idOf(repo),
+  instructions: \`
+Triage a bug report end-to-end: reproduce the bug,
+diagnose the root cause, verify whether the behavior is
+intentional, and attempt a fix.\`
+})`
+
+// ── Slide 7: a tool, in three bands ───────────────────────────────────────
+const tool = {
+  flue: [
+    `export const lookupOrder = defineTool({
+  name: 'lookup_order',
+  description: 'Look up one order by id and return its status.',
+  input: v.object({ orderId: v.string() }),`,
+    `  async run({ data }) {
+    const order = await orders.get(data.orderId);
+    return { output: { status: order.status, eta: order.eta } };
+  },
+});`,
+    `export function OrderAssistant() {
+  useModel('anthropic/claude-haiku-4-5');
+  useTool(lookupOrder);
+  return 'Help customers check the status of their orders.';
+}`
+  ],
+  shem: [
+    `const LookupOrder = Fn.define("lookup_order", {
+  description: "Look up one order by id and return its status.",
+  argument: { orderId: Schema.String },
+  result: Schema.Struct({ status: Schema.String, eta: Schema.String })
+})`,
+    `const lookupOrder = Fn.implement(LookupOrder)(({ orderId }) =>
+  Effect.promise(() => orders.get(orderId)))`,
+    `const agent = ShemProvider.host(
+  Harness.loop({ tools: [LookupOrder] })
+).pipe(Layer.provide(
+  Layer.merge(Model.languageModel, lookupOrder)))`
+  ]
+}
+
+// ── Slide 8: waiting for a human ──────────────────────────────────────────
+const flueGate = `
+export function useApprovalGate<TInput extends v.GenericSchema<Record<string, unknown>>>(gate: {
+  name: string; description: string; input: TInput;
+  needsApproval?: (args: v.InferOutput<TInput>) => boolean;
+  execute: (args: v.InferOutput<TInput>, approvalId: string) => Promise<string>;
+}) {
+  const [pending, setPending] = usePersistentState<Record<string, PendingCall>>(
+    \`approvals:\${gate.name}\`, {});
+  const delivery = useDelivery();
+
+  useTool({
+    name: gate.name,
+    description: \`\${gate.description} Some calls need operator approval before they run.\`,
+    input: gate.input,
+    async run({ data, toolCallId }) {
+      if (gate.needsApproval && !gate.needsApproval(data)) {
+        return { output: { status: 'executed', result: await gate.execute(data, toolCallId) } };
+      }
+      setPending((previous) => ({
+        ...previous,
+        [toolCallId]: { args: data, requestedAt: new Date().toISOString() },
+      }));
+      return { output: { status: 'pending_approval', approvalId: toolCallId }, terminate: true };
+    },
+  });
+
+  useAgentStart(async ({ append }) => {
+    if (delivery.kind !== 'signal' || delivery.type !== 'tool-approval') return;
+    const { approvalId = '', decision, approver = 'An operator' } = delivery.attributes ?? {};
+    const call = pending[approvalId];
+    if (!call) return;
+    setPending(({ [approvalId]: _decided, ...rest }) => rest);
+    if (decision !== 'approve') { … return; }
+    const result = await gate.execute(call.args as v.InferOutput<TInput>, approvalId);
+    append({ kind: 'signal', type: 'tool-approval-result',
+      body: \`\${approver} approved \${gate.name} (\${approvalId}). Result: \${result}\` });
+  });
+}`
+const shemGate = `
+const Approver = Actor.define("approver", { methods: {
+  approve: { argument: { amount: Schema.Number },
+             result: Schema.Boolean },
+  decide:  { argument: { yes: Schema.Boolean } } } })
+
+const approver = Actor.implement(Approver)({ methods: {
+  approve: ({ park }) => [park()],
+  decide:  ({ serving, argument, succeedFor }) =>
+    Object.values(serving.approve)
+      .map((h) => succeedFor(h, argument.yes)) } })
+
+const agent = Harness.loop({ tools: [
+  Actor.tool(Approver.methods.approve,
+    { to: Actor.idFor(Approver)() })] })`
+
+// ── Slide 14 ──────────────────────────────────────────────────────────────
+// ── Slide 18: the Shop's handler (code/shem/test/guide.ts) ────────────────
+const shop = `
+start: ({ state, request }) => [request(Price)({ item: state.item })],
+done: {
+  price: ({ input, request, fail }) => {
+    const counter = request(Actor.idFor(Counter)({ start: 0 }))
+    return input.ok ? [counter.add({ by: input.result })]
+      : input.interrupted ? [] : [fail(input.error)]
+  },
+  add: ({ succeed }) => [succeed(1)]
+}`
+
+// ── Slide 12: 129 adversarial passes ──────────────────────────────────────
+const passes = Array.from({ length: 129 }, (_, i) => i + 1)
+
+// ── Slide 15: the world beyond the agent tile ─────────────────────────────
+const tiles = Array.from({ length: 24 }, (_, i) => {
+  const c = i % 8, r = Math.floor(i / 8)
+  const d = Math.hypot(c - 2, r)
+  return { x: 360 + c * 152, y: 540 + r * 112, o: Math.max(0.35, 0.9 - d * 0.09), agent: c === 2 && r === 0 }
+})
+
+// ── Slide 19: rays from the prism ─────────────────────────────────────────
+const rays = [
+  { name: "in-memory", sub: "", color: "#9fc4a4", y: 220 },
+  { name: "SQLite", sub: "", color: "#e9c27a", y: 380 },
+  { name: "Effect Cluster", sub: "entity", color: "#a9b4f0", y: 540 },
+  { name: "Golem", sub: "agent", color: "#e59a9a", y: 700 },
+  { name: "Cloudflare", sub: "Durable Object", color: "#f08a5d", y: 860 }
+]
+
+// ── Slide 20: the state diagram the scenario DSL would draw ───────────────
+const nodes: Record<string, { x: number; y: number; r: number; label?: string; kind?: string }> = {
+  a: { x: 70, y: 280, r: 30, label: "Idle" },
+  b: { x: 280, y: 150, r: 28, label: "Thinking" },
+  c: { x: 300, y: 420, r: 22 },
+  d: { x: 520, y: 260, r: 30, label: "AwaitingApproval" },
+  e: { x: 520, y: 470, r: 18, kind: "dead" },
+  f: { x: 700, y: 130, r: 20 },
+  g: { x: 730, y: 380, r: 22, kind: "red" },
+  h: { x: 880, y: 230, r: 16, kind: "never" },
+  i: { x: 880, y: 470, r: 16, kind: "never" }
+}
+const edges: [string, string, number, string?][] = [
+  ["a", "b", 7], ["b", "a", 3], ["b", "d", 6], ["d", "b", 5], ["a", "c", 3], ["c", "b", 2],
+  ["c", "e", 2], ["d", "e", 2], ["b", "f", 3], ["f", "d", 2], ["d", "g", 6, "red"]
+]
+const arc = (p: string, q: string, bend = 0.18) => {
+  const A = nodes[p], B = nodes[q]
+  const dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy)
+  const ux = dx / len, uy = dy / len
+  const sx = A.x + ux * A.r, sy = A.y + uy * A.r
+  const ex = B.x - ux * (B.r + 8), ey = B.y - uy * (B.r + 8)
+  const mx = (sx + ex) / 2 - uy * len * bend, my = (sy + ey) / 2 + ux * len * bend
+  return `M${sx.toFixed(1)},${sy.toFixed(1)} Q${mx.toFixed(1)},${my.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}`
+}
 ---
-<Deck title="Shem · Effect Days 2026">
-  <Slide layout="center" tone="clay">
-    <div class="big">Shem</div>
-    <p class="muted">John A. De Goes · @jdegoes</p>
+<Deck title="Introducing Shem · Effect Days 2026">
+
+  <!-- 1 · Shem -->
+  <Slide layout="full" class="s1">
+    <img class="bg" src={img("title.jpg")} alt="" />
+    <div class="scrim"></div>
+    <div class="block">
+      <div class="word">Shem</div>
+      <div class="rule"></div>
+      <div class="name">John A. De Goes</div>
+      <div class="handle">@jdegoes</div>
+    </div>
   </Slide>
 
-  <Slide>
-    <h1>Build-out steps</h1>
-    <p data-step="1">1. Each step appears on the next key press.</p>
-    <p data-step="2">2. Back steps it away again.</p>
-    <p data-step="3">3. The URL keeps the slide and step: <code>#/2/3</code></p>
-    <Cue>steps</Cue>
+  <!-- 2 · Golem -->
+  <Slide layout="full" tone="ink" class="s2">
+    <div class="haze"></div>
+    <svg class="art" viewBox="0 0 1920 1080" aria-hidden="true">
+      <defs>
+        <radialGradient id="g2-bloom"><stop offset="0" stop-color="#e9c27a" stop-opacity="0.8" /><stop offset="1" stop-color="#e9c27a" stop-opacity="0" /></radialGradient>
+        <linearGradient id="g2-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.55" /><stop offset="0.45" stop-color="#000" stop-opacity="0" /></linearGradient>
+      </defs>
+      {floor.map((b) => <rect x={b.x} y={b.y} width={BW} height={BH} rx="5" fill={b.fill} opacity={b.o} />)}
+      <g opacity="0.12" transform="translate(0 1900) scale(1 -1)">
+        {floor.map((b) => <rect x={b.x} y={b.y + 30} width={BW} height={BH} rx="5" fill={b.fill} />)}
+      </g>
+      {bricks.map((b) => <rect x={b.x} y={b.y} width={BW} height={BH} rx="5" fill={b.fill} opacity={b.o} />)}
+      <circle cx="1182" cy="400" r="120" fill="url(#g2-bloom)" opacity="0.6" />
+      <rect x="1165" y="389" width={BW} height={BH} rx="5" fill="#e9c27a" />
+      <circle cx="1240" cy="911" r="60" fill="url(#g2-bloom)" opacity="0.5" />
+      <rect x="1223" y="900" width={BW} height={BH} rx="5" fill="#e9c27a" />
+      {embers.map((e) => <circle cx={e.x} cy={e.y} r={e.r} fill="#ffb48f" opacity={e.o} />)}
+    </svg>
+    <div class="title">
+      <div class="word">Golem</div>
+      <div class="tag">durable runtime <i>·</i> agents <i>·</i> tools <i>·</i> apps</div>
+    </div>
+    <svg class="sockets" viewBox="0 0 1920 1080" data-step="1" aria-hidden="true">
+      {[300, 480, 660].map((y) => (
+        <g>
+          <path d={`M1612,436 C1650,436 1650,${y + 55} ${1672},${y + 55}`} fill="none" stroke="#e9c27a" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6 6" />
+          <circle cx="1680" cy={y + 55} r="8" fill="none" stroke="#e9c27a" stroke-opacity="0.6" stroke-width="2" />
+          <rect x="1704" y={y} width="150" height="110" rx="18" fill="none" stroke="#e9c27a" stroke-opacity="0.45" stroke-width="3" stroke-dasharray="10 8" />
+        </g>
+      ))}
+    </svg>
   </Slide>
 
-  <Slide layout="center" tone="ink">
-    <div class="big">Agents that keep <em>their word.</em></div>
+  <!-- 3 · They competed -->
+  <Slide layout="full" class="s3">
+    <div class="band"></div>
+    <h2 class="title">They <em>competed</em></h2>
+    <div class="rows">
+      {competed.map(([name, rest]) => (
+        <div class="row">
+          <span class="l">{name}</span>
+          <span class="m" data-step="1">Durable</span>
+          <span class="r">{rest}</span>
+        </div>
+      ))}
+    </div>
   </Slide>
 
-  <Slide steps={1}>
-    <h1>A demo island</h1>
-    <CrashDemo client:load />
-    <Cue>S sends · C crashes · → crashes too</Cue>
+  <!-- 4 · Better than Flue -->
+  <Slide layout="full" class="s4">
+    <div class="top">
+      <span class="phrase">Flue for Golem</span>
+      <span class="strike" data-step="1"></span>
+    </div>
+    <div class="field" data-step="2">
+      <div class="better">Better than Flue.</div>
+      <div class="repo">withastro/flue</div>
+    </div>
   </Slide>
+
+  <!-- 5 · Types · Composition · Purity -->
+  <Slide layout="full" class="s5">
+    <div class="folio">01 · Origin</div>
+    <div class="pillars">
+      <div class="p clay">
+        <div class="glyph serif">::</div>
+        <div class="word">Types</div>
+        <div class="gloss"></div>
+      </div>
+      <div class="p gold">
+        <svg class="glyph ring" viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="84" fill="none" stroke="#0e0c0a" stroke-width="26" /></svg>
+        <div class="word">Composition</div>
+        <div class="gloss"></div>
+      </div>
+      <div class="p sage">
+        <svg class="glyph sm" viewBox="0 0 440 220" aria-hidden="true">
+          <defs><marker id="g5-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#0e0c0a" /></marker></defs>
+          <path d="M0,120 L58,120" stroke="#0e0c0a" stroke-width="6" marker-end="url(#g5-a)" />
+          <circle cx="110" cy="120" r="48" fill="none" stroke="#0e0c0a" stroke-width="6" />
+          <circle cx="310" cy="120" r="48" fill="none" stroke="#0e0c0a" stroke-width="6" />
+          <path d="M150,92 Q210,40 268,92" fill="none" stroke="#0e0c0a" stroke-width="6" marker-end="url(#g5-a)" />
+          <path d="M270,150 Q210,200 152,150" fill="none" stroke="#0e0c0a" stroke-width="6" marker-end="url(#g5-a)" />
+          <path d="M352,96 L414,40" stroke="#0e0c0a" stroke-width="5" stroke-dasharray="10 9" marker-end="url(#g5-a)" />
+          <circle cx="424" cy="30" r="10" fill="#0e0c0a" />
+        </svg>
+        <div class="word">Purity</div>
+        <div class="gloss">FP · state machines</div>
+      </div>
+    </div>
+    <div class="toc" data-step="1">
+      <div><b>02</b>The tour</div>
+      <div><b>03</b>Who cares?</div>
+      <div><b>04</b>Not an agent framework</div>
+      <div><b>05</b>Coming soon</div>
+    </div>
+  </Slide>
+
+  <!-- 6 · Flue vs Shem: an agent (opens section 02) -->
+  <Slide layout="full" class="s6">
+    <div class="divider">
+      <img class="bg" src={img("harbour.jpg")} alt="" />
+      <div class="fade"></div>
+      <div class="sec"><span class="num">02</span><span class="name">The tour</span></div>
+    </div>
+    <div class="compare" data-step="1">
+      <div class="band"><img src={img("harbour.jpg")} alt="" /></div>
+      <div class="kicker">02 · The tour</div>
+      <div class="what">an agent</div>
+      <div class="seam"></div>
+      <div class="panel flue">
+        <div class="label">Flue 2.3.1</div>
+        <Code code={flueAgent} tone="flue" mark={{ useModel: "m-model" }} />
+      </div>
+      <div class="panel shem">
+        <div class="label">Shem</div>
+        <Code code={shemAgent} mark={{ languageModel: "m-model" }} />
+      </div>
+    </div>
+    <i class="marker" data-step="2"></i>
+  </Slide>
+
+  <!-- 7 · Flue vs Shem: a tool -->
+  <Slide layout="full" class="s7">
+    <div class="page left"></div>
+    <div class="page right"></div>
+    <div class="kicker">a tool</div>
+    <div class="head flue">Flue</div>
+    <div class="head shem">Shem</div>
+    {["define", "implement", "use"].map((band, i) => (
+      <div class={`band b${i}`}>
+        <div class="rule"><span>{band}</span></div>
+        <Code class="lc" code={tool.flue[i]} tone="flue" mark={i === 2 ? { useTool: "m-use-f" } : {}} />
+        <Code class="rc" code={tool.shem[i]} mark={i === 2 ? { LookupOrder: "m-use", lookupOrder: "m-use" } : {}} />
+      </div>
+    ))}
+    <div class="sigs" data-step="1">
+      <div><b>Fn.define</b>    :: Name -&gt; Sig a b e -&gt; Fn a b e</div>
+      <div><b>Fn.implement</b> :: Fn a b e -&gt; (a -&gt; Effect b e) -&gt; Layer</div>
+    </div>
+  </Slide>
+
+  <!-- 8 · Flue vs Shem: waiting for a human, durably -->
+  <Slide layout="full" class="s8">
+    <div class="left">
+      <div class="head">
+        <div>
+          <div class="name">Flue</div>
+          <div class="ver">2.3.1 · abridged</div>
+        </div>
+        <div class="quote">“no built-in approval API”</div>
+      </div>
+      <div class="tabs"><span class="on">hook</span><span>route</span><span>agent</span><span>UI</span></div>
+      <Code code={flueGate} tone="flue" hl={[22, 28, 34, 35]} class="dense" />
+    </div>
+    <div class="right">
+      <div class="name">Shem</div>
+      <div data-step="1"><Code code={shemGate} tone="light" mark={{ park: "u-clay", Boolean: "u-clay" }} /></div>
+      <div class="caption">waiting for a human, durably</div>
+    </div>
+  </Slide>
+
+  <!-- 9 · "More complicated." (opens section 03) -->
+  <Slide layout="full" class="s9">
+    <div class="qm">“</div>
+    <div class="sec">03</div>
+    <div class="line"><span class="more">More</span><span class="comp">complicated<b>.</b></span></div>
+    <div class="base"></div>
+  </Slide>
+
+  <!-- 10 · Effect-native -->
+  <Slide layout="full" class="s10">
+    <div class="field">
+      <div class="folio">1</div>
+      <div class="title">Effect-<br />native</div>
+    </div>
+    <div class="list">
+      <div class="row"><span>Schema</span><code>error: Schema.Literal(…)</code></div>
+      <div class="row"><span>typed errors</span><code>a → Effect b <b>e</b> r</code></div>
+      <div class="row"><span>Layer</span><code>Layer.mergeAll(…)</code></div>
+      <div class="row"><span>Effect AI</span><code>Fn.toolkit(Price, …)</code></div>
+      <div class="row"><span>Cluster</span><code>"effect/cluster"</code></div>
+    </div>
+    <div class="foil" data-step="1"><span>Flue</span><i></i><code>Pi · Valibot</code></div>
+  </Slide>
+
+  <!-- 11 · Type safety -->
+  <Slide layout="full" class="s11">
+    <div class="field">
+      <div class="title">Type<br />safety</div>
+      <div class="folio">2</div>
+      <div class="n">708</div>
+      <div class="cap">@ts-expect-error</div>
+      <div class="flue" data-step="4"><i></i><b>Flue</b> → <em>run time</em></div>
+    </div>
+    <div class="bands">
+      <div class="b" data-step="1">
+        <div class="lab">Missing <span class="chip">TS2345</span></div>
+        <pre class="src"><span class="ns">Effect</span>.runPromise(quote({'{'} text: <span class="s">"tea"</span> {'}'})
+  .pipe(<span class="ns">Effect</span>.provide(<span class="ns">ShemProvider</span>.memory)))</pre>
+        <pre class="tsc">… Type 'FnAvailable&lt;<span class="g">"parse"</span>, ...&gt;' is not assignable to type 'never'.</pre>
+      </div>
+      <div class="b" data-step="2">
+        <div class="lab">Wrong error <span class="chip">TS2345</span></div>
+        <pre class="src"><span class="ctx">error: Schema.Literal(<span class="g">"sold out"</span>)</span>
+fail(<span class="bad">"closed"</span>)</pre>
+        <pre class="tsc">Argument of type '"closed"' is not assignable
+to parameter of type '<span class="g">"sold out"</span>'.</pre>
+      </div>
+      <div class="b" data-step="3">
+        <div class="lab">Doesn’t fit <span class="chip">TS2345</span></div>
+        <pre class="src"><span class="ns">Fn</span>.andThen(priceC, <span class="bad">parseC</span>)</pre>
+        <pre class="tsc">… "the first's result does not fit the second's argument":
+[<span class="g">number</span>, <span class="sg">{'{'} readonly text: string; {'}'}</span>]</pre>
+      </div>
+    </div>
+  </Slide>
+
+  <!-- 12 · Agents write the code -->
+  <Slide layout="full" class="s12">
+    <div class="left">
+      <h2 class="title"><em>Agents</em> write the code</h2>
+      <div class="folio">3</div>
+      <div class="hero"><span>192</span><span class="of">/192</span></div>
+      <div class="cap"><code>Co-Authored-By: Claude</code><span>commits</span></div>
+      <div class="bar">
+        <div class="seg src"><label>src 15.6k</label></div>
+        <div class="seg tests"><label>tests 50k</label></div>
+      </div>
+      <div class="punch" data-step="1">Lines are cheap. <em>Types steer.</em></div>
+    </div>
+    <div class="right">
+      <div class="n">129</div>
+      <div class="lab">adversarial passes</div>
+      <div class="rule"></div>
+      <div class="grid">
+        {passes.map((p) => <i class:list={[{ first: p === 1, clean: p === 121 || p === 129 }]} />)}
+        <span class="clean-lab">clean</span>
+      </div>
+      <div class="p1">pass 1: 11 types · 7 bugs</div>
+    </div>
+  </Slide>
+
+  <!-- 13 · Composition at every layer -->
+  <Slide class="s13">
+    <div class="head"><h2>Composition at every layer</h2><span class="folio">4</span></div>
+    <div class="bands">
+      <div class="b clay" data-step="1">
+        <div class="blk"><span>Functions</span><em>assoc · identity</em></div>
+        <div class="sb"><pre><b>Fn.andThen</b> :: Fn a b e r -&gt; Fn b c e' r' -&gt; Fn a c <u>(e | e')</u> <u>(r | r')</u>
+<b>Fn.race</b>    :: Fn a b e r -&gt; Fn a b e' r' -&gt; Fn a b <u>(e | e')</u> <u>(r | r')</u></pre></div>
+      </div>
+      <div class="b gold" data-step="2">
+        <div class="blk"><span>Actors</span><em>unit · assoc</em></div>
+        <div class="sb"><pre><b>Actor.taggedUnion</b> :: {'{'} k : Actor m_k {'}'} -&gt; Actor (Σ k. m_k)</pre></div>
+      </div>
+      <div class="b sage" data-step="3">
+        <div class="blk"><span>Interception</span><em>identity</em></div>
+        <div class="sb"><pre><b>Fn.intercept</b> :: Fn a b e r -&gt; (a -&gt; Call b e -&gt; Call b e) -&gt; Fn a b e r
+<small>client-side · server-side</small></pre></div>
+      </div>
+      <div class="b rose" data-step="4">
+        <div class="blk"><span>Tools</span></div>
+        <div class="sb"><pre><b>Fn.tool</b> :: Client a b e r -&gt; Name -&gt; Tool a b e r
+<small class="mono">Fn.toolkit · Mcp.serve</small></pre></div>
+      </div>
+    </div>
+  </Slide>
+
+  <!-- 14 · Superpowers today -->
+  <Slide layout="full" class="s14">
+    <div class="half l"></div>
+    <div class="half r"></div>
+    <div class="kick">Superpowers today</div>
+    <div class="folio">5</div>
+    <div class="side l" data-step="1">
+      <div class="word">Permissions</div>
+      <div class="qual">from the code</div>
+      <pre class="card"><span class="k">children</span>: {'{'} approval: Child.one(<span class="c1">Approve</span>),
+            timeout: Child.one(<span class="c2">Timer.Sleep</span>) {'}'}
+
+Actor.permissions(desk)
+<span class="res">// {'{'} functions: [<span class="c1">"approve"</span>], calls: [], creates: [],
+//   core: [<span class="c2">"shem.sleep"</span>] {'}'}</span></pre>
+      <div class="sig">permissions :: ActorImpl -&gt; Permissions</div>
+      <div class="pill">least privilege · Golem</div>
+    </div>
+    <div class="side r" data-step="2">
+      <div class="word">Tests</div>
+      <div class="qual">no model</div>
+      <pre class="card one">Model.scripted(({'{'} messages, tools {'}'}) =&gt; ({'{'} text: <span class="s">"Done."</span> {'}'}))</pre>
+      <div class="tiles">
+        <div>"approved"</div>
+        <div>"refused: denied"</div>
+        <div>"approver left"</div>
+        <div>"timed out"<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="15" fill="none" stroke="#9fc4a4" stroke-width="3" /><path d="M20 11 V20 L27 24" fill="none" stroke="#9fc4a4" stroke-width="3" stroke-linecap="round" /></svg></div>
+      </div>
+      <div class="sig">scripted :: (StepArgument -&gt; StepReply) -&gt; Model.Step</div>
+    </div>
+  </Slide>
+
+  <!-- 15 · Not an agent framework (opens section 04) -->
+  <Slide layout="full" class="s15">
+    <div class="sec">04</div>
+    <h2 class="line"><em>Not</em> an agent framework</h2>
+    <svg class="world" viewBox="0 0 1920 1080" aria-hidden="true">
+      <defs>
+        <linearGradient id="g15-agent" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9572b" /><stop offset="1" stop-color="#f08a5d" /></linearGradient>
+        <linearGradient id="g15-slab" x1="0" x2="1"><stop offset="0" stop-color="#d9572b" /><stop offset="0.5" stop-color="#e9c27a" /><stop offset="1" stop-color="#d9572b" /></linearGradient>
+        <filter id="g15-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14" /></filter>
+      </defs>
+      <g class="rest" data-step="1">
+        {tiles.filter((t) => !t.agent).map((t) => (
+          <g opacity={t.o}>
+            <line x1={t.x + 68} y1={t.y + 96} x2={t.x + 68} y2="888" stroke="rgba(255,236,214,0.05)" />
+            <rect x={t.x} y={t.y} width="136" height="96" rx="14" fill="#1d1915" stroke="rgba(255,236,214,0.12)" />
+            <line x1={t.x + 14} y1={t.y + 1.5} x2={t.x + 122} y2={t.y + 1.5} stroke="rgba(255,236,214,0.06)" />
+          </g>
+        ))}
+        <rect x="360" y="896" width="592" height="22" rx="11" fill="url(#g15-slab)" opacity="0.5" filter="url(#g15-glow)" />
+        <rect x="968" y="896" width="592" height="22" rx="11" fill="url(#g15-slab)" opacity="0.5" filter="url(#g15-glow)" />
+        <rect x="360" y="888" width="592" height="22" rx="11" fill="url(#g15-slab)" opacity="0.85" />
+        <rect x="968" y="888" width="592" height="22" rx="11" fill="url(#g15-slab)" opacity="0.92" />
+      </g>
+      <rect x="664" y="540" width="136" height="96" rx="14" fill="url(#g15-agent)" opacity="0.45" filter="url(#g15-glow)" />
+      <rect x="664" y="540" width="136" height="96" rx="14" fill="url(#g15-agent)" />
+      <text x="732" y="598" text-anchor="middle" class="agent">agent</text>
+      <rect x="650" y="526" width="164" height="124" rx="22" fill="none" stroke="#e9c27a" stroke-width="2" stroke-dasharray="10 8" />
+    </svg>
+  </Slide>
+
+  <!-- 16 · Two primitives -->
+  <Slide class="s16">
+    <h2 class="title">Two primitives</h2>
+    <div class="panels">
+      <div class="panel fn" data-step="1">
+        <div class="lab">Function <em>one call</em></div>
+        <svg viewBox="0 0 672 330" aria-hidden="true">
+          <defs><marker id="g16-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9fc4a4" /></marker></defs>
+          <g opacity="0.25" stroke-dasharray="3 7">
+            <circle cx="70" cy="250" r="16" fill="none" stroke="#9fc4a4" stroke-width="2" />
+            <path d="M90,250 H200" stroke="#9fc4a4" stroke-width="2" />
+            <rect x="216" y="205" width="240" height="90" rx="20" fill="none" stroke="#9fc4a4" stroke-width="2" />
+            <path d="M460,250 H580" stroke="#9fc4a4" stroke-width="2" />
+            <circle cx="602" cy="250" r="14" fill="#9fc4a4" />
+          </g>
+          <circle cx="70" cy="110" r="22" fill="none" stroke="#9fc4a4" stroke-width="3" />
+          <text x="70" y="62" class="v sage">a</text>
+          <path d="M96,110 H204" stroke="#9fc4a4" stroke-width="3" marker-end="url(#g16-s)" />
+          <rect x="216" y="40" width="240" height="140" rx="22" fill="none" stroke="#9fc4a4" stroke-width="3" />
+          <path d="M460,110 H570" stroke="#9fc4a4" stroke-width="3" marker-end="url(#g16-s)" />
+          <circle cx="600" cy="110" r="20" fill="#9fc4a4" />
+          <text x="600" y="62" class="v sage">b</text>
+        </svg>
+        <pre class="sig"><span class="n">fn</span> <i>::</i> <b>a</b> <i>-&gt;</i> <span class="t">Effect</span> e <b>b</b></pre>
+      </div>
+      <div class="panel actor" data-step="2">
+        <div class="lab">Actor <em>keeps state</em></div>
+        <svg viewBox="0 0 672 330" aria-hidden="true">
+          <defs>
+            <marker id="g16-c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f08a5d" /></marker>
+          </defs>
+          <line x1="336" y1="40" x2="336" y2="78" stroke="#e9c27a" stroke-width="2" />
+          <rect x="304" y="6" width="64" height="40" rx="10" fill="none" stroke="#e9c27a" stroke-width="2.5" />
+          <text x="336" y="36" class="v gold">k</text>
+          {[0, 1, 2].map((i) => (
+            <g opacity={[1, 0.7, 0.4][i]}>
+              <path d={`M40,${120 + i * 50} H204`} stroke="#f08a5d" stroke-width="3" marker-end="url(#g16-c)" />
+              <text x="26" y={130 + i * 50} class="v clay sm">i</text>
+            </g>
+          ))}
+          <rect x="216" y="80" width="240" height="190" rx="22" fill="none" stroke="#f08a5d" stroke-width="3" />
+          <rect x="300" y="150" width="72" height="56" rx="12" fill="#d9572b" />
+          <text x="336" y="190" class="v clay2">s</text>
+          <path d="M372,160 C430,120 430,240 376,200" fill="none" stroke="#ffb48f" stroke-width="3" marker-end="url(#g16-c)" />
+          {[-34, 0, 34].map((d) => <path d={`M460,175 L${560},${175 + d * 2}`} stroke="#f08a5d" stroke-width="3" marker-end="url(#g16-c)" />)}
+          <text x="610" y="190" class="v clay sm">o</text>
+        </svg>
+        <pre class="sig"><span class="n">actor</span> <i>::</i> <b>k</b> <i>-&gt;</i> <span class="t">Id</span>
+<span class="n">turn</span>  <i>::</i> <b>s</b> <i>-&gt;</i> <b>i</b> <i>-&gt;</i> (<b>s</b>, [<b>o</b>])</pre>
+      </div>
+    </div>
+  </Slide>
+
+  <!-- 17 · The missing primitive -->
+  <Slide layout="full" class="s17">
+    <h2 class="title">The missing primitive</h2>
+    <div class="lane top">
+      <div class="lab"><span class="name">request handler</span><code>Request → Effect Response</code></div>
+      <svg viewBox="0 0 1240 300" aria-hidden="true">
+        {[180, 600, 1020].map((x) => (
+          <g>
+            <path d={`M${x},0 V40`} stroke="#8f867a" stroke-width="2" />
+            <path d={`M${x - 7},32 L${x},44 L${x + 7},32`} fill="none" stroke="#8f867a" stroke-width="2" />
+            <rect x={x - 100} y="60" width="200" height="120" rx="14" fill="#171411" stroke="#8f867a" stroke-width="2" stroke-dasharray="7 6" />
+            <rect x={x - 32} y="98" width="64" height="44" rx="8" fill="none" stroke="#8f867a" stroke-opacity="0.6" stroke-width="1.5" stroke-dasharray="4 4" />
+          </g>
+        ))}
+        <path d="M20,230 H1220" stroke="rgba(255,236,214,0.12)" />
+        <path d="M1210,224 L1222,230 L1210,236" fill="none" stroke="rgba(255,236,214,0.25)" />
+        <text x="190" y="22" class="nx">next()</text>
+      </svg>
+    </div>
+    <div class="lane bottom">
+      <div class="lab"><span class="name actor">actor</span><code>State → Request → (State, [Output])</code></div>
+      <svg viewBox="0 0 1240 330" aria-hidden="true">
+        <defs><marker id="g17-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#ffb48f" /></marker></defs>
+        <g class="gap">
+          <rect x="40" y="60" width="1140" height="150" rx="20" fill="none" stroke="#8f867a" stroke-width="2" stroke-dasharray="8 7" />
+          <text x="610" y="175" class="q">?</text>
+        </g>
+        <g class="life" data-step="1">
+          {[180, 600, 1020].map((x) => (
+            <g>
+              <path d={`M${x},0 V48`} stroke="#ffb48f" stroke-width="2" marker-end="url(#g17-a)" />
+            </g>
+          ))}
+          <rect x="40" y="60" width="1140" height="150" rx="20" fill="#1d1915" stroke="#f08a5d" stroke-width="2" class="glow" />
+          <rect x="72" y="99" width="96" height="72" rx="12" fill="none" stroke="#e9c27a" stroke-width="2.5" />
+          <text x="120" y="152" class="chip0">0</text>
+          {[1, 2, 3].map((n, i) => {
+            const x = [380, 800, 1100][i]
+            return (
+              <g>
+                <rect x={x - 48} y="99" width="96" height="72" rx="12" fill="#f08a5d" />
+                <text x={x} y="152" class="chip">{n}</text>
+                <path d={`M${x},171 V250`} stroke="#ffb48f" stroke-width="2" marker-end="url(#g17-a)" />
+                <text x={x} y="300" class="out">{n}</text>
+              </g>
+            )
+          })}
+          {[[176, 324], [436, 744], [856, 1044]].map(([a, b]) => <path d={`M${a},135 H${b}`} stroke="#ffb48f" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round" marker-end="url(#g17-a)" />)}
+        </g>
+      </svg>
+    </div>
+  </Slide>
+
+  <!-- 18 · Apps become trivial -->
+  <Slide layout="full" class="s18">
+    <div class="field">
+      <div class="kick">A shop</div>
+      <div class="hero">Shop</div>
+      <div class="kind"><i class="actor"></i>actor</div>
+      <div class="foot">no model</div>
+      <i class="notch n1"></i><i class="notch n2"></i>
+    </div>
+    <div class="rows">
+      <div class="row fn"><span class="w">Price</span><span class="k"><i class="function"></i>function</span></div>
+      <div class="contract">item → number · "unknown item"</div>
+      <div class="row ac"><span class="w">Counter</span><span class="k"><i class="actor"></i>actor</span></div>
+    </div>
+    <div class="code-card" data-step="1">
+      <Code code={shop} mark={{ Price: "m-sage", Counter: "m-clay2", request: "m-gold", fail: "m-gold", succeed: "m-gold" }} />
+    </div>
+    <div class="tally" data-step="1"><b>2</b> actors · <b>1</b> function · <b>0</b> models</div>
+  </Slide>
+
+  <!-- 19 · Runs anywhere -->
+  <Slide layout="full" class="s19">
+    <img class="bg" src={img("prism.jpg")} alt="" />
+    <h2 class="title">Runs anywhere</h2>
+    <code class="beam">host({'{'} actors, functions {'}'})</code>
+    <svg class="rays" viewBox="0 0 1920 1080" data-step="1" aria-hidden="true">
+      <defs>
+        <filter id="g19-glow" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="6" /></filter>
+        {rays.map((r, i) => (
+          <linearGradient id={`g19-r${i}`} x1="0" x2="1"><stop offset="0" stop-color={r.color} stop-opacity="0.9" /><stop offset="1" stop-color={r.color} stop-opacity="0.35" /></linearGradient>
+        ))}
+      </defs>
+      {rays.map((r, i) => {
+        const y0 = 560 + i * 9
+        const x1 = i === 4 ? 1920 : 1480
+        const y1 = i === 4 ? 930 : r.y
+        const d = `M790,${y0 - 3} L${x1},${y1 - 4} L${x1},${y1 + 4} L790,${y0 + 3} Z`
+        return (
+          <g>
+            <path d={d} fill={r.color} opacity="0.45" filter="url(#g19-glow)" />
+            <path d={d} fill={`url(#g19-r${i})`} />
+          </g>
+        )
+      })}
+    </svg>
+    <div class="labels" data-step="1">
+      {rays.map((r) => (
+        <div class="lab" style={`top:${r.y - 30}px; --c:${r.color}`}><i></i>{r.name}{r.sub && <small>{r.sub}</small>}</div>
+      ))}
+    </div>
+  </Slide>
+
+  <!-- 20 · Coming soon (opens section 05) -->
+  <Slide layout="full" class="s20">
+    <div class="panel">
+      <img src={img("coming.jpg")} alt="" />
+      <div class="tint"></div>
+      <div class="sec">05</div>
+      <div class="title">Coming<br /><em>soon</em></div>
+    </div>
+    <div class="right">
+      <svg class="diagram" viewBox="0 0 936 560" aria-hidden="true">
+        <defs>
+          <pattern id="g20-dots" width="40" height="40" patternUnits="userSpaceOnUse"><circle cx="20" cy="20" r="1.2" fill="rgba(255,236,214,0.14)" /></pattern>
+          <marker id="g20-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9fc4a4" /></marker>
+          <marker id="g20-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.4" markerHeight="3.4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e59a9a" /></marker>
+          <filter id="g20-glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="12" /></filter>
+        </defs>
+        <rect width="936" height="560" fill="url(#g20-dots)" />
+        {edges.filter((e) => !e[3]).map(([p, q, w]) => (
+          <path d={arc(p, q)} fill="none" stroke="#9fc4a4" stroke-opacity="0.85" stroke-width={w} marker-end="url(#g20-s)" />
+        ))}
+        {Object.entries(nodes).map(([k, n]) => (
+          <g class:list={["node", n.kind]}>
+            {n.kind === "red" ? (
+              <g data-step="1"><circle cx={n.x} cy={n.y} r={n.r + 14} fill="#e59a9a" opacity="0.45" filter="url(#g20-glow)" /><circle cx={n.x} cy={n.y} r={n.r} fill="#e59a9a" /></g>
+            ) : (
+              <circle cx={n.x} cy={n.y} r={n.r} />
+            )}
+            {n.kind === "dead" && <circle cx={n.x} cy={n.y} r={n.r + 7} class="ring" />}
+            {n.label && <text x={n.x} y={n.y + n.r + 30} class="nl">{n.label}</text>}
+          </g>
+        ))}
+        <g data-step="1">
+          {edges.filter((e) => e[3]).map(([p, q]) => (
+            <path d={arc(p, q, -0.12)} fill="none" stroke="#e59a9a" stroke-width="6" marker-end="url(#g20-r)" />
+          ))}
+          <text x="640" y="276" class="el">granted</text>
+          <g transform="translate(770 300)">
+            {[1, 2, 3].map((n, i) => (
+              <g><circle cx={i * 36} cy="0" r="14" fill="none" stroke="#e59a9a" stroke-width="2" /><text x={i * 36} y="6" class="tn">{n}</text></g>
+            ))}
+          </g>
+        </g>
+      </svg>
+      <div class="sig"><span class="t">check</span> :: <b>Rule</b> s i o -&gt; (s -&gt; i -&gt; (s, [o])) -&gt; <b>Property</b></div>
+      <div class="cues">
+        <div class="gold">given · when · then</div>
+        <div class="rose" data-step="1">shrink · classify</div>
+        <div class="sage" data-step="2">self-edit</div>
+        <div class="clay" data-step="3">verify</div>
+      </div>
+    </div>
+  </Slide>
+
+  <!-- 21 · Early -->
+  <Slide layout="full" class="s21">
+    <div class="field">
+      <div class="folio">05</div>
+      <div class="word">Early</div>
+      <div class="rule"></div>
+      <div class="warn">API will change</div>
+    </div>
+    <div class="links" data-step="1">
+      <div class="url"><span class="host">github.com/</span>jdegoes/shem</div>
+      <div class="hr"></div>
+      <div class="url"><span class="host">degoes.net/</span><span class="path">shem</span></div>
+    </div>
+    <div class="welcome" data-step="1">Contributions welcome</div>
+  </Slide>
+
+  <!-- 22 · Thank you -->
+  <Slide layout="full" class="s22">
+    <div class="thanks">Thank you<b>.</b></div>
+    <div class="hair"></div>
+    <div class="handle"><b>@</b>jdegoes</div>
+    <div class="block">
+      <!-- Effect logo: the official white mark from effect.website (decision 84). -->
+      <img src={img("effect-logo-white.svg")} alt="Effect TS" />
+    </div>
+  </Slide>
+
 </Deck>

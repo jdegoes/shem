@@ -35,10 +35,13 @@ that misses the base.
 
 `/talk/` (<https://degoes.net/shem/talk/>) is the Effect Days 2026 talk,
 deployed with the site but not linked from it (`noindex`). It is a deck
-built into the site: `src/pages/talk/index.astro` lists the slides,
-`src/components/talk/` holds the shell (`Deck.astro`, `Slide.astro`,
-`Cue.astro`), and `src/components/talk/demos/` the interactive demos (Vue
-islands, simulated, not real Shem). `src/styles/talk.css` is its look.
+built into the site: `src/pages/talk/index.astro` holds the 22 static
+slides, `src/components/talk/` the shell (`Deck.astro`, `Slide.astro`,
+`Cue.astro`) and `Code.astro`, which colours code in the talk's
+palette. `src/styles/talk.css` is the shell's look and
+`src/styles/talk-deck.css` each slide's layout. `public/talk/` holds
+the generated images (gpt-image-2, no text in them) and the Effect
+logo.
 
 - Keys: `→`, `↓`, `Space` or `PageDown` go forward a step or a slide; `←`,
   `↑`, `PageUp` or `Backspace` go back; `Home` and `End`; `O` the

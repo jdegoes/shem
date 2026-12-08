@@ -1,0 +1,54 @@
+---
+// Code on a slide, coloured in the talk's palette by a small TypeScript
+// tokenizer (slides need per-panel colours that a Shiki theme cannot give).
+// `tone`: "shem" (full colour), "flue" (muted), "light" (ink on cream).
+// `hl`: 1-based line numbers to band; `mark`: token text -> extra class.
+interface Props {
+  code: string
+  tone?: "shem" | "flue" | "light"
+  hl?: number[]
+  mark?: Record<string, string>
+  class?: string
+}
+const { code, tone = "shem", hl = [], mark = {}, class: extra } = Astro.props
+
+const KEYWORDS = new Set([
+  "const", "let", "export", "function", "return", "yield", "async", "await", "if", "new",
+  "import", "from", "typeof", "extends", "of", "in"
+])
+const SHEM = new Set([
+  "Actor", "Fn", "Harness", "Model", "ShemProvider", "Layer", "Effect", "Child", "Timer",
+  "Workspace", "Mcp", "Http"
+])
+const TOKEN =
+  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(`[\s\S]*?`|'[^'\n]*'|"[^"\n]*")|([A-Za-z_$][\w$]*)|(\d[\d_.]*)|(\s+)|([\s\S])/g
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+// Tokenize the whole snippet (a template string may span lines), then cut it into lines.
+const lines: string[] = [""]
+let prev = ""
+for (const m of code.replace(/^\n+|\s+$/g, "").matchAll(TOKEN)) {
+  const [t, com, str, id, num, ws] = m
+  let cls = ""
+  if (com) cls = "c-com"
+  else if (str) cls = "c-str"
+  else if (num) cls = "c-num"
+  else if (id) {
+    if (KEYWORDS.has(id)) cls = "c-kw"
+    else if (SHEM.has(id)) cls = "c-ns"
+    else if (id === "Schema" || prev === "Schema.") cls = "c-sch"
+    else if (/^[A-Z]/.test(id)) cls = "c-ty"
+  }
+  if (mark[t]) cls = `${cls} ${mark[t]}`.trim()
+  t.split("\n").forEach((part, k) => {
+    if (k > 0) lines.push("")
+    if (part) lines[lines.length - 1] += cls && !ws ? `<span class="${cls}">${esc(part)}</span>` : esc(part)
+  })
+  if (!ws) prev = id === "Schema" ? "Schema." : t === "." ? prev : ""
+}
+const body = lines
+  .map((l, i) => `<span class="line${hl.includes(i + 1) ? " hl" : ""}">${l || " "}</span>`)
+  .join("\n")
+---
+<pre class:list={["code", `code-${tone}`, extra]}><code set:html={body} /></pre>
