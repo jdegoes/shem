@@ -129,7 +129,7 @@ const logger = Actor.implement(Logger)({
 const program = (label: string) => Effect.gen(function* () {
   const a = yield* Actor.create(Counter)({ start: 10 })
   assert.deepEqual([yield* a.next(), yield* a.next()], [11, 12])
-  const d = yield* Actor.client(Desk)()
+  const d = Actor.client(Desk)()
   assert.equal(yield* d.quote({ item: "tea", wait: 2000 }), "tea #1")     // function, then actor to actor
   assert.equal(yield* d.quote({ item: "gold", wait: 30 }), "timed out")   // the price fails; the timer wins
   yield* a.add.trigger({ by: 100 })
@@ -137,27 +137,27 @@ const program = (label: string) => Effect.gen(function* () {
   for (let i = 0; i < 200 && v !== 112; i++) { v = yield* a.value(); if (v !== 112) yield* Effect.sleep(5) }
   assert.equal(v, 112)
   ok(`${label}: create, functions, timers, actor to actor, fire and forget`)
-  const t = yield* Actor.client(Ticker)()
+  const t = Actor.client(Ticker)()
   assert.deepEqual(Array.from(yield* Ch.runCollect(t.count({ to: 3 }))), [1, 2, 3])
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Echo.", workspace: null })
   assert.equal((yield* Ch.runDrain(h.prompt({ text: "hi" }))).text, "heard 1")
-  assert.equal(yield* (yield* Actor.client(Guard)()).run(), "interrupted")
+  assert.equal(yield* Actor.client(Guard)().run(), "interrupted")
   ok(`${label}: streaming methods and functions (a harness), a crash ends a call as interrupted`)
-  const [fa, fb] = [yield* Actor.client(Front)({ name: "a" }), yield* Actor.client(Front)({ name: "b" })]
+  const [fa, fb] = [Actor.client(Front)({ name: "a" }), Actor.client(Front)({ name: "b" })]
   const both = yield* Effect.all([fa.go({ text: "a" }), fb.go({ text: "b" })], { concurrency: 2 }).pipe(Idempotency.withIdempotencyKey("shared"), Effect.timeout("2 seconds"))
   assert.deepEqual(both, ["a", "b"])
   const before = noted
-  yield* (yield* Actor.client(Logger)()).log({ text: "hi" })
+  yield* Actor.client(Logger)().log({ text: "hi" })
   for (let i = 0; i < 100 && noted === before; i++) yield* Effect.sleep(5)
   assert.equal(noted, before + 1)
   ok(`${label}: callers sharing a key do not collide; a forgotten function request runs`)
-  const ho = yield* Actor.client(Hold)()
+  const ho = Actor.client(Hold)()
   yield* Effect.exit(Effect.timeout(ho.wait(), "50 millis"))
   let openWaits = 1
   for (let i = 0; i < 100 && openWaits !== 0; i++) { yield* Effect.sleep(5); openWaits = yield* ho.open() }
   assert.equal(openWaits, 0)
   ok(`${label}: interrupting a call from Effect code interrupts the invocation`)
-  assert.equal(yield* (yield* Actor.client(Shouter)()).shout({ words: ["hi", "there"] }), "HI THERE")
+  assert.equal(yield* Actor.client(Shouter)().shout({ words: ["hi", "there"] }), "HI THERE")
   ok(`${label}: a function receives elements while it runs`)
 })
 

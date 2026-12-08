@@ -64,8 +64,7 @@ const D115 = Actor.define("d115", { methods: { go: { result: Schema.String } } }
 export const linkedUnderPattern115 = () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   // @ts-expect-error refused (decision 313): the linked child under the pattern key `c${string}` cannot have its startWith checked
   const d115 = Actor.implement(D115)({ children: patC(Child.linked(Y115.methods.s)), startWith: {}, methods: { go: ({ succeed }) => [succeed("went")] } })
-  const c = yield* Actor.client(D115)().pipe(Effect.provide(ShemProvider.host(d115, y115).pipe(Layer.provideMerge(ShemProvider.memory))))
-  return yield* c.go()
+  return yield* Actor.client(D115)().go().pipe(Effect.provide(ShemProvider.host(d115, y115).pipe(Layer.provideMerge(ShemProvider.memory))))
 })))
 // (with the held key's entry too: the types cannot tell it is the key the record holds)
 // @ts-expect-error refused (decision 313): the linked child under the pattern key `c${string}` cannot have its startWith checked

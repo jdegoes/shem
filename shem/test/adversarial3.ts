@@ -37,7 +37,8 @@ const model1 = Model.scripted((a) => {
 })
 const adv31 = check("ADV3-1 steering one prompt took does not join a later prompt again", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
-  steerNow = () => { steerNow = undefined; Effect.runFork(h.steer.trigger({ text: "s1" })) }
+  const ctx = yield* Effect.context<Actor.ClientNeeds<typeof Harness.Harness>>()
+  steerNow = () => { steerNow = undefined; Effect.runFork(Effect.provide(h.steer.trigger({ text: "s1" }), ctx)) }
   const b = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "B" })))
   yield* Effect.sleep("10 millis")
   const a = (yield* Ch.runDrain(h.prompt({ text: "A" }))) as Harness.Reply
@@ -67,7 +68,7 @@ const machine = Actor.implement(Machine)({
   }
 })
 const adv32 = check("ADV3-2 a data mode entered after a request mode in the same turn is the mode", Effect.gen(function* () {
-  const c = yield* Actor.client(Machine)()
+  const c = Actor.client(Machine)()
   yield* c.go()
   yield* Effect.sleep("30 millis")
   const mode = yield* c.which()
@@ -83,7 +84,7 @@ const adv32 = check("ADV3-2 a data mode entered after a request mode in the same
 const Plain = Actor.define("plain3", { methods: { get: { result: Schema.Number } } })
 const plain = Actor.implement(Plain)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const ghost = Effect.gen(function* () {
-  const exit = yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.attach(Plain)({ actor: "plain3", key: "bogus" }), (c) => c.get()), "1 second"))
+  const exit = yield* Effect.exit(Effect.timeout(Actor.attach(Plain)({ actor: "plain3", key: "bogus" }).get(), "1 second"))
   return exit
 })
 const adv33 = check("ADV3-3 Cluster: an id that names no actor fails, as on memory (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
@@ -101,7 +102,7 @@ const frag = Actor.implement(Frag)({
   init: ({ start }) => { if (start < 0) throw new Error("negative start"); return start },
   methods: { get: ({ state, succeed }) => [succeed(state)] }
 })
-const fragCall = Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Frag)({ start: -1 }), (c) => c.get()), "1 second"))
+const fragCall = Effect.exit(Effect.timeout(Actor.client(Frag)({ start: -1 }).get(), "1 second"))
 const adv34 = check("ADV3-4 Cluster: a call to an actor whose init throws fails, as on memory (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   const onMemory = yield* (fragCall.pipe(Effect.provide(ShemProvider.host(frag).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<Exit.Exit<number, unknown>>)
   assert.ok(Exit.isFailure(onMemory) && !String(onMemory).includes("Timeout"), `memory: ${String(onMemory)}`)
@@ -128,7 +129,7 @@ const kick = Actor.implement(Kick)({
   }
 })
 const adv35 = check("ADV3-5 a one-turn method retried with the same key still finishes its request", Effect.gen(function* () {
-  const c = yield* Actor.client(Kick)()
+  const c = Actor.client(Kick)()
   yield* Idempotency.withIdempotencyKey(c.go(), "same")
   yield* Effect.sleep("5 millis")
   yield* Idempotency.withIdempotencyKey(c.go(), "same")   // the retry
@@ -171,7 +172,7 @@ const adv37 = check("ADV3-7 a harness's workspace id from outside reaches the wo
   const r = yield* Effect.promise(() => handle(new Request(`http://x/harness/${encodeURIComponent("upsert:" + JSON.stringify(make))}/prompt`, { method: "POST", body: JSON.stringify({ text: "write it" }) })))
   const body = yield* Effect.promise(() => r.text())
   assert.ok(body.includes('"result"'), `the prompt: ${r.status} ${body}`)
-  const ws = yield* Actor.client(Workspace.Workspace)({ name: "w7" })
+  const ws = Actor.client(Workspace.Workspace)({ name: "w7" })
   const read = yield* Effect.exit(ws.read({ path: "n.md" }))
   assert.ok(Exit.isSuccess(read) && read.value === "hi", `the workspace Actor.client reaches: ${String(read)}`)
 }).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(Harness.native()).pipe(Layer.provide(model7)), ShemProvider.host(Workspace.files)).pipe(Layer.provideMerge(ShemProvider.memory)))))
@@ -190,7 +191,7 @@ const tick = Actor.implement(Tick)({
   }
 })
 const adv38 = check("ADV3-8 a forgotten request to a method that takes nothing arrives", Effect.gen(function* () {
-  const c = yield* Actor.client(Tick)()
+  const c = Actor.client(Tick)()
   yield* c.kick()
   yield* Effect.sleep("50 millis")
   assert.equal(yield* c.count(), 1, "the forgotten tick never arrived")

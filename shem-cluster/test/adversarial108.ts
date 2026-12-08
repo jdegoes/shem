@@ -37,7 +37,7 @@ const c1 = Effect.gen(function* () {
   }
   const env = ShemProvider.host(nap).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(Logger.layer([])))
   const r: Exit.Exit<string, unknown> = yield* (Effect.scoped(Effect.provide(Effect.gen(function* () {
-    const a = yield* Actor.client(Nap)()
+    const a = Actor.client(Nap)()
     // (the refusal armed while the sleep runs: the turn its end makes is the one refused, once)
     setTimeout(() => { full = true }, 150)
     return yield* Effect.exit(Effect.timeout((a as any).nap() as Effect.Effect<string>, "5 seconds"))

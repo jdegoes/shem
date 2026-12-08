@@ -66,7 +66,7 @@ const program = Effect.gen(function* () {
     if (seen.flaky!.length !== 3 || seen.flaky![0] !== "r-129" || new Set(seen.flaky).size !== 3 || got !== seen.flaky![2]) yield* fail(`answered ${got}, the attempts read ${JSON.stringify(seen.flaky)}`)
   }))
   yield* check("ADV129C-4 an actor's request reads a key derived from its invocation's, another for another invocation", Effect.gen(function* () {
-    const c = yield* Actor.client(Asker)()
+    const c = Actor.client(Asker)()
     const a = yield* c.go().pipe(Idempotency.withIdempotencyKey("a-129"))
     const b = yield* c.go().pipe(Idempotency.withIdempotencyKey("b-129"))
     if (a === b || [a, b].some((k) => ["a-129", "b-129", "undefined", "", "failed"].includes(k))) yield* fail(`the requests read ${JSON.stringify([a, b])}`)

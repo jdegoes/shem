@@ -235,7 +235,7 @@ export const hmacSha256 = (options: { readonly header: string; readonly secret: 
  *
  *     const env = ShemProvider.remote({ actors: [Counter] }).pipe(
  *       Layer.provideMerge(Http.provider("https://shem.example.com")))
- *     const c = yield* Actor.client(Counter)({ start: 0 })
+ *     const c = Actor.client(Counter)({ start: 0 })
  *     yield* c.next()                       // POST /counter/<key>/next
  *
  * Calls and streams (NDJSON) decode through the methods' Schemas; an error

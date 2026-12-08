@@ -111,7 +111,7 @@ const Send = Actor.define("ordsend", { make: { r: Schema.String }, methods: { re
 const Back = Actor.define("ordback", { make: { r: Schema.String }, methods: { log: { result: Schema.Array(Schema.String) } } })
 const env = ShemProvider.remote({ actors: [Recv, Send, Back] }).pipe(Layer.provideMerge(Http.provider(`http://localhost:${domain.split(":")[1] ?? 80}/shem`, { fetch: hostFetch })))
 const run = (eff) => Effect.runPromise(Effect.provide(eff, env))
-const ask = (d, rid, method) => run(Effect.flatMap(Actor.client(d)({ r: rid }), (c) => c[method]())).then((x) => x, (e) => ({ error: String(e).split("\n")[0].slice(0, 200) }))
+const ask = (d, rid, method) => run(Actor.client(d)({ r: rid })[method]()).then((x) => x, (e) => ({ error: String(e).split("\n")[0].slice(0, 200) }))
 const show = (x) => JSON.stringify(x)
 
 // ---------------------------------------------------------------- restarts
@@ -150,7 +150,7 @@ const runMain = async (c) => {
     const issued = Date.now()
     const at = kind === "schedule-past" ? new Date(issued - 5000) : kind === "schedule-now" ? new Date(issued) : kind === "schedule-future" ? new Date(issued + AHEAD) : undefined
     const arg = { from: "fx", seq }
-    const send = Effect.flatMap(Actor.client(Recv)({ r: rid }), (m) => kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.schedule(at, arg))
+    const send = Effect.suspend(() => { const m = Actor.client(Recv)({ r: rid }); return kind === "call" ? m.mark(arg) : kind === "trigger" ? m.mark.trigger(arg) : m.mark.schedule(at, arg) })
     // (a scheduled call holds its lane in this process: not awaited, so later sends are made meanwhile)
     const p = run(send).catch((e) => troubles.push(`fx ${seq} (${kind}): ${String(e).split("\n")[0].slice(0, 200)}`))
     if (kind === "call") await p

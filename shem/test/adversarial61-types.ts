@@ -24,7 +24,7 @@ export const neverConstructor61 = () => Effect.gen(function* () {
   // @ts-expect-error the constructor is never: no actor can be created
   const a = yield* Actor.create(NeverActor61)()
   // @ts-expect-error the constructor is never: no actor can be named
-  const b = yield* Actor.client(NeverActor61)()
+  const b = Actor.client(NeverActor61)()
   // @ts-expect-error the constructor is never: no actor can be named
   const id = Actor.upsert(NeverActor61)()
   return [a, b, id]

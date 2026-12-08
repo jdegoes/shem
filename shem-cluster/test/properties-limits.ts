@@ -108,10 +108,10 @@ const runCase = (c: Case): Effect.Effect<string | undefined> => quiet(Effect.gen
   const restart = Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() })
   const quick = <X>(e: Effect.Effect<X, unknown>, limit = "3 seconds") => Effect.exit(Effect.timeout(e, limit as never))
   const recvKey = (k: string) => k.startsWith("cllrecv/") && k.includes(rid)
-  const log = () => Effect.map(quick(Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid }) as never), (m: any) => inCtx(m.log()))), (x) => Exit.isSuccess(x) ? JSON.stringify(x.value) : "unreadable")
+  const log = () => Effect.map(quick(inCtx(Actor.client(Recv)({ r: rid }).log())), (x) => Exit.isSuccess(x) ? JSON.stringify(x.value) : "unreadable")
   const body = Effect.gen(function* (): Generator<any, string | undefined, any> {
     // (an actor that exists already, unless its first snapshot is the write refused)
-    if (c.refused !== "an actor's first snapshot") yield* quick(Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid }) as never), (m: any) => inCtx(m.add({ s: "kept" }))))
+    if (c.refused !== "an actor's first snapshot") yield* quick(inCtx(Actor.client(Recv)({ r: rid }).add({ s: "kept" })))
     switch (c.refused) {
       case "an actor's first snapshot": case "a later turn's snapshot": case "a forgotten request's turn": refusing.test = recvKey; break
       case "a creation's record": refusing.test = (k) => k.startsWith("~created/cllmade/"); break
@@ -122,14 +122,14 @@ const runCase = (c: Case): Effect.Effect<string | undefined> => quiet(Effect.gen
     let createdId: unknown
     const op: Effect.Effect<unknown, unknown> =
       c.refused === "a creation's record" ? Effect.map(inCtx(Actor.create(Made)({ tag: c.text }) as never), (id) => { createdId = id; return id })
-      : c.refused === "a forgotten request's turn" ? Effect.flatMap(inCtx(Actor.client(Fwd)({ r: rid }) as never), (f: any) => inCtx(f.go({ s: c.text })))
-      : c.refused === "a timer's turn" || c.refused === "a fired timer's mark" ? Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid }) as never), (m: any) => {
+      : c.refused === "a forgotten request's turn" ? inCtx(Actor.client(Fwd)({ r: rid }).go({ s: c.text }))
+      : c.refused === "a timer's turn" || c.refused === "a fired timer's mark" ? Effect.suspend(() => { const m: any = Actor.client(Recv)({ r: rid });
           // (the refusal armed while the timer runs: the turn it ends is the one refused)
           if (c.refused === "a timer's turn") setTimeout(() => { refusing.test = recvKey }, 60)
           return inCtx(m.later({ s: c.text }))
         })
-      : c.refused === "a submitted invocation's callee record" ? Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid }) as never), (m: any) => Effect.flatMap(inCtx(m.add.submit({ s: c.text })), (rc) => Effect.flatMap(inCtx(Invocation.attach(Recv)(rc as never) as never), (call: any) => inCtx(call))))
-      : Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid }) as never), (m: any) => inCtx(m.add({ s: c.text })))
+      : c.refused === "a submitted invocation's callee record" ? Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid }).add.submit({ s: c.text })), (rc) => Effect.flatMap(inCtx(Invocation.attach(Recv)(rc as never) as never), (call: any) => inCtx(call)))
+      : inCtx(Actor.client(Recv)({ r: rid }).add({ s: c.text }))
     const heard = yield* quick(op, "2 seconds")
     const answered = Exit.isSuccess(heard)
     yield* Effect.sleep(300)
@@ -137,13 +137,13 @@ const runCase = (c: Case): Effect.Effect<string | undefined> => quiet(Effect.gen
     refusing.test = undefined
     const marker = c.refused === "a timer's turn" || c.refused === "a fired timer's mark" ? `later:${c.text.length}` : c.text
     const holds = (s: string) => c.refused === "a creation's record" ? s.startsWith("created") : s.includes(JSON.stringify(marker))
-    const tagOf = () => createdId === undefined ? Effect.succeed("not created") : Effect.map(quick(Effect.flatMap(inCtx(Actor.client(Made)(createdId as never) as never), (x: any) => inCtx(x.tag()))), (x) => Exit.isSuccess(x) ? `created ${String(x.value)}` : "not created")
+    const tagOf = () => createdId === undefined ? Effect.succeed("not created") : Effect.map(quick(inCtx(Actor.client(Made)(createdId as never).tag())), (x) => Exit.isSuccess(x) ? `created ${String(x.value)}` : "not created")
     const shown = c.refused === "a creation's record" ? yield* tagOf() : yield* log()
     yield* restart
     yield* Effect.sleep(300)
     const restored = c.refused === "a creation's record" ? yield* tagOf() : yield* log()
     // (c) the next operation works, and survives one more restart
-    const next = yield* quick(Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid }) as never), (m: any) => inCtx(m.add({ s: "next" }))))
+    const next = yield* quick(inCtx(Actor.client(Recv)({ r: rid }).add({ s: "next" })))
     yield* restart
     const last = yield* log()
     if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(c)}: answered ${answered} ${answered ? "" : String((heard as Exit.Failure<unknown, unknown>).cause).slice(0, 80)}, hit ${refusing.hits}, shown ${shown.slice(0, 120)}, restored ${restored.slice(0, 120)}, last ${last.slice(0, 120)}`)

@@ -159,7 +159,7 @@ const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect
   const round = Effect.gen(function* () {
     if (cs.end === "refused" && store) refusal.armed = true
     const arg = { kind: cs.kind, end: cs.end === "restarted mid-way" || cs.end === "refused" ? "answered" : cs.end }
-    const kc = (yield* inCtx((Actor.client as any)(K)())) as any
+    const kc = (Actor.client as any)(K)() as any
     const go = cs.form === "call" ? kc.go(arg)
       : cs.form === "trigger" ? kc.go.trigger(arg)
       : cs.form === "schedule" ? kc.go.schedule(new Date(Date.now() + 2), arg)

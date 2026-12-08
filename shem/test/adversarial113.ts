@@ -47,7 +47,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const env = () => ShemProvider.host(w1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const receipt = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(W1)(), ctx)
+    const c = Actor.client(W1)()
     const r = yield* Effect.provide(c.watch.submit(), ctx)
     yield* Effect.sleep(20)
     yield* Effect.provide(c.poke(), ctx)
@@ -56,7 +56,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   }))
   const elements = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(W1)(), ctx)
+    const c = Actor.client(W1)()
     yield* Effect.provide(c.poke(), ctx)   // (a store that cannot list its ids: its actor resumes on first use)
     return yield* Effect.provide(Effect.timeout(Effect.flatMap(Invocation.attach(W1)(receipt), (call) => Ch.runCollect(call)), "3 seconds"), ctx)
   }))
@@ -76,7 +76,7 @@ const adv1b = (listed: boolean) => silently(Effect.gen(function* () {
   const env = () => ShemProvider.host(w1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const elements = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(W1)(), ctx)
+    const c = Actor.client(W1)()
     const r = yield* Effect.provide(c.watch.submit(), ctx)
     yield* Effect.sleep(20)
     yield* Effect.provide(c.poke(), ctx)
@@ -136,7 +136,7 @@ const adv2 = (listed: boolean, how: "restart" | "refused turn") => silently(Effe
   const env = () => ShemProvider.host(p2, k2).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const first = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(P2)(), ctx)
+    const c = Actor.client(P2)()
     yield* Effect.provide(c.go.trigger(), ctx)
     yield* Effect.sleep(150)
     yield* Effect.provide(c.poke(), ctx)
@@ -148,7 +148,7 @@ const adv2 = (listed: boolean, how: "restart" | "refused turn") => silently(Effe
   }))
   const result = how === "refused turn" ? first : yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(P2)(), ctx)
+    const c = Actor.client(P2)()
     yield* Effect.provide(c.poke(), ctx)   // (a store that cannot list its ids: its actor resumes on first use)
     yield* Effect.sleep(800)
     return yield* Effect.provide(c.result(), ctx)

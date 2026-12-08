@@ -108,8 +108,8 @@ try {
     // Effect code with Shem's client API, through Http.provider: a call and a stream
     const env = ShemProvider.remote({ actors: [Counter, Ticker] }).pipe(Layer.provideMerge(Http.provider(`http://127.0.0.1:${r3.http}`)))
     const got = await Effect.runPromise(Effect.gen(function* () {
-      const value = yield* (yield* Actor.client(Counter)({ start: run })).value()
-      const ticks = Array.from(yield* Ch.runCollect((yield* Actor.client(Ticker)()).count({ to: 3, gap: 0 })))
+      const value = yield* Actor.client(Counter)({ start: run }).value()
+      const ticks = Array.from(yield* Ch.runCollect(Actor.client(Ticker)().count({ to: 3, gap: 0 })))
       return { value, ticks }
     }).pipe(Effect.provide(env)))
     expect(got, { value: run + 12, ticks: [1, 2, 3] })

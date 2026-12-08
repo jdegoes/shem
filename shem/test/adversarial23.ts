@@ -61,7 +61,7 @@ const adv232 = check("ADV23-2 a function or method named \"\" is refused where d
     const handle = yield* Effect.provide(Http.handler(A), yield* Layer.build(ShemProvider.host(a).pipe(Layer.provideMerge(ShemProvider.memory))))
     const fetchIt: typeof fetch = (i, init) => handle(new Request(i as string, init))
     const client = ShemProvider.remote({ actors: [A] }).pipe(Layer.provideMerge(Http.provider("http://shem.test", { fetch: fetchIt })))
-    const r = yield* Effect.exit(Effect.provide(Effect.gen(function* () { return yield* ((yield* (Actor.client as any)(A)()) as any)[""]() }), client) as Effect.Effect<string, unknown>)
+    const r = yield* Effect.exit(Effect.provide(Effect.gen(function* () { return yield* ((Actor.client as any)(A)() as any)[""]() }), client) as Effect.Effect<string, unknown>)
     if (!(Exit.isSuccess(r) && r.value === "hi")) wrong.push(`method "": ${Exit.isSuccess(r) ? r.value : String(r.cause).split("\n")[0]}`)
   }
   assert.deepEqual(wrong, [])
@@ -117,7 +117,7 @@ const starter = Actor.implement(Starter)({
   methods: { starts: ({ state, succeed }) => [succeed(state)] }
 })
 const adv234 = check("ADV23-4 TestRuntime runs an actor's on.start, as every provider does", Effect.gen(function* () {
-  const onMemory = yield* Effect.gen(function* () { return yield* (yield* Actor.client(Starter)()).starts() }).pipe(
+  const onMemory = yield* Effect.gen(function* () { return yield* Actor.client(Starter)().starts() }).pipe(
     Effect.provide(ShemProvider.host(starter).pipe(Layer.provide(Fn.implement(Ping)(() => Effect.succeed(1))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(starter).provide(Ping, () => ({ ok: true, result: 1 }))
   // (a read once everything has settled: the first may come before the start's call is answered, in either)

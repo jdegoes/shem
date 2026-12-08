@@ -57,7 +57,7 @@ const c1 = Effect.gen(function* () {
   // runner 1: the triggered poker's turn is saved, its forgotten request cut off by the stop
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
-  yield* inside(ctx, Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.poke.trigger({ n: 7 })))
+  yield* inside(ctx, Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
   yield* closeDetached(scope)
   // runner 2: stops the moment the woken poker saves (its wake's resend in flight)
   let stopping: Fiber.Fiber<void> | undefined
@@ -75,7 +75,7 @@ const c1 = Effect.gen(function* () {
   let held = -1
   for (let i = 0; i < 20 && held !== 7; i++) {
     yield* Effect.sleep("300 millis")
-    held = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+    held = yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
   }
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)
@@ -98,10 +98,9 @@ const racing = (op: Op, fault: "stop" | "refusal") => Effect.gen(function* () {
   const r = `race-${op}`
   let created: Actor.Client<typeof Note> | undefined
   // (the note exists first, so the operation's only save is its own)
-  yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r }), (c) => c.get()))
+  yield* inside(ctx, Actor.client(Note)({ r }).get())
   if (fault === "refusal") refuse.next = true
-  const fiber = yield* Effect.forkDetach(inside(ctx, op === "create" ? Effect.map(Actor.create(Note)({ r }), (c) => { created = c }) : Effect.flatMap(Actor.client(Note)({ r }), (c) =>
-    op === "schedule" ? c.note.schedule(new Date(Date.now() + 400), { n: 3 }) : op === "trigger" ? c.note.trigger({ n: 3 }) : Effect.asVoid(c.note.submit({ n: 3 })))))
+  const fiber = yield* Effect.forkDetach(inside(ctx, op === "create" ? Effect.map(Actor.create(Note)({ r }), (c) => { created = c }) : Effect.suspend(() => { const c = Actor.client(Note)({ r }); return op === "schedule" ? c.note.schedule(new Date(Date.now() + 400), { n: 3 }) : op === "trigger" ? c.note.trigger({ n: 3 }) : Effect.asVoid(c.note.submit({ n: 3 })) })))
   if (fault === "stop") { yield* Effect.sleep("100 millis"); yield* closeDetached(scope) }
   const acked = yield* Effect.exit(Effect.timeout(Fiber.join(fiber), "5 seconds"))
   if (fault === "refusal") yield* closeDetached(scope)
@@ -114,9 +113,9 @@ const racing = (op: Op, fault: "stop" | "refusal") => Effect.gen(function* () {
     if (op === "create") {
       const made = created
       if (made === undefined) break
-      const got = yield* Effect.exit(Effect.timeout(inside(ctx, Effect.flatMap(Actor.attach(Note)(Actor.idOf(made)), (c) => Effect.andThen(c.note({ n: 3 }), c.get()))), "3 seconds"))
+      const got = yield* Effect.exit(Effect.timeout(inside(ctx, Effect.suspend(() => { const c = Actor.attach(Note)(Actor.idOf(made)); return Effect.andThen(c.note({ n: 3 }), c.get()) })), "3 seconds"))
       held = Exit.isSuccess(got) ? got.value : -2
-    } else held = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r }), (c) => c.get()))
+    } else held = yield* inside(ctx, Actor.client(Note)({ r }).get())
   }
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)
@@ -161,7 +160,7 @@ const c3 = Effect.gen(function* () {
   let stopping: Fiber.Fiber<void> | undefined
   hook.onEnd = () => { if (stopping === undefined) stopping = Effect.runFork(Scope.close(first, Exit.void)) }
   let ctx = yield* build(scope)
-  const receipt = yield* inside(ctx, Effect.flatMap(Actor.client(Asker)({ r: "a" }), (c) => c.ask.submit()))
+  const receipt = yield* inside(ctx, Actor.client(Asker)({ r: "a" }).ask.submit())
   for (let i = 0; i < 150 && stopping === undefined; i++) yield* Effect.sleep("20 millis")
   const stopped = stopping !== undefined
   if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))

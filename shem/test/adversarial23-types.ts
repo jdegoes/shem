@@ -20,10 +20,10 @@ const D2 = Actor.define("d2u23", { make: { b: Schema.String }, methods: {
   go: { argument: { s: Schema.String }, result: Schema.String } } })
 export const clientOfUnionDefinition = (c: boolean, both: { a: number } & { b: string }) => Effect.gen(function* () {
   // @ts-expect-error the definition may be d2u23, whose constructor takes { b }
-  yield* Actor.client(c ? D1 : D2)({ a: 1 })
+  Actor.client(c ? D1 : D2)({ a: 1 })
   // @ts-expect-error the definition may be d2u23, whose constructor takes { b }
   yield* Actor.create(c ? D1 : D2)({ a: 1 })
-  const cl = yield* Actor.client(c ? D1 : D2)(both)
+  const cl = Actor.client(c ? D1 : D2)(both)
   // @ts-expect-error the actor may be d2u23, whose go takes { s }
   yield* cl.go({ n: 1 })
 })

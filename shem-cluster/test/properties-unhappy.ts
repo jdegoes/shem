@@ -19,6 +19,7 @@ import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, Shardin
 import { inspect } from "node:util"
 import { Actor, Child, Fn, ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { inContext } from "./in-context.js"
 
 // ---------------------------------------------------------------- the runner (as code/shem/test/properties/common.ts)
 
@@ -274,7 +275,7 @@ type BoxClient = Record<string, (a?: unknown) => Effect.Effect<unknown, unknown>
 
 /** Operations through Effect clients, given a context to run them in. */
 const clientRun = (inCtx: <A>(e: Effect.Effect<A, unknown, any>) => Effect.Effect<A, unknown>, offers: { readonly create: boolean }, restart?: Effect.Effect<void>) => (o: Op): Effect.Effect<string> => {
-  const boxC = () => inCtx(Actor.client(Box)({ k: "a" })) as unknown as Effect.Effect<BoxClient>
+  const boxC = () => Effect.succeed(inContext(Actor.client(Box)({ k: "a" }), inCtx)) as unknown as Effect.Effect<BoxClient>
   const on = (f: (b: BoxClient) => Effect.Effect<unknown, unknown>) => timed(Effect.flatMap(boxC(), f))
   switch (o.op) {
     case "get": return on((b) => b.get!())
@@ -283,9 +284,9 @@ const clientRun = (inCtx: <A>(e: Effect.Effect<A, unknown, any>) => Effect.Effec
     case "spawn": return on((b) => b.spawn!({ bad: o.bad }))
     case "orphan": return on((b) => b.orphan!())
     case "fn": return timed(inCtx(Fn.client(Fails)({ how: o.how })))
-    case "upsert": return timed(inCtx(Effect.flatMap(Actor.client(Bad)({ bad: o.bad }), (c) => c.hi())))
+    case "upsert": return timed(inCtx(Actor.client(Bad)({ bad: o.bad }).hi()))
     case "create": return offers.create ? timed(inCtx(Effect.flatMap(Actor.create(Bad)({ bad: o.bad }), (c) => c.hi()))) : Effect.succeed(SKIP)
-    case "attachNever": return timed(inCtx(Effect.flatMap(Actor.attach(Bad)(NEVER_MADE as never), (c) => c.hi())))
+    case "attachNever": return timed(inCtx(Actor.attach(Bad)(NEVER_MADE as never).hi()))
     case "interrupt": return Effect.gen(function* () {
       const b = yield* boxC()
       const f = yield* Effect.forkChild(b.hang!())

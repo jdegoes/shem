@@ -35,7 +35,7 @@ const adv211 = check("ADV21-1 an actor named fn whose key holds / is reached thr
   const client = ShemProvider.remote({ actors: [FnActor] }).pipe(Layer.provideMerge(Http.provider("http://shem.test/", { fetch: fetchIt })))
   const wrong: Array<string> = []
   for (const name of ["plain", "team/a"]) {
-    const exit = yield* Effect.exit(Effect.gen(function* () { return yield* (yield* Actor.client(FnActor)({ name })).name() }).pipe(Effect.provide(client)))
+    const exit = yield* Effect.exit(Effect.gen(function* () { return yield* Actor.client(FnActor)({ name }).name() }).pipe(Effect.provide(client)))
     if (!(Exit.isSuccess(exit) && exit.value === name)) wrong.push(`Http.provider ${JSON.stringify(name)}: ${Exit.isSuccess(exit) ? exit.value : String(exit.cause).split("\n")[0]}`)
   }
   // the same through `shem run`
@@ -110,7 +110,7 @@ const adv214 = check("ADV21-4 Http.mounted under a prefix holding a character UR
     const m = Http.mounted(prefix)(handle)
     const fetchIt: typeof fetch = (input, init) => m(new Request(input as string, init))
     const client = ShemProvider.remote({ actors: [FnActor] }).pipe(Layer.provideMerge(Http.provider(url, { fetch: fetchIt })))
-    const exit = yield* Effect.exit(Effect.gen(function* () { return yield* (yield* Actor.client(FnActor)({ name: "x" })).name() }).pipe(Effect.provide(client)))
+    const exit = yield* Effect.exit(Effect.gen(function* () { return yield* Actor.client(FnActor)({ name: "x" }).name() }).pipe(Effect.provide(client)))
     if (!(Exit.isSuccess(exit) && exit.value === "x")) wrong.push(`${prefix}: ${Exit.isSuccess(exit) ? exit.value : String(exit.cause).split("\n")[0]}`)
   }
   assert.deepEqual(wrong, [])

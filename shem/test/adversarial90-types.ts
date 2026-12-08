@@ -26,13 +26,13 @@ const Commands90 = Actor.define("commands90", {
 const Report90 = Schema.Struct({ summary: Schema.String })
 
 export const structuredLookalike90 = () => Effect.gen(function* () {
-  const commands = yield* Actor.client(Commands90)({ instructions: "Run commands.", workspace: null })
+  const commands = Actor.client(Commands90)({ instructions: "Run commands.", workspace: null })
   // @ts-expect-error the lookalike's prompt takes only "summarize" or "review"; `structured` sends any text
   const a = yield* Harness.structured(commands, Report90)("Fix the README")
   // (controls: a harness's client, and a named harness's)
-  const h = yield* Actor.client(Harness.Harness)({ instructions: "Help.", workspace: null })
+  const h = Actor.client(Harness.Harness)({ instructions: "Help.", workspace: null })
   const b = yield* Harness.structured(h, Report90)("Review it.")
-  const r = yield* Actor.client(Harness.named("reviewer90"))({ instructions: "Review.", workspace: null })
+  const r = Actor.client(Harness.named("reviewer90"))({ instructions: "Review.", workspace: null })
   const c = yield* Harness.structured(r, Report90)("Review it.")
   return [a, b, c]
 })

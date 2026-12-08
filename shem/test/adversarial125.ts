@@ -47,14 +47,14 @@ const refusedOnce = (how: How) => Effect.runPromise(Effect.gen(function* () {
   const scope = yield* Scope.make()
   const ctx = (yield* Layer.buildWithScope(env as unknown as Layer.Layer<never>, scope)) as Context.Context<never>
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  const get = Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get())
+  const get = Actor.client(Note)({ r: "n" }).get()
   yield* inCtx(get)
   refuse.next = true
   let answered: string | undefined
-  if (how === "forget") yield* inCtx(Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.poke.trigger({ n: 7 })))
+  if (how === "forget") yield* inCtx(Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
   else {
-    const got = yield* Effect.exit(Effect.timeout(inCtx(how === "request" ? Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.ask())
-      : Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.echo({ n: 7 }))), "5 seconds"))
+    const got = yield* Effect.exit(Effect.timeout(inCtx(how === "request" ? Actor.client(Poker)({ r: "p" }).ask()
+      : Actor.client(Note)({ r: "n" }).echo({ n: 7 })), "5 seconds"))
     answered = Exit.isSuccess(got) ? String(got.value) : String(got.cause).split("\n")[0]
   }
   let held = -1

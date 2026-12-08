@@ -68,7 +68,7 @@ const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))
 const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
 
 // after a restart
-const h2 = yield* Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
+const h2 = Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
 ```
 
 Ids decoded with `Actor.idSchema` carry their definition, so `client(id)`

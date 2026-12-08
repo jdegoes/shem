@@ -37,7 +37,7 @@ const Dn50 = Actor.define("dn50", { make: { b: Schema.String }, methods: { go: {
 export const unionDefinitionVoidMember = (c: boolean, both: { a: number } & { b: string }) => Effect.gen(function* () {
   // @ts-expect-error the definition may be dn50, whose go takes { s }
   Actor.messages(c ? Dv50 : Dn50).go()
-  const cl = yield* Actor.client(c ? Dv50 : Dn50)(both)
+  const cl = Actor.client(c ? Dv50 : Dn50)(both)
   // @ts-expect-error the actor may be dn50, whose go takes { s }
   yield* cl.go()
   // @ts-expect-error the actor may be dn50, whose go takes { s }
@@ -60,7 +60,7 @@ export const unionSignatureVoidMember = Effect.gen(function* () {
 export const unionKeyVoidMember = (k: "none" | "num", id: Actor.Id<"e50", typeof E50>) => Effect.gen(function* () {
   // (the limit) `k` may be "num", which takes a number
   Actor.messages(E50)[k]()
-  const cl = yield* Actor.client(E50)()
+  const cl = Actor.client(E50)()
   // (the limit) `k` may be "num", which takes a number
   yield* cl[k]()
   // (the limit) `k` may be "num", which takes a number

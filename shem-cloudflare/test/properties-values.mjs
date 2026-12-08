@@ -62,7 +62,7 @@ const check = (shape, position, path) => quiet(async () => {
       let after
       if (path === "Cloudflare restarted" && ["state", "make", "forgotten argument"].includes(position) && seen.t === "got") {
         await mf.dispose(); mf = make(persist)
-        const x = await Effect.runPromise(Effect.exit(Effect.timeout(inCtx(Effect.flatMap(Actor.client(defs.V)({ r, m: position === "make" ? value : other }), (c) => c.read())), "8 seconds")))
+        const x = await Effect.runPromise(Effect.exit(Effect.timeout(inCtx(Actor.client(defs.V)({ r, m: position === "make" ? value : other }).read()), "8 seconds")))
         after = Exit.isSuccess(x) ? { t: "got", value: x.value } : { t: "refused", why: String(x.cause).split("\n")[0] }
       }
       if (mustRefuse) { if (seen.t !== "refused") return `${shape} ${show(value)} cannot cross, yet at ${position} it ${seen.t === "got" ? `arrived as ${show(seen.value)}` : seen.why}`; continue }

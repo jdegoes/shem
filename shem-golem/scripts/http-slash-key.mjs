@@ -5,7 +5,7 @@ import { Actor, Http, ShemProvider, Workspace } from "shem"
 const run = Date.now()
 const env = ShemProvider.remote({ actors: [Workspace.Workspace] }).pipe(Layer.provideMerge(Http.provider("http://localhost:9006/shem")))
 const roundTrip = (name) => Effect.runPromiseExit(Effect.gen(function* () {
-  const w = yield* Actor.client(Workspace.Workspace)({ name })
+  const w = Actor.client(Workspace.Workspace)({ name })
   yield* w.write({ path: "n.md", content: "hello" })
   return yield* w.read({ path: "n.md" })
 }).pipe(Effect.provide(env)))

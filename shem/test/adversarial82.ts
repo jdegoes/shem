@@ -41,7 +41,7 @@ const adv1 = check("ADV82-1 a method named __proto__ is a method of its definiti
   assert.deepEqual(Object.keys(D.methods).sort(), [P, "other"], `the definition's methods are ${JSON.stringify(Object.keys(D.methods))}`)
   const impl = Actor.implement(D)({ methods: { [P]: ({ succeed }: any) => [succeed(7)], other: ({ succeed }: any) => [succeed(8)] } } as never)
   const got = yield* Effect.scoped(Effect.gen(function* () {
-    const c: any = yield* (Actor.client as any)(D)()
+    const c: any = (Actor.client as any)(D)()
     const direct = typeof c[P] === "function" ? yield* (c[P]() as Effect.Effect<number>) : `no call (${typeof c[P]})`
     const handle = yield* (Http.handler(D) as Effect.Effect<Http.Handler>)
     const r = yield* Effect.promise(() => handle(new Request(`http://shem/adv82m/upsert%3A/${P}`, { method: "POST" })))
@@ -72,7 +72,7 @@ const adv2 = check("ADV82-2 a mode named __proto__ is a mode: its parent's done 
         on: { start: ({ enter }: any) => [enter("m", mode)], done: { m: ({ input, succeed }: any) => [succeed(input.ok ? String(input.result) : "not ok")] } }
       } as never) } } as never)
     } catch (e) { assert.fail(`mode ${mode}: refused when built: ${e instanceof Error ? e.message : String(e)}`) }
-    const exit = yield* Effect.exit(Effect.gen(function* () { const c = yield* Actor.client(D)(); return yield* c.go() })
+    const exit = yield* Effect.exit(Effect.gen(function* () { const c = Actor.client(D)(); return yield* c.go() })
       .pipe(Effect.provide(ShemProvider.host(impl).pipe(Layer.provideMerge(ShemProvider.memory)) as unknown as Layer.Layer<never>)))
     assert.ok(Exit.isSuccess(exit) && exit.value === "m", `mode ${mode}: the invocation ended ${Exit.isSuccess(exit) ? JSON.stringify(exit.value) : "interrupted"}`)
   }

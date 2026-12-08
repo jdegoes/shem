@@ -20,7 +20,7 @@ const b = Actor.implement(B)({ methods: { m: ({ succeed }) => [succeed(1)] } })
 export const sameName = () => {
   const A2 = Actor.define("a", { methods: { other: { argument: Schema.String, result: Schema.String } } })
   // @ts-expect-error evidence for actor "a" is not evidence for another definition named "a"
-  const run: Effect.Effect<unknown> = Effect.provide(Actor.client(A2)(), ShemProvider.host(a).pipe(Layer.provideMerge(ShemProvider.memory)))
+  const run: Effect.Effect<unknown> = Effect.provide(Actor.client(A2)().other("x"), ShemProvider.host(a).pipe(Layer.provideMerge(ShemProvider.memory)))
   return run
 }
 

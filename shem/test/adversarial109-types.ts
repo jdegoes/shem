@@ -43,7 +43,7 @@ const spreadImpl109 = Actor.implement(P109)({
 const kL109 = Fn.implement(K109)((n) => Effect.succeed(n))
 // (compiles at this limit, though F109 is needed: no `@ts-expect-error` can mark it, as it is accepted)
 export const spreadNeeds109 = () =>
-  Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P109)(), ShemProvider.host(spreadImpl109).pipe(Layer.provide(kL109), Layer.provideMerge(ShemProvider.memory)))))
+  Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P109)().poke(), ShemProvider.host(spreadImpl109).pipe(Layer.provide(kL109), Layer.provideMerge(ShemProvider.memory)))))
 // (intersected, the record is refused where it is given, decision 313)
 // @ts-expect-error children: the key `c${string}` is not a string literal
 export const intersectedImpl109 = () => Actor.implement(P109)({ children: Object.assign({ k: Child.one(K109) }, pat109(Child.one(F109))), methods: { go: () => [], poke: () => [] } })

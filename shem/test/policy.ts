@@ -49,7 +49,7 @@ const generate = Fn.implement(Generate)(({ tokens }) => Effect.gen(function* () 
 
 const program = Effect.gen(function* () {
   // P1. A timer races an approval that never comes.
-  const d = yield* Actor.client(Desk)()
+  const d = Actor.client(Desk)()
   assert.equal(yield* d.escalate({ amount: 300 }), "timed out")
   ok("P1 timers are a core capability: a timeout races a request")
 

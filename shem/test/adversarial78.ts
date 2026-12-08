@@ -38,7 +38,7 @@ const nap = Actor.implement(Nap)({
   }
 })
 const adv1 = check("ADV78-1 memory: a sleep started after a slow call in the same delivery burst lasts its length", Effect.gen(function* () {
-  const c = yield* Actor.client(Nap)()
+  const c = Actor.client(Nap)()
   const t0 = Date.now()
   const ended = yield* c.go(400)
   const total = ended - t0
@@ -73,7 +73,7 @@ const adv2 = check("ADV78-2 a stopping succeed whose value does not encode is th
   const line = (h: { id: string }) => rt.inbox.find((l) => l.startsWith(h.id))?.slice(h.id.length + 1)
   const onRt = { go: line(go), k1: line(k1), k2: line(k2) }
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Stuck)()
+    const c = Actor.client(Stuck)()
     const f = yield* Effect.forkChild(Effect.exit(c.go()))
     yield* Effect.sleep("30 millis")
     const k1 = yield* Effect.exit(c.kill())

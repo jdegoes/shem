@@ -96,7 +96,7 @@ the definitions:
 
 ```ts title="first.ts"
 const program = Effect.gen(function* () {
-  const c = yield* Actor.client(Counter)({ start: 0 })
+  const c = Actor.client(Counter)({ start: 0 })
   yield* c.add({ by: 2 })
   const n = yield* c.next()
   const p = Fn.client(Price)

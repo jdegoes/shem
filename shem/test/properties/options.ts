@@ -168,7 +168,7 @@ const sleepProbe = (c: Case) => Effect.gen(function* () {
   const ms = c.value as number
   const never = !(Date.now() + (ms > 0 ? ms : 0) < LAST)
   const want = never ? "still asleep" : "woke"
-  const mem = yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Napper)(), (n) => n.nap({ ms })), "500 millis").pipe(Effect.provide(ShemProvider.host(napper).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))))
+  const mem = yield* Effect.exit(Effect.timeout(Actor.client(Napper)().nap({ ms }), "500 millis").pipe(Effect.provide(ShemProvider.host(napper).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))))
   const memGot = Exit.isSuccess(mem) ? "woke" : String(mem.cause).includes("TimeoutError") ? "still asleep" : exitText(mem)
   const rt = new TestRuntime().register(napper)
   const h = rt.invoke(Actor.upsert(Napper)(), Napper.methods.nap, { ms })
@@ -195,9 +195,9 @@ const scheduleProbe = (c: Case) => Effect.gen(function* () {
   const want = w === "past" || w === "soon" ? "1" : w === "invalid" ? "refused" : "0"
   const before = tocks
   const got = yield* Effect.gen(function* () {
-    const t = yield* Actor.client(Ticks)()
+    const t = Actor.client(Ticks)()
     const s = c.misspelled ? Effect.suspend(() => { const f = Fn.client(Tock); return f.schedule(at) }) : t.tick.schedule(at)
-    const scheduled = yield* Effect.exit(s)
+    const scheduled = yield* Effect.exit(s as Effect.Effect<void, never, any>)
     if (Exit.isFailure(scheduled)) return "refused"
     yield* Effect.sleep("150 millis")
     return c.misspelled ? String(tocks - before) : String(yield* t.count())
@@ -219,7 +219,7 @@ const providerProbe = (c: Case) => Effect.gen(function* () {
   let layer: unknown
   const refused = threw(() => { layer = Http.provider("http://shem.invalid", options as never) })
   if (refused !== undefined) return undefined
-  const exit = yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Pinger)(), (p) => p.ping()), "3 seconds").pipe(
+  const exit = yield* Effect.exit(Effect.timeout(Actor.client(Pinger)().ping(), "3 seconds").pipe(
     Effect.provide(ShemProvider.remote({ actors: [Pinger] }).pipe(Layer.provideMerge(layer as Layer.Layer<ShemProvider.ShemProvider>), Layer.provide(quiet)))))
   return fail(`Http.provider accepted the misspelled option ${k === "fetch" ? "fetchh" : "header"} and ignored it: the call answered ${exitText(exit)}`)
 }).pipe(Effect.provide(ShemProvider.host(pinger).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))), Effect.scoped)

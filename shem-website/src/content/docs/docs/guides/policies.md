@@ -93,9 +93,15 @@ past the start of 2189, `Infinity` included, never ends.
 
 ## Interceptors
 
-An **interceptor** wraps a function's implementation.
-`Fn.intercept(F, around)(implementation)` returns a new implementation;
-the rest of the implementation's Layer is kept.
+An **interceptor** applies to what it is given:
+
+- `Fn.intercept(F, around)(implementation)` wraps an implementation's
+  Layer and returns a new one. This is **physical**: every caller of
+  `F` sees it. The rest of the Layer is kept.
+- `Fn.intercept(F, around)(client)`, or `Fn.intercept(client, around)`
+  for any client, a composite included, returns a client. This is
+  **virtual**: only calls through that client see it, and nothing is
+  deployed.
 
 `around(argument, next, call)` runs in place of each call. It may:
 
@@ -118,6 +124,42 @@ way. A turn streams, so its `next` is a Channel:
 const counted = Fn.intercept(Model.Turn, (_argument, next) =>
   Ch.unwrap(Effect.as(Effect.log("a turn"), next)))(model)
 ```
+
+A virtual interceptor keeps the client's type. Its calls need what the
+client's need, plus what the interceptor's own effects need:
+
+```ts
+const logged = Fn.intercept(Fn.client(Price), (argument, next) =>
+  Effect.tap(next, (n) => Effect.log(argument.item, n)))
+```
+
+An actor's client is intercepted method by method, or every message
+at once:
+
+```ts
+const doubled = Actor.intercept(Counter, {
+  add: (argument, _next, call) => call({ n: argument.n * 2 }) })(client)
+const traced = Actor.interceptAll(Counter, (message, next) =>
+  Effect.andThen(Effect.log(message._tag), next))(client)
+```
+
+`Actor.intercept` takes a partial record, and a method left out passes
+through. `Actor.interceptAll`'s interceptor is parametric in the
+message, so each message keeps its own result type. An intercepted call
+that answers one value keeps `trigger` and `schedule`, which run the
+intercepted call in this process. It has no `submit`, because a receipt
+names an invocation of the actor, and the interceptor is not one.
+
+The laws, checked in `test/intercept-clients.ts`:
+
+- the identity interceptor, `(_, next) => next`, changes nothing;
+- two interceptors compose into one;
+- `Actor.intercept` agrees with `Actor.interceptAll` on the methods it
+  names, and leaves the rest alone.
+
+An actor's implementation cannot be intercepted yet. It is a pure turn
+machine, so a physical interceptor there would need the engine to log
+the interceptor's effectful answer for replay. Intercept its clients.
 
 ## Permissions
 

@@ -274,16 +274,16 @@ const onCluster = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* ()
     troubles.push(`${what} ended ${String(x.cause).split("\n")[0]!.slice(0, 200)}`)
     return otherwise
   })
-  const askReport = (): Effect.Effect<ReadonlyArray<string>> => safe(Effect.flatMap(inCtx(Actor.client(Send)({ r: rid })), (s: any) => inCtx(s.report())) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "report")
-  const askLog = (): Effect.Effect<ReadonlyArray<string>> => safe(Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid })), (m: any) => inCtx(m.log())) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "log")
+  const askReport = (): Effect.Effect<ReadonlyArray<string>> => safe(inCtx((Actor.client(Send)({ r: rid }) as any).report()) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "report")
+  const askLog = (): Effect.Effect<ReadonlyArray<string>> => safe(inCtx((Actor.client(Recv)({ r: rid }) as any).log()) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "log")
   const body = Effect.gen(function* (): Generator<any, Run, any> {
-    const sender = (yield* inCtx(Actor.client(Send)({ r: rid }))) as any
+    const sender = Actor.client(Send)({ r: rid }) as any
     yield* safe(inCtx(sender.go.trigger({ plan: c.plan })), undefined, "go")
     const fx: Array<Run["fx"][number]> = []
     let steps = 0
     for (const [seq, kind] of c.fx.entries()) {
       if (c.restartAfter !== undefined && steps++ === c.restartAfter) yield* cl.restart
-      const m = (yield* inCtx(Actor.client(Recv)({ r: rid }))) as any
+      const m = Actor.client(Recv)({ r: rid }) as any
       const issued = Date.now()
       const at = kind === "schedule-past" ? new Date(issued - 5000) : kind === "schedule-now" ? new Date(issued) : kind === "schedule-future" ? new Date(issued + AHEAD) : undefined
       const arg = { from: "fx", seq }
@@ -527,10 +527,10 @@ interface RpCase { readonly point: RestartPoint; readonly plan: ReadonlyArray<Re
 const rpCheck = (c: RpCase): Effect.Effect<{ readonly why: string; readonly bucket?: string } | undefined> => Effect.gen(function* () {
   const rid = `rp${++runCount}-${Date.now()}`
   const run = yield* Effect.exit(withRestartPoint(c.point, "ordsend/", "ordrecv/", [recv, send],
-    (inCtx) => Effect.flatMap(inCtx(Actor.client(Send)({ r: rid })), (sn: any) => inCtx(sn.go.submit({ plan: c.plan }))) as Effect.Effect<void, unknown>,
+    (inCtx) => inCtx((Actor.client(Send)({ r: rid }) as any).go.submit({ plan: c.plan })) as Effect.Effect<void, unknown>,
     (inCtx) => Effect.gen(function* () {
-      const served = (yield* Effect.flatMap(inCtx(Actor.client(Send)({ r: rid })), (sn: any) => inCtx(sn.report()))) as ReadonlyArray<string>
-      const log = (yield* Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid })), (m: any) => inCtx(m.log()))) as ReadonlyArray<string>
+      const served = (yield* inCtx((Actor.client(Send)({ r: rid }) as any).report())) as ReadonlyArray<string>
+      const log = (yield* inCtx((Actor.client(Recv)({ r: rid }) as any).log())) as ReadonlyArray<string>
       return { served, log }
     }),
     (o) => o.served.length > 0))
@@ -571,8 +571,8 @@ const backRun = (c: BackCase) => {
   const rid = `bk${++runCount}-${Date.now()}`
   const arg = { plan: c.plan, end: c.end }
   return withRestartPoint(c.where.endsWith("dying") ? c.point : undefined, "ordcallee/", "ordback/", [backRecv, backer],
-    (inCtx) => Effect.flatMap(inCtx(Actor.client(Back)({ r: rid })), (b: any) => inCtx(b.ask.submit(arg))) as Effect.Effect<void, unknown>,
-    (inCtx) => Effect.flatMap(inCtx(Actor.client(Back)({ r: rid })), (b: any) => inCtx(b.log())) as Effect.Effect<ReadonlyArray<string>, unknown>,
+    (inCtx) => inCtx((Actor.client(Back)({ r: rid }) as any).ask.submit(arg)) as Effect.Effect<void, unknown>,
+    (inCtx) => inCtx((Actor.client(Back)({ r: rid }) as any).log()) as Effect.Effect<ReadonlyArray<string>, unknown>,
     (log) => log.some((l) => l.startsWith("end:")))
 }
 const backCheck = (c: BackCase): Effect.Effect<{ readonly why: string; readonly bucket?: string } | undefined> => Effect.gen(function* () {
@@ -632,23 +632,22 @@ const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefine
   const inCtx = <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<Y, unknown>
   // the actor the operation reaches: an upserted one, made first (a creation makes its own)
   let target: ActorIdOf | undefined
-  if (c.op !== "create") { yield* inCtx(Effect.flatMap(Actor.client(AckNote)({ r: rid }), (n) => n.get())); target = { r: rid } }
+  if (c.op !== "create") { yield* inCtx(Actor.client(AckNote)({ r: rid }).get()); target = { r: rid } }
   fault.armed = true
   const op = c.op === "create"
     ? Effect.map(Actor.create(AckNote)({ r: rid }), (made) => { target = Actor.idOf(made) })
-    : Effect.flatMap(Actor.client(AckNote)({ r: rid }), (n) =>
-      c.op === "trigger" ? n.note.trigger({ n: 3 })
+    : Effect.suspend(() => { const n = Actor.client(AckNote)({ r: rid }); return c.op === "trigger" ? n.note.trigger({ n: 3 })
         : c.op === "schedule ahead" ? n.note.schedule(new Date(Date.now() + 400), { n: 3 })
           : c.op === "schedule now" ? n.note.schedule(new Date(Date.now() - 10), { n: 3 })
-            : Effect.asVoid(n.note.submit({ n: 3 })))
+            : Effect.asVoid(n.note.submit({ n: 3 })) })
   const acked = yield* Effect.exit(Effect.timeout(inCtx(op), "6 seconds"))
   if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
   yield* closeOld(scope)
   scope = yield* Scope.make()
   ctx = yield* build(scope)
   // (a creation: the created actor is noted once it answers, so its value is 3 when it exists)
-  const read = (t: ActorIdOf) => "r" in t ? Effect.flatMap(Actor.client(AckNote)(t), (n) => n.get())
-    : Effect.flatMap(Actor.attach(AckNote)(t), (n) => c.op === "create" ? Effect.andThen(n.note({ n: 3 }), n.get()) : n.get())
+  const read = (t: ActorIdOf) => "r" in t ? Actor.client(AckNote)(t).get()
+    : Effect.suspend(() => { const n = Actor.attach(AckNote)(t); return c.op === "create" ? Effect.andThen(n.note({ n: 3 }), n.get()) : n.get() })
   let held = -1
   const want = Exit.isSuccess(acked) ? 3 : undefined
   for (let i = 0; i < 12; i++) {
@@ -745,11 +744,11 @@ const refCheck = (c: RefCase): Effect.Effect<{ readonly why: string } | undefine
   const ctx = yield* Layer.buildWithScope(ShemProvider.host(refNote, refSender).pipe(Layer.provide(refFive), Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.succeedContext(base as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
   const inCtx = <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<Y, unknown>
-  const note = Effect.flatMap(Actor.client(RefNote)({ r: "n" }), (n) => n.get())
+  const note = Actor.client(RefNote)({ r: "n" }).get()
   const sender = Actor.client(RefSender)({ r: "s" })
   // (both actors exist first, so the case's saves are its own)
   yield* inCtx(note)
-  yield* inCtx(Effect.flatMap(sender, (s) => s.fn()))
+  yield* inCtx(sender.fn())
   fault.armed = true
   const timed = <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.exit(Effect.timeout(inCtx(e), "10 seconds"))
   let why: string | undefined
@@ -765,15 +764,15 @@ const refCheck = (c: RefCase): Effect.Effect<{ readonly why: string } | undefine
   })
   switch (c.send) {
     case "actor's forgotten request":
-      yield* inCtx(Effect.flatMap(sender, (s) => s.forget.trigger({ n: 7 }))); yield* settled(7); break
+      yield* inCtx(sender.forget.trigger({ n: 7 })); yield* settled(7); break
     case "actor's request": case "reply to an actor":
-      expect(yield* timed(Effect.flatMap(sender, (s) => s.request())), 4, "the request"); if (why === undefined) yield* settled(4); break
-    case "actor's timer": expect(yield* timed(Effect.flatMap(sender, (s) => s.timer())), 6, "the timer"); break
-    case "actor's function call": case "function's end": expect(yield* timed(Effect.flatMap(sender, (s) => s.fn())), 5, "the function call"); break
+      expect(yield* timed(sender.request()), 4, "the request"); if (why === undefined) yield* settled(4); break
+    case "actor's timer": expect(yield* timed(sender.timer()), 6, "the timer"); break
+    case "actor's function call": case "function's end": expect(yield* timed(sender.fn()), 5, "the function call"); break
     case "Effect code's call": case "reply to Effect code":
-      expect(yield* timed(Effect.flatMap(Actor.client(RefNote)({ r: "n" }), (n) => n.echo({ n: 2 }))), 2, "the call"); if (why === undefined) yield* settled(2); break
+      expect(yield* timed(Effect.suspend(() => { const n = Actor.client(RefNote)({ r: "n" }); return n.echo({ n: 2 }) })), 2, "the call"); if (why === undefined) yield* settled(2); break
     case "element to Effect code": {
-      const got = yield* timed(Effect.flatMap(Actor.client(RefNote)({ r: "n" }), (n) => Effect.map(Ch.runCollect(n.feed()), (xs) => Array.from(xs))))
+      const got = yield* timed(Effect.map(Ch.runCollect(Actor.client(RefNote)({ r: "n" }).feed()), (xs) => Array.from(xs)))
       expect(got, [1, 2, 3], "the streamed call"); break
     }
   }

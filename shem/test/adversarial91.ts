@@ -35,7 +35,7 @@ const onLocal = (dir: string) => ShemProvider.host(Workspace.sandboxed).pipe(Lay
 // exec of `sleep 1; echo late > late.txt` is interrupted after 200 ms; 1.5 s later `late.txt` must not exist (it
 // does not on WorkspaceLocal: the control).
 const adv1 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
-  const ws = yield* Actor.client(Workspace.Workspace)({ name: `k-${Date.now()}` })
+  const ws = Actor.client(Workspace.Workspace)({ name: `k-${Date.now()}` })
   const e = yield* Effect.exit(Effect.timeout(ws.exec({ command: "sleep 1; echo late > late.txt" }), "200 millis"))
   assert.ok(Exit.isFailure(e), "the exec was cut off by its timeout")
   yield* Effect.sleep("1500 millis")
@@ -52,7 +52,7 @@ const adv1 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
 // be one of the two texts.
 const A = "a".repeat(4_000_000), B = "b".repeat(4_000_000)
 const adv2 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
-  const ws = yield* Actor.client(Workspace.Workspace)({ name: `t-${Date.now()}` })
+  const ws = Actor.client(Workspace.Workspace)({ name: `t-${Date.now()}` })
   yield* ws.write({ path: "f", content: A })
   const torn: Array<number> = []
   const writer = Effect.forEach([B, A, B, A, B, A, B, A], (content) => ws.write({ path: "f", content }), { discard: true })
@@ -98,7 +98,7 @@ const adv3 = Effect.gen(function* () {
 // replace a link's target, not the link; keep an existing file's mode (an executable script stays one); never show
 // its temporary file in a listing; and leave none behind when it fails (a write over a directory).
 const adv2b = Effect.gen(function* () {
-  const ws = yield* Actor.client(Workspace.Workspace)({ name: `l-${Date.now()}` })
+  const ws = Actor.client(Workspace.Workspace)({ name: `l-${Date.now()}` })
   yield* ws.write({ path: "real.txt", content: "old" })
   assert.equal((yield* ws.exec({ command: "ln -s real.txt link.txt && printf 'echo hi' > s.sh && chmod 755 s.sh && mkdir d" })).code, 0)
   yield* ws.write({ path: "link.txt", content: "new" })

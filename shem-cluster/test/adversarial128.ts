@@ -86,11 +86,11 @@ const env = Layer.mergeAll(
 
 const program = Effect.gen(function* () {
   yield* check("ADV128C-1 an actor's child calling a function through a twin definition: the callee hears its argument and each element as its own strings, the caller its yields as its numbers",
-    Effect.flatMap(Effect.flatMap(Actor.client(Caller)(), (c) => c.go()), (s) => expect("go", s, `y:number 9;r:string "9";string "1";`)))
+    Effect.flatMap(Actor.client(Caller)().go(), (s) => expect("go", s, `y:number 9;r:string "9";string "1";`)))
   yield* check("ADV128C-2 an actor's child upserting and calling an actor through a twin definition",
-    Effect.flatMap(Effect.flatMap(Actor.client(Maker)(), (c) => c.up()), (s) => expect("up", s, "number 415")))
+    Effect.flatMap(Actor.client(Maker)().up(), (s) => expect("up", s, "number 415")))
   yield* check("ADV128C-3 an actor's child creating and calling an actor through a twin definition",
-    Effect.flatMap(Effect.flatMap(Actor.client(Maker)(), (c) => c.cr()), (s) => expect("cr", s, "number 515")))
+    Effect.flatMap(Actor.client(Maker)().cr(), (s) => expect("cr", s, "number 515")))
   yield* check("ADV128C-4 Effect code creating and calling an actor through a twin definition",
     Effect.flatMap(Effect.flatMap(Actor.create(Asked)(6), (c) => c.what(2)), (n) => expect("what", n, 614)))
 })

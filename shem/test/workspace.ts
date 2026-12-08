@@ -65,13 +65,13 @@ const boot = ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(Workspace
   Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(db)))
 const local = Effect.gen(function* () {
   yield* Effect.gen(function* () {
-    const ws = yield* Actor.client(Workspace.Workspace)({ name: "repo" })
+    const ws = Actor.client(Workspace.Workspace)({ name: "repo" })
     yield* ws.upload({ files: { "src/a.txt": "alpha" } })
     assert.deepEqual(yield* ws.exec({ command: "cat src/a.txt && echo oops >&2 && exit 3" }), { stdout: "alpha", stderr: "oops\n", code: 3 })
   }).pipe(Effect.provide(boot))
   // a new provider over the same store and root: the files are still there
   yield* Effect.gen(function* () {
-    const ws = yield* Actor.client(Workspace.Workspace)({ name: "repo" })
+    const ws = Actor.client(Workspace.Workspace)({ name: "repo" })
     yield* ws.edit({ path: "src/a.txt", old: "alpha", new: "beta" })
     assert.equal(yield* ws.read({ path: "src/a.txt" }), "beta")
     assert.deepEqual(yield* ws.list({ path: "src" }), ["a.txt"])

@@ -90,7 +90,7 @@ const program = Effect.gen(function* () {
   //     that answers when a person rules.
   const h = yield* Actor.create(Harness.Harness)({ instructions: "Spend carefully.", workspace: null, bindings: { approve: Actor.upsert(Approver)() } })
   const run = yield* Effect.forkChild(drain(h.prompt({ text: "Buy the license." })))
-  const ap = yield* Actor.client(Approver)()
+  const ap = Actor.client(Approver)()
   for (let i = 0; i < 200 && (yield* ap.pending()) === 0; i++) yield* Effect.sleep(2)
   yield* ap.rule({ decision: "granted" })
   assert.equal((yield* Fiber.join(run)).text, "decision: granted")
@@ -115,7 +115,7 @@ const program = Effect.gen(function* () {
   ok("F12 method tools bound per harness instance; an unbound one tells the model")
 
   // F2. Delegation and fan-out: harnesses created and prompted in parallel by an actor.
-  const o = yield* Actor.client(Orchestrator)()
+  const o = Actor.client(Orchestrator)()
   assert.deepEqual(yield* o.research({ topics: ["ants", "bees", "cats"] }), ["echo: ants", "echo: bees", "echo: cats"])
   ok("F2 fan-out: an actor creates and prompts several harnesses at once")
 
@@ -174,7 +174,7 @@ const sideBySide = Effect.gen(function* () {
   const w = yield* Actor.create(Writer)({ instructions: "Write.", workspace: null })
   assert.equal((yield* drain(w.prompt({ text: "Go." }))).text, "draft (0 tools)")
   assert.equal((yield* drain(r.prompt({ text: "Go." }))).text, "review: too long")
-  const ask: (text: string) => Effect.Effect<unknown, unknown> = Harness.structured(r, Schema.String)   // any harness definition's client
+  const ask: (text: string) => Effect.Effect<unknown, unknown, unknown> = Harness.structured(r, Schema.String)   // any harness definition's client
   void ask
   ok("F8 agents side by side: named harness types, each with its own model and tools")
 })
@@ -201,7 +201,7 @@ const cron = Actor.implement(Cron)({
 })
 const recurring = Effect.gen(function* () {
   const t0 = Date.now()
-  assert.equal(yield* (yield* Actor.client(Cron)()).run({ every: 20, times: 3 }), 3)
+  assert.equal(yield* Actor.client(Cron)().run({ every: 20, times: 3 }), 3)
   assert.ok(Date.now() - t0 >= 55)
   ok("F9 a recurring schedule: an actor that waits on a durable timer and repeats")
 })

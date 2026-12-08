@@ -43,7 +43,7 @@ const appr1 = Actor.implement(Appr1)({
 })
 const adv271 = check("ADV27-1 memory and TestRuntime: succeedFor on an invocation an actor serves to its own root-level request ends that invocation (its caller hears done)", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Appr1)()
+    const c = Actor.client(Appr1)()
     yield* c.go()
     yield* Effect.sleep("50 millis")
     yield* c.decide(42)
@@ -83,7 +83,7 @@ const self2 = Actor.implement(Self2)({
 })
 const adv272 = check("ADV27-2 TestRuntime: a crashed invocation's self-call is ended at its callee, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Self2)()
+    const c = Actor.client(Self2)()
     yield* Effect.forkChild(Effect.exit(c.go()))
     yield* Effect.sleep("100 millis")
     return yield* Effect.timeout(c.count(), "1 second")

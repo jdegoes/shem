@@ -32,7 +32,7 @@ const onLocal = (dir: string) => ShemProvider.host(Workspace.sandboxed).pipe(Lay
 // `writeFile(tmp)` fails with EACCES, the sandbox function dies, and the caller hears interruption. Before 274, and on
 // WorkspaceMemory (the control), the write lands.
 const adv1 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
-  const ws = yield* Actor.client(Workspace.Workspace)({ name: `ro-${Date.now()}` })
+  const ws = Actor.client(Workspace.Workspace)({ name: `ro-${Date.now()}` })
   assert.equal((yield* ws.exec({ command: "mkdir src && printf old > src/f.txt && chmod 644 src/f.txt && chmod 555 src" })).code, 0)
   const wrote = yield* Effect.exit(ws.write({ path: "src/f.txt", content: "new" }))
   const edited = yield* Effect.exit(ws.edit({ path: "src/f.txt", old: "new", new: "newer" }))

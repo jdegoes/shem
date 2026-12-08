@@ -39,16 +39,16 @@ const program = Effect.gen(function* () {
   ok("I1 a function invocation carries the caller's key, or a fresh one")
 
   // I2. An actor's requests get keys derived from its invocation's key, distinct per request.
-  const s1 = yield* Actor.client(Shop)({ id: "s1" })
+  const s1 = Actor.client(Shop)({ id: "s1" })
   const keys1 = yield* s1.pay().pipe(Idempotency.withIdempotencyKey("order-7"))
   assert.equal(new Set(keys1).size, 2)
   assert.ok(!keys1.includes("order-7"))
 
   // I3. Deterministic: the same invocation key, on a fresh actor, derives the same keys
   //     (a replay of the same log derives the same keys); another key derives others.
-  const s2 = yield* Actor.client(Shop)({ id: "s2" })
+  const s2 = Actor.client(Shop)({ id: "s2" })
   assert.deepEqual([...(yield* s2.pay().pipe(Idempotency.withIdempotencyKey("order-7")))].sort(), [...keys1].sort())
-  const s3 = yield* Actor.client(Shop)({ id: "s3" })
+  const s3 = Actor.client(Shop)({ id: "s3" })
   const keys3 = yield* s3.pay().pipe(Idempotency.withIdempotencyKey("order-8"))
   assert.equal(keys3.filter((k) => keys1.includes(k)).length, 0)
   assert.equal(Idempotency.derive("a", 1, 2), Idempotency.derive("a", 1, 2))

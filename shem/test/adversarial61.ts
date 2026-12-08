@@ -66,7 +66,7 @@ const adv2 = check("ADV61-2 TestRuntime: a sleep ending past 2189 from now is ne
   const hostNeverSchedules = !(Date.now() + millis < Date.UTC(2189, 0, 1))
   // memory: the sleep is not scheduled (no timer is stored), so the call is still waiting a moment later
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Nap)()
+    const c = Actor.client(Nap)()
     return yield* Effect.match(Effect.timeout(c.go(millis), "300 millis"), { onSuccess: (v) => v, onFailure: () => "waiting" })
   }).pipe(Effect.provide(ShemProvider.host(nap).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(nap)

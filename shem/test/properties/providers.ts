@@ -20,7 +20,7 @@ import { rmSync, mkdtempSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Child, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
-import { elementOf, fail, finish, int, oneOf, property, runs, same, show } from "./common.js"
+import { elementOf, fail, finish, inContext, int, oneOf, property, runs, same, show } from "./common.js"
 
 // ---------------------------------------------------------------- the actors
 
@@ -238,13 +238,13 @@ const layered = (name: string, platform: () => Layer.Layer<ShemProvider.ShemProv
   let ctx = yield* build()
   const inCtx = <A>(e: Effect.Effect<A, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<A>
   const run = clientOps({
-    counter: (k) => inCtx(Actor.client(Counter)({ k })) as never,
-    spawn: (k, start) => inCtx(Effect.flatMap(Actor.client(Parent)({ k }), (p) => p.spawn({ start }))),
+    counter: (k) => Effect.succeed(inContext(Actor.client(Counter)({ k }), inCtx)) as never,
+    spawn: (k, start) => inCtx(Actor.client(Parent)({ k }).spawn({ start })),
     create: (start) => inCtx(Effect.flatMap(Actor.create(Kid)({ start }), (c) => c.value())),
-    trigger: (k, by) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.trigger({ by }))),
-    submit: (k, by) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.add.submit({ by }))),
+    trigger: (k, by) => inCtx(Actor.client(Counter)({ k }).bump.trigger({ by })),
+    submit: (k, by) => inCtx(Actor.client(Counter)({ k }).add.submit({ by })),
     attach: (receipt) => inCtx(Effect.flatMap(Invocation.attach(Counter)(receipt as never), (call) => call as Effect.Effect<number>)),
-    schedule: (k, by, at) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.schedule(at, { by }))),
+    schedule: (k, by, at) => inCtx(Actor.client(Counter)({ k }).bump.schedule(at, { by })),
     sleep: (ms) => Effect.sleep(ms),
     ...(restarts ? { restart: Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() }) } : {})
   })
@@ -266,12 +266,12 @@ const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
     Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never }))) as unknown as Layer.Layer<never>, scope)
   const inClient = <A>(e: Effect.Effect<A, unknown, any>) => Effect.provide(e, client) as Effect.Effect<A>
   const run = clientOps({
-    counter: (k) => inClient(Actor.client(Counter)({ k })) as never,
-    spawn: (k, start) => inClient(Effect.flatMap(Actor.client(Parent)({ k }), (p) => p.spawn({ start }))),
+    counter: (k) => Effect.succeed(inContext(Actor.client(Counter)({ k }), inClient)) as never,
+    spawn: (k, start) => inClient(Actor.client(Parent)({ k }).spawn({ start })),
     // (no create, no receipts: Http.provider cannot create actors or submit, as the guide says; its schedule
     // waits in this process)
-    trigger: (k, by) => inClient(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.trigger({ by }))),
-    schedule: (k, by, at) => inClient(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.schedule(at, { by }))),
+    trigger: (k, by) => inClient(Actor.client(Counter)({ k }).bump.trigger({ by })),
+    schedule: (k, by, at) => inClient(Actor.client(Counter)({ k }).bump.schedule(at, { by })),
     sleep: (ms) => Effect.sleep(ms)
   })
   return { name: "Http.provider", run, offers: run.offers, close: Scope.close(scope, Exit.void) }

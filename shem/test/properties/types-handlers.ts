@@ -581,7 +581,7 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
   const clientExpr = {
     actorClient: k.reach === "generic" ? `viaA(${D}, undefined)` : `Actor.client(${D})()`,
     fnClient: k.reach === "generic" ? `viaF(${F})` : `Fn.client(${F})`,
-    messageOfClient: k.reach === "generic" ? `Effect.map(viaA(D, undefined), (cl) => Actor.messageClient(D)(cl))` : `Effect.map(Actor.client(D)(), (cl) => Actor.messageClient(D)(cl))`,
+    messageOfClient: k.reach === "generic" ? `Actor.messageClient(D)(viaA(D, undefined))` : `Actor.messageClient(D)(Actor.client(D)())`,
     testMessageClient: "", testMethodClient: ""
   }[k.form]
   const annotation = k.reach !== "annotation" ? "" : {
@@ -620,8 +620,8 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
     lines.push(`  return { d, d2, fL, f2L, SC, call, prog: undefined }`, `}`)
   } else {
     lines.push(`  const prog = Effect.gen(function* () {`)
-    // (a function's client is a value, decision 340; an actor's is got)
-    lines.push(`    const cl${annotation} = ${k.form === "fnClient" ? "" : "yield* "}${clientExpr}`)
+    // (clients are values, decisions 340 and 347)
+    lines.push(`    const cl${annotation} = ${clientExpr}`)
     body("cl", a !== undefined ? `return yield* RUN(x, ${streams})` : "return undefined")
     lines.push(`  })`)
     lines.push(`  return { d, d2, fL, f2L, SC, prog, call: undefined }`, `}`)

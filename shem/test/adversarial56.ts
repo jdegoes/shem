@@ -52,7 +52,7 @@ const adv1 = check("ADV56-1 TestRuntime: what a creation's done turn requests is
   rt.run()
   const testRuntime = yield* Fiber.join(fiber)
   const memory = yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Timed)()
+    const c = Actor.client(Timed)()
     return yield* ((c as any).go() as Effect.Effect<string>)
   }).pipe(Effect.provide(ShemProvider.host(made as never, timed as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<string>)
   assert.deepEqual({ testRuntime }, { testRuntime: memory })
@@ -94,7 +94,7 @@ const adv2 = check("ADV56-2 TestRuntime: a step's openings run breadth-first, as
   rt.run()
   const testRuntime = yield* Fiber.join(fiber)
   const memory = yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Nested)()
+    const c = Actor.client(Nested)()
     return yield* ((c as any).go() as Effect.Effect<string>)
   }).pipe(Effect.provide(ShemProvider.host(waiter as never, nested as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<string>)
   assert.deepEqual({ testRuntime }, { testRuntime: memory })

@@ -35,7 +35,7 @@ export const genericUsed = () => [
 const A = Actor.define("genA", { methods: { o: { argument: Schema.Number, result: Schema.Number } } })
 const B = Actor.define("genB", { methods: { o: { argument: Schema.Number, result: Schema.String } } })
 const a = Actor.implement(A)({ methods: { o: (cx) => [cx.succeed(cx.argument)] } })
-const needsA = Effect.flatMap(Actor.client(A)(), (cl) => cl.o(1))
+const needsA = Actor.client(A)().o(1)
 
 // (4, A3: `ShemProvider.host` took an implementation relabelled with another definition and provided evidence for the
 // definition its brand names (A); the Layer then failed when built. `host` now requires, of an implementation whose

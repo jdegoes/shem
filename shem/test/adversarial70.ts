@@ -72,7 +72,7 @@ const v70 = Actor.implement(V70)({
 })
 const adv2 = check("ADV70-2 a method whose result is void as the types read it ends by itself, as a Schema.Void one", Effect.gen(function* () {
   const total = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(V70)()
+    const c = Actor.client(V70)()
     yield* c.a({ n: 1 })
     yield* c.b({ n: 2 })
     yield* c.c({ n: 4 })

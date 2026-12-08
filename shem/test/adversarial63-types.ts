@@ -14,7 +14,7 @@ const CN63 = Actor.define("cn63", { make: Schema.Never, methods: { go: { result:
 const CV63 = Actor.define("cv63", { methods: { go: { result: Schema.Number } } })
 export const neverConstructorMemberOfUnion63 = (c: boolean) => Effect.gen(function* () {
   // @ts-expect-error the actor may be cn63, whose constructor takes never: none can be named
-  const a = yield* Actor.client(c ? CN63 : CV63)()
+  const a = Actor.client(c ? CN63 : CV63)()
   // @ts-expect-error the actor may be cn63, whose constructor takes never: none can be created
   const b = yield* Actor.create(c ? CN63 : CV63)()
   // @ts-expect-error the actor may be cn63, whose constructor takes never: none can be named
@@ -31,7 +31,7 @@ export const neverConstructorMemberOfUnion63 = (c: boolean) => Effect.gen(functi
 //    the constructor forms do not. At runtime a void constructor's `Schema.Void` takes any value.
 const DA63 = Actor.define("da63", { make: { a: Schema.Number }, methods: { go: { result: Schema.Number } } })
 export const voidConstructorMemberOfUnion63 = (c: boolean) => Effect.gen(function* () {
-  const a = yield* Actor.client(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
+  const a = Actor.client(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
   const b = yield* Actor.create(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
   const id = Actor.upsert(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors
   const rid = runtime.create(c ? CV63 : DA63)({ a: 1 }) // rejected: fits both members' constructors

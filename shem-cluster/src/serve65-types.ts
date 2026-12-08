@@ -9,7 +9,7 @@ import { Counter, counter, Price, price } from "./app.js"
 const at = { sqlite: "cluster.db", runner: { port: 34431 } } as const
 
 export const typeOnly65 = () => {
-  const bump = Effect.flatMap(Actor.client(Counter)({ start: 0 }), (c) => c.next())
+  const bump = Actor.client(Counter)({ start: 0 }).next()
   // fine on memory: `host`'s Layer provides counter's evidence
   const onMemory: Effect.Effect<number, unknown> = bump.pipe(Effect.provide(ShemProvider.host(counter).pipe(Layer.provideMerge(ShemProvider.memory))))
   // rejects a correct program: serve hosts counter (its Layer builds `host(counter)`) and provides the provider, yet not counter's evidence

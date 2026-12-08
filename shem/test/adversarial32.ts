@@ -49,7 +49,7 @@ const Put2 = Actor.define("put322", { methods: { put: { argument: Schema.Int, re
 const put2 = Actor.implement(Put2)({ methods: { put: ({ argument, succeed }) => [succeed(argument)] } })
 const adv322 = check("ADV32-2 TestRuntime.messageClient: an argument its Schema refuses is the caller's defect, as on memory (not an interruption and a crash of the actor's turn)", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Put2)()
+    const c = Actor.client(Put2)()
     return outcome(yield* Effect.exit(Effect.timeout(c.put(0.5), "1 second")))
   }).pipe(Effect.provide(ShemProvider.host(put2).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(put2)

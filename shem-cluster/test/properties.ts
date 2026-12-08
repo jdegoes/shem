@@ -18,6 +18,7 @@ import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, Shardin
 import { inspect } from "node:util"
 import { Actor, Child, Fn, Invocation, ShemProvider, Timer } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { inContext } from "./in-context.js"
 
 // ---------------------------------------------------------------- the runner (as code/shem/test/properties/common.ts)
 
@@ -364,13 +365,13 @@ const clusterDriver: Effect.Effect<Driver> = Effect.gen(function* () {
   let ctx = yield* build()
   const inCtx = <A>(e: Effect.Effect<A, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<A>
   const run = clientOps({
-    counter: (k) => inCtx(Actor.client(Counter)({ k })) as never,
-    spawn: (k, start) => inCtx(Effect.flatMap(Actor.client(Parent)({ k }), (p) => p.spawn({ start }))),
+    counter: (k) => Effect.succeed(inContext(Actor.client(Counter)({ k }), inCtx)) as never,
+    spawn: (k, start) => inCtx(Actor.client(Parent)({ k }).spawn({ start })),
     create: (start) => inCtx(Effect.flatMap(Actor.create(Kid)({ start }), (c) => c.value())),
-    trigger: (k, by) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.trigger({ by }))),
-    submit: (k, by) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.add.submit({ by }))),
+    trigger: (k, by) => inCtx(Actor.client(Counter)({ k }).bump.trigger({ by })),
+    submit: (k, by) => inCtx(Actor.client(Counter)({ k }).add.submit({ by })),
     attach: (receipt) => inCtx(Effect.flatMap(Invocation.attach(Counter)(receipt as never), (call) => call as Effect.Effect<number>)),
-    schedule: (k, by, at) => inCtx(Effect.flatMap(Actor.client(Counter)({ k }), (c) => c.bump.schedule(at, { by }))),
+    schedule: (k, by, at) => inCtx(Actor.client(Counter)({ k }).bump.schedule(at, { by })),
     sleep: (ms) => Effect.sleep(ms),
     restart: Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() })
   })

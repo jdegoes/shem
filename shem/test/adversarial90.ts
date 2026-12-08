@@ -80,7 +80,7 @@ const adv1 = (old: boolean) => Effect.gen(function* () {
   })
   g.open.clear()
   yield* Effect.scoped(Effect.gen(function* () {
-    const h = yield* Actor.attach(Harness.Harness)(id)
+    const h = Actor.attach(Harness.Harness)(id)
     yield* Effect.sleep("50 millis")                                   // their model turns are sent again
     yield* g.release("P2")
     yield* Effect.sleep("30 millis")
@@ -128,7 +128,7 @@ const adv1Claude = (old: boolean) => Effect.gen(function* () {
   })
   g.open.clear()
   yield* Effect.scoped(Effect.gen(function* () {
-    const h = yield* Actor.attach(Harness.Harness)(id)
+    const h = Actor.attach(Harness.Harness)(id)
     yield* Effect.sleep("50 millis")                                   // their runs are sent again
     yield* g.release("P2")
     yield* Effect.sleep("30 millis")

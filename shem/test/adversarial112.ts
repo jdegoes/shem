@@ -49,7 +49,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const env = () => ShemProvider.host(t1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const receipt = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(T1)(), ctx)
+    const c = Actor.client(T1)()
     st.refuseOutcome = true
     const r = yield* Effect.provide(c.add.submit({ by: 5 }), ctx)
     yield* Effect.sleep(20)
@@ -59,7 +59,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   assert.equal(st.refused, 1, "the control: the store refused the record save holding the outcome")
   const outcome = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(T1)(), ctx)
+    const c = Actor.client(T1)()
     yield* Effect.provide(c.total(), ctx)   // (a store that cannot list its ids: its actor resumes on first use)
     return yield* Effect.provide(Effect.timeout(Effect.flatMap(Invocation.attach(T1)(receipt), (call) => call), "2 seconds"), ctx)
   }))
@@ -97,7 +97,7 @@ const adv2 = (listed: boolean) => silently(Effect.gen(function* () {
   const env = () => ShemProvider.host(w2).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const receipt = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(W2)(), ctx)
+    const c = Actor.client(W2)()
     st.refuseFirst = true
     const r = yield* Effect.provide(c.watch.submit(), ctx)
     yield* Effect.sleep(20)
@@ -106,7 +106,7 @@ const adv2 = (listed: boolean) => silently(Effect.gen(function* () {
   assert.equal(st.refused, 1, "the control: the store refused the record save holding the first element")
   const elements = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(W2)(), ctx)
+    const c = Actor.client(W2)()
     yield* Effect.provide(c.total(), ctx)
     return yield* Effect.provide(Effect.timeout(Effect.flatMap(Invocation.attach(W2)(receipt), (call) => Ch.runCollect(call)), "3 seconds"), ctx)
   }))

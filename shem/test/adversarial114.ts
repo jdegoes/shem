@@ -52,7 +52,7 @@ const sink = Actor.implement(Sink)({
 })
 const adv1 = Effect.scoped(Effect.gen(function* () {
   const ctx = yield* Layer.build(ShemProvider.host(src, sink).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))
-  const c = yield* Effect.provide(Actor.client(Sink)(), ctx)
+  const c = Actor.client(Sink)()
   yield* Effect.provide(c.go(), ctx)
   yield* Effect.sleep(300)
   gc()
@@ -94,7 +94,7 @@ const adv2 = (durable: boolean) => Effect.gen(function* () {
   const base = durable ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, memStore()))) : ShemProvider.memory
   const env = ShemProvider.host(a, q2).pipe(Layer.provideMerge(base), Layer.provide(quiet))
   for (const which of ["m", "s"]) {
-    const r = yield* Effect.timeout(Effect.provide(Effect.flatMap(Actor.client(A)(), (c) => c.go(which)), env), "5 seconds")
+    const r = yield* Effect.timeout(Effect.provide(Actor.client(A)().go(which), env), "5 seconds")
     assert.equal(r, "interrupted", `the request to ${which}`)
   }
 })

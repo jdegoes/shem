@@ -48,12 +48,12 @@ const adv21 = check("ADV2-1 a provider that went does not overwrite the store wh
   const boot = () => ShemProvider.host(acc).pipe(Layer.provide(slow), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))
   // process 1: the call to `slow` is in flight when the provider goes
   yield* Effect.gen(function* () {
-    yield* (yield* Actor.client(Acc)()).go()
+    yield* Actor.client(Acc)().go()
     yield* Effect.sleep("20 millis")
   }).pipe(Effect.provide(boot()))
   // process 2: recovery re-sends the call (it answers at once); then more work
   yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Acc)()
+    const c = Actor.client(Acc)()
     yield* Effect.sleep("20 millis")
     yield* c.add({ by: 10 })
     assert.equal(yield* c.get(), 11)
@@ -62,7 +62,7 @@ const adv21 = check("ADV2-1 a provider that went does not overwrite the store wh
   gate?.()
   yield* Effect.sleep("30 millis")
   // process 3
-  const v = yield* Effect.gen(function* () { return yield* (yield* Actor.client(Acc)()).get() }).pipe(Effect.provide(boot()))
+  const v = yield* Effect.gen(function* () { return yield* Actor.client(Acc)().get() }).pipe(Effect.provide(boot()))
   assert.equal(v, 11, "the store holds the state of the provider that went")
 }))
 
@@ -104,7 +104,7 @@ const moody = Actor.implement(Moody)({
   }
 })
 const adv23 = check("ADV2-3 entering a second mode in the same turn leaves only that mode's request running", Effect.gen(function* () {
-  const c = yield* Actor.client(Moody)()
+  const c = Actor.client(Moody)()
   yield* Effect.forkChild(c.run())
   yield* Effect.sleep("50 millis")
   const started = log.filter((l) => l.startsWith("started ")).map((l) => l.slice(8))
@@ -158,7 +158,8 @@ const model6 = Model.scripted((a) => {
 })
 const adv26 = check("ADV2-6 steering no turn took joins the next prompt's first turn", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
-  inFirst = () => { inFirst = undefined; Effect.runFork(h.steer.trigger({ text: "be brief" })) }
+  const ctx = yield* Effect.context<Actor.ClientNeeds<typeof Harness.Harness>>()
+  inFirst = () => { inFirst = undefined; Effect.runFork(Effect.provide(h.steer.trigger({ text: "be brief" }), ctx)) }
   yield* Ch.runDrain(h.prompt({ text: "one" }))
   yield* Ch.runDrain(h.prompt({ text: "two" }))
   const steering = (firstTurnOfTwo[0] ?? []).filter((m) => m.role === "user" && m.text === "[steering] be brief")
@@ -190,7 +191,7 @@ const maker7 = Actor.implement(Maker7)({
   }
 })
 const adv27 = check("ADV2-7 a created actor whose init throws does not stop its creator's invocation", Effect.gen(function* () {
-  const exit = yield* Effect.exit(Effect.timeout((yield* Actor.client(Maker7)()).make(), "500 millis"))
+  const exit = yield* Effect.exit(Effect.timeout(Actor.client(Maker7)().make(), "500 millis"))
   assert.ok(Exit.isSuccess(exit) || Exit.hasInterrupts(exit) && !String(exit).includes("Timeout"), `the creator's invocation: ${String(exit).slice(0, 300)}`)
 }).pipe(Effect.provide(ShemProvider.host(maker7, fragile).pipe(Layer.provideMerge(ShemProvider.memory)))))
 

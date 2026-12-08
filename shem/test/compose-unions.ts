@@ -1,10 +1,10 @@
-// Virtual unions of actors (decisions 332 and 338): Actor.taggedUnion is its
-// parts, routed. Its id is the record of its parts' ids; each method `a.m`
-// is part a's `m`. The laws are checked by comparing each union call with
-// the same call through the part's own client: outcome and state left.
+// Virtual unions of actors (decisions 332, 338 and 347): Actor.taggedUnion
+// joins actors' clients; each call `a.m` is part a's `m`, at the actor its
+// client names. The laws are checked by comparing each union call with the
+// same call through the part's own client: outcome and state left.
 import assert from "node:assert/strict"
 import { Cause, Effect, Layer, Schema } from "effect"
-import { Actor, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, ShemProvider } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -33,14 +33,7 @@ const log = Actor.implement(Log)({
   methods: { note: ({ state, argument, succeed }) => ({ state: [...state, argument], do: [succeed(state.length + 1)] }) }
 })
 
-const Desk = Actor.taggedUnion({ till: Till, stock: Stock }, { name: "desk" })
-const Nested = Actor.taggedUnion({ desk: Desk, log: Log }, { name: "nested" })      // ((till, stock), log)
-const Flat = Actor.taggedUnion({ till: Till, stock: Stock, log: Log }, { name: "flat" })
-const None = Actor.taggedUnion({}, { name: "none" })
-const pay = Actor.fn(Desk, "till.pay")
-
-const ids = (n: string) => ({ till: Actor.upsert(Till)({ name: n }), stock: Actor.upsert(Stock)({ name: n }) })
-const logId = (n: string) => Actor.upsert(Log)({ name: n })
+const parts = (n: string) => ({ till: Actor.client(Till)({ name: n }), stock: Actor.client(Stock)({ name: n }) })
 
 const outcome = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.matchCause(call, {
   onSuccess: (result) => ({ result }) as const,
@@ -48,12 +41,12 @@ const outcome = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.matchCause(cal
 })
 
 const program = Effect.gen(function* () {
-  // C1. Routing: the union's `a.m` is part a's `m`, at ids.a: same outcomes, same state.
-  const d = ids("one")
-  const desk = yield* Actor.attach(Desk)(d)
-  const t = yield* Actor.attach(Till)(d.till)
-  const s = yield* Actor.attach(Stock)(d.stock)
-  assert.deepEqual(Object.keys(Desk.methods).sort(), ["stock.take", "till.pay", "till.total"])
+  // C1. Routing: the union's `a.m` is part a's `m`: same outcomes, same state.
+  const d = parts("one")
+  const desk = Actor.taggedUnion(d)
+  const t = Actor.attach(Till)(Actor.idOf(d.till))
+  const s = Actor.client(Stock)({ name: "one" })
+  assert.deepEqual(Object.keys(desk).sort(), ["stock.take", "till.pay", "till.total"])
   assert.deepEqual(yield* outcome(desk["till.pay"]({ amount: 3 })), { result: 3 })
   assert.deepEqual(yield* outcome(t.pay({ amount: 4 })), { result: 7 })
   assert.deepEqual(yield* outcome(desk["till.pay"]({ amount: 500 })), yield* outcome(t.pay({ amount: 500 })))
@@ -63,72 +56,60 @@ const program = Effect.gen(function* () {
   assert.deepEqual(yield* outcome(desk["stock.take"]("tea")), { error: "none" })
   yield* desk["till.pay"].trigger({ amount: 1 })                     // the part's call, trigger included
   assert.equal(typeof desk["till.pay"].schedule, "function")
-  ok("C1 a union routes a.m to part a at ids.a: same outcomes and state as the part's client")
+  ok("C1 a union routes a.m to part a: same outcomes and state as the part's client")
 
-  // C2. Each part stays itself: another union of the same parts at the same ids sees the same state.
-  const again = yield* Actor.attach(Actor.taggedUnion({ t: Till }, { name: "again" }))({ t: d.till })
+  // C2. Each part stays itself: another union of the same actor sees the same state; cases gives the parts back.
+  const again = Actor.taggedUnion({ t: Actor.attach(Till)(Actor.idOf(d.till)) })
   assert.equal(yield* again["t.total"](), yield* t.total())
-  assert.deepEqual(Actor.cases(Desk), { till: Till, stock: Stock })
-  assert.equal(Actor.cases(Desk).till, Till)
+  assert.equal(Actor.cases(desk).till, d.till)
+  assert.deepEqual(Object.keys(Actor.cases(desk)), ["till", "stock"])
   ok("C2 a union is its parts: cases gives them back, and parts keep their own identity and state")
 
   // C3. Associativity up to renaming: ((till, stock), log) behaves as (till, stock, log), tag for tag.
-  const nested = yield* Actor.attach(Nested)({ desk: ids("two"), log: logId("two") })
-  const flat = yield* Actor.attach(Flat)({ ...ids("three"), log: logId("three") })
-  assert.deepEqual(Object.keys(Nested.methods).map((k) => k.replace(/^desk\./, "")).sort(), Object.keys(Flat.methods).sort())
+  const nested = Actor.taggedUnion({ desk: Actor.taggedUnion(parts("two")), log: Actor.client(Log)({ name: "two" }) })
+  const flat = Actor.taggedUnion({ ...parts("three"), log: Actor.client(Log)({ name: "three" }) })
+  assert.deepEqual(Object.keys(nested).map((k) => k.replace(/^desk\./, "")).sort(), Object.keys(flat).sort())
   for (const [tag, arg] of [["till.pay", { amount: 5 }], ["till.pay", { amount: 900 }], ["till.total", undefined], ["stock.take", "x"], ["stock.take", "x"], ["stock.take", "x"], ["log.note", "hi"]] as const) {
-    const n = (nested as Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>)[tag.startsWith("log.") ? tag : `desk.${tag}`]!
-    const f = (flat as Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>)[tag]!
+    const n = (nested as unknown as Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>)[tag.startsWith("log.") ? tag : `desk.${tag}`]!
+    const f = (flat as unknown as Record<string, (a: unknown) => Effect.Effect<unknown, unknown>>)[tag]!
     assert.deepEqual(yield* outcome(n(arg)), yield* outcome(f(arg)), tag)
   }
-  ok("C3 nesting is associative up to renaming tags and re-nesting ids")
+  ok("C3 nesting is associative up to renaming tags")
 
-  // C4. The unit: no parts, no methods; a union of one part is that part, renamed.
-  assert.deepEqual(Object.keys(None.methods), [])
-  assert.deepEqual(Object.keys(yield* Actor.attach(None)({})), [])
-  ok("C4 the empty union is the unit: no methods, an empty client")
+  // C4. The unit: no parts, no calls.
+  assert.deepEqual(Object.keys(Actor.taggedUnion({})), [])
+  ok("C4 the empty union is the unit: no calls")
 
-  // C5. A union's method is a function (Actor.fn), whose `to` is the union's ids.
-  const e = ids("four")
-  assert.deepEqual(yield* outcome(pay({ to: e, argument: { amount: 2 } })), { result: 2 })
-  assert.equal(yield* (yield* Actor.attach(Till)(e.till)).total(), 2)
-  const decoded = Schema.decodeUnknownSync(Actor.idSchema(Desk))(JSON.parse(JSON.stringify(e)))
-  assert.deepEqual(decoded, { till: { actor: "till", key: e.till.key }, stock: { actor: "stock", key: e.stock.key } })
-  ok("C5 Actor.fn takes a union's method, its argument carrying the union's ids; idSchema is the record of the parts'")
+  // C5. A union's call is a client's call, so it composes like one; Actor.fn makes a part's method a function.
+  const payFn = Actor.fn(Till, "pay")
+  const before = yield* desk["till.total"]()
+  assert.deepEqual(yield* outcome(payFn({ to: Actor.idOf(d.till), argument: { amount: 2 } })), { result: before + 2 })
+  assert.equal(yield* desk["till.total"](), before + 2)
+  ok("C5 Actor.fn reaches the same actor as the union's part")
 
   // C6. What the types cannot see is refused when called.
-  assert.throws(() => (Actor.taggedUnion as any)({ "a.b": Till }, { name: "x" }), /may not be empty or hold/)
-  assert.throws(() => (Actor.taggedUnion as any)({ "": Till }, { name: "x" }), /may not be empty or hold/)
-  assert.throws(() => (Actor.taggedUnion as any)({ a: pay }, { name: "x" }), /not an actor's definition or a union/)
-  assert.throws(() => (Actor.taggedUnion as any)({ a: Till }), /give the union a \{ name \}/)
-  assert.throws(() => (Actor.cases as any)(Till), /not a union of actors/)
-  const missing = yield* Effect.exit((Actor.attach(Desk) as any)({ till: d.till }) as Effect.Effect<unknown>)
-  assert.ok(missing._tag === "Failure" && /no id for part stock/.test(String(Cause.squash(missing.cause))))
-  ok("C6 a bad key, a non-actor part, a missing name or a missing id is refused")
+  assert.throws(() => (Actor.taggedUnion as any)({ "a.b": d.till }), /may not be empty or hold/)
+  assert.throws(() => (Actor.taggedUnion as any)({ "": d.till }), /may not be empty or hold/)
+  assert.throws(() => (Actor.taggedUnion as any)({ a: Till }), /not an actor's client \(attach it/)
+  assert.throws(() => (Actor.cases as any)(d.till), /not a union of actors/)
+  ok("C6 a bad key, a definition given for a client, and cases of a plain client are refused")
 })
 
 const env = ShemProvider.host(till, stock, log).pipe(
   Layer.provideMerge(ShemProvider.memory))
 Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.error(e); process.exit(1) })
 
-// C7 (type-only): a union's client, ids and refusals.
+// C7 (type-only): a union's calls, and refusals.
 export const typeOnly = () => Effect.gen(function* () {
-  const desk = yield* Actor.attach(Desk)(ids("t"))
+  const desk = Actor.taggedUnion(parts("t"))
   const n: number = yield* desk["till.total"]()
-  const r: Effect.Effect<number, "refused"> = desk["till.pay"]({ amount: 1 })
   // @ts-expect-error no such method
   desk["till.nope"]
   // @ts-expect-error the argument is the part's
   desk["stock.take"](3)
-  // @ts-expect-error every part needs its id
-  Actor.attach(Desk)({ till: Actor.upsert(Till)({ name: "t" }) })
-  // @ts-expect-error a part's id names that part's actor
-  Actor.attach(Desk)({ till: Actor.upsert(Stock)({ name: "t" }), stock: Actor.upsert(Stock)({ name: "t" }) })
   // @ts-expect-error a part's key may not hold "."
-  Actor.taggedUnion({ "a.b": Till }, { name: "x" })
-  // @ts-expect-error a union is virtual: there is nothing of its own to host
-  ShemProvider.host(Desk)
-  // a union's needs are its parts'
-  const needs: Effect.Effect<unknown, never, ShemProvider.ShemProvider | Actor.AvailableOf<typeof Till> | Actor.AvailableOf<typeof Stock>> = Actor.attach(Desk)(ids("t"))
-  return [n, r, needs]
+  Actor.taggedUnion({ "a.b": Actor.client(Till)({ name: "x" }) })
+  // a union's calls need their part's
+  const r: Effect.Effect<number, "refused", ShemProvider.ShemProvider | Actor.AvailableOf<typeof Till>> = desk["till.pay"]({ amount: 1 })
+  return [n, r]
 })

@@ -72,9 +72,9 @@ const adv1 = Effect.gen(function* () {
   rt.run()
   const onRuntime = yield* Fiber.join(f)
   const onMemory = yield* Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(Snd)({ r: "m" })).go()
+    yield* Actor.client(Snd)({ r: "m" }).go()
     yield* Effect.sleep("100 millis")
-    return yield* (yield* Actor.client(Rcv)({ r: "m" })).log()
+    return yield* Actor.client(Rcv)({ r: "m" }).log()
   }), ShemProvider.host(rcv, snd).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))
   assert.deepEqual({ onRuntime: [...onRuntime].sort(), onMemory: [...onMemory].sort() }, { onRuntime: ["first: a request", "second: forgotten"], onMemory: ["first: a request", "second: forgotten"] },
     "a request and a forgotten request made in one turn, to the same actor, were not each applied once")
@@ -90,7 +90,7 @@ const adv2 = Effect.scoped(Effect.gen(function* () {
   const fetch = async (input: string, init: RequestInit) => { await new Promise((r) => setTimeout(r, 5)); return handle(new Request(input, init)) }
   const cctx = yield* Layer.build(ShemProvider.remote({ actors: [Rcv] }).pipe(Layer.provideMerge(Http.provider("http://adv106.test", { fetch: fetch as never })), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
   const run = (ctx: typeof sctx, r: string) => Effect.provide(Effect.gen(function* () {
-    const m = yield* Actor.client(Rcv)({ r })
+    const m = Actor.client(Rcv)({ r })
     yield* m.mark.trigger({ label: "first: triggered" })
     yield* m.mark({ label: "second: called" })
     yield* Effect.sleep("200 millis")

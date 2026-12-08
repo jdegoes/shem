@@ -168,21 +168,21 @@ const onWorker = async (c) => {
       const arg = { from: "fx", seq }
       // (scheduled calls wait in the client's process: kept in it until they are sent)
       if (kind.startsWith("schedule")) {
-        await run(Effect.flatMap(Actor.client(Recv)({ r: rid }), (m) => m.mark.schedule(at, arg)), `fx ${seq} (${kind})`)
-      } else await run(Effect.flatMap(Actor.client(Recv)({ r: rid }), (m) => kind === "call" ? m.mark(arg) : m.mark.trigger(arg)), `fx ${seq} (${kind})`)
+        await run(Actor.client(Recv)({ r: rid }).mark.schedule(at, arg), `fx ${seq} (${kind})`)
+      } else await run(Effect.suspend(() => { const m = Actor.client(Recv)({ r: rid }); return kind === "call" ? m.mark(arg) : m.mark.trigger(arg) }), `fx ${seq} (${kind})`)
       fx.push({ seq, kind, issued, due: at === undefined ? issued : Math.max(issued, at.getTime()), ...(at ? { at: at.getTime() } : {}) })
     }
     if (c.restartAfter !== undefined && steps <= c.restartAfter) await restart()
     let served = [], log = []
     for (let t = 0; t < 600; t++) {
-      served = await run(Effect.flatMap(Actor.client(Send)({ r: rid }), (s) => s.report()), "report", [])
-      log = await run(Effect.flatMap(Actor.client(Recv)({ r: rid }), (m) => m.log()), "log", [])
+      served = await run(Actor.client(Send)({ r: rid }).report(), "report", [])
+      log = await run(Actor.client(Recv)({ r: rid }).log(), "log", [])
       if (served.length > 0 && log.filter((l) => l.startsWith("fx:")).length >= c.fx.length && Date.now() > Math.max(0, ...fx.map((x) => x.due)) + 10) break
       await sleep(20)
     }
     await sleep(100)
-    served = await run(Effect.flatMap(Actor.client(Send)({ r: rid }), (s) => s.report()), "report", [])
-    log = await run(Effect.flatMap(Actor.client(Recv)({ r: rid }), (m) => m.log()), "log", [])
+    served = await run(Actor.client(Send)({ r: rid }).report(), "report", [])
+    log = await run(Actor.client(Recv)({ r: rid }).log(), "log", [])
     const report = served.length !== 1 ? `served ${served.length} times: ${show(served)}` : (() => { try { return JSON.parse(served[0]) } catch { return `served ${served[0]}` } })()
     return { log, report, fx, troubles }
   } finally { await Effect.runPromise(Scope.close(scope, Exit.void)); await mf.dispose(); rmSync(persist, { recursive: true, force: true }) }
@@ -224,7 +224,7 @@ const rpCases = () => combinations(rpDims, 0, r).map((row) => {
 const rpRun = async (c) => {
   const rid = `cfrp${++runCount}-${Date.now()}`
   const { x, troubles } = await atPoint(c.point, "ordsend/", "ordrecv/", c.restarted, (mf) => post(mf, "ordsend", rid, "go", { plan: c.plan }),
-    async (run) => ({ served: await run(Effect.flatMap(Actor.client(Send)({ r: rid }), (sn) => sn.report()), "report", []), log: await run(Effect.flatMap(Actor.client(Recv)({ r: rid }), (m) => m.log()), "log", []) }),
+    async (run) => ({ served: await run(Actor.client(Send)({ r: rid }).report(), "report", []), log: await run(Actor.client(Recv)({ r: rid }).log(), "log", []) }),
     (o) => o.served.length > 0)
   const report = x.served.length !== 1 ? `served ${x.served.length} times: ${show(x.served)}` : (() => { try { return JSON.parse(x.served[0]) } catch { return `served ${x.served[0]}` } })()
   return judge({ where: "Cloudflare restarted", plan: c.plan, fx: [] }, { log: x.log, report, fx: [], troubles }, true)
@@ -249,7 +249,7 @@ const backRunCf = async (c) => {
   const rid = `cfbk${++runCount}-${Date.now()}`
   const { x, troubles } = await atPoint(c.where === "Cloudflare evicted at a point" ? c.point : undefined, "ordcallee/", "ordback/", c.where === "Cloudflare restarted",
     (mf) => post(mf, "ordback", rid, "ask", { plan: c.plan, end: c.end }),
-    (run) => run(Effect.flatMap(Actor.client(Back)({ r: rid }), (b) => b.log()), "log", []),
+    (run) => run(Actor.client(Back)({ r: rid }).log(), "log", []),
     (log) => log.some((l) => l.startsWith("end:")))
   return { log: x, troubles }
 }

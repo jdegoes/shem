@@ -23,7 +23,7 @@ export const hostMaybeNeeds = (withA: boolean) => {
   return env
 }
 export const hostMaybeClient = (withA: boolean) => {
-  const program = Effect.flatMap(Actor.client(A)(), (c) => c.go())
+  const program = Actor.client(A)().go()
   // @ts-expect-error a19 may not be hosted
   const run: Effect.Effect<number> = program.pipe(Effect.provide(ShemProvider.host(...(withA ? [a] : [])).pipe(Layer.provideMerge(ShemProvider.memory))))
   return run

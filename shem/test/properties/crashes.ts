@@ -38,7 +38,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Child, Fn, ShemProvider, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
-import { elementOf, fail, finish, property, runs, show } from "./common.js"
+import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -353,7 +353,7 @@ const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | unde
     scope = yield* Scope.make(); ctx = yield* build()
   })
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  const ca = () => inCtx(Actor.client(A)()) as Effect.Effect<any, unknown>
+  const ca = () => Effect.succeed(inContext(Actor.client(A)(), inCtx)) as Effect.Effect<any, unknown>
   const troubles: Array<string> = []
   const safe = <X>(e: Effect.Effect<X, unknown>, otherwise: X, what: string): Effect.Effect<X> => Effect.map(Effect.exit(Effect.timeout(e, "3 seconds")), (x) => {
     if (Exit.isSuccess(x)) return x.value
@@ -380,7 +380,7 @@ const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | unde
     for (let t = 0; t < 4000; t += 10) {
       if (dead) yield* restart
       const st = yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")
-      const sk = yield* safe(Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())), [] as ReadonlyArray<string>, "the Sink's log")
+      const sk = yield* safe(inCtx(Actor.client(Sink)().log()), [] as ReadonlyArray<string>, "the Sink's log")
       const optional = cut.length
       if (st.served >= want.served.length - optional && sk.length >= want.sink.length - optional * 8 && st.open <= want.holds + optional && !dead) { settled = true; writesAtSettle = counter.writes; break }
       yield* Effect.sleep(10)
@@ -390,12 +390,12 @@ const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | unde
     let open = -1
     for (let t = 0; t < 2000; t += 10) { if (dead) yield* restart; open = (yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
     const served = [...(yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort()
-    const sk = [...(yield* safe(Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
+    const sk = [...(yield* safe(inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     // (one more restart, with no limit: the same read back)
     generation = limits.length; yield* restart
     const afterRestart = {
       served: [...(yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort(),
-      sink: [...(yield* safe(Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
+      sink: [...(yield* safe(inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     }
     return { served, sink: sk, open, settled, afterRestart, skipped, cut, writes: counter.writes, writesAtSettle, killedAt, lastKeys, troubles } satisfies Run
   })

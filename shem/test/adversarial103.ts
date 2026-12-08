@@ -35,7 +35,7 @@ const mark = Actor.implement(Mark)({
 const adv1 = Effect.gen(function* () {
   let wrong = 0
   for (let i = 0; i < 10; i++) {
-    const m = yield* Actor.client(Mark)({ i })
+    const m = Actor.client(Mark)({ i })
     const at = new Date(Date.now() + 2)
     yield* m.mark.schedule(at, { label: "a" })
     busy(3)
@@ -60,13 +60,13 @@ const adv2 = Effect.scoped(Effect.gen(function* () {
     yield* Effect.provide(Effect.gen(function* () {
       const at = new Date(Date.now() + 300)
       for (let i = 0; i < 60; i++) {
-        const m = yield* Actor.client(Mark)({ i: 1000 * (round + 1) + i })
+        const m = Actor.client(Mark)({ i: 1000 * (round + 1) + i })
         yield* m.mark.schedule(at, { label: "a" })
         busy(1 + (i % 3))
         yield* m.mark.schedule(at, { label: "b" })
       }
       yield* Effect.sleep("300 millis")
-      for (let i = 0; i < 60; i++) if ([...(yield* (yield* Actor.client(Mark)({ i: 1000 * (round + 1) + i })).log())].sort().join("") !== "ab") wrong++
+      for (let i = 0; i < 60; i++) if ([...(yield* Actor.client(Mark)({ i: 1000 * (round + 1) + i }).log())].sort().join("") !== "ab") wrong++
     }), cctx)
   }
   assert.equal(wrong, 0, `of 300 pairs of calls scheduled through Http.provider at one Date, ${wrong} lost a call or applied one twice`)
@@ -149,7 +149,7 @@ const adv5 = Effect.gen(function* () {
   const app = ShemProvider.host(napper).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet))
   const first = yield* Scope.make()
   const ctx1 = yield* Layer.buildWithScope(app.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, dying))) as unknown as Layer.Layer<never>, first)
-  yield* Effect.provide(Effect.flatMap(Actor.client(Napper)(), (n) => n.go.trigger()), ctx1)
+  yield* Effect.provide(Actor.client(Napper)().go.trigger(), ctx1)
   for (let i = 0; i < 100 && !dead; i++) yield* Effect.sleep("5 millis")
   assert.ok(dead, "the control: the timer fired")
   yield* Scope.close(first, Exit.void)
@@ -157,7 +157,7 @@ const adv5 = Effect.gen(function* () {
   const second = yield* Scope.make()
   const ctx2 = yield* Layer.buildWithScope(app.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, inner))) as unknown as Layer.Layer<never>, second)
   let log: ReadonlyArray<string> = []
-  for (let i = 0; i < 100 && log.length === 0; i++) { yield* Effect.sleep("10 millis"); log = yield* Effect.provide(Effect.flatMap(Actor.client(Napper)(), (n) => n.log()), ctx2) }
+  for (let i = 0; i < 100 && log.length === 0; i++) { yield* Effect.sleep("10 millis"); log = yield* Effect.provide(Actor.client(Napper)().log(), ctx2) }
   yield* Scope.close(second, Exit.void)
   assert.deepEqual(log, ["slept"], "a sleep whose timer fired just before a crash never ended after the restart")
 }) as unknown as Effect.Effect<void, unknown, never>
@@ -183,14 +183,14 @@ const adv7 = Effect.gen(function* () {
   const app = Layer.mergeAll(ShemProvider.host(notes), ShemProvider.host(teller)).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet))
   const first = yield* Scope.make()
   const ctx1 = yield* Layer.buildWithScope(app.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, dying))) as unknown as Layer.Layer<never>, first)
-  yield* Effect.provide(Effect.flatMap(Actor.client(Teller)(), (t) => t.tell({ s: "kept" })), ctx1)
+  yield* Effect.provide(Actor.client(Teller)().tell({ s: "kept" }), ctx1)
   yield* Effect.sleep("20 millis")
   assert.ok(dead, "the control: the receiver was reached")
   yield* Scope.close(first, Exit.void)
   const second = yield* Scope.make()
   const ctx2 = yield* Layer.buildWithScope(app.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, inner))) as unknown as Layer.Layer<never>, second)
   let log: ReadonlyArray<string> = []
-  for (let i = 0; i < 50 && log.length === 0; i++) { yield* Effect.sleep("10 millis"); log = yield* Effect.provide(Effect.flatMap(Actor.client(Notes)(), (n) => n.log()), ctx2) }
+  for (let i = 0; i < 50 && log.length === 0; i++) { yield* Effect.sleep("10 millis"); log = yield* Effect.provide(Actor.client(Notes)().log(), ctx2) }
   yield* Scope.close(second, Exit.void)
   assert.deepEqual(log, ["kept"], "a forgotten request sent just before a crash never arrived after the restart")
 }) as unknown as Effect.Effect<void, unknown, never>

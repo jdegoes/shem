@@ -96,7 +96,7 @@ const env = codebaseB.pipe(Layer.provideMerge(codebaseA), Layer.provideMerge(She
 
 const program = Effect.gen(function* () {
   // L1. B's shop calls Price, implemented in A, through the provider.
-  const s = yield* Actor.client(Shop)()
+  const s = Actor.client(Shop)()
   assert.equal(yield* s.quote("tea"), "tea: 3")
   assert.equal(yield* Actor.messageClient(Shop)(s)(Actor.messages(Shop).quote("gold")), "gold: unknown item")
   ok("L1 a function implemented elsewhere, called type-safely from its definition")
@@ -112,12 +112,12 @@ const program = Effect.gen(function* () {
   const b = yield* Actor.create(Counter)({ start: 10 })
   assert.notDeepEqual(Actor.idOf(a), Actor.idOf(b))
   assert.deepEqual([yield* a.next(), yield* a.next(), yield* b.next()], [11, 12, 11])
-  const same = yield* Actor.client(Counter)({ start: 0 }), again = yield* Actor.client(Counter)({ start: 0 })
+  const same = Actor.client(Counter)({ start: 0 }), again = Actor.client(Counter)({ start: 0 })
   assert.deepEqual([yield* same.next(), yield* again.next()], [1, 2])
   ok("L3 create and client (upsert) from the definition; named-field constructors")
 
   // L4. Inside A, an actor creates actors by request; a singleton needs no argument.
-  const f = yield* Actor.client(Factory)()
+  const f = Actor.client(Factory)()
   assert.equal(yield* f.spawn(100), 101)
   ok("L4 actors create actors by request")
 
@@ -193,9 +193,9 @@ export const typeOnly = () => {
   // @ts-expect-error a counter's constructor argument is { start: number }
   Actor.create(Counter)({ begin: 1 })
   // @ts-expect-error next takes no argument
-  Effect.map(Actor.client(Counter)({ start: 0 }), (c) => c.next(1))
+  Actor.client(Counter)({ start: 0 }).next(1)
   // @ts-expect-error streaming methods cannot be triggered
-  Effect.map(Actor.client(Shop)(), (c) => c.write.trigger("x"))
+  Actor.client(Shop)().write.trigger("x")
   // @ts-expect-error a misspelled key in a definition is an error, not ignored
   Actor.define("typo", { methods: { m: { reslt: Schema.Number } } })
   // @ts-expect-error price takes { item }

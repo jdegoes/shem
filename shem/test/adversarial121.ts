@@ -41,7 +41,7 @@ await check("ADV121-1 a linked child the types do not see, with no startWith ent
   if (!rt.defects.some((d) => /the linked child l has no startWith entry/.test(d))) throw new Error(`no defect names the linked child: ${JSON.stringify(rt.defects)}`)
   const logged: Array<string> = []
   const env1 = ShemProvider.host(a1).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(f1))
-  const call1 = Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(A1)(), (c) => c.go()), "5 seconds"))
+  const call1 = Effect.exit(Effect.timeout(Actor.client(A1)().go(), "5 seconds"))
   const memory = await capturing(logged, () => Effect.runPromise(call1.pipe(Effect.provide(env1))))
   if (memory._tag !== "Failure") throw new Error(`memory answered ${JSON.stringify(memory)}`)
   if (!logged.some((m) => /the linked child l has no startWith entry/.test(m))) throw new Error(`memory logged no defect naming the linked child: ${JSON.stringify(logged)}`)
@@ -90,10 +90,10 @@ await check("ADV121-2 a call to a busy one slot or many key replaces the request
   const wrong: Array<string> = []
   for (const [which, run] of [["one", 10], ["many", 20]] as const) {
     const memory = await Effect.runPromise(Effect.timeout(Effect.gen(function* () {
-      const r = yield* Effect.flatMap(Actor.client(B2)(), (c) => c[which]({ run }))
+      const r = yield* Actor.client(B2)()[which]({ run })
       yield* Effect.sleep("600 millis")
-      const first = yield* Effect.flatMap(Actor.client(Hold)({ run }), (c) => c.count())
-      const second = yield* Effect.flatMap(Actor.client(Hold)({ run: run + 1 }), (c) => c.count())
+      const first = yield* Actor.client(Hold)({ run }).count()
+      const second = yield* Actor.client(Hold)({ run: run + 1 }).count()
       return `${r} | ${first} | ${second}`
     }), "10 seconds").pipe(Effect.provide(ShemProvider.host(b2, hold).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))))
     const rt = new TestRuntime().register(b2).register(hold)
@@ -170,8 +170,8 @@ const EXPECTED3 = [
 ]
 await check("ADV121-3 literal-keyed modes, linked children and a Child.many fan-out answer the same on memory and TestRuntime", async () => {
   const memory = await Effect.runPromise(Effect.timeout(Effect.gen(function* () {
-    const c = yield* Actor.client(Mo)()
-    const count = (run: number) => Effect.flatMap(Actor.client(Hold)({ run }), (h) => h.count())
+    const c = Actor.client(Mo)()
+    const count = (run: number) => Actor.client(Hold)({ run }).count()
     const lines: Array<string> = []
     lines.push(`modes: ${yield* c.modes({ run: 1 })}`); yield* Effect.sleep("300 millis"); lines.push(`modes hold: ${yield* count(1)}`)
     lines.push(`linked child first: ${yield* c.linked({ run: 2, ms: 100, parentMs: 3000 })}`); yield* Effect.sleep("300 millis"); lines.push(`linked hold 2: ${yield* count(2)}`)

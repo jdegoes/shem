@@ -41,9 +41,9 @@ const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(fu
   console.error = console.log = () => {}   // (memory logs the crash)
   try {
     const memory = yield* (Effect.gen(function* () {
-      yield* Effect.exit((yield* (Actor.client as any)(A)() as any).go() as Effect.Effect<unknown, unknown>)
+      yield* Effect.exit(((Actor.client as any)(A)() as any).go() as Effect.Effect<unknown, unknown>)
       yield* Effect.sleep("100 millis")
-      return yield* ((yield* Actor.client(B)() as any).log() as Effect.Effect<ReadonlyArray<string>>)
+      return yield* ((Actor.client(B)() as any).log() as Effect.Effect<ReadonlyArray<string>>)
     }).pipe(Effect.provide(ShemProvider.host(a as never, b as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<ReadonlyArray<string>>)
     assert.deepEqual({ testRuntime }, { testRuntime: memory })
   } finally { Object.assign(console, orig) }

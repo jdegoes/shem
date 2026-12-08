@@ -125,7 +125,7 @@ const namesExact = (c: NameCase) => Effect.gen(function* () {
   const client = yield* built(ShemProvider.remote({ actors: actorDefs as never, functions: (okF ? [okF] : []) as never }).pipe(
     Layer.provideMerge(Http.provider("http://shem", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never }))) as never)
   const via = (ctx: Ctx, e: Effect.Effect<unknown, unknown, any>) => Effect.map(Effect.exit(Effect.timeout(Effect.provide(e, ctx), "3 seconds")), exitText)
-  const callOf = (d: unknown, m: string) => Effect.flatMap((Actor.client(d as never) as any)() as Effect.Effect<any>, (cl: any) => typeof cl[m] === "function" ? cl[m]() : Effect.die(`the client has no method ${m}`))
+  const callOf = (d: unknown, m: string) => Effect.suspend(() => { const cl: any = (Actor.client(d as never) as any)(); return typeof cl[m] === "function" ? cl[m]() : Effect.die(`the client has no method ${m}`) })
   for (const [d, n] of [[okA, c.actor], [okA2, c.actor2]] as const) {
     if (!d) continue
     const ms = d === okA ? Object.keys(methods) : ["who"]
@@ -214,9 +214,9 @@ const keysReachOne = (c: KeyCase) => Effect.gen(function* () {
   for (const b of c.bumps) {
     const key = `upsert:${keyText(c.value, b.spelling)}`
     switch (b.entry) {
-      case "client": got.push(yield* via(server.ctx, Effect.flatMap(Actor.client(Keyed)(v), bumpOf))); break
-      case "attach": got.push(yield* via(server.ctx, Effect.flatMap(Actor.attach(Keyed)(Actor.upsert(Keyed)(v)), bumpOf))); break
-      case "provider": got.push(yield* via(client.ctx, Effect.flatMap(Actor.client(Keyed)(v), bumpOf))); break
+      case "client": got.push(yield* via(server.ctx, bumpOf(Actor.client(Keyed)(v)))); break
+      case "attach": got.push(yield* via(server.ctx, bumpOf(Actor.attach(Keyed)(Actor.upsert(Keyed)(v))))); break
+      case "provider": got.push(yield* via(client.ctx, bumpOf(Actor.client(Keyed)(v)))); break
       case "http": {
         const r = yield* post(handle, `/akeyed/${encodeURIComponent(key)}/bump`)
         got.push(r.startsWith("200 ") ? `ok ${r.slice(4)}` : r); break

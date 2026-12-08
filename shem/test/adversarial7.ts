@@ -35,7 +35,7 @@ const parent1 = Actor.implement(Parent1)({
   }
 } as never)
 const adv71 = check("ADV7-1 a request interrupting its own callee is done, and its parent hears it", Effect.gen(function* () {
-  const c = yield* Actor.client(Parent1)()
+  const c = Actor.client(Parent1)()
   yield* (c as any).go()
   yield* Effect.sleep("30 millis")
   const seen = yield* (c as any).seen()
@@ -59,7 +59,7 @@ const svc2 = Actor.implement(Svc2)({
   }
 } as never)
 const adv72 = check("ADV7-2 a linked child interrupting its own callee ends its parent", Effect.gen(function* () {
-  const c = yield* Actor.client(Svc2)()
+  const c = Actor.client(Svc2)()
   const exit = yield* Effect.exit(Effect.timeout(c.work(), "500 millis"))
   assert.ok(Exit.isFailure(exit) && !String(exit.cause).includes("Timeout"), `work answered ${String(exit)}`)
 }).pipe(Effect.provide(ShemProvider.host(svc2 as never).pipe(Layer.provideMerge(hang2), Layer.provideMerge(ShemProvider.memory)))) as never)
@@ -77,7 +77,7 @@ const svc3 = Actor.implement(Svc3)({
   on: { served: { work: ({ input }: any) => ({ state: input.interrupted ? "interrupted" : "other" }) } }
 } as never)
 const adv73 = check("ADV7-3 an invocation interrupting its own caller is served, as interrupted", Effect.gen(function* () {
-  const c = yield* Actor.client(Svc3)()
+  const c = Actor.client(Svc3)()
   const exit = yield* Effect.exit(Effect.timeout((c as any).work(), "500 millis"))
   const seen = yield* (c as any).seen()
   assert.equal(seen, "interrupted", `work answered ${String(exit)}; served saw ${seen}`)

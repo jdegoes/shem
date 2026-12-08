@@ -33,7 +33,7 @@ await check("ADV122-2 the creation tool runs: the model's call creates an actor 
     const r = results[0] as { readonly failed: boolean; readonly result: { readonly actor: string; readonly key: string } } | undefined
     if (!r || r.failed || r.result.actor !== "adv122c" || !r.result.key.startsWith("create:")) throw new Error(`the tool answered ${JSON.stringify(results)}`)
     // the actor it created is there: its id attaches and answers
-    const made = yield* Actor.attach(C)({ actor: "adv122c", key: r.result.key })
+    const made = Actor.attach(C)({ actor: "adv122c", key: r.result.key })
     const n = yield* made.next()
     if (n !== 1) throw new Error(`the created actor answered ${n}`)
   }).pipe(Effect.provide(ShemProvider.host(Harness.native({ tools: [Actor.create(C)], workspaceTools: false })).pipe(

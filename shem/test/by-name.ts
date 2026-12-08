@@ -61,8 +61,8 @@ const price = Fn.implement(Price)(({ item }) => Effect.succeed(item.length))
 const env = ShemProvider.host(clock, desk).pipe(Layer.provideMerge(price), Layer.provideMerge(ShemProvider.memory))
 
 const program = Effect.gen(function* () {
-  const d = yield* Actor.client(Desk)()
-  const c = yield* Actor.client(Clock)()
+  const d = Actor.client(Desk)()
+  const c = Actor.client(Clock)()
   const quoted = yield* Effect.forkChild(d.quote({ item: "tea" }))
   // the forgotten note arrives (poll: the quote runs concurrently)
   let notes: ReadonlyArray<string> = []

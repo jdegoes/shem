@@ -57,7 +57,7 @@ const onCluster = (row: Row): Effect.Effect<string | undefined> => quiet(Effect.
   const internals = () => (Context.get(ctx as Context.Context<any>, ShemProvider.ShemProvider as any) as unknown as Record<symbol, { tails: Map<unknown, unknown>; timerFibers: Map<unknown, unknown> } | undefined>)[Symbol.for("shem/internal/system")]
   const round = Effect.gen(function* () {
     const arg = { kind: row.kind, end: row.end }
-    const kc = (yield* inCtx((Actor.client as any)(K)())) as any
+    const kc = (Actor.client as any)(K)() as any
     const go = row.form === "call" ? kc.go(arg)
       : row.form === "trigger" ? kc.go.trigger(arg)
       : row.form === "schedule" ? kc.go.schedule(new Date(Date.now() + 2), arg)

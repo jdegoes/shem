@@ -174,11 +174,11 @@ const onCluster = (direction: Direction, restart: boolean) => Effect.gen(functio
   const body = Effect.gen(function* () {
     let heard: ReadonlyArray<unknown> = []
     let attachLater: Effect.Effect<ReadonlyArray<unknown>, unknown, any> | undefined
-    if (direction === "yield to a parent") yield* inCtx(Effect.flatMap(Actor.client(Par)(), (c) => c.go()))
-    if (direction === "send to a request") yield* inCtx(Effect.flatMap(Actor.client(Snd)(), (c) => c.go()))
-    if (direction === "yield to a call") heard = yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => Ch.runCollect(c.feed(2))))
+    if (direction === "yield to a parent") yield* inCtx(Actor.client(Par)().go())
+    if (direction === "send to a request") yield* inCtx(Actor.client(Snd)().go())
+    if (direction === "yield to a call") heard = yield* inCtx(Ch.runCollect(Actor.client(Src)().feed(2)))
     if (direction === "yield to a receipt") {
-      const receipt = yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => c.feed.submit(2)))
+      const receipt = yield* inCtx(Actor.client(Src)().feed.submit(2))
       attachLater = Effect.flatMap(Invocation.attach(Src)(receipt), (call) => Ch.runCollect(call))
     }
     yield* until(() => hold.released, 5000)
@@ -203,12 +203,12 @@ const onCluster = (direction: Direction, restart: boolean) => Effect.gen(functio
     // wire restores it, and its outbox is sent again, under the same ids, as decision 294's case: an element after its
     // stream's end, dropped by the parent)
     for (let i = 0; i < 2; i++) {
-      if (direction === "send to a request") yield* inCtx(Effect.flatMap(Actor.client(Sink)(), (c) => c.poke()))
-      else yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => c.poke()))
+      if (direction === "send to a request") yield* inCtx(Actor.client(Sink)().poke())
+      else yield* inCtx(Actor.client(Src)().poke())
       yield* Effect.sleep(200)
     }
-    const report = direction === "yield to a parent" ? yield* inCtx(Effect.flatMap(Actor.client(Par)(), (c) => c.report()))
-      : direction === "send to a request" ? yield* inCtx(Effect.flatMap(Actor.client(Snd)(), (c) => c.report())) : []
+    const report = direction === "yield to a parent" ? yield* inCtx(Actor.client(Par)().report())
+      : direction === "send to a request" ? yield* inCtx(Actor.client(Snd)().report()) : []
     yield* Effect.sleep(300)
     if (direction === "yield to a parent" && JSON.stringify(report) !== JSON.stringify(["yielded 1", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(report)}, not ["yielded 1","done 2"]`)
     if (direction === "send to a request") {

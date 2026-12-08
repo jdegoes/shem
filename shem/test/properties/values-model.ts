@@ -101,7 +101,7 @@ export const probe = (m: { readonly Effect: any; readonly Exit: any; readonly Ch
   const { V, R } = defs
   const outcome = (e: any, pick: (x: any) => Probe) => Effect.map(Effect.exit(Effect.timeout(e, "6 seconds")), (x: any) => Exit.isSuccess(x) ? pick(x.value) : { t: "refused", why: String(x.cause).split("\n")[0]!.slice(0, 300) })
   return Effect.suspend(() => {
-    const client = (make: unknown) => Effect.suspend(() => inCtx(Actor.client(V)({ r, m: make })))
+    const client = (make: unknown) => Effect.suspend(() => Effect.succeed(Actor.client(V)({ r, m: make })))
     switch (position) {
       case "argument and result": return outcome(Effect.flatMap(client(other), (c: any) => inCtx(c.echo({ v: value }))), (x) => ({ t: "got", value: x }))
       case "error": return Effect.map(Effect.exit(Effect.timeout(Effect.flatMap(client(other), (c: any) => inCtx(c.fails({ v: value }))), "6 seconds")), (x: any) => {
@@ -118,7 +118,7 @@ export const probe = (m: { readonly Effect: any; readonly Exit: any; readonly Ch
       case "make": return outcome(Effect.flatMap(client(value), (c: any) => inCtx(c.read())), (x) => ({ t: "got", value: x }))
       case "state": return outcome(Effect.flatMap(client(other), (c: any) => Effect.andThen(inCtx(c.keep({ v: value })), inCtx(c.read()))), (x) => ({ t: "got", value: x }))
       case "forgotten argument": return outcome(Effect.gen(function* () {
-        const rc = yield* inCtx(Actor.client(R)({ r }))
+        const rc = Actor.client(R)({ r })
         yield* inCtx(rc.pass({ v: value, m: other }))
         const c = yield* client(other)
         // (until the forgotten request has been applied: the state is the value sent, or still the constructor's)

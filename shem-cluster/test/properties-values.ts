@@ -48,7 +48,7 @@ const check = (shape: Shape, position: Position, path: string): Effect.Effect<st
       yield* Scope.close(scope, Exit.void)
       scope = yield* Scope.make()
       const c2 = yield* build(scope)
-      const x = yield* Effect.exit(Effect.timeout(Effect.provide(Effect.flatMap(Actor.client(defs.V)({ r, m: position === "make" ? value : other }) as Effect.Effect<any>, (c: any) => c.read()), c2), "6 seconds"))
+      const x = yield* Effect.exit(Effect.timeout(Effect.provide((Actor.client(defs.V)({ r, m: position === "make" ? value : other }) as any).read(), c2), "6 seconds"))
       after = Exit.isSuccess(x) ? { t: "got", value: x.value } : { t: "refused", why: String(x.cause).split("\n")[0]! }
     }
     yield* Scope.close(scope, Exit.void)

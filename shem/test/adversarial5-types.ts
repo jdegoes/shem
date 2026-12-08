@@ -142,6 +142,6 @@ const Same3 = Actor.define("same5", { methods: { m: { result: Schema.Literal("x"
 const same3 = Actor.implement(Same3)({ methods: { m: ({ fail }) => [fail("boom")] } })
 export const sameNameOtherError = () => {
   // @ts-expect-error evidence for Same3 is not evidence for Same1 (their m fail differently)
-  const run: Effect.Effect<unknown> = Effect.provide(Actor.client(Same1)(), ShemProvider.host(same3).pipe(Layer.provideMerge(ShemProvider.memory)))
+  const run: Effect.Effect<unknown> = Effect.provide(Actor.client(Same1)().m(), ShemProvider.host(same3).pipe(Layer.provideMerge(ShemProvider.memory)))
   return run
 }

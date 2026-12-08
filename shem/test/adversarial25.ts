@@ -41,7 +41,7 @@ const crash1 = Actor.implement(Crash1)({
 })
 const adv251 = check("ADV25-1 TestRuntime: a handler that throws in a multi-turn invocation (done.<child>) ends that invocation interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Crash1)()
+    const c = Actor.client(Crash1)()
     const e = yield* Effect.exit(Effect.timeout(c.go(), "1 second")); return interrupted(e as never)
   }).pipe(Effect.provide(ShemProvider.host(crash1).pipe(Layer.provide(Fn.implement(Echo1)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(crash1).provide(Echo1, (n) => ({ ok: true, result: n }))
@@ -76,7 +76,7 @@ const caller2 = Actor.implement(Caller2)({
 })
 const adv252 = check("ADV25-2 TestRuntime: an actor's request to a never-created actor ends interrupted (done.<child> runs), as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Caller2)()
+    const c = Actor.client(Caller2)()
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller2).pipe(Layer.provideMerge(ShemProvider.host(tgt2)), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller2).register(tgt2)
@@ -111,7 +111,7 @@ const caller3 = Actor.implement(Caller3)({
 })
 const adv253 = check("ADV25-3 TestRuntime: a request to an actor whose init throws ends interrupted and is a defect, as on memory (not an exception out of run())", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Caller3)()
+    const c = Actor.client(Caller3)()
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller3).pipe(Layer.provideMerge(ShemProvider.host(bad3)), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller3).register(bad3)
@@ -141,7 +141,7 @@ const caller4 = Actor.implement(Caller4)({
 })
 const adv254 = check("ADV25-4 TestRuntime: a function stand-in that throws (a defect) ends its request interrupted, as a defecting function does on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Caller4)()
+    const c = Actor.client(Caller4)()
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller4).pipe(Layer.provide(Fn.implement(Thrower4)(() => Effect.die("boom"))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller4).provide(Thrower4, () => { throw new Error("boom") })
@@ -164,7 +164,7 @@ const strm5 = Actor.implement(Strm5)({
 })
 const adv255 = check("ADV25-5 TestRuntime: an element that does not encode (emit(1.5) on yields Schema.Int) is a defect and its invocation ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Strm5)()
+    const c = Actor.client(Strm5)()
     const e = yield* Effect.exit(Effect.timeout(Ch.runCollect(c.go()), "1 second")); return interrupted(e as never)
   }).pipe(Effect.provide(ShemProvider.host(strm5).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(strm5)
@@ -190,7 +190,7 @@ const caller6 = Actor.implement(Caller6)({
 })
 const adv256 = check("ADV25-6 TestRuntime: a request argument that does not encode (1.5 to Schema.Int) is a defect and its invocation ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Caller6)()
+    const c = Actor.client(Caller6)()
     const e = yield* Effect.exit(Effect.timeout(c.go(), "1 second")); return interrupted(e as never)
   }).pipe(Effect.provide(ShemProvider.host(caller6).pipe(Layer.provide(Fn.implement(Int6)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller6).provide(Int6, (n) => ({ ok: true, result: n }))
@@ -214,7 +214,7 @@ const nap7 = Actor.implement(Nap7)({
 })
 const adv257 = check("ADV25-7 TestRuntime: a sleep of NaN millis fires (as the host's clamp to 0 does on memory), not never", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Nap7)()
+    const c = Actor.client(Nap7)()
     return yield* Effect.timeout(c.go(NaN), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(nap7).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(nap7)

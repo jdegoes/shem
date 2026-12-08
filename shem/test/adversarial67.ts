@@ -34,7 +34,7 @@ const adv1 = check("ADV67-1 a part typed never by a union of never, or a suspend
     const e = Fn.client(E67)
     const s = Fn.client(S67)
     const r = Fn.client(R67)
-    const d = yield* Actor.client(D67)()
+    const d = Actor.client(D67)()
     const n = Fn.client(N67)
     // (a Channel where the types promise an Effect: `yield*` of it would be a defect)
     const one = (x: unknown) => Effect.isEffect(x) ? (x as Effect.Effect<number>) : Effect.succeed("a Channel")

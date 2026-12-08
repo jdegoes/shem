@@ -43,7 +43,7 @@ const adv1 = check("ADV44-1 a relayed void element reaches the parent's yielded 
   const rt = new TestRuntime().register(ticker as never).register(counter as never)
   const rtN = yield* ((rt.messageClient(Counter as never, Actor.upsert(Counter)() as never) as any)({ _tag: "count", argument: undefined }) as Effect.Effect<number>)
   const memN = yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Counter)()
+    const c = Actor.client(Counter)()
     return yield* (c as any).count() as Effect.Effect<number>
   }).pipe(Effect.provide(ShemProvider.host(ticker as never, counter as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<number>)
   assert.deepEqual({ rt: rtN, mem: memN }, { rt: 3, mem: 3 })
@@ -82,9 +82,9 @@ const adv2 = check("ADV44-2 a call whose requester is gone before it opens is no
   const rtN = yield* ((rt.messageClient(Hits as never, Actor.upsert(Hits)() as never) as any)({ _tag: "count", argument: undefined }) as Effect.Effect<number>)
   const stop = Fn.implement(Stop)(() => Effect.void)
   const memN = yield* (Effect.gen(function* () {
-    yield* Effect.exit((yield* Actor.client(Gone)() as any).go() as Effect.Effect<unknown, unknown>)
+    yield* Effect.exit((Actor.client(Gone)() as any).go() as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
-    return yield* ((yield* Actor.client(Hits)()) as any).count() as Effect.Effect<number>
+    return yield* (Actor.client(Hits)() as any).count() as Effect.Effect<number>
   }).pipe(Effect.provide(ShemProvider.host(hits as never, gone as never).pipe(Layer.provide(stop), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<number>)
   assert.deepEqual({ rt: rtN, mem: memN }, { rt: 0, mem: 0 })
 }) as never)
@@ -111,9 +111,9 @@ const adv3 = check("ADV44-3 a forgotten call whose argument's JSON differs from 
   rt.run()
   const rtN = yield* ((rt.messageClient(Notes as never, Actor.upsert(Notes)() as never) as any)({ _tag: "seen", argument: undefined }) as Effect.Effect<number>)
   const memN = yield* (Effect.gen(function* () {
-    yield* ((yield* Actor.client(Sender)()) as any).go() as Effect.Effect<unknown>
+    yield* (Actor.client(Sender)() as any).go() as Effect.Effect<unknown>
     yield* Effect.sleep("100 millis")
-    return yield* ((yield* Actor.client(Notes)()) as any).seen() as Effect.Effect<number>
+    return yield* (Actor.client(Notes)() as any).seen() as Effect.Effect<number>
   }).pipe(Effect.provide(ShemProvider.host(notes as never, sender as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<number>)
   assert.deepEqual({ rt: rtN, mem: memN }, { rt: 7, mem: 7 })
 }) as never)

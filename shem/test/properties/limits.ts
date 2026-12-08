@@ -227,13 +227,13 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
   let scope = yield* Scope.make()
   let ctx = yield* Layer.buildWithScope(provider(), scope)
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  const log = (r0: string) => Effect.flatMap(inCtx(Actor.client(Recv)({ r: r0 }) as never), (m: any) => inCtx(m.log())) as Effect.Effect<ReadonlyArray<string>, unknown>
+  const log = (r0: string) => inCtx(Actor.client(Recv)({ r: r0 }).log()) as Effect.Effect<ReadonlyArray<string>, unknown>
   const quick = <X>(e: Effect.Effect<X, unknown>) => Effect.exit(Effect.timeout(e, "3 seconds"))
   const recvKey = (r0: string) => (k: string) => k.startsWith("limrecv/") && k.includes(JSON.stringify(r0).slice(1, -1))
   // warm up: the actor exists (except for its first snapshot's case), with one entry
   const fresh = c.refused === "an actor's first snapshot"
   const target = fresh ? `${rid}-new` : rid
-  if (!fresh) yield* inCtx(Effect.flatMap(Actor.client(Recv)({ r: rid }) as never, (m: any) => m.add({ s: "warm" })))
+  if (!fresh) yield* inCtx(Actor.client(Recv)({ r: rid }).add({ s: "warm" }))
   const before = fresh ? [] : yield* log(rid)
   // arm the refusal, and run the operation
   let createdId: unknown
@@ -246,28 +246,28 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
   }
   const op: Effect.Effect<unknown, unknown> =
     c.refused === "a creation's record" ? Effect.map(inCtx(Actor.create(Made)({ tag: c.text }) as never), (id) => { createdId = id; return id })
-    : c.refused === "a forgotten request's entry" ? Effect.flatMap(inCtx(Actor.client(Fwd)({ r: target }) as never), (f: any) => inCtx(f.go({ s: c.text })))
-    : c.refused === "a timer's entry" ? Effect.flatMap(inCtx(Actor.client(Recv)({ r: target }) as never), (m: any) => inCtx(m.add.schedule(new Date(Date.now() + 150), { s: c.text })))
-    : c.refused === "a handler's timer entry" ? Effect.flatMap(inCtx(Actor.client(Recv)({ r: target }) as never), (m: any) => inCtx(m.later({ s: c.text })))
-    : c.refused === "a submitted invocation's client record" ? Effect.flatMap(inCtx(Actor.client(Recv)({ r: target }) as never), (m: any) => inCtx(m.add.submit({ s: c.text })))
-    : Effect.flatMap(inCtx(Actor.client(Recv)({ r: target }) as never), (m: any) => inCtx(m.add({ s: c.text })))
+    : c.refused === "a forgotten request's entry" ? inCtx(Actor.client(Fwd)({ r: target }).go({ s: c.text }))
+    : c.refused === "a timer's entry" ? inCtx(Actor.client(Recv)({ r: target }).add.schedule(new Date(Date.now() + 150), { s: c.text }))
+    : c.refused === "a handler's timer entry" ? inCtx(Actor.client(Recv)({ r: target }).later({ s: c.text }))
+    : c.refused === "a submitted invocation's client record" ? inCtx(Actor.client(Recv)({ r: target }).add.submit({ s: c.text }))
+    : inCtx(Actor.client(Recv)({ r: target }).add({ s: c.text }))
   const exit = yield* quick(op)
   yield* Effect.sleep("300 millis")
   const answered = Exit.isSuccess(exit)
   const hit = refusing.hits > 0
   // what the running provider shows, once the store has room again (while it refuses, a read's turn is refused too)
   refusing.test = undefined
-  const shown = c.refused === "a creation's record" ? (createdId === undefined ? "not created" : yield* Effect.map(quick(Effect.flatMap(inCtx(Actor.client(Made)(createdId as never) as never), (x: any) => inCtx(x.tag()))), (x) => Exit.isSuccess(x) ? `created ${String(x.value)}` : "not created"))
+  const shown = c.refused === "a creation's record" ? (createdId === undefined ? "not created" : yield* Effect.map(quick(inCtx(Actor.client(Made)(createdId as never).tag())), (x) => Exit.isSuccess(x) ? `created ${String(x.value)}` : "not created"))
     : yield* Effect.map(quick(log(target)), (x) => Exit.isSuccess(x) ? JSON.stringify(x.value) : "(no answer)")
   // restart over the same store, and read again
   yield* Scope.close(scope, Exit.void)
   scope = yield* Scope.make()
   ctx = yield* Layer.buildWithScope(provider(), scope)
   yield* Effect.sleep("300 millis")
-  const restored = c.refused === "a creation's record" ? (createdId === undefined ? "not created" : yield* Effect.map(quick(Effect.flatMap(inCtx(Actor.client(Made)(createdId as never) as never), (x: any) => inCtx(x.tag()))), (x) => Exit.isSuccess(x) ? `created ${String(x.value)}` : "not created"))
+  const restored = c.refused === "a creation's record" ? (createdId === undefined ? "not created" : yield* Effect.map(quick(inCtx(Actor.client(Made)(createdId as never).tag())), (x) => Exit.isSuccess(x) ? `created ${String(x.value)}` : "not created"))
     : yield* Effect.map(quick(log(target)), (x) => Exit.isSuccess(x) ? JSON.stringify(x.value) : "(no answer)")
   // (c) recovery: a later call succeeds and survives one more restart
-  const later = yield* quick(Effect.flatMap(inCtx(Actor.client(Recv)({ r: target }) as never), (m: any) => inCtx(m.add({ s: "later" }))))
+  const later = yield* quick(inCtx(Actor.client(Recv)({ r: target }).add({ s: "later" })))
   const result = (): Failure | undefined => {
     if (uncaught.length > 0) return fail(`(a) the store's refusal was thrown where no one catches it (the process would have crashed): ${uncaught.splice(0).join("; ")}`)
     if (!hit) return c.refused === "a timer's entry" || c.refused === "a submitted invocation's client record" || c.refused === "a forgotten request's entry" ? undefined : fail(`the refusal was never hit (the case does not write what it names)`)

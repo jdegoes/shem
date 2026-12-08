@@ -38,7 +38,7 @@ const counter = Actor.implement(Counter)({
 })
 const c1 = Effect.gen(function* () {
   const lines: Array<string> = []
-  const c = yield* Actor.client(Counter)({ r: "busy" })
+  const c = Actor.client(Counter)({ r: "busy" })
   // busy: an open invocation
   const holding = yield* Effect.forkChild(c.hold({ ms: 3000 }))
   yield* Effect.sleep("200 millis")
@@ -58,7 +58,7 @@ const c1 = Effect.gen(function* () {
   lines.push(`get: ${yield* c.get()}`)
   // many actors at once, submitted concurrently
   const fanned = yield* Effect.forEach(Array.from({ length: 30 }, (_, i) => i), (i) => Effect.gen(function* () {
-    const k = yield* Actor.client(Counter)({ r: `f${i}` })
+    const k = Actor.client(Counter)({ r: `f${i}` })
     const r = yield* k.add.submit({ by: i })
     return yield* Effect.flatMap(Invocation.attach(Counter)(r), (x) => x)
   }), { concurrency: "unbounded" })
@@ -112,7 +112,7 @@ const c2a = Effect.gen(function* () {
   const { build, closeDetached, storeScope } = yield* slowRunner
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
-  yield* inside(ctx, Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.poke.trigger({ n: 7 })))
+  yield* inside(ctx, Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
   yield* closeDetached(scope)
   scope = yield* Scope.make()
   ctx = yield* build(scope)
@@ -120,7 +120,7 @@ const c2a = Effect.gen(function* () {
   let held = -1
   for (let i = 0; i < 20 && held !== 7; i++) {
     yield* Effect.sleep("300 millis")
-    held = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+    held = yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
   }
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)
@@ -136,7 +136,7 @@ const c2b = Effect.gen(function* () {
   hook.afterSave = (id, v) => {
     if (stopping === undefined && id.startsWith("adv123ccounter/") && v.includes("\"out\":[{")) stopping = Effect.runFork(Scope.close(first, Exit.void))
   }
-  const receipt = yield* inside(ctx, Effect.flatMap(Actor.client(Counter)({ r: "s" }), (c) => c.add.submit({ by: 5 })))
+  const receipt = yield* inside(ctx, Actor.client(Counter)({ r: "s" }).add.submit({ by: 5 }))
   for (let i = 0; i < 100 && stopping === undefined; i++) yield* Effect.sleep("20 millis")
   const stopped = stopping !== undefined
   if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
@@ -155,14 +155,14 @@ const c3 = Effect.gen(function* () {
   const { build, closeDetached, storeScope } = yield* slowRunner
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
-  yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "sched" }), (c) => c.note.schedule(new Date(Date.now() + 500), { n: 3 })))
+  yield* inside(ctx, Actor.client(Note)({ r: "sched" }).note.schedule(new Date(Date.now() + 500), { n: 3 }))
   yield* closeDetached(scope)
   scope = yield* Scope.make()
   ctx = yield* build(scope)
   let held = -1
   for (let i = 0; i < 20 && held !== 3; i++) {
     yield* Effect.sleep("300 millis")
-    held = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "sched" }), (c) => c.get()))
+    held = yield* inside(ctx, Actor.client(Note)({ r: "sched" }).get())
   }
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)

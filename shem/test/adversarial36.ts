@@ -31,10 +31,10 @@ const maker1 = Actor.implement(Maker1)({
   }
 })
 const prog1 = Effect.gen(function* () {
-  const m = yield* Actor.client(Maker1)()
+  const m = Actor.client(Maker1)()
   const key = yield* m.make()
   const id = { actor: "thr361", key } as Actor.Id<"thr361">
-  const attached = kind(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.attach(Thr1)(id), (a) => a.get()), "2 seconds")))
+  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.attach(Thr1)(id).get(), "2 seconds")))
   const handle = yield* (Http.handler(Thr1) as unknown as Effect.Effect<Http.Handler>)
   const http = yield* Effect.promise(() => handle(new Request(`http://shem/thr361/${encodeURIComponent(key)}/get`, { method: "POST" })).then((r) => r.status))
   return { attached, http }
@@ -47,7 +47,7 @@ const adv361 = check("ADV36-1 Cluster: an actor-created actor that cannot start 
 // ---------------------------------------------------------------- ADV36-2
 const attachStatus = (key: string) => Effect.gen(function* () {
   const id = { actor: "thr361", key } as Actor.Id<"thr361">
-  const attached = kind(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.attach(Thr1)(id), (a) => a.get()), "2 seconds")))
+  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.attach(Thr1)(id).get(), "2 seconds")))
   const handle = yield* (Http.handler(Thr1) as unknown as Effect.Effect<Http.Handler>)
   const http = yield* Effect.promise(() => handle(new Request(`http://shem/thr361/${encodeURIComponent(key)}/get`, { method: "POST" })).then((r) => r.status))
   return { attached, http }
@@ -64,7 +64,7 @@ const adv362 = check("ADV36-2 SQLite/persistent: a client-created actor that can
   const keys = yield* (Effect.gen(function* () {
     const c = yield* Actor.create(Thr1)({ n: 1 })
     const byClient = Actor.idOf(c).key
-    const byActor = yield* (yield* Actor.client(Maker1)()).make()
+    const byActor = yield* Actor.client(Maker1)().make()
     return { byClient, byActor, before: yield* attachStatus(byClient) }
   }).pipe(Effect.provide(boot())) as Effect.Effect<{ byClient: string; byActor: string; before: unknown }>)
   // process 2, over the same store

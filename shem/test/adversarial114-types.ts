@@ -18,7 +18,7 @@ import { Actor, Child, Invocation, ShemProvider } from "../src/shem/index.js"
 const R114 = Actor.define("r114", { methods: { count: { result: Schema.Number }, label: { result: Schema.String } } })
 const r114 = Actor.implement(R114)({ methods: { count: ({ succeed }) => [succeed(7)], label: ({ succeed }) => [succeed("seven")] } })
 export const receiptOfAnotherMethod114 = () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  const c = yield* Actor.client(R114)()
+  const c = Actor.client(R114)()
   const counted = yield* c.count.submit()
   const stored = { actor: { actor: counted.actor.actor, key: counted.actor.key }, method: "label", handle: counted.handle }
   const receipt = Schema.decodeUnknownSync(Invocation.receiptSchema(R114.methods.label))(stored)

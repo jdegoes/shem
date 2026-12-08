@@ -16,7 +16,7 @@ const a = Actor.implement(A)({ methods: { get: ({ succeed }) => [succeed(1)] } }
 const b = Actor.implement(B)({ methods: { get: ({ succeed }) => [succeed("x")] } })
 export const hostEither = (flag: boolean) => {
   // @ts-expect-error one of a and b is hosted, not both: B is not certainly available
-  const both: Effect.Effect<string, never, ShemProvider.ShemProvider> = Effect.provide(Effect.flatMap(Actor.client(B)(), (c) => c.get()), ShemProvider.host(flag ? a : b))
+  const both: Effect.Effect<string, never, ShemProvider.ShemProvider> = Effect.provide(Actor.client(B)().get(), ShemProvider.host(flag ? a : b))
   return both
 }
 

@@ -76,7 +76,7 @@ const env = ShemProvider.host(ClaudeAgent.harness()).pipe(
 // @ts-expect-error Fn.Available<"claude.run"> is missing
 export const missing: Layer.Layer<unknown, never, never> = ShemProvider.host(ClaudeAgent.harness()).pipe(Layer.provideMerge(ShemProvider.memory))
 
-const collect = <E, A>(ch: Channel.Channel<Harness.Event, E, A>) => Effect.gen(function* () {
+const collect = <E, A, Env>(ch: Channel.Channel<Harness.Event, E, A, unknown, unknown, unknown, Env>) => Effect.gen(function* () {
   const events: Array<Harness.Event> = []
   const reply = yield* Ch.runForEach(ch, (e) => Effect.sync(() => { events.push(e) }))
   return { events, reply }
@@ -155,7 +155,7 @@ const program = Effect.gen(function* () {
   }).pipe(Effect.provide(boot))
   const first = calls[calls.length - 1]!
   yield* Effect.gen(function* () {
-    const h2 = yield* Actor.attach(Harness.Harness)(id)
+    const h2 = Actor.attach(Harness.Harness)(id)
     assert.equal((yield* collect(h2.prompt({ text: "Two." }))).reply.text, "echo: Two.")
   }).pipe(Effect.provide(boot))
   assert.deepEqual([first.resume, typeof calls[calls.length - 1]!.resume], [undefined, "string"])

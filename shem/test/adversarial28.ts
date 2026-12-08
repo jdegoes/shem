@@ -42,10 +42,10 @@ const src1 = Actor.implement(Src1)({
 })
 const adv281 = check("ADV28-1 TestRuntime: a request replaced by a later one in the same turn never reaches its callee actor, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Src1)()
+    const c = Actor.client(Src1)()
     yield* c.go()
     yield* Effect.sleep("50 millis")
-    const t = yield* Actor.client(Tgt1)()
+    const t = Actor.client(Tgt1)()
     return { total: yield* t.total(), got: yield* c.got() }
   }).pipe(Effect.provide(ShemProvider.host(src1, tgt1).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(src1).register(tgt1)
@@ -74,7 +74,7 @@ const int2 = Actor.implement(Int2)({
 })
 const adv282 = check("ADV28-2 TestRuntime: a turn whose new state does not encode is a crash (state kept, invocation interrupted), as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Int2)()
+    const c = Actor.client(Int2)()
     const b = yield* Effect.exit(c.bump(0.5))
     return { bump: Exit.isSuccess(b) ? b.value : Exit.hasInterrupts(b) ? "interrupted" : String(b), get: yield* c.get() }
   }).pipe(Effect.provide(ShemProvider.host(int2).pipe(Layer.provideMerge(ShemProvider.memory))))
@@ -92,7 +92,7 @@ const half2 = Actor.implement(Half2)({
 const adv282b = check("ADV28-2b TestRuntime: an init whose state does not encode answers nothing but interruption, as on memory", Effect.gen(function* () {
   // (decision 212: refused as an `init` that throws, on memory when the client is made)
   const onMemory = yield* Effect.gen(function* () {
-    const g = yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Half2)(), (c) => c.get()), "1 second"))
+    const g = yield* Effect.exit(Effect.timeout(Actor.client(Half2)().get(), "1 second"))
     return Exit.isSuccess(g) ? g.value : Exit.hasInterrupts(g) ? "interrupted" : "refused"
   }).pipe(Effect.provide(ShemProvider.host(half2).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(half2)

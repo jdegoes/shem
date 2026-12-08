@@ -27,8 +27,6 @@ import { attach, oneValueClient, oneValueSchemas } from "./launch.js"
 import type { ActorDefinitionBase, ActorId } from "./actor.js"
 import { idSchema } from "./actor.js"
 import type { NotUnion } from "./forms.js"
-import type { ActorUnion, UnionAvailable, UnionIds, UnionMethods, UnionParts } from "./union.js"
-import { attachUnion, isUnion, unionIdSchema } from "./union.js"
 
 /** A client that answers one value: `A` in; `B`, or the error `E`; its calls need `R`. */
 export type OneValueClient<A, B, E, R> = FnClient<Sig<"", "", A, B, E, never, never>, R>
@@ -189,15 +187,8 @@ export type MethodFn<D extends ActorDefinitionBase<any, any, any>, K extends key
   MethodSig<D, K> extends infer M extends Signature
     ? OneValueClient<MethodArgument<ActorId<D["name"], D>, M["argument"]>, M["result"], M["error"], ShemProvider | ActorAvailableOf<D>>
     : never
-/** A union's method as a function's client: its argument carries the record of the parts' ids. */
-export type UnionMethodFn<R extends UnionParts, K extends keyof UnionMethods<R> & string> =
-  SignatureOf<UnionMethods<R>[K]> extends infer M extends Signature
-    ? OneValueClient<MethodArgument<UnionIds<R>, M["argument"]>, M["result"], M["error"], ShemProvider | UnionAvailable<R>>
-    : never
 type OneValueMethods<D extends ActorDefinitionBase<any, any, any>> =
   { [K in keyof D["methods"] & string]: [MethodSig<D, K>["yields"], MethodSig<D, K>["receives"]] extends [never, never] ? K : never }[keyof D["methods"] & string]
-type OneValueUnionMethods<R extends UnionParts> =
-  { [K in keyof UnionMethods<R> & string]: [SignatureOf<UnionMethods<R>[K]>["yields"], SignatureOf<UnionMethods<R>[K]>["receives"]] extends [never, never] ? K : never }[keyof UnionMethods<R> & string]
 
 /**
  * An actor's method as a function's client: `Actor.fn(Desk, "quote")` takes `{ to, argument }` (the actor's id, and
@@ -207,18 +198,15 @@ type OneValueUnionMethods<R extends UnionParts> =
  * Law: `Actor.fn(D, "m")({ to, argument })` behaves as `Actor.attach(D)(to).m(argument)`. A streaming method is
  * refused.
  */
-export const methodFn: {
-  <R extends UnionParts, const K extends OneValueUnionMethods<R>>(u: ActorUnion<string, R>, method: K): UnionMethodFn<R, K>
-  <D extends ActorDefinitionBase<any, any, any>, const K extends OneValueMethods<D>>(d: D, method: K): NotUnion<D, MethodFn<D, K>>
-} = (d: ActorDefinitionBase<any, any, any> | ActorUnion<string, UnionParts>, method: string): never => {
-  if ((d as { kind?: string })?.kind !== "actor" && !isUnion(d)) throw new Error(`Actor.fn: ${String((d as { name?: unknown })?.name)} is not an actor's definition`)
-  const m = Object.hasOwn(d.methods, method) ? (d.methods as Record<string, { schemas: Record<string, Schema.Top>; description?: string }>)[method] : undefined
+export const methodFn = <D extends ActorDefinitionBase<any, any, any>, const K extends OneValueMethods<D>>(d: D, method: K): NotUnion<D, MethodFn<D, K>> => {
+  if ((d as { kind?: string })?.kind !== "actor") throw new Error(`Actor.fn: ${String((d as { name?: unknown })?.name)} is not an actor's definition`)
+  const m = Object.hasOwn(d.methods, method) ? (d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top>; description?: string }>)[method] : undefined
   if (m === undefined) throw new Error(`Actor.fn: ${d.name} has no method ${String(method)}`)
   if (!never(m.schemas.yields!) || !never(m.schemas.receives!)) throw new Error(`Actor.fn: ${d.name}.${method} streams; a function answers one value`)
-  const attachTo = (isUnion(d) ? attachUnion(d) : attach(d)) as unknown as (id: unknown) => Effect.Effect<Record<string, Call1>, never, any>
+  const attachTo = attach(d) as unknown as (id: unknown) => Record<string, Call1>
   return oneValueClient(`${d.name}.${method}`, (argument) => Effect.suspend(() => {
     const { to, argument: inner } = argument as MethodArgument<unknown, unknown>
-    return Effect.flatMap(attachTo(to), (c) => c[method]!(inner))
-  }), oneValueSchemas({ argument: Schema.Struct({ to: isUnion(d) ? unionIdSchema(d) : idSchema(d), argument: m.schemas.argument! }), result: m.schemas.result!, error: m.schemas.error! }),
+    return attachTo(to)[method]!(inner)
+  }), oneValueSchemas({ argument: Schema.Struct({ to: idSchema(d), argument: m.schemas.argument! }), result: m.schemas.result!, error: m.schemas.error! }),
   m.description) as never
 }

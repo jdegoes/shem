@@ -41,7 +41,7 @@ const adv1 = check("ADV55-1 memory: a request superseded by a creation's done ha
   const pings: Array<string> = []
   const ping = Fn.implement(Ping)(({ who }) => Effect.as(Effect.andThen(Effect.sync(() => { pings.push(who) }), Effect.sleep(who === "f2" ? 50 : 1)), who))
   const result = yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Maker)()
+    const c = Actor.client(Maker)()
     const r = yield* ((c as any).go() as Effect.Effect<string>)
     yield* Effect.sleep("100 millis")
     return r
@@ -76,7 +76,7 @@ const adv2 = check("ADV55-2 TestRuntime: a creation's done handler runs where a 
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping2)(({ who }) => Effect.sync(() => { memPings.push(who) }))
   yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Maker2)()
+    const c = Actor.client(Maker2)()
     yield* Effect.exit((c as any).go() as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(made as never, maker2 as never).pipe(Layer.provide(ping), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)

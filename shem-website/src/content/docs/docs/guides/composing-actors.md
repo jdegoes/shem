@@ -1,6 +1,6 @@
 ---
 title: Composing actors
-description: Join actors in virtual unions with Actor.taggedUnion, make a client of a method with Actor.fn to compose it with functions, and implement a function by a method, with the laws each keeps.
+description: Join actors' clients in virtual unions with Actor.taggedUnion, make a client of a method with Actor.fn to compose it with functions, and implement a function by a method, with the laws each keeps.
 ---
 
 Actors compose in two ways. They join in virtual unions, and their
@@ -61,32 +61,30 @@ the function, as for any materialized client:
 ## Virtual unions of actors
 
 ```ts
-const Desk = Actor.taggedUnion({ till: Till, stock: Stock }, { name: "desk" })
-const desk = yield* Actor.attach(Desk)({ till: tillId, stock: stockId })
+const desk = Actor.taggedUnion({
+  till: Actor.attach(Till)(tillId), stock: Actor.attach(Stock)(stockId) })
 yield* desk["till.pay"]({ amount: 3 })        // Till's pay, at tillId
-Actor.cases(Desk)                             // { till: Till, stock: Stock }
+Actor.cases(desk)                             // the two clients, back
 ```
 
-`Actor.taggedUnion({ a: A, b: B }, { name })` has one method `a.m` for
-each part `a` and each of its methods `m`. A message of the union is a
-message of one part, so the union's messages are the sum of its parts'
-messages, and its client is the record of their clients.
+`Actor.taggedUnion({ a: ca, b: cb })` joins actors' clients. It has one
+call `a.m` for each part `a` and each of its methods `m`. A message of
+the union is a message of one part, so the union's messages are the sum
+of its parts' messages, and its client is the record of their clients.
 
-A union is **virtual**. Nothing of its own is hosted or deployed, and
-`ShemProvider.host` refuses it: it is its parts, routed. Composing
-actors this way costs nothing, just as composing two functions does not
-deploy a third.
+A union is **virtual** and anonymous. It has no name, no id of its own
+and nothing hosted or deployed: it is its parts, routed. Composing actors
+this way costs nothing, just as composing two functions does not deploy
+a third.
 
-- Its id is the record of its parts' ids, with the Schema
-  `Actor.idSchema(Desk)`. `Actor.attach` attaches each part at its own
-  id.
+- Each call goes to the actor its part's client names, and needs what
+  that client's calls need.
 - Its state is the record of its parts' states, each held by its part.
   No message spans two parts, so each call is as atomic as the part's.
 - Each part stays itself. Other unions of the same actor, and its own
   client, see the same state. A part that hands out its own id hands out
   its own.
-- Parts may be unions. `Actor.fn(Desk, "till.pay")` takes a union's
-  method, and its `to` is the union's ids.
+- Parts may be unions.
 - A part's key may not be empty or hold ".", which joins tags.
 
 ## The laws
@@ -96,12 +94,11 @@ deploy a third.
   interruption, and leaves the actor in the same state.
 - A call of a function implemented by a method's client behaves as the
   same call of the method, at the actor the route chooses.
-- A union's `a.m` behaves as part `a`'s `m` at the union's `ids.a`, and
-  leaves the same state.
+- A union's `a.m` behaves as part `a`'s `m`, and leaves the same state.
 - `Actor.cases(Actor.taggedUnion(r))` gives back `r`.
-- The empty union is the unit: no methods, and an empty client.
+- The empty union is the unit: no calls.
 - Nesting is associative up to renaming: `{ x: { a, b }, c }` behaves as
-  `{ a, b, c }`, with tag `x.a.m` for `a.m` and ids re-nested to match.
+  `{ a, b, c }`, with tag `x.a.m` for `a.m`.
 
 The tests compare each with the actor's own client.
 

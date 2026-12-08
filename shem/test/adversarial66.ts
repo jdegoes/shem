@@ -28,7 +28,7 @@ const adv1 = check("ADV66-1 a part typed never by an empty union is no stream: i
   const got = yield* Effect.gen(function* () {
     const e = Fn.client(E66)
     const r = Fn.client(R66)
-    const d = yield* Actor.client(D66)()
+    const d = Actor.client(D66)()
     yield* e.trigger()
     return [yield* e(), yield* r(), yield* d.go()]
   }).pipe(Effect.provide(ShemProvider.host(d66).pipe(Layer.provideMerge(Layer.mergeAll(e66, r66)), Layer.provideMerge(ShemProvider.memory))))

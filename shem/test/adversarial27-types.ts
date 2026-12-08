@@ -21,7 +21,7 @@ const app = Cli.app([A1], appEnv)
 export const cliAppLayerProvidesEverything = () => {
   const usesOthers = Effect.gen(function* () {
     const f = Fn.client(FNotInApp)
-    const o = yield* Actor.client(NotInApp)()
+    const o = Actor.client(NotInApp)()
     return (yield* f({ n: 1 })) + (yield* o.go())
   })
   // @ts-expect-error the application's Layer provides neither fnotinappu27 nor notinappu27

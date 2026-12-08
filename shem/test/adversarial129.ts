@@ -92,7 +92,7 @@ await check("ADV129-4 an actor's request: the function reads a key derived from 
   for (const [where, env] of platforms) {
     reset()
     const got = await run(env(), Effect.gen(function* () {
-      const c = yield* Actor.client(Asker)()
+      const c = Actor.client(Asker)()
       const a = yield* c.go().pipe(Idempotency.withIdempotencyKey("a-129"))
       const b = yield* c.go().pipe(Idempotency.withIdempotencyKey("b-129"))
       return [a, b]

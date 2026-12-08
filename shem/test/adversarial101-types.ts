@@ -29,7 +29,7 @@ enum Op101 { Get = "get", Put = "put" }
 export const enumMessageTag101 = () => {
   const E = Actor.define("enum101", { methods: { [Op101.Get]: { result: Schema.Number }, [Op101.Put]: { argument: { n: Schema.Number } } } })
   return Effect.gen(function* () {
-    const em = Actor.messageClient(E)(yield* Actor.client(E)())
+    const em = Actor.messageClient(E)(Actor.client(E)())
     const n: number = yield* em({ _tag: Op101.Get, argument: undefined })
     yield* em({ _tag: Op101.Put, argument: { n } })
   })

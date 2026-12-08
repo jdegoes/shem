@@ -150,5 +150,5 @@ const reduced112 = (first: boolean) => Actor.implement(P112)({
 // (a run of the first hole's corrected program, as the guide's own composition: for the record, never called)
 const fL112 = Fn.implement(F112)((n) => Effect.succeed(n))
 export const runUnionSameChild112 = () =>
-  Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(P112)(), (p) => p.go(true)), ShemProvider.host(unionSameChild112(true)).pipe(Layer.provide(fL112), Layer.provideMerge(ShemProvider.memory)))))
+  Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P112)().go(true), ShemProvider.host(unionSameChild112(true)).pipe(Layer.provide(fL112), Layer.provideMerge(ShemProvider.memory)))))
 void [manyKeyed112, reduced112]

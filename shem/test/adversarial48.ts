@@ -59,7 +59,7 @@ const adv2 = check("ADV48-2 Cluster: a function call still running when the prov
   const run = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
     slowLog.length = 0
     yield* (Effect.gen(function* () {
-      const c = yield* Actor.client(Boss)()
+      const c = Actor.client(Boss)()
       yield* c.go.trigger()
       yield* Effect.sleep("100 millis")   // the call is running when the scope ends
     }).pipe(Effect.provide(env)) as Effect.Effect<void>)

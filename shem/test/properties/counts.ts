@@ -140,21 +140,21 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     const ctx1 = yield* Layer.buildWithScope(env(), scope1)
     type Ctx = typeof ctx1
     const poke = (ctx: Ctx) => sender === "pcnte/"
-      ? Effect.provide(Effect.flatMap(Actor.client(E)(), (c) => c.poke()), ctx)
-      : Effect.provide(Effect.flatMap(Actor.client(P)(), (c) => c.poke()), ctx)
+      ? Effect.provide(Actor.client(E)().poke(), ctx)
+      : Effect.provide(Actor.client(P)().poke(), ctx)
     /** What the receiver heard, once it has heard the end (or after 3 s). */
     type Hear = (ctx: Ctx) => Effect.Effect<ReadonlyArray<number>, unknown>
     const polled = (read: (ctx: Ctx) => Effect.Effect<number, unknown>): Hear => (ctx) => Effect.gen(function* () {
       for (let t = 0; t < 3000; t += 50) { const v = yield* read(ctx); if (v !== -1) return [v]; yield* Effect.sleep(50) }
       return [-1]
     })
-    const rResult = polled((ctx) => Effect.provide(Effect.flatMap(Actor.client(R)(), (c) => c.result()), ctx))
-    const pResult = polled((ctx) => Effect.provide(Effect.flatMap(Actor.client(P)(), (c) => c.result()), ctx))
+    const rResult = polled((ctx) => Effect.provide(Actor.client(R)().result(), ctx))
+    const pResult = polled((ctx) => Effect.provide(Actor.client(P)().result(), ctx))
     const hear: Hear =
-      cs.direction === "callee emits to an actor caller" ? yield* Effect.as(Effect.provide(Effect.flatMap(Actor.client(R)(), (c) => c.go.trigger()), ctx1), rResult)
-      : cs.direction === "caller sends its actor request" ? yield* Effect.as(Effect.provide(Effect.flatMap(Actor.client(P)(), (c) => c.actor.trigger()), ctx1), pResult)
-      : cs.direction === "caller sends its function request" ? yield* Effect.as(Effect.provide(Effect.flatMap(Actor.client(P)(), (c) => c.fn.trigger()), ctx1), pResult)
-      : yield* Effect.map(Effect.provide(Effect.flatMap(Actor.client(E)(), (c) => c.watch.submit()), ctx1),
+      cs.direction === "callee emits to an actor caller" ? yield* Effect.as(Effect.provide(Actor.client(R)().go.trigger(), ctx1), rResult)
+      : cs.direction === "caller sends its actor request" ? yield* Effect.as(Effect.provide(Actor.client(P)().actor.trigger(), ctx1), pResult)
+      : cs.direction === "caller sends its function request" ? yield* Effect.as(Effect.provide(Actor.client(P)().fn.trigger(), ctx1), pResult)
+      : yield* Effect.map(Effect.provide(Actor.client(E)().watch.submit(), ctx1),
         (x): Hear => (ctx) => Effect.provide(Effect.timeout(Effect.flatMap(Invocation.attach(E)(x), (call) => Ch.runCollect(call)), "3 seconds"), ctx))
     // (the first element is sent and held by its receiver)
     yield* Effect.sleep(120)

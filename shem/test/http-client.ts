@@ -46,13 +46,13 @@ const program = Effect.gen(function* () {
   // the client: another program, with the remote endpoint as its provider
   const client = ShemProvider.remote({ actors: [Counter, Ticker] }).pipe(Layer.provideMerge(Http.provider("http://shem.test/", { fetch: fetchIt })))
   yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Counter)({ start: 10 })
+    const c = Actor.client(Counter)({ start: 10 })
     assert.equal(yield* c.next(), 11)
     yield* c.add({ by: 5 })
     assert.equal(yield* c.next(), 17)
     assert.equal(yield* Effect.flip(c.fail()), "nope")
     assert.equal((yield* c.at({ when: new Date(0) })).getTime(), 1)            // Dates through the Schemas
-    const t = yield* Actor.client(Ticker)()
+    const t = Actor.client(Ticker)()
     assert.deepEqual(Array.from(yield* Ch.runCollect(t.count({ to: 3 }))), [1, 2, 3])
     yield* c.next().pipe(Idempotency.withIdempotencyKey("k-7"))
     assert.equal(keys[keys.length - 1], "k-7")
@@ -80,11 +80,11 @@ const program = Effect.gen(function* () {
   const verified = Http.verified(Http.hmacSha256(signing))(handle)
   const signedClient = ShemProvider.remote({ actors: [Counter] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: (i, init) => verified(new Request(i as string, init)), headers: Http.signHmacSha256(signing) })))
-  assert.equal(yield* Effect.flatMap(Actor.client(Counter)({ start: 50 }), (c) => c.next()).pipe(Effect.provide(signedClient)), 51)
+  assert.equal(yield* Actor.client(Counter)({ start: 50 }).next().pipe(Effect.provide(signedClient)), 51)
   assert.equal((yield* Effect.promise(() => handle(new Request("http://x/counter/upsert%3A%7B%22start%22%3A50%7D/next", { method: "POST", body: "null" })))).status, 200)
   const htmlClient = ShemProvider.remote({ actors: [Ticker] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test", { fetch: async () => new Response("<html>ok</html>", { status: 200 }) })))
-  const bad = yield* Effect.exit(Effect.flatMap(Actor.client(Ticker)(), (t) => Ch.runCollect(t.count({ to: 1 }))).pipe(Effect.provide(htmlClient)))
+  const bad = yield* Effect.exit(Ch.runCollect(Actor.client(Ticker)().count({ to: 1 })).pipe(Effect.provide(htmlClient)))
   assert.ok(Exit.isFailure(bad) && String(bad.cause).includes("not NDJSON"))
   assert.throws(() => Http.hmacSha256({ header: "x", secret: "" }), /secret is empty/)
   ok("HC2 a signed provider reaches a verified endpoint; null is no argument; a stream that is not NDJSON says so")
@@ -95,7 +95,7 @@ const program = Effect.gen(function* () {
   assert.equal((yield* Effect.promise(() => api(new Request("http://x/hooks/counter/upsert%3A/next", { method: "POST" })))).status, 404)
   const mountedClient = ShemProvider.remote({ actors: [Ticker] }).pipe(Layer.provideMerge(
     Http.provider("http://shem.test/api", { fetch: (i, init) => { const r = new Request(i as string, init); keys.push(r.headers.get("idempotency-key")); return api(r) } })))
-  const ticks = yield* Effect.flatMap(Actor.client(Ticker)(), (t) => Ch.runCollect(t.count({ to: 2 }).pipe(Idempotency.withIdempotencyKey("s-1")))).pipe(Effect.provide(mountedClient))
+  const ticks = yield* Ch.runCollect(Actor.client(Ticker)().count({ to: 2 }).pipe(Idempotency.withIdempotencyKey("s-1"))).pipe(Effect.provide(mountedClient))
   assert.deepEqual([Array.from(ticks), keys[keys.length - 1]], [[1, 2], "s-1"])
   ok("HC3 a handler mounted under a prefix; a streaming call carries its idempotency key")
 

@@ -50,7 +50,7 @@ const adv1 = silently(Effect.gen(function* () {
   // (the turn that sets both timers, then the provider goes before they are due)
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    yield* Effect.provide(Effect.flatMap(Actor.client(A1)(), (c: any) => c.go.trigger()), ctx)
+    yield* Effect.provide(Actor.client(A1)().go.trigger(), ctx)
     yield* Effect.sleep(30)
   }))
   const stored = JSON.parse(m.get("~timers") ?? "[]") as Array<unknown>
@@ -58,7 +58,7 @@ const adv1 = silently(Effect.gen(function* () {
   const count = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
     yield* Effect.sleep(500)
-    return yield* Effect.provide(Effect.flatMap(Actor.client(A1)(), (c: any) => c.count()), ctx)
+    return yield* Effect.provide(Actor.client(A1)().count(), ctx)
   }))
   assert.equal(stored.length, 2, `the store kept ${stored.length} of the turn's 2 timers`)
   assert.equal(count, 1, "after a restart, the invocation waiting on the turn's two timers was never served")
@@ -97,7 +97,7 @@ const adv2 = silently(Effect.gen(function* () {
   }
   const got = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build((ShemProvider.host as any)(a2).pipe(Layer.provide(f2), Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>)
-    const answer = yield* Effect.provide(Effect.flatMap(Actor.client(A2)(), (c: any) => c.go()), ctx)
+    const answer = yield* Effect.provide(Actor.client(A2)().go(), ctx)
     yield* Effect.sleep(400)
     return answer
   }))
@@ -129,12 +129,12 @@ const adv3 = silently(Effect.gen(function* () {
   // (the function call starts, then the provider goes before it answers)
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    yield* Effect.provide(Effect.flatMap(Actor.client(A3)(), (c: any) => c.go.trigger()), ctx)
+    yield* Effect.provide(Actor.client(A3)().go.trigger(), ctx)
     yield* Effect.sleep(30)
   }))
   const count = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = (yield* Effect.provide(Actor.client(A3)(), ctx)) as any
+    const c = (Actor.client(A3)()) as any
     yield* Effect.provide(c.count(), ctx)
     yield* Effect.sleep(400)
     return yield* Effect.provide(c.count(), ctx)
@@ -174,10 +174,10 @@ const adv4 = silently(Effect.gen(function* () {
   const env = () => (ShemProvider.host as any)(a4, b4).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const a = (yield* Effect.provide(Actor.client(A4)(), ctx)) as any
+    const a = (Actor.client(A4)()) as any
     yield* Effect.provide(a.go.trigger(), ctx)
     yield* Effect.sleep(50)
-    const b = (yield* Effect.provide(Actor.client(B4)(), ctx)) as any
+    const b = (Actor.client(B4)()) as any
     assert.equal(yield* Effect.provide(b.open(), ctx), 1, "the control: B serves the request")
     state.dieAfterA = true
     yield* Effect.exit(Effect.timeout(Effect.provide(a.cut(), ctx), "1 second"))
@@ -186,7 +186,7 @@ const adv4 = silently(Effect.gen(function* () {
   const open = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
     yield* Effect.sleep(300)
-    const b = (yield* Effect.provide(Actor.client(B4)(), ctx)) as any
+    const b = (Actor.client(B4)()) as any
     return yield* Effect.provide(b.open(), ctx)
   }))
   assert.equal(open, 0, "after a restart, B still serves the request its caller interrupted just before the process ended")
@@ -218,7 +218,7 @@ const adv5 = silently(Effect.gen(function* () {
   const env = () => (ShemProvider.host as any)(a5, b5).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    yield* Effect.provide(Effect.flatMap(Actor.client(A5)(), (c: any) => c.go.submit()), ctx)
+    yield* Effect.provide(Actor.client(A5)().go.submit(), ctx)
     yield* Effect.sleep(50)
   }))
   assert.ok(state.dead, "the control: the process died at the turn's ~forgotten write")
@@ -226,7 +226,7 @@ const adv5 = silently(Effect.gen(function* () {
   const log = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
     yield* Effect.sleep(200)
-    return yield* Effect.provide(Effect.flatMap(Actor.client(B5)(), (c: any) => c.log()), ctx)
+    return yield* Effect.provide(Actor.client(B5)().log(), ctx)
   }))
   assert.deepEqual(log, ["once"], "after a restart, the forgotten request of a turn never saved was applied as well as the re-run turn's")
 }))
@@ -251,7 +251,7 @@ const adv6 = silently(Effect.gen(function* () {
   }
   const log = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build((ShemProvider.host as any)(b6).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>)
-    const c = (yield* Effect.provide(Actor.client(B6)(), ctx)) as any
+    const c = (Actor.client(B6)()) as any
     yield* Effect.provide(c.log(), ctx)
     state.armed = true
     yield* Effect.provide(c.note.trigger({ s: "triggered" }), ctx)

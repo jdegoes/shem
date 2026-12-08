@@ -27,7 +27,7 @@ const onCluster = <A, E, R>(l: Layer.Layer<A, E, R>) => l.pipe(Layer.provideMerg
 const Plain = Actor.define("plain3", { methods: { get: { result: Schema.Number } } })
 const plain = Actor.implement(Plain)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const ghost = Effect.gen(function* () {
-  const exit = yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.attach(Plain)({ actor: "plain3", key: "bogus" }), (c) => c.get()), "1 second"))
+  const exit = yield* Effect.exit(Effect.timeout(Actor.attach(Plain)({ actor: "plain3", key: "bogus" }).get(), "1 second"))
   return exit
 })
 const adv33 = check("ADV3-3 Cluster: an id that names no actor fails, as on memory", Effect.gen(function* () {
@@ -47,7 +47,7 @@ const frag = Actor.implement(Frag)({
   init: ({ start }) => { if (start < 0) throw new Error("negative start"); return start },
   methods: { get: ({ state, succeed }) => [succeed(state)] }
 })
-const fragCall = Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Frag)({ start: -1 }), (c) => c.get()), "1 second"))
+const fragCall = Effect.exit(Effect.timeout(Actor.client(Frag)({ start: -1 }).get(), "1 second"))
 const adv34 = check("ADV3-4 Cluster: a call to an actor whose init throws fails, as on memory", Effect.gen(function* () {
   const onMemory = yield* (fragCall.pipe(Effect.provide(ShemProvider.host(frag).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<Exit.Exit<number, unknown>>)
   assert.ok(Exit.isFailure(onMemory) && !String(onMemory).includes("Timeout"), `memory: ${String(onMemory)}`)

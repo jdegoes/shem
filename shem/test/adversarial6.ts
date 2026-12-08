@@ -37,7 +37,7 @@ const machine1 = Actor.implement(Machine1)({
   methods: { go: ({ client, enter }) => [client(Hang1)({ tag: "c" }), enter("m", "a", { tag: "a1" })] }
 })
 const adv61 = check("ADV6-1 re-entering a request mode before its request opened runs the latest Enter's request", Effect.gen(function* () {
-  const c = yield* Actor.client(Machine1)()
+  const c = Actor.client(Machine1)()
   yield* c.go()
   yield* Effect.sleep("30 millis")
   const running = log1.filter((l) => l.startsWith("started ")).map((l) => l.slice(8)).filter((t) => !log1.includes(`interrupted ${t}`))
@@ -67,7 +67,7 @@ const approver2 = Actor.implement(Approver2)({
   }
 } as never)
 const adv62 = check("ADV6-2 succeedFor from a mode ends the invocation the actor serves", Effect.gen(function* () {
-  const c = yield* Actor.client(Approver2)()
+  const c = Actor.client(Approver2)()
   const fiber = yield* Effect.forkChild(c.approve())
   yield* Effect.sleep("20 millis")
   yield* c.decide()
@@ -99,7 +99,7 @@ const stopper3 = Actor.implement(Stopper3)({
   }
 } as never)
 const adv63 = check("ADV6-3 interrupt from a mode stops a request the actor made", Effect.gen(function* () {
-  const c = yield* Actor.client(Stopper3)()
+  const c = Actor.client(Stopper3)()
   yield* (c as any).go()
   yield* Effect.sleep("20 millis")
   yield* (c as any).stop()

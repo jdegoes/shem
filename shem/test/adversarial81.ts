@@ -37,7 +37,7 @@ const slotted = (slot: string) => {
     }
   })
   return Effect.gen(function* () {
-    const c = yield* Actor.client(D)()
+    const c = Actor.client(D)()
     return yield* Effect.exit(c.go())
   }).pipe(Effect.provide(ShemProvider.host(impl).pipe(Layer.provide(Layer.mergeAll(up81, slow81)), Layer.provideMerge(ShemProvider.memory))))
 }
@@ -61,7 +61,7 @@ const adv2 = check("ADV81-2 a method named like an Object.prototype member can b
       impl = Actor.implement(D)({ methods: { [m]: Child.invocation((D.methods as any)[m], { on: { start: ({ succeed }: any) => [succeed(7)] } } as never) } } as never)
     } catch (e) { assert.fail(`method ${m}: refused when built: ${e instanceof Error ? e.message : String(e)}`) }
     const r = yield* Effect.gen(function* () {
-      const c: any = yield* Actor.client(D)()
+      const c: any = Actor.client(D)()
       return yield* (c[m]() as Effect.Effect<number>)
     }).pipe(Effect.provide(ShemProvider.host(impl).pipe(Layer.provideMerge(ShemProvider.memory))))
     assert.equal(r, 7, `method ${m}`)
@@ -93,7 +93,7 @@ const adv3 = check("ADV81-3 a mode's end its Schema refuses: memory and TestRunt
   const line = (h: { id: string }) => rt.inbox.find((x) => x.startsWith(h.id))?.slice(h.id.length + 1)
   const onRt = { go: line(g), log: line(l) }
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Enc81)()
+    const c = Actor.client(Enc81)()
     const go = yield* Effect.exit(c.go())
     yield* Effect.sleep("30 millis")
     const log = yield* c.log()

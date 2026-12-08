@@ -54,10 +54,10 @@ const twice = <A, B>(first: Effect.Effect<A, unknown, any>, then: (a: A) => Effe
 
 await check("ADV123-1 SQLite: a forgotten request a triggered actor sent arrives after its provider stops, the sender never used again", async () => {
   const held = await twice(
-    Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.poke.trigger({ n: 7 })),
+    Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }),
     () => Effect.gen(function* () {
       let n = -1
-      for (let i = 0; i < 20 && n !== 7; i++) { yield* Effect.sleep("50 millis"); n = yield* Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()) }
+      for (let i = 0; i < 20 && n !== 7; i++) { yield* Effect.sleep("50 millis"); n = yield* Actor.client(Note)({ r: "n" }).get() }
       return n
     }))
   if (held !== 7) throw new Error(`the note holds ${held}`)
@@ -65,17 +65,17 @@ await check("ADV123-1 SQLite: a forgotten request a triggered actor sent arrives
 
 await check("ADV123-1 SQLite: a receipt ends after its provider stops right after submit answers", async () => {
   const ended = await twice(
-    Effect.flatMap(Actor.client(Counter)({ r: "s" }), (c) => c.add.submit({ by: 5 })),
+    Actor.client(Counter)({ r: "s" }).add.submit({ by: 5 }),
     (receipt) => Effect.timeout(Effect.flatMap(Invocation.attach(Counter)(receipt), (call) => call), "5 seconds"))
   if (ended !== 5) throw new Error(`the receipt ended with ${ended}`)
 })
 
 await check("ADV123-2 SQLite: a scheduled call acknowledged right before its provider stops is applied after", async () => {
   const held = await twice(
-    Effect.flatMap(Actor.client(Note)({ r: "sched" }), (c) => c.note.schedule(new Date(Date.now() + 300), { n: 3 })),
+    Actor.client(Note)({ r: "sched" }).note.schedule(new Date(Date.now() + 300), { n: 3 }),
     () => Effect.gen(function* () {
       let n = -1
-      for (let i = 0; i < 40 && n !== 3; i++) { yield* Effect.sleep("50 millis"); n = yield* Effect.flatMap(Actor.client(Note)({ r: "sched" }), (c) => c.get()) }
+      for (let i = 0; i < 40 && n !== 3; i++) { yield* Effect.sleep("50 millis"); n = yield* Actor.client(Note)({ r: "sched" }).get() }
       return n
     }))
   if (held !== 3) throw new Error(`the note holds ${held}`)

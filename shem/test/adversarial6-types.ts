@@ -31,7 +31,7 @@ export const sameSignatureOtherSpelling = () => {
   // rejects a correct program: an omitted result is void
   const c: Effect.Effect<void> = Effect.provide(Fn.client(Ping)(), Fn.implement(PingVoid)(() => Effect.void))
   // rejects a correct program: AcctDoc's get is Acct's, documented
-  const d: Effect.Effect<unknown> = Effect.provide(Actor.client(Acct)(), ShemProvider.host(acctDoc).pipe(Layer.provideMerge(ShemProvider.memory)))
+  const d: Effect.Effect<unknown> = Effect.provide(Actor.client(Acct)().get(), ShemProvider.host(acctDoc).pipe(Layer.provideMerge(ShemProvider.memory)))
   return [a, b, c, d]
 }
 
@@ -132,7 +132,7 @@ export const twoImplementationsOneType = () => {
   // (decision 191: hosting a type twice is a requirement no Layer provides, so the error is where it runs)
   const env = ShemProvider.host(s1, s2)
   // @ts-expect-error one actor type, two implementations: only s1 is hosted, yet S2 is "available"
-  const run: Effect.Effect<string, never, ShemProvider.ShemProvider> = Effect.provide(Effect.flatMap(Actor.client(S2)(), (c) => c.m()), env)
+  const run: Effect.Effect<string, never, ShemProvider.ShemProvider> = Effect.provide(Actor.client(S2)().m(), env)
   return run
 }
 

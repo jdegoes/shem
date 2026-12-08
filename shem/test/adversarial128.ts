@@ -49,7 +49,7 @@ const caller = Actor.implement(Caller)({
 })
 
 await check("ADV128-1 an actor's child calling a function through a twin definition: the callee hears its argument and each element as its own strings, the caller its yields as its numbers", async () => {
-  for (const [where, platform] of platforms) expect(where, await Effect.runPromise(Effect.flatMap(Actor.client(Caller)(), (c) => c.go()).pipe(
+  for (const [where, platform] of platforms) expect(where, await Effect.runPromise(Actor.client(Caller)().go().pipe(
     Effect.timeout("5 seconds"), Effect.provide(ShemProvider.host(caller).pipe(Layer.provide(ShemProvider.remote({ functions: [Sent] })),
       Layer.provide(ShemProvider.publish(Heard)), Layer.provide(heard), Layer.provideMerge(platform), Layer.provide(Logger.layer([])))))),
   `y:number 9;r:string "9";string "1";`)
@@ -81,7 +81,7 @@ const maker = Actor.implement(Maker)({
     })
   }
 })
-const runMaker = (platform: Layer.Layer<ShemProvider.ShemProvider>, m: "up" | "cr") => Effect.runPromise(Effect.flatMap(Actor.client(Maker)(), (c) => m === "up" ? c.up() : c.cr()).pipe(
+const runMaker = (platform: Layer.Layer<ShemProvider.ShemProvider>, m: "up" | "cr") => Effect.runPromise(Effect.suspend(() => { const c = Actor.client(Maker)(); return m === "up" ? c.up() : c.cr() }).pipe(
   Effect.timeout("5 seconds"), Effect.provide(ShemProvider.host(maker).pipe(Layer.provide(ShemProvider.remote({ actors: [Asked] })),
     Layer.provideMerge(ShemProvider.host(made)), Layer.provideMerge(platform), Layer.provide(Logger.layer([]))))))
 
@@ -100,7 +100,7 @@ const tw = Actor.implement(Tw)({
 })
 await check("ADV128-4 a streaming method submitted through a twin definition and attached by its receipt: the callee reads the caller's argument as its string, the caller its yields and result as its numbers", async () => {
   for (const [where, platform] of platforms) expect(where, await Effect.runPromise(Effect.gen(function* () {
-    const receipt = yield* (yield* Actor.client(TwK)()).go.submit(4)
+    const receipt = yield* Actor.client(TwK)().go.submit(4)
     const els: Array<unknown> = []
     const r = yield* Ch.runForEach(yield* Invocation.attach(TwK)(receipt), (e) => Effect.sync(() => { els.push(e) }))
     return JSON.stringify([els, r])

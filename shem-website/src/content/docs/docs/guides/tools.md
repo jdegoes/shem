@@ -31,6 +31,29 @@ ShemProvider.host(Harness.native({ tools: [Price] }))
   .pipe(Layer.provide(Layer.mergeAll(Model.languageModel, price)))
 ```
 
+## Clients as tools
+
+A [client](/docs/concepts/clients/) carries its Schemas, so it becomes a
+tool once it has a name. A composite counts too. A model's tools are a
+namespace, so the name is required:
+
+```ts
+const quote = Fn.andThen(Fn.client(Parse), Fn.client(Price))
+const quoteTool = Fn.tool(quote,
+  { name: "quote", description: "Price an order." })
+const ai = Fn.toolkit(quoteTool, Price)   // handlers need Parse and Price
+```
+
+The tool's Schemas are the client's. Its description is the one given,
+or else the client's. A call to the tool is a call of the client, and
+the handlers need what the client's calls need.
+
+A client tool is virtual, so `Fn.toolkit` and `Mcp.serve` take it but
+`Harness.native` does not. A native harness is a durable actor, and its
+turns call functions by address so that each request can be logged and
+replayed. To give it a composite, materialize the composite first,
+`Fn.implement(Quote)(quote)`, and list `Quote`.
+
 ## Methods as tools
 
 An actor's method is a tool only through `Actor.tool`, which names the
@@ -49,9 +72,10 @@ answers one value as tools; `{ exclude: [...] }` leaves some out.
 
 ## `Fn.toolkit` for Effect AI
 
-`Fn.toolkit(...tools)` builds an Effect AI toolkit from the same list.
-It calls each method tool's actor itself, so it takes only bound method
-tools (`{ to }`), and its handlers need that actor type available.
+`Fn.toolkit(...tools)` builds an Effect AI toolkit from the same list,
+with client tools added. It calls each method tool's actor itself, so
+it takes only bound method tools (`{ to }`), and its handlers need that
+actor type available.
 
 ## Rules for a tool list
 
@@ -100,9 +124,10 @@ gives.
 
 ## Serving Shem functions over MCP
 
-`Mcp.serve(...functions)` serves Shem functions as tools of the MCP server
-in context (Effect AI's `McpServer`). It needs each function's
-implementation, like any caller does:
+`Mcp.serve(...functions)` serves Shem functions, and client tools
+(`Fn.tool`), as tools of the MCP server in context (Effect AI's
+`McpServer`). It needs each function's implementation, as any caller
+does:
 
 ```ts
 const tools = Mcp.serve(Price, Lint).pipe(Layer.provide(Layer.merge(price, lint)))

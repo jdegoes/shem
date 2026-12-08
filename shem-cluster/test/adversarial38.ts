@@ -50,7 +50,7 @@ const adv381 = check("ADV38-1 Cluster: a creation through a provider whose scope
   const id = started.value
   yield* Effect.sleep("200 millis")
   const after = yield* (Effect.gen(function* () {
-    return kind(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.attach(C1)(id as Actor.Id<"c381">), (a) => a.get()), "2 seconds")))
+    return kind(yield* Effect.exit(Effect.timeout(Actor.attach(C1)(id as Actor.Id<"c381">).get(), "2 seconds")))
   }).pipe(Effect.provide(boot())) as Effect.Effect<unknown>)
   assert.deepEqual({ stored: [...disk.saved.keys()].filter((k) => k.includes(id.key)), after }, { stored: [], after: "died" })
 }) as never)

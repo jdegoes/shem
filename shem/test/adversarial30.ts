@@ -31,7 +31,7 @@ const acc1 = Actor.implement(Acc1)({
 })
 const adv301 = check("ADV30-1 a one-turn method whose void result Schema is annotated ends by itself, as with Schema.Void (memory and TestRuntime)", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Acc1)()
+    const c = Actor.client(Acc1)()
     return outcome(yield* Effect.exit(Effect.timeout(c.add(2), "1 second")))
   }).pipe(Effect.provide(ShemProvider.host(acc1).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(acc1)
@@ -52,8 +52,8 @@ const half2 = Actor.implement(Half2)({
 // persistent provider refuses it on every reach as memory does, not once and then starts it)
 const adv302 = check("ADV30-2 persistent: an actor whose initial state does not encode is refused on every reach, as on memory (not refused once, then started)", Effect.gen(function* () {
   const run = Effect.gen(function* () {
-    const first = outcome(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Half2)(), (c) => c.set(1)), "1 second")))
-    const second = outcome(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Half2)(), (c) => c.set(2)), "1 second")))
+    const first = outcome(yield* Effect.exit(Effect.timeout(Actor.client(Half2)().set(1), "1 second")))
+    const second = outcome(yield* Effect.exit(Effect.timeout(Actor.client(Half2)().set(2), "1 second")))
     return { first, second }
   })
   const onMemory = yield* run.pipe(Effect.provide(ShemProvider.host(half2).pipe(Layer.provideMerge(ShemProvider.memory))))

@@ -35,7 +35,7 @@ const linked1 = Actor.implement(Linked1)({
 })
 const adv261 = check("ADV26-1 TestRuntime: a start that throws in a linked child's opening turn still starts the actor (its one-turn methods answer), as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Linked1)()
+    const c = Actor.client(Linked1)()
     return yield* Effect.exit(Effect.timeout(c.ok(), "1 second"))
   }).pipe(Effect.provide(ShemProvider.host(linked1).pipe(Layer.provide(Fn.implement(Echo1)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(linked1).provide(Echo1, (n) => ({ ok: true, result: n }))
@@ -64,10 +64,10 @@ const caller2 = Actor.implement(Caller2)({
 })
 const adv262 = check("ADV26-2 TestRuntime: a request whose opening turn crashes at the actor's root is ended at its callee, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Caller2)()
+    const c = Actor.client(Caller2)()
     yield* c.go()
     yield* Effect.sleep("100 millis")
-    const s = yield* Actor.client(Svc2)()
+    const s = Actor.client(Svc2)()
     return yield* Effect.timeout(s.count(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(caller2).pipe(Layer.provideMerge(ShemProvider.host(svc2)), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(caller2).register(svc2)
@@ -101,7 +101,7 @@ const self3 = Actor.implement(Self3)({
 })
 const adv263 = check("ADV26-3 memory (ActorHost) and TestRuntime: interrupting an invocation that called its own actor's method ends that self-call at the callee", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Self3)()
+    const c = Actor.client(Self3)()
     const f = yield* Effect.forkChild(c.go())
     yield* Effect.sleep("100 millis")
     const before = yield* Effect.timeout(c.count(), "1 second")
@@ -130,7 +130,7 @@ const row4 = { name: "ann", password: "hunter2" }
 const users4 = Actor.implement(Users4)({ methods: { get: ({ succeed }) => [succeed(row4)] } })
 const adv264 = check("ADV26-4 TestRuntime: a method's result reaches its caller through its Schema (an undeclared key is dropped), as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Users4)()
+    const c = Actor.client(Users4)()
     return yield* Effect.timeout(c.get(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(users4).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(users4)
@@ -149,7 +149,7 @@ const sink5 = Actor.implement(Sink5)({
 const adv265 = check("ADV26-5 TestRuntime: an element a client sends reaches the method through its Schema (an undeclared key is dropped), as on memory", Effect.gen(function* () {
   const el = { n: 1, extra: true }
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Sink5)()
+    const c = Actor.client(Sink5)()
     const pull = yield* Ch.toPull(Ch.pipeTo(Ch.fromIterable([el]), c.put() as never))
     return yield* Effect.timeout(Effect.flip(Effect.forever(pull)), "1 second")
   }).pipe(Effect.scoped, Effect.provide(ShemProvider.host(sink5).pipe(Layer.provideMerge(ShemProvider.memory))))
@@ -184,7 +184,7 @@ const self6 = Actor.implement(Self6)({
 })
 const adv266 = check("ADV26-6 memory (ActorHost): a method an actor calls on itself yields its elements to the calling node", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Self6)()
+    const c = Actor.client(Self6)()
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(self6).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(self6)
@@ -215,7 +215,7 @@ const self7 = Actor.implement(Self7)({
 })
 const adv267 = check("ADV26-7 TestRuntime: an element a node sends on a self-call reaches the callee, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Self7)()
+    const c = Actor.client(Self7)()
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(self7).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(self7)

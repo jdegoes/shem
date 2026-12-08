@@ -510,7 +510,7 @@ const endToEndOf = (g: G) => Effect.gen(function* () {
   const native = ShemProvider.host(Harness.native({ workspaceTools: false, maxTurns: 2 })).pipe(Layer.provide(model), Layer.provideMerge(ShemProvider.memory))
   const nexit = yield* Effect.exit(Effect.timeout(Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
-    return yield* (Harness.structured(h, s as never)("go") as Effect.Effect<{ data: unknown }, unknown>)
+    return yield* (Harness.structured(h, s as never)("go") as unknown as Effect.Effect<{ data: unknown }, unknown>)
   }).pipe(Effect.provide(native as Layer.Layer<any>), Effect.scoped) as Effect.Effect<{ data: unknown }, unknown>, "10 seconds"))
   if (shownWrong) return at("native: the finish tool the model is given", shownWrong)
   if (Exit.isFailure(nexit)) return at("native: Harness.structured failed", first(nexit.cause))
@@ -534,7 +534,7 @@ const endToEndOf = (g: G) => Effect.gen(function* () {
     Layer.provide(Layer.merge(ClaudeAgent.layer(query), ClaudeAgent.memorySessions)), Layer.provideMerge(ShemProvider.memory))
   const cexit = yield* Effect.exit(Effect.timeout(Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
-    return yield* (Harness.structured(h, s as never)("go") as Effect.Effect<{ data: unknown }, unknown>)
+    return yield* (Harness.structured(h, s as never)("go") as unknown as Effect.Effect<{ data: unknown }, unknown>)
   }).pipe(Effect.provide(claude as Layer.Layer<any>), Effect.scoped) as Effect.Effect<{ data: unknown }, unknown>, "10 seconds"))
   if (formatWrong) return at("ClaudeAgent: the outputFormat the SDK is given", formatWrong)
   if (Exit.isFailure(cexit)) return at("ClaudeAgent: Harness.structured failed", first(cexit.cause))

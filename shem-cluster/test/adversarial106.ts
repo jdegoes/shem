@@ -63,11 +63,11 @@ const adv6 = check("ADV106-6 Cluster: an actor's stream reaches its caller's end
   const results: Array<string> = []
   for (let i = 0; i < 3; i++) {
     const r = `adv106-${i}-${Date.now()}`
-    yield* cl.inCtx(Effect.flatMap(Actor.client(Parent)({ r }), (p) => p.go.trigger()))
+    yield* cl.inCtx(Actor.client(Parent)({ r }).go.trigger())
     yield* cl.restart   // (while the elements are on their way)
     let heard: ReadonlyArray<string> = []
     const t0 = Date.now()
-    for (let t = 0; t < 3000 && heard.length === 0; t++) { heard = (yield* cl.inCtx(Effect.flatMap(Actor.client(Parent)({ r }), (p) => p.heard()))) as ReadonlyArray<string>; if (heard.length === 0) yield* Effect.sleep("10 millis") }
+    for (let t = 0; t < 3000 && heard.length === 0; t++) { heard = (yield* cl.inCtx(Actor.client(Parent)({ r }).heard())) as ReadonlyArray<string>; if (heard.length === 0) yield* Effect.sleep("10 millis") }
     results.push(heard.join(" | "))
     if (process.env.ADV106_DEBUG) console.error(`# run ${i}: heard after ${Date.now() - t0} ms`)
   }

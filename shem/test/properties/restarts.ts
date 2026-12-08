@@ -58,7 +58,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
-import { elementOf, fail, finish, property, runs, show } from "./common.js"
+import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -378,13 +378,13 @@ const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Run> => quiet(Effect.g
   const build = () => Layer.buildWithScope(app.pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>, scope)
   let ctx = yield* build()
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  const ca = () => inCtx(Actor.client(A)()) as Effect.Effect<any, unknown>
+  const ca = () => Effect.succeed(inContext(Actor.client(A)(), inCtx)) as Effect.Effect<any, unknown>
   const d: Driver = {
     go: (p) => Effect.flatMap(ca(), (x) => x.go.trigger(p)) as Effect.Effect<void>,
     status: () => Effect.flatMap(ca(), (x) => inCtx(x.status())) as never,
     stopAll: () => Effect.flatMap(ca(), (x) => inCtx(x.stopAll())) as never,
     log: () => Effect.flatMap(ca(), (x) => inCtx(x.log())) as never,
-    sink: () => Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())) as never,
+    sink: () => inCtx(Actor.client(Sink)().log()) as never,
     wait: (ms) => Effect.sleep(ms),
     ...(sqlite ? { restart: Effect.gen(function* () {
       // (counted: a restart while A serves invocations, cutting off what they wait on)

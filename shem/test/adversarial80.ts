@@ -30,7 +30,7 @@ const tally80 = Actor.implement(Tally80)({
   }
 })
 const adv1 = check("ADV80-1 memory: a reaction with a key other than state and do is a defect, its turn undone", Effect.gen(function* () {
-  const c = yield* Actor.client(Tally80)()
+  const c = Actor.client(Tally80)()
   const bumped = yield* Effect.exit(c.bump())
   assert.ok(Exit.isFailure(bumped) && Exit.hasInterrupts(bumped), `bump: ${String(bumped)}`)
   assert.equal(yield* c.value(), 0, "the misspelled reaction's state was kept")

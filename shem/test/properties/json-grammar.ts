@@ -449,7 +449,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
     const ctx = yield* Layer.build(app as Layer.Layer<never>)
     const inApp = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, ctx) as Effect.Effect<A, E>
     const fc = calledIn(inApp, Fn.client(F)) as unknown as (a: unknown) => Effect.Effect<unknown>
-    const ac = (yield* inApp(Actor.client(D)())) as unknown as Record<string, (a?: unknown) => Effect.Effect<unknown>>
+    const ac = Actor.client(D)() as unknown as Record<string, (a?: unknown) => Effect.Effect<unknown>>
     yield* path("memory fn call", () => inApp(fc(v)))
     yield* path("memory method call", () => inApp(ac.put!(v)))
     yield* path("memory state", () => inApp(ac.get!()))
@@ -470,7 +470,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
       const rctx = yield* Layer.build(remote as unknown as Layer.Layer<never>)
       const inRemote = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, rctx) as Effect.Effect<A, E>
       const rf = calledIn(inRemote, Fn.client(F)) as unknown as (a: unknown) => Effect.Effect<unknown>
-      const rc = (yield* inRemote(Actor.client(D)())) as unknown as Record<string, (a?: unknown) => Effect.Effect<unknown>>
+      const rc = Actor.client(D)() as unknown as Record<string, (a?: unknown) => Effect.Effect<unknown>>
       yield* path("Http.provider fn", () => inRemote(rf(v)))
       yield* path("Http.provider method", () => inRemote(rc.put!(v)))
     }))
@@ -502,8 +502,8 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
   // SQLite: the state, read back after a restart
   const file = join(mkdtempSync(join(scratch, "shem-json-grammar-")), "shem.db")
   const env = () => ShemProvider.host(impl as never).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(file))) as Layer.Layer<never>
-  yield* path("SQLite method call", Effect.provide(Effect.flatMap(Actor.client(D)() as unknown as Effect.Effect<Record<string, (a?: unknown) => Effect.Effect<unknown>>>, (c) => Effect.suspend(() => c.put!(v))), env()))
-  yield* path("SQLite state after a restart", Effect.provide(Effect.flatMap(Actor.client(D)() as unknown as Effect.Effect<Record<string, (a?: unknown) => Effect.Effect<unknown>>>, (c) => c.get!()), env()))
+  yield* path("SQLite method call", Effect.provide((Actor.client(D)() as any).put(v), env()))
+  yield* path("SQLite state after a restart", Effect.provide((Actor.client(D)() as any).get(), env()))
 
   // TestRuntime: the argument as received, the state, and the state replayed from its log
   label = "TestRuntime"

@@ -46,7 +46,7 @@ const once = (long: number, restartAfter: number) => Effect.gen(function* () {
   yield* build()
   const body = Effect.gen(function* () {
     const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.provide(e, ctx!) as Effect.Effect<X, unknown>
-    const c = yield* inCtx(Actor.client(S)())
+    const c = Actor.client(S)()
     yield* inCtx(c.go.trigger(long))
     yield* Effect.sleep(restartAfter)
     yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); yield* build()

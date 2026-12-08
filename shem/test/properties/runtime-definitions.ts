@@ -205,7 +205,7 @@ const hosted = (a: Actor.AnyImplementation<any>, b: Actor.AnyImplementation<any>
   (ShemProvider.host(a, b) as unknown as Layer.Layer<any, never, ShemProvider.ShemProvider>).pipe(Layer.provideMerge(ShemProvider.memory))
 const runReqCase = (cs: ReqCase): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
   const requester = requesterOf(cs)
-  const memory = yield* Effect.flatMap(Actor.client(Requester)(), (c) => c.go()).pipe(
+  const memory = yield* Actor.client(Requester)().go().pipe(
     Effect.timeout("5 seconds"), Effect.provide(hosted(requester, callee)), Effect.exit)
   if (!Exit.isSuccess(memory)) return fail(`on memory the call failed: ${String(memory.cause).split("\n")[0]}`)
   const rt = new TestRuntime().register(requester).register(callee)
@@ -244,7 +244,7 @@ const creatorOf = (cs: CreateCase): Actor.AnyImplementation<typeof Creator> => {
 }
 const runCreateCase = (cs: CreateCase): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
   const creator = creatorOf(cs)
-  const memory = yield* Effect.flatMap(Actor.client(Creator)(), (c) => c.go()).pipe(
+  const memory = yield* Actor.client(Creator)().go().pipe(
     Effect.timeout("5 seconds"), Effect.provide(hosted(creator, made)), Effect.exit)
   if (!Exit.isSuccess(memory)) return fail(`on memory the call failed: ${String(memory.cause).split("\n")[0]}`)
   const rt = new TestRuntime().register(creator).register(made)

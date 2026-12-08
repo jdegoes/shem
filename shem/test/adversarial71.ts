@@ -42,7 +42,7 @@ const vu = Actor.implement(VU)({
 })
 const adv1 = check("ADV71-1 a one-turn method whose result is void | undefined (succeed takes no argument) ends by itself, as a void one", Effect.gen(function* () {
   const got = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(VU)()
+    const c = Actor.client(VU)()
     const ends = {
       v: (yield* Effect.exit(c.v({ n: 1 })))._tag,
       vu: (yield* Effect.exit(c.vu({ n: 2 })))._tag,
@@ -71,7 +71,7 @@ const adv2 = check("ADV71-2 a harness's unbound method tool bound to an actor of
     const vault = Actor.upsert(Vault71)()
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null, bindings: { approve: vault } })
     yield* Ch.runDrain(h.prompt({ text: "go" }))
-    return yield* (yield* Actor.client(Vault71)()).count()
+    return yield* Actor.client(Vault71)().count()
   }).pipe(Effect.provide(Layer.mergeAll(
     ShemProvider.host(Harness.native({ tools: [Actor.tool(Approver71.methods.approve)], workspaceTools: false })).pipe(Layer.provide(model71)),
     ShemProvider.host(approver71), ShemProvider.host(vault71)).pipe(Layer.provideMerge(ShemProvider.memory))))

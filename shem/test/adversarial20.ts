@@ -61,7 +61,7 @@ const adv202 = check("ADV20-2 keys holding / \\ a newline or a leading ~ reach t
   const fetchIt: typeof fetch = (input, init) => { const r = new Request(input as string, init); paths.push(new URL(r.url).pathname); return handle(r) }
   const client = ShemProvider.remote({ actors: [Named] }).pipe(Layer.provideMerge(Http.provider("http://shem.test/", { fetch: fetchIt })))
   for (const name of ["plain", "team/a", "a\\b", "line\nbreak", "~tilde"]) {
-    const got = yield* Effect.gen(function* () { return yield* (yield* Actor.client(Named)({ name })).name() }).pipe(Effect.provide(client))
+    const got = yield* Effect.gen(function* () { return yield* Actor.client(Named)({ name }).name() }).pipe(Effect.provide(client))
     assert.equal(got, name)
   }
   assert.ok(paths.every((p) => !/%2F|%5C|%0A/i.test(p)), `a key went in the path as is: ${paths.join(" ")}`)

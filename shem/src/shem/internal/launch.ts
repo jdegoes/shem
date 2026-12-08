@@ -635,20 +635,22 @@ export interface Receipt<Sg extends Signature = Signature> {
   readonly handle: string
   readonly _sig?: Sg
 }
-type Submit<Sg extends Signature, All = ArgumentsOfSigs<Sg>> = {
+type Submit<Sg extends Signature, All = ArgumentsOfSigs<Sg>, R = never> = {
   /** Start the invocation durably and return its receipt instead of awaiting it. */
-  readonly submit: (...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<Receipt<Sg>>
+  readonly submit: (...argument: ArgsAll<Sg["argument"], All>) => Effect.Effect<Receipt<Sg>, never, R>
 }
-type MethodCall<Sg extends Signature, All = ArgumentsOfSigs<Sg>> = ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg>) & Triggers<Sg, All> & Submit<Sg, All>
-/** A running actor's client (method form): one call per method, each with
- *  `trigger` and `schedule`. `Actor.idOf(client)` gives its id;
- *  `Actor.messageClient(D)(client)` its message form. */
+type MethodCall<Sg extends Signature, All = ArgumentsOfSigs<Sg>, R = never> = ((...argument: ArgsAll<Sg["argument"], All>) => Call<Sg, R>) & Triggers<Sg, All, R> & Submit<Sg, All, R>
+/** What an actor client's calls need: the provider, and the actor available (hosted here, or reached). */
+export type ClientNeeds<D> = ShemProvider | ActorAvailableOf<D>
+/** An actor's client (method form, decision 340): a value, one call per method, each with `trigger`, `schedule`
+ *  and `submit`; every call needs the provider and the actor (`Actor.ClientNeeds<D>`). `Actor.idOf(client)` gives
+ *  its id; `Actor.messageClient(D)(client)` its message form. */
 export type Client<D extends ActorDefinitionBase<any, any, any>> =
   // (only the methods every member of a union definition has: the one at runtime has no other)
-  { readonly [M in MessageOf<D> as M["_tag"] & SharedMethods<D>]: EachMethodCall<SignatureOfMessage<M>, ArgumentsOfSigs<SignatureOfMessage<Extract<MessageOf<D>, { readonly _tag: M["_tag"] }>>>> } & { readonly [ID]: ActorId<D["name"], D> }
+  { readonly [M in MessageOf<D> as M["_tag"] & SharedMethods<D>]: EachMethodCall<SignatureOfMessage<M>, ArgumentsOfSigs<SignatureOfMessage<Extract<MessageOf<D>, { readonly _tag: M["_tag"] }>>>, ClientNeeds<D>> } & { readonly [ID]: ActorId<D["name"], D> }
 type SharedMethods<D> = keyof (D extends ActorDefinitionBase<any, any, any> ? D["methods"] : never)
 // (a method two members of a union definition share is a union of calls: its argument must fit each)
-type EachMethodCall<Sg extends Signature, All> = Sg extends unknown ? MethodCall<Sg, All> : never
+type EachMethodCall<Sg extends Signature, All, R> = Sg extends unknown ? MethodCall<Sg, All, R> : never
 /** The id of the actor a client calls. */
 export const idOf = <D extends ActorDefinitionBase<any, any, any>>(client: Client<D>): ActorId<D["name"], D> => (client as unknown as { [k: symbol]: ActorId<D["name"], D> })[idSymbol]!
 const idSymbol = Symbol.for("shem/actor-id")
@@ -662,27 +664,52 @@ const printOf = (d: ActorDefinitionBase<any, any, any>) => { let p = prints.get(
 const sameDefinition = (evidence: ActorDefinitionBase<any, any, any>, d: ActorDefinitionBase<any, any, any>) => {
   if (evidence !== d && printOf(evidence) !== printOf(d)) throw new Error(`the actor ${d.name} available here was built from a different definition`)
 }
-/** Start (create or upsert) an actor of `d` and return its client. */
-const spawn = (d: ActorDefinitionBase<any, any, any>, how: { readonly create: unknown } | { readonly id: ActorId<string> }) =>
+/**
+ * An actor's client, a value (decision 347): each call starts the actor through the provider in its context
+ * (`start`: an upsert's created if absent, an existing one reached), once per provider, then sends. The id is known
+ * now; one that does not decode is a defect of each call.
+ */
+const clientOf = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, idError?: unknown, started?: { readonly provider: object; readonly id: ActorId<string> }) => {
+  type Sender = { readonly provider: Provider; readonly id: ActorId<string>; readonly send: (m: unknown) => unknown }
+  const senders = new WeakMap<object, Sender>()
+  const senderOf = (provider: Provider, at: ActorId<string>): Sender => {
+    const sender = { provider, id: at, send: provider.client(d, at) as unknown as (m: unknown) => unknown }
+    senders.set(provider, sender)
+    return sender
+  }
+  const sender: Effect.Effect<Sender, never, any> = Effect.gen(function* () {
+    if (idError !== undefined) return yield* Effect.die(idError)
+    const provider = yield* ShemProvider
+    const known = senders.get(provider)
+    if (known !== undefined) return known
+    sameDefinition((yield* actorKey(d.name)).definition, d) // the evidence: hosted here, or resolved elsewhere
+    return senderOf(provider, yield* provider.start(d.name, { id }))
+  })
+  const client: Record<string | symbol, unknown> = { [idSymbol]: id }
+  for (const [tag, m] of Object.entries(d.methods as Record<string, Definition<Signature>>)) {
+    const call = (argument?: unknown) => streams(m)
+      ? Ch.unwrap(Effect.map(sender, (s) => s.send({ _tag: tag, argument }) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>))
+      : Effect.flatMap(sender, (s) => s.send({ _tag: tag, argument }) as Effect.Effect<unknown, unknown>)
+    const submit = (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (key) =>
+      Effect.map(s.provider.submit(d, s.id, { _tag: tag, argument }, key), (handle) => ({ actor: s.id, method: tag, handle }))))
+    client[tag] = streams(m) ? Object.assign(call, { submit }) : Object.assign(call, {
+      submit,
+      // fire and forget, with the caller's idempotency key (or a fresh one)
+      trigger: (argument?: unknown) => Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, undefined, k))),
+      schedule: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(sender, (s) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => s.provider.trigger(d, s.id, { _tag: tag, argument }, at, k))))
+    })
+  }
+  if (started !== undefined) senderOf(started.provider as Provider, started.id)
+  return client
+}
+/** Create an actor of `d` and return its client. */
+const spawn = (d: ActorDefinitionBase<any, any, any>, argument: unknown) =>
   Effect.gen(function* () {
     const provider = yield* ShemProvider
     sameDefinition((yield* actorKey(d.name)).definition, d) // the evidence: hosted here, or resolved elsewhere
     // (a creation's argument encoded with this definition, the caller's, as its calls' arguments are)
-    const id = yield* provider.start(d.name, "create" in how ? { create: how.create, definition: d } : how)
-    const send = provider.client(d, id) as unknown as (m: unknown) => unknown
-    const client: Record<string | symbol, unknown> = { [idSymbol]: id }
-    for (const [tag, m] of Object.entries(d.methods as Record<string, Definition<Signature>>)) {
-      const call = (argument?: unknown) => send({ _tag: tag, argument })
-      const submit = (argument?: unknown) => Effect.flatMap(Effect.service(IdempotencyKey), (key) =>
-        Effect.map(provider.submit(d, id, { _tag: tag, argument }, key), (handle) => ({ actor: id, method: tag, handle })))
-      client[tag] = streams(m) ? Object.assign(call, { submit }) : Object.assign(call, {
-        submit,
-        // fire and forget, with the caller's idempotency key (or a fresh one)
-        trigger: (argument?: unknown) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => provider.trigger(d, id, { _tag: tag, argument }, undefined, k)),
-        schedule: (at: Date, argument?: unknown) => Effect.andThen(whenOf(`${d.name}.${tag}`, at), Effect.flatMap(Effect.service(IdempotencyKey), (k) => provider.trigger(d, id, { _tag: tag, argument }, at, k)))
-      })
-    }
-    return client
+    const id = yield* provider.start(d.name, { create: argument, definition: d })
+    return clientOf(d, id, undefined, { provider, id })
   })
 
 /** Creating actors of `D`: callable from Effect code (a fresh actor and its
@@ -698,31 +725,30 @@ export type Create<D extends ActorDefinitionBase<any, any, any>> = (D extends un
  */
 export const create = <D extends ActorDefinitionBase<any, any, any>>(d: D): Create<D> => {
   const def = createDefinition(d)
-  const f = (argument?: unknown) => spawn(d, { create: argument })
+  const f = (argument?: unknown) => spawn(d, argument)
   Object.defineProperty(f, "name", { value: def.name })
   return Object.assign(f, { kind: def.kind, owner: def.owner, description: def.description, schemas: def.schemas }) as never
 }
 
 /**
- * The client of the actor of `d` for this constructor argument (upsert,
- * Golem's `client.get`): `yield* Actor.client(Counter)({ start: 0 })`. The
- * same argument always reaches the same actor.
+ * The client of the actor of `d` for this constructor argument (upsert, Golem's `client.get`), a value:
+ * `Actor.client(Counter)({ start: 0 })`. The same argument always reaches the same actor; its first call creates it.
  */
 export const client = <D extends ActorDefinitionBase<any, any, any>>(d: D) =>
-  (...argument: ConstructorArgs<D>): Effect.Effect<Client<D>, never, ShemProvider | ActorAvailableOf<D>> =>
-    spawn(d, { id: upsertId(d, argument[0]) }) as never
+  (...argument: ConstructorArgs<D>): Client<D> =>
+    clientOf(d, upsertId(d, argument[0]) as ActorId<string>) as never
 
 /**
- * The client of an existing actor, by id (one created earlier, perhaps by
- * another process): `yield* Actor.attach(Counter)(id)`. Requires the
- * provider and `Actor.Available<D>`.
+ * The client of an existing actor, by id (one created earlier, perhaps by another process), a value:
+ * `Actor.attach(Counter)(id)`. Its calls need the provider and `Actor.Available<D>`.
  */
 // (none for a definition typed as a union: an id of one member would be called with the other's Schemas)
-export const attach = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, (id: ActorId<D["name"], unknown>) => Effect.Effect<Client<D>, never, ShemProvider | ActorAvailableOf<D> | UnionDefinition<D>>> =>
-  ((id: ActorId<D["name"], unknown>) =>
-    // an upsert key respelled canonically (an id built by hand, or decoded from elsewhere);
-    // one that does not decode is a defect
-    Effect.suspend(() => spawn(d, { id: canonicalId(d, id as ActorId<string>) }))) as never
+export const attach = <D extends ActorDefinitionBase<any, any, any>>(d: D): NotUnion<D, (id: ActorId<D["name"], unknown>) => Client<D>> =>
+  ((id: ActorId<D["name"], unknown>) => {
+    // an upsert key respelled canonically (an id built by hand, or decoded from elsewhere); one that does not
+    // decode is a defect of each call
+    try { return clientOf(d, canonicalId(d, id as ActorId<string>)) } catch (e) { return clientOf(d, id as ActorId<string>, e) }
+  }) as never
 
 /**
  * Re-attach to a submitted invocation by its receipt (from this process or a

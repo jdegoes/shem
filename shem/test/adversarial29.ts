@@ -22,7 +22,7 @@ const bad1 = Actor.implement(Bad1)({
   methods: { get: ({ state, succeed }) => [succeed(state)] }
 })
 const adv291 = check("ADV29-1 TestRuntime.messageClient: a call to an upsert actor whose init crashes ends interrupted, as on memory", Effect.gen(function* () {
-  const onMemory = yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Bad1)(), (c) => c.get()), "1 second")
+  const onMemory = yield* Effect.exit(Effect.timeout(Actor.client(Bad1)().get(), "1 second")
     .pipe(Effect.provide(ShemProvider.host(bad1).pipe(Layer.provideMerge(ShemProvider.memory)))))
   const rt = new TestRuntime().register(bad1)
   const mc = rt.messageClient(Bad1, Actor.upsert(Bad1)())
@@ -38,7 +38,7 @@ const quiet2 = Actor.implement(Quiet2)({
   methods: { get: ({ succeed }) => [succeed(7)] }
 })
 const adv292 = check("ADV29-2 memory: a method whose yields is an annotated Schema.Never answers as an Effect, as its type says", Effect.gen(function* () {
-  const c = yield* Actor.client(Quiet2)()
+  const c = Actor.client(Quiet2)()
   const r = yield* Effect.exit(Effect.timeout(c.get(), "1 second"))
   assert.equal(outcome(r), 7)
 }).pipe(Effect.provide(ShemProvider.host(quiet2).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
@@ -56,8 +56,8 @@ const fix3 = Actor.implement(Fix3)({
 // `init` that throws, on every provider and TestRuntime alike; the check is that they agree)
 const adv293 = check("ADV29-3 TestRuntime and memory agree on an actor whose initial state does not encode: refused, its calls not answered as if it ran", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const s = outcome(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Fix3)(), (c) => c.set(1)), "1 second")))
-    const g = outcome(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Fix3)(), (c) => c.get()), "1 second")))
+    const s = outcome(yield* Effect.exit(Effect.timeout(Actor.client(Fix3)().set(1), "1 second")))
+    const g = outcome(yield* Effect.exit(Effect.timeout(Actor.client(Fix3)().get(), "1 second")))
     return { set: s, get: g }
   }).pipe(Effect.provide(ShemProvider.host(fix3).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(fix3)

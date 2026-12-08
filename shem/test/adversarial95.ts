@@ -42,7 +42,7 @@ const adv1 = Effect.gen(function* () {
     Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })))
   const [viaFn, viaMethod] = yield* Effect.gen(function* () {
     const e = Fn.client(F as never) as any
-    const c = yield* (Actor.client(M) as any)()
+    const c = (Actor.client(M) as any)()
     return [yield* e({ b: "x" }) as Effect.Effect<string>, yield* c.m({ b: "x" }) as Effect.Effect<string>] as const
   }).pipe(Effect.provide(client as never)) as Effect.Effect<readonly [string, string]>
   assert.equal(direct, JSON.stringify({ b: "x" }), "the control: memory's direct call receives the value")

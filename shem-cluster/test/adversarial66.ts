@@ -87,9 +87,9 @@ const adv2 = check("ADV66-2 an id an actor created and answered is usable at onc
     yield* Effect.sleep("6 seconds")   // (both runners hold shards by then)
     const out: Array<number | string> = []
     for (let i = 0; i < 40; i++) {
-      const c = yield* Actor.client(Maker)({ k: i })
+      const c = Actor.client(Maker)({ k: i })
       const id = yield* ((c as any).go({ n: i }) as Effect.Effect<any>)
-      const r = yield* Effect.exit(Effect.flatMap(Actor.attach(Made)(id), (m: any) => m.get() as Effect.Effect<number>))
+      const r = yield* Effect.exit(Actor.attach(Made)(id).get() as Effect.Effect<number>)
       out.push(Exit.isSuccess(r) ? r.value : String(r.cause).split("\n")[0]!.slice(0, 80))
     }
     return out
@@ -125,7 +125,7 @@ const stepping = (m: any, emits: boolean) => Child.invocation(m, {
 } as never)
 const tick = Actor.implement(Tick)({ methods: { count: stepping(Tick.methods.count, true), wait: stepping(Tick.methods.wait, false) } } as never)
 const reattached = Effect.gen(function* () {
-  const c: any = yield* Actor.client(Tick)()
+  const c: any = Actor.client(Tick)()
   naps = 0
   const streamed = yield* Invocation.attach(Tick)(yield* c.count.submit({ to: 8, gap: 150 }))
   yield* Stream.runCollect(Stream.take(Stream.fromChannel(Ch.map(streamed as any, (x: number) => [x]) as never), 1))

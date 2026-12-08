@@ -42,7 +42,7 @@ const RU = which ? RA : RB
 export const remoteUnionActor = () => {
   const layer = ShemProvider.remote({ actors: [RU] })
   // @ts-expect-error the Layer resolves one of ra17 and rb17, not both
-  const both: Effect.Effect<unknown, ShemProvider.Unavailable, ShemProvider.ShemProvider> = Effect.provide(Effect.zip(Actor.client(RA)(), Actor.client(RB)()), layer)
+  const both: Effect.Effect<unknown, ShemProvider.Unavailable, ShemProvider.ShemProvider> = Effect.provide(Effect.zip(Actor.client(RA)().go(), Actor.client(RB)().go()), layer)
   return both
 }
 

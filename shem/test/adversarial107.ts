@@ -59,7 +59,7 @@ const adv2 = Effect.gen(function* () {
   }
   const env = () => ShemProvider.host(cap).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const first = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    const a = yield* Actor.client(C)()
+    const a = Actor.client(C)()
     yield* a.add({ s: "kept" })
     full = true
     const refused = yield* Effect.exit(Effect.timeout(a.add({ s: "not stored" }), "2 seconds"))
@@ -68,7 +68,7 @@ const adv2 = Effect.gen(function* () {
     const running = yield* a.log()
     return { heard: Exit.isSuccess(refused) ? "success" : "a failure", running }
   }), env()))
-  const restored = yield* Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(C)(), (a) => a.log()), env()))
+  const restored = yield* Effect.scoped(Effect.provide(Actor.client(C)().log(), env()))
   // clean: the caller hears a failure, and the running actor and the store agree
   assert.deepEqual({ ...first, restored }, { heard: "a failure", running: ["kept"], restored: ["kept"] },
     "a turn whose snapshot the store refused was told to its caller as a success, and kept by the running actor but not by the store")
@@ -109,9 +109,9 @@ const adv3 = Effect.gen(function* () {
     return yield* Fiber.join(f)
   })
   const onMemory = (kind: string) => Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(A)({ r: kind })).start(kind)
+    yield* Actor.client(A)({ r: kind }).start(kind)
     yield* Effect.sleep("100 millis")
-    return yield* (yield* Actor.client(A)({ r: kind })).log()
+    return yield* Actor.client(A)({ r: kind }).log()
   }), ShemProvider.host(a, b).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))
   const got = { runtimeEnd: yield* onRuntime("end"), memoryEnd: yield* onMemory("end"), memoryElement: yield* onMemory("element") }
   const sorted = (l: ReadonlyArray<string>) => [...l].sort()
@@ -143,7 +143,7 @@ const adv4 = Effect.gen(function* () {
   const refuse: { test?: (k: string) => boolean } = {}
   const store = refusingStore(refuse)
   const got = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    const a = yield* Actor.client(C)()
+    const a = Actor.client(C)()
     yield* a.add({ s: "kept" })
     refuse.test = (k) => k.startsWith("~timer/")
     const scheduled = yield* Effect.exit(a.add.schedule(new Date(Date.now() + 50), { s: "scheduled" }))
@@ -168,7 +168,7 @@ const adv5 = Effect.gen(function* () {
     const refuse: { test?: (k: string) => boolean } = {}
     const store = refusingStore(refuse)
     yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-      const a = yield* Actor.client(C)()
+      const a = Actor.client(C)()
       yield* a.add.schedule(new Date(Date.now() + 50), { s: "scheduled" })
       // (only its removal, once fired and applied, is refused)
       refuse.test = (k) => k.startsWith("~timer/")
@@ -187,10 +187,10 @@ const adv6 = Effect.gen(function* () {
   const refuse: { test?: (k: string) => boolean } = {}
   const store = refusingStore(refuse)
   const got = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    const a = yield* Actor.client(C)()
+    const a = Actor.client(C)()
     yield* a.add({ s: "kept" })
     refuse.test = (k) => k.startsWith("~forgotten/")
-    const sent = yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Fwd)(), (f) => f.go({ s: "forgotten" })), "2 seconds"))
+    const sent = yield* Effect.exit(Effect.timeout(Actor.client(Fwd)().go({ s: "forgotten" }), "2 seconds"))
     yield* Effect.sleep("200 millis")
     return { heard: Exit.isSuccess(sent) ? "success" : "a failure", log: yield* a.log() }
   }), capEnv(store)))
@@ -230,14 +230,14 @@ const adv7 = Effect.gen(function* () {
   }
   const env = () => ShemProvider.host(r7, s7).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(S7)({ r: "x" })).go.submit()
+    yield* Actor.client(S7)({ r: "x" }).go.submit()
     yield* Effect.sleep("100 millis")
   }), env()))
   assert.ok(dead, "the control: the store died where the test puts it")
   dead = false; armed = false
   const log = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
     yield* Effect.sleep("200 millis")
-    return yield* (yield* Actor.client(R7)({ r: "x" })).log()
+    return yield* Actor.client(R7)({ r: "x" }).log()
   }), env()))
   const firsts = log.filter((l, i) => log.indexOf(l) === i)
   assert.deepEqual([...firsts].sort(), ["first: a request", "second: forgotten"], `after the restart the request or the forgotten request was lost (log ${JSON.stringify(log)})`)
@@ -281,14 +281,14 @@ const adv8 = Effect.gen(function* () {
   }
   const env = () => ShemProvider.host(a8, b8).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(A8)({ r: "x" })).start.submit()
+    yield* Actor.client(A8)({ r: "x" }).start.submit()
     yield* Effect.sleep("20 millis")
   }), env()))
   assert.ok(dead, "the control: the store died where the test puts it")
   dead = false
   const log = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
     yield* Effect.sleep("300 millis")
-    return yield* (yield* Actor.client(A8)({ r: "x" })).log()
+    return yield* Actor.client(A8)({ r: "x" }).log()
   }), env()))
   assert.deepEqual(log, ["an element", "the end"], "after a restart, the caller heard its callee's end without the element emitted before it")
 }) as unknown as Effect.Effect<void, unknown, never>

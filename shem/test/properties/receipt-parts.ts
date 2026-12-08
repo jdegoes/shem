@@ -68,10 +68,10 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
   const env = ShemProvider.host(r).pipe(Layer.provideMerge(platform), Layer.provide(Logger.layer([])))
   return Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env)
-    const c = yield* Effect.provide(Actor.client(R)(), ctx)
-    const submit: Effect.Effect<{ readonly actor: Actor.Id<string>; readonly handle: string }> =
+    const c = Actor.client(R)()
+    const submit: Effect.Effect<{ readonly actor: Actor.Id<string>; readonly handle: string }, never, Actor.ClientNeeds<typeof R>> =
       cs.handle === "count" ? c.count.submit() : cs.handle === "label" ? c.label.submit() : cs.handle === "nums" ? c.nums.submit() : c.words.submit()
-    const submitted = yield* submit
+    const submitted = yield* Effect.provide(submit, ctx)
     if (cs.when === "after it ended") yield* Effect.sleep("300 millis")
     // the receipt as a store gives it back: its parts, decoded by the receipt's method's Schema
     const parts = { actor: { actor: submitted.actor.actor, key: submitted.actor.key }, method: cs.receipt, handle: submitted.handle }

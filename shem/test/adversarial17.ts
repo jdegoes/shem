@@ -41,7 +41,7 @@ const nested171 = (first: "ask" | "other") => {
   })
   // (the methods' order is the order the host's check visits them in)
   const impl = Actor.implement(D)({ methods: first === "ask" ? { ask, other } : { other, ask } })
-  return Effect.exit(Effect.gen(function* () { const c = yield* Actor.client(D)(); return yield* c.ask("x") })
+  return Effect.exit(Effect.gen(function* () { const c = Actor.client(D)(); return yield* c.ask("x") })
     .pipe(Effect.provide(ShemProvider.host(impl).pipe(Layer.provide(twins171), Layer.provideMerge(ShemProvider.memory)))))
 }
 const adv171a = check("ADV17-1a (control) an actor whose last node requests another definition of a function name than the one implemented is refused", Effect.gen(function* () {

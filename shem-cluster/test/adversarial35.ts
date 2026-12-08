@@ -33,7 +33,7 @@ const prog1 = Effect.gen(function* () {
   const c = yield* Actor.create(Thr1)({ n: 1 })
   const direct = kind(yield* Effect.exit(Effect.timeout(c.get(), "2 seconds")))
   const id = Actor.idOf(c)
-  const attached = kind(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.attach(Thr1)(id), (a) => a.get()), "2 seconds")))
+  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.attach(Thr1)(id).get(), "2 seconds")))
   const handle = yield* (Http.handler(Thr1) as unknown as Effect.Effect<Http.Handler>)
   const http = yield* Effect.promise(() => handle(new Request(`http://shem/thr351/${encodeURIComponent(id.key)}/get`, { method: "POST" })).then((r) => r.status))
   return { direct, attached, http }

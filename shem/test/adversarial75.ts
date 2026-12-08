@@ -37,7 +37,7 @@ const p = Actor.implement(P)({
 })
 const adv1 = check("ADV75-1 an invocation's stopping turn ends its invocation with succeed (memory and TestRuntime)", Effect.gen(function* () {
   const memory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(P)()
+    const c = Actor.client(P)()
     const elements: Array<string> = []
     const exit = yield* Effect.exit(Ch.runForEach(c.go({ n: 3 }), (e: string) => Effect.sync(() => { elements.push(e) })))
     return { elements, end: Exit.isSuccess(exit) ? `= ${exit.value}` : Exit.hasInterrupts(exit) ? "interrupted" : String(exit.cause) }

@@ -59,7 +59,7 @@ const env = ShemProvider.host(counter).pipe(
   Layer.provide(ShemProvider.sqliteStore("shem.db")))
 
 const program = Effect.gen(function* () {
-  const c = yield* Actor.client(Counter)({ start: 0 })
+  const c = Actor.client(Counter)({ start: 0 })
   yield* c.add({ by: 5 })
   yield* c.add.schedule(new Date(Date.now() + 60_000), { by: 1 })
   return yield* c.next()                // 6 on the first run

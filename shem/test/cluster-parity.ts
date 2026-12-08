@@ -36,10 +36,10 @@ const counter = Actor.implement(Counter)({
 })
 
 const parity = (label: string) => Effect.gen(function* () {
-  const s = yield* Actor.client(Sum)()
+  const s = Actor.client(Sum)()
   assert.equal(yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), s.feed())), 3)
   assert.deepEqual(Array.from(yield* Ch.runCollect(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), s.echo()))), [10, 20])
-  const ghost = yield* Effect.exit(Effect.flatMap(Actor.attach(Counter)({ actor: "counter", key: "create:nope" }), (c) => c.next()))
+  const ghost = yield* Effect.exit(Actor.attach(Counter)({ actor: "counter", key: "create:nope" }).next())
   assert.ok(Exit.isFailure(ghost), "an id that names no actor fails")
   ok(`${label}: methods that receive; an id that names no actor fails`)
 })

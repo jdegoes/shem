@@ -45,9 +45,9 @@ const adv241 = check("ADV24-1 a forgotten creation (client(Actor.create(D))(arg)
   const h = rt.invoke(Actor.upsert(Seen)(), Seen.methods.seen, undefined); rt.run()
   const test = rt.inbox.at(-1) === `${h.id} = [7]`
   const onMemory = yield* Effect.gen(function* () {
-    yield* (yield* Actor.client(Maker)()).make(7)
+    yield* Actor.client(Maker)().make(7)
     yield* Effect.sleep("100 millis")
-    return yield* (yield* Actor.client(Seen)()).seen()
+    return yield* Actor.client(Seen)().seen()
   }).pipe(Effect.provide(ShemProvider.host(maker).pipe(Layer.provideMerge(ShemProvider.host(leaf)), Layer.provideMerge(ShemProvider.host(seen)), Layer.provideMerge(ShemProvider.memory))))
   assert.deepEqual({ test, memory: onMemory }, { test: true, memory: [7] })
 }) as never)
@@ -74,7 +74,7 @@ const rep = Actor.implement(Rep)({
 })
 const adv242 = check("ADV24-2 TestRuntime delivers a replaced Child.one request's outcome to it, not to the request that replaced it", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Rep)()
+    const c = Actor.client(Rep)()
     yield* c.ask(1); yield* c.ask(2)
     yield* Effect.sleep("50 millis")
     return yield* c.got()
@@ -99,7 +99,7 @@ const Boom = Actor.define("boom243", { methods: { boom: { result: Schema.Number 
 const boom = Actor.implement(Boom)({ methods: { boom: () => { throw new Error("bang") }, ok: ({ succeed }) => [succeed(1)] } })
 const adv243 = check("ADV24-3 TestRuntime: a handler that throws is a defect and its invocation ends interrupted (as on memory), not an exception out of run()", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Boom)()
+    const c = Actor.client(Boom)()
     const a = yield* Effect.exit(c.boom())
     return [Exit.hasInterrupts(a as Exit.Exit<unknown, unknown>), yield* c.ok()]
   }).pipe(Effect.provide(ShemProvider.host(boom).pipe(Layer.provideMerge(ShemProvider.memory))))
@@ -136,7 +136,7 @@ const chain = Actor.implement(Chain)({
 })
 const adv244 = check("ADV24-4 TestRuntime.advance(60) fires a 30 ms sleep started when a 20 ms one fired (due at 50), as elapsed time does on a provider", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Chain)()
+    const c = Actor.client(Chain)()
     return yield* Effect.timeout(c.go(), "1 second")
   }).pipe(Effect.provide(ShemProvider.host(chain).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(chain)
@@ -157,8 +157,8 @@ const pair = Actor.implement(Pair)({ state: Schema.Number, init: () => 0, method
 const adv245 = check("ADV24-5 TestRuntime respells an upsert key, as providers do: {\"b\":2,\"a\":1} and {\"a\":1,\"b\":2} name one actor", Effect.gen(function* () {
   const spelled = { actor: "pair245", key: 'upsert:{"b":2,"a":1}' } as ReturnType<ReturnType<typeof Actor.upsert<typeof Pair>>>
   const onMemory = yield* Effect.gen(function* () {
-    yield* (yield* Actor.client(Pair)({ a: 1, b: 2 })).bump()
-    return yield* (yield* Actor.attach(Pair)(spelled)).bump()
+    yield* Actor.client(Pair)({ a: 1, b: 2 }).bump()
+    return yield* Actor.attach(Pair)(spelled).bump()
   }).pipe(Effect.provide(ShemProvider.host(pair).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(pair)
   rt.invoke(Actor.upsert(Pair)({ a: 1, b: 2 }), Pair.methods.bump, undefined); rt.run()

@@ -53,10 +53,10 @@ const fwd1 = Actor.implement(Fwd1)({
 const adv91 = (label: string, env: Layer.Layer<any, any, never>) => check(`ADV9-1 (${label}) an id passed in an argument reaches the actor that Actor.attach and Http reach with that key`, Effect.gen(function* () {
   // the same constructor argument, { day: 2026-01-01 }, as a person (or a URL) spells it
   const target = { actor: "day91", key: `upsert:{"day":"2026-01-01"}` }
-  const fwd = yield* Actor.client(Fwd1)()
+  const fwd = Actor.client(Fwd1)()
   yield* (fwd as any).poke({ target })
   // the same key, from outside
-  const c = yield* Actor.attach(Day1)(target as never)
+  const c = Actor.attach(Day1)(target as never)
   const v = yield* c.value()
   assert.equal(v, 1, `the actor Actor.attach reaches for ${target.key} holds ${v}: the poke's add went to another actor`)
 }).pipe(Effect.provide(env)) as never)
@@ -91,7 +91,7 @@ const sleeper2 = Actor.implement(Sleeper2)({
   }
 } as never)
 const adv92 = (label: string, env: Layer.Layer<any, any, never>) => check(`ADV9-2 (${label}) a sleep longer than a date can hold does not stop its turn's other requests`, Effect.gen(function* () {
-  const s = yield* Actor.client(Sleeper2)()
+  const s = Actor.client(Sleeper2)()
   const r = yield* Effect.exit(Effect.timeout((s as any).go(), "2 seconds"))
   assert.ok(Exit.isSuccess(r) && r.value === "pong", `go answered ${String(r)}`)
 }).pipe(Effect.provide(env)) as never)

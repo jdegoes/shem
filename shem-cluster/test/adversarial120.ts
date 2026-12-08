@@ -73,7 +73,7 @@ const run = Effect.gen(function* () {
   const body = Effect.gen(function* () {
     const wrong: Array<string> = []
     for (const which of ["m", "s", "r"] as const) {
-      const heard = yield* (Effect.provide(Effect.timeout(Effect.flatMap(Actor.client(A)(), (c) => c[which]()), "10 seconds"), ctx) as Effect.Effect<string, unknown>)
+      const heard = yield* (Effect.provide(Effect.timeout(Actor.client(A)()[which](), "10 seconds"), ctx) as Effect.Effect<string, unknown>)
       if (heard !== EXPECTED[which]) wrong.push(`${which}: ${JSON.stringify(heard)}, not ${JSON.stringify(EXPECTED[which])}`)
     }
     if (wrong.length > 0) return yield* Effect.fail(wrong.join("\n"))

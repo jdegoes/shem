@@ -43,7 +43,7 @@ const adv1 = check("ADV47-1 a request mode replaced by another mode before it op
   const ping = Fn.implement(Ping)(({ n }) => Effect.sync(() => { memPings.push(n) }))
   const kick = Fn.implement(Kick)(() => Effect.never)
   yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Shift)()
+    const c = Actor.client(Shift)()
     yield* Effect.exit((c as any).go() as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(shift as never).pipe(Layer.provide(Layer.mergeAll(ping, kick)), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)
@@ -89,7 +89,7 @@ const adv2 = check("ADV47-2 TestRuntime: a request never sent (its maker removed
   const ping = Fn.implement(Ping)(({ n }) => Effect.sync(() => { memPings.push(n) }))
   const kick = Fn.implement(Kick)(() => Effect.never)
   yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Waker)()
+    const c = Actor.client(Waker)()
     yield* Effect.exit((c as any).go() as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(waker as never, woken as never).pipe(Layer.provide(Layer.mergeAll(ping, kick)), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)

@@ -76,25 +76,25 @@ const c1 = (how: "forget" | "call" | "outside" | "function") => Effect.gen(funct
   const scope = yield* Scope.make()
   const ctx = yield* build(scope)
   // (the note exists first)
-  yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+  yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
   refuse.next = 1
   let held = -1
   if (how === "forget") {
-    yield* inside(ctx, Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.poke.trigger({ n: 7 })))
+    yield* inside(ctx, Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
     for (let i = 0; i < 30 && held !== 7; i++) {
       yield* Effect.sleep("300 millis")
-      held = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+      held = yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
     }
   } else if (how === "outside") {
-    const got = yield* Effect.exit(Effect.timeout(inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get())), "10 seconds"))
+    const got = yield* Effect.exit(Effect.timeout(inside(ctx, Actor.client(Note)({ r: "n" }).get()), "10 seconds"))
     held = Exit.isSuccess(got) ? got.value + 7 : -1
   } else if (how === "function") {
     // (the refused save is the function's end, to the asker)
     refuse.when = (text) => text.includes(`"tag":"Deliver"`) && text.includes(`"payload":{"id":"adv125casker/`)
-    const got = yield* Effect.exit(Effect.timeout(inside(ctx, Effect.flatMap(Actor.client(Asker)({ r: "a" }), (c) => c.ask())), "10 seconds"))
+    const got = yield* Effect.exit(Effect.timeout(inside(ctx, Actor.client(Asker)({ r: "a" }).ask()), "10 seconds"))
     held = Exit.isSuccess(got) ? got.value + 2 : -1
   } else {
-    const got = yield* Effect.exit(Effect.timeout(inside(ctx, Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.ask())), "10 seconds"))
+    const got = yield* Effect.exit(Effect.timeout(inside(ctx, Actor.client(Poker)({ r: "p" }).ask()), "10 seconds"))
     held = Exit.isSuccess(got) ? got.value + 7 : -1
   }
   yield* closeDetached(scope)
@@ -111,7 +111,7 @@ const c2 = Effect.gen(function* () {
   refuse.slow = true
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
-  yield* inside(ctx, Effect.flatMap(Actor.client(Poker)({ r: "p" }), (c) => c.poke.trigger({ n: 7 })))
+  yield* inside(ctx, Actor.client(Poker)({ r: "p" }).poke.trigger({ n: 7 }))
   yield* closeDetached(scope)
   refuse.slow = false
   refuse.when = (text) => text.includes(`"tag":"Wake"`)
@@ -121,7 +121,7 @@ const c2 = Effect.gen(function* () {
   let held = -1
   for (let i = 0; i < 20 && held !== 7; i++) {
     yield* Effect.sleep("300 millis")
-    held = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+    held = yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
   }
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)

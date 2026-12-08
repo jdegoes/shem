@@ -74,7 +74,7 @@ const sum = Actor.implement(Sum)({
   }
 } as never)
 const fedByReceipt = Effect.gen(function* () {
-  const s: any = yield* Actor.client(Sum)()
+  const s: any = Actor.client(Sum)()
   const receipt = yield* s.feed.submit()
   const call = yield* Invocation.attach(Sum)(receipt as never)
   return yield* Effect.timeout(Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), call as never)) as Effect.Effect<unknown, unknown>, "5 seconds")

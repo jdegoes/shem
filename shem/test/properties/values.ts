@@ -71,7 +71,7 @@ const check = (shape: Shape, position: Position, path: Path): Effect.Effect<Fail
       yield* Scope.close(scope, Exit.void)
       const again = yield* Scope.make()
       const c2 = yield* Layer.buildWithScope(server, again)
-      const x = yield* Effect.exit(Effect.provide(Effect.flatMap(Actor.client(defs.V)({ r, m: position === "make" ? value : other }) as Effect.Effect<any>, (c: any) => c.read()), c2))
+      const x = yield* Effect.exit(Effect.provide((Actor.client(defs.V)({ r, m: position === "make" ? value : other }) as any).read(), c2))
       after = Exit.isSuccess(x) ? { t: "got", value: x.value } : { t: "refused", why: String(x.cause).split("\n")[0]! }
       yield* Scope.close(again, Exit.void)
     } else yield* Scope.close(scope, Exit.void)

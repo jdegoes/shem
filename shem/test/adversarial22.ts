@@ -83,7 +83,7 @@ const adv223 = check("ADV22-3 Http.mounted under a prefix holding ? or # reaches
     const via = (u: string) => {
       const fetchIt: typeof fetch = (input, init) => m(new Request(input as string, init))
       const client = ShemProvider.remote({ actors: [Echo] }).pipe(Layer.provideMerge(Http.provider(u, { fetch: fetchIt })))
-      return Effect.exit(Effect.gen(function* () { return yield* (yield* Actor.client(Echo)({ name: "x" })).name() }).pipe(Effect.provide(client)))
+      return Effect.exit(Effect.gen(function* () { return yield* Actor.client(Echo)({ name: "x" }).name() }).pipe(Effect.provide(client)))
     }
     const under = yield* via(url)
     if (!(Exit.isSuccess(under) && under.value === "x")) wrong.push(`${prefix} at ${url}: ${Exit.isSuccess(under) ? under.value : String(under.cause).split("\n")[0]}`)

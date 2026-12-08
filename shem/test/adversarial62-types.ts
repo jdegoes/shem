@@ -11,7 +11,7 @@ import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
 const AN62 = Actor.define("an62", { methods: { go: { argument: Schema.Never, result: Schema.Number } } })
 const AV62 = Actor.define("av62", { methods: { go: { result: Schema.Number } } })
 export const neverMemberOfUnionDefinition62 = (c: boolean) => Effect.gen(function* () {
-  const a = yield* Actor.client(c ? AN62 : AV62)()
+  const a = Actor.client(c ? AN62 : AV62)()
   // @ts-expect-error the actor may be an62, whose go takes never: no call can be made
   const r: number = yield* a.go()
   // @ts-expect-error the actor may be an62, whose go takes never: no call can be made

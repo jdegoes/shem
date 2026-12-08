@@ -60,7 +60,7 @@ const scenario = (refused: Refused) => Effect.gen(function* () {
   yield* build()
   const inCtx = <X>(eff: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(eff, ctx)) as Effect.Effect<X, unknown>
   const body = Effect.gen(function* () {
-    const receipt = yield* inCtx(Effect.flatMap(Actor.client(W)(), (c) => c.watch.submit()))
+    const receipt = yield* inCtx(Actor.client(W)().watch.submit())
     const heard = (r: typeof receipt) => inCtx(Effect.timeout(Effect.flatMap(Invocation.attach(W)(r), (call) => Effect.map(Ch.runCollect(call), (es) => JSON.stringify(es))), "8 seconds"))
     // (the stream is over well before this: three sleeps of 100 ms)
     yield* Effect.sleep(1500)

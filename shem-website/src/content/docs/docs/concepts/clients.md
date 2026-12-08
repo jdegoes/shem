@@ -9,7 +9,7 @@ method is an Effect, or a Channel if it streams.
 
 ```ts
 const program = Effect.gen(function* () {
-  const c = yield* Actor.client(Counter)({ start: 0 }) // the actor for this argument
+  const c = Actor.client(Counter)({ start: 0 }) // the actor for this argument
   const fresh = yield* Actor.create(Counter)({ start: 0 }) // a new actor
   yield* c.next()                                       // an Effect
   yield* c.add.trigger({ by: 5 })                       // fire and forget
@@ -24,7 +24,7 @@ const program = Effect.gen(function* () {
 | I want | Call | Gives |
 | --- | --- | --- |
 | the one actor for an argument | `Actor.client(D)(argument)` | a client |
-| a new actor | `Actor.create(D)(argument)` | a client |
+| a new actor | `Actor.create(D)(argument)` | an Effect of a client |
 | an actor whose id I have | `Actor.attach(D)(id)` | a client |
 | the id for an argument (no call) | `Actor.upsert(D)(argument)` | an id |
 | a function | `Fn.client(F)` | a client |
@@ -34,6 +34,14 @@ const program = Effect.gen(function* () {
 constructor argument, created on first use. Equal arguments give the same
 actor, however their JSON is spelled. `Actor.create` makes a fresh actor
 each time. A singleton, an actor without `make`, is `Actor.client(D)()`.
+
+Clients are values: `Actor.client` and `Actor.attach` need no `yield*`,
+because they do nothing until a call is made. A call needs the provider
+and the actor to be available (`Actor.ClientNeeds<D>`), so the
+requirement appears where the call is made, and the actor is started (an
+upsert's created) on its first call. `Actor.create` stays an Effect,
+because it makes an actor. A client made in one place may be called in
+another, as long as the call runs where the provider is.
 
 A function's client, `Fn.client(F)`, is a value: it needs no `yield*`.
 Its calls need `F` to be available (`Effect<result, error,
@@ -78,7 +86,7 @@ Ids are data. To keep one across a restart, encode it with its Schema:
 const IdJson = Schema.fromJsonString(Actor.idSchema(Counter))
 const saved = Schema.encodeSync(IdJson)(Actor.idOf(c))
 // later, in any process sharing the provider
-const c2 = yield* Actor.attach(Counter)(Schema.decodeSync(IdJson)(saved))
+const c2 = Actor.attach(Counter)(Schema.decodeSync(IdJson)(saved))
 ```
 
 ## Requirements

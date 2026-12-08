@@ -42,7 +42,7 @@ const machine1 = Actor.implement(Machine1)({
   }
 })
 const adv51 = check("ADV5-1 of two request modes, the one entered last is the mode", Effect.gen(function* () {
-  const c = yield* Actor.client(Machine1)()
+  const c = Actor.client(Machine1)()
   yield* c.go()
   yield* Effect.sleep("30 millis")
   const mode = yield* c.which()
@@ -80,10 +80,10 @@ const linked2 = Actor.implement(Linked2)({
   methods: methods2 as never
 })
 const adv52 = check("ADV5-2 an actor with a linked child whose start crashed begins without it", Effect.gen(function* () {
-  const p = yield* Actor.client(Plain2)()
+  const p = Actor.client(Plain2)()
   yield* p.bump()
   assert.equal(yield* p.get(), 11, "without a linked child, the actor begins without its start")
-  const l = yield* Actor.client(Linked2)()
+  const l = Actor.client(Linked2)()
   const bumped = yield* Effect.exit(l.bump())
   const got = yield* Effect.exit(l.get())
   assert.ok(Exit.isSuccess(got) && got.value === 11, `with a linked child: bump answered ${String(bumped)}, then get answered ${String(got)}`)
@@ -116,7 +116,7 @@ const maybe = Actor.implement(Maybe)({
   methods: { get: ({ state, succeed }) => [succeed(state === undefined ? "undefined" : String(state))] }
 })
 const adv54 = check("ADV5-4 an init's undefined is the state, not null", Effect.gen(function* () {
-  const exit = yield* Effect.exit((yield* Actor.client(Maybe)()).get())
+  const exit = yield* Effect.exit(Actor.client(Maybe)().get())
   assert.ok(Exit.isSuccess(exit) && exit.value === "undefined", `get: ${String(exit)}`)
 }).pipe(Effect.provide(ShemProvider.host(maybe).pipe(Layer.provideMerge(ShemProvider.memory)))))
 

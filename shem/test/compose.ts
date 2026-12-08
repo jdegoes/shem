@@ -151,7 +151,7 @@ const program = Effect.gen(function* () {
   ok("C7 a | a is not a: the fallback is a second invocation")
 
   // C8. A composite is a function: an actor requests it as it requests any function.
-  const d = yield* Actor.client(Desk)()
+  const d = Actor.client(Desk)()
   assert.equal(yield* d.quote({ text: "tea" }), "3")
   assert.equal(yield* d.quote({ text: "milk" }), "unknown item")
   for (const text of ["tea", "milk", " ", "slow"]) assert.deepEqual(yield* outcome(Fn.client(Quote)({ text })), yield* outcome(quote({ text })))

@@ -41,7 +41,7 @@ const twice = Actor.implement(Twice)({
   }
 })
 const adv1 = check("ADV1 a second call on a Child.one slot leaves no request running once the invocation ends", Effect.gen(function* () {
-  const c = yield* Actor.client(Twice)()
+  const c = Actor.client(Twice)()
   assert.equal(yield* c.run(), 1)
   yield* Effect.sleep("50 millis")
   // every request the slot started was answered or interrupted: none is left running
@@ -111,7 +111,7 @@ const job = Actor.implement(Job)({
   }
 })
 const adv4 = check("ADV4 two attachments of one receipt both receive its end", Effect.gen(function* () {
-  const c = yield* Actor.client(Job)()
+  const c = Actor.client(Job)()
   const receipt = yield* c.slow.submit()
   const attached = () => Effect.forkChild(Effect.exit(Effect.timeout(Effect.flatten(Invocation.attach(Job)(receipt)), "500 millis")))
   const first = yield* attached(), second = yield* attached()
@@ -168,7 +168,7 @@ const adv5 = check("ADV5 a creation survives a process that dies right after the
     ShemProvider.host(maker, box).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))
   // process 1: submit; the process "dies" (nothing more reaches the disk)
   const receipt = yield* Effect.gen(function* () {
-    const r = yield* (yield* Actor.client(Maker)()).make.submit()
+    const r = yield* Actor.client(Maker)().make.submit()
     yield* Effect.sleep("20 millis")
     return r
   }).pipe(Effect.provide(boot(dying)))

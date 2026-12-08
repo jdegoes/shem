@@ -46,7 +46,7 @@ const tick = Actor.implement(Tick)({
 } as never)
 const takeOne = Effect.gen(function* () {
   naps = 0
-  const c = yield* Actor.client(Tick)()
+  const c = Actor.client(Tick)()
   const first = yield* Stream.runCollect(Stream.take(Stream.fromChannel(Ch.map((c as any).count({ to: 8, gap: 150 }), (x: number) => [x]) as never), 1))
   yield* Effect.sleep(2000)
   return { first: Array.from(first as Iterable<number>), naps }

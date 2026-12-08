@@ -44,7 +44,7 @@ const adv1 = check("ADV49-1 Cluster: a creation and a trigger made just before t
       return Actor.idOf(c)
     }).pipe(Effect.provide(env(store))) as Effect.Effect<any>)
     const after = yield* (Effect.exit(Effect.gen(function* () {
-      return yield* (yield* Actor.attach(Made)(id)).get()
+      return yield* Actor.attach(Made)(id).get()
     }).pipe(Effect.timeout("3 seconds"))).pipe(Effect.provide(env(store))) as Effect.Effect<Exit.Exit<number, unknown>>)
     return Exit.isSuccess(after) ? after.value : "interrupted"
   }))
@@ -70,7 +70,7 @@ const adv2 = check("ADV49-2 Cluster: ending the provider's scope with a call in 
   const run = (env: Layer.Layer<any>) => Effect.gen(function* () {
     const scope = yield* Scope.make()
     const ctx = yield* Layer.buildWithScope(env, scope)
-    const caller = yield* Effect.forkDetach(Effect.gen(function* () { return yield* (yield* Actor.client(Boss)()).go() }).pipe(Effect.provideContext(ctx)) as Effect.Effect<number, unknown>)
+    const caller = yield* Effect.forkDetach(Effect.gen(function* () { return yield* Actor.client(Boss)().go() }).pipe(Effect.provideContext(ctx)) as Effect.Effect<number, unknown>)
     yield* Effect.sleep("300 millis")   // the call is waiting on the slow function
     const t0 = Date.now()
     const closed = yield* Effect.exit(Effect.timeout(Scope.close(scope, Exit.void), "3 seconds"))

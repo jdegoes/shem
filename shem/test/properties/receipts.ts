@@ -82,12 +82,12 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     const env = () => ShemProvider.host(r).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(Logger.layer([])))
     const scope1 = yield* Scope.make()
     const ctx1 = yield* Layer.buildWithScope(env(), scope1)
-    const c1 = yield* Effect.provide(Actor.client(R)(), ctx1)
+    const c1 = Actor.client(R)()
     type Heard = { readonly elements: ReadonlyArray<number>; readonly value: unknown }
     type Hear = (ctx: typeof ctx1) => Effect.Effect<Heard, unknown>
     const one = (v: unknown): Heard => ({ elements: [], value: v })
     const many = (es: ReadonlyArray<number>): Heard => ({ elements: es, value: undefined })
-    const submitted: Effect.Effect<Hear, unknown> =
+    const submitted: Effect.Effect<Hear, unknown, Actor.ClientNeeds<typeof R>> =
       cs.method === "one value, one turn" ? Effect.map(c1.one.submit({ by: 5 }), (x): Hear => (ctx) => Effect.provide(Effect.map(Effect.flatMap(Invocation.attach(R)(x), (call) => call), one), ctx))
       : cs.method === "one value, after a timer" ? Effect.map(c1.later.submit(), (x): Hear => (ctx) => Effect.provide(Effect.map(Effect.flatMap(Invocation.attach(R)(x), (call) => call), one), ctx))
       : cs.method === "a stream, a timer between" ? Effect.map(c1.timed.submit(), (x): Hear => (ctx) => Effect.provide(Effect.map(Effect.flatMap(Invocation.attach(R)(x), (call) => Ch.runCollect(call)), many), ctx))
@@ -102,7 +102,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     st.dead = false
     const scope2 = yield* Scope.make()
     const ctx2 = yield* Layer.buildWithScope(env(), scope2)
-    const c2 = yield* Effect.provide(Actor.client(R)(), ctx2)
+    const c2 = Actor.client(R)()
     yield* Effect.provide(c2.total(), ctx2)   // (a store that cannot list its ids: the actor resumes on first use)
     const heard = yield* Effect.exit(Effect.timeout(hear(ctx2), "3 seconds"))
     yield* Scope.close(scope2, Exit.void)

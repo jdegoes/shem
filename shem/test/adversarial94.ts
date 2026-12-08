@@ -29,7 +29,7 @@ const onLocal = (dir: string) => ShemProvider.host(Workspace.sandboxed).pipe(Lay
 // decision 275 kept that in-place behaviour for read-only directories, but only for "a writable file". Here the
 // shell's write is refused, as expected, and Shem's own write and edit then land.
 const adv1 = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
-  const ws = yield* Actor.client(Workspace.Workspace)({ name: `rofile-${Date.now()}` })
+  const ws = Actor.client(Workspace.Workspace)({ name: `rofile-${Date.now()}` })
   const shell = yield* ws.exec({ command: "printf old > f.txt && chmod 444 f.txt && (printf shell > f.txt) 2>/dev/null; cat f.txt" })
   assert.equal(shell.stdout, "old", "the control: the workspace's shell may not write the read-only file")
   const wrote = yield* Effect.exit(ws.write({ path: "f.txt", content: "new" }))
@@ -63,7 +63,7 @@ const adv2 = Effect.gen(function* () {
   if (Exit.isFailure(exit)) { assert.match(String(exit.cause), /JSON|undefined/, `it failed otherwise: ${String(exit.cause).split("\n")[0]}`); return }
   const { data, reply } = exit.value as { data: unknown; reply: { data?: unknown } }
   assert.deepEqual(data, reply.data, `structured answered ${JSON.stringify(data) ?? "undefined"}, the model gave (and the reply keeps) ${JSON.stringify(reply.data)}`)
-}) as Effect.Effect<void, unknown, never>
+}) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV94-3
 // `Http.provider`'s `headers` were spread after the caller's own `idempotency-key` (Http.ts `post`), so a provider
@@ -85,7 +85,7 @@ const adv3 = Effect.gen(function* () {
     Http.provider("http://shem.test", { fetch: fetchIt, headers: { "Idempotency-Key": "fixed", authorization: "Bearer t" } })))
   const [keyed, plain, n1, n2] = yield* Effect.gen(function* () {
     const e = Fn.client(Echo)
-    const c = yield* Actor.client(Counted)()
+    const c = Actor.client(Counted)()
     return [yield* Idempotency.withIdempotencyKey(e({ n: 1 }), "a"), yield* e({ n: 2 }), yield* c.next(), yield* c.next()] as const
   }).pipe(Effect.provide(client))
   assert.equal(keyed, "1:a", `the keyed call ran with ${JSON.stringify(ran[0])}, not its own key "a" (headers sent: ${JSON.stringify(seen)})`)

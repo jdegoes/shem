@@ -71,8 +71,8 @@ const a = Actor.implement(A)({
 const within = <X, E, R>(e: Effect.Effect<X, E, R>, ms = 200) => Effect.exit(Effect.timeout(e, `${ms} millis`))
 
 const program = Effect.gen(function* () {
-  const c = yield* Actor.client(A)() as Effect.Effect<any>
-  const p = yield* Actor.client(Park)()
+  const c = Actor.client(A)() as any
+  const p = Actor.client(Park)()
   /** Run a case; then its function calls are interrupted and nothing stays open. */
   const run = (name: string, e: Effect.Effect<unknown, unknown>, expect: "interrupted" | "timeout" | "success", tag: string, sent = true) => Effect.gen(function* () {
     log.length = 0

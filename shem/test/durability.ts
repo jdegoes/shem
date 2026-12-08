@@ -38,10 +38,10 @@ const boot = (store: Layer.Layer<ShemProvider.Store>) => app.pipe(Layer.provideM
 const scenario = (label: string, store: Layer.Layer<ShemProvider.Store>) => Effect.gen(function* () {
   // Run 1: build up state.
   const ids = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Counter)({ start: 0 })
+    const c = Actor.client(Counter)({ start: 0 })
     yield* c.add({ by: 5 })
     yield* c.add.schedule(new Date(Date.now() + 400), { by: 100 })   // due after the restart
-    const st = yield* Actor.client(Stamp)({ at: new Date(5000) })
+    const st = Actor.client(Stamp)({ at: new Date(5000) })
     assert.equal((yield* st.bump()).getTime(), 6000)
     const ws = yield* Actor.create(Workspace.Workspace)({ name: "w" })
     const h = yield* Actor.create(Harness.Harness)({ instructions: "Answer.", workspace: Actor.idOf(ws) })
@@ -51,12 +51,12 @@ const scenario = (label: string, store: Layer.Layer<ShemProvider.Store>) => Effe
 
   // Run 2: a new provider (a restart); the actors come back from the store.
   yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Counter)({ start: 0 })
+    const c = Actor.client(Counter)({ start: 0 })
     assert.equal(yield* c.add({ by: 1 }), 6)
-    const st = yield* Actor.client(Stamp)({ at: new Date(5000) })
+    const st = Actor.client(Stamp)({ at: new Date(5000) })
     const bumped = yield* st.bump()
     assert.ok(bumped instanceof Date && bumped.getTime() === 7000)
-    const h = yield* Actor.attach(Harness.Harness)(ids.harness)
+    const h = Actor.attach(Harness.Harness)(ids.harness)
     const history = yield* h.history()
     assert.deepEqual(history.map((e) => e.role), ["user", "assistant"])
     yield* Ch.runDrain(h.prompt({ text: "again" }))

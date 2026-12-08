@@ -62,9 +62,9 @@ try {
   const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
   const client = ShemProvider.remote({ actors: [Counter, Ticker] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (url, init) => mf.dispatchFetch(url, init) })))
   const [n, ticks] = await Effect.runPromise(Effect.gen(function* () {
-    const c = yield* Actor.client(Counter)({ start: 100 })
+    const c = Actor.client(Counter)({ start: 100 })
     yield* c.next()
-    const t = yield* Actor.client(Ticker)()
+    const t = Actor.client(Ticker)()
     return [yield* c.next(), Array.from(yield* Ch.runCollect(t.count({ to: 2 })))]
   }).pipe(Effect.provide(client)))
   assert.deepEqual([n, ticks], [102, [1, 2]])

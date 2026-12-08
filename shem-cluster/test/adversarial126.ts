@@ -71,14 +71,14 @@ const scenario = (how: How) => Effect.gen(function* () {
   const { build, closeDetached, storeScope, refuse } = yield* shared
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
-  yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+  yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
   refuse.when = how === "forget" ? (_t, e) => e === "Shem/adv126cnote"
     : how === "timer" ? (_t, _e, tag) => tag === "DeliverLater"
     : how === "function" ? (_t, _e, tag) => tag === "Run"
     : (_t, e, tag) => e === "Shem/adv126cnote" || tag === "Wake"
   refuse.on = true
   const p = Actor.client(Poker)({ r: "p" })
-  yield* inside(ctx, how === "timer" ? Effect.flatMap(p, (c) => c.nap.trigger({ n: 7 })) : how === "function" ? Effect.flatMap(p, (c) => c.fn.trigger()) : Effect.flatMap(p, (c) => c.poke.trigger({ n: 7 })))
+  yield* inside(ctx, how === "timer" ? p.nap.trigger({ n: 7 }) : how === "function" ? p.fn.trigger() : p.poke.trigger({ n: 7 }))
   // (refused, retried, for a while: then the runner stops)
   yield* Effect.sleep("1500 millis")
   yield* closeDetached(scope)
@@ -98,10 +98,10 @@ const scenario = (how: How) => Effect.gen(function* () {
   let held = -1
   for (let i = 0; i < 40 && held !== 7; i++) {
     yield* Effect.sleep("300 millis")
-    held = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+    held = yield* inside(ctx, Actor.client(Note)({ r: "n" }).get())
   }
   yield* Effect.sleep("1000 millis")
-  const count = yield* inside(ctx, Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.count()))
+  const count = yield* inside(ctx, Actor.client(Note)({ r: "n" }).count())
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)
   assert.equal(held, 7, `the ${how} send refused while its runner lived arrived after another runner hosted the types (${held})`)

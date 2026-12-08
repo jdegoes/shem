@@ -26,7 +26,7 @@ const w2 = Actor.implement(W2)({ methods: { wait: Child.invocation(W2.methods.wa
 /** A call running when its provider's scope ends: what its caller hears (within 2 seconds). */
 const pendingAtStop = (layer: Layer.Layer<any>) => Effect.gen(function* () {
   const fiber = yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(W2)()
+    const c = Actor.client(W2)()
     const f = yield* Effect.forkDetach(c.wait())
     yield* Effect.sleep("100 millis")
     return f
@@ -39,7 +39,7 @@ const adv382 = check("ADV38-2 memory: a call running when the provider's scope e
 }) as never)
 const adv383 = check("ADV38-3 memory: re-attaching a pending receipt through a provider whose scope has ended is interrupted, as a call through it is, not left waiting for ever", Effect.gen(function* () {
   const { p, receipt } = yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(W2)()
+    const c = Actor.client(W2)()
     const receipt = yield* c.wait.submit()
     return { p: yield* Effect.context<never>(), receipt }
   }).pipe(Effect.provide(ShemProvider.host(w2).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<any>)

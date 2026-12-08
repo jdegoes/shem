@@ -45,7 +45,7 @@ const f1 = (Fn.implement(F1) as any)(({ how }: { how: string }) => how === "fail
 const adv1 = silently(Effect.scoped(Effect.gen(function* () {
   const ctx = yield* Layer.build((ShemProvider.host as any)(a1).pipe(Layer.provide(f1), Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>)
   const outcomes = yield* Effect.provide(Effect.gen(function* () {
-    const c = (yield* Actor.client(A1)()) as any
+    const c = Actor.client(A1)() as any
     return [yield* c.go({ how: "fail" }), yield* c.go({ how: "die" })]
   }), ctx)
   assert.deepEqual(outcomes, ["failed", "interrupted"])
@@ -89,7 +89,7 @@ const adv2 = (what: "forget" | "timer") => silently(Effect.gen(function* () {
   const env = () => (ShemProvider.host as any)(a2, b2).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
   const kept = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const heard = yield* Effect.exit(Effect.provide(Effect.flatMap(Actor.client(A2)(), (c: any) => c.go({ what })), ctx))
+    const heard = yield* Effect.exit(Effect.provide(Actor.client(A2)().go({ what }), ctx))
     assert.ok(Exit.hasInterrupts(heard), "the refused turn's caller hears interruption")
     yield* Effect.sleep(80)
     const sys = Context.get(ctx, ShemProvider.ShemProvider) as unknown as Record<symbol, Record<string, Map<unknown, unknown>>>
@@ -101,7 +101,7 @@ const adv2 = (what: "forget" | "timer") => silently(Effect.gen(function* () {
   const log = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
     yield* Effect.sleep(80)
-    return yield* Effect.provide(Effect.flatMap(Actor.client(B2)(), (c: any) => c.log()), ctx)
+    return yield* Effect.provide(Actor.client(B2)().log(), ctx)
   }))
   assert.deepEqual(log, [], "after a restart, the refused turn's request was applied")
 }))

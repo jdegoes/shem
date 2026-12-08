@@ -526,21 +526,21 @@ interface Position { readonly name: string; readonly kind: "actor" | "fn"; reado
   readonly body: (x: { readonly D: string; readonly I: string; readonly A: string; readonly MK: string; readonly MK1: string; readonly R1: string; readonly S: string; readonly SW: string }) => string }
 const positions: ReadonlyArray<Position> = [
   { name: "Actor.upsert", kind: "actor", rule: "all", body: (x) => `return Actor.upsert(${x.D})(${x.MK})` },
-  { name: "Actor.client, then a method", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = yield* Actor.client(${x.D})(${x.MK}); return cl.m(${x.A}) })` },
+  { name: "Actor.client, then a method", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(${x.D})(${x.MK}); return cl.m(${x.A}) })` },
   { name: "Actor.create, then a method", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = yield* Actor.create(${x.D})(${x.MK}); return cl.m(${x.A}) })` },
   { name: "Actor.messages", kind: "actor", rule: "all", body: (x) => `return Actor.messages(${x.D}).m(${x.A})` },
-  { name: "Actor.attach, then a method", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = yield* Actor.attach(${x.D})(Actor.upsert(D1)(${x.MK1})); return cl.m(${x.A}) })` },
+  { name: "Actor.attach, then a method", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.attach(${x.D})(Actor.upsert(D1)(${x.MK1})); return cl.m(${x.A}) })` },
   { name: "TestRuntime.create and invoke", kind: "actor", rule: "all", runs: true,
     body: (x) => `const rt = new TestRuntime().register(${x.I}); const id = rt.create(${x.D})(${x.MK}); rt.invoke(id, ${x.D}.methods.m, ${x.A || "undefined"}); rt.run(); return rt.inbox` },
   { name: "TestRuntime.messageClient", kind: "actor", rule: "all", body: (x) => `const rt = new TestRuntime().register(${x.I}); return rt.messageClient(${x.D}, rt.create(${x.D})(${x.MK}))({ _tag: "m", argument: ${x.A || "undefined"} })` },
   { name: "a handler's client(id), forgotten", kind: "actor", rule: "all", body: (x) => `return Actor.implement(H)({ on: { start: (cx) => [cx.client(Actor.upsert(${x.D})(${x.MK})).m(${x.A}).forget()] }, methods: { z: () => [] } })` },
   { name: "Actor.tools", kind: "actor", rule: "all", body: (x) => `return Actor.tools(${x.D})(Actor.upsert(D1)(${x.MK1}))` },
-  { name: "Actor.messageClient", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = yield* Actor.client(D1)(${x.MK1}); return Actor.messageClient(${x.D})(cl) })` },
-  { name: "Invocation.attach", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = yield* Actor.client(D1)(${x.MK1}); const r = yield* cl.o.submit(); return Invocation.attach(${x.D})(r) })` },
+  { name: "Actor.messageClient", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(D1)(${x.MK1}); return Actor.messageClient(${x.D})(cl) })` },
+  { name: "Invocation.attach", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(D1)(${x.MK1}); const r = yield* cl.o.submit(); return Invocation.attach(${x.D})(r) })` },
   { name: "ShemProvider.host as evidence for the first member", kind: "actor", rule: "none",
-    body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(D1)(${x.MK1}), (cl) => cl.o()), ShemProvider.host(${x.I}).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
+    body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(D1)(${x.MK1}).o(), ShemProvider.host(${x.I}).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
   { name: "ShemProvider.remote({ actors }) as evidence for the first member", kind: "actor", rule: "none",
-    body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(D1)(${x.MK1}), (cl) => cl.o()), ShemProvider.remote({ actors: [${x.D}] }).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
+    body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(D1)(${x.MK1}).o(), ShemProvider.remote({ actors: [${x.D}] }).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
   { name: "Fn.client, then a call", kind: "fn", rule: "all", body: (x) => `return Effect.gen(function* () { const f = Fn.client(${x.D}); return f(${x.A}) })` },
   { name: "a handler's client(F), routed to a child of the first member", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ children: { s: Child.one(D1) }, on: { start: (cx) => [cx.client(${x.D})(${x.A})] }, methods: { z: () => [] } })` },
   { name: "Child.one(F), then call", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ children: { s: Child.one(${x.D}) }, on: { start: (cx) => [cx.call("s", ${x.A})] }, methods: { z: () => [] } })` },
@@ -553,16 +553,16 @@ const positions: ReadonlyArray<Position> = [
   { name: "a slot, a done handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { done: { s: (cx) => [] } }, methods: { z: () => [] } })` },
   { name: "a slot, a yielded handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { yielded: { s: (cx) => [] } }, methods: { z: () => [] } })` },
   { name: "a slot, its handle's interrupt", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { start: (cx) => Object.values(cx.children).flatMap((h) => h === undefined ? [] : "handle" in h ? [cx.interrupt(h.handle as never)] : [cx.interrupt(h as never)]) }, methods: { z: () => [] } })` },
-  { name: "a slot, hosted beside D1's implementation", kind: "fn", rule: "all", slot: true, body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(H)(), (h) => h.z()), ShemProvider.host(Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}methods: { z: () => [] } })).pipe(Layer.provide(Fn.implement(D1)((_a: unknown) => Effect.die("unused") as never)), Layer.provideMerge(ShemProvider.memory)))))` },
+  { name: "a slot, hosted beside D1's implementation", kind: "fn", rule: "all", slot: true, body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(H)().z(), ShemProvider.host(Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}methods: { z: () => [] } })).pipe(Layer.provide(Fn.implement(D1)((_a: unknown) => Effect.die("unused") as never)), Layer.provideMerge(ShemProvider.memory)))))` },
   { name: "ShemProvider.remote({ functions }) as evidence for the first member", kind: "fn", rule: "none",
     body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.context<Fn.AvailableOf<Fn.SignatureOf<typeof D1>>>(), ShemProvider.remote({ functions: [${x.D}] }).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
   // (pass 109: the client calls that are one value's, trigger and schedule; remote over Http.provider; each provider's serve)
-  { name: "Actor.client, then a method's trigger", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = yield* Actor.client(${x.D})(${x.MK}); return cl.m.trigger(${x.A}) })` },
-  { name: "Actor.client, then a method's schedule", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = yield* Actor.client(${x.D})(${x.MK}); return cl.m.schedule(new Date(0)${x.A ? `, ${x.A}` : ""}) })` },
+  { name: "Actor.client, then a method's trigger", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(${x.D})(${x.MK}); return cl.m.trigger(${x.A}) })` },
+  { name: "Actor.client, then a method's schedule", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(${x.D})(${x.MK}); return cl.m.schedule(new Date(0)${x.A ? `, ${x.A}` : ""}) })` },
   { name: "Fn.client, then trigger", kind: "fn", rule: "all", body: (x) => `return Effect.gen(function* () { const f = Fn.client(${x.D}); return f.trigger(${x.A}) })` },
   { name: "Fn.client, then schedule", kind: "fn", rule: "all", body: (x) => `return Effect.gen(function* () { const f = Fn.client(${x.D}); return f.schedule(new Date(0)${x.A ? `, ${x.A}` : ""}) })` },
   { name: "ShemProvider.remote({ actors }) over Http.provider as evidence for the first member", kind: "actor", rule: "none",
-    body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(D1)(${x.MK1}), (cl) => cl.o()), ShemProvider.remote({ actors: [${x.D}] }).pipe(Layer.provideMerge(Http.provider("http://a1.invalid"))))))` },
+    body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(D1)(${x.MK1}).o(), ShemProvider.remote({ actors: [${x.D}] }).pipe(Layer.provideMerge(Http.provider("http://a1.invalid"))))))` },
   { name: "ShemProvider.remote({ functions }) over Http.provider as evidence for the first member", kind: "fn", rule: "none",
     body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.context<Fn.AvailableOf<Fn.SignatureOf<typeof D1>>>(), ShemProvider.remote({ functions: [${x.D}] }).pipe(Layer.provideMerge(Http.provider("http://a1.invalid"))))))` },
   { name: "Cloudflare's serve", kind: "actor", rule: "all", body: (x) => `return CF.serve({ actors: [${x.I}] })` },
@@ -778,16 +778,16 @@ const a3Mutations: Record<A3["what"], ReadonlyArray<readonly [string, string]>> 
 const a3Positions: Record<A3["what"], ReadonlyArray<readonly [string, (x: string) => string]>> = {
   implementation: [
     ["TestRuntime.register, then invoke", (x) => `const rt = new TestRuntime().register(${x}); rt.invoke(Actor.upsert(D1)(), D1.methods.o, undefined); rt.run(); return rt.inbox`],
-    ["ShemProvider.host, then a client", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(D1)(), (cl) => cl.o()), ShemProvider.host(${x}).pipe(Layer.provideMerge(ShemProvider.memory)))))`]
+    ["ShemProvider.host, then a client", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(D1)().o(), ShemProvider.host(${x}).pipe(Layer.provideMerge(ShemProvider.memory)))))`]
   ],
   definition: [
     ["TestRuntime.invoke of its method", (x) => `const rt = new TestRuntime().register(i1); rt.invoke(Actor.upsert(${x})(), (${x}).methods.o, undefined); rt.run(); return rt.inbox`],
-    ["Actor.client, hosted D1", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(${x})(), (cl) => cl.o()), ShemProvider.host(i1).pipe(Layer.provideMerge(ShemProvider.memory)))))`],
+    ["Actor.client, hosted D1", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(${x})().o(), ShemProvider.host(i1).pipe(Layer.provideMerge(ShemProvider.memory)))))`],
     ["Actor.implement, registered", (x) => `const X = ${x}; const rt = new TestRuntime().register(Actor.implement(X)({ methods: { o: (cx) => [cx.succeed(3)] } })); rt.invoke(Actor.upsert(X)(), X.methods.o, undefined); rt.run(); return rt.inbox`]
   ],
   id: [
     ["TestRuntime.invoke", (x) => `const rt = new TestRuntime().register(i1).register(i2); rt.invoke(${x}, D1.methods.o, undefined); rt.run(); return rt.inbox`],
-    ["Actor.attach, hosted D1", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.attach(D1)(${x}), (cl) => cl.o()), ShemProvider.host(i1).pipe(Layer.provideMerge(ShemProvider.host(i2)), Layer.provideMerge(ShemProvider.memory)))))`],
+    ["Actor.attach, hosted D1", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.attach(D1)(${x}).o(), ShemProvider.host(i1).pipe(Layer.provideMerge(ShemProvider.host(i2)), Layer.provideMerge(ShemProvider.memory)))))`],
     ["a handler's client(id)", (x) => `const T = Actor.define(D1.name + "t", { methods: { go: {} } }); const rt = new TestRuntime().register(i1).register(i2).register(Actor.implement(T)({ methods: { go: (cx) => [cx.client(${x}).o().forget()] } })); rt.invoke(Actor.upsert(T)(), T.methods.go, undefined); rt.run(); return rt.ids().map((i) => i.actor).sort().join(",")`]
   ],
   handle: [

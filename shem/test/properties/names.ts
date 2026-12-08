@@ -103,20 +103,20 @@ const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_
 
 /** The calls, from Effect code, on one provider. */
 const calls = (c: Case, p: Program) => Effect.gen(function* () {
-  const a = yield* Actor.client(p.D as any)({ [c.field]: "k" } as never) as Effect.Effect<any>
+  const a = Actor.client(p.D as any)({ [c.field]: "k" } as never) as any
   const call = (e: () => Effect.Effect<unknown, unknown>) => Effect.map(Effect.exit(Effect.suspend(() => typeof a[c.method] === "function" || e !== m ? e() : Effect.die(new Error(`the client has no method ${c.method}`)))), showExit)
   const m = () => a[c.method]("arg") as Effect.Effect<unknown, unknown>
   const method = yield* call(m)
   yield* Effect.sleep("30 millis")
   const enter = yield* call(() => a.enter())
   yield* Effect.sleep("30 millis")
-  const ws = yield* Actor.client(Workspace.Workspace)({ name: "w" })
+  const ws = Actor.client(Workspace.Workspace)({ name: "w" })
   yield* Effect.exit(ws.write({ path: c.path, content: `text:${c.path}` }))
   const file = yield* Effect.map(Effect.exit(ws.read({ path: c.path })), showExit)
   return { method, enter, file }
 })
 const logOf = (c: Case, p: Program) => Effect.gen(function* () {
-  const a = yield* Actor.client(p.D as any)({ [c.field]: "k" } as never) as Effect.Effect<any>
+  const a = Actor.client(p.D as any)({ [c.field]: "k" } as never) as any
   return yield* Effect.map(Effect.exit(a.log() as Effect.Effect<unknown, unknown>), showExit)
 })
 
@@ -131,7 +131,7 @@ const onSqlite = (c: Case, p: Program) => Effect.gen(function* () {
   const r = yield* Effect.provide(calls(c, p), env())
   // after a restart: the log, and the file, read back from the store
   const again = yield* Effect.provide(Effect.gen(function* () {
-    const ws = yield* Actor.client(Workspace.Workspace)({ name: "w" })
+    const ws = Actor.client(Workspace.Workspace)({ name: "w" })
     return { log: yield* logOf(c, p), file: yield* Effect.map(Effect.exit(ws.read({ path: c.path })), showExit) }
   }), env())
   return { ...r, ...again }

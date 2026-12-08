@@ -51,7 +51,7 @@ const run = <X>(body: (ctx: Context.Context<any>) => Effect.Effect<X, unknown, a
 // than a minute late, so a mark waiting for one is bounded too). Found by properties-bookkeeping.ts (every sleep).
 const c1 = Effect.gen(function* () {
   const { x, m } = yield* run(() => Effect.gen(function* () {
-    const a = (yield* Actor.client(Nap)()) as any
+    const a = Actor.client(Nap)() as any
     const answers: Array<string> = []
     for (let i = 0; i < 4; i++) answers.push(yield* (a.nap({ millis: 5 }) as Effect.Effect<string>))
     // (both copies of each timer come: the persisted one at the cluster's poll)
@@ -71,7 +71,7 @@ const c1 = Effect.gen(function* () {
 // properties-bookkeeping.ts (`tails` holds entries once quiet).
 const c2 = Effect.gen(function* () {
   const { x } = yield* run((ctx) => Effect.gen(function* () {
-    const a = (yield* Actor.client(Nap)()) as any
+    const a = Actor.client(Nap)() as any
     for (let i = 0; i < 3; i++) yield* (a.nap({ millis: 1 }) as Effect.Effect<string>)
     yield* Effect.sleep(500)
     return internalsOf(ctx)?.tails.size
@@ -85,7 +85,7 @@ const c2 = Effect.gen(function* () {
 // 292 gave it to memory and SQLite). Found by properties-bookkeeping.ts (the caller interrupts a sleep).
 const c3 = Effect.gen(function* () {
   const { x } = yield* run((ctx) => Effect.gen(function* () {
-    const a = (yield* Actor.client(Nap)()) as any
+    const a = Actor.client(Nap)() as any
     const won = yield* (a.race() as Effect.Effect<string>)
     yield* Effect.sleep(300)
     return { won, waiting: internalsOf(ctx)?.fibers.size }

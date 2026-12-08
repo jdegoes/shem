@@ -37,7 +37,8 @@ const model1 = Model.scripted((a) => {
 })
 const adv41 = check("ADV4-1 steering a prompt took does not join a prompt started after the take", Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
-  steerNow = () => { steerNow = undefined; Effect.runFork(h.steer.trigger({ text: "s1" })) }
+  const ctx = yield* Effect.context<Actor.ClientNeeds<typeof Harness.Harness>>()
+  steerNow = () => { steerNow = undefined; Effect.runFork(Effect.provide(h.steer.trigger({ text: "s1" }), ctx)) }
   let started!: () => void
   const secondTurn = new Promise<void>((r) => { started = r })
   aSecondTurn = () => { aSecondTurn = undefined; started() }
@@ -73,7 +74,7 @@ const machine = Actor.implement(Machine)({
   }
 })
 const adv42 = check("ADV4-2 a mode entered after a request mode, before it opens, is the mode", Effect.gen(function* () {
-  const c = yield* Actor.client(Machine)()
+  const c = Actor.client(Machine)()
   yield* c.go()
   yield* Effect.sleep("30 millis")
   const mode = yield* c.which()
@@ -121,12 +122,12 @@ const adv44 = check("ADV4-4 a turn whose new state does not encode changes nothi
   const store = Layer.succeedContext(yield* Layer.build(ShemProvider.memoryStore))
   const boot = ShemProvider.host(halver).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))
   const before = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Halver)()
+    const c = Actor.client(Halver)()
     const half = yield* Effect.exit(c.half())
     yield* c.bump()
     return { half, now: yield* c.get() }
   }).pipe(Effect.provide(boot))
-  const after = yield* Effect.flatMap(Actor.client(Halver)(), (c) => c.get()).pipe(Effect.provide(boot))
+  const after = yield* Actor.client(Halver)().get().pipe(Effect.provide(boot))
   assert.ok(Exit.isFailure(before.half) && after === before.now,
     `half (state 1.5 for an Int) answered ${String(before.half)}; the state was ${before.now} before the restart and ${after} after it`)
 }).pipe(Effect.scoped))

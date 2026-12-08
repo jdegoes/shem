@@ -57,7 +57,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       children: { f: Child.one(F) },
       on: { start: ({ client }: any) => [client(F)()], done: { f: ({ succeed }: any) => [succeed()] } } }) } })
     const env = (ShemProvider.host as any)(a).pipe(Layer.provide(impl), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>
-    program = Effect.flatMap((Actor.client as any)(A)() as Effect.Effect<any>, (c) => c.go().pipe(Idempotency.withIdempotencyKey(CALL_KEY))).pipe(Effect.provide(env)) as Effect.Effect<unknown, unknown, never>
+    program = ((Actor.client as any)(A)().go() as Effect.Effect<unknown>).pipe(Idempotency.withIdempotencyKey(CALL_KEY)).pipe(Effect.provide(env)) as Effect.Effect<unknown, unknown, never>
   } else if (cs.path === "Http.handler") {
     program = Effect.flatMap((Http.handler as any)(F) as Effect.Effect<Http.Handler>, (h) => Effect.promise(async () => {
       const r = await h(new Request(`http://shem/fn/${name}`, { method: "POST", headers: { "idempotency-key": CALL_KEY } }))

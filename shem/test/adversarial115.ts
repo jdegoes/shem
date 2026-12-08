@@ -57,7 +57,7 @@ const adv1 = (lists: boolean) => Effect.gen(function* () {
   const env = ShemProvider.host(a, b).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const first = yield* Scope.make()
   const ctx1 = yield* Layer.buildWithScope(env, first)
-  const receipt = yield* Effect.provide(Effect.flatMap(Actor.client(A)(), (c) => c.go.submit()), ctx1)
+  const receipt = yield* Effect.provide(Actor.client(A)().go.submit(), ctx1)
   yield* Effect.sleep("200 millis")
   yield* Scope.close(first, Exit.void)
   // (a restart: the first turn of B after it, applying A's re-sent request, is refused once)

@@ -58,8 +58,8 @@ const interrupted = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.gen(functi
 })
 
 const program = Effect.gen(function* () {
-  const ca = yield* Actor.attach(Counter)(a)
-  const cb = yield* Actor.attach(Counter)(b)
+  const ca = Actor.attach(Counter)(a)
+  const cb = Actor.attach(Counter)(b)
 
   // C1. Actor.fn is the method: same answers as the client's, on success and on error, at the actor named.
   assert.equal(add.description, undefined)

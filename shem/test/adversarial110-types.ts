@@ -73,7 +73,7 @@ const needsImpl110 = Actor.implement(P110)({
   on: { start: (cx) => [cx.call("c0", 1)] }, methods: { go: () => [] }
 })
 export const literalNeeded110 = () =>
-  Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(P110)(), (p) => p.go(1)), ShemProvider.host(needsImpl110).pipe(Layer.provide(kL110), Layer.provideMerge(ShemProvider.memory)))))
+  Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P110)().go(1), ShemProvider.host(needsImpl110).pipe(Layer.provide(kL110), Layer.provideMerge(ShemProvider.memory)))))
 // (2b) its `done` and `yielded` handlers saw the pattern's child: a string result and elements, where c0 ends with and
 // yields numbers.
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it

@@ -50,7 +50,7 @@ const adv81 = check("ADV8-1 an id passed in an argument reaches the actor its in
   const target = { actor: "counter81", key: `upsert:{"tag":"x","start":0}` }
   const r = yield* Effect.promise(() => handle(new Request(`http://shem/fwd81/${encodeURIComponent("upsert:")}/poke`, { method: "POST", body: JSON.stringify({ target }) })))
   assert.equal(r.status, 200, `poke answered ${r.status}`)
-  const c = yield* Actor.client(Counter1)({ start: 0, tag: "x" })
+  const c = Actor.client(Counter1)({ start: 0, tag: "x" })
   const v = yield* c.value()
   assert.equal(v, 1, `the counter for { start: 0, tag: "x" } holds ${v}: the add went to another actor (${JSON.stringify(target.key)})`)
 }).pipe(Effect.provide(ShemProvider.host(counter1, fwd1 as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as never)
@@ -79,7 +79,7 @@ const svc2 = Actor.implement(Svc2)({
   on: { served: { work: ({ input }: any) => ({ state: input.ok ? `served ${input.result}` : "served, not ok" }) } }
 } as never)
 const adv82 = check("ADV8-2 an invocation ended by a node inside it is served", Effect.gen(function* () {
-  const c = yield* Actor.client(Svc2)()
+  const c = Actor.client(Svc2)()
   const exit = yield* Effect.exit(Effect.timeout(c.work(), "500 millis"))
   const seen = yield* (c as any).seen()
   assert.ok(Exit.isSuccess(exit) && exit.value === 42, `work answered ${String(exit)}`)
@@ -108,14 +108,14 @@ const adv83 = check("ADV8-3 a sleep that never ends does not end after a restart
   })
   const boot = () => ShemProvider.host(waiter3).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(disk))
   const before = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Waiter3)()
+    const c = Actor.client(Waiter3)()
     yield* Effect.sleep("50 millis")
     return yield* c.woke()
   }).pipe(Effect.provide(boot()))
   assert.equal(before, false, "the infinite sleep ended in the first process")
   const after = yield* Effect.gen(function* () {
     yield* Effect.sleep("50 millis")
-    return yield* (yield* Actor.client(Waiter3)()).woke()
+    return yield* Actor.client(Waiter3)().woke()
   }).pipe(Effect.provide(boot()))
   assert.equal(after, false, `the infinite sleep ended after the restart (timers stored: ${saved.get("~timers")})`)
 }))

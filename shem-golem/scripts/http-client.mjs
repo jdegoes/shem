@@ -10,8 +10,8 @@ const Counter = Actor.define("counter", { make: { start: Schema.Number }, method
 const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
 const env = ShemProvider.remote({ actors: [Counter, Ticker] }).pipe(Layer.provideMerge(Http.provider("http://localhost:9006/shem")))
 const out = await Effect.runPromise(Effect.gen(function* () {
-  const c = yield* Actor.client(Counter)({ start })
-  const t = yield* Actor.client(Ticker)()
+  const c = Actor.client(Counter)({ start })
+  const t = Actor.client(Ticker)()
   return { next: yield* c.next(), ticks: Array.from(yield* Ch.runCollect(t.count({ to: 2 }))) }
 }).pipe(Effect.provide(env)))
 console.log(JSON.stringify(out))

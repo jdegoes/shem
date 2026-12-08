@@ -216,19 +216,19 @@ const runCase = (c: Case): Effect.Effect<Failure | undefined> => Effect.scoped(E
   const withKey = <X, E, R>(e: Effect.Effect<X, E, R>) => c.key === "given" ? e.pipe(Idempotency.withIdempotencyKey(GIVEN)) : e
   let got: string
   if (c.site === "actor request" && c.fault === "restart") {
-    yield* env.run(Effect.flatMap(Actor.client(A)(), (a) => withKey(a.go.trigger())))
+    yield* env.run(withKey(Actor.client(A)().go.trigger()))
     yield* Effect.promise(() => st.inFlight)
     st.faulted = false
     yield* env.restart
     let state = ""
     for (let t = 0; t < 100 && state === ""; t++) {
-      state = (yield* Effect.exit(env.run(Effect.flatMap(Actor.client(A)(), (a) => a.read())))).pipe((x) => Exit.isSuccess(x) ? x.value as string : "")
+      state = (yield* Effect.exit(env.run(Actor.client(A)().read()))).pipe((x) => Exit.isSuccess(x) ? x.value as string : "")
       if (state === "") yield* Effect.sleep(50)
     }
     got = state === "" ? "(no outcome after a restart)" : state
   } else {
     const call: Effect.Effect<unknown, unknown, any> = c.site === "actor request"
-      ? Effect.flatMap(Actor.client(A)(), (a) => withKey(a.go()))
+      ? withKey(Actor.client(A)().go())
       : Effect.suspend(() => {
         let e: Effect.Effect<unknown, unknown, any> = Fn.client(F)(1)
         if (c.site === "call" && retries(c.policy)) e = e.pipe(Policy.retry(scheduleOf(c.policy)))
@@ -306,7 +306,7 @@ const keyCheck = (k: KeyCase): Effect.Effect<Failure | undefined> => Effect.scop
   let keyed: Effect.Effect<unknown, unknown, any> | undefined
   let refused: string | undefined
   try {
-    const call: Effect.Effect<unknown, unknown, any> = k.path === "actor request" ? Effect.flatMap(Actor.client(A)(), (a) => a.go()) : Fn.client(F)(1)
+    const call: Effect.Effect<unknown, unknown, any> = k.path === "actor request" ? Actor.client(A)().go() : Fn.client(F)(1)
     keyed = call.pipe(Idempotency.withIdempotencyKey(k.key as string))
   } catch (e) { refused = e instanceof Error ? e.message : String(e) }
   const exit = keyed ? yield* Effect.exit(env.run(keyed)) : undefined

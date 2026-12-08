@@ -51,7 +51,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Child, Http, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
-import { fail, finish, markFailed, seed, show } from "./common.js"
+import { fail, finish, inContext, markFailed, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
 
 // ---------------------------------------------------------------- the actors (plain, so the providers' files copy them)
@@ -286,16 +286,16 @@ const onProvider = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* (
     return otherwise
   })
   const restart = Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() })
-  const askReport = (): Effect.Effect<ReadonlyArray<string>> => safe(Effect.flatMap(inCtx(Actor.client(Send)({ r: rid })), (s: any) => inCtx(s.report())) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "report")
-  const askLog = (): Effect.Effect<ReadonlyArray<string>> => safe(Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid })), (m: any) => inCtx(m.log())) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "log")
+  const askReport = (): Effect.Effect<ReadonlyArray<string>> => safe(inCtx((Actor.client(Send)({ r: rid }) as any).report()) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "report")
+  const askLog = (): Effect.Effect<ReadonlyArray<string>> => safe(inCtx((Actor.client(Recv)({ r: rid }) as any).log()) as Effect.Effect<ReadonlyArray<string>, unknown>, [], "log")
   const body = Effect.gen(function* (): Generator<any, Run, any> {
-    const sender = (yield* inCtx(Actor.client(Send)({ r: rid }))) as any
+    const sender = inContext(Actor.client(Send)({ r: rid }), inCtx) as any
     yield* safe(sender.go.trigger({ plan: c.plan }), undefined, "go")
     const fx: Array<Run["fx"][number]> = []
     let steps = 0
     for (const [seq, kind] of c.fx.entries()) {
       if (c.restartAfter !== undefined && steps++ === c.restartAfter) yield* restart
-      const m = (yield* inCtx(Actor.client(Recv)({ r: rid }))) as any
+      const m = inContext(Actor.client(Recv)({ r: rid }), inCtx) as any
       const issued = Date.now()
       const at = kind === "schedule-past" ? new Date(issued - 5000) : kind === "schedule-now" ? new Date(issued) : kind === "schedule-future" ? new Date(issued + AHEAD) : undefined
       const arg = { from: "fx", seq }
@@ -528,10 +528,10 @@ interface RpCase { readonly store: "SQLite" | "memory-durable"; readonly point: 
 const rpCheck = (c: RpCase): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
   const rid = `rp${++runCount}-${Date.now()}`
   const { x, died } = yield* withRestartPoint(c.store, c.point, "ordsend/", "ordrecv/", [recv, send],
-    (inCtx) => Effect.flatMap(inCtx(Actor.client(Send)({ r: rid })), (sn: any) => inCtx(sn.go.submit({ plan: c.plan }))) as Effect.Effect<void, unknown>,
+    (inCtx) => inCtx((Actor.client(Send)({ r: rid }) as any).go.submit({ plan: c.plan })) as Effect.Effect<void, unknown>,
     (inCtx) => Effect.gen(function* () {
-      const served = (yield* Effect.flatMap(inCtx(Actor.client(Send)({ r: rid })), (sn: any) => inCtx(sn.report()))) as ReadonlyArray<string>
-      const log = (yield* Effect.flatMap(inCtx(Actor.client(Recv)({ r: rid })), (m: any) => inCtx(m.log()))) as ReadonlyArray<string>
+      const served = (yield* inCtx((Actor.client(Send)({ r: rid }) as any).report())) as ReadonlyArray<string>
+      const log = (yield* inCtx((Actor.client(Recv)({ r: rid }) as any).log())) as ReadonlyArray<string>
       return { served, log }
     }),
     (o) => o.served.length > 0)
@@ -578,8 +578,8 @@ const backRun = (c: BackCase): Effect.Effect<{ readonly log: ReadonlyArray<strin
     const x = yield* Fiber.await(f)
     return { log: Exit.isSuccess(x) ? x.value : [`(no log: ${String(x.cause).split("\n")[0]})`], died: 0 }
   }))
-  const read = (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => Effect.flatMap(inCtx(Actor.client(Back)({ r: rid })), (b: any) => inCtx(b.log())) as Effect.Effect<ReadonlyArray<string>, unknown>
-  const start = (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => Effect.flatMap(inCtx(Actor.client(Back)({ r: rid })), (b: any) => inCtx(b.ask.submit(arg))) as Effect.Effect<void, unknown>
+  const read = (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => inCtx((Actor.client(Back)({ r: rid }) as any).log()) as Effect.Effect<ReadonlyArray<string>, unknown>
+  const start = (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => inCtx((Actor.client(Back)({ r: rid }) as any).ask.submit(arg)) as Effect.Effect<void, unknown>
   const done = (log: ReadonlyArray<string>) => log.some((l) => l.startsWith("end:"))
   if (c.where === "memory") return quiet(Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build((ShemProvider.host as any)(backRecv, backer).pipe(Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>)

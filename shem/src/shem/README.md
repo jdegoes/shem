@@ -183,7 +183,7 @@ An outcome is `{ ok: true, result }`, `{ ok: false, error }` or
 
 ```ts
 const program = Effect.gen(function* () {
-  const c = yield* Actor.client(Counter)({ start: 0 }) // the actor for this argument
+  const c = Actor.client(Counter)({ start: 0 }) // the actor for this argument
   const fresh = yield* Actor.create(Counter)({ start: 0 }) // a new actor
   yield* c.next()                                       // an Effect
   yield* c.add.trigger({ by: 5 })                       // fire and forget
@@ -210,6 +210,12 @@ const program = Effect.gen(function* () {
   (the limit: a `Schema.declare` typed
   never, whose shape cannot be read, and a suspension over a Schema
   declared later, not yet there when it is defined, run as streaming).
+- `Actor.client(D)(argument)` and `Actor.attach(D)(id)` are values: no
+  `yield*`. Each call needs the provider and the actor available
+  (`Actor.ClientNeeds<D>`) and starts the actor (an upsert's created) on
+  its first call, once per provider; `Actor.create`, which makes an
+  actor, stays an Effect of a client. A malformed id is a defect of each
+  call.
 - `Fn.client(F)` is a value: no `yield*`. Its calls need `F` available
   (`Effect<result, error, Fn.Available<F>>`), so the requirement shows
   where a call is made, and a client may be made anywhere. It carries
@@ -222,7 +228,7 @@ const program = Effect.gen(function* () {
 | I want | Call | Gives |
 | --- | --- | --- |
 | the one actor for an argument | `Actor.client(D)(argument)` | a client |
-| a new actor | `Actor.create(D)(argument)` | a client |
+| a new actor | `Actor.create(D)(argument)` | an Effect of a client |
 | an actor whose id I have | `Actor.attach(D)(id)` | a client |
 | the id for an argument (no call) | `Actor.upsert(D)(argument)` | an id |
 | a function | `Fn.client(F)` | a client |
@@ -331,7 +337,18 @@ const approve = Actor.tool(Approver.methods.approve, { to: approverId })
 const wsTools = Actor.tools(Workspace.Workspace)(Actor.idOf(ws),
   { exclude: ["upload"] })
 const ai = Fn.toolkit(Price, approve, ...wsTools) // for Effect AI
+// a client, a composite included, is a tool once named
+const quoteTool = Fn.tool(Fn.andThen(Fn.client(Parse), Fn.client(Price)),
+  { name: "quote" })
 ```
+
+A client becomes a tool with `Fn.tool(client, { name, description? })`,
+taking the client's Schemas and, unless one is given, its description.
+Such a tool is virtual: `Fn.toolkit` and `Mcp.serve` take it, and their
+handlers need what its calls need. `Harness.native` refuses it in its
+types and when built, because a durable turn calls functions by address;
+materialize the client (`Fn.implement(F)(client)`) and list `F` instead
+(`test/tools-clients.ts`).
 
 One list of tools serves Effect AI (`Fn.toolkit`) and a native harness
 (`Harness.native({ tools })`). Names are unique, calls are one value, and
@@ -529,7 +546,7 @@ const env = app.pipe(Layer.provideMerge(ShemProvider.persistent),
 const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))
 const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
 // after a restart
-const h2 = yield* Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
+const h2 = Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
 ```
 
 Each turn's state is snapshotted into the store, with the open routes; a
@@ -640,7 +657,11 @@ object; null reads as an option not given where it has a default. A
 policy's `timeout` is any `Duration.Input`, a `DurationObject` (`{
 seconds: 1 }`) among them, whose keys are checked.
 
-An interceptor wraps a function's implementation: `around(argument, next,
+An interceptor applies to what it is given (decision 348): to an
+implementation's Layer, `Fn.intercept(F, around)(impl)`, it is physical,
+seen by every caller; to a client, `Fn.intercept(F, around)(client)` or
+`Fn.intercept(client, around)`, it is virtual, a client seen only by
+calls through it. `around(argument, next,
 call)` runs in place of each call and may run `next` (the call as made),
 `call(argument)` (the implementation with an argument of its own, as for
 redaction), change the answer, or answer without either; neither runs
@@ -653,6 +674,17 @@ const checked = Fn.intercept(Price, ({ item }, next) =>
 const counted = Fn.intercept(Model.Turn, (_argument, next) =>
   Ch.unwrap(Effect.as(Effect.log("a turn"), next)))(model)
 ```
+
+An actor's client is intercepted method by method,
+`Actor.intercept(D, { m: around })(client)` (a partial record), or every
+message at once, `Actor.interceptAll(D, (message, next) => …)(client)`,
+whose interceptor is parametric in the message. Both are virtual and keep
+the client's id; an intercepted call that answers one value keeps
+`trigger` and `schedule` (run here) and has no `submit`. The laws
+(identity, composition, `intercept` agreeing with `interceptAll`) are
+checked in `test/intercept-clients.ts`. An actor's implementation cannot
+be intercepted yet: it is a pure turn machine, and an effectful
+interceptor there needs the engine to log its answer.
 
 Clients compose (decision 340). Each operator takes clients and gives a
 client, a composite: an anonymous value, virtual (nothing is deployed or
@@ -713,23 +745,21 @@ const deposit = Fn.implement(Deposit)(Fn.mapInput(add, DepositArgument,
 Both behave as the actor's client does (`test/compose-actors.ts`); a
 streaming method is refused.
 
-Actors join in virtual unions. `Actor.taggedUnion({ till: Till, stock:
-Stock }, { name: "desk" })` has the methods `till.pay`, `stock.take`,
-and so on: each part's, prefixed by its key. It is virtual: nothing of
-its own is hosted or deployed (`ShemProvider.host` refuses it), it is its
-parts, routed. `Actor.attach(Desk)({ till: tillId, stock: stockId })`
-attaches each part at its id and gives one client; its id is the record
-of the parts' ids (`Actor.idSchema(Desk)`), and its state theirs, each
-part keeping its own. `Actor.cases(Desk)` gives the parts back; parts may
-be unions; `Actor.fn(Desk, "till.pay")` takes a union's method, its `to`
-the union's ids. A part's key may not be empty or hold ".". The laws
-(routing to the part, cases, the empty union as unit, nesting associative
-up to renaming tags and re-nesting ids) are checked in
+Actors' clients join in virtual unions. `Actor.taggedUnion({ till,
+stock })`, of two actors' clients, has the calls `till.pay`,
+`stock.take`, and so on: each part's, prefixed by its key. It is
+virtual and anonymous: no name, no id of its own, nothing hosted or
+deployed; it is its parts, routed, each call going to the actor its
+part's client names and needing what that client's calls need. Its
+state is its parts', each keeping its own. `Actor.cases(desk)` gives
+the parts back; parts may be unions; a part's key may not be empty or
+hold ".". The laws (routing to the part, cases, the empty union as unit,
+nesting associative up to renaming tags) are checked in
 `test/compose-unions.ts`.
 
 ```ts
-const Desk = Actor.taggedUnion({ till: Till, stock: Stock }, { name: "desk" })
-const desk = yield* Actor.attach(Desk)({ till: tillId, stock: stockId })
+const desk = Actor.taggedUnion({
+  till: Actor.attach(Till)(tillId), stock: Actor.attach(Stock)(stockId) })
 yield* desk["till.pay"]({ amount: 3 })        // Till's pay, at tillId
 ```
 

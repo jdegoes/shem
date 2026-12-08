@@ -14,7 +14,7 @@ const D1 = Actor.define("d1u24", { make: { a: Schema.Number }, methods: {
 const D2 = Actor.define("d2u24", { make: { b: Schema.String }, methods: {
   go: { argument: { n: Schema.Number }, result: Schema.Number } } })
 export const methodOfOneMember = (c: boolean, both: { a: number } & { b: string }) => Effect.gen(function* () {
-  const cl = yield* Actor.client(c ? D1 : D2)(both)
+  const cl = Actor.client(c ? D1 : D2)(both)
   // @ts-expect-error the actor may be d2u24, which has no only1
   yield* cl.only1()
 })
@@ -42,7 +42,7 @@ export const omittedConstructorArgument = (c: boolean) => Effect.gen(function* (
   // @ts-expect-error the definition may be d1u24, whose constructor takes { a }
   Actor.upsert(c ? V1 : D1)()
   // @ts-expect-error the definition may be d1u24, whose constructor takes { a }
-  yield* Actor.client(c ? V1 : D1)()
+  Actor.client(c ? V1 : D1)()
   // @ts-expect-error the definition may be d1u24, whose constructor takes { a }
   yield* Actor.create(c ? V1 : D1)()
 })

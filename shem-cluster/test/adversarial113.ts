@@ -92,16 +92,16 @@ const scenario = (direction: "emit" | "send", reload: "runner death" | "refused 
   yield* build()
   const inCtx = <X>(eff: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(eff, ctx)) as Effect.Effect<X, unknown>
   const body = Effect.gen(function* () {
-    if (direction === "emit") yield* inCtx(Effect.flatMap(Actor.client(R)(), (c) => c.go.trigger()))
-    else yield* inCtx(Effect.flatMap(Actor.client(P)(), (c) => c.go.trigger()))
+    if (direction === "emit") yield* inCtx(Actor.client(R)().go.trigger())
+    else yield* inCtx(Actor.client(P)().go.trigger())
     yield* Effect.sleep(200)
-    yield* inCtx(direction === "emit" ? Effect.flatMap(Actor.client(E)(), (c) => c.poke()) : Effect.flatMap(Actor.client(P)(), (c) => c.poke()))
+    yield* inCtx(direction === "emit" ? Actor.client(E)().poke() : Actor.client(P)().poke())
     if (reload === "runner death") { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); yield* build() }
     else st.refuseNext = true
     yield* Effect.sleep(LATER + 300)
     let v = -1
     for (let t = 0; t < 6000 && v === -1; t += 100) {
-      v = yield* inCtx(direction === "emit" ? Effect.flatMap(Actor.client(R)(), (c) => c.result()) : Effect.flatMap(Actor.client(P)(), (c) => c.result()))
+      v = yield* inCtx(direction === "emit" ? Actor.client(R)().result() : Actor.client(P)().result())
       if (v === -1) yield* Effect.sleep(100)
     }
     if (reload === "refused turn") assert.equal(st.refused, 1, "the control: the store refused the sender's turn")

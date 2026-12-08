@@ -49,7 +49,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Child, Fn, Http, Invocation, ShemProvider, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
-import { fail, finish, seed, show } from "./common.js"
+import { fail, finish, seed, show, inContext } from "./common.js"
 import type { Row } from "./shapes.js"
 import { combinations, Coverage, dimension, fastMode, pick, rng, seedOf, shapePass } from "./shapes.js"
 
@@ -306,8 +306,8 @@ const functions = Layer.mergeAll(
   (Fn.implement(Double) as any)(({ x }: { x: number }) => Effect.as(Effect.sleep(extra()), 2 * x)),
   (Fn.implement(Negate) as any)(({ x }: { x: number }) => Effect.as(Effect.sleep(extra()), -x)),
   // (Effect code a handler runs through a function: its provider's own client, scheduled 2 ms ahead, or triggered)
-  (Fn.implement(HSched) as any)(({ s }: { s: string }) => Effect.flatMap(Actor.client(Sink)(), (c: any) => c.note.schedule(new Date(Date.now() + 2), { s }))),
-  (Fn.implement(HTrig) as any)(({ s }: { s: string }) => Effect.flatMap(Actor.client(Sink)(), (c: any) => c.note.trigger({ s }))),
+  (Fn.implement(HSched) as any)(({ s }: { s: string }) => Actor.client(Sink)().note.schedule(new Date(Date.now() + 2), { s })),
+  (Fn.implement(HTrig) as any)(({ s }: { s: string }) => Actor.client(Sink)().note.trigger({ s })),
   (Fn.implement(FRecv) as any)(() => Fn.fold(0, (_: number, n: number) => Cause.Done(n * 10 + 2)))) as unknown as Layer.Layer<never>
 
 // ---------------------------------------------------------------- the reference interpreter
@@ -614,7 +614,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     inj.recovering = false
   })
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  const ca = () => inCtx(Actor.client(A)()) as Effect.Effect<any, unknown>
+  const ca = () => Effect.succeed(inContext(Actor.client(A)(), inCtx)) as Effect.Effect<any, unknown>
   const troubles: Array<string> = []
   const safe = <X>(e: Effect.Effect<X, unknown>, otherwise: X, what: string): Effect.Effect<X> => Effect.map(Effect.exit(Effect.timeout(e, "3 seconds")), (x) => {
     if (Exit.isSuccess(x)) return x.value
@@ -664,7 +664,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     for (let t = 0; t < 6000; t += 10) {
       if (inj.dead) yield* restart
       const st = yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")
-      const sk = yield* safe(Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())), [] as ReadonlyArray<string>, "the Sink's log")
+      const sk = yield* safe(inCtx(Actor.client(Sink)().log()), [] as ReadonlyArray<string>, "the Sink's log")
       const slack = inj.fired.length + cut.size + lostUnknown
       // (and every program that does not hold has ended, as its client heard: a refused turn retried later is waited for)
       // (one that holds is waited for until it tells the Sink it holds: a refused turn retried later delayed it, and A's
@@ -681,7 +681,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     for (let t = 0; t < 2000; t += 10) { if (inj.dead) yield* restart; open = (yield* safe(Effect.flatMap(ca(), (x) => inCtx(x.status())), { served: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
     yield* wait(250)
     const served = [...(yield* reading(() => Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort()
-    const rawSink = yield* reading(() => Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>
+    const rawSink = yield* reading(() => inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>
     // (one more restart, no fault: the same read back, and what the store holds once quiet)
     const faults = inj.faults
     ;(inj as { faults: ReadonlyArray<Fault> }).faults = []
@@ -689,7 +689,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     yield* Effect.sleep(250)
     const afterRestart = {
       served: [...(yield* reading(() => Effect.flatMap(ca(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>)].sort(),
-      sink: [...(yield* reading(() => Effect.flatMap(inCtx(Actor.client(Sink)()), (x: any) => inCtx(x.log())), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
+      sink: [...(yield* reading(() => inCtx(Actor.client(Sink)().log()), ["<log failed>"], "the Sink's log") as Effect.Effect<ReadonlyArray<string>>)].sort()
     }
     ;(inj as { faults: ReadonlyArray<Fault> }).faults = faults
     const leaks: Array<string> = []

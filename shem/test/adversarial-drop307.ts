@@ -182,11 +182,11 @@ const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>
   let heard: ReadonlyArray<unknown> = []
   let attachLater: Effect.Effect<ReadonlyArray<unknown>, unknown, any> | undefined
   const body = Effect.gen(function* () {
-    if (d === "yield to a parent") yield* inCtx(Effect.flatMap(Actor.client(Par)(), (c) => c.go()))
-    if (d === "send to a request") yield* inCtx(Effect.flatMap(Actor.client(Snd)(), (c) => c.go()))
-    if (d === "yield to a call") heard = yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => Ch.runCollect(c.feed(2))))
+    if (d === "yield to a parent") yield* inCtx(Actor.client(Par)().go())
+    if (d === "send to a request") yield* inCtx(Actor.client(Snd)().go())
+    if (d === "yield to a call") heard = yield* inCtx(Ch.runCollect(Actor.client(Src)().feed(2)))
     if (d === "yield to a receipt") {
-      const receipt = yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => c.feed.submit(2)))
+      const receipt = yield* inCtx(Actor.client(Src)().feed.submit(2))
       attachLater = Effect.flatMap(Invocation.attach(Src)(receipt), (call) => Ch.runCollect(call))
     }
     yield* Effect.sleep(50)
@@ -201,9 +201,9 @@ const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>
     }
     if (attachLater) heard = yield* inCtx(attachLater)
     yield* Effect.sleep(30)
-    const report = d === "yield to a parent" ? yield* inCtx(Effect.flatMap(Actor.client(Par)(), (c) => c.report()))
-      : d === "send to a request" ? yield* inCtx(Effect.flatMap(Actor.client(Snd)(), (c) => c.report())) : []
-    yield* inCtx(Effect.flatMap(Actor.client(Src)(), (c) => c.poke()))
+    const report = d === "yield to a parent" ? yield* inCtx(Actor.client(Par)().report())
+      : d === "send to a request" ? yield* inCtx(Actor.client(Snd)().report()) : []
+    yield* inCtx(Actor.client(Src)().poke())
     yield* Effect.sleep(30)
     // the element is dropped, and the end heard exactly once
     if (d === "yield to a parent" && JSON.stringify(report) !== JSON.stringify(["yielded 1", "done 2"])) wrong.push(`the parent heard ${JSON.stringify(report)}, not ["yielded 1","done 2"]`)
@@ -278,7 +278,7 @@ const onHttp = (): Effect.Effect<Array<string>> => Effect.gen(function* () {
     return new Response(lines.map((l) => l + "\n").join(""), { status: res.status, headers: res.headers })
   }
   const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Src] }).pipe(Layer.provideMerge(Http.provider("http://drop307.test", { fetch: fetchReordered as typeof fetch }))), scope)
-  const exit = yield* Effect.exit(Effect.timeout(Effect.provide(Effect.flatMap(Actor.client(Src)(), (c) => Ch.runCollect(c.feed(2))), client), "10 seconds"))
+  const exit = yield* Effect.exit(Effect.timeout(Effect.provide(Ch.runCollect(Actor.client(Src)().feed(2)), client), "10 seconds"))
   if (!swapped) wrong.push("the control: the response's lines were not reordered")
   if (Exit.isFailure(exit)) wrong.push(`the call ended ${String(exit.cause).split("\n")[0]}`)
   else if (JSON.stringify(exit.value) !== "[1]") wrong.push(`the caller heard ${JSON.stringify(exit.value)}, not [1]`)

@@ -57,9 +57,9 @@ const adv1 = Effect.gen(function* () {
   const { store } = mapStore((id, v) => { if (refuse && id.startsWith("adv108a1/") && v.includes("an element")) { refuse = false; return "refuse" } return undefined })
   const env = ShemProvider.host(a1, b1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const log = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(A1)({ r: "x" })).start()
+    yield* Actor.client(A1)({ r: "x" }).start()
     yield* Effect.sleep("600 millis")
-    return yield* (yield* Actor.client(A1)({ r: "x" })).log()
+    return yield* Actor.client(A1)({ r: "x" }).log()
   }), env))
   assert.ok(!refuse, "the control: the store refused the turn applying the element")
   assert.deepEqual(log, ["an element", "the end"], "the element whose turn the store refused (retried) was dropped as one already had")
@@ -86,7 +86,7 @@ const adv2 = Effect.gen(function* () {
   const { map, store } = mapStore()
   const env = ShemProvider.host(nap).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const got = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    const c = yield* Actor.client(N)()
+    const c = Actor.client(N)()
     yield* c.nap()
     const set = timerEntries(map)
     yield* c.stop()
@@ -106,7 +106,7 @@ const adv3 = Effect.gen(function* () {
   const { map, store } = mapStore((id) => { if (dead) return "drop"; if (arm && id.startsWith("adv108nap/")) { dead = true } return undefined })
   const env = () => ShemProvider.host(nap).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    const c = yield* Actor.client(N)()
+    const c = Actor.client(N)()
     yield* c.nap()
     arm = true
     yield* c.stop()
@@ -115,7 +115,7 @@ const adv3 = Effect.gen(function* () {
   assert.equal(timerEntries(map), 1, "the control: the timer's entry outlived the process")
   dead = false; arm = false
   const left = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    const c = yield* Actor.client(N)()
+    const c = Actor.client(N)()
     const open = yield* c.open()
     yield* Effect.sleep("50 millis")
     return { open, left: timerEntries(map) }
@@ -145,9 +145,9 @@ const adv4 = Effect.gen(function* () {
   const { map, store } = mapStore()
   const env = ShemProvider.host(a4, b4).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const log = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(A4)()).start()
+    yield* Actor.client(A4)().start()
     yield* Effect.sleep("100 millis")
-    return yield* (yield* Actor.client(A4)()).log()
+    return yield* Actor.client(A4)().log()
   }), env))
   assert.deepEqual(log, ["an element"], "the control: the caller heard one element and ended the request")
   const snapshot = map.get("adv108b4/upsert:") ?? ""
@@ -221,9 +221,9 @@ const adv6 = Effect.gen(function* () {
   const { store } = mapStore((id, v) => id.startsWith("adv108b6/") && v.includes("\"feed\":{}") && refused++ === 0 ? "refuse" : undefined)
   const env = ShemProvider.host(a6, b6).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const log = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(A6)()).start()
+    yield* Actor.client(A6)().start()
     yield* Effect.sleep("600 millis")
-    return yield* (yield* Actor.client(A6)()).log()
+    return yield* Actor.client(A6)().log()
   }), env))
   assert.ok(refused > 0, "the control: the store refused the turn sending the second element")
   assert.deepEqual(log, ["element 1", "element 2", "the end"], "the element a reloaded callee sent after its caller held the earlier ones was dropped as one already had")

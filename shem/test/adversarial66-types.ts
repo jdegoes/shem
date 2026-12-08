@@ -18,7 +18,7 @@ export const emptyUnionPart66 = () => Effect.gen(function* () {
   yield* e.trigger()
   const r = Fn.client(R66)
   const m: number = yield* r()
-  const d = yield* Actor.client(D66)()
+  const d = Actor.client(D66)()
   const k: number = yield* d.go()
   yield* d.go.schedule(new Date())
   const policied = Fn.implement(E66)(() => Effect.succeed(1), { timeout: "1 second" })

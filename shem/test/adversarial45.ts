@@ -43,9 +43,9 @@ const adv1 = check("ADV45-1 a request made by a mode replaced in the same turn i
   rt.run()
   const rtLog = yield* ((rt.messageClient(Hits as never, Actor.upsert(Hits)() as never) as any)({ _tag: "log", argument: undefined }) as Effect.Effect<ReadonlyArray<number>>)
   const memLog = yield* (Effect.gen(function* () {
-    yield* ((yield* Actor.client(Twice)()) as any).go() as Effect.Effect<unknown>
+    yield* (Actor.client(Twice)() as any).go() as Effect.Effect<unknown>
     yield* Effect.sleep("100 millis")
-    return yield* ((yield* Actor.client(Hits)()) as any).log() as Effect.Effect<ReadonlyArray<number>>
+    return yield* (Actor.client(Hits)() as any).log() as Effect.Effect<ReadonlyArray<number>>
   }).pipe(Effect.provide(ShemProvider.host(hits as never, twice as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<ReadonlyArray<number>>)
   assert.deepEqual({ rt: rtLog, mem: memLog }, { rt: [2], mem: [2] })
 }) as never)
@@ -82,9 +82,9 @@ const forgotten = (method: "opt" | "big") => Effect.gen(function* () {
   rt.run()
   const rtSeen = yield* ((rt.messageClient(Notes as never, Actor.upsert(Notes)() as never) as any)({ _tag: "seen", argument: undefined }) as Effect.Effect<ReadonlyArray<string>>)
   const mem = yield* (Effect.gen(function* () {
-    const go = yield* Effect.exit(((yield* Actor.client(Sender)()) as any)[method]() as Effect.Effect<unknown>)
+    const go = yield* Effect.exit((Actor.client(Sender)() as any)[method]() as Effect.Effect<unknown>)
     yield* Effect.sleep("100 millis")
-    return { go: go._tag, seen: yield* ((yield* Actor.client(Notes)()) as any).seen() as Effect.Effect<ReadonlyArray<string>> }
+    return { go: go._tag, seen: yield* (Actor.client(Notes)() as any).seen() as Effect.Effect<ReadonlyArray<string>> }
   }).pipe(Effect.provide(ShemProvider.host(notes as never, sender as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<{ go: string; seen: ReadonlyArray<string> }>)
   return { rt: { go: rtGo._tag, seen: rtSeen }, mem }
 })

@@ -43,7 +43,7 @@ import * as WorkspaceLocal from "../../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../../src/shem/WorkspaceMemory.js"
 import * as WorkspaceRemote from "../../src/shem/WorkspaceRemote.js"
 import type { Failure } from "./common.js"
-import { fail, finish, seed, show } from "./common.js"
+import { fail, finish, inContext, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
 import type { Row } from "./shapes.js"
 
@@ -162,7 +162,7 @@ const wsEnv = (c: WsCase, scope: Scope.Scope): Effect.Effect<WsEnv, unknown> => 
     ? yield* Layer.buildWithScope((c.adapter === "Workspace.files" ? ShemProvider.host(Workspace.files) : ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(sandbox)))
       .pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quietLogs)) as unknown as Layer.Layer<never>, scope)
     : undefined
-  const ws = actorCtx === undefined ? undefined : (yield* Effect.provide(Actor.client(Workspace.Workspace)({ name }) as Effect.Effect<unknown, unknown, any>, actorCtx)) as Record<WsOp, (a: unknown) => Effect.Effect<unknown, unknown, any>>
+  const ws = actorCtx === undefined ? undefined : (Actor.client(Workspace.Workspace)({ name }) as unknown) as Record<WsOp, (a: unknown) => Effect.Effect<unknown, unknown, any>>
   const op = (o: WsOp, a: Record<string, unknown>) => ws !== undefined ? Effect.provide(ws[o]!(a), actorCtx!) as Effect.Effect<unknown, unknown> : fns![o]!({ workspace: name, ...a })
   // the tree, read beside the operation: from disk where it is on disk, else through list and read (unlocked)
   const dir = () => c.adapter === "WorkspaceMemory" || c.adapter === "Workspace.files" ? undefined : (existsSync(at) ? readdirSync(at).map((d) => join(at, d))[0] : undefined)
@@ -342,8 +342,8 @@ const checkProv = (c: ProvCase): Effect.Effect<Failure | undefined> => Effect.sc
     return yield* Layer.buildWithScope((ShemProvider.remote as any)({ actors: [Recv, Fwd] }).pipe(Layer.provideMerge(Http.provider("http://interrupts.test", { fetch: fetch as never })), Layer.provide(quietLogs)) as Layer.Layer<never>, scope)
   })
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.provide(e, ctx) as Effect.Effect<X, unknown>
-  const m = (yield* inCtx(Actor.client(Recv)({ r: rid }) as never)) as any
-  const report = () => Effect.flatMap(Effect.provide(Actor.client(Recv)({ r: rid }) as never, server) as Effect.Effect<any>, (x: any) => Effect.provide(x.report(), server)) as Effect.Effect<{ applied: ReadonlyArray<string>; served: ReadonlyArray<string> }, unknown>
+  const m = inContext(Actor.client(Recv)({ r: rid }), inCtx) as any
+  const report = () => Effect.provide((Actor.client(Recv)({ r: rid }) as any).report(), server) as Effect.Effect<{ applied: ReadonlyArray<string>; served: ReadonlyArray<string> }, unknown>
   const before = yield* report()
   const seen: Array<number> = []
   let ackedAt = -1
@@ -353,7 +353,7 @@ const checkProv = (c: ProvCase): Effect.Effect<Failure | undefined> => Effect.sc
     : c.op === "call retried with its key" ? inCtx(withIdempotencyKey(m.slow({ n: c.n }), KEY))
     : c.op === "trigger" ? inCtx(m.bump.trigger({ label: "triggered" }))
     : c.op === "stream" ? inCtx(Ch.runForEach(m.feed({ n: c.n }), (v: number) => Effect.sync(() => { if (ackedAt >= 0) seen.push(-1 - v); else seen.push(v) })))
-    : Effect.flatMap(inCtx(Actor.client(Fwd)({ r: rid }) as never), (f: any) => inCtx(f.go({ steps: c.n })))
+    : inCtx(Actor.client(Fwd)({ r: rid }).go({ steps: c.n }))
   const steps = c.op === "stream" ? c.n : c.op === "trigger" ? 1 : c.n
   const progress = () => c.op === "stream" ? seen.length : Effect.map(report(), (x) => x.served.length + x.applied.length)
   const fiber = yield* Effect.forkChild(body, { startImmediately: false } as never)

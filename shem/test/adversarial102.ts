@@ -78,7 +78,7 @@ const adv4 = Effect.gen(function* () {
   const env = ShemProvider.host(a).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))
   const answers = yield* Effect.gen(function* () {
     const handle = yield* Http.handler(A)
-    const viaProvider = yield* Effect.exit(Effect.flatMap((Actor.client(A) as any)() as Effect.Effect<any>, (c: any) => c.who() as Effect.Effect<string>).pipe(
+    const viaProvider = yield* Effect.exit(((Actor.client(A) as any)().who() as Effect.Effect<string>).pipe(
       Effect.provide(ShemProvider.remote({ actors: [A] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: ((i: string, init: RequestInit) => handle(new Request(i, init))) as never }))))))
     return viaProvider
   }).pipe(Effect.provide(env), Effect.scoped)
@@ -153,7 +153,7 @@ const adv7 = Effect.gen(function* () {
 const Ticks = Actor.define("adv102ticks", { methods: { tick: {}, count: { result: Schema.Number } } })
 const ticks = Actor.implement(Ticks)({ state: Schema.Number, init: () => 0, methods: { tick: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const adv8 = Effect.gen(function* () {
-  const t = yield* Actor.client(Ticks)()
+  const t = Actor.client(Ticks)()
   const scheduled = yield* Effect.exit(t.tick.schedule(new Date(Number.NaN)))
   if (Exit.isFailure(scheduled)) return
   yield* Effect.sleep("100 millis")

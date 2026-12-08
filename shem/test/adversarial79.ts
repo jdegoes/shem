@@ -47,7 +47,7 @@ const chain = Actor.implement(Chain)({
   }
 })
 const adv1 = check("ADV79-1 memory: a sleep started after a long burst of short deliveries lasts its length", Effect.gen(function* () {
-  const c = yield* Actor.client(Chain)()
+  const c = Actor.client(Chain)()
   const t0 = Date.now()
   const slept = yield* c.go()
   const burst = Date.now() - t0 - slept

@@ -67,7 +67,7 @@ const advC1 = Effect.gen(function* () {
   let scope = yield* Scope.make()
   let ctx = yield* build(scope)
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  yield* Effect.flatMap(inCtx(Actor.client(Waiter)({ r: "x" }) as never), (w: any) => inCtx(w.go.submit()))
+  yield* inCtx(Actor.client(Waiter)({ r: "x" }).go.submit())
   for (let t = 0; t < 3000 && !gate.frozen; t += 5) yield* Effect.sleep(5)
   assert.ok(gate.frozen, "the control: the first runner died after the actor's snapshot")
   yield* closeDetached(scope)
@@ -78,7 +78,7 @@ const advC1 = Effect.gen(function* () {
   scope = yield* Scope.make()
   ctx = yield* build(scope)
   for (let t = 0; t < 5000 && !gate.frozen; t += 10) {
-    yield* Effect.forkDetach(Effect.flatMap(inCtx(Actor.client(Waiter)({ r: "x" }) as never), (w: any) => inCtx(w.log())))
+    yield* Effect.forkDetach(inCtx(Actor.client(Waiter)({ r: "x" }).log()))
     yield* Effect.sleep(10)
   }
   assert.ok(gate.frozen, "the control: the second runner died")
@@ -90,7 +90,7 @@ const advC1 = Effect.gen(function* () {
   let log: ReadonlyArray<string> = []
   for (let t = 0; t < 4000 && log.length === 0; t += 100) {
     yield* Effect.sleep(100)
-    log = yield* Effect.map(Effect.exit(Effect.timeout(Effect.flatMap(inCtx(Actor.client(Waiter)({ r: "x" }) as never), (w: any) => inCtx(w.log())), "2 seconds")), (x) => Exit.isSuccess(x) ? x.value as ReadonlyArray<string> : [])
+    log = yield* Effect.map(Effect.exit(Effect.timeout(inCtx(Actor.client(Waiter)({ r: "x" }).log()), "2 seconds")), (x) => Exit.isSuccess(x) ? x.value as ReadonlyArray<string> : [])
   }
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)

@@ -166,4 +166,4 @@ export const literalTable111 = () => Actor.implement(P111)({
 const fL111 = Fn.implement(F111)((n) => Effect.succeed(n))
 const kL111 = Fn.implement(K111)((s) => Effect.succeed(s))
 export const runSameChild111 = () =>
-  Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(Actor.client(P111)(), (p) => p.go(true)), ShemProvider.host(patternKeySameChild111()).pipe(Layer.provide(Layer.merge(fL111, kL111)), Layer.provideMerge(ShemProvider.memory)))))
+  Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P111)().go(true), ShemProvider.host(patternKeySameChild111()).pipe(Layer.provide(Layer.merge(fL111, kL111)), Layer.provideMerge(ShemProvider.memory)))))

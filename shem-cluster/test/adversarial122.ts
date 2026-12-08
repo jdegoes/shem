@@ -61,7 +61,7 @@ const advC1 = Effect.gen(function* () {
   let ctx = yield* build(scope)
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
   const receipt = yield* inCtx(Effect.gen(function* () {
-    const c = yield* Actor.client(Counter)({ r: "x" })
+    const c = Actor.client(Counter)({ r: "x" })
     return yield* c.add.submit({ by: 5 })
   }))
   gate.frozen = true
@@ -72,7 +72,7 @@ const advC1 = Effect.gen(function* () {
   scope = yield* Scope.make()
   ctx = yield* build(scope)
   const ended = yield* Effect.exit(Effect.timeout(inCtx(Effect.flatMap(Invocation.attach(Counter)(receipt), (call) => call)), "8 seconds"))
-  const value = yield* Effect.exit(Effect.timeout(inCtx(Effect.flatMap(Actor.client(Counter)({ r: "x" }), (c) => c.get())), "4 seconds"))
+  const value = yield* Effect.exit(Effect.timeout(inCtx(Actor.client(Counter)({ r: "x" }).get()), "4 seconds"))
   yield* closeDetached(scope)
   yield* closeDetached(storeScope)
   assert.ok(Exit.isSuccess(ended) && ended.value === 5, `the receipt's invocation, acknowledged before the runner died, ended with 5 (it ended ${String(Exit.isSuccess(ended) ? ended.value : ended.cause)})`)

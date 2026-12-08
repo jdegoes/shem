@@ -37,7 +37,7 @@ const keyed = Actor.implement(Keyed)({
 })
 const adv1 = check("ADV72-1 a Child.many request keeps the key its caller named, the empty one included", Effect.gen(function* () {
   const got = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Keyed)()
+    const c = Actor.client(Keyed)()
     return { x: yield* c.go({ key: "x" }), empty: yield* c.go({ key: "" }) }
   }).pipe(Effect.provide(ShemProvider.host(keyed).pipe(Layer.provide(echo72), Layer.provideMerge(ShemProvider.memory))))
   assert.deepEqual(got, { x: "x", empty: "" })
@@ -57,7 +57,7 @@ const m72 = Actor.implement(M72)({ state: Schema.Number, init: () => 0, methods:
   total: ({ state, succeed }) => [succeed(state)] } })
 const adv2 = check("ADV72-2 a method whose result has a void member ends by itself, as succeed() may be called with none", Effect.gen(function* () {
   const total = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(M72)()
+    const c = Actor.client(M72)()
     yield* c.vnum({ n: 1 })
     yield* c.vnull({ n: 2 })
     return yield* c.total()

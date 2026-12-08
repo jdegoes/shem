@@ -27,7 +27,7 @@ const onCluster = (app: Layer.Layer<any, any, any>, store: Layer.Layer<ShemProvi
 const l1 = check("L1 a streaming method's elements reach an Effect caller as they are yielded, not with the end", Effect.gen(function* () {
   const t0 = Date.now()
   const seen = yield* Effect.gen(function* () {
-    const t = yield* Actor.client(Ticker)()
+    const t = Actor.client(Ticker)()
     return Array.from(yield* Ch.runCollect(Ch.map(t.count({ to: 3, gap: 400 }), (n: number) => ({ n, at: Date.now() - t0 }))))
   }).pipe(Effect.provide(onCluster(ShemProvider.host(ticker))))
   assert.deepEqual(seen.map((s) => s.n), [1, 2, 3])
@@ -43,7 +43,7 @@ const l2 = check("L2 a receipt outlives the provider that took it: a later provi
   const scope = yield* Scope.make()
   const ctx = yield* Layer.buildWithScope(onCluster(app, store), scope)
   const receipt = yield* (Effect.gen(function* () {
-    const a = yield* Actor.client(Alarm)()
+    const a = Actor.client(Alarm)()
     const r = yield* a.ring.submit({ millis: 100 })
     assert.equal(yield* (yield* Invocation.attach(Alarm)(r)), "rang")
     return r
@@ -59,7 +59,7 @@ const l2 = check("L2 a receipt outlives the provider that took it: a later provi
 // are messages to that entity, wherever it runs (one runner here; test/e2e.mjs spreads them).
 const l3 = check("L3 a function that receives gets its elements through its own entity", Effect.gen(function* () {
   const out = yield* Effect.gen(function* () {
-    const s = yield* Actor.client(Shouter)()
+    const s = Actor.client(Shouter)()
     return yield* Effect.all([s.shout({ words: ["a", "b"] }), s.shout({ words: ["c"] }), s.shout({ words: [] })], { concurrency: "unbounded" })
   }).pipe(Effect.provide(onCluster(ShemProvider.host(shouter).pipe(Layer.provide(upper)))))
   assert.deepEqual(out, ["A B", "C", ""])

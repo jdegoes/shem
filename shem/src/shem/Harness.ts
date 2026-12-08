@@ -35,7 +35,7 @@ import { isDefinition, refuseUnknownKeys } from "./internal/function.js"
 import { isStringArray, refuseNonObject, refuseValue, shown } from "./internal/options.js"
 import { implement as implementActor, invocation } from "./internal/implement.js"
 import type { ActorImpl } from "./internal/implement.js"
-import type { Client } from "./internal/launch.js"
+import type { Client, ClientNeeds } from "./internal/launch.js"
 import { fingerprint } from "./internal/launch.js"
 import { many, one } from "./internal/node.js"
 import type { Many, Norm, One } from "./internal/node.js"
@@ -136,7 +136,7 @@ import { checkJson, fromJson, jsonCodec, toJson } from "./internal/json.js"
 // (its values cross JSON, the model's finish params decoded through it: a Schema whose values cannot cross it exactly
 // is refused when applied, as every definition's part is, `checkJson`; adversarial pass 94)
 export const structured = <A, I, N extends string = "harness">(client: Client<HarnessDefinition<N>>, schema: Schema.Codec<A, I>) =>
-  (checkJson("Harness.structured: the schema", schema), (text: string): Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError> =>
+  (checkJson("Harness.structured: the schema", schema), (text: string): Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError, ClientNeeds<HarnessDefinition<N>>> =>
     Effect.gen(function* () {
       // (the Schema of its JSON as Shem writes it, `jsonRepresentation`: what the model is shown and its finish params
       // are checked against is what `jsonCodec(schema)` reads back, `{"$undefined":true}` included; one taking
@@ -146,7 +146,7 @@ export const structured = <A, I, N extends string = "harness">(client: Client<Ha
       // `data` is the result encoded (JSON, as the model gave it): decoded through the Schema's JSON form
       const data = yield* Schema.decodeUnknownEffect(jsonCodec(schema) as unknown as Schema.Codec<A, unknown>)(reply.data)
       return { data, reply }
-    }))
+    }) as Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError, ClientNeeds<HarnessDefinition<N>>>)
 
 // (a harness root's steering and compaction bookkeeping, shared with `ClaudeAgent.harness`: internal/bookkeeping.ts)
 import { aborted, bookkeepingFields, servedCompact, servedPrompt, steered, steeringStart, summarized } from "./internal/bookkeeping.js"

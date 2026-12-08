@@ -63,7 +63,7 @@ const a = Actor.implement(A)({
     })
   }
 })
-const onMemory = (which: "m" | "s" | "r") => Effect.runPromise(Effect.timeout(Effect.flatMap(Actor.client(A)(), (c) => c[which]()), "5 seconds")
+const onMemory = (which: "m" | "s" | "r") => Effect.runPromise(Effect.timeout(Actor.client(A)()[which](), "5 seconds")
   .pipe(Effect.provide(ShemProvider.host(a, q2).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))))
 const onTestRuntime = (which: "m" | "s" | "r"): string[] => {
   const rt = new TestRuntime().register(a).register(q2)

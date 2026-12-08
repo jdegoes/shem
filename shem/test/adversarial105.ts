@@ -97,7 +97,7 @@ const adv3 = Effect.scoped(Effect.gen(function* () {
   }
   const cctx = yield* Layer.build(ShemProvider.remote({ actors: [Log] }).pipe(Layer.provideMerge(Http.provider("http://adv105.test", { fetch: fetch as never })), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
   const run = (ctx: typeof sctx, i: number) => Effect.provide(Effect.gen(function* () {
-    const m = yield* Actor.client(Log)({ i })
+    const m = Actor.client(Log)({ i })
     yield* m.mark.trigger({ label: "first" })
     yield* m.mark.trigger({ label: "second" })
     yield* Effect.sleep("300 millis")

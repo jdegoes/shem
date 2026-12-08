@@ -92,7 +92,7 @@ try {
     const Lane = Actor.define("lane104cf", { methods: { slow: {}, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
     const env = ShemProvider.remote({ actors: [Lane] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => mf.dispatchFetch(input, init) })), Layer.provide(Logger.layer([])))
     const log = await Effect.runPromise(Effect.provide(Effect.gen(function* () {
-      const m = yield* Actor.client(Lane)()
+      const m = Actor.client(Lane)()
       const t0 = Date.now()
       yield* m.slow.schedule(new Date(t0 + 20))
       yield* m.mark.schedule(new Date(t0 + 40), { label: "late" })

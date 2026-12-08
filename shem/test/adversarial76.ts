@@ -51,7 +51,7 @@ const adv1 = check("ADV76-1 a stopping turn's succeedFor of an enclosing invocat
   const rtEnd = rt.inbox.filter((l) => l.startsWith(h.id))
   const rtOpen = yield* ((rt.messageClient(Z as never, zid as never) as any)({ _tag: "open", argument: undefined }) as Effect.Effect<number>)
   const memory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Z)()
+    const c = Actor.client(Z)()
     const r = yield* c.go()
     yield* Effect.sleep("50 millis")
     return { r, open: yield* c.open() }
@@ -87,7 +87,7 @@ const adv2 = check("ADV76-2 a request's stopping turn (its linked child ended) e
   const h = rt.invoke(Actor.upsert(Y)(), Y.methods.go, undefined as never); rt.run()
   const rtEnd = rt.inbox.filter((l) => l.startsWith(h.id)).map((l) => l.slice(h.id.length + 1))
   const memory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Y)()
+    const c = Actor.client(Y)()
     return yield* c.go()
   }).pipe(Effect.provide(ShemProvider.host(y).pipe(Layer.provideMerge(ShemProvider.host(hang)), Layer.provideMerge(ShemProvider.memory))))
   assert.deepEqual({ rtEnd, memory, defects: rt.defects }, { rtEnd: ["= 5"], memory: 5, defects: [] })
@@ -117,7 +117,7 @@ const adv3 = check("ADV76-3 the actor's served hears the end a stopping turn gav
   const rtEnd = rt.inbox.filter((l) => l.startsWith(h.id)).map((l) => l.slice(h.id.length + 1))
   const rtServed = yield* ((rt.messageClient(X as never, xid as never) as any)({ _tag: "last", argument: undefined }) as Effect.Effect<string>)
   const memory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(X)()
+    const c = Actor.client(X)()
     const r = yield* c.go()
     return { r, served: yield* c.last() }
   }).pipe(Effect.provide(ShemProvider.host(x).pipe(Layer.provideMerge(ShemProvider.host(hang)), Layer.provideMerge(ShemProvider.memory))))
@@ -149,9 +149,9 @@ const adv4 = check("ADV76-4 a root child whose linked child's start crashed does
   const rtPaths = rt.paths(wid)
   const rtOpen = yield* ((rt.messageClient(Held as never, Actor.upsert(Held)() as never) as any)({ _tag: "open", argument: undefined }) as Effect.Effect<number>)
   const memory = yield* Effect.gen(function* () {
-    yield* (yield* Actor.client(W)()).go()
+    yield* Actor.client(W)().go()
     yield* Effect.sleep("200 millis")
-    return yield* (yield* Actor.client(Held)()).open()
+    return yield* Actor.client(Held)().open()
   }).pipe(Effect.provide(ShemProvider.host(w).pipe(Layer.provideMerge(ShemProvider.host(held)), Layer.provideMerge(ShemProvider.memory))))
   assert.deepEqual({ rtPaths, rtOpen, memory }, { rtPaths: [], rtOpen: 0, memory: 0 })
 }) as never)

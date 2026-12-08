@@ -94,7 +94,7 @@ const adv4 = Effect.gen(function* () {
   try { Ledger = defineLedger() } catch { return }   // refused at define: fixed
   const impl = Actor.implement(Ledger)({ state: Schema.Number, init: () => 0, methods: { put: ({ argument, succeed }) => [succeed(String(argument.entry.id))] } })
   const exit = yield* Effect.exit(Effect.gen(function* () {
-    const c = yield* Actor.client(Ledger)()
+    const c = Actor.client(Ledger)()
     return yield* c.put({ entry: { id: 5n } })
   }).pipe(Effect.provide(ShemProvider.host(impl).pipe(Layer.provideMerge(ShemProvider.memory))), Effect.scoped))
   if (Exit.isFailure(exit)) return assert.fail(`accepted at define, and the call died: ${String(exit.cause).split("\n")[0]}`)

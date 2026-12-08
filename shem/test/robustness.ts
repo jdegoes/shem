@@ -119,12 +119,12 @@ const within = <A, E, R>(e: Effect.Effect<A, E, R>, ms = 500) => Effect.exit(Eff
 
 const program = Effect.gen(function* () {
   // X1. A handler that throws is a defect: its invocation ends as interrupted, the actor lives on.
-  const b = yield* Actor.client(Boom)()
+  const b = Actor.client(Boom)()
   const crashed = yield* within(b.go())
   assert.ok(Exit.isFailure(crashed) && Exit.hasInterrupts(crashed), "interrupted, not a Die")
   assert.equal(yield* b.ok(), 7)
   // ...an actor requesting it hears `interrupted`; fire-and-forget and timers stay quiet
-  assert.equal(yield* (yield* Actor.client(Front)()).relay(), -1)
+  assert.equal(yield* Actor.client(Front)().relay(), -1)
   assert.ok(Exit.isSuccess(yield* Effect.exit(b.poke.trigger())))
   yield* b.poke.schedule(new Date(Date.now() + 20))
   yield* Effect.sleep("60 millis")
@@ -139,15 +139,15 @@ const program = Effect.gen(function* () {
   ok("X2 a tool's result is encoded by its Schema for the model")
 
   // X3. A timer a month away does not fire now.
-  const k = yield* Actor.client(Cnt)({ start: 0 })
+  const k = Actor.client(Cnt)({ start: 0 })
   yield* k.add.schedule(new Date(Date.now() + 30 * DAY), { by: 100 })
   yield* Effect.sleep("50 millis")
   assert.equal(yield* k.get(), 0)
   ok("X3 a timer beyond setTimeout's range waits")
 
   // X4. The same constructor argument names the same actor, however it is spelled.
-  const r1 = yield* (yield* Actor.client(Rec)({ a: 1, b: 2 })).id()
-  const r2 = yield* (yield* Actor.client(Rec)({ b: 2, a: 1 })).id()
+  const r1 = yield* Actor.client(Rec)({ a: 1, b: 2 }).id()
+  const r2 = yield* Actor.client(Rec)({ b: 2, a: 1 }).id()
   assert.equal(r1, r2)
   const handle = yield* Http.handler(Cnt, T)
   const post = (path: string, body?: unknown, signal?: AbortSignal) => Effect.promise(async () => {
@@ -175,7 +175,7 @@ const program = Effect.gen(function* () {
   yield* Effect.sleep("20 millis")
   ac.abort()
   yield* Effect.sleep("50 millis")
-  assert.equal(yield* (yield* Actor.client(T)()).open(), 0)
+  assert.equal(yield* Actor.client(T)().open(), 0)
   void pending
   ok("X6 HTTP: a cancelled stream or an aborted request interrupts the invocation")
 
@@ -206,9 +206,9 @@ const program = Effect.gen(function* () {
   ok("X9 a tool call with wrong params tells the model; params decode by the tool's Schema")
 
   // X10. Ids from elsewhere are respelled (attach too), and keys that are not keys are refused.
-  const spelled = yield* Actor.attach(Cnt)({ actor: "cnt", key: 'upsert:{ "start": 0.0e0 }' })
+  const spelled = Actor.attach(Cnt)({ actor: "cnt", key: 'upsert:{ "start": 0.0e0 }' })
   assert.equal(yield* spelled.get(), 41)
-  const bare = yield* Effect.exit(Actor.attach(Cnt)({ actor: "cnt", key: "upsert:" }))
+  const bare = yield* Effect.exit(Actor.attach(Cnt)({ actor: "cnt", key: "upsert:" }).get())
   assert.ok(Exit.isFailure(bare) && !Exit.hasInterrupts(bare), "a defect: Cnt takes a constructor argument")
   assert.match(yield* post("/cnt/upsert%3A/get"), /^400/)
   assert.match(yield* post("/cnt/%E0%A4%A/get"), /^400/)
@@ -219,9 +219,9 @@ const program = Effect.gen(function* () {
 
   // X11. A call retried with the same key makes the same keys downstream (so callees can deduplicate).
   noted.length = 0
-  const pay = yield* Actor.client(Payer)()
+  const pay = Actor.client(Payer)()
   yield* pay.pay().pipe(Idempotency.withIdempotencyKey("order-9"))
-  yield* (yield* Actor.client(Cnt)({ start: 1 })).get()             // other turns in between
+  yield* Actor.client(Cnt)({ start: 1 }).get()             // other turns in between
   yield* pay.pay().pipe(Idempotency.withIdempotencyKey("order-9"))
   yield* pay.pay().pipe(Idempotency.withIdempotencyKey("order-10"))
   assert.equal(noted.length, 3)
@@ -251,7 +251,7 @@ const program = Effect.gen(function* () {
   ok("X13 an interceptor keeps its Layer's other functions, runs the implementation lazily, can rewrite the argument")
 
   // X14. An invocation, one-turn or not, may interrupt its own caller: it ends as interrupted.
-  const q = yield* Actor.client(Quitter)()
+  const q = Actor.client(Quitter)()
   const quit = yield* Effect.exit(q.quit())
   assert.ok(Exit.isFailure(quit) && Exit.hasInterrupts(quit))
   assert.equal(yield* q.ok(), 1)
@@ -261,7 +261,7 @@ const program = Effect.gen(function* () {
   const st = yield* Actor.create(SelfTicker)({ every: 10 })
   yield* Effect.sleep(80)
   assert.ok((yield* st.ticks()) >= 3, "the actor's own start began its schedule")
-  assert.deepEqual(yield* (yield* Actor.client(Watched)()).kids(), ["t"])
+  assert.deepEqual(yield* Actor.client(Watched)().kids(), ["t"])
   ok("X15 a new actor begins: its own on.start runs and its linked children open")
 
   // X16. Tools: a duplicate behind a spread is refused at construction; streaming tools are refused;

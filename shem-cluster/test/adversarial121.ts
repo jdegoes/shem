@@ -183,20 +183,20 @@ const snd = Actor.implement(Snd)({
   }
 })
 
-const count = (run: number) => Effect.flatMap(Actor.client(Hold)({ run }), (h) => h.count())
-const rcount = (run: number) => Effect.flatMap(Actor.client(Rcv)({ run }), (h) => h.count())
+const count = (run: number) => Actor.client(Hold)({ run }).count()
+const rcount = (run: number) => Actor.client(Rcv)({ run }).count()
 const pause = Effect.sleep("500 millis")
 const scenario = Effect.gen(function* () {
   const lines: Array<string> = []
-  const c = yield* Actor.client(Mo)()
+  const c = Actor.client(Mo)()
   lines.push(`modes: ${yield* c.modes({ run: 1 })}`); yield* pause; lines.push(`modes hold: ${yield* count(1)}`)
   lines.push(`linked child first: ${yield* c.linked({ run: 2, ms: 100, parentMs: 3000 })}`); yield* pause; lines.push(`linked hold 2: ${yield* count(2)}`)
   lines.push(`linked parent first: ${yield* c.linked({ run: 3, ms: 3000, parentMs: 100 })}`); yield* pause; lines.push(`linked hold 3: ${yield* count(3)}`)
   lines.push(`fan: ${yield* c.fan({ run: 4 })}`); yield* pause; lines.push(`fan hold 43: ${yield* count(43)}`)
-  const b = yield* Actor.client(B2)()
+  const b = Actor.client(B2)()
   lines.push(`busy one: ${yield* b.one({ run: 10 })}`); yield* pause; lines.push(`busy one holds: ${yield* count(10)} / ${yield* count(11)}`)
   lines.push(`busy many: ${yield* b.many({ run: 20 })}`); yield* pause; lines.push(`busy many holds: ${yield* count(20)} / ${yield* count(21)}`)
-  const s = yield* Actor.client(Snd)({ run: 1 })
+  const s = Actor.client(Snd)({ run: 1 })
   lines.push(`send: ${yield* s.send({ run: 11 })}`)
   lines.push(`interrupt: ${yield* s.interrupt({ run: 12 })}`); yield* pause; lines.push(`interrupted rcv: ${yield* rcount(12)}`)
   lines.push(`many: ${yield* s.many({ run: 13 })}`); yield* pause; lines.push(`many stuck rcv: ${yield* rcount(135)}`)

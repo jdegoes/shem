@@ -96,7 +96,7 @@ const adv343 = check("ADV34-3 ambient registry call: an implementation that thro
 const Thr4 = Actor.define("thr344", { methods: { get: { result: Schema.Number } } })
 const thr4 = Actor.implement(Thr4)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const kind4 = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
-const call4 = Effect.map(Effect.exit(Effect.timeout(Effect.flatMap(Actor.client(Thr4)(), (c) => c.get()), "2 seconds")), kind4)
+const call4 = Effect.map(Effect.exit(Effect.timeout(Actor.client(Thr4)().get(), "2 seconds")), kind4)
 const adv344 = check("ADV34-4 memory: an upserted actor that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404 (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const client = yield* call4

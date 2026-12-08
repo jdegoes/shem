@@ -14,7 +14,7 @@ export const numericMethodKey100 = () => {
   // @ts-expect-error the method 1 has no handler
   const impl = Actor.implement(A)({ methods: { other: ({ succeed }) => [succeed("x")] } })
   return [impl, Effect.gen(function* () {
-    const c = yield* Actor.client(A)()
+    const c = Actor.client(A)()
     const n: number = yield* c[1]()
     const m: number = yield* c["1"]()
     return n + m

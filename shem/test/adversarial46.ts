@@ -48,7 +48,7 @@ const adv1 = check("ADV46-1 a request made by a mode replaced before the request
   const ping = Fn.implement(Ping)(({ n }) => Effect.sync(() => { memPings.push(n) }))
   const kick = Fn.implement(Kick)(() => Effect.never)
   yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Again)()
+    const c = Actor.client(Again)()
     yield* Effect.exit((c as any).go() as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(again as never).pipe(Layer.provide(Layer.mergeAll(ping, kick)), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)
@@ -86,9 +86,9 @@ const adv2 = check("ADV46-2 persistent: a forgotten call through an upsert id ke
   })
   const boot = () => ShemProvider.host(notes as never, keeper as never).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(disk))
   const poke = Effect.gen(function* () {
-    yield* ((yield* Actor.client(Keeper)()) as any).poke() as Effect.Effect<unknown>
+    yield* (Actor.client(Keeper)() as any).poke() as Effect.Effect<unknown>
     yield* Effect.sleep("100 millis")
-    return yield* ((yield* Actor.client(Notes)()) as any).seen() as Effect.Effect<ReadonlyArray<string>>
+    return yield* (Actor.client(Notes)() as any).seen() as Effect.Effect<ReadonlyArray<string>>
   })
   const before = yield* (poke.pipe(Effect.provide(boot())) as Effect.Effect<ReadonlyArray<string>>)
   const after = yield* (poke.pipe(Effect.provide(boot())) as Effect.Effect<ReadonlyArray<string>>)
@@ -117,7 +117,7 @@ const adv3 = check("ADV46-3 TestRuntime: a forgotten function call's argument go
   const memSeen: Array<string> = []
   const count = Fn.implement(Count)((a) => Effect.sync(() => { memSeen.push(JSON.stringify(a)) }))
   yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Fire)()
+    const c = Actor.client(Fire)()
     for (const n of [1.5, 2]) yield* Effect.exit((c as any).go(n) as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(fire as never).pipe(Layer.provide(count), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)

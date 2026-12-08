@@ -62,7 +62,7 @@ const adv102 = check("ADV10-2 an implementation made by a second copy of shem is
   const other = (yield* Effect.promise(() => import(pathToFileURL(join(copy, "src/shem/index.js")).href))) as typeof import("../src/shem/index.js")
   const Greeter = Actor.define("greeter102", { methods: { hi: { result: Schema.String } } })
   const made = () => other.Actor.implement(Greeter)({ methods: { hi: ({ succeed }) => [succeed("hi")] } })
-  const program = Effect.gen(function* () { return yield* (yield* Actor.client(Greeter)()).hi() })
+  const program = Effect.gen(function* () { return yield* Actor.client(Greeter)().hi() })
   // the copy's implementation, hosted by the copy, on this copy's provider: the copies interoperate
   const mixed = yield* Effect.exit(program.pipe(Effect.provide(other.ShemProvider.host(made()).pipe(Layer.provideMerge(ShemProvider.memory)))))
   assert.ok(Exit.isSuccess(mixed) && mixed.value === "hi", `the copies do not interoperate: ${String(mixed)}`)
@@ -106,7 +106,7 @@ const adv103 = check("ADV10-3 a method tool's call through Fn.toolkit starts no 
     const tk = yield* (toolkit as any)
     yield* Effect.flatMap(tk.handle("add", {}), (s: any) => Stream.runDrain(s))   // models send {} for no arguments (decision 194)
     yield* Effect.sleep("20 millis")
-    return yield* (yield* Actor.attach(Day3)(target as never)).value()
+    return yield* Actor.attach(Day3)(target as never).value()
   }).pipe(Effect.provide(Layer.provideMerge(handlers as never, ShemProvider.host(day3).pipe(Layer.provide(started3), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store)))))
   assert.equal(v, 1, "the add did not reach the actor Actor.attach reaches")
   const actors = [...saved.keys()].filter((k) => k.startsWith("day103/"))

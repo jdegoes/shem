@@ -70,7 +70,7 @@ The same program runs against any provider:
 
 ```ts
 const program = Effect.gen(function* () {
-  const counter = yield* Actor.client(Counter)({ start: 0 })
+  const counter = Actor.client(Counter)({ start: 0 })
   yield* counter.add({ by: 2 })
   return yield* counter.next()   // 3
 })

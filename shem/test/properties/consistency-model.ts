@@ -333,7 +333,7 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
     const running: Array<[string, any]> = []
     const senders = [...new Set(c.msgs.filter((m) => m.via !== "relay").map((m) => m.sender))]
     for (const s of senders) {
-      const client = yield* inCtx(Actor.client(Cons)({ r }))
+      const client = Actor.client(Cons)({ r })
       const attach = (receipt: unknown) => inCtx(Effect.flatMap(Invocation.attach(Cons)(receipt), (call: any) => call))
       for (const m of c.msgs.filter((x) => x.via !== "relay" && x.sender === s)) {
         const f = yield* Effect.forkDetach(Effect.timeout(inCtx(sendOne(m, client, attach)), "8 seconds"))
@@ -341,7 +341,7 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
       }
     }
     for (const [n, sends] of relaySends(c)) {
-      const rc = yield* inCtx(Actor.client(Relay)({ r, n }))
+      const rc = Actor.client(Relay)({ r, n })
       // (its messages count as sent once its `go` answered: a restart may cut the call before the relay had it)
       fibers.push(yield* Effect.forkDetach(Effect.tap(Effect.timeout(inCtx(rc.go({ sends })), "8 seconds"), (j: unknown) => Effect.sync(() => {
         parseRelay(j, relayOut)
@@ -373,7 +373,7 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
     for (const f of fibers) { const x = yield* Fiber.await(f); if (Exit.isFailure(x) && !faults.restarted) troubles.push(`a send ended ${String(x.cause).split("\n")[0]!.slice(0, 160)}`) }
     // (until every message that must be applied is, then a little longer: a message applied twice shows)
     const must = c.msgs.filter((m) => m.method !== "boom" && !m.refuse).map((m) => m.id)
-    const readLog = () => Effect.map(Effect.exit(Effect.timeout(Effect.flatMap(inCtx(Actor.client(Cons)({ r })), (x: any) => inCtx(x.log())), "4 seconds")), (x: any) => Exit.isSuccess(x) ? x.value as { log: ReadonlyArray<string>; replies: ReadonlyArray<string> } : undefined)
+    const readLog = () => Effect.map(Effect.exit(Effect.timeout(inCtx(Actor.client(Cons)({ r }).log()), "4 seconds")), (x: any) => Exit.isSuccess(x) ? x.value as { log: ReadonlyArray<string>; replies: ReadonlyArray<string> } : undefined)
     let seen = yield* readLog()
     for (let t = 0; t < (d.settle ?? 3000); t += 10) {
       if (seen && must.every((id) => seen!.log.includes(id))) break

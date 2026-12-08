@@ -120,7 +120,7 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
     const ctx = yield* Layer.build(app as Layer.Layer<never>)
     const inApp = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, ctx) as Effect.Effect<A, E>
     const fnc = calledIn(inApp, Fn.client(F)) as unknown as ((...a: Array<unknown>) => Effect.Effect<unknown>) & { trigger: (...a: Array<unknown>) => Effect.Effect<void> }
-    const client = (yield* inApp(Actor.client(M)())) as unknown as Record<string, ((...a: Array<unknown>) => Effect.Effect<unknown>) & { trigger: (...a: Array<unknown>) => Effect.Effect<void>; submit: (...a: Array<unknown>) => Effect.Effect<unknown> }>
+    const client = Actor.client(M)() as unknown as Record<string, ((...a: Array<unknown>) => Effect.Effect<unknown>) & { trigger: (...a: Array<unknown>) => Effect.Effect<void>; submit: (...a: Array<unknown>) => Effect.Effect<unknown> }>
     for (const left of leaveOut ? [false, true] : [false]) {
       const lo = left ? ", left out" : ""
       yield* path(`fn call${lo}`, "fn", inApp(fnc(...arg(left))))
@@ -154,7 +154,7 @@ const runCase = (c: Case): Effect.Effect<Outcomes> => Effect.gen(function* () {
       const rctx = yield* Layer.build(remote as unknown as Layer.Layer<never>)
       const inRemote = <A, E>(e: Effect.Effect<A, E, any>) => Effect.provide(e, rctx) as Effect.Effect<A, E>
       const rf = calledIn(inRemote, Fn.client(F)) as unknown as (...a: Array<unknown>) => Effect.Effect<unknown>
-      const rc = (yield* inRemote(Actor.client(M)())) as unknown as Record<string, (...a: Array<unknown>) => Effect.Effect<unknown>>
+      const rc = Actor.client(M)() as unknown as Record<string, (...a: Array<unknown>) => Effect.Effect<unknown>>
       for (const left of leaveOut ? [false, true] : [false]) {
         yield* path(`Http.provider fn${left ? ", left out" : ""}`, "fn", inRemote(rf(...arg(left))))
         yield* path(`Http.provider method${left ? ", left out" : ""}`, "method", inRemote(rc.m!(...arg(left))))

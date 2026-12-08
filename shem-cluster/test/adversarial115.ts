@@ -39,7 +39,7 @@ const run = Effect.gen(function* () {
   const inCtx = <X>(eff: Effect.Effect<X, unknown, any>) => Effect.provide(eff, ctx) as Effect.Effect<X, unknown>
   const wrong: Array<string> = []
   const body = Effect.gen(function* () {
-    const c = yield* inCtx(Actor.client(R)())
+    const c = Actor.client(R)()
     for (const handleOf of METHODS) for (const receiptOf of METHODS) {
       if (handleOf === receiptOf) continue
       const parts0 = (x: { readonly actor: Actor.Id<string>; readonly handle: string }) => ({ actor: x.actor, handle: x.handle })

@@ -40,7 +40,7 @@ const maker1 = Actor.implement(Maker1)({
 })
 const adv311 = check("ADV31-1 TestRuntime: an actor's creation of an actor refused at its start answers as on memory (the provider's host completes a creation with its id)", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(Maker1)()
+    const c = Actor.client(Maker1)()
     return outcome(yield* Effect.exit(Effect.timeout(c.make(), "1 second")))
   }).pipe(Effect.provide(ShemProvider.host(maker1, half1).pipe(Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(maker1).register(half1)

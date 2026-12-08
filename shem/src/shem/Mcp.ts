@@ -18,11 +18,11 @@ import * as McpServer from "effect/ai/McpServer"
 import type { Definition, Fn, Signature } from "./internal/function.js"
 import type { FnAvailable, FnAvailableOf, FunctionService } from "./internal/launch.js"
 import { fnKey, ShemProvider } from "./internal/launch.js"
-import type { NamedTwice, NotATool } from "./internal/tools.js"
+import type { ClientTool, NamedTwice, NotATool } from "./internal/tools.js"
 import { toolkitForMcp } from "./internal/tools.js"
 
-/** Serve these Shem functions as tools of the MCP server in context. */
-export const serve = <const Fs extends ReadonlyArray<Fn<any>>>(...fns: Fs): Layer.Layer<never, never, McpServer.McpServer | (Fs[number] extends infer F ? F extends Definition<infer Sg> ? FnAvailableOf<Sg> : never : never) | NamedTwice<Fs> | NotATool<Fs>> => {
+/** Serve these Shem functions, or clients named as tools (`Fn.tool`), as tools of the MCP server in context. */
+export const serve = <const Fs extends ReadonlyArray<Fn<any> | ClientTool<any, any, any>>>(...fns: Fs): Layer.Layer<never, never, McpServer.McpServer | (Fs[number] extends infer F ? F extends Definition<infer Sg> ? FnAvailableOf<Sg> : F extends ClientTool<any, any, infer R> ? R : never : never) | NamedTwice<Fs> | NotATool<Fs>> => {
   const t = toolkitForMcp(...(fns as unknown as []))   // which checks the list again when built
   return McpServer.toolkit(t.toolkit as never).pipe(Layer.provide(t.handlers as never)) as never
 }

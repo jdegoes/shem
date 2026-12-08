@@ -35,14 +35,14 @@ const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
   let scope = yield* Scope.make()
   let ctx = (yield* Layer.buildWithScope(env as unknown as Layer.Layer<never>, scope)) as Context.Context<never>
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  yield* inCtx(Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+  yield* inCtx(Actor.client(Note)({ r: "n" }).get())
   let made: Actor.Client<typeof Note> | undefined
   // (a receipt given: how to attach it)
   let attachIt: (() => Effect.Effect<unknown, unknown, any>) | undefined
   refuse.next = true
   const acked = yield* Effect.exit(Effect.timeout(inCtx(op === "create" ? Effect.map(Actor.create(Note)({ r: "c" }), (c) => { made = c })
-    : Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => op === "trigger" ? c.note.trigger({ n: 3 })
-      : op === "schedule" ? c.note.schedule(new Date(Date.now() + 200), { n: 3 }) : Effect.map(c.note.submit({ n: 3 }), (r) => { attachIt = () => Effect.flatMap(Invocation.attach(Note)(r), (call) => call) }))), "3 seconds"))
+    : Effect.suspend(() => { const c = Actor.client(Note)({ r: "n" }); return op === "trigger" ? c.note.trigger({ n: 3 })
+      : op === "schedule" ? c.note.schedule(new Date(Date.now() + 200), { n: 3 }) : Effect.map(c.note.submit({ n: 3 }), (r) => { attachIt = () => Effect.flatMap(Invocation.attach(Note)(r), (call) => call) }) })), "3 seconds"))
   yield* Effect.sleep("300 millis")
   // (a receipt given: its end, on this provider)
   const r0 = attachIt
@@ -56,9 +56,9 @@ const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
     if (op === "create") {
       const m = made
       if (m === undefined) break
-      const got = yield* Effect.exit(Effect.timeout(inCtx(Effect.flatMap(Actor.attach(Note)(Actor.idOf(m)), (c) => Effect.andThen(c.note({ n: 3 }), c.get()))), "2 seconds"))
+      const got = yield* Effect.exit(Effect.timeout(inCtx(Effect.suspend(() => { const c = Actor.attach(Note)(Actor.idOf(m)); return Effect.andThen(c.note({ n: 3 }), c.get()) })), "2 seconds"))
       held = Exit.isSuccess(got) ? got.value : -2
-    } else held = yield* inCtx(Effect.flatMap(Actor.client(Note)({ r: "n" }), (c) => c.get()))
+    } else held = yield* inCtx(Actor.client(Note)({ r: "n" }).get())
   }
   const after = r0 === undefined ? undefined : yield* Effect.exit(Effect.timeout(inCtx(r0()), "2 seconds"))
   const ended = (e: Exit.Exit<unknown, unknown> | undefined) => e !== undefined && !(Exit.isFailure(e) && String(e.cause).includes("TimeoutError"))

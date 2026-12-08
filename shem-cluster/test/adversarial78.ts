@@ -29,7 +29,7 @@ const stuck = Actor.implement(Stuck)({
   }
 } as never)
 const adv2 = check("ADV78-2 Cluster: a stopping succeed whose value does not encode is that node's defect: the removal goes on", Effect.gen(function* () {
-  const c: any = yield* Actor.client(Stuck)()
+  const c: any = Actor.client(Stuck)()
   const f = yield* Effect.forkChild(Effect.exit(c.go() as Effect.Effect<number>))
   yield* Effect.sleep("300 millis")
   const k1 = yield* Effect.exit(c.kill() as Effect.Effect<number>)

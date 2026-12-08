@@ -162,7 +162,7 @@ const adv6 = Effect.gen(function* () {
   const handle = yield* Effect.provide(Http.handler(D) as Effect.Effect<(r: Request) => Promise<Response>>, ctx)
   const remote = ShemProvider.remote({ actors: [D] } as never).pipe(Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })))
   const rctx = yield* Layer.build(remote as unknown as Layer.Layer<never>)
-  const client = (yield* Effect.provide(Actor.client(D)(), rctx)) as unknown as { put: (v: unknown) => Effect.Effect<unknown> }
+  const client = (Actor.client(D)()) as unknown as { put: (v: unknown) => Effect.Effect<unknown> }
   let call: Effect.Effect<unknown> | undefined
   try { call = client.put(new Date(0)) } catch (e) { assert.fail(`the call threw when made, not as a defect of its Effect: ${String(e).split("\n")[0]}`) }
   const exit = yield* Effect.exit(Effect.provide(call, rctx))

@@ -44,7 +44,7 @@ const adv1 = check("ADV43-1a TestRuntime: the opening turn of a creation crashes
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping)(({ who }) => Effect.sync(() => { memPings.push(`mem:${who}`) }))
   yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Maker)()
+    const c = Actor.client(Maker)()
     yield* (c as any).go()
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(made as never, maker as never).pipe(Layer.provide(ping), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)
@@ -73,7 +73,7 @@ const adv1b = check("ADV43-1b TestRuntime: a creation whose requester is gone be
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping)(({ who }) => Effect.sync(() => { memPings.push(`mem:${who}`) }))
   const memExit = yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Maker2)()
+    const c = Actor.client(Maker2)()
     const e = yield* Effect.exit((c as any).go() as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
     return e
@@ -109,7 +109,7 @@ const adv1c = check("ADV43-2 TestRuntime: a request superseded before it opens i
   const memPings: Array<string> = []
   const ping = Fn.implement(Ping)(({ who }) => Effect.sync(() => { memPings.push(who) }))
   yield* (Effect.gen(function* () {
-    const c = yield* Actor.client(Maker3)()
+    const c = Actor.client(Maker3)()
     yield* Effect.exit((c as any).go() as Effect.Effect<unknown, unknown>)
     yield* Effect.sleep("100 millis")
   }).pipe(Effect.provide(ShemProvider.host(maker3 as never).pipe(Layer.provide(ping), Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)

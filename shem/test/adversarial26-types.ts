@@ -40,7 +40,7 @@ const testMessageClientApplied = <D extends Actor.Definition<string, any, any>>(
 type Evidence = ShemProvider.ShemProvider | Actor.Available<"d1u26", typeof D1> | Actor.Available<"g2u26", typeof G2>
 export const notUnionThroughHelpers = (c: boolean, mc: Actor.MessageClient<Actor.MessageOf<typeof D1 | typeof D2>>) => Effect.gen(function* () {
   // @ts-expect-error the definition may be g2u26; the id names d1u26 (a requirement no Layer provides)
-  const attached: Effect.Effect<unknown, unknown, Evidence> = attachVia(c ? D1 : G2, id1)
+  const attached: Effect.Effect<unknown, unknown, Evidence> = attachVia(c ? D1 : G2, id1).only1()
   const ts = toolsVia(c ? D1 : G2, id1)   // (the limit: compiles)
   const meth = methodClientVia(c ? D1 : D2, mc)
   // @ts-expect-error a union definition gives no method client
@@ -52,7 +52,7 @@ export const notUnionThroughHelpers = (c: boolean, mc: Actor.MessageClient<Actor
   const reattached: Effect.Effect<unknown, unknown, Evidence> = attachInvocationVia(c ? D1 : G2, receipt1)
   yield* testMessageClientApplied(c ? D1 : D2, id1, { _tag: "only1", argument: undefined })   // (the limit: compiles)
   // (controls: one definition, the same annotation, builds)
-  const attachedOne: Effect.Effect<unknown, unknown, Evidence> = attachVia(D1, id1)
+  const attachedOne: Effect.Effect<unknown, unknown, Evidence> = attachVia(D1, id1).only1()
   const reattachedOne: Effect.Effect<unknown, unknown, Evidence> = attachInvocationVia(D1, receipt1)
   return [ts, attached, reattached, attachedOne, reattachedOne]
 })

@@ -22,7 +22,7 @@ export const neverPartsNotEmptyUnion67 = () => Effect.gen(function* () {
   const b: number = yield* Fn.client(S)()
   const c: number = yield* Fn.client(N)()
   const e: number = yield* Fn.client(R)()
-  const d = yield* Actor.client(D)()
+  const d = Actor.client(D)()
   const k: number = yield* d.go()
   yield* d.go.schedule(new Date())
   const policied = Fn.implement(U)(() => Effect.succeed(1), { timeout: "1 second" })

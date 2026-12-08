@@ -86,8 +86,8 @@ const k = Actor.implement(K)({
   }
 } as never)
 const adv5 = Effect.gen(function* () {
-  const x = yield* (Actor.client(K) as any)({ b: "x" })
-  const e = yield* (Actor.client(K) as any)({})
+  const x = (Actor.client(K) as any)({ b: "x" })
+  const e = (Actor.client(K) as any)({})
   const who = yield* x.who() as Effect.Effect<string>
   const [nx, ne] = [yield* x.bump() as Effect.Effect<number>, yield* e.bump() as Effect.Effect<number>]
   assert.deepEqual({ who, nx, ne }, { who: JSON.stringify({ b: "x" }), nx: 1, ne: 1 }, `the { b: "x" } actor's init received ${who}, and the two ids share one actor (bumps ${nx}, ${ne})`)

@@ -1,6 +1,8 @@
 /** Functions: definitions, implementations, handles. */
 export { define, incoming, incomingSchema, outgoing, outgoingSchema } from "./internal/function.js"
-export { intercept, fnClient as client } from "./internal/launch.js"
+export { fnClient as client } from "./internal/launch.js"
+/** Interception: physical on an implementation, virtual on a client (decision 348). */
+export { fnIntercept as intercept } from "./internal/intercept.js"
 /** Composition operators: each composes clients into a client (decision 340). */
 export { andThen, orElse, race, zip, map, mapInput, taggedUnion, cases, provide } from "./internal/compose.js"
 export type { OneValueClient, SignatureOfClient, NeedsOfClient, TaggedArgument, TaggedUnionClient } from "./internal/compose.js"
@@ -16,5 +18,5 @@ export { fold } from "./internal/fold.js"
 /** A helper generic over a whole signature takes a request's arguments as `Fn.CallArgs<Sg>` (for `call` and a
  *  request mode's `enter`) and a linked child's start as `Fn.StartOf<Sg>`: decided once the helper is used. */
 export type { CallArgs, StartOf } from "./internal/node.js"
-export { toolkit } from "./internal/tools.js"
-export type { AnyTool, MethodTool, ToolName, ToolOf } from "./internal/tools.js"
+export { tool, toolkit } from "./internal/tools.js"
+export type { AnyTool, ClientTool, MethodTool, ToolkitTool, ToolName, ToolOf } from "./internal/tools.js"

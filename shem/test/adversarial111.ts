@@ -45,7 +45,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const env = () => ShemProvider.host(t1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const acknowledged = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(T1)(), ctx)
+    const c = Actor.client(T1)()
     yield* Effect.provide(c.total(), ctx)
     st.refuseNext = true
     // (the provider goes as soon as the trigger is acknowledged: a restart)
@@ -53,7 +53,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   }))
   const total = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(T1)(), ctx)
+    const c = Actor.client(T1)()
     yield* Effect.provide(c.total(), ctx)
     yield* Effect.sleep(400)
     return yield* Effect.provide(c.total(), ctx)
@@ -104,7 +104,7 @@ const adv2 = (listed: boolean, die: boolean) => silently(Effect.gen(function* ()
   const env = () => ShemProvider.host(a2, s2).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    yield* Effect.provide(Effect.flatMap(Actor.client(A2)(), (c) => c.go.trigger()), ctx)
+    yield* Effect.provide(Actor.client(A2)().go.trigger(), ctx)
     yield* Effect.sleep(30)
     st.dieAfterA = die
     yield* Effect.sleep(150)
@@ -113,7 +113,7 @@ const adv2 = (listed: boolean, die: boolean) => silently(Effect.gen(function* ()
   st.dead = false; st.dieAfterA = false
   const served = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(A2)(), ctx)
+    const c = Actor.client(A2)()
     yield* Effect.provide(c.result(), ctx)   // (a store that cannot list its ids: A resumes on first use)
     yield* Effect.sleep(400)
     return yield* Effect.provide(c.result(), ctx)
@@ -151,7 +151,7 @@ const adv3 = (listed: boolean, die: boolean) => silently(Effect.gen(function* ()
   const env = () => ShemProvider.host(a3).pipe(Layer.provide(sum3), Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    yield* Effect.provide(Effect.flatMap(Actor.client(A3)(), (c) => c.go.trigger()), ctx)
+    yield* Effect.provide(Actor.client(A3)().go.trigger(), ctx)
     yield* Effect.sleep(30)
     st.dieAfterA = die
     yield* Effect.sleep(150)
@@ -160,7 +160,7 @@ const adv3 = (listed: boolean, die: boolean) => silently(Effect.gen(function* ()
   st.dead = false; st.dieAfterA = false
   const served = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(A3)(), ctx)
+    const c = Actor.client(A3)()
     yield* Effect.provide(c.result(), ctx)
     yield* Effect.sleep(400)
     return yield* Effect.provide(c.result(), ctx)
@@ -188,7 +188,7 @@ const adv4 = silently(Effect.gen(function* () {
   const env = () => ShemProvider.host(t4).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const failedSubmit = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(T4)(), ctx)
+    const c = Actor.client(T4)()
     st.refuseClients = true
     const e = yield* Effect.exit(Effect.provide(c.add.submit({ by: 5 }), ctx))
     yield* Effect.provide(c.add.submit({ by: 1 }), ctx)
@@ -197,7 +197,7 @@ const adv4 = silently(Effect.gen(function* () {
   }))
   const total = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    const c = yield* Effect.provide(Actor.client(T4)(), ctx)
+    const c = Actor.client(T4)()
     yield* Effect.sleep(200)
     return yield* Effect.provide(c.total(), ctx)
   }))

@@ -562,8 +562,8 @@ const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Trace> => quiet((lines
   const scope = yield* Scope.make()
   const ctx = yield* Layer.buildWithScope(app as unknown as Layer.Layer<never>, scope)
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.orDie(Effect.provide(e, ctx)) as Effect.Effect<X>
-  const ca = (yield* inCtx(Actor.client(A)())) as any
-  const cb = (yield* inCtx(Actor.client(B)())) as any
+  const ca = Actor.client(A)() as any
+  const cb = Actor.client(B)() as any
   const keyOf = (prefix: string) => [...saved.keys()].find((k) => k.startsWith(prefix))
   const d: Driver = {
     go: (i) => Ch.provideContext(ca.go(i), ctx as never) as never,

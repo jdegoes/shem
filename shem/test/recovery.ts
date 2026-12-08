@@ -56,7 +56,7 @@ const scenario = (label: string, store: Layer.Layer<ShemProvider.Store>) => Effe
   executions.length = 0
   // Process 1: submit, and die while the charge is in flight.
   const receipt = yield* Effect.gen(function* () {
-    const o = yield* Actor.client(Order)({ id: "o-1" })
+    const o = Actor.client(Order)({ id: "o-1" })
     const r = yield* o.place.submit({ cents: 500 })
     for (let i = 0; i < 100 && executions.length === 0; i++) yield* Effect.sleep(2)
     return Schema.encodeSync(Invocation.receiptSchema(Order.methods.place))(r)   // a receipt is data
@@ -72,7 +72,7 @@ const scenario = (label: string, store: Layer.Layer<ShemProvider.Store>) => Effe
     assert.equal(executions[0], executions[1])     // re-executed with the same idempotency key
 
     // A streaming invocation: submitted, then re-attached; elements replay.
-    const o = yield* Actor.client(Order)({ id: "o-2" })
+    const o = Actor.client(Order)({ id: "o-2" })
     const p = yield* o.progress.submit()
     const seen: number[] = []
     const result = yield* (Ch.runForEach((yield* Invocation.attach(Order)(p)) as never, (n: number) => Effect.sync(() => { seen.push(n) })) as Effect.Effect<string>)
@@ -106,7 +106,7 @@ const till = Actor.implement(Till)({
 const lostRequest = Effect.scoped(Effect.gen(function* () {
   const store = yield* shared(ShemProvider.memoryStore)
   const receipt = yield* Effect.gen(function* () {
-    const t = yield* Actor.client(Till)()
+    const t = Actor.client(Till)()
     return Schema.encodeSync(Invocation.receiptSchema(Till.methods.sell))(yield* t.sell.submit({ cents: 5 }))
   // only the till is hosted (its need for the ledger is waived here, to lose the request)
   }).pipe(Effect.provide(ShemProvider.host(till).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(store)) as unknown as Layer.Layer<ShemProvider.ShemProvider | Actor.Available<"till", typeof Till>>))
@@ -114,7 +114,7 @@ const lostRequest = Effect.scoped(Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const call = yield* Invocation.attach(Till)(Schema.decodeUnknownSync(Invocation.receiptSchema(Till.methods.sell))(receipt))
     assert.equal(yield* call, 5)
-    assert.equal(yield* (yield* Actor.client(Ledger)()).record({ cents: 0 }), 5)   // recorded once
+    assert.equal(yield* Actor.client(Ledger)().record({ cents: 0 }), 5)   // recorded once
   }).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(till), ShemProvider.host(ledger)).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))))
   ok("R3 a lost request between actors is resent on recovery, and runs once")
 }))

@@ -44,7 +44,7 @@ const pair = Actor.implement(Pair)({
 const orders = (n: number) => Effect.gen(function* () {
   const seen: Record<string, number> = {}
   for (let i = 0; i < n; i++) {
-    const c = yield* Actor.client(Pair)()
+    const c = Actor.client(Pair)()
     const r = yield* ((c as any).order() as Effect.Effect<string>)
     seen[r] = (seen[r] ?? 0) + 1
   }

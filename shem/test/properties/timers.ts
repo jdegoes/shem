@@ -50,7 +50,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Child, Http, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
-import { elementOf, fail, finish, property, runs, show } from "./common.js"
+import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
 import { Coverage, dimension, product, shapePass } from "./shapes.js"
 
 // ---------------------------------------------------------------- programs
@@ -334,7 +334,7 @@ const onLayer = (c: Case, sqlite: boolean, scale: number): Effect.Effect<Run> =>
   const build = () => Layer.buildWithScope((ShemProvider.host as any)(tmrs).pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>, scope)
   let ctx = yield* build()
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  const ct = () => inCtx(Actor.client(T)()) as Effect.Effect<any, unknown>
+  const ct = () => Effect.succeed(inContext(Actor.client(T)(), inCtx)) as Effect.Effect<any, unknown>
   const troubles: Array<string> = []
   const safe = <X>(e: Effect.Effect<X, unknown>, otherwise: X, what: string): Effect.Effect<X> => Effect.map(Effect.exit(Effect.timeout(e, "3 seconds")), (x) => {
     if (Exit.isSuccess(x)) return x.value
@@ -525,7 +525,7 @@ const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> 
       for (const label of labels) {
         stats.schedules++
         const issued = Date.now()
-        const r = yield* Effect.exit(Effect.timeout(Effect.flatMap(inCtx(Actor.client(M)()), (m: any) => inCtx(date === undefined ? m.mark.trigger({ label }) : m.mark.schedule(date, { label }))), "3 seconds"))
+        const r = yield* Effect.exit(Effect.timeout(Effect.suspend(() => { const m: any = Actor.client(M)(); return inCtx(date === undefined ? m.mark.trigger({ label }) : m.mark.schedule(date, { label })) }), "3 seconds"))
         if (Exit.isFailure(r)) troubles.push(`${label} (${it.op.when}) was refused: ${String(r.cause).split("\n")[0]}`)
         const due = date === undefined ? issued : date.getTime() > 1e14 || date.getTime() - now > WINDOW ? undefined : Math.max(issued, date.getTime())
         planned.push({ label, due, at: date?.getTime(), issued, returned: Date.now(), ...(it.op.when === "tie" && labels.length === 2 && label.endsWith("b") ? { tieOf: labels[0]! } : {}) })
@@ -533,13 +533,13 @@ const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> 
     }
     const last = Math.max(0, ...planned.map((x) => x.due ?? 0))
     for (let t = 0; t < 3000 * scale; t += 10) {
-      const got = yield* Effect.exit(Effect.timeout(Effect.flatMap(inCtx(Actor.client(M)()), (m: any) => inCtx(m.log())), "3 seconds"))
+      const got = yield* Effect.exit(Effect.timeout(inCtx(Actor.client(M)().log()), "3 seconds"))
       if (Exit.isSuccess(got) && (got.value as ReadonlyArray<unknown>).length >= planned.filter((x) => x.due !== undefined).length && Date.now() > last) break
       yield* Effect.sleep(10)
     }
     yield* Effect.sleep(30 * scale)
     if (p === "SQLite") { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() }
-    const landed = yield* Effect.exit(Effect.timeout(Effect.flatMap(inCtx(Actor.client(M)()), (m: any) => inCtx(m.log())), "3 seconds"))
+    const landed = yield* Effect.exit(Effect.timeout(inCtx(Actor.client(M)().log()), "3 seconds"))
     if (Exit.isFailure(landed)) troubles.push(`log ended ${String(landed.cause).split("\n")[0]}`)
     return { planned, landed: Exit.isSuccess(landed) ? landed.value as ReadonlyArray<{ label: string; at: number }> : [], troubles } satisfies SRun
   })

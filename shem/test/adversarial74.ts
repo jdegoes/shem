@@ -41,11 +41,11 @@ const adv1 = check("ADV74-1 an actor's state Schema that define would refuse as 
   const file = join(mkdtempSync(join(tmpdir(), "shem-adv74-")), "s.db")
   const boot = ShemProvider.host(st).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(file)))
   const before = yield* Effect.gen(function* () {
-    const c = yield* Actor.client(St)()
+    const c = Actor.client(St)()
     yield* c.set({ $undefined: true })
     return yield* c.get()
   }).pipe(Effect.provide(boot))
-  const after = yield* Effect.gen(function* () { const c = yield* Actor.client(St)(); return yield* c.get() }).pipe(Effect.provide(boot))
+  const after = yield* Effect.gen(function* () { const c = Actor.client(St)(); return yield* c.get() }).pipe(Effect.provide(boot))
   assert.deepEqual({ before, after }, { before: '{"$undefined":true}', after: '{"$undefined":true}' })
 }) as never)
 

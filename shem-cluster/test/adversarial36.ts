@@ -34,10 +34,10 @@ const maker1 = Actor.implement(Maker1)({
   }
 })
 const prog1 = Effect.gen(function* () {
-  const m = yield* Actor.client(Maker1)()
+  const m = Actor.client(Maker1)()
   const key = yield* m.make()
   const id = { actor: "thr361", key } as Actor.Id<"thr361">
-  const attached = kind(yield* Effect.exit(Effect.timeout(Effect.flatMap(Actor.attach(Thr1)(id), (a) => a.get()), "2 seconds")))
+  const attached = kind(yield* Effect.exit(Effect.timeout(Actor.attach(Thr1)(id).get(), "2 seconds")))
   const handle = yield* (Http.handler(Thr1) as unknown as Effect.Effect<Http.Handler>)
   const http = yield* Effect.promise(() => handle(new Request(`http://shem/thr361/${encodeURIComponent(key)}/get`, { method: "POST" })).then((r) => r.status))
   return { attached, http }

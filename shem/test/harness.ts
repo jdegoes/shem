@@ -39,7 +39,7 @@ const env = Layer.mergeAll(
 ).pipe(Layer.provideMerge(ShemProvider.memory))
 
 /** Run a prompt's Channel: its events and its end; `on` reacts to events as they arrive. */
-const run = <E, R>(ch: Channel.Channel<Harness.Event, E, R>, on: (e: Harness.Event) => Effect.Effect<unknown> = () => Effect.void) => Effect.gen(function* () {
+const run = <E, R, Env>(ch: Channel.Channel<Harness.Event, E, R, unknown, unknown, unknown, Env>, on: (e: Harness.Event) => Effect.Effect<unknown, never, Env> = () => Effect.void) => Effect.gen(function* () {
   const events: Harness.Event[] = []
   const exit = yield* Effect.exit(Ch.runForEach(ch, (e) => Effect.andThen(Effect.sync(() => { events.push(e) }), on(e))))
   return { events, exit }

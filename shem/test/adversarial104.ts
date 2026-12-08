@@ -98,7 +98,7 @@ const adv3 = Effect.scoped(Effect.gen(function* () {
   const handle = yield* Effect.provide(Http.handler(Lane) as Effect.Effect<(r: Request) => Promise<Response>, never, any>, sctx) as Effect.Effect<(r: Request) => Promise<Response>>
   const cctx = yield* Layer.build(ShemProvider.remote({ actors: [Lane] }).pipe(Layer.provideMerge(Http.provider("http://adv104.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })), Layer.provide(quiet)) as unknown as Layer.Layer<never>)
   const run = (ctx: typeof sctx, i: number) => Effect.provide(Effect.gen(function* () {
-    const m = yield* Actor.client(Lane)({ i })
+    const m = Actor.client(Lane)({ i })
     const t0 = Date.now()
     yield* m.slow.schedule(new Date(t0 + 20))
     yield* m.mark.schedule(new Date(t0 + 40), { label: "late" })
@@ -135,9 +135,9 @@ const adv4 = Effect.gen(function* () {
   } as StoreService
   const app = Layer.mergeAll(ShemProvider.host(tally), ShemProvider.host(fan)).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet), Layer.provide(Layer.succeed(ShemProvider.Store, store)))
   const count = yield* Effect.provide(Effect.gen(function* () {
-    yield* (yield* Actor.client(Fan)()).go(n)
+    yield* Actor.client(Fan)().go(n)
     let c = 0
-    for (let i = 0; i < 3000 && c < n; i++) { yield* Effect.sleep("5 millis"); c = yield* (yield* Actor.client(Tally)()).count() }
+    for (let i = 0; i < 3000 && c < n; i++) { yield* Effect.sleep("5 millis"); c = yield* Actor.client(Tally)().count() }
     return c
   }), app as unknown as Layer.Layer<never>)
   assert.equal(count, n, "the control: every forgotten request arrived")
@@ -188,7 +188,7 @@ const adv6 = Effect.gen(function* () {
     remove: (id) => { m.delete(id) }, saveClients: (j) => { clients = j }, loadClients: () => clients
   } as StoreService
   const app = ShemProvider.host(naps).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet), Layer.provide(Layer.succeed(ShemProvider.Store, store)))
-  const done = yield* Effect.provide(Effect.flatMap(Actor.client(Naps)(), (c) => c.go(n)), app as unknown as Layer.Layer<never>)
+  const done = yield* Effect.provide(Actor.client(Naps)().go(n), app as unknown as Layer.Layer<never>)
   assert.equal(done, n, "the control: every sleep ended")
   assert.deepEqual([...m.keys()].filter((k) => k.startsWith("~timer/")), [], "no timer is left in the store")
   const per = Math.round(bytes / n)

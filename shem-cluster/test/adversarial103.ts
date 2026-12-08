@@ -38,7 +38,7 @@ const pair = Actor.implement(Pair)({
 })
 const adv6 = check("ADV103-6 Cluster: two timers set in one turn (1 ms, then 0 ms) each end once", Effect.gen(function* () {
   let wrong = 0
-  for (let i = 0; i < 30; i++) if ((yield* (yield* Actor.client(Pair)({ i })).go([1, 0])).split(" ").sort().join(" ") !== "k0 k1") wrong++
+  for (let i = 0; i < 30; i++) if ((yield* Actor.client(Pair)({ i }).go([1, 0])).split(" ").sort().join(" ") !== "k0 k1") wrong++
   assert.equal(wrong, 0, `a timer was lost or ended twice in ${wrong} of 30 turns`)
 }).pipe(on(ShemProvider.host(pair))) as never)
 

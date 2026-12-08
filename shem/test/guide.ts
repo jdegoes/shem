@@ -114,7 +114,7 @@ const env = Layer.mergeAll(
 ).pipe(Layer.provideMerge(Layer.mergeAll(price, upto, sum)), Layer.provideMerge(ShemProvider.memory))
 
 const program = Effect.gen(function* () {
-  const c = yield* Actor.client(Counter)({ start: 0 })
+  const c = Actor.client(Counter)({ start: 0 })
   assert.equal(yield* c.next(), 1)
   assert.deepEqual(Array.from(yield* Ch.runCollect(c.watch())), [1, 2])
   const p = Fn.client(Price)
@@ -122,7 +122,7 @@ const program = Effect.gen(function* () {
   assert.equal(yield* Effect.flip(p({ item: "gold" })), "unknown item")
   ok("G1 definitions, implementations, clients; Channels run without casts")
 
-  const s = yield* Actor.client(Shop)()
+  const s = Actor.client(Shop)()
   assert.equal(yield* s.buy({ item: "tea" }), 1)
   assert.equal(yield* Effect.flip(s.buy({ item: "gold" })), "unknown item")
   assert.equal(yield* c.next(), 5)                                 // 1 + 3 added + 1
@@ -144,7 +144,7 @@ const program = Effect.gen(function* () {
 
   const IdJson = Schema.fromJsonString(Actor.idSchema(Harness.Harness))
   const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
-  const h2 = yield* Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
+  const h2 = Actor.attach(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
   assert.equal((yield* h2.history()).length, 4)
   ok("G5 an actor id saved as JSON and attached again")
 

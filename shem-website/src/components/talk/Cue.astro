@@ -1,8 +1,0 @@
----
-// A small pill: a cue of a few words for the speaker, on the slide itself.
-interface Props {
-  step?: number
-}
-const { step } = Astro.props
----
-<span class="cue" data-step={step}><slot /></span>
