@@ -1,7 +1,7 @@
 // Composition operators (decisions 328, 329 and 340): Fn.andThen and Fn.orElse
 // over clients. A composite is a client, an anonymous value whose calls need
-// its parts; materialized under a definition (Fn.implement(Def)(composite)) it
-// is a function like any other, which an actor calls. The laws are checked by
+// its parts; implementing a definition with it (Fn.implement(Def)(composite))
+// gives a function like any other, which an actor calls. The laws are checked by
 // comparing outcomes over inputs that cover each part's success, error and
 // interruption.
 import assert from "node:assert/strict"
@@ -66,7 +66,7 @@ const abThenC = Fn.orElse(Fn.orElse(shopC, wholesaleC), catalogC)       // (shop
 const aThenBC = Fn.orElse(shopC, Fn.orElse(wholesaleC, catalogC))       // shop | (wholesale | catalog)
 const twice = Fn.orElse(shopC, shopC)                     // a | a
 
-// Materialized: the composite given a definition, a function others call by name.
+// Implementing a definition with the composite: a function others call by name.
 const Quote = Fn.define("quote", { argument: { text: Schema.String }, result: Schema.Number, error: Schema.Literals(["unparseable", "unknown item"]) })
 const quoteFn = Fn.implement(Quote)(quote)
 
@@ -155,11 +155,11 @@ const program = Effect.gen(function* () {
   assert.equal(yield* d.quote({ text: "tea" }), "3")
   assert.equal(yield* d.quote({ text: "milk" }), "unknown item")
   for (const text of ["tea", "milk", " ", "slow"]) assert.deepEqual(yield* outcome(Fn.client(Quote)({ text })), yield* outcome(quote({ text })))
-  ok("C8 a composite materialized (Fn.implement(Quote)(quote)) behaves as the composite, and an actor calls it")
+  ok("C8 Quote implemented with a composite (Fn.implement(Quote)(quote)) behaves as the composite, and an actor calls it")
 })
 
 // Composites need only their parts: here Price is implemented elsewhere and
-// reached through the provider, the rest are local; Quote is materialized.
+// reached through the provider, the rest are local; Quote is implemented by the composite.
 const parts = Layer.mergeAll(parse, discount, idText, shop, wholesale, catalog)
 const env = Layer.mergeAll(ShemProvider.host(desk)).pipe(
   Layer.provideMerge(quoteFn),
@@ -182,7 +182,7 @@ export const typeOnly = () => {
   Effect.runPromise(quote({ text: "tea" }).pipe(Effect.provide(ShemProvider.memory)))
   // the composite's type: text in, a number out, either part's error, needing both parts
   const q: Effect.Effect<number, "unparseable" | "unknown item", Fn.AvailableOf<Fn.SignatureOf<typeof Parse>> | Fn.AvailableOf<Fn.SignatureOf<typeof Price>>> = quote({ text: "tea" })
-  // materialized, it needs what the composite's calls need
+  // implementing Quote, it needs what the composite's calls need
   const l: Layer.Layer<Fn.AvailableOf<Fn.SignatureOf<typeof Quote>>, never, Fn.AvailableOf<Fn.SignatureOf<typeof Parse>> | Fn.AvailableOf<Fn.SignatureOf<typeof Price>>> = quoteFn
   return [q, l]
 }

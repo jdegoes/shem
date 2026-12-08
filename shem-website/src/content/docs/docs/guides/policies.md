@@ -94,15 +94,15 @@ past the start of 2189, `Infinity` included, never ends.
 ## Interceptors
 
 An **interceptor** applies to what it is given
-([How the pieces fit](/docs/concepts/pieces/) defines physical and
-virtual):
+([How the pieces fit](/docs/concepts/pieces/) defines server-side and
+client-side):
 
 - `Fn.intercept(F, around)(implementation)` wraps an implementation's
-  Layer and returns a new one. This is **physical**: every caller of
+  Layer and returns a new one. This is **server-side**: every caller of
   `F` sees it. The rest of the Layer is kept.
 - `Fn.intercept(F, around)(client)`, or `Fn.intercept(client, around)`
   for any client, a composite included, returns a client. This is
-  **virtual**: only calls through that client see it, and nothing is
+  **client-side**: only calls through that client see it, and nothing is
   deployed.
 
 `around(argument, next, call)` runs in place of each call. It may:
@@ -127,7 +127,7 @@ const counted = Fn.intercept(Model.Turn, (_argument, next) =>
   Ch.unwrap(Effect.as(Effect.log("a turn"), next)))(model)
 ```
 
-A virtual interceptor keeps the client's type. Its calls need what the
+A client-side interceptor keeps the client's type. Its calls need what the
 client's need, plus what the interceptor's own effects need:
 
 ```ts
@@ -164,7 +164,7 @@ The laws, checked in `test/intercept-clients.ts`:
 - `Actor.intercept` agrees with `Actor.interceptAll` on the methods it
   names, and leaves the rest alone.
 
-### Physical actor interception
+### Server-side actor interception
 
 An actor's implementation is intercepted by two functions:
 
@@ -191,7 +191,7 @@ const app = ShemProvider.host(guarded).pipe(Layer.provideMerge(Layer.mergeAll(
   Fn.implement(Show)((o) => Effect.succeed(o.ok ? o.result : 0)))))
 ```
 
-This is physical: every caller goes through the functions, including a
+This is server-side: every caller goes through the functions, including a
 request made from inside another actor's turn. While one runs, the call
 is parked, and its answer is logged as any request's is, so a restart
 replays it. `after` sees the answer the method gives, in its own turn or
@@ -211,7 +211,7 @@ method's turn changes the actor's state and cannot be run again as
 `next` may be. A method handled by an invocation child is not
 intercepted on the implementation, since its turn is the child's.
 
-The laws, checked in `test/intercept-physical.ts`:
+The laws, checked in `test/intercept-server.ts`:
 
 - the identity functions (`before` answering its argument, `after`
   answering the outcome) change nothing;

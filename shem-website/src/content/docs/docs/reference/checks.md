@@ -102,7 +102,8 @@ hundreds of characters. Its last lines say what is wrong:
 - A client that does not fit the definition it implements: an argument
   it does not take, or a result or error the definition may not give.
 - A client tool (`Fn.tool`) given to `Harness.native`, which calls
-  functions by address: materialize it and list the definition instead.
+  functions by address: implement a definition with the client and list
+  the definition instead.
 - A child that shares its name with a method (refused when built too).
 - An `around` given an actor's implementation, which is intercepted by
   `before` and `after` functions instead (refused when built too).

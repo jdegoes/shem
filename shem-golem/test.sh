@@ -141,7 +141,7 @@ sl=$(node scripts/http-slash-key.mjs 2>&1) || true
 if [[ "$sl" == *"ok - golem-http-key-plain"*"ok - golem-http-key-slash"* && "$sl" != *"not ok"* ]]; then echo "ok - http-key-slash"; else echo "not ok - http-key-slash: $sl"; fail=1; fi
 # an actor whose key is too long for a Golem agent id (512 bytes) is reached (its agent keyed by the key's hash), and
 # its caller goes on working: it trapped for good (adversarial pass 83)
-# a one-turn method parks its invocation and a later turn ends it; physical interception runs before and after (decisions 348, 349)
+# a one-turn method parks its invocation and a later turn ends it; server-side interception runs before and after (decisions 348, 349)
 check park "opened" gate "upsert:{\"run\":$run}" go ''
 check intercept-before-after "\\\"value\\\":30" gate "upsert:{\"run\":$run}" quote '{"item":" tea"}'
 check intercept-refused "unknown item" gate "upsert:{\"run\":$run}" quote '{"item":"secret"}'

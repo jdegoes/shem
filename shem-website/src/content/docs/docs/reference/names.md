@@ -58,8 +58,8 @@ it up in:
   `Actor.afterAll(D, name)`, which define functions.
 
 Composites (`Fn.andThen`, `Fn.zip`, ...), unions of actors
-(`Actor.taggedUnion`) and `Actor.fn` stay anonymous; materialize a
-composite to give it a definition's name. See
+(`Actor.taggedUnion`) and `Actor.fn` stay anonymous; implement a
+definition with a composite to give it that definition's name. See
 [How the pieces fit](/docs/concepts/pieces/).
 
 ## Ending an invocation

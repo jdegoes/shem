@@ -49,12 +49,12 @@ The tool's Schemas are the client's. Its description is the one given,
 or else the client's. A call to the tool is a call of the client, and
 the handlers need what the client's calls need.
 
-A client tool is [virtual](/docs/concepts/pieces/), so `Fn.toolkit` and
+A client tool is [client-side](/docs/concepts/pieces/), so `Fn.toolkit` and
 `Mcp.serve` take it but
 `Harness.native` does not. A native harness is a durable actor, and its
 turns call functions by address so that each request can be logged and
-replayed. To give it a composite, materialize the composite first,
-`Fn.implement(Quote)(quote)`, and list `Quote`.
+replayed. To give it a composite, implement a definition with the composite
+first, `Fn.implement(Quote)(quote)`, and list `Quote`.
 
 ## Methods as tools
 

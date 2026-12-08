@@ -1,8 +1,8 @@
-// Virtual interception (decision 347): Fn.intercept and Actor.intercept /
+// Client-side interception (decision 347): Fn.intercept and Actor.intercept /
 // interceptAll applied to a client give a client. The laws: the identity
 // interceptor changes nothing; two interceptors compose into one; intercept
 // agrees with interceptAll on its methods and leaves the rest alone; the
-// physical form (on an implementation) is unchanged.
+// server-side form (on an implementation) is unchanged.
 import assert from "node:assert/strict"
 import { Cause, Effect, Layer, Schema } from "effect"
 import { Actor, Fn, ShemProvider } from "../src/shem/index.js"
@@ -89,15 +89,15 @@ const program = Effect.gen(function* () {
   ok("I6 an unknown method, an around given an implementation, and a target that is neither Layer nor client are refused")
 })
 
-// I7: the physical form, on an implementation, still applies.
-const physical = Fn.intercept(Price, (_a, next) => Effect.map(next, (n) => n * 10))(price)
-const checkPhysical = Effect.gen(function* () {
+// I7: the server-side form, on an implementation, still applies.
+const serverSide = Fn.intercept(Price, (_a, next) => Effect.map(next, (n) => n * 10))(price)
+const checkServerSide = Effect.gen(function* () {
   assert.equal(yield* Fn.client(Price)({ item: "tea" }), 30)
-  ok("I7 Fn.intercept on an implementation's Layer is physical: every caller sees it")
-}).pipe(Effect.provide(physical.pipe(Layer.provideMerge(ShemProvider.memory))))
+  ok("I7 Fn.intercept on an implementation's Layer is server-side: every caller sees it")
+}).pipe(Effect.provide(serverSide.pipe(Layer.provideMerge(ShemProvider.memory))))
 
 const env = Layer.mergeAll(price, ShemProvider.host(counter)).pipe(Layer.provideMerge(ShemProvider.memory))
-Effect.runPromise(Effect.andThen(program.pipe(Effect.provide(env)), checkPhysical)).catch((e) => { console.error(e); process.exit(1) })
+Effect.runPromise(Effect.andThen(program.pipe(Effect.provide(env)), checkServerSide)).catch((e) => { console.error(e); process.exit(1) })
 
 // I8 (type-only)
 export const typeOnly = () => {

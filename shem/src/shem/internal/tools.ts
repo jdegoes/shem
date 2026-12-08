@@ -13,10 +13,10 @@
  * check. Failures go back to the model (`failureMode: "return"`).
  *
  * A client is a tool once named (decision 345): `Fn.tool(client, { name })`,
- * a composite included, its Schemas its own. Such a tool is virtual, so
+ * a composite included, its Schemas its own. Such a tool is client-side, so
  * `Fn.toolkit` and `Mcp.serve` take it; `Harness.native` does not, since a
  * durable turn calls functions by address (give it a definition, or
- * materialize the client: `Fn.implement(F)(client)`).
+ * implement a definition with the client: `Fn.implement(F)(client)`).
  *
  * Streaming functions and methods are not tools: a tool call is one value.
  */
@@ -191,7 +191,7 @@ export const methodTools = <D extends ActorDefinitionBase<any, any, any>>(d: D):
 export const checkTools = (where: string, tools: ReadonlyArray<ToolkitTool>): void => {
   for (const t0 of tools) {
     if (isClientTool(t0)) {
-      if (where === "Harness.native") throw new Error(`Harness.native: the tool ${t0.name} is a client; a durable turn calls functions by address, so give a definition (materialize the client: Fn.implement(F)(client))`)
+      if (where === "Harness.native") throw new Error(`Harness.native: the tool ${t0.name} is a client; a durable turn calls functions by address, so give a definition (implement a definition with the client: Fn.implement(F)(client))`)
       if (t0.client.schemas.yields.ast._tag !== "Never" || t0.client.schemas.receives.ast._tag !== "Never")
         throw new Error(`${where}: ${t0.name} streams; a streaming function or method cannot be a tool (a tool call is one value)`)
       continue

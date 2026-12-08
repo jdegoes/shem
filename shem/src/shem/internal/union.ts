@@ -1,7 +1,7 @@
 /**
- * Virtual actor unions (decisions 332, 338 and 346): `Actor.taggedUnion({ a: ca, b: cb })` joins actors' clients
+ * Actor unions (decisions 332, 338 and 346): `Actor.taggedUnion({ a: ca, b: cb })` joins actors' clients
  * into one, the coproduct of their messages, `a.m` for each part `a` and each of its methods `m`, so its method form
- * is the product of theirs. It is virtual and anonymous: no actor of its own, no name, no id of its own; its parts,
+ * is the product of theirs. It is client-side and anonymous: no actor of its own, no name, no id of its own; its parts,
  * routed, each at the actor its client names. Each part stays itself (a part that hands out its own id hands out its
  * own), and no message spans two parts, so each turn is as atomic as the part's. Its calls need what its parts'
  * calls need.
@@ -31,7 +31,7 @@ type CallsOf<P> = { readonly [M in keyof P as M extends string ? (M extends "~pa
 type KeysOk<R> = { [K in keyof R]: K extends `${string}.${string}` | "" ? { readonly "a part's key may not be empty or hold \".\"": K } : R[K] }
 
 /**
- * A virtual union of actors' clients: `Actor.taggedUnion({ a: ca, b: cb })` has the calls `a.m` for each part `a`
+ * A union of actors' clients: `Actor.taggedUnion({ a: ca, b: cb })` has the calls `a.m` for each part `a`
  * and each of its methods `m`, each the part's. Parts may be unions. A part's key may not be empty or hold ".".
  */
 export const taggedUnion = <const R extends UnionParts>(parts: R & KeysOk<R>): UnionClient<R> => {

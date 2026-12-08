@@ -155,7 +155,7 @@ const program = Effect.gen(function* () {
   ok("G6 a function that yields, and one that receives until it has heard enough")
 })
 
-// G7: the guide's and the website's examples of park() and physical interception (decisions 348, 349), as written there
+// G7: the guide's and the website's examples of park() and server-side interception (decisions 348, 349), as written there
 const Approver = Actor.define("approver-g7", { methods: {
   approve: { argument: { what: Schema.String }, result: Schema.Boolean },
   decide: { argument: { yes: Schema.Boolean } } } })
@@ -186,6 +186,6 @@ const g7 = Effect.gen(function* () {
   const d = Actor.client(GDesk)()
   assert.equal(yield* d.quote({ item: " tea" }), 3)
   assert.equal(yield* Effect.flip(d.quote({ item: "secret" })), "unknown item")
-  ok("G7 the docs' park() and physical interception examples run as written")
+  ok("G7 the docs' park() and server-side interception examples run as written")
 }).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(approver), app7).pipe(Layer.provideMerge(ShemProvider.memory))))
 Effect.runPromise(Effect.andThen(program.pipe(Effect.provide(env)), g7)).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

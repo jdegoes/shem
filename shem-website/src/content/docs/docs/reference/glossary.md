@@ -43,11 +43,13 @@ const Counter = Actor.define("counter", {     // an actor definition
   per method, in a method form and a message form; actor clients join in
   unions (`Actor.taggedUnion`). Not the `client(...)` of a handler,
   which builds requests.
+- **Client-side**: On a client: seen only by calls through that client,
+  with nothing deployed. Composites, unions of actors and interceptors on
+  a client are client-side. The terms client-side and server-side are
+  those of gRPC's client and server interceptors.
 - **Composite**: A function client built from other function clients by
-  an operator (`Fn.andThen`, `Fn.zip`, ...). It is virtual and anonymous
-  until materialized.
-- **Union of actors**: Actors' clients joined by `Actor.taggedUnion`:
-  virtual and anonymous, with one call per part and method.
+  an operator (`Fn.andThen`, `Fn.zip`, ...). It is client-side and
+  anonymous until it implements a definition, `Fn.implement(F)(composite)`.
 - **Constructor**: Creates an actor from its argument, giving the first state.
   Declared as `make`; omitted for a singleton.
 - **Decision**: What decide returns and the log records; evolve applies it to
@@ -85,12 +87,12 @@ const Counter = Actor.define("counter", {     // an actor definition
   their position, so retries and replays are deduplicated.
 - **Implementation**: The behavior behind one definition: a Layer for a
   function, hosted with `ShemProvider.host` for an actor. A client can
-  implement a function's definition (materializing).
+  implement a function's definition, which gives it an address.
 - **Input**: What a turn processes: a message or a signal. The handler context's
   `input` field.
 - **Interception**: Wrapping calls without changing what they reach.
-  Physical on an implementation (every caller sees it), virtual on a
-  client (only calls through it do). `Fn.intercept`, `Actor.intercept`,
+  Server-side on an implementation (every caller sees it), client-side on
+  a client (only calls through it do). `Fn.intercept`, `Actor.intercept`,
   `Actor.interceptAll`.
 - **Interruption**: The end of an invocation stopped before a result or an
   error.
@@ -101,8 +103,6 @@ const Counter = Actor.define("counter", {     // an actor definition
 
 - **Linked child**: A child actor that lives exactly as long as its parent,
   started with it from `startWith`.
-- **Materialize**: Give a function composite an address by implementing a
-  definition with it, `Fn.implement(F)(client)`. The result is physical.
 - **Message**: An input that invokes one of an actor's methods, carrying its
   method's signature.
 - **Message form**, **method form**: An actor's interface as the union of its
@@ -121,8 +121,6 @@ const Counter = Actor.define("counter", {     // an actor definition
   not `ok` with `error` or `interrupted`.
 - **Park**: `park()`, output by a one-turn method, keeps its invocation open
   past the turn, held as an invocation child with no handlers would hold it.
-- **Physical**: Deployed and seen by every caller: an implementation, a
-  materialized composite, an interceptor on an implementation.
 - **Policy**: Timeouts and `Schedule`-based retries on calls and function
   implementations.
 - **Provider**: The platform under the hosts: memory, SQLite, Effect Cluster,
@@ -148,6 +146,10 @@ const Counter = Actor.define("counter", {     // an actor definition
   holds their handles. `served` is heard when one ends in a way the actor
   did not make (not by its own `succeedFor`, `failFor` or `interrupt`):
   by its invocation child, or by its caller interrupting.
+- **Server-side**: On an implementation: deployed with it and seen by
+  every caller. Implementations, functions implemented by a client
+  (`Fn.implement(F)(client)`) and interceptors on an implementation are
+  server-side.
 - **Signal**: An input the runtime gives a node about itself and its children:
   it started, an element was received, a child yielded or ended, it is stopping.
 - **Signature**: The Schemas of a function or method: `argument`, `result`,
@@ -164,8 +166,8 @@ const Counter = Actor.define("counter", {     // an actor definition
 - **Trigger**: Send a call without awaiting it (fire and forget). Kept in the
   store until applied.
 - **Turn**: One input processed: decide, then evolve, then effects.
-- **Virtual**: Not deployed, and seen only through one client: a composite,
-  a union of actors, an interceptor on a client.
+- **Union of actors**: Actors' clients joined by `Actor.taggedUnion`:
+  client-side and anonymous, with one call per part and method.
 - **Wire**: One message between hosts (`init`, `invoke`, `call`, `element`,
   `end`), with values encoded through their Schemas.
 - **Workspace**: An actor with files and a shell, relaying to `Sandbox`

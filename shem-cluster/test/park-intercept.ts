@@ -1,5 +1,5 @@
-// On Effect Cluster, as on Shem's own providers: a one-turn method's `park()` (decision 348), and physical actor
-// interception built on it (decision 349): code/shem/test/park.ts and intercept-physical.ts.
+// On Effect Cluster, as on Shem's own providers: a one-turn method's `park()` (decision 348), and server-side actor
+// interception built on it (decision 349): code/shem/test/park.ts and intercept-server.ts.
 import assert from "node:assert/strict"
 import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
@@ -64,14 +64,14 @@ const program = Effect.gen(function* () {
   yield* until(d.heard(), (h) => h.length === 1)
   assert.deepEqual(yield* d.heard(), ["interrupted"])
   ok("PC1 Effect Cluster: a parked invocation stays open, ends by a later turn, and its caller's interruption is heard")
-  // X. physical interception: before, after, and a request from inside a turn
+  // X. server-side interception: before, after, and a request from inside a turn
   log.length = 0
   assert.equal(yield* d.quote({ item: " tea" }), 30)
   const refused = yield* Effect.exit(d.quote({ item: "secret" }))
   assert.equal(Exit.isFailure(refused) && String(Cause.squash(refused.cause)), "unknown item")
   assert.equal(yield* Actor.client(Caller)().ask({ item: "tea " }), "price 30")
   assert.deepEqual(log, ["before  tea", "after", "before secret", "before tea ", "after"])
-  ok("PC2 Effect Cluster: physical interception runs before and after, a request from inside a turn included")
+  ok("PC2 Effect Cluster: server-side interception runs before and after, a request from inside a turn included")
 })
 
 const app = ShemProvider.host(guarded, caller).pipe(Layer.provideMerge(Layer.mergeAll(check, show)))

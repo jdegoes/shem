@@ -315,7 +315,7 @@ export const caller83 = Actor.implement(Caller83)({
   }
 })
 
-/** A one-turn method's `park()` (decision 348), and physical interception
+/** A one-turn method's `park()` (decision 348), and server-side interception
  *  built on it (decision 349): `go` calls its own `wait`, which parks, and
  *  `open`, which ends it; `quote` runs between `before` and `after`
  *  functions hosted as worker agents. */

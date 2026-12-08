@@ -1,4 +1,4 @@
-// Physical actor interception (decision 349): `Actor.intercept(D, { m: { before, after } })(implementation)` runs m
+// Server-side actor interception (decision 349): `Actor.intercept(D, { m: { before, after } })(implementation)` runs m
 // between two functions, installed with the implementation, so every caller goes through them, a turn's request
 // included. Checked on memory and on SQLite (restarted while a call is held).
 import assert from "node:assert/strict"
@@ -158,13 +158,13 @@ const onProvider = (where: string, platform: () => Layer.Layer<ShemProvider.Shem
   yield* t.close
   ok(`X6 ${where}: the identity functions change nothing; an outer interception wraps an inner one`)
 
-  // X7. { before, after } on a client (virtual) agrees with the same on the implementation (physical).
+  // X7. { before, after } on a client (client-side) agrees with the same on the implementation (server-side).
   const v = yield* scoped(desk, platform)
-  const virtual = Actor.intercept(Desk, { quote: { before: Check, after: Show } })(d())
+  const clientSide = Actor.intercept(Desk, { quote: { before: Check, after: Show } })(d())
   for (const item of [" tea", "milk", "secret"]) {
-    const phys = yield* scoped(guarded, platform)
-    assert.deepEqual(yield* v.run(outcome(virtual.quote({ item }))), yield* phys.run(outcome(d().quote({ item }))))
-    yield* phys.close
+    const serverSide = yield* scoped(guarded, platform)
+    assert.deepEqual(yield* v.run(outcome(clientSide.quote({ item }))), yield* serverSide.run(outcome(d().quote({ item }))))
+    yield* serverSide.close
   }
   yield* v.close
   ok(`X7 ${where}: { before, after } on a client agrees with the same on the implementation`)
@@ -181,23 +181,23 @@ const onProvider = (where: string, platform: () => Layer.Layer<ShemProvider.Shem
   const viaClient = Actor.interceptAll(Desk, { before: All1, after: All2 })(d())
   yield* s.close
   for (const item of ["tea", "milk"]) {
-    const phys = yield* scoped(Actor.interceptAll(Desk, { before: All1, after: All2 })(desk), platform), v2 = yield* scoped(desk, platform)
-    assert.deepEqual(yield* v2.run(outcome(viaClient.quote({ item }))), yield* phys.run(outcome(d().quote({ item }))))
-    yield* phys.close; yield* v2.close
+    const serverSide = yield* scoped(Actor.interceptAll(Desk, { before: All1, after: All2 })(desk), platform), v2 = yield* scoped(desk, platform)
+    assert.deepEqual(yield* v2.run(outcome(viaClient.quote({ item }))), yield* serverSide.run(outcome(d().quote({ item }))))
+    yield* serverSide.close; yield* v2.close
   }
-  ok(`X8 ${where}: interceptAll's before and after see every message; another method's message interrupts; virtual agrees`)
+  ok(`X8 ${where}: interceptAll's before and after see every message; another method's message interrupts; client-side agrees`)
 })
 
-const dir = mkdtempSync(join(tmpdir(), "shem-xphys-"))
+const dir = mkdtempSync(join(tmpdir(), "shem-xserver-"))
 let n = 0
 Effect.runPromise(Effect.gen(function* () {
   yield* onProvider("memory", () => ShemProvider.memory, false)
   yield* onProvider("SQLite", () => ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, `x${++n}.db`)))), true)
-  // X9. What cannot be intercepted physically is refused, naming why.
+  // X9. What cannot be intercepted server-side is refused, naming why.
   const Inv = Actor.define("desk-inv-x", { methods: { m: { result: Schema.Number } } })
   const inv = Actor.implement(Inv)({ methods: { m: Child.invocation(Inv.methods.m, { on: { start: ({ succeed }) => [succeed(1)] } }) } })
   const Before = Actor.before(Inv, "m", "desk-inv-x.m.before")
-  assert.throws(() => Actor.intercept(Inv, { m: { before: Before } })(inv), /handled by an invocation child; physical interception wraps a method's turn/)
+  assert.throws(() => Actor.intercept(Inv, { m: { before: Before } })(inv), /handled by an invocation child; server-side interception wraps a method's turn/)
   assert.throws(() => (Actor.intercept as any)(Desk, { quote: { before: 1 } }), /quote.before is not a function's definition/)
   ok("X9 a method handled by an invocation child, and a before that is no function, are refused")
 }) as Effect.Effect<void>).then(

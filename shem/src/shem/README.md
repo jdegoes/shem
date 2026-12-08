@@ -352,10 +352,11 @@ const quoteTool = Fn.tool(Fn.andThen(Fn.client(Parse), Fn.client(Price)),
 
 A client becomes a tool with `Fn.tool(client, { name, description? })`,
 taking the client's Schemas and, unless one is given, its description.
-Such a tool is virtual: `Fn.toolkit` and `Mcp.serve` take it, and their
-handlers need what its calls need. `Harness.native` refuses it in its
-types and when built, because a durable turn calls functions by address;
-materialize the client (`Fn.implement(F)(client)`) and list `F` instead
+Such a tool is client-side: `Fn.toolkit` and `Mcp.serve` take it, and
+their handlers need what its calls need. `Harness.native` refuses it in
+its types and when built, because a durable turn calls functions by
+address; implement a definition `F` with the client
+(`Fn.implement(F)(client)`) and list `F` instead
 (`test/tools-clients.ts`).
 
 One list of tools serves Effect AI (`Fn.toolkit`) and a native harness
@@ -666,10 +667,10 @@ policy's `timeout` is any `Duration.Input`, a `DurationObject` (`{
 seconds: 1 }`) among them, whose keys are checked.
 
 An interceptor applies to what it is given (decision 347): to an
-implementation's Layer, `Fn.intercept(F, around)(impl)`, it is physical,
-seen by every caller; to a client, `Fn.intercept(F, around)(client)` or
-`Fn.intercept(client, around)`, it is virtual, a client seen only by
-calls through it. `around(argument, next,
+implementation's Layer, `Fn.intercept(F, around)(impl)`, it is
+server-side, seen by every caller; to a client,
+`Fn.intercept(F, around)(client)` or `Fn.intercept(client, around)`, it
+is client-side, a client seen only by calls through it. `around(argument, next,
 call)` runs in place of each call and may run `next` (the call as made),
 `call(argument)` (the implementation with an argument of its own, as for
 redaction), change the answer, or answer without either; neither runs
@@ -686,7 +687,7 @@ const counted = Fn.intercept(Model.Turn, (_argument, next) =>
 An actor's client is intercepted method by method,
 `Actor.intercept(D, { m: around })(client)` (a partial record), or every
 message at once, `Actor.interceptAll(D, (message, next) => …)(client)`,
-whose interceptor is parametric in the message. Both are virtual and keep
+whose interceptor is parametric in the message. Both are client-side and keep
 the client's id; an intercepted call that answers one value keeps
 `trigger` and `schedule` (run here) and has no `submit`. The laws
 (identity, composition, `intercept` agreeing with `interceptAll`) are
@@ -707,7 +708,7 @@ const app = ShemProvider.host(guarded).pipe(Layer.provideMerge(
     ? Effect.fail("unknown item" as const) : Effect.succeed({ item }))))
 ```
 
-This is physical: every caller goes through them, a turn's request
+This is server-side: every caller goes through them, a turn's request
 included. While one runs the call is parked, and its answer is logged as
 any request's is, so a restart replays it. `after` sees the answer the
 method gives, in its turn or a later one (a parked invocation's). The
@@ -722,16 +723,16 @@ and cannot be run again as `next` may be. A method handled by an
 invocation child is not intercepted on the implementation (its turn is
 the child's). Laws: the identity functions change nothing, and an
 implementation intercepted twice runs the outer `before` first and the
-outer `after` last (`test/intercept-physical.ts`).
+outer `after` last (`test/intercept-server.ts`).
 
 Clients compose (decision 340). Each operator takes clients and gives a
-client, a composite: an anonymous value, virtual (nothing is deployed or
-named), whose Schemas derive from its parts' and whose calls need what
-theirs need. Operators are dual as Effect's are (`Fn.race(f, g)` or
+client, a composite: an anonymous value, client-side (nothing is
+deployed or named), whose Schemas derive from its parts' and whose calls
+need what theirs need. Operators are dual as Effect's are (`Fn.race(f, g)` or
 `pipe(f, Fn.race(g))`). Definitions do not compose: they are addresses.
-A composite is materialized by implementing a definition with it,
+A definition is implemented with a composite by
 `Fn.implement(F)(composite)`, a Layer needing what its calls need; the
-types check it serves `F`:
+types check it fits `F`:
 
 ```ts
 const parse = Fn.client(Parse), price = Fn.client(Price)
@@ -761,16 +762,16 @@ other, and when both fail the last failure is the error; `zip` ends at
 its first failure, interrupting the other. The types refuse parts that do
 not fit, inline or piped, streaming parts, and definitions given for
 clients; composites nest. The laws (associativity, identities,
-`orElse(f, f)` calling f twice, materializing changing nothing) are
-checked in `test/compose.ts` and `test/compose-more.ts`.
+`orElse(f, f)` calling f twice, implementing a definition with a
+composite changing nothing) are checked in `test/compose.ts` and `test/compose-more.ts`.
 
 Actors' methods compose as functions. `Actor.fn(D, "m")` is method `m`
 seen as a client whose argument is `{ to, argument }` (the actor's id,
 and the method's argument) and whose result and error are the method's;
 its calls need a provider and the actor. Every `Fn` operator then takes
-it: `Fn.mapInput` fixes the actor, `Fn.zip` asks two; materialized, it
-implements a function by the method, at one actor or at one chosen from
-the argument:
+it: `Fn.mapInput` fixes the actor, `Fn.zip` asks two; given to
+`Fn.implement`, it implements a function by the method, at one actor or
+at one chosen from the argument:
 
 ```ts
 const add = Actor.fn(Counter, "add")
@@ -783,10 +784,10 @@ const deposit = Fn.implement(Deposit)(Fn.mapInput(add, DepositArgument,
 Both behave as the actor's client does (`test/compose-actors.ts`); a
 streaming method is refused.
 
-Actors' clients join in virtual unions. `Actor.taggedUnion({ till,
+Actors' clients join in unions. `Actor.taggedUnion({ till,
 stock })`, of two actors' clients, has the calls `till.pay`,
 `stock.take`, and so on: each part's, prefixed by its key. It is
-virtual and anonymous: no name, no id of its own, nothing hosted or
+client-side and anonymous: no name, no id of its own, nothing hosted or
 deployed; it is its parts, routed, each call going to the actor its
 part's client names and needing what that client's calls need. Its
 state is its parts', each keeping its own. `Actor.cases(desk)` gives

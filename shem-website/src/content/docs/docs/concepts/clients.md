@@ -35,7 +35,7 @@ Because a client is a value, it can be passed around and composed:
   `Actor.fn(D, "m")` makes a function client of an actor's method, so
   methods compose too;
 - a function client can implement a function's definition, which gives a
-  composite an address (**materializing**);
+  composite an address;
 - actor clients join in unions, with `Actor.taggedUnion`;
 - a function client, or one actor's client, can be intercepted.
 
@@ -152,8 +152,9 @@ scheduled at an Invalid Date is a defect.
 
 ## See also
 
-- [How the pieces fit](/docs/concepts/pieces/) for composites, virtual
-  and physical, and materializing.
+- [How the pieces fit](/docs/concepts/pieces/) for composites,
+  client-side and server-side, and implementing a definition with a
+  client.
 - [Composing functions](/docs/guides/composing-functions/) and
   [Composing actors](/docs/guides/composing-actors/) for the operators.
 - [Tools](/docs/guides/tools/) for a client given to a model.

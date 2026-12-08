@@ -1,14 +1,14 @@
 /** Functions: definitions, implementations, handles. */
 export { define, incoming, incomingSchema, outgoing, outgoingSchema } from "./internal/function.js"
 export { fnClient as client } from "./internal/launch.js"
-/** Interception: physical on an implementation, virtual on a client (decision 347). */
+/** Interception: server-side on an implementation, client-side on a client (decision 347). */
 export { fnIntercept as intercept } from "./internal/intercept.js"
 /** Composition operators: each composes clients into a client (decision 340). */
 export { andThen, orElse, race, zip, map, mapInput, taggedUnion, cases, provide } from "./internal/compose.js"
 export type { OneValueClient, SignatureOfClient, NeedsOfClient, TaggedArgument, TaggedUnionClient } from "./internal/compose.js"
 /**
  * Implement a function locally, as a Layer providing `Fn.Available<F>`; services the implementation uses become the
- * Layer's requirements. A client is an implementation: `Fn.implement(F)(client)` materializes a composite as `F`,
+ * Layer's requirements. A client is an implementation: `Fn.implement(F)(client)` implements `F` with a composite,
  * needing what its calls need.
  */
 export { implement } from "./internal/launch.js"

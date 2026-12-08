@@ -1,8 +1,8 @@
 /**
  * Composition operators (decision 340): they compose clients, not definitions. A client is a running function, its
- * Schemas and its calls; a composite is another client, an anonymous value (virtual: nothing is deployed or named),
- * whose calls need what its parts' calls need and whose Schemas derive from theirs. Materializing one is giving it a
- * definition: `Fn.implement(Def)(composite)`. Dual, as Effect's operators are:
+ * Schemas and its calls; a composite is another client, an anonymous value (client-side: nothing is deployed or named),
+ * whose calls need what its parts' calls need and whose Schemas derive from theirs. A definition is
+ * implemented with one by `Fn.implement(Def)(composite)`. Dual, as Effect's operators are:
  *
  *     const quote = Fn.andThen(Fn.client(Parse), Fn.client(Price))   // or pipe(parse, Fn.andThen(price))
  *     yield* quote({ text: "tea" })                                   // needs parse and price available
@@ -193,7 +193,7 @@ type OneValueMethods<D extends ActorDefinitionBase<any, any, any>> =
 /**
  * An actor's method as a function's client: `Actor.fn(Desk, "quote")` takes `{ to, argument }` (the actor's id, and
  * the method's argument) and answers as the method does. Every `Fn` operator composes it: `Fn.mapInput` fixes the
- * actor, `Fn.zip` asks two. `Fn.implement(F)(…)` materializes it as function `F`.
+ * actor, `Fn.zip` asks two. `Fn.implement(F)(…)` implements `F` with it.
  *
  * Law: `Actor.fn(D, "m")({ to, argument })` behaves as `Actor.attach(D)(to).m(argument)`. A streaming method is
  * refused.

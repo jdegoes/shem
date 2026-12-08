@@ -1,5 +1,5 @@
 /**
- * Physical actor interception (decision 349): `Actor.intercept(D, { m: { before, after } })(implementation)` is an
+ * Server-side actor interception (decision 349): `Actor.intercept(D, { m: { before, after } })(implementation)` is an
  * implementation of D whose method m runs between two functions, installed with it, so every caller, a turn's
  * request included, goes through them.
  *
@@ -99,7 +99,7 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
   const children: Record<string, unknown> = { ...inner.children }
   const mine = new Set<string>()
   for (const [m, spec] of Object.entries(specs)) {
-    if (!Object.hasOwn(inner.turns, m)) throw new Error(`${where}: ${d.name}.${m} is handled by an invocation child; physical interception wraps a method's turn (intercept the invocation child's clients, or handle ${m} in one turn)`)
+    if (!Object.hasOwn(inner.turns, m)) throw new Error(`${where}: ${d.name}.${m} is handled by an invocation child; server-side interception wraps a method's turn (intercept the invocation child's clients, or handle ${m} in one turn)`)
     for (const kind of ["before", "after"] as const) {
       const f = spec[kind]
       if (f === undefined) continue

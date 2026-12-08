@@ -1,6 +1,6 @@
 ---
 title: Composing functions
-description: Build new clients from others with Fn.andThen, orElse, race, zip, map, mapInput, taggedUnion and provide, each with the laws it keeps, and materialize one as a function.
+description: Build new clients from others with Fn.andThen, orElse, race, zip, map, mapInput, taggedUnion and provide, each with the laws it keeps, and implement a definition with one.
 ---
 
 A composition operator takes clients and gives a new client: a
@@ -20,13 +20,13 @@ const piped = pipe(parse, Fn.andThen(price))  // the same, piped
 yield* quote({ text: "tea" })                 // needs Parse and Price available
 ```
 
-A composite is **virtual**: nothing is deployed and nothing is named
-([How the pieces fit](/docs/concepts/pieces/) defines virtual and
-physical).
+A composite is **client-side**: nothing is deployed and nothing is
+named ([How the pieces fit](/docs/concepts/pieces/) defines client-side
+and server-side).
 It runs where it is called, and each part runs wherever it is
 implemented, here or in another process.
 
-## Materializing a composite
+## Implementing a definition with a composite
 
 To give a composite a name that others can call, as an RPC function or
 from an actor, implement a definition with it:
@@ -94,8 +94,8 @@ success, on each error and on interruption.
   the composed functions. `mapInput` keeps the same laws, applied in
   reverse order.
 - `Fn.cases(Fn.taggedUnion(r))` gives back `r`'s clients.
-- Materializing changes nothing: with `Fn.implement(F)(c)` provided,
-  `Fn.client(F)`'s calls behave as `c`'s.
+- Implementing a definition with a composite changes nothing: with
+  `Fn.implement(F)(c)` provided, `Fn.client(F)`'s calls behave as `c`'s.
 
 ## Choosing among functions
 
@@ -137,8 +137,8 @@ const bound = Fn.provide(price, ctx)          // its calls need nothing
 ## Limits
 
 - `map` and `mapInput` carry a function, so a composite holding one
-  runs only in the process that made it. Materialize it to call it
-  from elsewhere.
+  runs only in the process that made it. Implement a definition with
+  it to call it from elsewhere.
 - Streaming functions do not compose yet.
 
 ## See also
@@ -146,7 +146,7 @@ const bound = Fn.provide(price, ctx)          // its calls need nothing
 - [Clients](/docs/concepts/clients/) for what a client is.
 - [Definitions](/docs/concepts/definitions/) and
   [Implementations](/docs/concepts/implementations/) for what a
-  materialized composite is.
+  composite implementing a definition is.
 - [Composing actors](/docs/guides/composing-actors/) for `Actor.fn`,
   which makes a client of an actor's method.
 - [Tools and MCP](/docs/guides/tools/) to give a function to a model.

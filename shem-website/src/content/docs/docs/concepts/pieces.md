@@ -1,6 +1,6 @@
 ---
 title: How the pieces fit
-description: How definitions, implementations and clients relate in Shem, what composes and what does not, what virtual and physical mean, and when something needs a name.
+description: How definitions, implementations and clients relate in Shem, what composes and what does not, what client-side and server-side mean, and when something needs a name.
 ---
 
 Shem has three pieces: **definitions**, **implementations** and
@@ -21,7 +21,7 @@ const quote = Fn.andThen(parse, price)                // a composite client
 
 const Quote = Fn.define("quote", {
   argument: { text: Schema.String }, result: Schema.Number })
-const quoteLayer = Fn.implement(Quote)(quote)         // materialized
+const quoteLayer = Fn.implement(Quote)(quote)         // Quote, by quote
 ```
 
 ## Three jobs
@@ -44,31 +44,31 @@ const quoteLayer = Fn.implement(Quote)(quote)         // materialized
   what it reaches to be available where the call runs. See
   [Clients](/docs/concepts/clients/).
 
-## Composites and unions are virtual
+## Composites and unions are client-side
 
 Function clients compose into new function clients, called
 **composites**: `Fn.andThen(parse, price)` above, `Fn.zip`,
 `Fn.taggedUnion` and the rest. `Actor.fn(D, "m")` makes a function client
 of an actor's method, so methods join in. Actor clients join instead,
 with `Actor.taggedUnion`, into a union. Composites and unions are
-**virtual**: they have no name, nothing is deployed, and they run where
+**client-side**: they have no name, nothing is deployed, and they run where
 they are called, while each part runs wherever it is implemented.
 
 ```text
-definition ──Fn.client──▶ client ──operators──▶ composite (virtual)
+definition ──Fn.client──▶ client ──operators──▶ composite (client-side)
                                                     │
                           Fn.implement(Quote)(…)    │
                                                     ▼
-                          an implementation of Quote (physical)
+                          an implementation of Quote (server-side)
 ```
 
-## Materializing makes it physical
+## Implementing a definition makes it server-side
 
 To give a composite an address that others can call, implement a
-definition with it: `Fn.implement(Quote)(quote)` above. This is
-**materializing**. The result is an ordinary implementation, a Layer
+definition with it: `Fn.implement(Quote)(quote)` above implements
+`Quote` with the composite. The result is an ordinary implementation, a Layer
 that provides `Quote` and needs the composite's parts, so it is
-**physical**: it is deployed with the program, and every caller of
+**server-side**: it is deployed with the program, and every caller of
 `Quote` reaches it.
 
 A function client can implement a function's definition because it does
@@ -77,13 +77,14 @@ Effect. The types check that it fits: the definition's argument must be
 one the client takes, and the client's result and error must be ones the
 definition may give.
 
-## Virtual and physical, in general
+## Client-side and server-side
 
-Virtual means on a client; physical means on an implementation:
+Client-side means on a client; server-side means on an implementation,
+as with gRPC's client and server interceptors:
 
-| | Virtual | Physical |
+| | Client-side | Server-side |
 | --- | --- | --- |
-| Composition | a composite client | a materialized function |
+| Composition | a composite client | a function implemented by a client |
 | Interception | on a client | on an implementation |
 | Who sees it | calls through that client | every caller |
 | Deployed | nothing | the implementation, beside the rest |

@@ -35,8 +35,8 @@ so plain Effect code can call it too.
 
 A client can be an implementation too, since it takes an argument and
 gives an Effect: `Fn.implement(Quote)(quote)` gives a composite of
-clients the address `Quote`. This is **materializing**; see
-[How the pieces fit](/docs/concepts/pieces/).
+clients the address `Quote` by implementing `Quote` with the composite.
+See [How the pieces fit](/docs/concepts/pieces/).
 
 A function that yields returns a Channel of its elements. One that
 receives reads what its caller sends. A caller sends no end of input, so a
@@ -125,7 +125,7 @@ handles.
 An implementation can be wrapped without changing it. `Fn.intercept(F,
 around)(implementation)` wraps a function's Layer, and
 `Actor.intercept(D, { m: { before, after } })(implementation)` runs
-functions before and after an actor's method. Both are **physical**:
+functions before and after an actor's method. Both are **server-side**:
 every caller sees them. See [Policies and
 interception](/docs/guides/policies/#interceptors).
 

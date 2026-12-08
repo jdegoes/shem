@@ -1,5 +1,5 @@
-// On Cloudflare (Miniflare), as on Shem's own providers: a one-turn method's `park()` (decision 348), and physical
-// actor interception built on it (decision 349): code/shem/test/park.ts and intercept-physical.ts.
+// On Cloudflare (Miniflare), as on Shem's own providers: a one-turn method's `park()` (decision 348), and server-side
+// actor interception built on it (decision 349): code/shem/test/park.ts and intercept-server.ts.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -85,7 +85,7 @@ try {
     assert.equal(await post(`/desk-pcf/${U}/open`, ""), "200 1")
     assert.equal(await waiting, `200 "opened"`)
   })
-  await check("PCF2 Cloudflare: physical interception runs before and after, a request from inside a turn included", async () => {
+  await check("PCF2 Cloudflare: server-side interception runs before and after, a request from inside a turn included", async () => {
     assert.equal(await post(`/desk-pcf/${U}/quote`, JSON.stringify({ item: " tea" })), "200 30")
     assert.equal(await post(`/desk-pcf/${U}/quote`, JSON.stringify({ item: "milk" })), "200 0")
     const refused = await post(`/desk-pcf/${U}/quote`, JSON.stringify({ item: "secret" }))

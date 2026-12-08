@@ -1,15 +1,15 @@
 ---
 title: Composing actors
-description: Join actors' clients in virtual unions with Actor.taggedUnion, make a client of a method with Actor.fn to compose it with functions, and implement a function by a method, with the laws each keeps.
+description: Join actors' clients in unions with Actor.taggedUnion, make a client of a method with Actor.fn to compose it with functions, and implement a function by a method, with the laws each keeps.
 ---
 
-Actors compose in two ways. They join in virtual unions, and their
+Actors compose in two ways. They join in unions, and their
 methods compose with functions. An actor's method is a function of two
 things: the actor it goes to, and its argument. `Actor.fn` makes that
 function a [client](/docs/concepts/clients/), so every [function
 operator](/docs/guides/composing-functions/) composes actors' methods
-with functions, and `Fn.implement` materializes the result as a
-function.
+with functions, and `Fn.implement` implements a function's definition
+with the result.
 
 ## A method as a function
 
@@ -52,8 +52,8 @@ const routed = Fn.implement(Routed)(Fn.mapInput(add, RoutedArgument,
 
 Each call of `Deposit` is a call of `add` on the actor the argument
 routes to, as for sharding. The Layer provides `Deposit` and needs
-`ShemProvider` and the actor. The types require that the method serves
-the function, as for any materialized client:
+`ShemProvider` and the actor. The types require that the method fits
+the function, as for any client that implements a definition:
 
 - the function's argument is one the client takes, since arguments are
   contravariant;
@@ -61,7 +61,7 @@ the function, as for any materialized client:
   results and errors are covariant;
 - the id names the actor `D`, not another.
 
-## Virtual unions of actors
+## Unions of actors
 
 ```ts
 const desk = Actor.taggedUnion({
@@ -75,7 +75,7 @@ call `a.m` for each part `a` and each of its methods `m`. A message of
 the union is a message of one part, so the union's messages are the sum
 of its parts' messages, and its client is the record of their clients.
 
-A union is **virtual** and anonymous. It has no name, no id of its own
+A union is **client-side** and anonymous. It has no name, no id of its own
 and nothing hosted or deployed: it is its parts, routed. Composing actors
 this way costs nothing, just as composing two functions does not deploy
 a third.

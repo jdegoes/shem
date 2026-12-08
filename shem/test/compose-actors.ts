@@ -1,6 +1,6 @@
 // Actors' methods composed as functions (decisions 337 and 340): Actor.fn sees
 // a method as a function's client whose argument carries the actor; composed
-// and materialized (Fn.implement(F)(client)), it implements a function by a
+// and given a definition (Fn.implement(F)(client)), it implements a function by a
 // method. The laws are checked by comparing each
 // call with the same call made through the actor's client, on success, on
 // error and on interruption, and by the state each leaves behind.
@@ -38,7 +38,7 @@ const getA = Fn.mapInput(get, Schema.Void, () => ({ to: a, argument: undefined }
 const getB = Fn.mapInput(get, Schema.Void, () => ({ to: b, argument: undefined }))
 const both = Fn.zip(getA, getB)
 
-// functions served by the method, materialized: with a fixed actor, and with one chosen by the argument
+// functions implemented by the method, with Fn.implement: with a fixed actor, and with one chosen by the argument
 const Deposit = Fn.define("deposit", { argument: { n: Schema.Number }, result: Schema.Number, error: Schema.Literals(["too big", "closed"]) })
 const Routed = Fn.define("routed", { argument: { n: Schema.Number, who: Schema.Literals(["a", "b"]) }, result: Schema.Number, error: Schema.Literal("too big") })
 const deposit = Fn.implement(Deposit)(Fn.mapInput(add, Schema.Struct({ n: Schema.Number }), (x) => ({ to: a, argument: x })))
@@ -82,7 +82,7 @@ const program = Effect.gen(function* () {
   assert.deepEqual(yield* both(), [15, 7])
   ok("C3 Actor.fn composes with Fn operators: mapInput fixes the actor, zip asks two")
 
-  // C4. Materialized: a call of the function is the call of the method, at a fixed actor or a routed one.
+  // C4. Implementing a definition with it: a call of the function is the call of the method, at a fixed actor or a routed one.
   assert.deepEqual(yield* outcome(Fn.client(Deposit)({ n: 1 })), { result: 16 })
   assert.deepEqual(yield* outcome(Fn.client(Deposit)({ n: 1000 })), yield* outcome(ca.add({ n: 1000 })))
   const r = Fn.client(Routed)
@@ -127,7 +127,7 @@ export const typeOnly = () => {
   const Other = Actor.define("other", { methods: { add: { argument: { n: Schema.Number }, result: Schema.Number } } })
   // @ts-expect-error the id names another actor
   add({ to: Actor.upsert(Other)(), argument: { n: 1 } })
-  // a materialized function needs the actor and a provider
+  // a function implemented by a client needs the actor and a provider
   const l: Layer.Layer<Fn.AvailableOf<Fn.SignatureOf<typeof Deposit>>, never, ShemProvider.ShemProvider | Actor.AvailableOf<typeof Counter>> = deposit
   return [c, l]
 }
