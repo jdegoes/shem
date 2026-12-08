@@ -106,7 +106,8 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       }
     })
     calleeLayer = ShemProvider.remote({ actors: [DK] } as never).pipe(Layer.provideMerge(ShemProvider.host(impl))) as never
-    const client = (cs.position === "create" ? (Actor.create as any)(DK)(callerValue) : (Actor.client as any)(DK)(...(make ? [callerValue] : []))) as Effect.Effect<any, never, never>
+    // (Actor.create gives an Effect of a client; Actor.client gives the client, a value, decision 346)
+    const client = (cs.position === "create" ? (Actor.create as any)(DK)(callerValue) : Effect.succeed((Actor.client as any)(DK)(...(make ? [callerValue] : [])))) as Effect.Effect<any, never, never>
     heard = Effect.flatMap(client, (c: any) =>
       cs.position === "argument" ? Effect.map(c.m(callerValue), (b) => [b])
       : cs.position === "result" || make ? Effect.map(c.m(), (v) => [v])
