@@ -630,3 +630,10 @@
   bottom: 120px;
   width: 300px;
 }
+
+/* ── I have a confession to make… ─────────────────────────────────────── */
+.s-confess .line {
+  right: auto;
+  width: 640px;
+  font-size: 128px;
+}
