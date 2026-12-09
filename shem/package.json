@@ -1,6 +1,7 @@
 {
   "name": "shem",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Shem: actors and functions on Effect, with Schemas for everything; providers for memory, SQLite and more.",
   "bin": {

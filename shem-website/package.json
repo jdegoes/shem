@@ -1,6 +1,7 @@
 {
   "name": "shem-website",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "The Shem website and documentation, built with Astro and Starlight.",
   "scripts": {

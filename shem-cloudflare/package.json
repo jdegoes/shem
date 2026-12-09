@@ -1,6 +1,7 @@
 {
   "name": "shem-cloudflare",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "The Cloudflare provider for Shem: actors as Durable Objects, tested on Miniflare.",
   "scripts": {

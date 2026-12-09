@@ -1,6 +1,7 @@
 {
   "name": "shem-machines",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Shem's option F scenarios (T1-T7) rebuilt on effect-machine, for comparison.",
   "scripts": {

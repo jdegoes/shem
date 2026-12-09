@@ -44,3 +44,7 @@ This repository is synced from a working repository that also holds the
 design notes and decision log the package READMEs refer to (for example
 "decision 247"). Each sync is one commit whose message names the source
 commit it was taken from.
+
+## License
+
+Shem is licensed under the [Apache License, Version 2.0](LICENSE).

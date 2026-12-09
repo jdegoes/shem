@@ -1,6 +1,7 @@
 {
   "name": "shem-cluster",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "The Effect Cluster provider for Shem: actors as cluster entities, on socket runners sharing SQLite.",
   "scripts": {
