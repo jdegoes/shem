@@ -1,0 +1,387 @@
+/* The Effect Days 2026 deck's visual kit: one palette, one type scale, and a
+   few layouts every slide is built from (decision 357). On the 1920×1080 stage
+   of talk.css. Static slides: build-out steps appear at once, with no motion.
+
+   Layouts: .k-title, .k-agenda, .k-div (section divider), .k-big (a stark
+   statement, at each section's end), .k-content (header + body), and the
+   thought bubble (.k-think). Content slides share one dark ground; clay is for
+   emphasis only. Every content slide carries the same header: its title at the
+   top left and its section tag at the top right. */
+
+[data-step] {
+  transition: none;
+  transform: none;
+}
+.slide h1,
+.slide h2,
+.slide h3 {
+  margin: 0;
+  font-weight: 400;
+}
+.slide pre {
+  margin: 0;
+}
+.slide {
+  padding: 0;
+  background: var(--bg);
+}
+
+/* ── Type scale ───────────────────────────────────────────────────────── */
+.serif {
+  font-family: var(--serif);
+}
+.mono {
+  font-family: var(--mono);
+}
+.clay {
+  color: var(--clay);
+}
+.clay2 {
+  color: var(--clay-2);
+}
+.gold {
+  color: var(--gold);
+}
+.sage {
+  color: var(--sage);
+}
+.muted {
+  color: var(--muted);
+}
+
+/* ── Full-bleed images (title, dividers) ──────────────────────────────── */
+.slide .bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.slide .scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(10, 8, 6, 0.92) 0%, rgba(10, 8, 6, 0.7) 34%, rgba(10, 8, 6, 0) 62%);
+}
+
+/* ── Title ────────────────────────────────────────────────────────────── */
+.k-title .block {
+  position: absolute;
+  left: 128px;
+  top: 250px;
+  width: 980px;
+}
+.k-title .event {
+  font: 500 26px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.k-title h1 {
+  margin-top: 40px;
+  font: 180px/0.92 var(--serif);
+  color: var(--text);
+}
+.k-title .sub {
+  margin-top: 26px;
+  font: italic 64px/1.1 var(--serif);
+  color: var(--clay-2);
+}
+.k-title .rule {
+  margin: 64px 0 34px;
+  width: 120px;
+  height: 3px;
+  background: var(--clay);
+}
+.k-title .who {
+  font: 500 40px var(--sans);
+  color: var(--text);
+}
+.k-title .role {
+  margin-top: 12px;
+  font: 30px var(--sans);
+  color: var(--text-2);
+}
+.k-title .role b {
+  font-weight: 400;
+  color: var(--clay-2);
+}
+
+/* ── Agenda ───────────────────────────────────────────────────────────── */
+.k-agenda h2 {
+  position: absolute;
+  left: 128px;
+  top: 110px;
+  font: 76px var(--serif);
+}
+.k-agenda ol {
+  position: absolute;
+  left: 128px;
+  top: 250px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 26px;
+}
+.k-agenda li {
+  display: grid;
+  grid-template-columns: 200px 130px 1fr;
+  align-items: center;
+  font: 68px/1 var(--serif);
+}
+.k-agenda li img {
+  width: 176px;
+  height: 99px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.k-agenda li b {
+  font-weight: 400;
+  color: var(--clay);
+}
+
+/* ── Section divider ──────────────────────────────────────────────────── */
+.k-div .scrim {
+  background: linear-gradient(90deg, rgba(10, 8, 6, 0.88) 0%, rgba(10, 8, 6, 0.55) 38%, rgba(10, 8, 6, 0) 66%);
+}
+.k-div .label {
+  position: absolute;
+  left: 128px;
+  bottom: 130px;
+}
+.k-div .num {
+  font: 230px/0.85 var(--serif);
+  color: var(--clay);
+}
+.k-div .name {
+  margin-top: 26px;
+  font: 120px/1 var(--serif);
+  color: var(--text);
+}
+
+/* ── Statement (each section's end) ───────────────────────────────────── */
+.k-big .line {
+  position: absolute;
+  left: 128px;
+  right: 128px;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 150px/1.05 var(--serif);
+  color: var(--text);
+}
+.k-big .line em {
+  font-style: italic;
+  color: var(--clay-2);
+}
+.k-big .line i {
+  font-style: normal;
+  color: var(--clay);
+}
+
+/* ── Content: header + body ───────────────────────────────────────────── */
+.k-content .hd {
+  position: absolute;
+  left: 128px;
+  right: 128px;
+  top: 92px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.k-content .hd h2 {
+  font: 80px/1 var(--serif);
+}
+.k-content .hd h2 em {
+  font-style: italic;
+  color: var(--clay-2);
+}
+.k-content .tag {
+  font: 500 22px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.k-content .tag b {
+  font-weight: 500;
+  color: var(--clay);
+}
+.k-content .body {
+  position: absolute;
+  left: 128px;
+  right: 128px;
+  top: 236px;
+  bottom: 96px;
+}
+
+/* ── Code ─────────────────────────────────────────────────────────────── */
+.code {
+  font-family: var(--mono);
+  font-size: 23px;
+  line-height: 1.5;
+  white-space: pre;
+  color: var(--text);
+}
+.code .line {
+  display: inline-block;
+  min-width: 100%;
+}
+.code-shem .c-kw {
+  color: var(--clay);
+}
+.code-shem .c-ns {
+  color: var(--gold);
+}
+.code-shem .c-str,
+.code-shem .c-sch {
+  color: var(--sage);
+}
+.code-shem .c-ty {
+  color: var(--clay-2);
+}
+.code-shem .c-num {
+  color: var(--rose);
+}
+.code-shem .c-com {
+  color: var(--muted);
+}
+/* Flue is shown muted, so the eye stays on Shem. */
+.code-flue,
+.code-flue span {
+  color: #6d655b;
+}
+
+/* ── Comparison: Flue muted, Shem bright ──────────────────────────────── */
+.cmp {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+}
+.cmp .col {
+  position: relative;
+  padding: 36px 40px;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.cmp .col.flue {
+  background: #12100d;
+  border: 1px solid rgba(255, 236, 214, 0.05);
+}
+.cmp .col.shem {
+  background: var(--surface-2);
+  border: 1px solid rgba(240, 138, 93, 0.35);
+}
+.cmp .who {
+  margin-bottom: 26px;
+  font: 500 24px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.cmp .flue .who {
+  color: #6d655b;
+}
+.cmp .shem .who {
+  color: var(--clay);
+}
+.cmp .code.small {
+  font-size: 15px;
+  line-height: 1.38;
+}
+.cmp .band-label {
+  margin: 18px 0 8px;
+  font: 500 18px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cmp .band-label:first-of-type {
+  margin-top: 0;
+}
+.sigs {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font: 22px/1.6 var(--mono);
+  color: var(--text-2);
+  white-space: pre;
+}
+.sigs b {
+  font-weight: 400;
+  color: var(--gold);
+}
+
+/* ── Thought bubble (John, grandfather of Effect TS) ──────────────────── */
+.k-think .gp {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 760px;
+  height: 1080px;
+  object-fit: cover;
+  object-position: 12% 70%;
+  -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent);
+  mask-image: linear-gradient(90deg, #000 70%, transparent);
+}
+.k-think .cloud {
+  position: absolute;
+  left: 730px;
+  top: 150px;
+  width: 1062px;
+  min-height: 440px;
+  padding: 70px 90px;
+  border-radius: 220px;
+  background: #f3ede4;
+  color: #1a120c;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+}
+.k-think .puff {
+  position: absolute;
+  border-radius: 50%;
+  background: #f3ede4;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+.k-think .puff.p1 {
+  left: 664px;
+  top: 236px;
+  width: 58px;
+  height: 58px;
+}
+.k-think .puff.p2 {
+  left: 628px;
+  top: 300px;
+  width: 36px;
+  height: 36px;
+}
+.k-think .puff.p3 {
+  left: 604px;
+  top: 346px;
+  width: 20px;
+  height: 20px;
+}
+.k-think .thought {
+  font: 104px/1.1 var(--serif);
+}
+
+/* ── Badges, chips, cards ─────────────────────────────────────────────── */
+.card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.chip {
+  display: inline-block;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font: 500 20px var(--mono);
+  color: var(--bg);
+  background: var(--clay);
+}
+.stat {
+  font: 200px/0.9 var(--serif);
+  color: var(--clay-2);
+}
+.cap {
+  font: 24px var(--mono);
+  color: var(--muted);
+}

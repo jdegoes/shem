@@ -1,0 +1,694 @@
+/* Bodies of the deck's content slides, on the kit of talk-kit.css. Each block
+   styles one slide's body only; headers, dividers and statements come from the
+   kit, so every slide shares one look. */
+
+/* ── Meet Golem ───────────────────────────────────────────────────────── */
+.s-golem .golem,
+.s-support .golem-sm {
+  -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent);
+  mask-image: radial-gradient(closest-side, #000 72%, transparent);
+}
+.s-golem .golem {
+  position: absolute;
+  right: 128px;
+  top: 236px;
+  width: 760px;
+  height: 760px;
+  object-fit: cover;
+  border-radius: 24px;
+}
+.s-golem .what {
+  position: absolute;
+  left: 128px;
+  top: 520px;
+}
+.s-golem .what .line {
+  font: italic 72px var(--serif);
+  color: var(--clay-2);
+}
+.s-golem .what .for {
+  margin-top: 30px;
+  display: flex;
+  gap: 18px;
+}
+.s-golem .what .for span {
+  padding: 12px 28px;
+  border: 2px solid var(--line-2, rgba(255, 236, 214, 0.18));
+  border-radius: 999px;
+  font: 34px var(--sans);
+  color: var(--text);
+}
+
+/* ── Would they support Golem? / But they competed ────────────────────── */
+.tag-abs {
+  position: absolute;
+  right: 128px;
+  top: 104px;
+  font: 500 22px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tag-abs b {
+  font-weight: 500;
+  color: var(--clay);
+}
+.s-support .cloud {
+  top: 170px;
+  min-height: 0;
+  padding: 60px 80px 70px;
+}
+.s-support .thought {
+  font-size: 84px;
+}
+.s-support .thought.but {
+  position: absolute;
+  left: 80px;
+  top: 60px;
+  right: 80px;
+  background: #f3ede4;
+}
+.s-support .thought.but em {
+  color: var(--clay-deep);
+}
+.s-support .stack {
+  margin-top: 44px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+.s-support .fw {
+  position: relative;
+  padding: 18px 24px;
+  border-radius: 16px;
+  background: #e7ddcf;
+  font: 500 32px var(--sans);
+  color: #2a1d14;
+}
+.s-support .fw i {
+  position: absolute;
+  right: 14px;
+  top: -16px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: var(--clay-deep);
+  font: 500 18px var(--mono);
+  font-style: normal;
+  color: #fff;
+}
+.s-support .golem-sm {
+  position: absolute;
+  left: 1110px;
+  bottom: 40px;
+  width: 380px;
+  height: 380px;
+  object-fit: cover;
+  border-radius: 20px;
+}
+
+/* ── Flue for Golem → (Better than Flue) for Golem ────────────────────── */
+.s-better .cloud {
+  top: 210px;
+  min-height: 0;
+  padding: 170px 120px 100px 150px;
+}
+.s-better .thought.edit {
+  font-size: 128px;
+  white-space: nowrap;
+}
+.s-better .old {
+  position: relative;
+  display: inline-block;
+}
+.s-better .strike {
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: 54%;
+  height: 8px;
+  background: var(--clay-deep);
+}
+.s-better .ins {
+  position: absolute;
+  left: 0;
+  bottom: 92%;
+  white-space: nowrap;
+}
+.s-better .ins b {
+  display: block;
+  font: italic 76px var(--serif);
+  color: var(--clay-deep);
+}
+.s-better .ins .caret {
+  display: block;
+  width: 60px;
+  height: 40px;
+  margin: 4px 0 -10px 96px;
+  font: 70px/0.6 var(--serif);
+  font-style: normal;
+  color: var(--clay-deep);
+}
+
+/* ── Comparisons ──────────────────────────────────────────────────────── */
+.cmp.tool .code.mid {
+  font-size: 20px;
+}
+.cmp.gate .code.small {
+  font-size: 12.5px;
+  line-height: 1.34;
+}
+
+/* ── 1 of 5 · Effect-native ───────────────────────────────────────────── */
+.s-native .rows {
+  display: grid;
+  gap: 22px;
+  width: 1300px;
+}
+.s-native .row {
+  display: grid;
+  grid-template-columns: 420px 1fr;
+  align-items: baseline;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.s-native .row span {
+  font: 60px var(--serif);
+}
+.s-native .row code {
+  font: 30px var(--mono);
+  color: var(--gold);
+}
+.s-native .row code b {
+  font-weight: 400;
+  color: var(--clay);
+}
+.s-native .foil {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  font: 34px var(--sans);
+  color: var(--muted);
+}
+.s-native .foil b {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* ── 2 of 5 · Type safety ─────────────────────────────────────────────── */
+.s-types .lead {
+  position: absolute;
+  left: 0;
+  top: 20px;
+  width: 440px;
+}
+.s-types .errs {
+  position: absolute;
+  left: 500px;
+  right: 0;
+  top: 0;
+  display: grid;
+  gap: 26px;
+}
+.s-types .err {
+  padding: 26px 32px;
+}
+.s-types .err .lab {
+  margin-bottom: 12px;
+  font: 500 20px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--clay);
+}
+.s-types .err pre {
+  font: 24px/1.5 var(--mono);
+  white-space: pre-wrap;
+}
+.s-types .err .tsc {
+  margin-top: 10px;
+  padding-left: 18px;
+  border-left: 3px solid var(--rose);
+  font-size: 21px;
+  color: var(--text-2);
+}
+.s-types .ns {
+  color: var(--gold);
+}
+.s-types .s,
+.s-types .g {
+  color: var(--sage);
+}
+.s-types .bad {
+  color: var(--rose);
+  text-decoration: underline wavy var(--rose);
+  text-underline-offset: 6px;
+}
+.s-types .ctx {
+  color: var(--muted);
+}
+
+/* ── 3 of 5 · Agents write the code ───────────────────────────────────── */
+.s-agents .left {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  width: 760px;
+}
+.s-agents .right {
+  position: absolute;
+  left: 900px;
+  top: 10px;
+  width: 760px;
+}
+.s-agents .stat .of {
+  color: var(--muted);
+}
+.s-agents .cap {
+  margin-top: 16px;
+}
+.s-agents .bar {
+  margin-top: 44px;
+  display: grid;
+  grid-template-columns: 15.6fr 50fr;
+  height: 64px;
+  border-radius: 12px;
+  overflow: hidden;
+  font: 22px var(--mono);
+}
+.s-agents .bar .seg {
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  white-space: nowrap;
+  color: var(--bg);
+}
+.s-agents .bar .src {
+  background: var(--clay);
+}
+.s-agents .bar .tests {
+  background: var(--sage);
+}
+.s-agents .grid {
+  margin-top: 40px;
+  display: grid;
+  grid-template-columns: repeat(22, 24px);
+  gap: 8px;
+}
+.s-agents .grid i {
+  height: 24px;
+  border-radius: 4px;
+  background: #3a2418;
+}
+.s-agents .grid i.first {
+  background: var(--rose);
+}
+.s-agents .grid i.clean {
+  background: var(--sage);
+}
+.s-agents .punch {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  font: 76px var(--serif);
+}
+.s-agents .punch em {
+  color: var(--clay-2);
+}
+
+/* ── 4 of 5 · Composition ─────────────────────────────────────────────── */
+.s-comp .body {
+  display: grid;
+  align-content: start;
+  gap: 24px;
+}
+.s-comp .band {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  align-items: center;
+  min-height: 150px;
+  border-radius: 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.s-comp .band .name {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding: 0 36px;
+  font: 52px var(--serif);
+  background: #2a1a12;
+  color: var(--clay-2);
+}
+.s-comp .band pre {
+  padding: 0 36px;
+  font: 25px/1.6 var(--mono);
+  color: var(--text-2);
+}
+.s-comp .band pre b {
+  font-weight: 400;
+  color: var(--gold);
+}
+
+/* ── 5 of 5 · Superpowers ─────────────────────────────────────────────── */
+.s-super .body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+}
+.s-super .half {
+  padding: 44px 48px;
+}
+.s-super h3 {
+  font: 72px var(--serif);
+  color: var(--text);
+}
+.s-super h3 span {
+  display: block;
+  margin-top: 6px;
+  font: italic 36px var(--serif);
+  color: var(--clay-2);
+}
+.s-super .snip {
+  margin-top: 36px;
+  padding: 26px 30px;
+  border-radius: 14px;
+  background: #12100d;
+  font: 21px/1.55 var(--mono);
+  color: var(--text-2);
+  white-space: pre;
+}
+.s-super .k {
+  color: var(--clay);
+}
+.s-super .c1,
+.s-super .s {
+  color: var(--sage);
+}
+.s-super .c2 {
+  color: var(--gold);
+}
+.s-super .res {
+  color: var(--muted);
+}
+.s-super .foot {
+  margin-top: 28px;
+  font: 26px var(--sans);
+  color: var(--text-2);
+}
+.s-super .tiles {
+  margin-top: 28px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.s-super .tiles div {
+  padding: 20px 22px;
+  border-radius: 12px;
+  border: 1px solid rgba(159, 196, 164, 0.4);
+  font: 24px var(--mono);
+  color: var(--sage);
+}
+
+/* ── Two primitives ───────────────────────────────────────────────────── */
+.s-two .body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+}
+.s-two .panel {
+  padding: 36px 40px;
+}
+.s-two .lab {
+  font: 56px var(--serif);
+}
+.s-two .lab em {
+  margin-left: 14px;
+  font: italic 32px var(--serif);
+  color: var(--muted);
+}
+.s-two svg {
+  display: block;
+  width: 100%;
+  margin: 26px 0;
+}
+.s-two .v {
+  font: 36px var(--mono);
+  text-anchor: middle;
+}
+.s-two .v.sm {
+  font-size: 30px;
+}
+.s-two .v.sage {
+  fill: var(--sage);
+}
+.s-two .v.gold {
+  fill: var(--gold);
+}
+.s-two .v.clay {
+  fill: var(--clay);
+}
+.s-two .v.ink {
+  fill: var(--bg);
+}
+.s-two .sig {
+  font: 30px/1.5 var(--mono);
+  color: var(--text-2);
+}
+.s-two .sig .n {
+  color: var(--text);
+}
+.s-two .sig .t {
+  color: var(--gold);
+}
+
+/* ── The missing primitive ────────────────────────────────────────────── */
+.s-missing .lane {
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  align-items: center;
+  margin-bottom: 40px;
+}
+.s-missing .lab .name {
+  display: block;
+  font: 52px var(--serif);
+}
+.s-missing .lab .name.actor {
+  font-style: italic;
+  color: var(--clay-2);
+}
+.s-missing .lab code {
+  display: block;
+  margin-top: 10px;
+  font: 20px var(--mono);
+  color: var(--muted);
+}
+.s-missing svg {
+  width: 100%;
+}
+.s-missing .q {
+  font: 120px var(--serif);
+  fill: var(--muted);
+  text-anchor: middle;
+}
+.s-missing .chip0,
+.s-missing .chipn {
+  font: 44px var(--mono);
+  text-anchor: middle;
+  fill: var(--bg);
+}
+.s-missing .chip0 {
+  fill: var(--gold);
+}
+.s-missing .out {
+  font: 30px var(--mono);
+  fill: var(--clay-2);
+  text-anchor: middle;
+}
+
+/* ── Apps become trivial ──────────────────────────────────────────────── */
+.s-shop .parts {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 560px;
+  display: grid;
+  gap: 22px;
+}
+.s-shop .part {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 26px 34px;
+}
+.s-shop .part b {
+  font: 400 64px var(--serif);
+}
+.s-shop .part span {
+  font: 24px var(--mono);
+  color: var(--clay);
+}
+.s-shop .part span.sage {
+  color: var(--sage);
+}
+.s-shop .tally {
+  margin-top: 16px;
+  font: 30px var(--sans);
+  color: var(--text-2);
+}
+.s-shop .codecard {
+  position: absolute;
+  left: 640px;
+  right: 0;
+  top: 0;
+  padding: 36px 40px;
+}
+.s-shop .codecard .code {
+  font-size: 24px;
+}
+
+/* ── Runs anywhere ────────────────────────────────────────────────────── */
+.s-runs .shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 8, 6, 0.75), rgba(10, 8, 6, 0.1) 30%, rgba(10, 8, 6, 0.1) 70%, rgba(10, 8, 6, 0.6));
+}
+.s-runs .beam {
+  position: absolute;
+  left: 128px;
+  top: 470px;
+  font: 32px var(--mono);
+  color: var(--gold);
+}
+.s-runs .labels {
+  position: absolute;
+  right: 128px;
+  top: 250px;
+  display: grid;
+  gap: 30px;
+}
+.s-runs .lab {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  padding: 16px 28px;
+  border-radius: 14px;
+  background: rgba(14, 12, 10, 0.82);
+  border: 1px solid var(--line);
+  font: 44px var(--serif);
+}
+.s-runs .lab i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c);
+  align-self: center;
+}
+.s-runs .lab small {
+  font: 22px var(--mono);
+  color: var(--muted);
+}
+
+/* ── Coming soon ──────────────────────────────────────────────────────── */
+.s-soon .diagram {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1000px;
+}
+.s-soon .node circle {
+  fill: var(--surface);
+  stroke: var(--sage);
+  stroke-width: 2.5;
+}
+.s-soon .node.never circle {
+  stroke: var(--muted);
+  stroke-dasharray: 5 5;
+}
+.s-soon .node.dead circle {
+  stroke: var(--gold);
+}
+.s-soon .node.dead .ring {
+  fill: none;
+}
+.s-soon .node.red circle {
+  stroke: none;
+  fill: var(--rose);
+}
+.s-soon .nl,
+.s-soon .el {
+  paint-order: stroke;
+  stroke: #0e0c0a;
+  stroke-width: 8px;
+  font: 20px var(--mono);
+  fill: var(--text-2);
+  text-anchor: middle;
+}
+.s-soon .el {
+  fill: var(--rose);
+}
+.s-soon .side {
+  position: absolute;
+  left: 1080px;
+  right: 0;
+  top: 20px;
+}
+.s-soon .sig {
+  font: 23px/1.5 var(--mono);
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+.s-soon .sig .t {
+  color: var(--text);
+}
+.s-soon .sig b {
+  font-weight: 400;
+  color: var(--gold);
+}
+.s-soon .cues {
+  margin: 50px 0 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 26px;
+  font: 40px/1.2 var(--serif);
+}
+.s-soon .cues li::marker {
+  color: var(--clay);
+  font-family: var(--mono);
+  font-size: 0.6em;
+}
+
+/* ── Early ────────────────────────────────────────────────────────────── */
+.s-early .warn {
+  font: italic 96px var(--serif);
+  color: var(--clay-2);
+}
+.s-early .links {
+  margin-top: 90px;
+  display: grid;
+  gap: 26px;
+  font: 52px var(--mono);
+  color: var(--text);
+}
+.s-early .links .host {
+  color: var(--muted);
+}
+.s-early .welcome {
+  margin-top: 80px;
+  font: 36px var(--sans);
+  color: var(--text-2);
+}
+
+/* ── Thank you ────────────────────────────────────────────────────────── */
+.s-thanks .handle {
+  position: absolute;
+  left: 128px;
+  bottom: 140px;
+  font: 34px var(--sans);
+  color: var(--text-2);
+}
+.s-thanks .effect {
+  position: absolute;
+  right: 128px;
+  bottom: 120px;
+  width: 300px;
+}
