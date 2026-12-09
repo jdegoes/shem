@@ -437,11 +437,6 @@
 .s-missing svg {
   width: 100%;
 }
-.s-missing .q {
-  font: 120px var(--serif);
-  fill: var(--muted);
-  text-anchor: middle;
-}
 .s-missing .chip0,
 .s-missing .chipn {
   font: 44px var(--mono);
