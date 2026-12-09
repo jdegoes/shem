@@ -677,95 +677,97 @@
 }
 
 /* ── Your program, inside out ─────────────────────────────────────────── */
-.s-inside svg {
+.s-inside .body {
+  display: grid;
+  grid-template-columns: 640px 1fr;
+  grid-template-rows: auto 1fr;
+  gap: 32px 40px;
+}
+.s-inside .async {
+  padding: 28px 36px;
+}
+.s-inside .async .code {
+  font-size: 25px;
+  line-height: 1.6;
+}
+.s-inside .machine {
+  padding: 18px 24px;
+  display: flex;
+  align-items: center;
+}
+.s-inside .machine svg {
   display: block;
   width: 100%;
-  height: 100%;
-  overflow: visible;
 }
-.s-inside .sig {
-  font: 52px var(--mono);
+.s-inside .shem {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  padding: 34px 36px;
+  display: flex;
+  align-items: center;
+}
+.s-inside .shem .code {
+  font-size: 21px;
+  line-height: 1.85;
+}
+.s-inside .code .wait {
+  color: var(--clay-2);
+  background: rgba(240, 138, 93, 0.2);
+  border-radius: 5px;
+  box-shadow: 0 0 0 3px rgba(240, 138, 93, 0.2);
+}
+.s-inside .node {
+  fill: rgba(240, 138, 93, 0.1);
+  stroke: var(--clay);
+  stroke-width: 2.5;
+}
+.s-inside .aw {
+  font: italic 22px var(--serif);
+  fill: var(--muted);
   text-anchor: middle;
+}
+.s-inside .wn {
+  font: 32px var(--mono);
+  fill: var(--clay-2);
+  text-anchor: middle;
+}
+.s-inside .data {
+  font: 19px var(--mono);
   fill: var(--muted);
+  text-anchor: middle;
 }
-.s-inside .fn {
-  fill: var(--gold);
-}
-.s-inside .op {
-  fill: var(--clay);
-}
-.s-inside .p {
-  fill: var(--muted);
-}
-.s-inside .s {
-  fill: var(--clay);
-  font-weight: 600;
-}
-.s-inside .i {
-  fill: var(--text-2);
-}
-.s-inside .o {
-  fill: var(--sage);
-}
-.s-inside .card-r {
-  fill: var(--surface);
-  stroke: var(--line);
-  stroke-width: 1;
-}
-.s-inside .card-r.val {
-  fill: var(--surface-2);
-  stroke: rgba(240, 138, 93, 0.45);
-}
-.s-inside .code text {
-  font: 28px var(--mono);
-  fill: var(--text-2);
-}
-.s-inside .code .ln {
-  fill: var(--muted);
-  text-anchor: end;
-  font-size: 22px;
-}
-.s-inside .k {
-  fill: var(--muted);
-}
-.s-inside .h {
+.s-inside .data .o {
   fill: var(--gold);
 }
 .s-inside .t {
   fill: var(--clay-2);
 }
-.s-inside .f {
-  fill: var(--sage);
+.s-inside .edge {
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 2;
 }
-.s-inside .ip {
-  fill: var(--clay);
-}
-.s-inside .str {
+.s-inside .dot {
   fill: var(--text-2);
 }
-.s-inside .here {
-  fill: rgba(240, 138, 93, 0.12);
-}
-.s-inside .heap {
+.s-inside .end {
   fill: none;
-  stroke: var(--gold);
-  stroke-width: 2.5;
-  stroke-dasharray: 6 5;
+  stroke: var(--text-2);
+  stroke-width: 2;
 }
-.s-inside .addr {
-  font: 22px var(--mono);
-  fill: var(--gold);
+.s-inside .lbl {
+  font: 19px var(--mono);
+  fill: var(--muted);
+}
+.s-inside .lbl.mid {
   text-anchor: middle;
 }
-.s-inside .value text {
-  font: 30px var(--mono);
+.s-inside .lbl.end-l {
+  text-anchor: end;
+}
+.s-inside .lbl .in {
   fill: var(--text);
 }
-.s-inside .arrow {
-  fill: none;
-  stroke-width: 3;
-}
-.s-inside .eq text {
-  font: 36px var(--mono);
-  fill: var(--text);
+.s-inside .lbl .out {
+  fill: var(--sage);
 }
