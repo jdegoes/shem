@@ -495,8 +495,14 @@
 .s-runs .beam {
   position: absolute;
   left: 128px;
-  top: 470px;
-  font: 32px var(--mono);
+  top: 508px;
+  transform: translateY(-50%);
+  padding: 22px 34px;
+  border-radius: 14px;
+  background: rgba(14, 12, 10, 0.9);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
+  font: 40px var(--mono);
   color: var(--gold);
 }
 .s-runs .labels {
