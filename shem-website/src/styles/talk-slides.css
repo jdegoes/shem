@@ -151,7 +151,7 @@
 
 /* ── Comparisons ──────────────────────────────────────────────────────── */
 .cmp.tool .code.mid {
-  font-size: 20px;
+  font-size: 19px;
 }
 .cmp.gate .code.small {
   font-size: 12.5px;
@@ -543,7 +543,7 @@
   padding: 36px 40px;
 }
 .s-shop .codecard .code {
-  font-size: 24px;
+  font-size: 20px;
 }
 
 /* ── Runs anywhere ────────────────────────────────────────────────────── */

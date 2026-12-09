@@ -216,7 +216,7 @@
 /* ── Code ─────────────────────────────────────────────────────────────── */
 .code {
   font-family: var(--mono);
-  font-size: 23px;
+  font-size: 21px;
   line-height: 1.5;
   white-space: pre;
   color: var(--text);
@@ -260,7 +260,7 @@
 }
 .cmp .col {
   position: relative;
-  padding: 36px 40px;
+  padding: 34px 34px;
   border-radius: 20px;
   overflow: hidden;
 }

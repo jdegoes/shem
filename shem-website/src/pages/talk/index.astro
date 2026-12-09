@@ -52,7 +52,7 @@ const triage = ShemProvider.host(Harness.loop({
 })).pipe(Layer.provide(Layer.mergeAll(
   Model.languageModel, openIssue, searchCode)))
 
-const agent = yield* Actor.create(Triage)({
+const agent = Actor.create(Triage)({
   workspace: Actor.idOf(repo),
   instructions: \`
 Triage a bug report end-to-end: reproduce the bug,
@@ -62,16 +62,19 @@ intentional, and attempt a fix.\`
 
 // ── Slide 7: a tool, in three bands ───────────────────────────────────────
 const tool = {
+  // Each band is valid code on its own: Flue's tool names its run function,
+  // which the next band defines (a function declaration, so it hoists).
   flue: [
     `export const lookupOrder = defineTool({
   name: 'lookup_order',
-  description: 'Look up one order by id and return its status.',
-  input: v.object({ orderId: v.string() }),`,
-    `  async run({ data }) {
-    const order = await orders.get(data.orderId);
-    return { output: { status: order.status, eta: order.eta } };
-  },
+  description: 'Look up the status of an order.',
+  input: v.object({ orderId: v.string() }),
+  run: lookupOrderRun,
 });`,
+    `async function lookupOrderRun({ data }) {
+  const order = await orders.get(data.orderId);
+  return { output: { status: order.status, eta: order.eta } };
+}`,
     `export function OrderAssistant() {
   useModel('anthropic/claude-haiku-4-5');
   useTool(lookupOrder);
@@ -80,9 +83,10 @@ const tool = {
   ],
   shem: [
     `const LookupOrder = Fn.define("lookup_order", {
-  description: "Look up one order by id and return its status.",
+  description: "Look up the status of an order.",
   argument: { orderId: Schema.String },
-  result: Schema.Struct({ status: Schema.String, eta: Schema.String })
+  result: Schema.Struct({
+    status: Schema.String, eta: Schema.String })
 })`,
     `const lookupOrder = Fn.implement(LookupOrder)(({ orderId }) =>
   Effect.promise(() => orders.get(orderId)))`,
@@ -126,7 +130,7 @@ export function useApprovalGate<TInput extends v.GenericSchema<Record<string, un
     const call = pending[approvalId];
     if (!call) return;
     setPending(({ [approvalId]: _decided, ...rest }) => rest);
-    if (decision !== 'approve') { … return; }
+    if (decision !== 'approve') { /* tell the agent it was denied */ return; }
     const result = await gate.execute(call.args as v.InferOutput<TInput>, approvalId);
     append({ kind: 'signal', type: 'tool-approval-result',
       body: \`\${approver} approved \${gate.name} (\${approvalId}). Result: \${result}\` });
@@ -151,15 +155,20 @@ const agent = Harness.loop({ tools: [
 // ── Slide 14 ──────────────────────────────────────────────────────────────
 // ── Slide 18: the Shop's handler (code/shem/test/guide.ts) ────────────────
 const shop = `
-start: ({ state, request }) => [request(Price)({ item: state.item })],
-done: {
-  price: ({ input, request, fail }) => {
-    const counter = request(Actor.idFor(Counter)({ start: 0 }))
-    return input.ok ? [counter.add({ by: input.result })]
-      : input.interrupted ? [] : [fail(input.error)]
-  },
-  add: ({ succeed }) => [succeed(1)]
-}`
+const buy = Child.invocation(Shop.methods.buy, {
+  children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+  on: {
+    start: ({ state, request }) => [request(Price)({ item: state.item })],
+    done: {
+      price: ({ input, request, fail }) => {
+        const counter = request(Actor.idFor(Counter)({ start: 0 }))
+        return input.ok ? [counter.add({ by: input.result })]
+          : input.interrupted ? [] : [fail(input.error)]
+      },
+      add: ({ succeed }) => [succeed(1)]
+    }
+  }
+})`
 
 // ── Slide 12: 129 adversarial passes ──────────────────────────────────────
 const passes = Array.from({ length: 129 }, (_, i) => i + 1)
