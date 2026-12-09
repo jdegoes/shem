@@ -326,6 +326,8 @@
 .s-super .body {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-content: center;
+  align-items: start;
   gap: 40px;
 }
 .s-super .half {
@@ -347,7 +349,7 @@
   padding: 26px 30px;
   border-radius: 14px;
   background: #12100d;
-  font: 21px/1.55 var(--mono);
+  font: 21px/1.6 var(--mono);
   color: var(--text-2);
   white-space: pre;
 }
@@ -364,12 +366,6 @@
 .s-super .res {
   color: var(--muted);
 }
-.s-super .foot {
-  margin-top: 28px;
-  font: 26px var(--sans);
-  color: var(--text-2);
-}
-
 /* ── Two primitives ───────────────────────────────────────────────────── */
 .s-two .body {
   display: grid;
@@ -484,11 +480,6 @@
 }
 .s-shop .part span.sage {
   color: var(--sage);
-}
-.s-shop .tally {
-  margin-top: 16px;
-  font: 30px var(--sans);
-  color: var(--text-2);
 }
 .s-shop .codecard {
   position: absolute;
@@ -608,11 +599,6 @@
 .s-early .warn {
   font: italic 96px var(--serif);
   color: var(--clay-2);
-}
-.s-early .tested {
-  margin-top: 28px;
-  font: 36px var(--sans);
-  color: var(--text-2);
 }
 .s-early .links {
   margin-top: 90px;

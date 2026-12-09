@@ -414,7 +414,6 @@ Fn.race :: Fn a b e r -> Fn a b e' r' -> Fn a b (e | e') (r | r')`} />
         <pre class="snip"><span class="k">const</span> env = app.pipe(
   Layer.provideMerge(<span class="c2">ShemProvider.persistent</span>),
   Layer.provide(ShemProvider.sqliteStore(<span class="s">"shem.db"</span>)))</pre>
-        <div class="foot">same actors · a restart re-runs the turn, safely</div>
       </div>
       <div class="half card" data-step="1">
         <h3>Tests <span>without mocks or clocks</span></h3>
@@ -424,7 +423,6 @@ Fn.race :: Fn a b e r -> Fn a b e' r' -> Fn a b (e | e') (r | r')`} />
 rt.invoke(id, Approver.methods.decide, {'{'} yes: <span class="c1">true</span> {'}'})
 rt.run()
 rt.inbox <span class="res">// [`${'{'}ask.id{'}'} = true`]</span></pre>
-        <div class="foot">deterministic · the test plays the world</div>
       </div>
     </div>
   </Slide>
@@ -536,7 +534,6 @@ turn :: s -> i -> (s, [o])`} />
         <div class="part card"><b>Shop</b><span>actor</span></div>
         <div class="part card"><b>Price</b><span class="sage">function</span></div>
         <div class="part card"><b>Counter</b><span>actor</span></div>
-        <div class="tally">2 actors · 1 function · 0 models</div>
       </div>
       <div class="codecard card" data-step="1"><Code code={shop} /></div>
     </div>
@@ -602,7 +599,6 @@ turn :: s -> i -> (s, [o])`} />
     <div class="hd"><h2>Early</h2><span class="tag"><b>05</b> · Coming soon</span></div>
     <div class="body">
       <div class="warn">The API will change.</div>
-      <div class="tested">129 adversarial review passes · 50k lines of tests</div>
       <div class="links">
         <div><span class="host">github.com/</span>jdegoes/shem</div>
         <div><span class="host">degoes.net/</span>shem</div>
