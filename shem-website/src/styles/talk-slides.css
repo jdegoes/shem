@@ -329,6 +329,7 @@
   gap: 40px;
 }
 .s-super .half {
+  min-width: 0;
   padding: 44px 48px;
 }
 .s-super h3 {
@@ -367,19 +368,6 @@
   margin-top: 28px;
   font: 26px var(--sans);
   color: var(--text-2);
-}
-.s-super .tiles {
-  margin-top: 28px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-.s-super .tiles div {
-  padding: 20px 22px;
-  border-radius: 12px;
-  border: 1px solid rgba(159, 196, 164, 0.4);
-  font: 24px var(--mono);
-  color: var(--sage);
 }
 
 /* ── Two primitives ───────────────────────────────────────────────────── */

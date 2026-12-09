@@ -407,23 +407,24 @@ Fn.race :: Fn a b e r -> Fn a b e' r' -> Fn a b (e | e') (r | r')`} />
   </Slide>
 
   <Slide layout="full" class="k-content s-super">
-    <div class="hd"><h2>Pure, <em>with superpowers</em></h2><span class="tag"><b>03</b> · Who cares? · 3 of 3</span></div>
+    <div class="hd"><h2>Pure, <em>so state is all there is</em></h2><span class="tag"><b>03</b> · Who cares? · 3 of 3</span></div>
     <div class="body">
       <div class="half card">
-        <h3>Permissions <span>from the code</span></h3>
-        <pre class="snip"><span class="k">children</span>: {'{'} approval: Child.one(<span class="c1">Approve</span>),
-            timeout: Child.one(<span class="c2">Timer.Sleep</span>) {'}'}
-
-Actor.permissions(desk)
-<span class="res">// {'{'} functions: [<span class="c1">"approve"</span>], calls: [], creates: [],
-//   core: [<span class="c2">"shem.sleep"</span>] {'}'}</span></pre>
-        <div class="foot">least privilege, enforced on Golem</div>
+        <h3>Durable <span>by snapshot</span></h3>
+        <pre class="snip"><span class="k">const</span> env = app.pipe(
+  Layer.provideMerge(<span class="c2">ShemProvider.persistent</span>),
+  Layer.provide(ShemProvider.sqliteStore(<span class="s">"shem.db"</span>)))</pre>
+        <div class="foot">same actors · a restart re-runs the turn, safely</div>
       </div>
       <div class="half card" data-step="1">
-        <h3>Tests <span>without a model</span></h3>
-        <pre class="snip">Model.scripted(({'{'} messages, tools {'}'}) =&gt;
-  ({'{'} text: <span class="s">"Done."</span> {'}'}))</pre>
-        <div class="tiles"><div>"approved"</div><div>"refused: denied"</div><div>"approver left"</div><div>"timed out"</div></div>
+        <h3>Tests <span>without mocks or clocks</span></h3>
+        <pre class="snip"><span class="k">const</span> rt = <span class="k">new</span> <span class="c2">TestRuntime</span>().register(approver)
+<span class="k">const</span> ask = rt.invoke(id,
+  Approver.methods.approve, {'{'} amount: 40 {'}'})
+rt.invoke(id, Approver.methods.decide, {'{'} yes: <span class="c1">true</span> {'}'})
+rt.run()
+rt.inbox <span class="res">// [`${'{'}ask.id{'}'} = true`]</span></pre>
+        <div class="foot">deterministic · the test plays the world</div>
       </div>
     </div>
   </Slide>
