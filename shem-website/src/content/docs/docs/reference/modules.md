@@ -38,7 +38,7 @@ The package also installs a `shem` command (`shem run`); see
 [The command line](/docs/guides/cli/).
 
 :::note
-The package is private and unpublished. Build it from `shem` as the
+The package is not published to npm. Build it from `shem` as the
 [Quickstart](/docs/quickstart/) shows.
 :::
 

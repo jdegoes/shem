@@ -8,9 +8,10 @@ and a price function, hosted on the in-memory provider. It takes a few
 minutes and needs only Node.js and npm.
 
 :::caution[Unpublished preview]
-Shem is not on npm. It is a private, provisional seed of the design that
-lives in the `jdegoes/shem` repository under `shem`. Names and behavior will
-change, so expect to rebuild when you pull.
+Shem is not on npm. It is a provisional seed of the design, open source
+under Apache 2.0, that lives in the public
+[`jdegoes/shem`](https://github.com/jdegoes/shem) repository under `shem`.
+Names and behavior will change, so expect to rebuild when you pull.
 :::
 
 ## Build Shem
