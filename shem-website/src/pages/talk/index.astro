@@ -408,7 +408,7 @@ Fn.race :: Fn a b e r -> Fn a b e' r' -> Fn a b (e | e') (r | r')`} />
   Layer.provideMerge(<span class="c2">ShemProvider.persistent</span>),
   Layer.provide(ShemProvider.sqliteStore(<span class="s">"shem.db"</span>)))</pre>
       </div>
-      <div class="half card" data-step="1">
+      <div class="half card">
         <h3>Tests <span>without mocks or clocks</span></h3>
         <pre class="snip"><span class="k">const</span> rt = <span class="k">new</span> <span class="c2">TestRuntime</span>().register(approver)
 <span class="k">const</span> ask = rt.invoke(id,
@@ -529,7 +529,7 @@ turn :: s -> i -> (s, [o])`} />
         <div class="part card"><b>Price</b><span class="sage">function</span></div>
         <div class="part card"><b>Counter</b><span>actor</span></div>
       </div>
-      <div class="codecard card" data-step="1"><Code code={shop} /></div>
+      <div class="codecard card"><Code code={shop} /></div>
     </div>
   </Slide>
 

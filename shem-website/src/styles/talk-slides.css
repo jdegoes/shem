@@ -457,7 +457,7 @@
   position: absolute;
   left: 0;
   top: 0;
-  width: 560px;
+  width: 430px;
   display: grid;
   gap: 22px;
 }
@@ -479,13 +479,14 @@
 }
 .s-shop .codecard {
   position: absolute;
-  left: 640px;
+  left: 480px;
   right: 0;
   top: 0;
   padding: 36px 40px;
 }
 .s-shop .codecard .code {
-  font-size: 20px;
+  font-size: 23px;
+  line-height: 1.6;
 }
 
 /* ── Runs anywhere ────────────────────────────────────────────────────── */
