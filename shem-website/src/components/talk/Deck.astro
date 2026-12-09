@@ -5,6 +5,7 @@
 //
 // Keys: → ↓ Space PageDown next · ← ↑ PageUp Backspace back · Home End ·
 // O overview · F fullscreen · T timer · Esc leave the overview.
+// Tap or click: left third back, elsewhere forward; swipe left or right.
 // A demo that wants a key handles it on `document` and calls
 // `preventDefault()`; the deck then ignores it.
 import "@fontsource-variable/inter"
@@ -144,6 +145,23 @@ const { title } = Astro.props
         else if (key === "End") go(slides.length - 1, 0)
         else return
         e.preventDefault()
+      })
+      // Touch and mouse (phones have no keys): a tap or click on the left third
+      // goes back, anywhere else forward; a horizontal swipe goes either way.
+      addEventListener("click", (e) => {
+        if (e.defaultPrevented || e.button !== 0 || document.body.classList.contains("overview")) return
+        if ((e.target as HTMLElement).closest("a, button, input, textarea, select, [contenteditable]")) return
+        if (getSelection()?.toString()) return
+        e.clientX < innerWidth / 3 ? prev() : next()
+      })
+      let touch: { x: number; y: number } | null = null
+      addEventListener("touchstart", (e) => { touch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }, { passive: true })
+      addEventListener("touchend", (e) => {
+        if (!touch || document.body.classList.contains("overview")) return
+        const dx = e.changedTouches[0].clientX - touch.x
+        const dy = e.changedTouches[0].clientY - touch.y
+        touch = null
+        if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) dx < 0 ? next() : prev()
       })
       addEventListener("hashchange", () => { fromHash(); render(false) })
       addEventListener("resize", fit)

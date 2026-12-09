@@ -49,6 +49,8 @@ them; `golem.jpg` from the Golem logo) and the Effect logo.
   `↑`, `PageUp` or `Backspace` go back; `Home` and `End`; `O` the
   overview (click a slide to go there); `F` full screen; `T` a timer
   against the 25-minute slot and the slide number.
+- On a phone or with a mouse: tap or click the left third of the screen
+  to go back and anywhere else to go forward, or swipe left or right.
 - The URL keeps the place: `#/4/2` is slide 4, step 2.
 - A slide's children with `data-step="n"` appear at step n. A demo
   that drives its own steps sets `steps` on its `Slide` and listens for

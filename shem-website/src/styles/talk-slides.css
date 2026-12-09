@@ -39,6 +39,64 @@
   color: var(--text);
 }
 
+/* ── Meet Shem: Meet Golem's layout, the Shem logo loving Effect ───────── */
+.s-shem .art {
+  position: absolute;
+  right: 128px;
+  top: 236px;
+  width: 760px;
+  height: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+}
+.s-shem .art .logo {
+  width: 300px;
+  height: 300px;
+  filter: drop-shadow(0 30px 80px rgba(240, 138, 93, 0.35));
+}
+.s-shem .love {
+  position: relative;
+  width: 400px;
+  height: 360px;
+  display: grid;
+  place-items: center;
+}
+.s-shem .love .heart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.s-shem .love .heart path {
+  fill: none;
+  stroke: var(--clay);
+  stroke-width: 3.2;
+  stroke-linejoin: round;
+}
+.s-shem .love img {
+  position: relative;
+  width: 210px;
+  margin-top: -40px;
+}
+.s-shem .what .but {
+  margin-top: 30px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font: 48px var(--serif);
+  color: var(--text);
+}
+.s-shem .what .but span {
+  padding: 12px 28px;
+  border: 2px solid var(--clay);
+  border-radius: 999px;
+  font: 34px var(--sans);
+  color: var(--text);
+}
+
 /* ── Would they support Golem? / But they competed ────────────────────── */
 .tag-abs {
   position: absolute;
