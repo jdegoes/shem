@@ -421,10 +421,17 @@
   font-style: italic;
   color: var(--clay-2);
 }
-.s-missing .lab code {
+.s-missing .lab .kind {
   display: block;
-  margin-top: 10px;
-  font: 20px var(--mono);
+  margin-top: 4px;
+  font: italic 34px var(--serif);
+  color: var(--text-2);
+}
+.s-missing .lab .eg {
+  display: block;
+  margin-top: 14px;
+  padding-right: 30px;
+  font: 21px/1.5 var(--mono);
   color: var(--muted);
 }
 .s-missing svg {
