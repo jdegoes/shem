@@ -547,6 +547,63 @@ turn :: s -> i -> (s, [o])`} />
     <div class="line">Two primitives. <em>Any app.</em> Anywhere.</div>
   </Slide>
 
+  <Slide layout="full" class="k-content s-inside">
+    <div class="hd"><h2>Your program, <em>inside out</em></h2><span class="tag"><b>04</b> · Not an agent framework</span></div>
+    <div class="body">
+      <svg viewBox="0 0 1664 748" aria-hidden="true">
+        <defs>
+          {[["gold", "#e9c27a"], ["clay2", "#ffb48f"], ["clay", "#f08a5d"]].map(([n, c]) => (
+            <marker id={`g-in-${n}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill={c} /></marker>
+          ))}
+        </defs>
+        <text x="832" y="62" class="sig"><tspan class="fn">turn</tspan> <tspan class="op">::</tspan> <tspan class="s">s</tspan> <tspan class="op">-&gt;</tspan> <tspan class="i">i</tspan> <tspan class="op">-&gt;</tspan> <tspan class="p">(</tspan><tspan class="s">s</tspan><tspan class="p">,</tspan> <tspan class="o">[o]</tspan><tspan class="p">)</tspan></text>
+
+        <rect x="0" y="122" width="800" height="392" rx="18" class="card-r" />
+        <g class="code">
+          {[
+            [1, <tspan><tspan class="k">async function</tspan> checkout(cart) {"{"}</tspan>],
+            [2, <tspan>  <tspan class="k">const</tspan> <tspan class="h">order</tspan> = <tspan class="k">new</tspan> Order(cart)</tspan>],
+            [3, <tspan>  <tspan class="k">let</tspan> <tspan class="t">tries</tspan> = 1</tspan>],
+            [4, <tspan>  <tspan class="k">while</tspan> (!(<tspan class="k">await</tspan> <tspan class="f">charge</tspan>(order)))</tspan>],
+            [5, <tspan>    tries++</tspan>],
+            [6, <tspan>  <tspan class="k">await</tspan> <tspan class="f">ship</tspan>(order)</tspan>],
+            [7, <tspan>{"}"}</tspan>],
+          ].map(([n, line], i) => (
+            <g>
+              <text x="58" y={186 + i * 48} class="ln">{n}</text>
+              <text x="86" y={186 + i * 48} xml:space="preserve">{line}</text>
+            </g>
+          ))}
+        </g>
+        <rect x="74" y="298" width="572" height="44" rx="6" class="here" />
+        <path d="M660,320 l28,-16 v32 z" fill="#f08a5d" />
+        <rect x="640" y="206" width="132" height="40" rx="8" class="heap" />
+        <text x="706" y="234" class="addr">0x7f3a</text>
+
+        <g data-step="1">
+          <rect x="900" y="122" width="764" height="392" rx="18" class="card-r val" />
+          <g class="value">
+            <text x="940" y="230" xml:space="preserve"><tspan class="s">s</tspan> = {"{"}</text>
+            <text x="940" y="290" xml:space="preserve">  <tspan class="h">order</tspan> = {"{"} id = <tspan class="str">"o17"</tspan>, total = 42 {"}"},</text>
+            <text x="940" y="350" xml:space="preserve">  <tspan class="t">tries</tspan> = 2,</text>
+            <text x="940" y="410" xml:space="preserve">  <tspan class="ip">line</tspan>  = 4 {"}"}</text>
+          </g>
+          <path d="M776,226 C850,226 880,280 966,280" class="arrow" stroke="#e9c27a" marker-end="url(#g-in-gold)" />
+          <path d="M352,272 C640,272 700,272 760,284 C840,300 880,340 966,340" class="arrow" stroke="#ffb48f" marker-end="url(#g-in-clay2)" />
+          <path d="M694,320 C820,320 860,400 966,400" class="arrow" stroke="#f08a5d" marker-end="url(#g-in-clay)" />
+        </g>
+
+        <g data-step="2">
+          <rect x="0" y="560" width="1664" height="188" rx="18" class="card-r" />
+          <g class="eq">
+            <text x="282" y="638" xml:space="preserve"><tspan class="fn">turn</tspan> <tspan class="s">s</tspan> <tspan class="i">Declined</tspan> ≡ (<tspan class="s">s</tspan> {"{"} <tspan class="t">tries = 3</tspan> {"}"}, <tspan class="o">[Charge order]</tspan>)</text>
+            <text x="282" y="702" xml:space="preserve"><tspan class="fn">turn</tspan> <tspan class="s">s</tspan> <tspan class="i">Paid</tspan>     ≡ (<tspan class="s">s</tspan> {"{"} <tspan class="ip">line = 6</tspan> {"}"}, <tspan class="o">[Ship order]</tspan>)</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+  </Slide>
+
   <!-- 05 · Coming soon -->
   <Slide layout="full" class="k-div">
     <img class="bg" src={img("d5.jpg")} alt="" />

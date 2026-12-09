@@ -675,3 +675,97 @@
   width: 640px;
   font-size: 128px;
 }
+
+/* ── Your program, inside out ─────────────────────────────────────────── */
+.s-inside svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.s-inside .sig {
+  font: 52px var(--mono);
+  text-anchor: middle;
+  fill: var(--muted);
+}
+.s-inside .fn {
+  fill: var(--gold);
+}
+.s-inside .op {
+  fill: var(--clay);
+}
+.s-inside .p {
+  fill: var(--muted);
+}
+.s-inside .s {
+  fill: var(--clay);
+  font-weight: 600;
+}
+.s-inside .i {
+  fill: var(--text-2);
+}
+.s-inside .o {
+  fill: var(--sage);
+}
+.s-inside .card-r {
+  fill: var(--surface);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.s-inside .card-r.val {
+  fill: var(--surface-2);
+  stroke: rgba(240, 138, 93, 0.45);
+}
+.s-inside .code text {
+  font: 28px var(--mono);
+  fill: var(--text-2);
+}
+.s-inside .code .ln {
+  fill: var(--muted);
+  text-anchor: end;
+  font-size: 22px;
+}
+.s-inside .k {
+  fill: var(--muted);
+}
+.s-inside .h {
+  fill: var(--gold);
+}
+.s-inside .t {
+  fill: var(--clay-2);
+}
+.s-inside .f {
+  fill: var(--sage);
+}
+.s-inside .ip {
+  fill: var(--clay);
+}
+.s-inside .str {
+  fill: var(--text-2);
+}
+.s-inside .here {
+  fill: rgba(240, 138, 93, 0.12);
+}
+.s-inside .heap {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 5;
+}
+.s-inside .addr {
+  font: 22px var(--mono);
+  fill: var(--gold);
+  text-anchor: middle;
+}
+.s-inside .value text {
+  font: 30px var(--mono);
+  fill: var(--text);
+}
+.s-inside .arrow {
+  fill: none;
+  stroke-width: 3;
+}
+.s-inside .eq text {
+  font: 36px var(--mono);
+  fill: var(--text);
+}
