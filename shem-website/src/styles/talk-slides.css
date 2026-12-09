@@ -165,13 +165,8 @@
 }
 
 /* ── Flue for Golem → (Better than Flue) for Golem ────────────────────── */
-.s-better .cloud {
-  top: 210px;
-  min-height: 0;
-  padding: 170px 120px 100px 150px;
-}
-.s-better .thought.edit {
-  font-size: 128px;
+.s-better .line {
+  top: 58%;
   white-space: nowrap;
 }
 .s-better .old {
@@ -184,7 +179,7 @@
   right: -6px;
   top: 54%;
   height: 8px;
-  background: var(--clay-deep);
+  background: var(--clay);
 }
 .s-better .ins {
   position: absolute;
@@ -194,17 +189,16 @@
 }
 .s-better .ins b {
   display: block;
-  font: italic 76px var(--serif);
-  color: var(--clay-deep);
+  font: italic 88px var(--serif);
+  color: var(--clay-2);
 }
 .s-better .ins .caret {
   display: block;
   width: 60px;
   height: 40px;
-  margin: 4px 0 -10px 96px;
+  margin: 6px 0 12px 64px;
   font: 70px/0.6 var(--serif);
   font-style: normal;
-  color: var(--clay-deep);
 }
 
 /* ── Comparisons ──────────────────────────────────────────────────────── */
@@ -617,18 +611,50 @@
 }
 
 /* ── Thank you ────────────────────────────────────────────────────────── */
+.s-thanks .line {
+  top: 300px;
+  transform: none;
+}
+.s-thanks .hire {
+  position: absolute;
+  left: 128px;
+  top: 540px;
+}
+.s-thanks .ziverge {
+  display: block;
+  width: 400px;
+}
+.s-thanks .ask {
+  margin-top: 40px;
+  font: 64px var(--serif);
+  color: var(--text);
+}
+.s-thanks .what {
+  margin-top: 18px;
+  display: flex;
+  gap: 16px;
+}
+.s-thanks .what span {
+  padding: 10px 26px;
+  border: 2px solid var(--clay);
+  border-radius: 999px;
+  font: 34px var(--sans);
+  color: var(--clay-2);
+}
 .s-thanks .handle {
   position: absolute;
   left: 128px;
-  bottom: 140px;
-  font: 34px var(--sans);
-  color: var(--text-2);
+  bottom: 70px;
+  font: 28px var(--sans);
+  color: var(--muted);
 }
-.s-thanks .effect {
+.s-thanks .peek {
   position: absolute;
-  right: 128px;
-  bottom: 120px;
-  width: 300px;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%);
+  mask-image: linear-gradient(90deg, transparent, #000 30%);
 }
 
 /* ── I have a confession to make… ─────────────────────────────────────── */
