@@ -293,74 +293,6 @@
   color: var(--muted);
 }
 
-/* ── 3 of 5 · Agents write the code ───────────────────────────────────── */
-.s-agents .left {
-  position: absolute;
-  left: 0;
-  top: 10px;
-  width: 760px;
-}
-.s-agents .right {
-  position: absolute;
-  left: 900px;
-  top: 10px;
-  width: 760px;
-}
-.s-agents .stat .of {
-  color: var(--muted);
-}
-.s-agents .cap {
-  margin-top: 16px;
-}
-.s-agents .bar {
-  margin-top: 44px;
-  display: grid;
-  grid-template-columns: 15.6fr 50fr;
-  height: 64px;
-  border-radius: 12px;
-  overflow: hidden;
-  font: 22px var(--mono);
-}
-.s-agents .bar .seg {
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  white-space: nowrap;
-  color: var(--bg);
-}
-.s-agents .bar .src {
-  background: var(--clay);
-}
-.s-agents .bar .tests {
-  background: var(--sage);
-}
-.s-agents .grid {
-  margin-top: 40px;
-  display: grid;
-  grid-template-columns: repeat(22, 24px);
-  gap: 8px;
-}
-.s-agents .grid i {
-  height: 24px;
-  border-radius: 4px;
-  background: #3a2418;
-}
-.s-agents .grid i.first {
-  background: var(--rose);
-}
-.s-agents .grid i.clean {
-  background: var(--sage);
-}
-.s-agents .punch {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  font: 76px var(--serif);
-}
-.s-agents .punch em {
-  color: var(--clay-2);
-}
-
 /* ── 4 of 5 · Composition ─────────────────────────────────────────────── */
 .s-comp .body {
   display: grid;
@@ -688,6 +620,11 @@
 .s-early .warn {
   font: italic 96px var(--serif);
   color: var(--clay-2);
+}
+.s-early .tested {
+  margin-top: 28px;
+  font: 36px var(--sans);
+  color: var(--text-2);
 }
 .s-early .links {
   margin-top: 90px;
