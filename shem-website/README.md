@@ -35,7 +35,7 @@ that misses the base.
 
 `/talk/` (<https://degoes.net/shem/talk/>) is the Effect Days 2026 talk,
 deployed with the site but not linked from it (`noindex`). It is a deck
-built into the site: `src/pages/talk/index.astro` holds the 29 static
+built into the site: `src/pages/talk/index.astro` holds the 28 static
 slides, `src/components/talk/` the shell (`Deck.astro`, `Slide.astro`,
 `Cue.astro`) and `Code.astro`, which colours code in the talk's
 palette (Flue muted, Shem in full colour). `src/styles/talk.css` is the
