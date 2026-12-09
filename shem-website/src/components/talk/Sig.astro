@@ -1,0 +1,43 @@
+---
+// Haskell-style type signatures, coloured like Haskell: the name being typed
+// (gold), `::` `->` `|` `Σ` `.` (clay), type constructors (sage), type
+// variables (italic clay-2), punctuation (muted). One signature per line,
+// `::` aligned across lines; a line without `::` continues the one above,
+// indented under its `::` (Haskell's layout for long types). Every
+// signature in the talk goes through here.
+interface Props {
+  sigs: string
+  class?: string
+}
+const { sigs, class: extra } = Astro.props
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+const TOKEN = /(::|->|=>|\||Σ|\.(?=\s))|([A-Z][\w']*)|([a-z_][\w']*)|([()[\]{},:])|(\s+)|([\s\S])/g
+
+const rows = sigs
+  .trim()
+  .split("\n")
+  .map((l) => {
+    const i = l.indexOf("::")
+    return i < 0 ? { name: null, type: l.trim() } : { name: l.slice(0, i).trim(), type: l.slice(i + 2).trim() }
+  })
+const width = Math.max(...rows.map((r) => r.name?.length ?? 0))
+
+const colourType = (t: string) =>
+  [...t.matchAll(TOKEN)]
+    .map(([s, op, con, v, p]) =>
+      op ? `<span class="h-op">${esc(s)}</span>`
+      : con ? `<span class="h-con">${esc(s)}</span>`
+      : v ? `<span class="h-var">${esc(s)}</span>`
+      : p ? `<span class="h-p">${esc(s)}</span>`
+      : esc(s))
+    .join("")
+
+const body = rows
+  .map((r) =>
+    r.name === null
+      ? `${" ".repeat(width + 1)}${colourType(r.type)}`
+      : `<span class="h-fn">${esc(r.name)}</span>${" ".repeat(width - r.name.length)} <span class="h-op">::</span> ${colourType(r.type)}`)
+  .join("\n")
+---
+<pre class:list={["hs", extra]}><code set:html={body} /></pre>

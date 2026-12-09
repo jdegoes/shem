@@ -240,17 +240,6 @@
   font-weight: 400;
   color: var(--clay);
 }
-.s-native .foil {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  font: 34px var(--sans);
-  color: var(--muted);
-}
-.s-native .foil b {
-  font-weight: 500;
-  color: var(--text-2);
-}
 
 /* ── 2 of 5 · Type safety ─────────────────────────────────────────────── */
 .s-types .lead {
@@ -397,14 +386,8 @@
   background: #2a1a12;
   color: var(--clay-2);
 }
-.s-comp .band pre {
+.s-comp .band .hs {
   padding: 0 36px;
-  font: 25px/1.6 var(--mono);
-  color: var(--text-2);
-}
-.s-comp .band pre b {
-  font-weight: 400;
-  color: var(--gold);
 }
 
 /* ── 5 of 5 · Superpowers ─────────────────────────────────────────────── */
@@ -509,14 +492,8 @@
   fill: var(--bg);
 }
 .s-two .sig {
-  font: 30px/1.5 var(--mono);
-  color: var(--text-2);
-}
-.s-two .sig .n {
-  color: var(--text);
-}
-.s-two .sig .t {
-  color: var(--gold);
+  font-size: 30px;
+  line-height: 1.5;
 }
 
 /* ── The missing primitive ────────────────────────────────────────────── */
@@ -691,16 +668,8 @@
   top: 20px;
 }
 .s-soon .sig {
-  font: 23px/1.5 var(--mono);
-  color: var(--text-2);
-  white-space: pre-wrap;
-}
-.s-soon .sig .t {
-  color: var(--text);
-}
-.s-soon .sig b {
-  font-weight: 400;
-  color: var(--gold);
+  font-size: 24px;
+  line-height: 1.5;
 }
 .s-soon .cues {
   margin: 50px 0 0;

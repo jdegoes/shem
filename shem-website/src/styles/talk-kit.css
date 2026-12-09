@@ -298,17 +298,52 @@
 .cmp .band-label:first-of-type {
   margin-top: 0;
 }
-.sigs {
-  margin-top: 22px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-  font: 22px/1.6 var(--mono);
-  color: var(--text-2);
+/* Haskell signatures (Sig.astro), the same colours everywhere. */
+.hs {
+  margin: 0;
+  font: 25px/1.6 var(--mono);
   white-space: pre;
+  color: var(--text-2);
 }
-.sigs b {
-  font-weight: 400;
+.hs .h-fn {
   color: var(--gold);
+}
+.hs .h-op {
+  color: var(--clay);
+}
+.hs .h-con {
+  color: var(--sage);
+}
+.hs .h-var {
+  color: var(--clay-2);
+  font-style: italic;
+}
+.hs .h-p {
+  color: var(--muted);
+}
+
+/* Signatures over code: a press fades the slide's body and shows the types. */
+.k-sigs {
+  position: absolute;
+  inset: 236px 128px 84px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.k-sigs .hs {
+  padding: 56px 72px;
+  border-radius: 24px;
+  background: rgba(23, 20, 17, 0.94);
+  border: 1px solid rgba(240, 138, 93, 0.45);
+  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
+  font-size: 38px;
+}
+.k-content .body {
+  transition: opacity 0.4s ease, filter 0.4s ease;
+}
+.k-content:has(> .k-sigs.shown) .body {
+  opacity: 0.12;
+  filter: blur(3px);
 }
 
 /* ── Thought bubble (John, grandfather of Effect TS) ──────────────────── */

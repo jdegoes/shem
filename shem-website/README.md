@@ -37,8 +37,10 @@ that misses the base.
 deployed with the site but not linked from it (`noindex`). It is a deck
 built into the site: `src/pages/talk/index.astro` holds the 28 static
 slides, `src/components/talk/` the shell (`Deck.astro`, `Slide.astro`,
-`Cue.astro`) and `Code.astro`, which colours code in the talk's
-palette (Flue muted, Shem in full colour). `src/styles/talk.css` is the
+`Cue.astro`), `Code.astro`, which colours code in the talk's
+palette (Flue muted, Shem in full colour), and `Sig.astro`, which
+colours every Haskell signature (`::` aligned; `.k-sigs` shows them as
+an overlay over faded code). `src/styles/talk.css` is the
 shell's look, `src/styles/talk-kit.css` the deck's visual kit (title,
 agenda, section divider, statement, content header, comparison, thought
 bubble) and `src/styles/talk-slides.css` each content slide's body.

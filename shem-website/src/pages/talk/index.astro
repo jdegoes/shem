@@ -7,6 +7,7 @@
 import Deck from "../../components/talk/Deck.astro"
 import Slide from "../../components/talk/Slide.astro"
 import Code from "../../components/talk/Code.astro"
+import Sig from "../../components/talk/Sig.astro"
 import "../../styles/talk-kit.css"
 import "../../styles/talk-slides.css"
 import { withBase } from "../../site"
@@ -175,7 +176,7 @@ const passes = Array.from({ length: 129 }, (_, i) => i + 1)
 
 // ── Slide 19: rays from the prism ─────────────────────────────────────────
 const rays = [
-  { name: "in-memory", sub: "", color: "#9fc4a4", y: 220 },
+  { name: "In-Memory", sub: "", color: "#9fc4a4", y: 220 },
   { name: "SQLite", sub: "", color: "#e9c27a", y: 380 },
   { name: "Effect Cluster", sub: "entity", color: "#a9b4f0", y: 540 },
   { name: "Golem", sub: "agent", color: "#e59a9a", y: 700 },
@@ -320,9 +321,12 @@ const arc = (p: string, q: string, bend = 0.18) => {
         <div class="col shem">
           <div class="who">Shem</div>
           {["define", "implement", "use"].map((b, i) => <><div class="band-label">{b}</div><Code code={tool.shem[i]} class="mid" /></>)}
-          <div class="sigs" data-step="1"><b>Fn.define</b>    :: Name -&gt; Sig a b e -&gt; Fn a b e<br /><b>Fn.implement</b> :: Fn a b e -&gt; (a -&gt; Effect b e) -&gt; Layer</div>
         </div>
       </div>
+    </div>
+    <div class="k-sigs" data-step="1">
+      <Sig sigs={`Fn.define :: Name -> Sig a b e -> Fn a b e
+Fn.implement :: Fn a b e -> (a -> Effect b e) -> Layer`} />
     </div>
   </Slide>
 
@@ -347,13 +351,11 @@ const arc = (p: string, q: string, bend = 0.18) => {
     <div class="hd"><h2>Effect-native</h2><span class="tag"><b>03</b> · Who cares? · 1 of 5</span></div>
     <div class="body">
       <div class="rows">
-        <div class="row"><span>Schema</span><code>error: Schema.Literal(…)</code></div>
-        <div class="row"><span>typed errors</span><code>a → Effect b <b>e</b> r</code></div>
-        <div class="row"><span>Layer</span><code>Layer.mergeAll(…)</code></div>
-        <div class="row"><span>Effect AI</span><code>Fn.toolkit(Price, …)</code></div>
-        <div class="row"><span>Cluster</span><code>"effect/cluster"</code></div>
+        <div class="row"><span>Schema</span><code>error: Schema.Literal("sold out")</code></div>
+        <div class="row"><span>Typed Errors</span><code>a → Effect b <b>e</b> r</code></div>
+        <div class="row"><span>Layer</span><code>Layer.mergeAll(model, price, quote)</code></div>
+        <div class="row"><span>Effect AI</span><code>Fn.toolkit(Price, Quote)</code></div>
       </div>
-      <div class="foil" data-step="1">Flue builds on <b>Pi</b> and <b>Valibot</b></div>
     </div>
   </Slide>
 
@@ -405,20 +407,20 @@ fail(<span class="bad">"closed"</span>)</pre>
     <div class="body">
       <div class="band">
         <div class="name">Functions</div>
-        <pre><b>Fn.andThen</b> :: Fn a b e r -&gt; Fn b c e' r' -&gt; Fn a c (e | e') (r | r')
-<b>Fn.race</b>    :: Fn a b e r -&gt; Fn a b e' r' -&gt; Fn a b (e | e') (r | r')</pre>
+        <Sig sigs={`Fn.andThen :: Fn a b e r -> Fn b c e' r' -> Fn a c (e | e') (r | r')
+Fn.race :: Fn a b e r -> Fn a b e' r' -> Fn a b (e | e') (r | r')`} />
       </div>
       <div class="band" data-step="1">
         <div class="name">Actors</div>
-        <pre><b>Actor.taggedUnion</b> :: {'{'} k : Actor m_k {'}'} -&gt; Actor (Σ k. m_k)</pre>
+        <Sig sigs={`Actor.taggedUnion :: { k : Actor m_k } -> Actor (Σ k. m_k)`} />
       </div>
       <div class="band" data-step="2">
         <div class="name">Interception</div>
-        <pre><b>Fn.intercept</b> :: Fn a b e r -&gt; (a -&gt; Call b e -&gt; Call b e) -&gt; Fn a b e r</pre>
+        <Sig sigs={`Fn.intercept :: Fn a b e r -> (a -> Call b e -> Call b e) -> Fn a b e r`} />
       </div>
       <div class="band" data-step="3">
         <div class="name">Tools</div>
-        <pre><b>Fn.tool</b> :: Client a b e r -&gt; Name -&gt; Tool a b e r</pre>
+        <Sig sigs={`Fn.tool :: Client a b e r -> Name -> Tool a b e r`} />
       </div>
     </div>
   </Slide>
@@ -471,7 +473,7 @@ Actor.permissions(desk)
           <circle cx="600" cy="165" r="20" fill="#9fc4a4" />
           <text x="600" y="117" class="v sage">b</text>
         </svg>
-        <pre class="sig"><span class="n">fn</span> :: a -&gt; <span class="t">Effect</span> e b</pre>
+        <Sig class="sig" sigs={`fn :: a -> Effect b e`} />
       </div>
       <div class="panel card actor" data-step="1">
         <div class="lab">Actor <em>keeps state</em></div>
@@ -493,8 +495,8 @@ Actor.permissions(desk)
           {[-34, 0, 34].map((d) => <path d={`M460,175 L560,${175 + d * 2}`} stroke="#f08a5d" stroke-width="3" marker-end="url(#g16-c)" />)}
           <text x="610" y="190" class="v clay sm">o</text>
         </svg>
-        <pre class="sig"><span class="n">actor</span> :: k -&gt; <span class="t">Id</span>
-<span class="n">turn</span>  :: s -&gt; i -&gt; (s, [o])</pre>
+        <Sig class="sig" sigs={`actor :: k -> Id
+turn :: s -> i -> (s, [o])`} />
       </div>
     </div>
   </Slide>
@@ -601,7 +603,9 @@ Actor.permissions(desk)
         </g>
       </svg>
       <div class="side">
-        <pre class="sig"><span class="t">check</span> :: <b>Rule</b> s i o -&gt; (s -&gt; i -&gt; (s, [o])) -&gt; <b>Property</b></pre>
+        <Sig class="sig" sigs={`check :: Rule s i o
+-> (s -> i -> (s, [o]))
+-> Property`} />
         <ol class="cues">
           <li>given · when · then</li>
           <li data-step="1">shrink · classify</li>
