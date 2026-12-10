@@ -11,8 +11,13 @@ import Sig from "../../components/talk/Sig.astro"
 import "../../styles/talk-kit.css"
 import "../../styles/talk-slides.css"
 import { withBase } from "../../site"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 
-const img = (f: string) => withBase(`/talk/${f}`)
+// Each image's URL carries a hash of its bytes, so a regenerated image gets a
+// new URL and no browser shows a stale copy after a redeploy.
+const img = (f: string) =>
+  withBase(`/talk/${f}?v=${createHash("sha256").update(readFileSync(`public/talk/${f}`)).digest("hex").slice(0, 10)}`)
 
 const sections = [
   ["01", "Origin"],
