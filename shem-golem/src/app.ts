@@ -5,7 +5,7 @@ import { Cause, Duration, Effect, Schema, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import { Retry } from "@golemcloud/effect-golem"
-import { Actor, Budget, Fn, Timer, Call, Method } from "shem"
+import { Actor, Budget, Fn, Idempotency, Timer, Call, Method } from "shem"
 import type {} from "./shem-golem.js" // its `meta.golem` declarations
 
 /** Golem retries the price's transient failures as its definition says. */
@@ -341,3 +341,76 @@ const gateInner = Actor.implement(Gate)({
   }
 })
 export const gate = Actor.intercept(Gate, { quote: { before: GateCheck, after: GateShow } })(gateInner)
+
+/** Tickets 2, 3 and 10: calls through the router. A function answering the
+ *  idempotency key it is called with (derived from its caller's invocation's). */
+export const KeyOf = Fn.define("keyof", { result: Schema.String })
+export const keyOf = Fn.implement(KeyOf)(() => Effect.map(Effect.serviceOption(Idempotency.IdempotencyKey), (k) => Option.getOrUndefined(k) ?? "none"))
+/** An actor whose method answers the key its request to `keyof` reads. */
+export const Keyer = Actor.define("keyer", { make: { run: Schema.Number }, methods: { go: { result: Schema.String } } })
+export const keyer = Actor.implement(Keyer)({
+  methods: {
+    go: Method.implement(Keyer.methods.go)({
+      calls: { k: Call.one(KeyOf) },
+      on: { start: ({ request }) => [request.k()], response: { k: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
+    })
+  }
+})
+/** Invocations that never end (`hang`, and `drip`, which emits once), and how many are open: an interrupted one is
+ *  no longer open. */
+export const Hangs = Actor.define("hangs", { make: { run: Schema.Number }, methods: { hang: { result: Schema.Number }, drip: { emits: Schema.Number }, open: { result: Schema.Number } } })
+export const hangs = Actor.implement(Hangs)({
+  methods: {
+    hang: Method.implement(Hangs.methods.hang)({}),
+    drip: Method.implement(Hangs.methods.drip)({ on: { start: ({ emit }) => [emit(1)] } }),
+    open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length + Object.keys(serving.drip).length)]
+  }
+})
+/** A stream with a pause: an element, three seconds, another, then the end. */
+export const Slow = Actor.define("slow", { make: { run: Schema.Number }, methods: { go: { emits: Schema.Number, result: Schema.String } } })
+export const slow = Actor.implement(Slow)({
+  methods: {
+    go: Method.implement(Slow.methods.go)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ emit, request }) => [emit(1), request.t({ millis: 3000 })], response: { t: ({ emit, succeed }) => [emit(2), succeed("done")] } }
+    })
+  }
+})
+/** A method that receives: each word it is sent comes back upper-cased after its argument's prefix, until "."; it
+ *  answers how many it heard. */
+export const Echoer = Actor.define("echoer", { make: { run: Schema.Number }, methods: { talk: { argument: { prefix: Schema.String }, receives: Schema.String, emits: Schema.String, result: Schema.Number } } })
+export const echoer = Actor.implement(Echoer)({
+  methods: {
+    talk: Method.implement(Echoer.methods.talk)({
+      state: Schema.Struct({ prefix: Schema.String, heard: Schema.Number }),
+      on: {
+        start: ({ argument }) => ({ state: { prefix: argument.prefix, heard: 0 } }),
+        received: ({ state, element, emit, succeed }) => element === "." ? [succeed(state.heard)] : { state: { ...state, heard: state.heard + 1 }, do: [emit(`${state.prefix}${element.toUpperCase()}`)] }
+      }
+    })
+  }
+})
+/** Which helper agents a call had: a function answering the Golem agent it runs in, and a receiving one doing the
+ *  same once sent a word; a streaming method emitting its own invocation's handle (its caller's inbox's key). */
+export const WhoAmI = Fn.define("whoami", { result: Schema.String })
+export const whoAmI = Fn.implement(WhoAmI)(() => Effect.sync(() => String(process.env.GOLEM_AGENT_ID)))
+export const WhoHears = Fn.define("whohears", { receives: Schema.String, result: Schema.String })
+export const whoHears = Fn.implement(WhoHears)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.sync(() =>
+  Effect.flatMap(Effect.orDie(input), (word) => Cause.done(`${word} ${String(process.env.GOLEM_AGENT_ID)}`))
+)) as never)
+export const Whom = Actor.define("whom", { make: { run: Schema.Number }, methods: { fn: { result: Schema.String }, hears: { result: Schema.String }, me: { emits: Schema.String, result: Schema.String }, wait: { emits: Schema.String } } })
+export const whom = Actor.implement(Whom)({
+  methods: {
+    fn: Method.implement(Whom.methods.fn)({
+      calls: { f: Call.one(WhoAmI) },
+      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
+    }),
+    hears: Method.implement(Whom.methods.hears)({
+      calls: { f: Call.one(Call.handled(WhoHears, { on: { start: ({ callee, send }) => [send(callee, "hi")] } })) },
+      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
+    }),
+    me: ({ caller, emit, succeed }) => [emit(JSON.stringify(caller)), succeed("done")],
+    // (the same, then never ending: its caller goes away)
+    wait: Method.implement(Whom.methods.wait)({ on: { start: ({ caller, emit }) => [emit(JSON.stringify(caller))] } })
+  }
+})

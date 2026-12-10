@@ -12,24 +12,32 @@ Miniflare (workerd, locally).
 | the actor's state and routes | the object's storage (`host#<n>`), every wire |
 | a request to another actor | a fetch to its object, sent outside the lock |
 | a timer (`Timer.Sleep`) | the object's alarm (a stored list of due wires) |
-| a function call | run in the calling actor's object, answering it |
+| a function call | run in the caller's function object, answering it |
 | a call from outside | the Worker's `POST /call`, waiting in the object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
-| recovery | a restored object re-runs unanswered function calls |
-| function implementations | built once per object |
+| sends not yet gone | stored with the snapshot; an alarm sends them |
+| recovery | a function object re-runs the calls it lost |
+| function implementations | built once per function object |
 
 Sends happen after the actor's one-wire-at-a-time lock is released, so two
 actors calling each other do not deadlock. What a wire sends is stored
 with its snapshot, in one write: its timers, and its sends to other
-actors, numbered, so an object evicted before they went sends them again
-when restored and the receiver applies each once. A stream element that
-arrives after its stream's end (a lower number than one already applied,
-or a request the actor no longer holds) is dropped (decision 307). The
-elements it sends a function call it runs are stored too, until the call
-ends: a restored object re-runs the call from the start, then sends
-them again (a call still running in the object's memory, the actor
-restored after a refused write rather than an eviction, is left running,
-not run twice). The
+objects, numbered, so an object evicted before they went sends them again
+and the receiver applies each once. While sends are stored, the object's
+alarm is due within a second (`OUTBOX_WATCH`), so an evicted object sends
+them from it, not only when a wire next wakes it (ticket 8). A stream
+element that arrives after its stream's end (a lower number than one
+already applied, or a request the actor no longer holds) is dropped
+(decision 307). Function calls run in the caller's function object, a
+Durable Object of their own (`shem.fn/<SHA-256 of the actor's name>`, in the same
+namespace), so a long call outlives its caller's object (ticket 9). The
+actor's call, the elements it sends the call, and its interruption go
+there through its outbox, in order; the function object stores each call
+and its elements until the call's end is delivered to the caller (by
+`/deliver`, tried again while refused), keeps a watchdog alarm while it
+holds any, and re-runs from the start, fed the stored elements, a call an
+eviction lost. A restored actor asks again for the calls it waits on: the
+function object ignores one it still runs. The
 snapshot, and any large wire, is stored in chunks of at most 60,000
 characters (under a value's 128 KiB limit), all in that one write; a
 write the storage still refuses drops the wire (its caller hears
@@ -74,9 +82,11 @@ Effect code anywhere calls these actors with Shem's client API through
 `Http.provider(workerUrl)` (CF9). Either form honours `Idempotency-Key`,
 answers non-POST with 405 and an argument for a method without one with
 400 (CF10), and interrupts the invocation when its caller cancels the
-body or aborts the request. That is implemented but unproven: Miniflare
-does not deliver the abort, and a deployed Worker sees a client's
-disconnect only with the `enable_request_signal` compatibility flag.
+body or aborts the request. The runtime delivers the abort under the
+`enable_request_signal` compatibility flag (on by default from
+compatibility date 2026-11-17): set it with an earlier date.
+`test/ticket4-abort.mjs` checks every route and both kinds of method
+(and that without the flag the abort never reaches the object).
 
 ## Test
 
@@ -91,10 +101,8 @@ calls), recovery (a process killed mid-call; a new
 one over the same storage re-runs the call, at least once, same key), and
 the Worker's statuses, and a harness with a workspace (`Workspace.files`,
 whose files are the workspace object's storage; a Worker has no shell).
-
-## Not yet
-
-- Function calls run in the calling actor's object; a Workflow or a queue
-  would let long calls outlive it without waiting for its next wire.
-- An evicted object sends its stored outbox again when a wire, or its
-  alarm, next wakes it, not at once.
+`test/ticket4-abort.mjs`, `test/ticket8-outbox.mjs` and
+`test/ticket9-functions.mjs` check that a caller's going away interrupts
+its invocation, that an object evicted with sends still to go sends them
+without another wire, and that a long function call completes, run once,
+after its caller's object is evicted.

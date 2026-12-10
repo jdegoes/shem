@@ -80,8 +80,8 @@ methods (a bug: see [What differs](#what-differs-between-providers)).
 | Behind | Keys and interruption | Stream elements |
 | --- | --- | --- |
 | `Http.handler`, Cluster | reach the actor | as they are yielded |
-| Cloudflare Worker | forwarded (only keys tested) | each element, then end |
-| Golem's router | do not reach the actor | arrive with the end |
+| Cloudflare Worker | reach the actor | each element, then end |
+| Golem's router | reach the actor | as they are yielded |
 
 ## What differs between providers
 
@@ -102,38 +102,31 @@ what you get.
   an agent id over 512 bytes, and pins `effect` to its SDK's version.
 - Cloudflare stores large snapshots and wires in chunks of at most 60,000
   characters (a write still refused drops the wire, and its caller hears
-  interruption); its alarms end at the start of 2189; a deployed Worker
-  sees a client's disconnect only with `enable_request_signal`.
+  interruption); its alarms end at the start of 2189; a caller's going
+  away reaches the actor only under the `enable_request_signal`
+  compatibility flag (on by default from compatibility date 2026-11-17).
 - Latency differs: a Golem receiving function polls every 50 ms, backing
-  off to a second.
+  off to a second; Golem's router polls a stream's elements every 25 ms,
+  backing off to a quarter of a second, and notices a caller gone while
+  awaiting an answer within about three seconds.
+- Golem deletes a call's helper agents only through its REST API, so the
+  Golem provider's `host` needs its URL and a token (`cleanup`).
 
 **Known bugs** (being fixed, each a ticket):
 
-- A function's `triggerAt` is not kept in the store on memory and SQLite
-  [#1][t1].
-- Through Golem's router, keys, interruption and sent elements do not
-  reach the actor [#2][t2], and a stream arrives with its end [#3][t3].
-- Cloudflare forwards interruption, but only keys are tested [#4][t4].
 - `Http.provider` has no `create`, receipts or receiving methods, and
   Cluster does not serve receiving methods over HTTP [#5][t5].
-- A `Store` without `ids` resumes pending work late on SQLite and
-  Cluster [#6][t6].
+- A `Store` without `ids` resumes pending work late on Cluster [#6][t6].
+- On Cluster, Cloudflare and Golem, a function's `triggerAt` runs in the
+  caller's process and is not kept [#14][t14].
 - On Cluster, a receipt never submitted waits rather than failing [#7][t7].
-- On Cloudflare, an evicted object resends its outbox late [#8][t8], and
-  function calls run in the calling actor's object [#9][t9].
-- Golem leaves helper agents behind, and Cluster's storage keeps
-  everything [#10][t10].
+- Cluster's storage keeps everything [#10][t10].
 
-[t1]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0001-a-function-s-triggerat-is-not-durable-on-memory-and-sqlite.md
-[t2]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0002-golem-s-router-drops-idempotency-keys-interruption-and-sent.md
-[t3]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0003-golem-s-router-delivers-a-stream-all-at-once.md
-[t4]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0004-cloudflare-an-aborted-request-interrupting-its-invocation-is.md
 [t5]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0005-http-serves-less-than-the-client-api.md
 [t6]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0006-a-store-without-ids-resumes-pending-work-late.md
 [t7]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0007-cluster-a-receipt-never-submitted-waits-rather-than-failing.md
-[t8]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0008-cloudflare-an-evicted-object-resends-its-outbox-late.md
-[t9]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0009-cloudflare-function-calls-run-in-the-calling-actor-s-object.md
 [t10]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0010-storage-grows-for-ever-on-golem-and-cluster.md
+[t14]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0014-a-function-s-triggerat-is-not-durable-on-cluster-cloudflare-and-golem.md
 
 ## Choosing
 

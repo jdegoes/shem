@@ -8,16 +8,21 @@
  *   accept requests while awaiting, so two actors calling each other do not
  *   deadlock.
  * - **Timers** are the object's alarm (a stored list of due wires).
- * - **Functions** run inside the calling actor's object and answer it.
+ * - **Functions** run in a Durable Object of their own, one per calling
+ *   actor (`shem.fn/<digest of the caller's name>`), and answer it by fetch:
+ *   a call outlives its caller's object (ticket 9).
  * - **External calls** enter through the Worker (`POST /call`) and wait in
  *   the actor's object for the invocation's end.
  *
  * - **Streams to external callers**: a streaming method answers NDJSON,
  *   one line per element as it arrives, then the exit.
  *
- * - **Recovery**: a restored object re-runs the function calls it started
- *   and never heard back from (at least once, with the same key), as the
- *   SQLite provider does.
+ * - **Recovery**: a function object keeps each call it runs (and what its
+ *   caller sent it) until its end is delivered; one evicted re-runs them
+ *   from its alarm, or when the caller, restored, asks again (at least once,
+ *   with the same key), as the SQLite provider does. An object with sends
+ *   still to go keeps an alarm, which sends them if it is evicted first
+ *   (ticket 8).
  */
 import { Effect, Fiber, Layer, Option, Schema, Scope } from "effect"
 import { Idempotency } from "shem"
@@ -41,7 +46,7 @@ interface StorageOps {
 }
 interface DurableObjectState {
   readonly storage: StorageOps & {
-    list<T>(options: { readonly prefix: string }): Promise<Map<string, T>>
+    list<T>(options: { readonly prefix: string; readonly limit?: number }): Promise<Map<string, T>>
     setAlarm(at: number): Promise<void>
     getAlarm(): Promise<number | null>
     transaction<A>(f: (txn: StorageOps) => Promise<A>): Promise<A>
@@ -79,15 +84,23 @@ type Timer = { readonly at: number; readonly to: Address; readonly wire: Wire }
 // (its time in microseconds, so two within one millisecond fire earliest first, as on TestRuntime)
 const timerKey = (at: number, seq: number): string => `timer:${String(Math.max(0, Math.floor(at * 1000))).padStart(19, "0")}:${String(seq).padStart(12, "0")}`
 /** A pending send's storage key, by its sequence number (zero-padded, so keys sort in the order sent). */
-// (sends to actors only: wires to a function call or an external caller go to what runs in this object's memory,
-// which an eviction loses with them; a lost function call is re-run from the host's pending calls instead)
+// (sends to actors and to this actor's function object: wires to an external caller go to what waits in this object's
+// memory, which an eviction loses with them)
 const outKey = (seq: number): string => `out:${String(seq).padStart(15, "0")}`
 /** A send kept in storage until it has gone: re-sent by a restored object, under the same sequence number. */
 type PendingSend = { readonly seq: number; readonly to: Address; readonly wire: Wire }
-/** An element sent to a function call's storage key, numbered from the outbox's sequence (so keys sort in the order
- *  sent): kept until the call ends, and sent again after the call a restored object runs again from the start
- *  (adversarial pass 112). */
-const fnInKey = (seq: number): string => `fin:${String(seq).padStart(15, "0")}`
+/** In a function object: a call it runs, by handle, kept until its end is delivered (or its caller interrupts it). */
+const fnCallKey = (handle: string): string => `fcall:${handle}`
+/** In a function object: an element the caller sent a call, under the number its caller's outbox gave it (so keys sort
+ *  in the order sent, and one sent again is stored once), kept with the call: a call run again after an eviction is fed
+ *  them again from the start (adversarial pass 112). */
+const fnElPrefix = (handle: string): string => `fel:${handle}:`
+const fnElKey = (handle: string, seq: number): string => `${fnElPrefix(handle)}${String(seq).padStart(15, "0")}`
+/** The name of the function object that runs an actor's function calls. */
+const fnObjectName = async (caller: string): Promise<string> => `shem.fn/${await sha256(caller)}`
+/** How soon after a wire stores sends to other objects an alarm is due, unless one is due sooner: an object evicted
+ *  before they went sends them from it, without waiting for another wire (ticket 8). */
+const OUTBOX_WATCH = 1000
 /**
  * What one stored value holds at most, in characters: 60,000, under 128 KiB however the runtime writes a string (two
  * bytes a character at most), the value limit of KV-backed objects (SQLite-backed ones allow 2 MB). A snapshot is
@@ -101,8 +114,8 @@ class WriteRefused extends Error {
   constructor(readonly refusal: unknown) { super(`the storage refused a write: ${refusal instanceof Error ? refusal.message : String(refusal)}`) }
   override get cause(): unknown { return this.refusal }
 }
-/** How long an object running function calls waits before its alarm checks on them (an eviction loses a running call
- *  with its memory; the alarm restores the actor, which runs it again). */
+/** How long a function object running calls waits before its alarm checks on them (an eviction loses a running call
+ *  with its memory; the alarm runs it again). */
 const WATCHDOG = 10_000
 const chunks = (s: string): Array<string> => {
   const out: Array<string> = []
@@ -184,6 +197,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean }
       if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined); return new Response("ok") }
       if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true)
+      if (url.pathname === "/fn") { await this.fnReceive(body.wire!, typeof body.seq === "number" ? body.seq : undefined); return new Response("ok") }
       return new Response("not found", { status: 404 })
     }
     // (each timer under its own key, ordered by its time: no one value grows with the timers pending, nor is
@@ -193,6 +207,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // mid-send, decision 269)
     private alarming = false
     async alarm(): Promise<void> {
+      // a function object's alarm: the calls it keeps and no longer runs (lost with an evicted object's memory) run again
+      const fcalls = await this.state.storage.list({ prefix: "fcall:" })
+      if (fcalls.size > 0) return this.fnAlarm([...fcalls.keys()])
       this.alarming = true
       try {
         await this.alarmRun()
@@ -214,6 +231,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // (and the next retry of the outbox, and the watchdog while function calls run)
       const wake = this.nextWake()
       if (wake !== undefined) await this.alarmAtMost(Math.max(wake, Date.now() + 1))
+      // (and while sends are still to go, an alarm to send them if this object is evicted first, ticket 8)
+      if ((await this.state.storage.list({ prefix: "out:", limit: 1 })).size > 0) await this.alarmAtMost(Date.now() + OUTBOX_WATCH)
     }
     /** The alarm at `due`, unless one is set no later. */
     private async alarmAtMost(due: number): Promise<void> {
@@ -223,12 +242,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** When the next retry of failed sends is due (backing off), if any. */
     private retryAt: number | undefined
     private retryDelay = 0
-    /** When an object running function calls next checks on them: an eviction loses them with its memory, and nothing
-     *  else wakes it to re-run them. */
-    private nextWake(): number | undefined {
-      const watchdog = this.calls.size > 0 || (this.host?.pendingCalls().some(([, o]) => o.callee.kind === "function") ?? false) ? Date.now() + WATCHDOG : undefined
-      return watchdog === undefined ? this.retryAt : this.retryAt === undefined ? watchdog : Math.min(watchdog, this.retryAt)
-    }
+    /** When this object's alarm is next needed for its own sake: the next retry of failed sends. (Function calls run in
+     *  their own object, whose alarm checks on them, `fnAlarm`.) */
+    private nextWake(): number | undefined { return this.retryAt }
     /** A numbered send failed: it, and the numbered sends after it, stay in the outbox, sent again from an alarm. */
     private async retryLater(): Promise<void> {
       this.retryDelay = Math.min(Math.max(50, this.retryDelay * 2), 5000)
@@ -341,29 +357,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       this.host = saved
         ? ActorHost.restore(impl as never, id as never, this.transport, saved)
         : ActorHost.start(impl as never, id as never, this.transport, first.t === "init" ? first.argument : undefined)
-      // recovery: function calls ran in this object, so an eviction lost them: they run
-      // again (at least once, with the same idempotency key). Requests to other actors
-      // were delivered by fetch; resending them would run them twice.
-      // (each followed by the elements this actor had sent it, kept in storage until the call ends: the call runs again
-      // from the start, and without them it saw only what came after, adversarial pass 112)
-      this.fnIn = new Map()
+      // recovery: function calls run in this actor's function object, which keeps each until its end is delivered and
+      // runs again, from its alarm, those an eviction of its own lost. A restored actor asks again for the calls it
+      // waits on, at once: the function object ignores one it holds and runs (adversarial pass 113: not run twice),
+      // runs again one it holds and no longer runs, and runs one it never had (its call wire lost with this object
+      // before it went: kept in the outbox now, but not by an object stored before). Not the call whose wire wakes it:
+      // that wire ends or feeds it, here, now. Requests to other actors were delivered by fetch; resending them would
+      // run them twice.
       if (saved) {
-        const kept = new Map<string, Array<Wire>>()
-        for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly wire: Wire }>>({ prefix: "fin:" })) {
-          const { wire } = await this.withWire<{ readonly wire: Wire }>(k, v)
-          if (wire.t !== "element") continue
-          const keys = this.fnIn.get(wire.handle) ?? []
-          keys.push(k, ...partKeysOf(k, v))
-          this.fnIn.set(wire.handle, keys)
-          kept.set(wire.handle, [...(kept.get(wire.handle) ?? []), wire])
-        }
-        // (one still running in this object's memory, the actor sent back to what is stored by a refused write and not
-        // evicted, is left running: run again, the first run went on unseen, the call's elements and interruption
-        // reaching only the second, adversarial pass 113)
-        for (const [h, o] of this.host.pendingCalls()) if (o.callee.kind === "function" && !this.calls.has(h)) {
-          this.host.resend(h)
-          for (const wire of kept.get(h) ?? []) this.outbox.push({ to: o.callee, wire, kept: true })
-        }
+        const waking = first.t === "element" || first.t === "end" ? first.handle : undefined
+        for (const [h, o] of this.host.pendingCalls()) if (o.callee.kind === "function" && h !== waking) this.host.resend(h)
       }
       // and what it sent other actors and had not yet seen go (its outbox, kept with its snapshot): sent again, first,
       // in order and under the same numbers (a receiver drops what it already applied, adversarial pass 79)
@@ -441,9 +444,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     }
     /** What the wire being applied sends, and the timers it sets: kept in storage with its snapshot (adversarial pass
      *  79: kept in memory and sent after the snapshot, an eviction between lost them, timers included). */
-    private outbox: Array<{ readonly to: Address; readonly wire: Wire; readonly kept?: true }> = []
-    /** The storage keys of the elements kept for each function call this actor waits on, by handle (`fnInKey`). */
-    private fnIn = new Map<string, Array<string>>()
+    private outbox: Array<{ readonly to: Address; readonly wire: Wire }> = []
     private timersSet: Array<{ readonly to: Address; readonly wire: Wire; readonly at: number }> = []
     private readonly transport: Transport = {
       send: (to, wire) => { this.outbox.push({ to, wire }) },
@@ -514,27 +515,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             ...(oldApplied !== undefined ? [oldFrom!] : [])]
           if (sent) entries[fromKey!] = sent.seq
           seq = (await this.state.storage.get<number>("outSeq")) ?? 0
+          // (and to its function object: a call, the elements it sends the call, its interruption, kept until gone, so
+          // an eviction before they went loses none, and numbered, which the function object keys elements by)
           out = sends.map((o) => {
-            if (o.to.kind !== "actor") return { to: o.to, wire: o.wire }
+            if (o.to.kind !== "actor" && o.to.kind !== "function") return { to: o.to, wire: o.wire }
             const p: PendingSend = { seq: ++seq, to: o.to, wire: o.wire }
             storeWire(entries, outKey(p.seq), p)
             return p
           })
-          // the elements it sent the function calls it still waits on, kept until each call ends; those of calls ended go
-          const calls = new Set(host.pendingCalls().flatMap(([h, o]) => o.callee.kind === "function" ? [h] : []))
-          const added = new Map<string, Array<string>>()
-          for (const o of sends) {
-            if (o.to.kind !== "function" || o.wire.t !== "element" || o.kept || !calls.has(o.wire.handle)) continue
-            const k = fnInKey(++seq), value = { wire: o.wire }
-            storeWire(entries, k, value)
-            added.set(o.wire.handle, [...(added.get(o.wire.handle) ?? []), k, ...partKeysOf(k, value)])
-          }
-          const ended = [...this.fnIn.keys()].filter((h) => !calls.has(h))
-          for (const h of ended) stale.push(...this.fnIn.get(h)!)
           entries["outSeq"] = seq
+          // sends kept to go: an alarm soon (unless one is due sooner), stored before them, which sends them if this
+          // object is evicted before they go (without it, they waited for the next wire, ticket 8). The turn does not
+          // hang on it: an alarm the storage refuses is tried again from memory, backing off (`armAtMost`), and the
+          // sends are tried at once as ever (refusing the turn for it refused every turn that sends while alarms were
+          // refused, adversarial pass 110). (During an alarm, its end sets it.)
+          const watch = !this.alarming && out.some((o) => o.seq !== undefined) ? Date.now() + OUTBOX_WATCH : undefined
+          if (watch !== undefined) await this.alarmAtMost(watch).catch(() => { this.armAtMost(watch) })
           await this.commit(entries, stale)
-          for (const h of ended) this.fnIn.delete(h)
-          for (const [h, ks] of added) this.fnIn.set(h, [...(this.fnIn.get(h) ?? []), ...ks])
         } catch (e) {
           // a write the storage refuses (still too large, full, busy): the actor goes back to what is stored (restored by
           // the next wire, as after an eviction), so its memory never runs ahead of its storage; an invocation a caller
@@ -572,7 +569,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // arrive is dropped. Held only within one `sendAll`, the next wire's sends to that destination went at once, and
       // the receiver, past their numbers, dropped the retried one as applied, adversarial pass 104.)
       for (const o of out) {
-        const dest = o.seq !== undefined && o.to.kind === "actor" ? `${o.to.actor}/${respelled(impls.get(o.to.actor)?.definition, o.to.key)}` : undefined
+        // (this actor's function object is one destination: its call, elements and interruption keep their order)
+        const dest = o.seq === undefined ? undefined : o.to.kind === "actor" ? `${o.to.actor}/${respelled(impls.get(o.to.actor)?.definition, o.to.key)}` : o.to.kind === "function" ? "shem.fn" : undefined
         if (dest !== undefined && this.held.has(dest)) continue
         try { await this.send(o.to, o.wire, o.seq) } catch (e) {
           console.error(e)
@@ -580,7 +578,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // (an unnumbered send to an actor, the interruption answering an invocation whose turn this object's storage
           // refused, say, is kept in memory and sent again, backing off, while its receiver refuses it too: sent once,
           // a caller whose storage refused the answer waited for ever, adversarial pass 108)
-          else if (o.to.kind === "actor") this.resendLater(o, 1)
+          else if (o.to.kind === "actor" || o.to.kind === "function") this.resendLater(o, 1)
           continue
         }
         if (o.seq !== undefined) { try { await this.commit({}, [outKey(o.seq), ...partKeysOf(outKey(o.seq), o)]) } catch (e) { console.error(e) } }
@@ -636,31 +634,124 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           return
         }
         case "function": {
-          // elements the caller sends to a running call, and its interruption
-          if (wire.t === "element") return void this.calls.get(wire.handle)?.feed.offer(wire.value)
-          if (wire.t === "end") { const c = this.calls.get(wire.handle); this.calls.delete(wire.handle); if (c?.fiber) Effect.runFork(Fiber.interrupt(c.fiber)); return }
-          if (wire.t !== "call") return
-          const replyTo = wire.replyTo
-          // registered before anything is awaited: what the caller sends meanwhile is kept
-          const entry: { feed: CallInput; fiber?: Fiber.Fiber<void> } = { feed: callInput() }
-          this.calls.set(wire.handle, entry)
-          // (a watchdog alarm while it runs: an eviction loses the call with this object's memory, and the alarm wakes
-          // the object, whose restored actor runs it again, adversarial pass 103)
-          if (!this.alarming) this.armAtMost(Date.now() + WATCHDOG)
-          // (a name implemented from another definition than these actors request is not hosted: as `host` refuses it)
-          // (a functions Layer that fails to build serves nothing: the call is answered, and the next one builds again)
-          const ctx = await this.functionContext().catch((e) => { console.error("the functions Layer failed to build:", e); this.context = undefined; return undefined })
-          const svc = ctx === undefined || refusedNames.has(wire.name) ? Option.none() : Context.getOption(ctx, fnKey(wire.name))
-          if (this.calls.get(wire.handle) !== entry) return   // interrupted before it started
-          entry.fiber = Effect.runFork(Effect.ensuring(
-            executeCall(Option.getOrUndefined(svc), wire, (w) => Effect.promise(() => this.send(replyTo, w)), (m) => { console.error(m) }, entry.feed),
-            Effect.sync(() => { this.calls.delete(wire.handle) })))
+          // a call, an element for it, its interruption: to this actor's function object, which runs the call outside
+          // this object (a long call outlives it, ticket 9) and answers by fetch; `seq` numbers an element there
+          if (this.named === undefined) return
+          const fn = await fnObjectName(this.named)
+          const r = await this.env.SHEM.get(this.env.SHEM.idFromName(fn)).fetch("https://shem/fn", { method: "POST", body: JSON.stringify({ wire, ...(seq !== undefined ? { seq } : {}) }) })
+          if (!r.ok) throw new Error(`${fn} refused a ${wire.t}: ${r.status}`)
           return
         }
         case "void": return
       }
     }
-    private readonly calls = new Map<string, { feed: CallInput; fiber?: Fiber.Fiber<void> }>()
+    // ------------------------------------------------------------------ a function object: an actor's function calls
+    /** The calls this function object runs in its memory, by handle (lost with it when it is evicted; each is kept in
+     *  storage until its end is delivered, and run again from the alarm). `seen`: the numbers of the elements fed. */
+    private readonly runs = new Map<string, { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number> }>()
+    /** A wire from the actor whose calls this object runs (one at a time, in the order sent: it holds behind a failed one). */
+    private async fnReceive(wire: Wire, seq?: number): Promise<void> {
+      await this.serial(async () => {
+        if (wire.t === "call") {
+          // kept before it runs, with a watchdog alarm (stored first: an eviction loses the call's run with this
+          // object's memory, and the alarm runs it again, adversarial pass 103); a call it already holds is not stored
+          // twice, and runs again only if it no longer runs (its caller, restored, asking again after an eviction here)
+          const k = fnCallKey(wire.handle)
+          if ((await this.state.storage.get(k)) === undefined) {
+            // (an alarm the storage refuses is tried again from memory, backing off, as the outbox's is)
+            const due = Date.now() + WATCHDOG
+            if (!this.alarming) await this.alarmAtMost(due).catch(() => { this.armAtMost(due) })
+            const entries: Record<string, unknown> = {}
+            storeWire(entries, k, { wire })
+            await this.commit(entries)
+          }
+          if (!this.runs.has(wire.handle)) await this.fnStart(wire.handle)
+          return
+        }
+        if (wire.t === "element") {
+          // (for a call it no longer holds, ended, it is dropped: nothing would read it)
+          if ((await this.state.storage.get(fnCallKey(wire.handle))) === undefined) return
+          const run = this.runs.get(wire.handle)
+          if (seq === undefined) { run?.feed.offer(wire.value); return }
+          if (run?.seen.has(seq)) return
+          const k = fnElKey(wire.handle, seq)
+          if ((await this.state.storage.get(k)) !== undefined) return   // sent again: stored once
+          const entries: Record<string, unknown> = {}
+          storeWire(entries, k, { wire })
+          await this.commit(entries)
+          if (run) { run.seen.add(seq); run.feed.offer(wire.value) } else await this.fnStart(wire.handle)
+          return
+        }
+        if (wire.t === "end") {
+          // its caller interrupts it: it stops, and is forgotten
+          const run = this.runs.get(wire.handle)
+          this.runs.delete(wire.handle)
+          if (run?.fiber) Effect.runFork(Fiber.interrupt(run.fiber))
+          await this.fnForget(wire.handle)
+        }
+      })
+    }
+    /** Run a call this object keeps (under the lock): fed the elements kept for it, in the order sent, then what comes. */
+    private async fnStart(handle: string): Promise<void> {
+      const stored = await this.state.storage.get<StoredWire<{ readonly wire: Wire }>>(fnCallKey(handle))
+      if (stored === undefined) return
+      const { wire } = await this.withWire<{ readonly wire: Wire }>(fnCallKey(handle), stored)
+      if (wire.t !== "call") return
+      const entry: { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number> } = { feed: callInput(), seen: new Set() }
+      for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly wire: Wire }>>({ prefix: fnElPrefix(handle) })) {
+        const el = (await this.withWire<{ readonly wire: Wire }>(k, v)).wire
+        if (el.t !== "element") continue
+        entry.seen.add(Number(k.slice(fnElPrefix(handle).length)))
+        entry.feed.offer(el.value)
+      }
+      this.runs.set(handle, entry)
+      void this.fnLaunch(wire, entry)
+    }
+    private async fnLaunch(wire: Extract<Wire, { t: "call" }>, entry: { readonly feed: CallInput; fiber?: Fiber.Fiber<void> }): Promise<void> {
+      // (a name implemented from another definition than these actors request is not hosted: as `host` refuses it)
+      // (a functions Layer that fails to build serves nothing: the call is answered, and the next one builds again)
+      const ctx = await this.functionContext().catch((e) => { console.error("the functions Layer failed to build:", e); this.context = undefined; return undefined })
+      const svc = ctx === undefined || refusedNames.has(wire.name) ? Option.none() : Context.getOption(ctx, fnKey(wire.name))
+      if (this.runs.get(wire.handle) !== entry) return   // interrupted before it started
+      const current = () => this.runs.get(wire.handle) === entry
+      entry.fiber = Effect.runFork(Effect.flatMap(
+        Effect.exit(executeCall(Option.getOrUndefined(svc), wire, (w) => Effect.promise(() => this.fnAnswer(wire.replyTo, w, current)), (m) => { console.error(m) }, entry.feed)),
+        // its end delivered: forgotten (not when its answer could not be delivered: kept, it runs again from the alarm)
+        (exit) => Effect.promise(async () => {
+          if (!current()) return
+          this.runs.delete(wire.handle)
+          if (exit._tag === "Success") await this.serial(() => this.fnForget(wire.handle)).catch((e) => console.error(e))
+        })))
+    }
+    /** Deliver what a call answers to its caller, in order, trying again while the caller refuses it (evicted, its
+     *  storage refusing the turn: up to 40 tries, about 3 min; then the run gives up, and the alarm runs it again). */
+    private async fnAnswer(to: Address, wire: Wire, current: () => boolean): Promise<void> {
+      for (let tries = 0; ; tries++) {
+        if (!current()) return
+        try { await this.send(to, wire); return } catch (e) {
+          if (tries >= 40) throw e
+          console.error(e)
+          await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries, 7))))
+        }
+      }
+    }
+    /** A call's keys, and those of the elements kept for it, deleted. */
+    private async fnForget(handle: string): Promise<void> {
+      const k = fnCallKey(handle)
+      const stored = await this.state.storage.get<object>(k)
+      const keys = stored === undefined ? [] : [k, ...partKeysOf(k, stored)]
+      for (const [ek, v] of await this.state.storage.list<object>({ prefix: fnElPrefix(handle) })) keys.push(ek, ...partKeysOf(ek, v))
+      if (keys.length > 0) await this.commit({}, keys)
+    }
+    /** A function object's alarm: each call it keeps and does not run (lost with its memory) runs again; while any is
+     *  kept, the alarm is set again. */
+    private async fnAlarm(keys: ReadonlyArray<string>): Promise<void> {
+      this.alarming = true
+      try {
+        await this.serial(async () => { for (const k of keys) { const h = k.slice("fcall:".length); if (!this.runs.has(h)) await this.fnStart(h) } })
+      } finally { this.alarming = false }
+      if ((await this.state.storage.list({ prefix: "fcall:", limit: 1 })).size > 0) await this.alarmAtMost(Date.now() + WATCHDOG)
+    }
     private context: Promise<Context.Context<never>> | undefined
     /** The function implementations, built once per object (stateful
      *  services, such as a budget, keep their state between calls). */

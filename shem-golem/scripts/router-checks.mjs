@@ -1,0 +1,114 @@
+// Calls through the ShemHttp router, as through Http.handler (tickets 2 and 3): the caller's idempotency key reaches
+// the actor, a caller that goes away interrupts its invocation, a stream's elements arrive as they are emitted, and a
+// method that receives is sent elements while it runs. Run by test.sh: node scripts/router-checks.mjs <run>
+// Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
+import { Effect, Exit, Layer, Schema } from "effect"
+import * as Ch from "effect/Channel"
+import { Actor, Http, Idempotency, ShemProvider } from "shem"
+
+const run = Number(process.argv[2])
+const base = "http://localhost:9006/shem"
+const Keyer = Actor.define("keyer", { make: { run: Schema.Number }, methods: { go: { result: Schema.String } } })
+const Hangs = Actor.define("hangs", { make: { run: Schema.Number }, methods: { hang: { result: Schema.Number }, drip: { emits: Schema.Number }, open: { result: Schema.Number } } })
+const Slow = Actor.define("slow", { make: { run: Schema.Number }, methods: { go: { emits: Schema.Number, result: Schema.String } } })
+const env = ShemProvider.remote({ actors: [Keyer, Hangs, Slow] }).pipe(Layer.provideMerge(Http.provider(base)))
+let failed = false
+const check = async (name, f) => {
+  try { await f(); console.log(`ok - ${name}`) }
+  catch (e) { failed = true; console.log(`not ok - ${name}: ${String(e?.message ?? e).split("\n").join(" ")}`) }
+}
+const go = (effect) => Effect.runPromise(effect.pipe(Effect.provide(env)))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// the key a call's function reads is derived from the invocation's key: the same for the same header, another for
+// another, a fresh one with none, and never the header itself
+await check("router-key", async () => {
+  const k = Actor.client(Keyer)({ run })
+  const keyed = (key) => go(k.go().pipe(Idempotency.withIdempotencyKey(key)))
+  const a = [await keyed(`h-${run}`), await keyed(`h-${run}`), await keyed(`g-${run}`), await go(k.go()), await go(k.go())]
+  const wrong = []
+  if (a.some((x) => x === "failed" || x === "none" || x === `h-${run}` || x === `g-${run}`)) wrong.push(`keys read: ${JSON.stringify(a)}`)
+  if (a[0] !== a[1]) wrong.push(`one header derived two keys: ${a[0]}, ${a[1]}`)
+  if (new Set([a[0], a[2], a[3], a[4]]).size !== 4) wrong.push(`keys alike: ${JSON.stringify(a)}`)
+  if (wrong.length > 0) throw new Error(wrong.join("; "))
+})
+
+// interrupting a call aborts its request, which interrupts the invocation (the actor hears it: no longer open); the
+// router hears no disconnect of a request awaiting its answer, so its call's inbox does, within a few seconds
+const openAfter = async (ms) => { await sleep(ms); return go(Actor.client(Hangs)({ run }).open()) }
+await check("router-interrupt", async () => {
+  const h = Actor.client(Hangs)({ run })
+  const exit = await go(Effect.exit(Effect.timeout(h.hang(), "1 second")))
+  if (!Exit.isFailure(exit)) throw new Error("the call ended")
+  let open = -1
+  for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(1000)
+  if (open !== 0) throw new Error(`${open} still open 15 s after the request was aborted`)
+})
+await check("router-interrupt-stream", async () => {
+  const h = Actor.client(Hangs)({ run })
+  const seen = []
+  const exit = await go(Effect.exit(Effect.timeout(Ch.runForEach(h.drip(), (e) => Effect.sync(() => seen.push(e))), "2 seconds")))
+  if (!Exit.isFailure(exit) || seen.join() !== "1") throw new Error(`the stream saw ${JSON.stringify(seen)} and ended ${exit._tag}`)
+  let open = -1
+  for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(1000)
+  if (open !== 0) throw new Error(`${open} still open 15 s after the stream was dropped`)
+})
+
+// a stream's first element arrives before its end, three seconds later (through Http.provider, and as raw NDJSON)
+await check("router-stream-live", async () => {
+  const start = Date.now()
+  const at = []
+  const result = await go(Ch.runForEach(Actor.client(Slow)({ run }).go(), (e) => Effect.sync(() => at.push([e, Date.now() - start]))).pipe(Effect.map(() => Date.now() - start)))
+  if (at.length !== 2 || at[0][0] !== 1 || at[1][0] !== 2) throw new Error(`elements ${JSON.stringify(at)}`)
+  if (result - at[0][1] < 2000) throw new Error(`the first element came ${at[0][1]} ms in, the end ${result} ms in`)
+})
+await check("router-stream-live-ndjson", async () => {
+  const start = Date.now()
+  const r = await fetch(`${base}/slow/${encodeURIComponent(`arg:{"run":${run + 1}}`)}/go`, { method: "POST" })
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+  const lines = []
+  let rest = ""
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    const parts = (rest + value).split("\n")
+    rest = parts.pop()
+    for (const p of parts) if (p !== "") lines.push([p, Date.now() - start])
+  }
+  const text = lines.map(([l]) => l).join("|")
+  if (r.status !== 200 || text !== '{"element":1}|{"element":2}|{"result":"done"}') throw new Error(`${r.status} ${text}`)
+  if (lines[2][1] - lines[0][1] < 2000) throw new Error(`the first line came ${lines[0][1]} ms in, the end ${lines[2][1]} ms in`)
+})
+
+// a method that receives: its argument and elements as an NDJSON body, sent while it runs, each answered before the
+// next is sent (so the body and the response stream both ways at once)
+await check("router-receives", async () => {
+  const words = ["hi", "there"]
+  let answered = () => {}
+  let next = new Promise((r) => { answered = r })
+  let sent = 0
+  const body = new ReadableStream({
+    async pull(c) {
+      const line = (o) => c.enqueue(new TextEncoder().encode(JSON.stringify(o) + "\n"))
+      if (sent === 0) { line({ argument: { prefix: ">" } }); line({ element: words[0] }); sent = 1; return }
+      await next
+      next = new Promise((r) => { answered = r })
+      if (sent < words.length) line({ element: words[sent++] })
+      else { line({ element: "." }); c.close() }
+    }
+  })
+  const r = await fetch(`${base}/echoer/${encodeURIComponent(`arg:{"run":${run}}`)}/talk`, { method: "POST", body, duplex: "half", headers: { "content-type": "application/x-ndjson" }, signal: AbortSignal.timeout(60000) })
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+  const lines = []
+  let rest = ""
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    const parts = (rest + value).split("\n")
+    rest = parts.pop()
+    for (const p of parts) if (p !== "") { lines.push(p); if (p.startsWith('{"element"')) answered() }
+  }
+  const text = lines.join("|")
+  if (r.status !== 200 || text !== '{"element":">HI"}|{"element":">THERE"}|{"result":2}') throw new Error(`${r.status} ${text}`)
+})
+process.exit(failed ? 1 : 0)

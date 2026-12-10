@@ -593,12 +593,18 @@ by the elements its caller had sent it that the callee may not hold; a
 request to an actor type hosted later waits for it). A `trigger` is kept
 in the store until its actor has applied it, as a triggered request is,
 so one acknowledged before a restart is applied after it. Timers and
-actor calls sent with `triggerAt` are kept in the store too, so they fire
-after a restart (a function's, `Fn.client(F).triggerAt`, runs in this
-process). A `Store` without `ids` cannot say which actors it holds: its
-actors resume their pending requests when each is first used after the
-restart (a call, a timer's or another actor's message), not when the type
-is hosted.
+calls sent with `triggerAt`, an actor's and a function's
+(`Fn.client(F).triggerAt`), are kept in the store too, so they fire
+after a restart. A function call made with `triggerAt`, or triggered by
+an actor (`trigger.<call>`), stays in the store until it has ended, so
+one the process ended before or during runs after the restart (at least
+once, with its idempotency key). It runs through the implementation of
+its function in the new process: one built over the provider
+(`Fn.implement`, intercepted or not), registered
+(`ShemProvider.register`), or given to a host; until one is, it waits.
+A `Store` without `ids` cannot list what it holds, so Shem names each
+actor it stores in the store itself (one entry per actor, written once),
+and hosting a type resumes those actors' pending work as with any store.
 
 ```ts
 const receipt = yield* c.add.submit({ by: 5 })            // durable; data
@@ -632,7 +638,7 @@ defect and its call ends as interrupted.
 | --- | --- | --- |
 | memory, SQLite | `ShemProvider.memory`, `.persistent` | `Http.handler` |
 | Effect Cluster | `host` (`code/shem-cluster`) | its runners' `Http` routes |
-| Golem | `host` (`code/shem-golem`) | Golem's `invoke`, `stream` |
+| Golem | `host` (`code/shem-golem`) | Golem's `invoke`, `stream`, `ShemHttp` |
 | Cloudflare | `host` (`code/shem-cloudflare`) | the Worker (`Http`'s routes) |
 
 Effect programs (clients, `create`, `trigger`, `submit`, receiving
@@ -646,10 +652,12 @@ Cluster runner, the Cloudflare Worker, or the Golem app's `ShemHttp`
 router) with
 `Http.provider(url)`, a client-only provider: the ordinary client API,
 calls and streams, keys and interruption, though not `create`, receipts
-or receiving methods. Behind Golem's router, keys and interruption do
-not reach the actor, and a stream's elements come with its end; the
-Cloudflare Worker forwards both, though only keys are covered by its
-tests:
+or receiving methods. Golem's router honours keys and interruption and
+streams each element as it is emitted (it polls the call's inbox agent,
+and notices a caller gone while awaiting an answer within about three
+seconds); the Cloudflare Worker forwards keys and interruption (a
+caller's going away reaches the actor under the `enable_request_signal`
+compatibility flag, on by default from compatibility date 2026-11-17):
 
 ```ts
 const env = ShemProvider.remote({ actors: [Counter] }).pipe(
@@ -657,7 +665,14 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
 ```
 
 Golem and Cloudflare host actors for their platforms' callers, with the exit and,
-for streaming methods, the elements in order. Effect Cluster keeps every
+for streaming methods, the elements in order. Golem's router also takes a
+receiving method's argument and elements as an NDJSON body read as it
+arrives (`{"argument": ...}`, then `{"element": ...}` lines). Golem
+keeps every agent it makes, so its `host` deletes each call's helper
+agents (waiter, inbox, function worker and input, the router request's
+own) through Golem's REST API once the call ends, given `cleanup` (its
+URL and a token; `cleanupFromEnv` reads them from the environment).
+Effect Cluster keeps every
 wire as a persisted cluster message, so actors, function calls and
 timers move to another runner when theirs ends; every runner hosts the
 same actor types and functions, and a receipt whose handle was never

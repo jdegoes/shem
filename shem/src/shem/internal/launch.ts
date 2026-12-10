@@ -37,6 +37,7 @@ export interface FunctionPort { readonly send: (v: unknown) => void; readonly in
 import { LocalSystem } from "./local.js"
 import type { SystemStore } from "./local.js"
 import { mapExit } from "./host.js"
+import type { Wire } from "./host.js"
 import { callInput, callJson, executeCall, viaJson } from "./execute.js"
 import type { InvocationPort } from "./forms.js"
 import { channelCall, effectCall } from "./forms.js"
@@ -120,7 +121,7 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
     // around it by its caller; one present when the Layer was built, `Effect.provide(price)` inside a keyed region,
     // overrode every call's, so an implementation read that key instead of its invocation's, and `Policy.retry`'s
     // attempts all read it, adversarial pass 128)
-    return Layer.effect(fnKey(f.name), Effect.map(Effect.map(Effect.context<Env>(), Context.omit(IdempotencyKey)), (ctx) => ({
+    return Layer.effect(fnKey(f.name), Effect.map(Effect.map(Effect.context<Env>(), Context.omit(IdempotencyKey)), (ctx) => offered(ctx, {
       definition: f as Definition<Signature>,
       call: (argument: unknown) => {
         const c = (run as (a: unknown) => unknown)(argument)
@@ -131,6 +132,14 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
       }
     }))) as never
   }) as never
+}
+
+/** A function implementation built where a provider is: told to the provider (`implemented`), so a call of it kept
+ *  in the provider's store (`triggerFunction`) runs after a restart once the implementation is built again (ticket 1). */
+const offered = (ctx: Context.Context<never>, svc: FunctionService): FunctionService => {
+  const p = Context.getOption(ctx, ShemProvider)
+  if (Option.isSome(p)) p.value.implemented?.(svc)
+  return svc
 }
 
 // ---------------------------------------------------------------- actors
@@ -270,6 +279,13 @@ export interface Provider {
   readonly events?: Stream.Stream<ProviderEvent>
   /** Fire and forget: deliver a message now or at a time, not awaiting its result. */
   readonly trigger: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, at?: Date, key?: string) => Effect.Effect<void>
+  /** Fire and forget a function call at a time, kept with the provider's other durable work until it has run (`f`: the
+   *  implementation the caller sees, run in this process; `argument`: its JSON). A provider without it leaves
+   *  `Fn.client(F).triggerAt` to run the call in the caller's process. */
+  readonly triggerFunction?: (f: FunctionService, argument: unknown, at: Date, key: string) => Effect.Effect<void>
+  /** A function implemented in this process (an implementation Layer built over the provider): what a function call kept
+   *  by `triggerFunction` runs after a restart, if nothing registered or hosted implements its name. */
+  readonly implemented?: (f: FunctionService) => void
 }
 /** What a provider reports for each wire delivered to an actor. */
 export interface ProviderEvent {
@@ -349,13 +365,30 @@ const makeProvider = (store?: StoreService): Provider => {
   sys.observer = (e) => { PubSub.publishUnsafe(pubsub, e) }
   const hosted = new Map<string, { impl: AnyActorImpl; functions: ReadonlyMap<string, FunctionService> }>()
   const registered = new Map<string, FunctionService>()
+  // (function implementations built over this provider, by name, and the implementation each function call triggered
+  // from Effect code in this process was made through, by handle: what a call kept in the store runs, ticket 1)
+  const implementations = new Map<string, FunctionService>()
+  const triggeredWith = new Map<string, FunctionService>()
+  /** The implementation a function call runs: its actor's (hosted with it), or registered; for a call triggered from
+   *  Effect code (no actor made it), the one its caller saw, else one registered, built here, or hosted with any actor. */
+  const implementationOf = (wire: Extract<Wire, { t: "call" }>): FunctionService | undefined => {
+    const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
+    if (type !== "") return core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name)
+    const f = core.get(wire.name) ?? triggeredWith.get(wire.handle) ?? registered.get(wire.name) ?? implementations.get(wire.name)
+    if (f) return f
+    for (const h of hosted.values()) { const g = h.functions.get(wire.name); if (g) return g }
+    return undefined
+  }
+  sys.canCall = (wire) => implementationOf(wire) !== undefined
   // Function calls run here, through the implementations their actor was hosted with.
   sys.executor = (wire, answer) => {
-    const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
     // (none here: the call is still answered, interrupted, as every other provider's `executeCall` answers it)
-    const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name)
+    const f = implementationOf(wire)
+    const fromEffect = triggeredWith.delete(wire.handle)
     const input = callInput()
-    const fiber = Effect.runFork(executeCall(f, wire, (w) => Effect.sync(() => answer(w)), (m) => { sys.defect(m) }, input))
+    // (a call triggered from Effect code that fails is logged, as a triggered call run in its caller's process was)
+    const told = fromEffect ? (w: Wire) => { if (w.t === "end" && w.exit?._tag === "Failure") Effect.runFork(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)); answer(w) } : answer
+    const fiber = Effect.runFork(executeCall(f, wire, (w) => Effect.sync(() => told(w)), (m) => { sys.defect(m) }, input))
     return { send: (v) => input.offer(v), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
   }
   const portFor = (d: ActorDefinitionBase<any, any, any>, method: string, handle: string): unknown => {
@@ -383,8 +416,16 @@ const makeProvider = (store?: StoreService): Provider => {
       hosted.set(impl.definition.name, { impl, functions })
       sys.register(impl as never)
       sys.resume(impl.definition.name) // a previous process's work for this type, if any
+      sys.functionsChanged()           // (and kept function calls waiting on its type, or on a function it was given)
     }),
-    register: (f) => Effect.sync(() => { registered.set(f.definition.name, f) }),
+    register: (f) => Effect.sync(() => { registered.set(f.definition.name, f); sys.functionsChanged() }),
+    implemented: (f) => { implementations.set(f.definition.name, f); sys.functionsChanged() },
+    // kept in the store as a timer whose wire is the call, until the call has ended (with a store, it survives a restart)
+    triggerFunction: (f, argument, at, key) => Effect.sync(() => {
+      const handle = `ft-${fresh()}`
+      triggeredWith.set(handle, f)
+      try { sys.callAt(f.definition.name, argument, at.getTime(), key, handle) } catch (e) { triggeredWith.delete(handle); throw e }
+    }),
     start: (actor, how) => Effect.sync(() => {
       if (!hosted.has(actor)) throw new Error(`no implementation of ${actor} is hosted`)
       if ("create" in how) return sys.create(actor, how.create, how.definition)
@@ -812,7 +853,8 @@ export const intercept = <Sg extends Signature>(f: Fn<Sg>,
       const lazily = (argument: unknown): Call<Sg> => (streams(f as Definition<Signature>)
         ? Ch.unwrap(Effect.sync(() => svc.call(argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>))
         : Effect.suspend(() => svc.call(argument) as Effect.Effect<unknown, unknown>)) as never
-      return Context.add(ctx, key, { definition: svc.definition, call: (argument: unknown) => around(argument as Sg["argument"], lazily(argument), lazily as never) as never })
+      // (told to the provider, as `implement`'s is, after it: a kept call of it runs intercepted after a restart)
+      return Context.add(ctx, key, offered(ctx as Context.Context<never>, { definition: svc.definition, call: (argument: unknown) => around(argument as Sg["argument"], lazily(argument), lazily as never) as never }))
     })).pipe(Layer.provide(implementation)) as never
 /** What a client knows of what it calls: its Schemas and description, enough to describe it to a model as a
  *  tool (decision 340). */
@@ -846,7 +888,8 @@ export const oneValueClient = (what: string, call: (argument?: unknown) => Effec
  *  pass 102). */
 const whenOf = (what: string, at: unknown): Effect.Effect<void> =>
   at instanceof Date && !Number.isNaN(at.getTime()) ? Effect.void : Effect.die(new Error(`${what}.triggerAt: ${at instanceof Date ? "an Invalid Date" : String(at)} is not a time`))
-/** The client of function `f`, a value: `const price = Fn.client(Price)`. Its calls require `Fn.Available<F>`. */
+/** The client of function `f`, a value: `const price = Fn.client(Price)`. Its calls require `Fn.Available<F>`. Its
+ *  `triggerAt` is kept by a provider that keeps durable work (memory and SQLite), else run in this process. */
 // (and a choice of definitions, `c ? F : G`: an invariant `Fn<Sg>` infers `Sg` from its first member alone, so the
 // second signature was refused; it reads the definition's own type, as `Call.handled` does, adversarial pass 108)
 export const fnClient: {
@@ -883,5 +926,17 @@ export const fnClient: {
     ? Ch.unwrap(Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => noEndOfInput(Ch.provideService(start(svc, argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, k ?? fresh()))))))
     : Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.suspend(() => Effect.provideService(start(svc, argument) as Effect.Effect<unknown, unknown>, IdempotencyKey, k ?? fresh()))))
   const description = (f as { description?: string }).description
-  return (streams(f as Definition<Signature>) ? Object.assign(call, { schemas: sc, description }) : oneValueClient(String(f.name), call as never, sc, description)) as never
+  if (streams(f as Definition<Signature>)) return Object.assign(call, { schemas: sc, description }) as never
+  const client = oneValueClient(String(f.name), call as never, sc, description) as { triggerAt: (at: Date, argument?: unknown) => Effect.Effect<void, never, unknown> }
+  const inProcess = client.triggerAt
+  // `triggerAt` kept by the provider where it keeps durable work (memory and SQLite: a timer in its store, until the call
+  // has ended), so a restart before its time runs it after (ticket 1: it ran in the caller's process, and a restart lost
+  // it); the argument encoded now, with the caller's key (or a fresh one, fixed now); elsewhere, run in this process
+  client.triggerAt = (at, argument) => Effect.andThen(whenOf(String(f.name), at), Effect.flatMap(Effect.serviceOption(ShemProvider), (p) => {
+    const keep = Option.isSome(p) ? p.value.triggerFunction : undefined
+    if (keep === undefined) return inProcess(at, argument)
+    return Effect.flatMap(service, (svc) => Effect.flatMap(Effect.service(IdempotencyKey), (k) =>
+      Effect.suspend(() => keep(svc, toJson(sc.argument, argument), at, k ?? fresh()))))
+  }))
+  return client as never
 }

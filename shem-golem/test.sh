@@ -151,4 +151,27 @@ lk=$(node -e 'console.log(encodeURIComponent("arg:"+JSON.stringify({name:"L"+pro
 lw=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -d '{"path":"a.md","content":"long"}' "http://localhost:9006/shem/workspace/$lk/write")
 lr=$(curl -s -m 60 -X POST -d '{"path":"a.md"}' "http://localhost:9006/shem/workspace/$lk/read")
 if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "not ok - long-key-http: $lw $lr"; fail=1; fi
+# through the router as through Http.handler (tickets 2, 3): the caller's idempotency key reaches the actor, a caller
+# that goes away interrupts its invocation, a stream's elements arrive as they are emitted, a method that receives is
+# sent elements while it runs
+rc=$(node scripts/router-checks.mjs "$run" 2>&1) || fail=1
+echo "$rc"
+# each call's helper agents are deleted once it ends (ticket 10): a waiter, a function's worker and input agents (a
+# receiving function's too), an inbox read by a waiter, by the router, and one whose router's caller went away
+comp=$(golem component get shemgolem:effect-main --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).componentId))') || true
+uuid='[0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}'
+wk="arg:{\"run\":$run}"; wkp="arg%3A%7B%22run%22%3A$run%7D"
+fh=$(golem agent invoke -L "ShemCall(\"$run-whom-fn\")" invoke whom "$wk" fn '' 2>&1 | tail -1 | grep -o "$uuid" | head -1) || true
+hh=$(golem agent invoke -L "ShemCall(\"$run-whom-hears\")" invoke whom "$wk" hears '' 2>&1 | tail -1 | grep -o "$uuid" | head -1) || true
+mh=$(golem agent invoke -L "ShemCall(\"$run-whom-me\")" stream whom "$wk" me '' 2>&1 | grep -o "ext-$uuid" | head -1) || true
+rh=$(curl -s -m 30 -X POST "http://localhost:9006/shem/whom/$wkp/me" | grep -o "[a-z]*-$uuid" | head -1) || true
+gh=$(curl -s -m 3 -X POST "http://localhost:9006/shem/whom/$wkp/wait" | grep -o "[a-z]*-$uuid" | head -1) || true
+# (each agent found is checked; a handle not found is a failure too)
+helpers=("ShemCall(\"$run-whom-fn\")" "ShemCall(\"$run-whom-hears\")" "ShemCall(\"$run-whom-me\")")
+for h in "$fh" "$hh"; do if [[ -n "$h" ]]; then helpers+=("ShemFunction(\"$h\")" "ShemFunctionInput(\"$h\")"); fi; done
+for h in "$mh" "$rh" "$gh"; do if [[ -n "$h" ]]; then helpers+=("ShemInbox(\"$h\")"); fi; done
+missing=""; for v in comp fh hh mh rh gh; do if [[ -z "${!v}" ]]; then missing+=" $v"; fi; done
+gone=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "${helpers[@]}" 2>&1) || true
+if [[ -z "$missing" && "$gone" != *left* && "$gone" == *gone* ]]; then echo "ok - helpers-deleted"
+else echo "not ok - helpers-deleted:${missing:+ no handle for$missing;} $(echo "$gone" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
 exit $fail

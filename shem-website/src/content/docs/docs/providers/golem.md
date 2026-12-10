@@ -29,6 +29,8 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | a timer (`Timer.Sleep`) | a scheduled `deliver` (ties kept in order) |
 | a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
 | a streaming method, from outside | `ShemCall.stream`, live |
+| a call through the HTTP router | a promise, and a `ShemInbox` agent it polls |
+| a helper agent whose call ended | deleted through Golem's REST API |
 | `Budget` | quota tokens |
 | an actor in another component | the same agent shape, reached by name |
 | recovery, retries | Golem's own |
@@ -43,6 +45,7 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | `functions` | a Layer implementing every function the actors call |
 | `scope` | this component's name among several hosting Shem |
 | `http` | a mount path (say `/shem`) for an HTTP router |
+| `cleanup` | Golem's REST API (URL and token), to delete helper agents |
 
 `host`'s types check that `functions` implements every function the
 actors call and needs at most Golem's host services. Actors they create may
@@ -70,11 +73,57 @@ HTTP routes (`POST /shem/<actor>/<key>/<method>`). Deploy it in
 `golem.yaml`. Effect code anywhere then calls the actors through
 `Http.provider(url)`.
 
-:::caution[Through the router]
-A durable agent's stream does not pass to the router, so a streaming
-method's elements arrive with its end. Outside callers cannot pass their
-own idempotency key, interrupt, or send elements.
-:::
+The router answers as `Http.handler` does:
+
+- An `Idempotency-Key` header becomes the invocation's key.
+- A streaming method's elements arrive as NDJSON, each as it is emitted.
+  A durable agent's stream does not pass to a router, so the router polls
+  the call's inbox agent for them.
+- A caller that goes away interrupts the invocation. A dropped stream
+  interrupts it at once. A request awaiting its answer ends without
+  telling the router, so the call's inbox notices that the router stopped
+  polling, and interrupts the invocation within about three seconds.
+- A method that receives takes an NDJSON body, read as it arrives: a
+  first line `{"argument": ...}` (left out when there is none), then a
+  line `{"element": ...}` for each element. Send it streamed, with
+  `content-type: application/x-ndjson`, and read the response at the
+  same time.
+
+```sh
+curl -N -H 'content-type: application/x-ndjson' --data-binary @- \
+  "http://localhost:9006/shem/echoer/arg%3A%7B%22run%22%3A1%7D/talk" <<'EOF'
+{"argument": {"prefix": ">"}}
+{"element": "hi"}
+{"element": "."}
+EOF
+# {"element":">HI"}
+# {"result":1}
+```
+
+## Deleting helper agents
+
+Each call leaves Golem agents behind: its `ShemCall` waiter, its
+`ShemInbox`, a function call's `ShemFunction` worker and
+`ShemFunctionInput` agent, and each router request's own agent (Golem
+keeps a record of an ephemeral agent too). Golem has no host call that
+deletes an agent, so `host` deletes them through Golem's REST API,
+given `cleanup`:
+
+```ts
+import { cleanupFromEnv, host } from "./shem-golem.js"
+
+host({ actors: [counter, desk], functions: price, cleanup: cleanupFromEnv })
+```
+
+`cleanup` is a function giving the API's URL and a token. It runs when
+a helper is deleted, not at module load. `cleanupFromEnv` reads
+`SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN`, which `golem.yaml`
+sets per component: the token from a secret, or, on a local server, its
+well-known local admin token, which is public.
+
+A `ShemReaper` agent deletes each call's helpers about two seconds after
+the call ends, once their last invocation has returned, and then deletes
+itself. Without `cleanup`, helper agents stay.
 
 ## Permission cards
 
@@ -115,7 +164,7 @@ Every Shem actor agent has the same shape, so a component reaches actors
 hosted by another by name, and ids stay location transparent. Each
 component names its helper agents with a `scope`:
 `host({ actors, scope: "other" })` gives `ShemOtherCall`,
-`ShemOtherFunction` and `ShemOtherInbox`.
+`ShemOtherFunction`, `ShemOtherInbox` and `ShemOtherReaper`.
 
 ## Workspaces and harnesses
 
@@ -136,7 +185,10 @@ says which.
   agent keyed by the key's SHA-256.
 - A receiving function polls its input agent every 50 ms while elements
   arrive, backing off to once a second.
-- Each call leaves its helper agents behind; nothing deletes them yet.
+- Helper agents are deleted only through Golem's REST API, so `host`
+  needs `cleanup`: a URL and a token.
+- A router's caller that goes away while awaiting an answer is noticed
+  within about three seconds, by the call's inbox agent.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
 
 ## See also

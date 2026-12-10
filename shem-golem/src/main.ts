@@ -1,7 +1,7 @@
 import { Layer } from "effect"
 import { Model } from "shem"
-import { budget, host } from "./shem-golem.js"
-import { charge, gateCheck, gateShow, price, upper } from "./app.js"
+import { budget, cleanupFromEnv, host } from "./shem-golem.js"
+import { charge, gateCheck, gateShow, keyOf, price, upper, whoAmI, whoHears } from "./app.js"
 import { mainActors } from "./actors.js"
 
 /** The harnesses' model: scripted (a streaming function, run in worker
@@ -10,5 +10,6 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
   ? (a.messages.some((m) => m.role === "tool") ? { text: "noted" } : { text: "", calls: [{ id: "n1", name: "write", params: { path: "note.md", content: "from the scribe" } }] })
   : { text: `heard: ${a.messages.length}` })
 
-// http: Http.handler's routes at /shem, so Effect code elsewhere reaches these actors with Http.provider
-host({ actors: mainActors, functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow), http: "/shem" })
+// http: Http.handler's routes at /shem, so Effect code elsewhere reaches these actors with Http.provider;
+// cleanup: Golem's REST API from the environment (golem.yaml), so each call's helper agents are deleted
+host({ actors: mainActors, functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears), http: "/shem", cleanup: cleanupFromEnv })

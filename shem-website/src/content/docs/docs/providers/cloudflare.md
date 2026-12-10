@@ -28,23 +28,32 @@ Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 | the actor's state and routes | the object's storage, every wire |
 | a request to another actor | a fetch to its object, sent outside the lock |
 | a timer (`Timer.Sleep`) | the object's alarm (a stored list of due wires) |
-| a function call | run in the calling actor's object, answering it |
+| a function call | run in the caller's function object, answering it |
 | a call from outside | the Worker's `POST /call`, waiting in the object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
-| recovery | a restored object re-runs unanswered function calls |
-| function implementations | built once per object |
+| sends not yet gone | stored with the snapshot; an alarm sends them |
+| recovery | a function object re-runs the calls it lost |
+| function implementations | built once per function object |
 
 ## Sends and recovery
 
 Sends happen after the actor's one-wire-at-a-time lock is released, so two
 actors calling each other do not deadlock. What a wire sends (its timers,
-and its numbered sends to other actors) is stored with its snapshot in one
-write. An object evicted before they went sends them again when restored,
-and the receiver applies each once.
+and its numbered sends to other objects) is stored with its snapshot in one
+write, and the object's alarm is set to go off within a second unless it
+is due sooner. An object evicted before its sends went sends them from that
+alarm, without waiting for another wire, and the receiver applies each
+once.
 
-A function call runs in the calling actor's object. A restored object
-re-runs an unanswered call from the start, at least once, with the same
-idempotency key.
+Function calls run outside their caller: each actor's calls run in a
+Durable Object of their own, its function object (named `shem.fn/` and a
+digest of the actor's name), which keeps a call, and the elements its
+caller sends it, until the call's end is delivered. A long call outlives
+an eviction of its caller's object; its answer wakes the caller, restored.
+A function object evicted mid-call re-runs the call from the start, from
+its alarm or when the restored caller asks again: at least once, with the
+same idempotency key. Each function object builds the `functions` Layer
+once, so a stateful service is shared by one actor's calls.
 
 ## Hosting
 
@@ -80,9 +89,12 @@ answers 400 for a body, argument or key that does not decode and 404 for
 an unknown actor, method or created actor. Functions are not served at `/fn/<name>`.
 
 A caller that cancels the body or aborts the request interrupts the
-invocation. That is implemented but unproven: Miniflare does not deliver
-the abort, and a deployed Worker sees a client's disconnect only with the
-`enable_request_signal` compatibility flag.
+invocation, on both forms, for methods that answer once and streaming ones.
+The runtime delivers the abort under the `enable_request_signal`
+compatibility flag, on by default from compatibility date 2026-11-17: the
+Worker's request signal fires when its client disconnects, and the
+object's when the Worker's fetch of it is aborted. With an earlier date,
+add the flag, or a caller's going away leaves the invocation running.
 
 ## Workspaces and harnesses
 
@@ -97,10 +109,6 @@ Some of these are platform limits, which stay; the rest are bugs being
 fixed. [What differs between providers](/docs/providers/#what-differs-between-providers)
 says which.
 
-- Function calls run in the calling actor's object, so a long call cannot
-  outlive it.
-- An evicted object sends its stored outbox again when a wire, or its
-  alarm, next wakes it, not at once.
 - A snapshot, or a large wire, is stored in chunks of at most 60,000
   characters; a write the storage still refuses drops the wire, and its
   caller hears interruption.

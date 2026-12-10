@@ -17,7 +17,7 @@ refused("names-kebab: abc and ABC", ["abc", "ABC"])
 refused("names-kebab: abc and a-b-c", ["abc", "a-b-c"])
 // (a digit keeps the case of the letter before it: `ShemA1B` and `ShemA1b` are one name to Golem, decision 267)
 refused("names-kebab-digit: a1-b and a1b", ["a1-b", "a1b"])
-for (const helper of ["call", "function", "inbox", "function-input", "http"]) refused(`names-helper: ${helper}`, [helper])
+for (const helper of ["call", "function", "inbox", "function-input", "reaper", "http"]) refused(`names-helper: ${helper}`, [helper])
 refused("names-helper: other-call under scope other", ["other-call"], "other")
 try { (host as (o: unknown) => unknown)({ actors: ["counter", "my-x", "myx"].map(mk) }); console.log("ok - names-distinct: distinct names are hosted") }
 catch (e) { failed = true; console.log(`not ok - names-distinct: ${String(e)}`) }

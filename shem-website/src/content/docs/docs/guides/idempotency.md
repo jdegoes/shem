@@ -72,8 +72,8 @@ A key travels as the `Idempotency-Key` header:
   `idempotency-key` among the headers you configure is dropped, because
   each call's own key goes there.
 
-The Cloudflare Worker honors the header too. Behind Golem's router, keys
-do not reach the actor. See [HTTP](/docs/guides/http/).
+The Cloudflare Worker and Golem's router honor the header too. See
+[HTTP](/docs/guides/http/).
 
 ## Valid keys
 

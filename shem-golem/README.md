@@ -18,6 +18,8 @@ so (see `src/shem-golem.ts` and decision 145):
 | a timer (`Timer.Sleep`) | a scheduled `deliver` (ties kept in order) |
 | a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
 | a streaming method, from outside | `ShemCall.stream`, live |
+| a call through the HTTP router | a promise, and a `ShemInbox` it polls |
+| a helper agent whose call ended | deleted through Golem's REST API |
 | `Budget` | quota tokens (`budget`: reserve, then commit) |
 | an actor in another component | the same agent shape, reached by name |
 | recovery, retries | Golem's own |
@@ -189,9 +191,46 @@ component loads. This
 app deploys it at `localhost:9006` (`httpApi` in `golem.yaml`). Effect
 code anywhere then calls these actors with Shem's client API through
 `Http.provider("http://localhost:9006/shem")`; the `http-client` check
-runs `scripts/http-client.mjs` against it. A streaming method's elements
-come with its end there: Golem does not pass a durable agent's stream to
-an ephemeral router (`golem agent invoke ... stream` is live).
+runs `scripts/http-client.mjs` against it.
+
+The router sends each invocation itself, as `Http.handler` does
+(`scripts/router-checks.mjs`, run by `test.sh`):
+
+- An `Idempotency-Key` header becomes the invocation's key (`router-key`).
+- Its end completes a Golem promise the router awaits; its elements go to
+  a `ShemInbox` agent the router polls (every 25 ms while they arrive,
+  backing off to 250 ms), written as NDJSON lines as they come
+  (`router-stream-live`, `router-stream-live-ndjson`). Golem does not
+  pass a durable agent's stream to a router, but the router itself
+  streams both ways (probed).
+- A caller that goes away interrupts the invocation: a dropped stream at
+  once; a request awaiting its answer ends the router's invocation
+  without a finalizer, so each poll tells the inbox the caller is there,
+  and after three seconds without one the inbox interrupts the invocation
+  (`router-interrupt`, `router-interrupt-stream`).
+- A method that receives takes an NDJSON body read as it arrives: a first
+  line `{"argument": ...}` (left out for none), then `{"element": ...}`
+  lines, sent to the invocation in order (`router-receives`, which sends
+  each element only after the previous one's answer).
+
+## Deleting helper agents
+
+Each call makes Golem agents: a `ShemCall` waiter, a `ShemInbox`, a
+function call's `ShemFunction` and `ShemFunctionInput`, and each router
+request's own ephemeral agent (`ShemHttp()[phantom]`: Golem keeps an
+ephemeral agent's record too). Golem has no host call that deletes an
+agent, so `host({ ..., cleanup })` deletes them through Golem's REST API
+(`DELETE /v1/components/{id}/workers/{agent}`), given its URL and a token;
+`cleanupFromEnv` reads `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN`,
+which this app's `golem.yaml` sets per component to the local server and
+its well-known local admin token (public; elsewhere, a token from a
+secret). An ephemeral `ShemReaper` agent does each deletion two seconds
+after the call ends, once the helper's last invocation has returned, then
+deletes itself. The worker has itself and its input agent deleted once it
+has answered; the waiter, itself and its inbox; the router, its own agent
+(when its request's scope closes) and its inbox (when it has the end; its
+caller gone, once the invocation is interrupted). The `helpers-deleted`
+check (`scripts/helpers-gone.mjs`) asks the REST API for each.
 
 ## Behaviour worth knowing
 
@@ -209,16 +248,18 @@ an ephemeral router (`golem agent invoke ... stream` is live).
   sent again, after a restart; an outside caller reads its inbox only
   after the end, behind the pushes that preceded it. An element pushed
   to a call's input or inbox agent after the end stays in that agent's
-  state, unread.
+  state, unread; one arriving after the agent is deleted would make it
+  again (Golem makes an agent at its first invocation), which is why
+  deletions wait until the call's last wires are in.
 - Keys from outside are respelled canonically, using the definition for
   actor types hosted here and the key's JSON for types hosted by
   another component.
 
 ## Not yet
 
-- Outside callers (`invoke`, `stream`, and the `ShemHttp` router) cannot
-  pass their own idempotency key, interrupt, or send elements; a bad key
-  or argument is answered as `{"error": ...}` (400 from the router, which
+- Golem's CLI callers (`ShemCall`'s `invoke` and `stream`) cannot pass
+  their own idempotency key, interrupt, or send elements (the router can);
+  a bad key or argument is answered as `{"error": ...}` (400 from the router, which
   also answers 405 and 404 as `Http.handler` does: the `http-statuses`
   check). The router checks method, argument and key only for actor types
   its component hosts, and cannot tell whether a created id exists: for
@@ -229,7 +270,8 @@ an ephemeral router (`golem agent invoke ... stream` is live).
   `counter` and `Counter`, `my-x` and `myX`, and `abc`, `ABC` and `a-b-c`
   are each one name. `host` refuses them in one component, and refuses an
   actor type whose agent name is a helper agent's (`call`, `function`,
-  `inbox`, `function-input`, `http`; `other-call` under `scope: "other"`).
+  `inbox`, `function-input`, `reaper`, `http`; `other-call` under
+  `scope: "other"`).
   The router answers 404 for a name it does not serve whose agent name is
   a hosted type's or a helper's. `scripts/names-check.ts` checks these
   when `test.sh` runs, before deploying. Across components, nothing checks.
@@ -240,5 +282,3 @@ an ephemeral router (`golem agent invoke ... stream` is live).
   its state. Shorter keys are agent keys as they are (the `long-key` checks).
   A wire Golem still refuses is logged and dropped, and an invocation it
   carried ends interrupted, rather than trapping the agent that sent it.
-- Each call leaves its helper agents (`ShemFunction`, `ShemFunctionInput`,
-  `ShemCall`, `ShemInbox`) behind; nothing deletes them yet.

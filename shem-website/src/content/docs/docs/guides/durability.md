@@ -48,15 +48,18 @@ may run more than once. Give side effects an idempotency key; see
 A `trigger` is kept in the store until its actor has applied it, so one
 acknowledged before a restart is applied after it.
 
-Timers (`Timer.Sleep`) and `triggerAt` calls (`c.add.triggerAt(...)`)
+Timers (`Timer.Sleep`) and `triggerAt` calls, to actors
+(`c.add.triggerAt(...)`) and to functions (`Fn.client(F).triggerAt(...)`),
 are kept in the store, so they fire after a restart. A recurring schedule
 built from `Timer.Sleep` therefore survives restarts; see
 [Patterns](/docs/guides/patterns/).
 
-:::caution[Scheduled function calls]
-A function's `triggerAt` call, `Fn.client(F).triggerAt`, runs in this process.
-It is not kept in the store.
-:::
+A function call sent with `triggerAt`, or triggered by an actor, stays in
+the store until it has ended. One the process ended before or during runs
+after the restart, at least once, with its idempotency key. It runs
+through the function's implementation in the new process (built with
+`Fn.implement`, registered, or given to a host) and waits until there is
+one.
 
 ## Keeping an actor's id
 
@@ -104,9 +107,9 @@ ends interrupted.
 | `ShemProvider.memoryStore` | in memory, for tests |
 
 :::note[Stores without ids]
-A `Store` that cannot list the actors it holds resumes each actor's
-pending requests when the actor is first used after the restart (a call,
-a timer, or another actor's message), not when its type is hosted.
+A `Store` without `ids` cannot list what it holds, so Shem keeps its own
+list of the actors in it, one entry per actor. Hosting an actor type
+resumes their pending work, as with any store.
 :::
 
 ## Limits

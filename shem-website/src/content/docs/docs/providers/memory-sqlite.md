@@ -78,17 +78,12 @@ as its clients, or an `Http.handler` built from it, are used.
 
 ## Limits
 
-Some of these are platform limits, which stay; the rest are bugs being
-fixed. [What differs between providers](/docs/providers/#what-differs-between-providers)
-says which.
+One, a platform limit, which stays;
+[What differs between providers](/docs/providers/#what-differs-between-providers)
+lists every difference.
 
 - One process. For several processes sharing actors, use
   [Effect Cluster](/docs/providers/cluster/).
-- A function's `triggerAt` call, `Fn.client(F).triggerAt`, runs in this
-  process and is not kept in the store.
-- A `Store` that cannot list the actors it holds resumes each actor's
-  pending requests when the actor is first used after a restart, not when
-  its type is hosted.
 
 :::tip[Tests]
 Start with `ShemProvider.memory` and `Model.scripted` for harnesses. When

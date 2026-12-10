@@ -26,7 +26,8 @@ const INIT = "shem-init:"
 export interface SystemStore {
   readonly save: (id: string, snapshot: string) => void
   readonly load: (id: string) => string | undefined
-  /** The ids stored (for recovery). */
+  /** The ids stored (for recovery). Optional: without it the system names each actor it stores in entries of its own
+   *  (`~actor/0`, `~actor/1`, ...), so recovery finds them all the same. */
   readonly ids?: () => ReadonlyArray<string>
   /** Client records of submitted invocations (for receipts). */
   readonly saveClients?: (json: string) => void
@@ -61,6 +62,11 @@ const TRIGGERED = "~triggered"
  *  104: the one entry holding them all was rewritten whole at each send and each delivery, O(n^2) bytes). */
 const TIMER = "~timer/"
 const TRIGGERED_PREFIX = "~triggered/"
+/** The prefix of the entries naming the actors a store that cannot list its ids holds, one actor each, numbered from 0
+ *  with no gaps (`~actor/0`, `~actor/1`, ...): written once per actor, before its first snapshot or its creation's
+ *  record, so a restart finds every stored actor and resumes its pending work when its type is hosted (ticket 6:
+ *  without them such a store's actors resumed only when each was next used). */
+const ACTOR_INDEX = "~actor/"
 interface Timer { readonly id: string; readonly at: number; readonly to: Address; readonly wire: Wire }
 
 /** What is stored for an actor: its host's snapshot, and the system's bookkeeping beside it (adversarial pass 107). */
@@ -96,10 +102,22 @@ export class LocalSystem {
   defect(message: string): void { this.defects.push(message); Effect.runFork(Effect.logError(message)) }
   private draining = false
   executor?: Executor
+  /** Whether a function call can run here now (an implementation of it is known): a call kept in the store waits for one
+   *  rather than ending, so a restart that has not built the function's implementation yet does not lose it. */
+  canCall?: (wire: Extract<Wire, { t: "call" }>) => boolean
   /** Observes every wire delivered to an actor (the provider's event stream). */
   observer?: (event: { readonly actor: string; readonly wire: Wire["t"]; readonly handle?: string; readonly method?: string }) => void
 
   constructor(readonly store?: SystemStore) {
+    // (a store that cannot list its ids: the actors it holds, from their index entries; each entry is written once and
+    // never removed, so the first missing number ends the list)
+    if (store && store.ids === undefined) {
+      for (let i = 0; ; i++) {
+        const k = store.load(ACTOR_INDEX + i)
+        if (k === undefined || k === "") { this.nextIndex = i; break }
+        this.indexed.add(k)
+      }
+    }
     const saved = store?.loadClients?.()
     if (saved) for (const [h, r] of JSON.parse(saved) as Array<[string, ClientRecord]>) {
       this.clients.set(h, r)
@@ -149,6 +167,17 @@ export class LocalSystem {
   }
   /** Timers and triggered requests are kept one entry each (the store can list its ids, so a restart finds them). */
   private get perKey(): boolean { return this.store?.ids !== undefined }
+  /** The actors a store that cannot list its ids holds (from its `~actor/` entries), and the next entry's number. */
+  private readonly indexed = new Set<string>()
+  private nextIndex = 0
+  /** Name an actor in the store's index, once (a store that cannot list its ids), before anything of it is stored: a
+   *  write the store refuses throws, refusing what would have stored the actor. */
+  private index(k: string): void {
+    if (this.stopped || !this.store || this.perKey || this.indexed.has(k)) return
+    this.store.save(ACTOR_INDEX + this.nextIndex, k)
+    this.nextIndex++
+    this.indexed.add(k)
+  }
   /** Remove an entry of the store (or save it empty, for a store that cannot remove); for `~timers` and `~triggered`,
    *  the one entry of a store that cannot list its ids, rewrite it as memory holds it. */
   private drop(key: string): void {
@@ -240,6 +269,7 @@ export class LocalSystem {
     if (this.dropRetry !== undefined) { clearTimeout(this.dropRetry); this.dropRetry = undefined }
     if (this.clientsRetry !== undefined) { clearTimeout(this.clientsRetry); this.clientsRetry = undefined }
     this.blocked.clear()
+    this.parkedCalls.length = 0
     for (const port of this.functionPorts.values()) port.interrupt()
     this.functionPorts.clear()
     this.queue.length = 0
@@ -259,6 +289,14 @@ export class LocalSystem {
   invokeAt(d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, at: number, key: string = fresh()): void {
     const m = methodOf(d, method)
     this.schedule({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle: `t-${fresh()}`, method, argument: encode(m.schemas.argument, argument), key, replyTo: { kind: "void" } }, at)
+  }
+
+  /** Call a function at a time, durably (fire and forget, from Effect code; `argument` its JSON): a timer whose wire is
+   *  the call, kept in the store until the call has ended, so a restart before then runs it (ticket 1: it ran in the
+   *  caller's process, and a restart before its time lost it). */
+  callAt(name: string, argument: unknown, at: number, key: string, handle: string = `ft-${fresh()}`): void {
+    if (this.stopped) { this.defect(`a triggerAt of ${name} after its provider stopped (its Layer's scope closed): keep the provider's Layer for as long as its clients are used`); return }
+    this.schedule({ kind: "function", name }, { t: "call", handle, name, argument, key, replyTo: { kind: "void" } }, at)
   }
 
   private readonly transport: Transport = {
@@ -312,8 +350,9 @@ export class LocalSystem {
       if (wire.t === "end" && !wire.toCaller) { const hd = wire.handle; later(undefined, () => { this.got.delete(hd) }) }
       // a created actor's init is recorded in the store inside its creator's turn, before its snapshot
       if (wire.t === "init" && to.kind === "actor") {
-        const k = INIT + keyOf({ actor: to.actor, key: to.key } as ActorId<string>)
-        return later(() => { if (!this.stopped) { this.store?.save(k, JSON.stringify({ argument: wire.argument })); held?.undo.push(k) } }, () => { this.queue.push([to, wire]) })
+        const ak = keyOf({ actor: to.actor, key: to.key } as ActorId<string>)
+        const k = INIT + ak
+        return later(() => { if (!this.stopped) { this.index(ak); this.store?.save(k, JSON.stringify({ argument: wire.argument })); held?.undo.push(k) } }, () => { this.queue.push([to, wire]) })
       }
       // a triggered request (no caller waits on it, so no recovery re-sends it) is kept in the store, inside its
       // sender's turn, until its actor has applied it: a crash between the sender's snapshot and the receiver's lost
@@ -323,7 +362,12 @@ export class LocalSystem {
       // request, so nothing else sends it again, and a crash between the caller's snapshot and the send left the callee
       // serving it for ever, adversarial pass 110; sent again, an end of an invocation the callee no longer serves is
       // ignored)
-      if (((wire.t === "invoke" && wire.replyTo.kind === "void") || (wire.t === "end" && !wire.toCaller)) && to.kind === "actor" && this.store) {
+      // (and a function call an actor triggers, no caller waiting on it: kept until the call has ended, so one the process
+      // ended before running, or while running, runs after the restart, at least once, with its key; only queued, it was
+      // lost, ticket 1)
+      const keptForActor = ((wire.t === "invoke" && wire.replyTo.kind === "void") || (wire.t === "end" && !wire.toCaller)) && to.kind === "actor"
+      const keptCall = wire.t === "call" && wire.replyTo.kind === "void" && to.kind === "function"
+      if ((keptForActor || keptCall) && this.store) {
         const id = fresh()
         const store = this.store
         return later(() => {
@@ -415,9 +459,10 @@ export class LocalSystem {
       // the timer's entry was removed, or set in a turn whose snapshot never was): dropped, not kept until it falls
       // due (adversarial pass 108)
       for (const t of [...this.timers.values()]) if (t.wire.t === "end" && t.wire.toCaller && t.to.kind === "actor" && t.to.actor === id.actor && t.to.key === id.key && !h.waits(t.wire.handle)) this.transport.cancel!(t.to, t.wire.handle)
-      // a store that cannot list its ids: `resume` found no actor as the system started, so an actor's pending requests
-      // are re-sent as it is first restored in this process (at least once, as `resume` does; left, a function call
-      // running when the process ended was never answered, and its invocation waited for ever, adversarial pass 110)
+      // a store that cannot list its ids: an actor's pending requests are re-sent as it is first restored in this
+      // process (at least once, as `resume` does; left, a function call running when the process ended was never
+      // answered, and its invocation waited for ever, adversarial pass 110); `resume` restores every actor the store's
+      // index names when its type is hosted (ticket 6), and an actor stored before the index, when it is first used
       if (this.store?.ids === undefined && !this.resumed.has(k)) {
         this.resumed.add(k)
         const holding = this.holding, current = this.current
@@ -505,6 +550,7 @@ export class LocalSystem {
     // adversarial pass 113; one it no longer serves, with nothing left to send, goes)
     for (const [hd, e] of this.toClients) if (e.callee === k && e.wires.length === 0 && !h.serves(hd)) this.toClients.delete(hd)
     const toClients = Object.fromEntries([...this.toClients].filter(([, e]) => e.callee === k && (e.wires.length > 0 || e.base > 0)).map(([hd, e]) => [hd, { base: e.base, wires: e.wires }]))
+    this.index(k)
     this.store.save(k, JSON.stringify({ ...snap,
       ...(Object.keys(got).length > 0 ? { got } : {}), ...(Object.keys(emitted).length > 0 ? { emitted } : {}),
       ...(Object.keys(sent).length > 0 ? { sent } : {}), ...(Object.keys(gotIn).length > 0 ? { gotIn } : {}),
@@ -577,7 +623,9 @@ export class LocalSystem {
     this.burstNow = Date.now()
     try {
       let delivered = 0
-      while (this.queue.length > 0) {
+      // (and none once the system has stopped, even one a turn saved during this drain sends: a stopped provider
+      // delivers nothing more, so its store's next owner has the work)
+      while (this.queue.length > 0 && !this.stopped) {
         // a long burst yields to the event loop (and says so), rather than starving it
         if (++delivered > 100_000) { this.defect("100000 deliveries without a pause: continuing later"); setTimeout(() => this.run(), 0); break }
         const [to, wire, timer] = this.queue.shift()!
@@ -586,13 +634,7 @@ export class LocalSystem {
         let parked = false
         try { parked = this.deliver(to, wire, timer) } catch (e) { this.defect(`delivering ${wire.t} to ${JSON.stringify(to)}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`) }
         // (a fired timer, or a triggered request, leaves the store once its wire is applied, its receiver saved)
-        if (timer !== undefined && !parked) {
-          // (a store refusing the rewrite of the one entry is a defect here, never an exception out of a timer's callback)
-          try {
-            if (this.firing.delete(timer)) this.drop(this.perKey ? TIMER + timer : TIMERS)
-            else if (this.triggered.delete(timer)) this.drop(this.perKey ? TRIGGERED_PREFIX + timer : TRIGGERED)
-          } catch (e) { this.defect(`removing ${timer} from the store: ${e instanceof Error ? e.message : String(e)}`) }
-        }
+        if (timer !== undefined && !parked) this.release(timer)
         // (a delivery that took real time moves the burst's clock on: what is set after it counts from now)
         const after = Date.now()
         if (after - (this.burstNow ?? began) > SLOW_DELIVERY) this.burstNow = after
@@ -600,6 +642,25 @@ export class LocalSystem {
     } finally { this.draining = false; this.burstNow = undefined }
     this.notify()
   }
+  /** A fired timer, or a triggered request, applied: it leaves memory and the store. */
+  private release(id: string): void {
+    // (a store refusing the rewrite of the one entry is a defect here, never an exception out of a timer's callback)
+    try {
+      if (this.firing.delete(id)) this.drop(this.perKey ? TIMER + id : TIMERS)
+      else if (this.triggered.delete(id)) this.drop(this.perKey ? TRIGGERED_PREFIX + id : TRIGGERED)
+    } catch (e) { this.defect(`removing ${id} from the store: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+  /** Function calls kept in the store whose function has no implementation here yet, in order: run once one is. */
+  private readonly parkedCalls: Array<readonly [Address, Extract<Wire, { t: "call" }>, string]> = []
+  /** An implementation of a function became known here (registered, hosted with an actor, built over the provider):
+   *  the kept calls waiting for one run. */
+  functionsChanged(): void {
+    if (this.stopped || this.parkedCalls.length === 0) return
+    const waiting = this.parkedCalls.splice(0)
+    for (const p of waiting) { if (this.canCall?.(p[1]) === false) this.parkedCalls.push(p); else this.queue.push(p) }
+    this.run()
+  }
+
   /**
    * What callers hear (elements, ends), told after the drain, never inside it: a listener resumes the caller's
    * code, which may call again, submit, or stop the provider; inside the drain its requests would only be queued,
@@ -698,19 +759,33 @@ export class LocalSystem {
       }
       case "function": {
         if (wire.t === "call") {
+          // a call kept in the store (a function triggered at a time, or by an actor) whose function has no
+          // implementation here yet waits for one, still kept (ended at once, it was lost: a restart runs it before the
+          // Layer building its implementation has; ticket 1)
+          if (kept !== undefined && this.canCall?.(wire) === false) {
+            if (!this.parkedCalls.some((p) => p[1].name === wire.name)) {
+              const t = setTimeout(() => { if (!this.stopped && this.parkedCalls.some((p) => p[1].name === wire.name)) Effect.runFork(Effect.logWarning(`function ${wire.name} has no implementation here (Fn.implement, ShemProvider.register): its triggered calls are held until it has`)) }, 1000)
+              ;(t as { unref?: () => void }).unref?.()
+            }
+            this.parkedCalls.push([to, wire, kept])
+            return true
+          }
           let over = false
           const port = this.executor?.(wire, (answer) => {
             // (a function's answer comes after real time, even within a burst: the burst's clock is read again)
             if (this.draining) this.burstNow = Date.now()
-            if (answer.t === "end") { over = true; this.functionPorts.delete(wire.handle) }   // the call is over
+            // the call is over (one kept in the store leaves it now: kept until then, a restart while it ran ran it again)
+            if (answer.t === "end") { over = true; this.functionPorts.delete(wire.handle); if (kept !== undefined) this.release(kept) }
             this.queue.push([wire.replyTo, answer]); this.run()
           })
           // (one that ended before its executor returned, failing or dying at once, is not kept: kept, its port stayed
           // in memory for good, one per such call, pass 109)
           // (and one that ended so is no missing implementation: that defect was logged for every call answered at once,
           // adversarial pass 112; the executor reports a missing one itself)
-          if (!port) this.defect(`no implementation for function ${wire.name}`)
-          else if (!over) this.functionPorts.set(wire.handle, port)
+          if (!port) { this.defect(`no implementation for function ${wire.name}`); return false }
+          if (!over) this.functionPorts.set(wire.handle, port)
+          // (a kept call stays kept until its end, released above)
+          return kept !== undefined
         } else if (wire.t === "element") this.functionPorts.get(wire.handle)?.send(wire.value)
         else if (wire.t === "end") { this.functionPorts.get(wire.handle)?.interrupt(); this.functionPorts.delete(wire.handle) }
         return false
@@ -749,6 +824,19 @@ export class LocalSystem {
 
   /** Recovery: restore the stored actors of a type and re-send their pending requests. */
   resume(actorType: string): void {
+    // a store that cannot list its ids: the actors its index names (restored here, each re-sends its pending requests as
+    // it is first restored in this process, `hostOrThrow`); one named but never stored (a refused turn wrote its entry,
+    // not its snapshot) is not started
+    if (this.store && !this.perKey) {
+      for (const k of this.indexed) {
+        if (!k.startsWith(`${actorType}/`)) continue
+        // (an entry saved empty is one a store without `remove` removed)
+        if (!this.store.load(k) && !this.store.load(INIT + k)) continue
+        this.host({ actor: actorType, key: k.slice(actorType.length + 1) } as ActorId<string>)
+      }
+      this.run()
+      return
+    }
     for (const k of this.store?.ids?.() ?? []) {
       // creations recorded before a crash start too (their init never arrived)
       if (k.startsWith(`${INIT}${actorType}/`)) { this.host({ actor: actorType, key: k.slice(INIT.length + actorType.length + 1) } as ActorId<string>); continue }
@@ -778,7 +866,7 @@ export class LocalSystem {
     this.pendingInit.set(keyOf(id), encoded) // as an init wire carries it
     // recorded in the store as an actor's creation is (`send`), so a restart knows it was created
     // (not by a stopped system: a provider that went must not write to the store a new one uses)
-    if (!this.stopped) this.store?.save(INIT + keyOf(id), JSON.stringify({ argument: encoded }))
+    if (!this.stopped) { this.index(keyOf(id)); this.store?.save(INIT + keyOf(id), JSON.stringify({ argument: encoded })) }
     this.host(id)
     this.run() // what its start sent
     return id
