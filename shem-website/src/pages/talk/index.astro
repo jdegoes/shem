@@ -98,6 +98,11 @@ const tool = {
   ]
 }
 
+// ── Type-safe: the adversarial review passes, one square each (pass 1 found
+// 11 type holes and 7 bugs; 121 and 129 were the clean ones, and 129 ended the
+// loop, decision 323). 32 to a row, so 129 sits alone, the last word.
+const passes = Array.from({ length: 129 }, (_, i) => i + 1)
+
 // ── Slide 8: waiting for a human ──────────────────────────────────────────
 const flueGate = `
 export function useApprovalGate<TInput extends v.GenericSchema<Record<string, unknown>>>(gate: {
@@ -390,7 +395,11 @@ Fn.implement :: Fn a b e -> (a -> Effect b e) -> Layer`} />
   <Slide layout="full" class="k-content s-types">
     <div class="hd"><h2>Type-safe, <em>at compile time</em></h2><span class="tag"><b>03</b> · Who cares? · 1 of 3</span></div>
     <div class="body">
-      <div class="lead"><div class="stat">708</div><div class="cap">compile-time checks<br />in Shem's tests</div></div>
+      <div class="lead"><div class="stat">684</div><div class="cap">compile-time checks<br />in Shem's tests</div></div>
+      <div class="lead passes">
+        <div class="stat">129</div><div class="cap">adversarial review passes</div>
+        <div class="grid">{passes.map((p) => <i class:list={[{ first: p === 1, clean: p === 121 || p === 129 }]} />)}</div>
+      </div>
       <div class="errs">
         <div class="err card">
           <div class="lab">Missing implementation</div>

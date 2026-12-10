@@ -242,6 +242,26 @@
   top: 20px;
   width: 440px;
 }
+.s-types .passes {
+  top: 330px;
+}
+.s-types .grid {
+  margin-top: 24px;
+  display: grid;
+  grid-template-columns: repeat(32, 10px);
+  gap: 4px;
+}
+.s-types .grid i {
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(240, 138, 93, 0.2);
+}
+.s-types .grid i.first {
+  background: var(--rose);
+}
+.s-types .grid i.clean {
+  background: var(--text);
+}
 .s-types .errs {
   position: absolute;
   left: 500px;
