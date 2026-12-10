@@ -1,15 +1,15 @@
 ---
 id: 16
 title: "Cluster's guard against a late element after a call record is collected is bounded"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: main-18
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391, 398]
-resolution: null
-closed_by: null
+decisions: [391, 398, 400]
+resolution: fixed
+closed_by: 7769115
 ---
 
 ## Problem
@@ -41,3 +41,17 @@ that element so a missing start can be told from a collected call.
 A test ends more than 64 calls, then delivers a late element for the
 first, and sees no record created; `adversarial-drop307` still passes;
 the bounded list is gone or its bound no longer matters.
+
+## Log
+
+- 2026-12-10: Fixed. The caller opens a call's record (`~call/<handle>`)
+  in `invoke`, before the invocation is sent, on every path that makes
+  one (a call from Effect code, a receiving call, a receipt's submit); a
+  restart's resend re-sends an outbox whose call already has its record.
+  A `ShemCall` entity that finds no record treats the call as collected
+  and drops every element or end that comes for it, however late. The
+  `~ended-calls` list is gone (removed from the store as the provider
+  starts). `test/ticket16.ts` ends 70 calls after holding the first
+  call's late element, restarts, delivers it, and sees no record made; it
+  failed before. `adversarial-drop307` still passes. The website's known
+  bugs line is removed.

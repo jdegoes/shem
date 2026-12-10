@@ -116,16 +116,13 @@ what you get.
 
 **Known bugs** (being fixed, each a ticket):
 
-- On Cluster, Cloudflare and Golem, a function's `triggerAt` runs in the
-  caller's process and is not kept [#14][t14].
+- On Cloudflare and Golem, a function's `triggerAt` runs in the caller's
+  process and is not kept [#14][t14].
 - Cloudflare's Worker and Golem's router serve no creation, receipts or
   methods that receive [#15][t15].
-- On Cluster, a stream element arriving very late, after 64 more calls
-  have ended, can recreate its call's collected record [#16][t16].
 
 [t14]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0014-a-function-s-triggerat-is-not-durable-on-cluster-cloudflare-and-golem.md
 [t15]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0015-cloudflare-and-golem-routers-serve-no-creation-receipts-or-receiving.md
-[t16]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0016-cluster-s-guard-against-a-late-element-after-collection-is-bounded.md
 
 ## Choosing
 

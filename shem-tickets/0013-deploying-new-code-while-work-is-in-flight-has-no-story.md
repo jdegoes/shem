@@ -31,3 +31,11 @@ Design first (semantics), then implement and test on every provider.
 ## Done when
 
 The guide and website document it, with tests on each provider.
+
+## Log
+
+- 2026-12-10: A case for this ticket (decision 400): on Effect Cluster a
+  call's record is now opened by its caller before the invocation is
+  sent, and an element finding no record is dropped. A non-submitted call
+  in flight while runners move from the previous version to this one has
+  no record, so its later elements would be dropped.

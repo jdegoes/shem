@@ -7,7 +7,7 @@ area: [core, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391]
+decisions: [391, 400]
 resolution: null
 closed_by: null
 ---
@@ -44,3 +44,15 @@ providers" is removed.
 
 - 2026-12-10: Filed while fixing ticket 1 (memory and SQLite). The number
   may need changing if a concurrent session took 14.
+- 2026-12-10: Cluster part fixed. `ShemCluster.provider` offers
+  `triggerFunction` and `implemented`: the call is a persisted `RunAt`
+  (Cluster's `DeliverAt`) to its own `ShemFn` entity, saved before
+  `triggerAt` returns and answered once the call has ended, so it runs
+  after a restart, at least once, with its key; it runs through the
+  caller's implementation if made on that runner, else the runner's,
+  waiting until there is one; at its time a `Due` makes the entity's
+  runner read its due messages, so it starts on time.
+  `test/ticket14.ts` (shem-cluster) checks a restart before its time, a
+  restart with no implementation, a restart while it runs, an
+  interceptor, and timeliness; the first four failed before. Cloudflare
+  and Golem remain (other sessions).

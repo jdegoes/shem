@@ -32,6 +32,7 @@ Layer.launch(host({
 | a request to another actor | a `Deliver` to its entity, fire-and-forget |
 | a function call | a `ShemFn` entity per call |
 | a timer (`Timer.Sleep`) | a persisted `DeliverLater` (Cluster's `DeliverAt`) |
+| a function's `triggerAt` | a persisted `RunAt` to its `ShemFn` entity |
 | a call from Effect code | a `ShemCall` entity, polled for news |
 | a receipt | the `ShemCall`'s record in the store |
 | a call from outside | a runner's HTTP port, as `Http.handler` answers |
@@ -58,6 +59,18 @@ interrupted, never answered as if kept. Every other send is tried again,
 backing off up to five seconds apart, while the message storage refuses
 it.
 
+A function's `triggerAt` (`Fn.client(F).triggerAt`) returns once its
+call is saved in the message storage, as a `RunAt` message to the call's
+own `ShemFn` entity, delivered at its time. The entity answers it only
+once the call has ended, so a runner that ends before then, or while the
+call runs, leaves it to the next: it runs at least once, with its
+idempotency key, as on SQLite. It runs through the implementation its
+caller saw, if that runner made it, else through the runner's own (built
+with `Fn.implement`, registered, or given to `host`), and waits until
+there is one. At the call's time the runner that set it tells the
+entity's runner to read its due messages, so it starts on time rather
+than at the next poll.
+
 Messages are fire-and-forget sends, so entities never wait on each other:
 two actors calling each other do not deadlock. Shem still keeps no order
 between messages, and each actor runs one turn at a time over its own
@@ -68,7 +81,10 @@ state.
 Actors' records stay, as on every provider, and so does a submitted
 call's record, which backs its receipt: attach to it any time later. A
 receipt whose handle was never submitted ends interrupted at once, as on
-memory and SQLite. What finished is collected: a call's record once its
+memory and SQLite. A call's record is opened by its caller before the
+invocation is sent, so a stream element that arrives after the record
+was collected, however late, is dropped rather than making a record
+that never ends. What finished is collected: a call's record once its
 caller has the end (or went away, once the end comes), an actor's
 creation mark once the actor is saved, and each processed message, with
 its reply, once it is older than `retention` (an hour by default, long

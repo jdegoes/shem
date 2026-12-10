@@ -18,6 +18,7 @@ imports `shem`, `shem/provider` and, for its options checks,
 | a request to another actor | a `Deliver` to its entity, fire-and-forget |
 | a function call | a `ShemFn` entity per call (`Run`, `Input`) |
 | a timer (`Timer.Sleep`) | a persisted `DeliverLater` (Cluster's `DeliverAt`) |
+| a function's `triggerAt` | a persisted `RunAt` to its `ShemFn` entity |
 | a call from Effect code | a `ShemCall` entity, polled for news |
 | a streaming method, from Effect | elements as the `ShemCall` gets them |
 | a receipt | the `ShemCall`'s record in the store |
@@ -47,7 +48,11 @@ Shem keeps no order between messages (decision 293): after a runner's
 end a wire may arrive after later ones, and timers to one actor may end
 in any order. A stream element that so arrives after its stream's end is
 dropped (decision 307): the actor no longer holds the request, and a
-`ShemCall` that holds the end stores nothing more. Each actor runs one
+`ShemCall` that holds the end stores nothing more. A call's record is
+opened by its caller before the invocation is sent, so a `ShemCall`
+that finds no record has been collected and drops what comes, however
+late (ticket 16: an element opened the record, and a list of the last 64
+collected calls guarded only against those). Each actor runs one
 turn at a time over its own state.
 Messages are discarded sends, so entities never wait on each other: two
 actors calling each other do not deadlock. A creation, and a trigger due
@@ -63,6 +68,21 @@ and the provider runs.
 
 The runner that sets a timer also sends it on time, and the actor fires
 each timer once, whichever copy arrives first.
+
+A function's `triggerAt` from Effect code (`Fn.client(F).triggerAt`) is
+the provider's `triggerFunction`: a persisted `RunAt` message to the
+call's own `ShemFn` entity, delivered at its time (Cluster's
+`DeliverAt`), saved before `triggerAt` returns. The entity answers it
+only once the call has ended, so a runner ending before its time, or
+while it runs, leaves it to the runner that holds the entity next: it
+runs at least once, with its idempotency key (ticket 14: it ran in the
+caller's process, and a restart before its time lost it). It runs
+through the implementation its caller saw, if this runner made it, else
+the runner's own (built over the provider with `Fn.implement`,
+registered, or given to `host`), and waits, still kept, until there is
+one. At its time the runner that set it sends the entity a `Due`, which
+makes the entity's runner read its due messages at once, so the call
+starts on time rather than at the next poll.
 
 ## Use
 

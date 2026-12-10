@@ -699,7 +699,13 @@ wire as a persisted cluster message, so actors, function calls and
 timers move to another runner when theirs ends; every runner hosts the
 same actor types and functions, and each collects what finished (a
 call's record once its caller has the end, processed messages after its
-`retention`; `code/shem-cluster/README.md` has the rest).
+`retention`; `code/shem-cluster/README.md` has the rest). A function's
+`triggerAt` is a persisted message too, kept until the call has ended,
+so it runs after a restart (at least once, with its idempotency key),
+through the function's implementation there, waiting until there is
+one, as on SQLite. A stream element that arrives after its call's
+record was collected is dropped however late it comes: the caller opens
+the record before it sends the invocation.
 
 ## Policies, timers and budgets
 

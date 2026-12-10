@@ -24,7 +24,10 @@
  * - **Functions run in a `ShemFn` entity** per call. Elements and
  *   interruption reach the call wherever it runs. A call cut off by its
  *   runner's end runs again, with the same key, where the cluster sends it
- *   next (at least once, as on SQLite).
+ *   next (at least once, as on SQLite). A function's `triggerAt` from
+ *   Effect code is a persisted `RunAt` to its call's entity, delivered at
+ *   its time and answered once the call has ended, so it survives a
+ *   restart; with no implementation of the function yet, it waits.
  * - **Timers are persisted messages** (`DeliverLater`, Cluster's
  *   `DeliverAt`): delivered at their time, whichever runner holds the
  *   entity. The runner that set one also sends it on time (the cluster
@@ -33,7 +36,9 @@
  *   keeps the call's elements and end in the `Store` as they arrive. The
  *   caller polls for them, so a streaming method's elements reach it as
  *   they are yielded. A receipt lasts as long as the store, and a caller
- *   whose `ShemCall` moves to another runner polls it there. A call's
+ *   whose `ShemCall` moves to another runner polls it there. The caller
+ *   opens the call's record before it sends the invocation, so what comes
+ *   for a call with no record (collected) is dropped. A call's
  *   record goes once its caller is done with it (`Done`), unless it was
  *   submitted (a receipt's); a receipt never submitted ends interrupted.
  * - **Finished work is collected**: creation marks once the actor is saved,
@@ -101,8 +106,16 @@ const Poll = Rpc.make("Poll", { payload: { from: Schema.Number }, success: Schem
 const Run = Rpc.make("Run", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
 /** An element sent to a running function call, or its interruption. */
 const Input = Rpc.make("Input", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+/** A function call triggered at a time from Effect code (`Fn.client(F).triggerAt`): persisted, delivered at its time
+ *  (Cluster's `DeliverAt`), and answered once the call has ended, so a runner ending before then, or while it runs,
+ *  leaves it for the runner that holds its entity next (ticket 14: it ran in its caller's process, and a restart before
+ *  its time lost it). */
+const RunAt = Rpc.make("RunAt", { payload: Later }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
+/** Sent at a triggered call's time by the runner that set it: the runner holding the call's entity reads its due
+ *  messages now, rather than at its next poll, so the call starts on time (as a timer's on-time `Fire` does). */
+const Due = Rpc.make("Due", { payload: { at: Schema.Number } })
 const CallEntity = Entity.make("ShemCall", [Complete, Poll, Done])
-const FnEntity = Entity.make("ShemFn", [Run, Input])
+const FnEntity = Entity.make("ShemFn", [Run, Input, RunAt, Due])
 /** Restore a stored actor whose outbox holds sends, so it sends them again (hosting its type sends it, adversarial pass
  *  123); its id is its outbox's first send's, so runners hosting the type at once wake it once. */
 // (answered once what the woken actor sends again is handed over; a runner stopping first leaves it unanswered, so the
@@ -113,7 +126,8 @@ const entityOf = (actor: string) => Entity.make(`Shem/${actor}`, [Deliver, Deliv
 
 /** How many applied ids an entity remembers (a message delivered again comes right after its first delivery). */
 const SEEN = 64
-/** The store's key listing the last calls whose records were collected (`ShemCall`). */
+/** The store's key under which an earlier version listed the last 64 calls whose records were collected: removed as
+ *  the provider starts (ticket 16: a call's record now opens it, so a call with no record has ended). */
 const ENDED_CALLS = "~ended-calls"
 /** How long a poll waits for news before answering nothing new, and how long a caller waits for that answer. */
 const POLL_WAIT = 10_000
@@ -154,6 +168,8 @@ const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Neve
 export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sharding | ShemProvider.Store> = Layer.effect(ShemProvider.ShemProvider, Effect.gen(function* () {
   const sharding = yield* Sharding.Sharding
   const store = yield* ShemProvider.Store
+  // (an earlier version's list of collected calls, no longer read: ticket 16)
+  if (store.remove && store.load(ENDED_CALLS) !== undefined) store.remove(ENDED_CALLS)
   // once the provider's scope ends it writes nothing more to the store (a new provider may be using it)
   let stopped = false
   // and what it runs (function calls, timers) is interrupted, as on memory (decision 220; the finalizer is added
@@ -170,6 +186,21 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const hosted = new Map<string, { impl: ActorImpl<any, any, any, any>; functions: ReadonlyMap<string, FunctionService> }>()
   const registered = new Map<string, FunctionService>()
   const core = new Map<string, FunctionService>([[Timer.Sleep.name, { definition: Timer.Sleep as unknown as Definition<Signature>, call: (a: unknown) => Effect.sleep((a as { millis: number }).millis) }]])
+  // (function implementations built over this provider, by name, and the implementation each call triggered at a time
+  // from Effect code in this process was made through, by handle: what a kept call runs, ticket 14, as on memory)
+  const implementations = new Map<string, FunctionService>()
+  const triggeredWith = new Map<string, FunctionService>()
+  /** Completed when an implementation of a function becomes known here: a kept call waiting for one looks again. */
+  let functionsChanged = Deferred.makeUnsafe<void>()
+  const changed = () => { const d = functionsChanged; functionsChanged = Deferred.makeUnsafe<void>(); Deferred.doneUnsafe(d, Effect.void) }
+  /** The implementation a call triggered from Effect code runs: the one its caller saw (made in this process), else one
+   *  registered, built here, or hosted with any actor (as memory's `implementationOf`). */
+  const triggeredImplementation = (wire: Extract<Wire, { t: "call" }>): FunctionService | undefined => {
+    const f = core.get(wire.name) ?? triggeredWith.get(wire.handle) ?? registered.get(wire.name) ?? implementations.get(wire.name)
+    if (f) return f
+    for (const h of hosted.values()) { const g = h.functions.get(wire.name); if (g) return g }
+    return undefined
+  }
   /** Actors created by this process (their `init` may still be on its way). */
   const createdHere = new Set<string>()
   type Sender = (p: never, o: { discard: true }) => Effect.Effect<void, unknown>
@@ -292,17 +323,20 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       for (let i = Math.max(0, from); i < head.count; i++) out.push(JSON.parse(store.load(`${headKey}/${i}`) ?? "null"))
       return out
     }
-    /** The record's keys gone (a call nobody will ask about again); what still comes for it is not kept. (The last
-     *  calls collected are listed under `ENDED_CALLS`, so an element their end overtook, arriving after this entity
-     *  restarted, is not kept either, decision 307: the list holds the last `SEEN`, so it stays small.) */
-    const endedCalls = () => JSON.parse(store.load(ENDED_CALLS) ?? "[]") as Array<string>
-    let gone = saved === undefined && endedCalls().includes(address.entityId)
+    // A call's record is opened by its caller, saved before its invocation is sent (`invoke`), so it is there before
+    // anything can come for the call: an entity that finds no record is one whose call has ended and been collected,
+    // and what still comes for it (an element its end overtook, arriving after this entity restarted, decision 307,
+    // however late) is not kept. (Ticket 16: an element opened the record, so one arriving after the record was
+    // collected made a new record that never ended; a list of the last 64 collected guarded only against those.)
+    // (a submitted call's record is never collected, so one whose callee is recorded is open: a receipt submitted before
+    // records were opened first still gets its elements)
+    let gone = saved === undefined && store.load(`~callee/${address.entityId}`) === undefined
+    /** The record's keys gone (a call nobody will ask about again); what still comes for it is not kept. */
     const collect = () => {
       gone = true
       if (!store.remove) return
       for (let i = 0; i < head.count; i++) store.remove(`${headKey}/${i}`)
       store.remove(headKey)
-      store.save(ENDED_CALLS, JSON.stringify([...endedCalls().filter((x) => x !== address.entityId), address.entityId].slice(-SEEN)))
     }
     return {
       Complete: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
@@ -343,6 +377,19 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     } as never
   }) as never, { maxIdleTime: "10 minutes" })
 
+  /** The implementation a call triggered from Effect code runs, once there is one here: none yet (a restart that has not
+   *  built the function's implementation), it waits, still unanswered, so still kept (ticket 14, as on memory); never,
+   *  once the provider stops (left for the runner that holds the call's entity next). */
+  const implementationFor = (wire: Extract<Wire, { t: "call" }>, warned = false): Effect.Effect<FunctionService> => Effect.suspend(() => {
+    if (stopped) return Effect.never
+    const f = triggeredImplementation(wire)
+    if (f) return Effect.succeed(f)
+    const next = functionsChanged
+    if (!warned) run(Effect.andThen(realSleep(1000), Effect.suspend(() => stopped || triggeredImplementation(wire) ? Effect.void
+      : Effect.logWarning(`function ${wire.name} has no implementation here (Fn.implement, ShemProvider.register): its triggered calls are held until it has`))))
+    return Effect.andThen(Deferred.await(next), implementationFor(wire, true))
+  })
+
   /** The `ShemFn` entity: one function call (keyed by its caller and handle), wherever the cluster places it. */
   yield* sharding.registerEntity(FnEntity, Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
@@ -350,25 +397,47 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     let fiber: Fiber.Fiber<void> | undefined
     let started = false
     let interrupted = false
+    // what it answers carries ids of its own: a call run again answers under the same ids, and what was
+    // already delivered is not delivered twice
+    let n = 0
+    const begin = (wire: Extract<Wire, { t: "call" }>, f: FunctionService | undefined, told: (w: Wire) => void = () => {}): Fiber.Fiber<void> => {
+      started = true
+      const f0 = run(executeCall(f, wire, (w) => Effect.sync(() => { told(w); dispatch({ id: `${address.entityId}#${++n}`, to: wire.replyTo, wire: w }, address.entityId) }), defect, input))
+      fiber = f0
+      return f0
+    }
     return {
       Run: ({ payload }: { payload: Envelope }) => {
         // (a provider stopping starts nothing more: the call is left for the runner that holds its entity next)
         if (stopped) return Rpc.fork(Effect.never)
         if (started || interrupted) return Effect.void   // (sent again while it runs, or interrupted before it began)
-        started = true
         const wire = JSON.parse(payload.wire) as Extract<Wire, { t: "call" }>
         const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
         const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name)
-        // what it answers carries ids of its own: a call run again answers under the same ids, and what was
-        // already delivered is not delivered twice
-        let n = 0
         const place = wire.replyTo.kind === "actor" ? actorPlace(wire.replyTo.actor, wire.replyTo.key) : wire.replyTo.kind === "client" ? `c:${wire.replyTo.id}` : ""
-        fiber = run(executeCall(f, wire, (w) => Effect.sync(() => dispatch({ id: `${address.entityId}#${++n}`, to: wire.replyTo, wire: w }, address.entityId)), defect, input))
+        const running = begin(wire, f)
         // answered once its end is handed over; a provider stopping leaves it unanswered, for another runner to run
         // (checked again after: a stop interrupting the end's send ends that wait too, pass 124)
-        return Rpc.fork(Effect.andThen(Fiber.await(fiber), Effect.suspend(() => stopped ? Effect.never
+        return Rpc.fork(Effect.andThen(Fiber.await(running), Effect.suspend(() => stopped ? Effect.never
           : Effect.andThen(handedOverTo(place), Effect.suspend(() => stopped ? Effect.never : Effect.void)))))
       },
+      // A call triggered at a time from Effect code, due: run through the implementation its caller saw (if it was made
+      // in this process) or this runner's, waiting for one if there is none yet; answered once it has ended, so until
+      // then the message storage keeps it, and a runner ending first leaves it to the next (at least once, with its key)
+      RunAt: ({ payload }: { payload: Later }) => {
+        if (stopped) return Rpc.fork(Effect.never)
+        if (interrupted) return Effect.void
+        const wire = JSON.parse(payload.wire) as Extract<Wire, { t: "call" }>
+        const ended = (f: Fiber.Fiber<void>) => Effect.andThen(Fiber.await(f), Effect.suspend(() => stopped ? Effect.never : Effect.void))
+        if (started) return fiber ? Rpc.fork(ended(fiber)) : Effect.void
+        return Rpc.fork(Effect.flatMap(implementationFor(wire), (f) => {
+          if (started) return fiber ? ended(fiber) : Effect.void   // (another delivery of it began meanwhile)
+          triggeredWith.delete(wire.handle)
+          // (one that fails is logged, as a triggered call run in its caller's process was, and as on memory)
+          return ended(begin(wire, f, (w) => { if (w.t === "end" && w.exit?._tag === "Failure") run(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)) }))
+        }))
+      },
+      Due: () => sharding.pollStorage,
       Input: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
         const w = JSON.parse(payload.wire) as Wire
         if (w.t === "element") input.offer(w.value)
@@ -391,6 +460,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         return
       }
       hosted.set(name, { impl: impl as ActorImpl<any, any, any, any>, functions })
+      changed()   // (kept function calls waiting on a function it was given)
       const entity = entityOf(name)
       yield* sharding.registerEntity(entity, Effect.gen(function* () {
         const address = yield* Entity.CurrentAddress
@@ -589,7 +659,27 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         if (wakes.length > 0) run(Effect.forEach(wakes, (w) => Effect.ignore(retrying(w)), { concurrency: 16, discard: true }))
       }
     }) as never,
-    register: (f) => Effect.sync(() => { registered.set(f.definition.name, f) }),
+    register: (f) => Effect.sync(() => { registered.set(f.definition.name, f); changed() }),
+    implemented: (f) => { implementations.set(f.definition.name, f); changed() },
+    // A function call at a time from Effect code: kept in the message storage, a persisted `RunAt` to its own `ShemFn`
+    // entity delivered at its time and answered once the call has ended (ticket 14: run in the caller's process, a
+    // restart before its time lost it). It answers once that message is saved, as an actor's `triggerAt` does; at its
+    // time this process also tells the entity's runner to read its due messages (`Due`), so it starts on time.
+    triggerFunction: (f, argument, at, key) => Effect.suspend(() => {
+      const handle = `ft-${Idempotency.fresh()}`
+      const entity = `-|${handle}`
+      const time = Math.min(at.getTime(), MAX_DATE)
+      const wire: Wire = { t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" } }
+      const later = fnClient(entity).RunAt(new Later({ id: `call:${entity}`, wire: JSON.stringify(wire), at: DateTime.makeUnsafe(time) }), { discard: true }) as Effect.Effect<void, unknown>
+      triggeredWith.set(handle, f)
+      return Effect.onExit(kept((done) => run(Effect.ignore(Effect.tap(later, () => Effect.sync(done)))), () => Effect.void), (exit) => Effect.sync(() => {
+        if (exit._tag === "Failure") { triggeredWith.delete(handle); return }
+        // (the caller's implementation, kept for this process's runner of the call, is let go a while after its time:
+        // the call's entity, on another runner, runs that runner's implementation)
+        onTime(time, Effect.andThen(Effect.ignore(fnClient(entity).Due({ at: time }, { discard: true }) as Effect.Effect<void, unknown>),
+          Effect.andThen(Effect.sleep(FIRE_WINDOW), Effect.sync(() => { triggeredWith.delete(handle) }))))
+      }))
+    }),
     start: (actor, how) => Effect.suspend(() => {
       if ("create" in how) {
         const id = { actor, key: `create:${Idempotency.fresh()}` } as ActorId<string>
@@ -660,8 +750,12 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, undefined, true, done, true), () => handedOver(id.actor, id.key))   // (once applied, as above)
     })
   }
-  const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false) =>
-    send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }, undefined, false, done, once)
+  // (the call's record opened first, in the store every runner shares, so its `ShemCall` entity finds it whenever
+  // anything comes for the call, and one that finds none knows the call has ended: ticket 16)
+  const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false) => {
+    if (!stopped) store.save(`~call/${handle}`, JSON.stringify({ count: 0, seen: [] } satisfies CallHead))
+    return send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }, undefined, false, done, once)
+  }
 
   type Polled = { readonly elements: ReadonlyArray<unknown>; readonly end?: Extract<Wire, { t: "end" }> }
   /** What an external call received from the `from`-th element on: asked of its `ShemCall` entity wherever it
@@ -755,7 +849,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // nobody will read, so each `ShemCall` entity is told its caller left, and collects the record once the end comes)
   const left = Effect.suspend(() => Effect.ignore(Effect.timeout(Effect.forEach([...waitingCalls], (handle) => Effect.ignore(
     callClient(handle).Done(new Envelope({ id: `done:${handle}`, wire: JSON.stringify("left") }), { discard: true })), { concurrency: 16, discard: true }), "2 seconds")))
-  yield* Effect.addFinalizer(() => Effect.andThen(left, Effect.suspend(() => { stopped = true; return Fiber.interruptAll([...fibers]) })))
+  yield* Effect.addFinalizer(() => Effect.andThen(left, Effect.suspend(() => { stopped = true; triggeredWith.clear(); return Fiber.interruptAll([...fibers]) })))
   // (what it keeps in memory, for the bookkeeping property, pass 109: not API)
   Object.defineProperty(provider, Symbol.for("shem/internal/system"), { value: { tails, fibers, createdHere, timerFibers, waitingCalls }, enumerable: false })
   return provider
