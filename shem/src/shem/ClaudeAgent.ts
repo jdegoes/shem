@@ -1,19 +1,33 @@
 /**
  * The `Harness` definition over the Claude Agent SDK: Claude Code as a
- * library, implementing the same definition as `Harness.loop`. Pick it by
- * hosting it; callers do not change.
+ * library, implementing the same definition as `Harness.loop`, with the same
+ * options. Pick it by hosting it; callers do not change.
  *
- *     const harnesses = ShemProvider.host(ClaudeAgent.harness()).pipe(
+ *     const harnesses = ShemProvider.host(ClaudeAgent.harness({ tools: [Price] })).pipe(
  *       Layer.provide(ClaudeAgent.run),
- *       Layer.provide(Layer.merge(ClaudeAgent.layer(query, { allowedTools: ["Read"] }), ClaudeAgent.memorySessions)))
+ *       Layer.provide(Layer.mergeAll(ClaudeAgent.layer(query, { allowedTools: ["Read"] }), ClaudeAgent.memorySessions, price)))
  *
  * The SDK runs its own agent loop (its model calls, its built-in tools, its
  * context) in a separate process, so in Shem it is a side effect behind a
  * function: `ClaudeAgent.Run` is one run, a streaming Shem function that
- * emits the run's events and receives steering while it runs. The harness
- * actor requests it, so a run is a request like any other: logged, keyed,
- * interruptible, re-executed by providers that recover at least once.
+ * emits the run's events and receives steering and tool answers while it
+ * runs. The harness actor requests it, so a run is a request like any
+ * other: logged, keyed, interruptible, re-executed by providers that
+ * recover at least once.
  *
+ * - **Shem tools** are `Harness.loop`'s: the workspace's methods (when the
+ *   harness has a workspace; `workspaceTools`), and `tools` (functions,
+ *   actors' methods with `to`, unbound methods through the constructor's
+ *   `bindings`). Each run lists them to the SDK as an in-process MCP server
+ *   (`shem`; their JSON Schemas as the loop gives a model). When the SDK
+ *   calls one, the run emits the call, the harness actor requests it as the
+ *   loop does (durably, routed and refused alike), and sends the answer back
+ *   into the run, which returns it to the SDK as the tool's result.
+ * - **Context files and skills** go into the system prompt as the loop's;
+ *   `maxSteps` is the SDK's `maxTurns` per run.
+ * - **The SDK's own tools** (Read, Bash, ...) stay governed by its options
+ *   (`allowedTools`, `tools`, `cwd`, `mcpServers`, ...), and work on its
+ *   `cwd`, not the Shem workspace.
  * - **Sessions.** The SDK keeps the conversation (a session on disk). Each
  *   harness actor is one conversation; `Sessions` maps it to the SDK's
  *   session id, so the next prompt resumes it: `memorySessions` keeps them
@@ -21,22 +35,19 @@
  *   so a restored harness resumes its conversation.
  * - **Steering** joins the run at its next event (a message to the running
  *   session, which the SDK reads after the tool calls in flight).
- * - **Interrupt** interrupts the run, which interrupts the SDK's query.
+ * - **Interrupt** interrupts the run, which interrupts the SDK's query (and
+ *   answers its Shem tool calls still waiting as interrupted).
  * - **Structured output** turns the result's Schema into the SDK's
  *   `outputFormat`; `Harness.structured` decodes it as with any harness.
  * - **Compact** sends `/compact` to the session.
- * - **Tools** are the SDK's (configure them with its options: `allowedTools`,
- *   `mcpServers`, ...). Shem functions reach it as MCP tools: serve them with
- *   `Mcp.serve` and list that server in `mcpServers`.
- *
- * The SDK's files are its working directory (`cwd`), not a Shem workspace:
- * the constructor's `workspace` is kept but not used.
  *
  * Shem does not depend on the SDK: `QueryFunction` is the part of its
  * `query` this adapter uses, so the real one is passed in, and tests pass a
- * fake.
+ * fake; the in-process MCP server is built here, as the part of an MCP
+ * server the SDK uses (`connect(transport)`), with no MCP or zod package.
  */
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
+import * as Tool from "effect/ai/Tool"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import * as Harness from "./Harness.js"
@@ -53,6 +64,8 @@ import { interruptedAll, bookkeepingFields, endedCompact, endedPrompt, outcomeOf
 import type { Serving } from "./internal/bookkeeping.js"
 import type { Token } from "./internal/function.js"
 import { refuseNonObject, shown } from "./internal/options.js"
+import { takesNothingOf } from "./internal/tools.js"
+import type { AnyTool } from "./internal/tools.js"
 
 // ---------------------------------------------------------------- the SDK, structurally
 
@@ -125,7 +138,8 @@ export const storeSessions: Layer.Layer<Sessions, never, Store> = Layer.effect(S
 export class Sdk extends Context.Service<Sdk, { readonly query: QueryFunction; readonly options: Options }>()("shem/ClaudeAgent/Sdk") {}
 /** The options each run sets itself (the harness's instructions, its session, its result Schema):
  *  `layer` refuses them, and drops them when they come untyped (decision 278). */
-const RUN_OWNED = ["systemPrompt", "resume", "forkSession", "outputFormat"] as const
+// (`maxTurns` too: the harness's `maxSteps`, as `Harness.loop`'s)
+const RUN_OWNED = ["systemPrompt", "resume", "forkSession", "outputFormat", "maxTurns"] as const
 type RequiredKeys<O> = { [K in keyof O]-?: {} extends Pick<O, K> ? never : K }[keyof O]
 /** What a run-owned option set for certain (as in a literal) leaves `layer` requiring, so a program using it
  *  is refused; one only declared optional (as the SDK's `Options` declares them) is let through and dropped.
@@ -139,21 +153,45 @@ export type RunOwned<O> = O extends unknown ? [Extract<RequiredKeys<O>, typeof R
 export const layer = <const O extends object = {}>(query: QueryFunction, options?: O): Layer.Layer<Sdk, never, RunOwned<O>> => {
   if (typeof query !== "function") throw new Error(`ClaudeAgent.layer: the query ${shown(query)} is not a function (the SDK's query)`)
   if (options !== null) refuseNonObject("ClaudeAgent.layer", options)
+  // (the server named `shem` lists a harness's Shem tools: one of the caller's by that name would be replaced unseen)
+  const servers = (options as { readonly mcpServers?: unknown } | null | undefined)?.mcpServers
+  if (servers !== null && typeof servers === "object" && Object.hasOwn(servers, SERVER)) throw new Error(`ClaudeAgent.layer: the MCP server name "${SERVER}" is taken by the harness's Shem tools; rename your server`)
   return Layer.succeed(Sdk, { query, options: Object.fromEntries(Object.entries((options ?? {}) as Options).filter(([k]) => !(RUN_OWNED as ReadonlyArray<string>).includes(k))) })
 }
 
 // ---------------------------------------------------------------- one run, as a function
 
-/** One run of the SDK: a prompt to its result, in a conversation. */
+/** What a run receives while it runs: steering (a message to the running session), or the answer to one of
+ *  its Shem tool calls (`id`, the call's, as the run emitted it). */
+export const RunInput = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("steer"), text: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("answer"), id: Schema.String, result: Schema.Json, failed: Schema.Boolean })
+])
+export type RunInput = typeof RunInput.Type
+/** What a run emits: the harness's events, and its Shem tool calls (`call`), which the harness actor makes and
+ *  answers (`RunInput`'s `answer`); a call is not shown to the harness's caller (its `tool` event is). */
+export const RunEvent = Schema.Union([
+  Harness.Event,
+  Schema.Struct({ type: Schema.Literal("call"), id: Schema.String, name: Schema.String, params: Schema.Unknown })
+])
+export type RunEvent = typeof RunEvent.Type
+/** One run of the SDK: a prompt to its result, in a conversation; with the Shem tools it may call
+ *  (listed to the SDK as an MCP server), and its turn limit. */
 export const Run = defineFn("claude.run", {
   description: "One Claude Agent SDK run: a prompt to its result, continuing a conversation",
-  argument: { conversation: Schema.String, system: Schema.String, prompt: Schema.String, result: Schema.optional(Schema.Json) },
-  receives: Schema.String,
-  emits: Harness.Event,
+  argument: {
+    conversation: Schema.String, system: Schema.String, prompt: Schema.String, result: Schema.optional(Schema.Json),
+    tools: Schema.optional(Schema.Array(Model.ToolSpec)), maxTurns: Schema.optional(Schema.Number)
+  },
+  receives: RunInput,
+  emits: RunEvent,
   result: Harness.Reply,
   error: Harness.Failure
 })
-type RunArgument = { readonly conversation: string; readonly system: string; readonly prompt: string; readonly result?: Schema.Json }
+type RunArgument = {
+  readonly conversation: string; readonly system: string; readonly prompt: string; readonly result?: Schema.Json
+  readonly tools?: ReadonlyArray<Model.ToolSpec>; readonly maxTurns?: number
+}
 type RunResult = Harness.Reply
 
 /** The SDK's `outputFormat` for a result Schema given as a representation. */
@@ -164,6 +202,71 @@ const outputFormat = (representation: Schema.Json) => {
 }
 const failureOf = (subtype: string): Harness.Failure =>
   subtype === "error_max_turns" ? "step limit" : subtype === "error_max_budget_usd" ? "budget exceeded" : "model failed"
+
+// ---------------------------------------------------------------- Shem tools, as an in-process MCP server
+
+/** The name of the MCP server that lists a run's Shem tools (the SDK names them `mcp__shem__<tool>`). */
+export const SERVER = "shem"
+const PREFIX = `mcp__${SERVER}__`
+/** The part of an MCP transport the server uses (the MCP SDK's `Transport`, which the Claude Agent SDK gives an
+ *  in-process server's `connect`). */
+export interface McpTransport {
+  start(): Promise<void>
+  send(message: unknown): Promise<void>
+  close(): Promise<void>
+  onmessage?: ((message: unknown, extra?: unknown) => void) | undefined
+  onclose?: (() => void) | undefined
+  onerror?: ((error: Error) => void) | undefined
+}
+/** An in-process MCP server as the SDK's `mcpServers` takes one (`{ type: "sdk", name, instance }`): of the MCP
+ *  SDK's `McpServer`, the instance has what the Claude Agent SDK calls, `connect(transport)`. */
+export interface McpServerConfig {
+  readonly type: "sdk"
+  readonly name: string
+  readonly instance: { readonly connect: (transport: McpTransport) => Promise<void> }
+}
+/** A tool's JSON Schema, as `Model.languageModel` gives it to a model (through Effect AI's `Tool`). */
+const inputSchemaOf = (t: Model.ToolSpec): unknown => {
+  const p = Harness.fromRepresentation(t.parameters) as Schema.Top
+  return Tool.getJsonSchema(Tool.dynamic(t.name, { description: t.description, parameters: (takesNothingOf(p) ? Tool.EmptyParams : Schema.toCodecJson(p as never)) as never }) as never)
+}
+/** An MCP server listing these tools; a call goes to `call`, whose answer is the tool's result: its JSON as text,
+ *  `isError` where it failed. It answers `initialize`, `ping`, `tools/list` and `tools/call`. */
+// (built here, with no MCP or zod package: the SDK's `createSdkMcpServer` takes zod schemas, and the tools' JSON
+// Schemas are given exactly as the loop gives them)
+export const mcpServer = (tools: ReadonlyArray<Model.ToolSpec>, call: (name: string, params: unknown) => Promise<{ readonly result: Schema.Json; readonly failed: boolean }>): McpServerConfig => {
+  const listed = tools.map((t) => ({ name: t.name, description: t.description, inputSchema: inputSchemaOf(t) }))
+  return {
+    type: "sdk",
+    name: SERVER,
+    instance: {
+      connect: async (transport) => {
+        const reply = (id: unknown, body: object) => { transport.send({ jsonrpc: "2.0", id, ...body }).catch(() => undefined) }
+        transport.onmessage = (message) => {
+          if (message === null || typeof message !== "object") return
+          const { id, method, params } = message as { readonly id?: unknown; readonly method?: unknown; readonly params?: { readonly protocolVersion?: unknown; readonly name?: unknown; readonly arguments?: unknown } }
+          // (a notification, or a response: nothing to answer)
+          if (typeof method !== "string" || id === undefined || id === null) return
+          if (method === "initialize") reply(id, { result: { protocolVersion: typeof params?.protocolVersion === "string" ? params.protocolVersion : "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: SERVER, version: "1.0.0" } } })
+          else if (method === "ping") reply(id, { result: {} })
+          else if (method === "tools/list") reply(id, { result: { tools: listed } })
+          else if (method === "tools/call") {
+            void call(String(params?.name), params?.arguments ?? {}).then((r) =>
+              reply(id, { result: { content: [{ type: "text", text: JSON.stringify(r.result) }], ...(r.failed ? { isError: true } : {}) } }))
+          } else reply(id, { error: { code: -32601, message: `Method not found: ${method}` } })
+        }
+        await transport.start()
+      }
+    }
+  }
+}
+/** A Shem tool's result as the SDK reports it (the text the server answered): back to its JSON. */
+const resultOf = (content: unknown): Schema.Json => {
+  const text = typeof content === "string" ? content
+    : Array.isArray(content) ? content.map((b) => (b !== null && typeof b === "object" && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : "")).join("") : undefined
+  if (text === undefined) return (content ?? null) as Schema.Json
+  try { return JSON.parse(text) as Schema.Json } catch { return text }
+}
 
 /** A queue the SDK reads as its prompt: messages pushed in, until closed. */
 const inbox = () => {
@@ -196,7 +299,7 @@ const inbox = () => {
 /** How many runs of each conversation are in flight in this process. */
 const inFlight = new Map<string, number>()
 /** `ClaudeAgent.Run` over the SDK. Needs `Sdk` and `Sessions`. */
-export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransform((upstream: Pull.Pull<string, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
+export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransform((upstream: Pull.Pull<RunInput, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
   const a = argument as RunArgument
   const sdk = yield* Sdk
   const sessions = yield* Sessions
@@ -210,26 +313,80 @@ export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransfo
     const left = (inFlight.get(a.conversation) ?? 1) - 1
     if (left > 0) inFlight.set(a.conversation, left); else inFlight.delete(a.conversation)
   }))
+  const out: Array<RunEvent> = []
+  // Shem tools: a call the SDK makes is emitted (`call`), and waits for the harness's answer (`answer`)
+  // (none configured: no server, and the run is as without tools)
+  const waiting = new Map<string, (answer: { readonly result: Schema.Json; readonly failed: boolean }) => void>()
+  // (the server's calls carry no id of the model's: each is matched to the model's tool use of the same name and
+  // params, whichever the run sees first, so the harness's events and answers use the model's id, as the loop's do)
+  const seen: Array<{ readonly id: string; readonly name: string; readonly params: string }> = []
+  const unseen: Array<{ readonly name: string; readonly params: string; readonly raw: unknown; readonly resolve: (answer: { readonly result: Schema.Json; readonly failed: boolean }) => void }> = []
+  const sameJson = (v: unknown) => { try { return JSON.stringify(v ?? {}) } catch { return "" } }
+  const callOf = (id: string, name: string, params: unknown, resolve: (answer: { readonly result: Schema.Json; readonly failed: boolean }) => void) => {
+    waiting.set(id, resolve)
+    out.push({ type: "call", id, name, params })
+    wake?.()
+  }
+  /** A Shem tool use the model made: its call, if the server has it already. */
+  const used = (id: string, name: string, params: unknown) => {
+    const p = sameJson(params), at = unseen.findIndex((u) => u.name === name && u.params === p)
+    if (at < 0) { seen.push({ id, name, params: p }); return }
+    const [u] = unseen.splice(at, 1)
+    callOf(id, name, u!.raw, u!.resolve)
+  }
+  let over = false
+  let wake: (() => void) | undefined
+  const server = a.tools !== undefined && a.tools.length > 0 ? mcpServer(a.tools, (name, params) => new Promise((resolve) => {
+    // (after the run's end, or its interruption, a call is answered at once: nothing would answer it)
+    if (over) return resolve({ result: "interrupted", failed: true })
+    const p = sameJson(params), at = seen.findIndex((u) => u.name === name && u.params === p)
+    if (at < 0) { unseen.push({ name, params: p, raw: params, resolve }); return }
+    const [u] = seen.splice(at, 1)
+    callOf(u!.id, name, params, resolve)
+  })) : undefined
   const input = inbox()
   input.push(a.prompt)
+  const given = sdk.options
   const q = sdk.query({
     prompt: input.messages(),
-    options: { ...sdk.options, systemPrompt: a.system, ...(resume ? { resume } : {}), ...(fork ? { forkSession: true } : {}), ...(a.result === undefined ? {} : { outputFormat: outputFormat(a.result) }) }
+    options: {
+      ...given,
+      // (the SDK's own MCP servers and allowed tools kept; the Shem tools' server added, and its tools allowed, as the
+      // loop calls its tools without asking)
+      ...(server === undefined ? {} : {
+        mcpServers: { ...(given.mcpServers !== null && typeof given.mcpServers === "object" ? given.mcpServers : {}), [SERVER]: server },
+        allowedTools: [...(Array.isArray(given.allowedTools) ? given.allowedTools : []), `mcp__${SERVER}`]
+      }),
+      ...(a.maxTurns === undefined ? {} : { maxTurns: a.maxTurns }),
+      systemPrompt: a.system, ...(resume ? { resume } : {}), ...(fork ? { forkSession: true } : {}), ...(a.result === undefined ? {} : { outputFormat: outputFormat(a.result) })
+    }
   })
   let finished = false
-  // Steering: each element the caller sends is a message to the running session.
+  // Steering: each steering element the caller sends is a message to the running session.
   // (counting what reached the session: steering that arrives after the run's last event is not taken, and the
   // harness keeps it for the next prompt)
   // (and recorded in the transcript, as the loop harness records the steering it takes)
+  // A tool answer resolves the call that waits for it (one the run no longer waits for is dropped).
   const transcript: Array<Model.Entry> = []
   let taken = 0
-  yield* Effect.forkIn(Effect.forever(Effect.flatMap(upstream, (text) => Effect.sync(() => { if (input.push(text)) { taken++; transcript.push({ role: "user", text }) } }))).pipe(Effect.ignore), scope)
+  yield* Effect.forkIn(Effect.forever(Effect.flatMap(upstream, (e) => Effect.sync(() => {
+    if (e.type === "steer") { if (input.push(e.text)) { taken++; transcript.push({ role: "user", text: e.text }) } }
+    else { const resolve = waiting.get(e.id); waiting.delete(e.id); resolve?.({ result: e.result, failed: e.failed }) }
+  }))).pipe(Effect.ignore), scope)
   // Interrupted before the end: interrupt the query, and let it end.
   yield* Scope.addFinalizer(scope, Effect.suspend(() => finished ? Effect.void : Effect.promise(() => q.interrupt().catch(() => undefined))).pipe(Effect.andThen(Effect.sync(() => input.close()))))
+  // (first, on any end: the Shem tool calls still waiting are answered as interrupted, so none hangs)
+  yield* Scope.addFinalizer(scope, Effect.sync(() => {
+    over = true
+    for (const resolve of waiting.values()) resolve({ result: "interrupted", failed: true })
+    waiting.clear()
+    for (const u of unseen.splice(0)) u.resolve({ result: "interrupted", failed: true })
+  }))
 
   const messages = q[Symbol.asyncIterator]()
   const names = new Map<string, string>()
-  const out: Array<Harness.Event> = []
+  /** the calls of the Shem tools (by the SDK's tool use id): their results are the JSON the server answered */
+  const ours = new Set<string>()
   let ended: { readonly ok: true; readonly result: RunResult } | { readonly ok: false; readonly error: Harness.Failure } | undefined
 
   const read = (m: SdkMessage) => {
@@ -241,15 +398,24 @@ export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransfo
       const calls: Array<Model.ToolCall> = []
       for (const b of content) {
         if (b.type === "text" && b.text) { text += b.text; out.push({ type: "text", text: b.text }) }
-        else if (b.type === "tool_use" && b.id && b.name) { names.set(b.id, b.name); calls.push({ id: b.id, name: b.name, params: b.input }); out.push({ type: "tool", id: b.id, name: b.name, params: b.input }) }
+        else if (b.type === "tool_use" && b.id && b.name) {
+          // (a Shem tool by its own name, as the loop shows it)
+          const shem = server !== undefined && b.name.startsWith(PREFIX)
+          const name = shem ? b.name.slice(PREFIX.length) : b.name
+          if (shem) { ours.add(b.id); used(b.id, name, b.input) }
+          // (a Shem tool's events are the harness's, which shows the call once routed and its result once
+          // answered, as the loop does: a refused call shows as the loop shows it)
+          names.set(b.id, name); calls.push({ id: b.id, name, params: b.input }); if (!shem) out.push({ type: "tool", id: b.id, name, params: b.input })
+        }
       }
       transcript.push({ role: "assistant", text, calls })
     } else if (m.type === "user" && top) {
       for (const b of content) {
         if (b.type !== "tool_result" || !b.tool_use_id) continue
         const name = names.get(b.tool_use_id) ?? "?"
-        transcript.push({ role: "tool", id: b.tool_use_id, name, result: b.content ?? null, failed: b.is_error === true })
-        out.push({ type: "result", id: b.tool_use_id, name, failed: b.is_error === true, result: (b.content ?? null) as Schema.Json })
+        const result = ours.has(b.tool_use_id) ? resultOf(b.content) : (b.content ?? null) as Schema.Json
+        transcript.push({ role: "tool", id: b.tool_use_id, name, result, failed: b.is_error === true })
+        if (!ours.has(b.tool_use_id)) out.push({ type: "result", id: b.tool_use_id, name, failed: b.is_error === true, result })
       }
     } else if (m.type === "result") {
       // (the messages this result answers: `user_message_uuids`, or an older producer's one `user_message_uuid`;
@@ -271,13 +437,30 @@ export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransfo
     return undefined
   }
 
+  /** The SDK's next message; or, with Shem tools, a call made meanwhile (the SDK says nothing while it waits for one,
+   *  so a call does not wait for its next message). */
+  let pending: Promise<IteratorResult<SdkMessage>> | undefined
+  const arrival = (): Promise<IteratorResult<SdkMessage> | "call"> => {
+    if (server === undefined) return messages.next()
+    if (out.length > 0) return Promise.resolve("call")
+    // (listening before asking for the next message: asking runs the SDK, whose tool call may come at once)
+    const called = new Promise<"call">((resolve) => { wake = () => resolve("call") })
+    const next = pending ??= messages.next()
+    if (out.length > 0) wake!()
+    // (a message that comes after a call won the race stays `pending`, for the next arrival)
+    return Promise.race([next, called])
+      .then((r) => { if (r !== "call") pending = undefined; return r })
+      .finally(() => { wake = undefined })
+  }
+
   return Effect.gen(function* () {
     while (out.length === 0) {
       if (ended) {
         if (!ended.ok) return yield* Effect.fail(ended.error)
         return yield* Cause.done(ended.result)
       }
-      const next = yield* Effect.tryPromise({ try: () => messages.next(), catch: () => "model failed" as const })
+      const next = yield* Effect.tryPromise({ try: arrival, catch: () => "model failed" as const })
+      if (next === "call") continue
       if (next.done) { finished = true; return yield* Effect.fail("model failed" as const) }
       const session = read(next.value)
       if (session !== undefined && !concurrent) yield* sessions.set(a.conversation, session)
@@ -289,9 +472,11 @@ export const run = implementFn(Run)<Sdk | Sessions>((argument) => Ch.fromTransfo
 // ---------------------------------------------------------------- the harness
 
 // (its steering and compactions kept as the loop harness keeps them: one bookkeeping, internal/bookkeeping.ts)
+// (`bindings`: the constructor's, as the loop harness keeps them; absent in a state stored before them)
 const RootState = Schema.Struct({
   instructions: Schema.String,
   workspace: Schema.NullOr(idSchema(Workspace)),
+  bindings: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ actor: Schema.String, key: Schema.String }))),
   ...bookkeepingFields
 })
 type RootState = typeof RootState.Type
@@ -300,7 +485,16 @@ type Provided = RootState & { readonly open: number }
 // (`sent`: the text the session was given, steering included; `started`: the steering count it took at the start;
 // `from`: where in the steering it began (it took `[from, started)` at the start; absent in a state stored before
 // pass 88: worked out from `sent`, `fromOf`))
-const PromptState = Schema.Struct({ text: Schema.String, seen: Schema.Number, result: Schema.NullOr(Schema.Json), sent: Schema.String, started: Schema.Number, from: Schema.optionalKey(Schema.Number) })
+// (`context`, `waiting`: the context files read, and the reads still to answer before the run starts; `calls`: how many
+// Shem tool calls the prompt made, which keys each (`tool:<n>`); `pending`: those still running, with the run's id
+// and the tool's name; each absent in a state stored before them)
+const PromptState = Schema.Struct({
+  text: Schema.String, seen: Schema.Number, result: Schema.NullOr(Schema.Json), sent: Schema.String, started: Schema.Number, from: Schema.optionalKey(Schema.Number),
+  context: Schema.optionalKey(Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String }))),
+  waiting: Schema.optionalKey(Schema.Array(Schema.String)),
+  calls: Schema.optionalKey(Schema.Number),
+  pending: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String, id: Schema.String, name: Schema.String })))
+})
 type PromptState = typeof PromptState.Type
 /** Where a prompt began reading steering: its `from`, or, in a state stored before pass 88 (none), worked out from what
  *  its session was given at the start: `started` less the steering joined to its text in `sent` (read against the
@@ -316,55 +510,109 @@ const fromOf = (s: PromptState, steers: ReadonlyArray<string>): number => {
 
 type Ctx = {
   state: PromptState; provided: { harness: Provided }; self: { actor: string; key: string }
-  request: { run: (...a: Array<unknown>) => unknown }; send: (to: unknown, value: unknown) => unknown; emit: (e: Harness.Event) => unknown
+  request: Record<string, (...a: Array<unknown>) => unknown>; send: (to: unknown, value: RunInput) => unknown; emit: (e: Harness.Event) => unknown
   succeed: (r: unknown) => unknown; fail: (e: Harness.Failure) => unknown
   calls: { run: unknown }
 }
 const conversationOf = (self: { actor: string; key: string }) => `${self.actor}/${self.key}`
 type Done = { response: Exit.Exit<RunResult, Harness.Failure> }
 
-/** The harness over the SDK. Needs `ClaudeAgent.Run` available. `as`
- *  names the harness definition it implements (default `Harness.Harness`). */
-// (the definition is the one `as` gives, or `Harness`, as the loop harness's)
-type ClaudeHarness<D extends Harness.HarnessDefinition<any>> = ActorImpl<D, typeof RootState, { readonly run: One<Norm<typeof Run>, false> }, unknown>
-export function harness(options?: { readonly as?: Harness.Harness }): ClaudeHarness<Harness.Harness>
+/** The harness over the SDK. Needs `ClaudeAgent.Run` available, and its function tools, as `Harness.loop` does.
+ *  Its options are `Harness.loop`'s, checked alike: `as` names the harness definition it implements (default
+ *  `Harness.Harness`); `tools`, `workspaceTools`, `contextFiles`, `skills` and `maxSteps` (the SDK's `maxTurns` per
+ *  run) mean what they mean to the loop. */
+// (the definition is the one `as` gives, or `Harness`, as the loop harness's; its requests typed as the loop's tool
+// requests, so a function tool not provided is a requirement no Layer gives, as with the loop)
+type ClaudeHarness<Ts extends ReadonlyArray<AnyTool>, D extends Harness.HarnessDefinition<any>> =
+  ActorImpl<D, typeof RootState, { readonly run: One<Norm<typeof Run>, false> } & Harness.ToolSlots<Ts>, unknown>
+  & { readonly "~shem/requirements"?: Harness.ToolChecks<Ts> }
+export function harness<const Ts extends ReadonlyArray<AnyTool> = []>(options?: Harness.LoopOptions<Ts, Harness.Harness> & { readonly as?: Harness.Harness }): ClaudeHarness<Ts, Harness.Harness>
 // (typed by `HarnessDefinition<N>`, not `as`'s own type, as `Harness.loop`: a lookalike gives no evidence)
-export function harness<N extends string>(options: { readonly as: Harness.HarnessDefinition<N> }): ClaudeHarness<Harness.HarnessDefinition<N>>
-export function harness(options: { readonly as?: Harness.HarnessDefinition<any> } = {}): unknown {
-  const definition: Harness.HarnessDefinition<any> = Harness.harnessDefinitionOf("ClaudeAgent.harness", options.as)
+export function harness<const Ts extends ReadonlyArray<AnyTool> = [], N extends string = string>(options: Harness.LoopOptions<Ts, Harness.HarnessDefinition<N>> & { readonly as: Harness.HarnessDefinition<N> }): ClaudeHarness<Ts, Harness.HarnessDefinition<N>>
+export function harness(options: Harness.LoopOptions<ReadonlyArray<AnyTool>, Harness.HarnessDefinition<any>> = {}): unknown {
+  // (checked as the loop checks its options, under this name: a configuration means the same to both)
+  const { definition, maxSteps, contextFiles, skills, tools, wsSpecs, otherSpecs, calls: toolCalls, readCtx } = Harness.harnessTools("ClaudeAgent.harness", options)
   const uses = { harness: {} as Token<Provided> }
   /** New steering since this prompt last looked: sent to the running session. */
   const steer = (c: Ctx) => {
     const fresh = c.provided.harness.steers.slice(c.state.seen)
     if (fresh.length === 0 || !c.calls.run) return { state: c.state, do: [] as Array<unknown> }
-    return { state: { ...c.state, seen: c.provided.harness.steers.length }, do: fresh.map((t) => c.send(c.calls.run, `[steering] ${t}`)) }
+    return { state: { ...c.state, seen: c.provided.harness.steers.length }, do: fresh.map((t) => c.send(c.calls.run, { type: "steer", text: `[steering] ${t}` })) }
   }
+  /** The run of a prompt: its text, the system prompt (with its context files and skills), the Shem tools (the
+   *  workspace's only when the harness has one), its turn limit. */
+  const runOf = (c: Ctx, s: PromptState) => {
+    const specs = c.provided.harness.workspace === null ? otherSpecs : [...wsSpecs, ...otherSpecs]
+    return c.request["run"]!({
+      conversation: conversationOf(c.self), system: Harness.systemOf(c.provided.harness.instructions, s.context ?? [], skills), prompt: s.sent,
+      ...(s.result === null ? {} : { result: s.result }), ...(specs.length === 0 ? {} : { tools: specs }), maxTurns: maxSteps
+    })
+  }
+  /** A context file answered (or is missing): when all have, the run starts. */
+  const onContext = (c: Ctx & { key: string; response: Exit.Exit<unknown, unknown> }) => {
+    if (!(c.state.waiting ?? []).includes(c.key)) return undefined
+    const file = c.key.slice("ctx:".length)
+    // (in the order `contextFiles` lists them, whichever read answers first, as the loop's)
+    const at = (f: string) => contextFiles.indexOf(f)
+    const context = Exit.isSuccess(c.response) ? [...(c.state.context ?? []), { file, text: String(c.response.value) }].sort((x, y) => at(x.file) - at(y.file)) : c.state.context ?? []
+    const s: PromptState = { ...c.state, waiting: (c.state.waiting ?? []).filter((k) => k !== c.key), context }
+    return s.waiting!.length > 0 ? { state: s } : { state: s, do: [runOf(c, s)] }
+  }
+  /** A Shem tool call answered: the answer goes back into the run, encoded as the loop encodes it. */
+  const onTool = (c: Ctx & { key: string; response: Exit.Exit<unknown, unknown> }) => {
+    if (c.key.startsWith("ctx:")) return onContext(c)
+    const call = (c.state.pending ?? []).find((p) => p.key === c.key)
+    if (!call) return undefined
+    const { result, failed } = Harness.answerOf(tools, call.name, c.response)
+    // (new steering joins the session with the answer: the SDK's own event for a Shem tool's result is not the harness's)
+    const st = steer({ ...c, state: { ...c.state, pending: (c.state.pending ?? []).filter((p) => p.key !== c.key) } } as never)
+    const event = c.emit({ type: "result", id: call.id, name: call.name, failed, result })
+    return { state: st.state, do: c.calls.run ? [event, c.send(c.calls.run, { type: "answer", id: call.id, result, failed }), ...st.do] : [event] }
+  }
+  const response: Record<string, unknown> = {
+    run: (c: Ctx & Done) => Exit.isSuccess(c.response)
+      // (the transcript records what the session was given; `steered` counts what reached it, so steering
+      // that came too late stays for the next prompt)
+      ? [c.succeed({ text: c.response.value.text, steps: c.response.value.steps, transcript: [{ role: "user", text: c.state.sent }, ...c.response.value.transcript], ...(c.response.value.data === undefined ? {} : { data: c.response.value.data }), steered: c.state.started + (c.response.value.steered ?? 0), from: fromOf(c.state, c.provided.harness.steers) })]
+      : [c.fail(Option.getOrUndefined(Exit.findErrorOption(c.response)) ?? "model failed")]
+  }
+  for (const slot of Object.keys(toolCalls)) response[slot] = onTool
   const prompt = method(definition.methods.prompt as never)({
     state: PromptState as never,
     uses,
-    calls: { run: one(Run) },
+    calls: { run: one(Run), ...toolCalls },
     on: {
       start: (c: Ctx & { argument: { text: string; result?: Schema.Json } }) => {
         // steering some prompt already took is not given again
         const steers = c.provided.harness.steers, from = steeringStart(c.provided.harness)
         const { text: asked, result } = c.argument
         const text = [asked, ...steers.slice(from).map((s) => `[steering] ${s}`)].join("\n\n")
-        const run = { conversation: conversationOf(c.self), system: c.provided.harness.instructions, prompt: text, ...(result === undefined ? {} : { result }) }
-        return { state: { text: asked, result: result ?? null, seen: steers.length, sent: text, started: steers.length, from }, do: [c.request.run(run)] }
+        const state: PromptState = { text: asked, result: result ?? null, seen: steers.length, sent: text, started: steers.length, from }
+        // Read context files from the workspace first, if there is one (as the loop does before its first step).
+        const workspace = c.provided.harness.workspace
+        if (workspace === null || contextFiles.length === 0) return { state, do: [runOf(c, state)] }
+        return { state: { ...state, waiting: contextFiles.map((f) => `ctx:${f}`), context: [] }, do: contextFiles.map((f) => c.request[readCtx]!({ path: f }, workspace, { key: `ctx:${f}` })) }
       },
       emitted: {
-        run: (c: Ctx & { element: Harness.Event }) => {
+        run: (c: Ctx & { element: RunEvent }) => {
           const s = steer(c)
-          return { state: s.state, do: [c.emit(c.element), ...s.do] }
+          const e = c.element
+          if (e.type !== "call") return { state: s.state, do: [c.emit(e), ...s.do] }
+          // A Shem tool call: made by this actor, routed as the loop routes it (refused calls answered at once)
+          const routed = Harness.routeCall(tools, e, c.provided.harness)
+          // (shown as the loop shows it: an unknown tool or invalid params answered unseen, a missing or wrong binding
+          // after the call is shown, with no result event)
+          const refuse = (routed: { readonly result: string }) => c.send(c.calls.run, { type: "answer", id: e.id, result: routed.result, failed: true })
+          if (!routed.ok && !routed.decoded) return { state: s.state, do: [refuse(routed), ...s.do] }
+          const shown = c.emit({ type: "tool", id: e.id, name: e.name, params: e.params })
+          if (!routed.ok) return { state: s.state, do: [shown, refuse(routed), ...s.do] }
+          const n = s.state.calls ?? 0, key = `tool:${n}`
+          const state: PromptState = { ...s.state, calls: n + 1, pending: [...(s.state.pending ?? []), { key, id: e.id, name: e.name }] }
+          const request = routed.to ? c.request[routed.slot]!(routed.params, routed.to, { key }) : c.request[routed.slot]!(routed.params, { key })
+          return { state, do: [shown, request, ...s.do] }
         }
       },
-      response: {
-        run: (c: Ctx & Done) => Exit.isSuccess(c.response)
-          // (the transcript records what the session was given; `steered` counts what reached it, so steering
-          // that came too late stays for the next prompt)
-          ? [c.succeed({ text: c.response.value.text, steps: c.response.value.steps, transcript: [{ role: "user", text: c.state.sent }, ...c.response.value.transcript], ...(c.response.value.data === undefined ? {} : { data: c.response.value.data }), steered: c.state.started + (c.response.value.steered ?? 0), from: fromOf(c.state, c.provided.harness.steers) })]
-          : [c.fail(Option.getOrUndefined(Exit.findErrorOption(c.response)) ?? "model failed")]
-      }
+      response
     }
   } as never)
   const compact = method(definition.methods.compact as never)({
@@ -390,8 +638,8 @@ export function harness(options: { readonly as?: Harness.HarnessDefinition<any> 
       history: ({ state, succeed }: { state: RootState; succeed: (r: unknown) => unknown }) => [succeed(state.history)]
     },
     on: {
-      start: ({ argument: { instructions, workspace } }: { argument: { instructions: string; workspace: RootState["workspace"] } }) =>
-        ({ state: { instructions, workspace: workspace === null ? null : { actor: workspace.actor, key: respelled(undefined, workspace.key) }, history: [], steers: [] } }),
+      start: ({ argument: { instructions, workspace, bindings } }: { argument: { instructions: string; workspace: RootState["workspace"]; bindings?: RootState["bindings"] } }) =>
+        ({ state: { instructions, workspace: workspace === null ? null : { actor: workspace.actor, key: respelled(undefined, workspace.key) }, bindings: bindings ?? {}, history: [], steers: [] } }),
       ended: {
         // as the loop harness: steering is dropped up to where prompts read it once none is open,
         // and what a compaction did not see is kept after its summary

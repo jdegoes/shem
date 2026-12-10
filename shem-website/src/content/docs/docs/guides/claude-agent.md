@@ -3,39 +3,83 @@ title: Claude Agent
 description: Implement the Harness definition over the Claude Agent SDK with ClaudeAgent.harness, so callers keep the same client while Claude Code runs the loop.
 ---
 
-`ClaudeAgent.harness()` implements the same `Harness.Harness` definition as
-`Harness.loop`, but over the Claude Agent SDK (Claude Code as a library).
-Callers do not change: they create a harness, prompt it, steer it and
-interrupt it exactly as before. This page shows how to host it and what differs.
+`ClaudeAgent.harness(options)` implements the same `Harness.Harness`
+definition as `Harness.loop`, but over the Claude Agent SDK (Claude Code as
+a library). It takes the same options as `Harness.loop`. Callers do not
+change: they create a harness, prompt it, steer it and interrupt it
+exactly as before. This page shows how to host it and what differs.
 
 ```ts
 import { query } from "@anthropic-ai/claude-agent-sdk"
 
-const harnesses = ShemProvider.host(ClaudeAgent.harness()).pipe(
+const harnesses = ShemProvider.host(ClaudeAgent.harness({ tools: [Price] })).pipe(
   Layer.provide(ClaudeAgent.run),
-  Layer.provide(Layer.merge(
+  Layer.provide(Layer.mergeAll(
     ClaudeAgent.layer(query, { cwd: "/repo", allowedTools: ["Read", "Grep"] }),
-    ClaudeAgent.memorySessions)))
+    ClaudeAgent.memorySessions,
+    price)))
 ```
 
 ## How it works
 
 The SDK runs its own agent loop in its own process, so a run is a side
 effect. Shem puts side effects behind functions: `ClaudeAgent.Run` is a
-streaming function that emits the run's events and receives steering
-while it runs, and `ClaudeAgent.run` implements it.
+streaming function that emits the run's events and receives steering and
+tool answers while it runs, and `ClaudeAgent.run` implements it.
 
 The pieces in the example above:
 
 | Layer | Role |
 | --- | --- |
-| `ClaudeAgent.harness()` | the harness actor implementation |
+| `ClaudeAgent.harness(options)` | the harness actor implementation |
 | `ClaudeAgent.run` | implements the `ClaudeAgent.Run` function |
 | `ClaudeAgent.layer(query, options)` | the SDK's `query` and its options |
 | `ClaudeAgent.memorySessions` | harness actors to SDK sessions, in memory |
 
 Shem does not depend on the SDK. `QueryFunction` is the part of `query` it
-uses, so you pass `query` in.
+uses, so you pass `query` in. Shem builds the MCP server for its tools
+itself, so it needs neither the MCP SDK nor zod.
+
+## Options
+
+The options are `Harness.loop`'s, checked the same way. A function tool
+you do not provide is a compile error, as with the loop.
+
+| Option | Over the SDK |
+| --- | --- |
+| `as` | the harness definition it implements |
+| `tools` | listed to the SDK as Shem tools |
+| `workspaceTools` | the workspace's methods, if it has a workspace |
+| `contextFiles` | read from the workspace into the system prompt |
+| `skills` | listed in the system prompt |
+| `maxSteps` | the SDK's `maxTurns` for each run (default 16) |
+
+## Shem tools
+
+Each run lists the harness's Shem tools to the SDK as an in-process MCP
+server named `shem`. Their JSON Schemas are the ones the loop gives a
+model. Shem adds `mcp__shem` to `allowedTools`, so they run without
+asking, as the loop's do.
+
+When the SDK calls a Shem tool, the harness actor makes the call, exactly
+as the loop does:
+
+- a workspace method goes to the harness's workspace;
+- a function tool goes to the function;
+- an actor tool with `to` goes to that actor;
+- an unbound method tool goes to the actor named in the constructor's
+  `bindings`.
+
+Each call is a durable request. An unknown tool, invalid params, a method
+tool that is not bound, or one bound to another type's actor answers
+failed, with the loop's message. The answer goes back to the SDK as the
+tool's result: its JSON as text, marked as an error when it failed. If the
+run is interrupted, tool calls still waiting are answered as interrupted.
+
+With no Shem tools (no `tools`, and no workspace or `workspaceTools:
+false`), a run lists no server and leaves `mcpServers` and `allowedTools`
+as you gave them. A server of yours named `shem` is refused: that
+name is Shem's.
 
 ## Sessions
 
@@ -66,23 +110,26 @@ The methods map onto the SDK:
 | `compact` | sends `/compact` |
 | `Harness.structured` | the result Schema becomes the SDK's `outputFormat` |
 
-Each run sets `systemPrompt`, `resume`, `forkSession` and `outputFormat`
-itself. If you give `ClaudeAgent.layer` one of these for certain, the layer
-requires a `RunOwnedOption` that nothing provides, so the program does not
-compile.
+Each run sets `systemPrompt`, `resume`, `forkSession`, `outputFormat` and
+`maxTurns` itself. If you give `ClaudeAgent.layer` one of these for
+certain, the layer requires a `RunOwnedOption` that nothing provides, so
+the program does not compile. Set the turn limit with the harness's
+`maxSteps`.
 
 ## What differs when you swap
 
-The definition is the same, but the SDK brings its own files, tools and
-history:
+The definition and the options are the same, but the SDK brings its own
+built-in tools and history:
 
-- **Files.** The SDK's files are its `cwd`, not the Shem workspace. The
-  constructor's `workspace` is kept but unused.
-- **Tools.** Its tools are the SDK's own (`allowedTools`, `mcpServers`), so
-  `Harness.loop`'s `tools` do not carry over, and `bindings` is ignored.
-  To give it Shem functions, serve them over MCP with `Mcp.serve` behind an
-  MCP transport and list that server in `mcpServers`.
+- **Built-in tools.** The SDK's own tools (Read, Bash and so on) stay
+  governed by its options: `allowedTools`, `tools`, `disallowedTools`,
+  `permissionMode` and `mcpServers`. They work on the SDK's `cwd`, not on
+  the Shem workspace. Shem's workspace tools are offered beside them.
 - **History.** `history` is a mirror of the SDK's session.
+
+Shem tool calls show the same `tool` and `result` events as the loop's,
+refusals included. The MCP server name `shem` is the harness's:
+`ClaudeAgent.layer` refuses a server of yours by that name.
 
 :::caution[Compaction after a restart]
 The SDK's `/compact` summarizes what the SDK session holds when its run

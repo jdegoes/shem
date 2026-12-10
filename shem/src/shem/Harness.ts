@@ -212,8 +212,8 @@ export interface Skill { readonly name: string; readonly description: string; re
  * `workspaceTools` of `"yes"` as every tool, an `exclude` naming no workspace method as nothing excluded) or died
  * later with a TypeError naming no option (adversarial pass 109). null reads as not given, as undefined does.
  */
-const checkLoop = (options: unknown): void => {
-  const where = "Harness.loop"
+// (exported, internal: `ClaudeAgent.harness` takes the same options and checks them alike, under its own name)
+export const checkLoop = (options: unknown, where = "Harness.loop"): void => {
   refuseNonObject(where, options)
   refuseUnknownKeys(where, options, ["tools", "workspaceTools", "contextFiles", "skills", "maxSteps", "as"])
   const o = (options ?? {}) as Record<string, unknown>
@@ -248,9 +248,11 @@ type AnySig<T> = T extends MethodTool<infer Sg, any, any> ? KnownAtRuntime<Sg> :
  *  function tools) are computed like any actor's. */
 type FunctionTools<Ts extends ReadonlyArray<AnyTool>> = Exclude<Ts[number], MethodTool<any, any, any>>
 // (a union of lists, `c ? [Lint] : []`, read list by list: its slots a union of records, read per member, decision 251)
-type LoopSlots<Ts extends ReadonlyArray<AnyTool>> = Ts extends unknown ? LoopSlotsOf<Ts> : never
-type LoopSlotsOf<Ts extends ReadonlyArray<AnyTool>> =
-  { readonly model: One<Norm<typeof Model.Step>, false> } &
+type LoopSlots<Ts extends ReadonlyArray<AnyTool>> = Ts extends unknown ? { readonly model: One<Norm<typeof Model.Step>, false> } & ToolSlotsOf<Ts> : never
+/** A harness's requests to its tools, as a type (internal: `ClaudeAgent.harness` makes the same requests, so its
+ *  requirements are the loop's less the model). */
+export type ToolSlots<Ts extends ReadonlyArray<AnyTool>> = Ts extends unknown ? ToolSlotsOf<Ts> : never
+type ToolSlotsOf<Ts extends ReadonlyArray<AnyTool>> =
   // (keyed by place in the list, not by name: a generic helper's names are not known, and keys must reduce;
   // a list whose length is not known, an array or a spread, has its function tools under one key)
   // (by part: a tool typed as a union of a function and a method tool has both slots)
@@ -262,7 +264,9 @@ type LoopSlotsOf<Ts extends ReadonlyArray<AnyTool>> =
   (number extends Ts["length"] ? { readonly [T in Extract<Ts[number], MethodTool<any, any, any>> as AnySig<T> extends false ? "tool:*" : never]: Many<Norm<T["method"]>> } : {})
 export type Loop<Ts extends ReadonlyArray<AnyTool>, D extends HarnessDefinition<any> = Harness> = ActorImpl<D, typeof RootState, LoopSlots<Ts>, unknown>
   // its tools' checks, as requirements no Layer provides: a name used twice, a bound tool whose id's definition lacks its method
-  & { readonly "~shem/requirements"?: NamedTwice<Ts> | MethodsMissing<Ts> | StreamingTool<Ts> }
+  & { readonly "~shem/requirements"?: ToolChecks<Ts> }
+/** A harness's tools' checks, as requirements no Layer provides (internal: shared with `ClaudeAgent.harness`). */
+export type ToolChecks<Ts extends ReadonlyArray<AnyTool>> = NamedTwice<Ts> | MethodsMissing<Ts> | StreamingTool<Ts>
 
 /** A tool as the model sees it: its parameters' JSON as Shem reads it (`jsonRepresentation`), as a representation. */
 // (an argument whose JSON is not an object goes as `{ value }`: models want an object root, as MCP servers do)
@@ -293,9 +297,121 @@ const STEERING = "[steering] "
 const fromOf = (s: { readonly from?: number; readonly seen: number; readonly entries: ReadonlyArray<Model.Entry> }): number =>
   s.from ?? Math.max(0, s.seen - s.entries.slice(1).filter((e) => e.role === "user" && e.text.startsWith(STEERING)).length)
 /** The system prompt: the instructions, each context file, the skills. */
-const systemOf = (instructions: string, context: ReadonlyArray<{ readonly file: string; readonly text: string }>, skills: ReadonlyArray<Skill>): string =>
+// (exported, internal: `ClaudeAgent.harness`'s system prompt is built alike)
+export const systemOf = (instructions: string, context: ReadonlyArray<{ readonly file: string; readonly text: string }>, skills: ReadonlyArray<Skill>): string =>
   [instructions, ...context.map((c) => `\n\n# ${c.file}\n\n${c.text}`),
     ...(skills.length === 0 ? [] : ["\n\n# Skills\n\nRead a skill's file before using it.\n", ...skills.map((k) => `\n- ${k.name}: ${k.description} (${k.path})`)])].join("")
+
+// ---------------------------------------------------------------- a harness's tools (internal, shared with ClaudeAgent.harness)
+
+/** Where a tool's call goes: the workspace, a function (null), an actor, or the instance's binding; its slot, and
+ *  the Schemas that encode what it answers. Internal. */
+export interface ToolRoute {
+  readonly slot: string
+  readonly to: "workspace" | "bound" | { readonly actor: string; readonly key: string } | null
+  readonly schemas: Definition<Signature>["schemas"]
+  readonly owner?: string
+}
+/** A harness's tools as `loop`'s options configure them, checked as `loop` checks them (under `where`'s name).
+ *  Internal: `ClaudeAgent.harness` takes the same options, so a configuration means the same to both. */
+export interface HarnessTools {
+  readonly definition: HarnessDefinition<any>
+  readonly maxSteps: number
+  readonly contextFiles: ReadonlyArray<string>
+  readonly skills: ReadonlyArray<Skill>
+  readonly tools: ReadonlyMap<string, ToolRoute>
+  /** the workspace's methods as tools (offered only when the harness has a workspace), and the others */
+  readonly wsSpecs: ReadonlyArray<Model.ToolSpec>
+  readonly otherSpecs: ReadonlyArray<Model.ToolSpec>
+  /** the slots of the tool calls and of the context reads (`readCtx`) */
+  readonly calls: Readonly<Record<string, unknown>>
+  readonly readCtx: string
+}
+export const harnessTools = (where: string, options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinition<any>>): HarnessTools => {
+  // (a key it does not read, a misspelled one in a variable, is refused, not ignored: adversarial pass 102)
+  checkLoop(options, where)
+  const definition: HarnessDefinition<any> = harnessDefinitionOf(where, options.as ?? undefined)
+  const maxSteps = options.maxSteps ?? 16
+  // a step limit is a whole count of at least one (NaN set none; decision 280)
+  if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new Error(`${where}: maxSteps ${maxSteps} is not a step limit`)
+  const excluded = new Set<string>(typeof options.workspaceTools === "object" && options.workspaceTools !== null ? options.workspaceTools.exclude as ReadonlyArray<string> : [])
+  const wsMethods = options.workspaceTools === false ? [] :
+    Object.values(Workspace.methods as Record<string, Definition<Signature>>).filter((m) => !excluded.has(m.name))
+  const given = (options.tools ?? []) as ReadonlyArray<AnyTool>
+  const fns = given.filter((t) => !isMethodTool(t)) as ReadonlyArray<Definition<Signature>>
+  const actorTools = given.filter(isMethodTool)
+  // a tool call is one value, and a method names its actor (checked as Fn.toolkit checks them)
+  checkTools(where, given)
+  const contextFiles = options.contextFiles ?? ["AGENTS.md"]
+  const skills = options.skills ?? []
+  // a tool name means one tool: a function or actor tool named like a workspace method (an MCP
+  // server's "read", say) or like another tool is refused here, not discovered as a hung prompt
+  // (and none takes `finish`, the harness's own tool for a structured result)
+  const names = [FINISH, ...wsMethods.map((m) => m.name), ...fns.map((f) => f.name), ...actorTools.map((t) => t.name)]
+  const twice = names.filter((n, i) => names.indexOf(n) !== i)
+  if (twice.length > 0) throw new Error(`${where}: tool name${twice.length > 1 ? "s" : ""} ${[...new Set(twice)].map((n) => `"${n}"`).join(", ")} used twice; exclude the workspace's (workspaceTools: { exclude: [...] }) or rename the tool`)
+  // each tool's Schemas encode what it answers into the transcript (JSON, as the model sees it)
+  // where a tool's call goes: the workspace, a function (null), an actor, or this instance's binding
+  const tools = new Map<string, ToolRoute>([
+    ...wsMethods.map((m) => [m.name, { slot: `ws:${m.name}`, to: "workspace" as const, schemas: m.schemas }] as const),
+    ...fns.map((f) => [f.name, { slot: `fn:${f.name}`, to: null, schemas: f.schemas }] as const),
+    ...actorTools.map((t) => [t.name, { slot: `actor:${t.name}`, to: t.to ?? ("bound" as const), schemas: t.method.schemas, owner: t.method.owner }] as const)
+  ])
+  const wsSpecs = wsMethods.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument))
+  const otherSpecs = [...fns.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument)),
+    ...actorTools.map((t) => spec(t.name, t.method.description ?? t.name, t.method.schemas.argument))]
+  const calls: Record<string, unknown> = {}
+  for (const m of wsMethods) calls[`ws:${m.name}`] = many(m as never)
+  for (const f of fns) calls[`fn:${f.name}`] = many(f as never)
+  for (const t of actorTools) calls[`actor:${t.name}`] = many(t.method as never)
+  // reading context files uses the workspace's read method
+  const readCtx = !wsMethods.some((m) => m.name === "read") && contextFiles.length > 0 ? "ctx:read" : "ws:read"
+  if (readCtx === "ctx:read") calls["ctx:read"] = many(Workspace.methods.read as never)
+  return { definition, maxSteps, contextFiles, skills, tools, wsSpecs, otherSpecs, calls, readCtx }
+}
+
+/** What a harness does with a model's tool call: request it (on `slot`, of `to` where it goes to an actor), or answer
+ *  the model at once that it failed (`decoded`: its params were valid, so the loop shows the call). Internal. */
+export type Routed =
+  | { readonly ok: true; readonly slot: string; readonly params: unknown; readonly to: { readonly actor: string; readonly key: string } | null }
+  | { readonly ok: false; readonly decoded: boolean; readonly result: string }
+/** Where a tool call goes, as `loop` routes it: an unknown tool (a workspace method without a workspace), params that
+ *  do not decode, a method tool this instance did not bind or bound to another type's actor answer failed. Internal. */
+export const routeCall = (tools: ReadonlyMap<string, ToolRoute>, call: { readonly name: string; readonly params?: unknown },
+  harness: { readonly workspace: { readonly actor: string; readonly key: string } | null; readonly bindings?: Readonly<Record<string, { readonly actor: string; readonly key: string }>> | undefined }): Routed => {
+  const found = tools.get(call.name)
+  const tool = found?.to === "workspace" && harness.workspace === null ? undefined : found
+  if (!tool) return { ok: false, decoded: false, result: `unknown tool ${call.name}` }
+  // the model's params are JSON: decoded by the tool's Schema, or the model hears what was wrong
+  let params: unknown
+  const none = takesNothingOf(tool.schemas.argument)   // models send {} for no arguments
+  // (and written back through it, as the call's argument is when the turn commits: params that decode to a value its
+  // JSON cannot carry exactly, decision 281's round-trip refusal, are the model's mistake too, not a crash of the
+  // turn that ended the prompt; adversarial pass 101)
+  try {
+    const raw = none ? LEFT_OUT : toolParamsOf(tool.schemas.argument, call.params ?? null)
+    params = raw === LEFT_OUT ? undefined : fromJson(tool.schemas.argument, raw)
+    if (raw !== LEFT_OUT) toJson(tool.schemas.argument, params)
+  } catch (e) { return { ok: false, decoded: false, result: `invalid arguments for ${call.name}: ${String(e)}` } }
+  // (its own entry only: a tool named `toString` is not bound by Object's)
+  const bindings = harness.bindings ?? {}
+  const bound = tool.to === "bound" && Object.hasOwn(bindings, call.name) ? bindings[call.name] : undefined
+  // a binding is constructor data (it may come over HTTP): its key is respelled canonically
+  const to = tool.to === "workspace" ? harness.workspace : tool.to === "bound" ? (bound ? { actor: bound.actor, key: respelled(undefined, bound.key) } : null) : tool.to
+  // a method tool this instance did not bind: the model hears so
+  if (tool.to === "bound" && to === null) return { ok: false, decoded: true, result: `the tool ${call.name} is not bound for this harness (its constructor's bindings)` }
+  // a binding names an actor of the tool's method's type: another type's same-named method is not the tool (decision 254)
+  if (tool.to === "bound" && to !== null && tool.owner !== undefined && to.actor !== tool.owner) return { ok: false, decoded: true, result: `the tool ${call.name} is bound to an actor of type ${to.actor}, not ${tool.owner} (its constructor's bindings)` }
+  return { ok: true, slot: tool.slot, params, to }
+}
+/** What a tool call answered, as the model sees it: encoded by the tool's Schemas ("interrupted" for an
+ *  interruption). Internal. */
+export const answerOf = (tools: ReadonlyMap<string, ToolRoute>, name: string, response: Exit.Exit<unknown, unknown>): { readonly result: Schema.Json; readonly failed: boolean } => {
+  const sc = tools.get(name)!.schemas
+  const error = Exit.findErrorOption(response)
+  const result = Exit.isSuccess(response) ? toJson(sc.result, response.value) ?? null : Option.isSome(error) ? toJson(sc.error, error.value) : "interrupted"
+  return { result: result as Schema.Json, failed: !Exit.isSuccess(response) }
+}
 
 /** The loop harness: the agent loop as a Shem actor. It requires `Model.Step`
  *  and its function tools available; workspace methods go to the workspace
@@ -308,44 +424,8 @@ export function loop<const Ts extends ReadonlyArray<AnyTool> = []>(options?: Loo
 export function loop<const Ts extends ReadonlyArray<AnyTool> = [], N extends string = string>(options: LoopOptions<Ts, HarnessDefinition<N>> & { readonly as: HarnessDefinition<N> }): Loop<Ts, HarnessDefinition<N>>   // N from `as`
 export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinition<any>> = {}): unknown {
   // (a key it does not read, a misspelled one in a variable, is refused, not ignored: adversarial pass 102)
-  checkLoop(options)
-  const definition: HarnessDefinition<any> = harnessDefinitionOf("Harness.loop", options.as ?? undefined)
-  const maxSteps = options.maxSteps ?? 16
-  // a step limit is a whole count of at least one (NaN set none; decision 280)
-  if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new Error(`Harness.loop: maxSteps ${maxSteps} is not a step limit`)
-  const excluded = new Set<string>(typeof options.workspaceTools === "object" && options.workspaceTools !== null ? options.workspaceTools.exclude as ReadonlyArray<string> : [])
-  const wsMethods = options.workspaceTools === false ? [] :
-    Object.values(Workspace.methods as Record<string, Definition<Signature>>).filter((m) => !excluded.has(m.name))
-  const given = (options.tools ?? []) as ReadonlyArray<AnyTool>
-  const fns = given.filter((t) => !isMethodTool(t)) as ReadonlyArray<Definition<Signature>>
-  const actorTools = given.filter(isMethodTool)
-  // a tool call is one value, and a method names its actor (checked as Fn.toolkit checks them)
-  checkTools("Harness.loop", given)
-  const contextFiles = options.contextFiles ?? ["AGENTS.md"]
-  const skills = options.skills ?? []
-  // a tool name means one tool: a function or actor tool named like a workspace method (an MCP
-  // server's "read", say) or like another tool is refused here, not discovered as a hung prompt
-  // (and none takes `finish`, the harness's own tool for a structured result)
-  const names = [FINISH, ...wsMethods.map((m) => m.name), ...fns.map((f) => f.name), ...actorTools.map((t) => t.name)]
-  const twice = names.filter((n, i) => names.indexOf(n) !== i)
-  if (twice.length > 0) throw new Error(`Harness.loop: tool name${twice.length > 1 ? "s" : ""} ${[...new Set(twice)].map((n) => `"${n}"`).join(", ")} used twice; exclude the workspace's (workspaceTools: { exclude: [...] }) or rename the tool`)
-  // each tool's Schemas encode what it answers into the transcript (JSON, as the model sees it)
-  // where a tool's call goes: the workspace, a function (null), an actor, or this instance's binding
-  const tools = new Map<string, { slot: string; to: "workspace" | "bound" | { readonly actor: string; readonly key: string } | null; schemas: Definition<Signature>["schemas"]; owner?: string }>([
-    ...wsMethods.map((m) => [m.name, { slot: `ws:${m.name}`, to: "workspace" as const, schemas: m.schemas }] as const),
-    ...fns.map((f) => [f.name, { slot: `fn:${f.name}`, to: null, schemas: f.schemas }] as const),
-    ...actorTools.map((t) => [t.name, { slot: `actor:${t.name}`, to: t.to ?? ("bound" as const), schemas: t.method.schemas, owner: t.method.owner }] as const)
-  ])
-  const wsSpecs = wsMethods.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument))
-  const otherSpecs = [...fns.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument)),
-    ...actorTools.map((t) => spec(t.name, t.method.description ?? t.name, t.method.schemas.argument))]
-  const calls: Record<string, unknown> = { model: one(Model.Step) }
-  for (const m of wsMethods) calls[`ws:${m.name}`] = many(m as never)
-  for (const f of fns) calls[`fn:${f.name}`] = many(f as never)
-  for (const t of actorTools) calls[`actor:${t.name}`] = many(t.method as never)
-  // reading context files uses the workspace's read method
-  const readCtx = !wsMethods.some((m) => m.name === "read") && contextFiles.length > 0 ? "ctx:read" : "ws:read"
-  if (readCtx === "ctx:read") calls["ctx:read"] = many(Workspace.methods.read as never)
+  const { definition, maxSteps, contextFiles, skills, tools, wsSpecs, otherSpecs, calls: toolCalls, readCtx } = harnessTools("Harness.loop", options)
+  const calls: Record<string, unknown> = { model: one(Model.Step), ...toolCalls }
 
   type Ctx = { state: PromptState; provided: { harness: Provided }; request: Record<string, (...a: Array<unknown>) => unknown>; emit: (e: Event) => unknown; succeed: (r: Reply) => unknown; fail: (e: Failure) => unknown }
   /** The tools of a step: workspace methods only if there is a workspace; `finish` if a result is asked for. */
@@ -400,30 +480,13 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
     // each call keyed by its place in the batch, `tool:<n>` (the ids are the model's: they may repeat,
     // and must not land among the context reads' `ctx:` keys)
     for (const [i, call] of r.calls.entries()) {
-      const found = tools.get(call.name)
-      const tool = found?.to === "workspace" && c.provided.harness.workspace === null ? undefined : found
-      if (!tool) { answer(i, failed(call, `unknown tool ${call.name}`)); continue }
-      // the model's params are JSON: decoded by the tool's Schema, or the model hears what was wrong
-      let params: unknown
-      const none = takesNothingOf(tool.schemas.argument)   // models send {} for no arguments
-      // (and written back through it, as the call's argument is when the turn commits: params that decode to a value its
-      // JSON cannot carry exactly, decision 281's round-trip refusal, are the model's mistake too, not a crash of the
-      // turn that ended the prompt; adversarial pass 101)
-      try {
-        const raw = none ? LEFT_OUT : toolParamsOf(tool.schemas.argument, call.params ?? null)
-        params = raw === LEFT_OUT ? undefined : fromJson(tool.schemas.argument, raw)
-        if (raw !== LEFT_OUT) toJson(tool.schemas.argument, params)
-      } catch (e) { answer(i, failed(call, `invalid arguments for ${call.name}: ${String(e)}`)); continue }
+      // (routed as `routeCall` routes it, `ClaudeAgent.harness` too: an unknown tool or invalid params answer
+      // before the call is shown; a missing or wrong binding after)
+      const routed = routeCall(tools, call, c.provided.harness)
+      if (!routed.ok && !routed.decoded) { answer(i, failed(call, routed.result)); continue }
       out.push(c.emit({ type: "tool", id: call.id, name: call.name, params: call.params }))
-      // (its own entry only: a tool named `toString` is not bound by Object's)
-      const bound = tool.to === "bound" && Object.hasOwn(c.provided.harness.bindings, call.name) ? c.provided.harness.bindings[call.name] : undefined
-      // a binding is constructor data (it may come over HTTP): its key is respelled canonically
-      const to = tool.to === "workspace" ? c.provided.harness.workspace : tool.to === "bound" ? (bound ? { actor: bound.actor, key: respelled(undefined, bound.key) } : null) : tool.to
-      // a method tool this instance did not bind: the model hears so
-      if (tool.to === "bound" && to === null) { answer(i, failed(call, `the tool ${call.name} is not bound for this harness (its constructor's bindings)`)); continue }
-      // a binding names an actor of the tool's method's type: another type's same-named method is not the tool (decision 254)
-      if (tool.to === "bound" && to !== null && tool.owner !== undefined && to.actor !== tool.owner) { answer(i, failed(call, `the tool ${call.name} is bound to an actor of type ${to.actor}, not ${tool.owner} (its constructor's bindings)`)); continue }
-      out.push(to ? c.request[tool.slot]!(params, to, { key: `tool:${i}` }) : c.request[tool.slot]!(params, { key: `tool:${i}` }))
+      if (!routed.ok) { answer(i, failed(call, routed.result)); continue }
+      out.push(routed.to ? c.request[routed.slot]!(routed.params, routed.to, { key: `tool:${i}` }) : c.request[routed.slot]!(routed.params, { key: `tool:${i}` }))
       waiting.push(`tool:${i}`)
     }
     const next: PromptState = { ...s, batch: [...r.calls], waiting, answers, at }
@@ -434,12 +497,10 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
     const i = Number(c.key.slice("tool:".length))
     const call = c.state.batch[i]
     if (!call || !c.state.waiting.includes(c.key)) return undefined
-    const sc = tools.get(call.name)!.schemas
-    const error = Exit.findErrorOption(c.response)
-    const result = Exit.isSuccess(c.response) ? toJson(sc.result, c.response.value) ?? null : Option.isSome(error) ? toJson(sc.error, error.value) : "interrupted"
-    const answer: Model.Entry = { role: "tool", id: call.id, name: call.name, result, failed: !Exit.isSuccess(c.response) }
+    const { result, failed: no } = answerOf(tools, call.name, c.response)
+    const answer: Model.Entry = { role: "tool", id: call.id, name: call.name, result, failed: no }
     const s: PromptState = { ...c.state, waiting: c.state.waiting.filter((k) => k !== c.key), answers: [...c.state.answers, answer], at: [...c.state.at, i] }
-    const event = c.emit({ type: "result", id: call.id, name: call.name, failed: !Exit.isSuccess(c.response), result: result as Schema.Json })
+    const event = c.emit({ type: "result", id: call.id, name: call.name, failed: no, result })
     if (s.waiting.length > 0) return { state: s, do: [event] }
     const next = settle(s, c)
     return { state: next.state, do: [event, ...next.do] }

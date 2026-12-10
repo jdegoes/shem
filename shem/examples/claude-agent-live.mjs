@@ -6,14 +6,20 @@
 // It runs a prompt, a second prompt that resumes the SDK session, and a
 // structured result with refined fields. Checked with SDK 0.3.334
 // (2026-12-02): "ok", "heliotrope", {"word":"heliotrope","letters":10}.
+// Then a Shem function tool, listed to the SDK over Shem's in-process MCP
+// server and called by the harness (decision 391; not yet checked live):
+// the reply should name the word the tool answers, "marigold".
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import { Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, ClaudeAgent, Harness, ShemProvider } from "../dist/src/shem/index.js"
+import { Actor, ClaudeAgent, Fn, Harness, ShemProvider } from "../dist/src/shem/index.js"
 
-const env = ShemProvider.host(ClaudeAgent.harness()).pipe(
+const Secret = Fn.define("secret", { description: "The secret word", result: Schema.String })
+const secret = Fn.implement(Secret)(() => Effect.succeed("marigold"))
+// (the turn limit is the harness's maxSteps, as Harness.loop's: maxTurns is set by each run)
+const env = ShemProvider.host(ClaudeAgent.harness({ tools: [Secret], maxSteps: 3 })).pipe(
   Layer.provide(ClaudeAgent.run),
-  Layer.provide(Layer.merge(ClaudeAgent.layer(query, { maxTurns: 3, allowedTools: [] }), ClaudeAgent.memorySessions)),
+  Layer.provide(Layer.mergeAll(ClaudeAgent.layer(query, { allowedTools: [] }), ClaudeAgent.memorySessions, secret)),
   Layer.provideMerge(ShemProvider.memory))
 
 const program = Effect.gen(function* () {
@@ -25,5 +31,7 @@ const program = Effect.gen(function* () {
   const Answer = Schema.Struct({ word: Schema.NonEmptyString, letters: Schema.Int })
   const { data } = yield* Harness.structured(h, Answer)("Give that word and its number of letters.")
   console.log("structured:", JSON.stringify(data))
+  const r3 = yield* Ch.runForEach(h.prompt({ text: "Call the secret tool and reply with just the word it gives." }), (e) => Effect.log(e.type === "text" ? e.type : `${e.type} ${e.name}`))
+  console.log("tool:", r3.text)
 })
 Effect.runPromise(program.pipe(Effect.provide(env))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

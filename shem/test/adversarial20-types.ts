@@ -127,14 +127,14 @@ export const unionNamedFunctionTool = (p: boolean) => {
 }
 
 // 5. A harness implementation's definition is a type argument the implementation
-//    need not hold: `ClaudeAgent.harness<typeof Reviewer>()` and
+//    need not hold: `ClaudeAgent.harness<[], typeof Reviewer>()` and
 //    `Harness.loop<[], typeof Reviewer>()` (no `as`) are implementations of
 //    `Harness` at runtime, so `host` installs "harness" while its type provides
 //    `Actor.Available<reviewer20>`, and `Actor.create(Reviewer)` dies when run.
 const Reviewer = Harness.named("reviewer20")
 export const claudeWithoutAs = () => {
   // @ts-expect-error without `as`, the implementation is Harness's, not reviewer20's
-  const l: Layer.Layer<Actor.AvailableOf<typeof Reviewer>, never, unknown> = ShemProvider.host(ClaudeAgent.harness<typeof Reviewer>())
+  const l: Layer.Layer<Actor.AvailableOf<typeof Reviewer>, never, unknown> = ShemProvider.host(ClaudeAgent.harness<[], typeof Reviewer>())
   return l
 }
 export const loopWithoutAs = () => {

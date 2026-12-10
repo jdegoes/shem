@@ -135,9 +135,9 @@ does:
 const tools = Mcp.serve(Price, Lint).pipe(Layer.provide(Layer.merge(price, lint)))
 ```
 
-Put it behind an MCP transport. This is how a
-[Claude Agent harness](/docs/guides/claude-agent/) reaches Shem functions:
-list that server in the SDK's `mcpServers`.
+Put it behind an MCP transport, for any MCP client. A
+[Claude Agent harness](/docs/guides/claude-agent/) does not need it: it
+takes Shem tools through its `tools` option, as `Harness.loop` does.
 
 ## See also
 

@@ -477,8 +477,8 @@ bindings: { approve: approverId } })`, so harnesses of one type can ask
 different people (a binding to an actor of another type is refused when
 the tool is called: the model hears so); an empty `bindings` is a
 different constructor argument
-from none, so it names a different actor; `ClaudeAgent.harness` has the
-SDK's own tools and ignores it), `workspaceTools` (all, none, or `{
+from none, so it names a different actor; `ClaudeAgent.harness` binds
+them alike), `workspaceTools` (all, none, or `{
 exclude: [...] }`), `contextFiles` (read from the workspace into the
 system prompt; default `AGENTS.md`), `skills` (listed by name; the model
 reads one when it needs it), `maxSteps`, and `as` (a named harness type).
@@ -514,29 +514,45 @@ const r = yield* Actor.create(Reviewer)({
   instructions: "Review.", workspace: null })
 ```
 
-`ClaudeAgent.harness()` implements the same definition over the Claude
-Agent SDK (Claude Code as a library); callers do not change:
+`ClaudeAgent.harness(options)` implements the same definition over the
+Claude Agent SDK (Claude Code as a library), with the same options as
+`Harness.loop` (`as`, `tools`, `workspaceTools`, `contextFiles`, `skills`,
+`maxSteps`), checked and typed alike (a function tool not provided is a
+compile error); callers do not change:
 
 ```ts
 import { query } from "@anthropic-ai/claude-agent-sdk"
 
-const harnesses = ShemProvider.host(ClaudeAgent.harness()).pipe(
+const harnesses = ShemProvider.host(ClaudeAgent.harness({ tools: [Price] })).pipe(
   Layer.provide(ClaudeAgent.run),
-  Layer.provide(Layer.merge(
+  Layer.provide(Layer.mergeAll(
     ClaudeAgent.layer(query, { cwd: "/repo", allowedTools: ["Read", "Grep"] }),
-    ClaudeAgent.memorySessions)))
+    ClaudeAgent.memorySessions, price)))
 ```
 
 The SDK runs its own loop in its own process, so a run is a side effect
 behind a function: `ClaudeAgent.Run` streams the run's events and
-receives steering while it runs. Each harness actor is one SDK session
+receives steering and tool answers while it runs (`RunInput`). Shem tools
+carry over: each run lists them to the SDK as an in-process MCP server
+named `shem` (the workspace's methods only when the harness has a
+workspace; their JSON Schemas as the loop gives a model), allowed without
+asking (`mcp__shem` is added to `allowedTools`). When the SDK calls one,
+the run emits the call, and the harness actor makes it as the loop does:
+a durable request to the workspace, the function, the tool's actor
+(`to`), or the instance's `bindings`, refused alike (unknown tool, invalid
+params, not bound, bound to another type's actor); the answer goes back
+into the run as the tool's result (its JSON as text, `isError` when it
+failed). An interrupted run answers its waiting tool calls as
+interrupted. Context files are read from the workspace before each run
+and, with `skills`, join the system prompt as the loop's; `maxSteps`
+(default 16) is the SDK's `maxTurns` per run. Each harness actor is one SDK session
 (the `Sessions` service maps it to the SDK's session id; `memorySessions`
 keeps them in this process, a durable one resumes across processes);
 `interrupt` interrupts the query; a result Schema becomes the SDK's
 `outputFormat`; `compact` sends `/compact`. Use `storeSessions` instead
 of `memorySessions` on a durable provider, so a restored harness resumes
 its SDK conversation. Each run sets `systemPrompt`, `resume`,
-`forkSession` and `outputFormat` itself, so a layer given one for
+`forkSession`, `outputFormat` and `maxTurns` itself, so a layer given one for
 certain requires a `RunOwnedOption` nothing provides (one only declared
 optional is dropped). A
 limit: the SDK's `/compact` summarizes what the
@@ -546,15 +562,19 @@ of a state stored before decision 271, may summarize an exchange the
 history also keeps after the summary; and a failed prompt of such an old
 state may drop steering given before it began. Shem does not depend on
 the SDK: `QueryFunction` is
-the part of `query` it uses. `npm run test:live` runs it against the
+the part of `query` it uses, and the MCP server is built in Shem (the
+part of an MCP server the SDK calls, `connect(transport)`), so neither
+the MCP SDK nor zod is needed. `npm run test:live` runs it against the
 real SDK (`examples/claude-agent-live.mjs`; needs a Claude login).
 
-What differs when you swap: the SDK's files are its `cwd`, not the Shem
-workspace (the constructor's `workspace` is kept but unused); its tools
-are the SDK's own (`allowedTools`, `mcpServers`), so `Harness.loop`'s
-`tools` do not carry over: serve Shem functions over MCP (`Mcp.serve`,
-behind an MCP transport) and list that server in `mcpServers`; its
-history is a mirror of the SDK's session.
+What differs when you swap: the SDK brings its own built-in tools (Read,
+Bash, ...), governed by its own options (`allowedTools`, `tools`,
+`disallowedTools`, `permissionMode`, `mcpServers`), and they work on its
+`cwd`, not the Shem workspace (Shem's workspace tools are offered beside
+them); its history is a mirror of the SDK's session. Shem tool calls show
+the same `tool` and `result` events as the loop's, refusals included.
+The MCP server name `shem` is the harness's: `layer` refuses one of
+yours by that name.
 
 ## Idempotency keys
 
