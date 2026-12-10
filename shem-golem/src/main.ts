@@ -1,7 +1,7 @@
-import { Layer } from "effect"
+import { Effect, Layer, Ref } from "effect"
 import { Model } from "shem"
 import { budget, cleanupFromEnv, host } from "./shem-golem.js"
-import { charge, gateCheck, gateShow, keyOf, price, upper, whoAmI, whoHears } from "./app.js"
+import { charge, gateCheck, gateShow, keyOf, plan, price, TriggerLog, upper, whoAmI, whoHears } from "./app.js"
 import { mainActors } from "./actors.js"
 
 /** The harnesses' model: scripted (a streaming function, run in worker
@@ -12,4 +12,13 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
 
 // http: Http.handler's routes at /shem, so Effect code elsewhere reaches these actors with Http.provider;
 // cleanup: Golem's REST API from the environment (golem.yaml), so each call's helper agents are deleted
-host({ actors: mainActors, functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears), http: "/shem", cleanup: cleanupFromEnv })
+host({ actors: mainActors, functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, plan), http: "/shem", cleanup: cleanupFromEnv })
+
+// ticket 14's test: what each run of the triggered function reported
+TriggerLog.implement({
+  init: () => Ref.make<ReadonlyArray<string>>([]),
+  methods: (log: Ref.Ref<ReadonlyArray<string>>) => ({
+    add: ({ entry }: { entry: string }) => Ref.update(log, (es) => [...es, entry]),
+    list: () => Effect.map(Ref.get(log), (es) => JSON.stringify(es.map((e) => JSON.parse(e))))
+  })
+} as never)

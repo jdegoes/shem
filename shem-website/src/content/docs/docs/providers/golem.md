@@ -30,6 +30,8 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
 | a streaming method, from outside | `ShemCall.stream`, live |
 | a call through the HTTP router | a promise, and a `ShemInbox` agent it polls |
+| a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
+| a function's `triggerAt` | a scheduled invocation of a new `ShemFunction` |
 | a helper agent whose call ended | deleted through Golem's REST API |
 | `Budget` | quota tokens |
 | an actor in another component | the same agent shape, reached by name |
@@ -54,6 +56,21 @@ live in another component.
 Each function call runs in its own `ShemFunction` worker agent, so the
 `functions` Layer is built per call: keep state in actors or Golem
 services, not in a function's Layer. Its build may not fail.
+
+A function's `triggerAt`, made in an implementation running in a worker
+agent, is kept as on memory and SQLite: it becomes a Golem scheduled
+invocation of a new worker agent, which runs the call at its time
+through the implementation the caller saw (built in the same Layer,
+intercepted or not), with the caller's idempotency key. Golem keeps the
+schedule and the worker until the call has ended, so the caller's agent
+being deleted, or the worker crashing mid-run, loses nothing.
+
+```ts
+const plan = Fn.implement(Plan)(({ at, n }) =>
+  Effect.as(Fn.client(Note).triggerAt(at, { n }), "planned")
+).pipe(Layer.provide(note))
+// Note runs at `at` in its own ShemFunction agent, once, with plan's key
+```
 
 ## Callers outside
 
@@ -86,8 +103,19 @@ The router answers as `Http.handler` does:
 - A method that receives takes an NDJSON body, read as it arrives: a
   first line `{"argument": ...}` (left out when there is none), then a
   line `{"element": ...}` for each element. Send it streamed, with
-  `content-type: application/x-ndjson`, and read the response at the
-  same time.
+  `content-type: application/x-ndjson`, and read the response, NDJSON,
+  at the same time.
+- `POST /shem/<actor>` creates an actor from its constructor's argument
+  and answers `{"key": ...}`, a key starting `create:`.
+- `POST /shem/<actor>/<key>/<method>/receipts` submits a call and
+  answers 202 with its receipt once it is kept. Its record is the call's
+  `ShemInbox` agent, which keeps the elements and the end (a `ShemCall`
+  agent awaits the end and hands it over). The record is never deleted,
+  as memory keeps a receipt's record.
+- `POST .../receipts/<handle>` re-attaches, answered as the call is,
+  as often as asked; a method that receives takes element lines. A
+  handle never submitted ends interrupted. A re-attached caller that goes
+  away interrupts the invocation, as on memory.
 
 ```sh
 curl -N -H 'content-type: application/x-ndjson' --data-binary @- \
@@ -105,7 +133,8 @@ EOF
 Each call leaves Golem agents behind: its `ShemCall` waiter, its
 `ShemInbox`, a function call's `ShemFunction` worker and
 `ShemFunctionInput` agent, and each router request's own agent (Golem
-keeps a record of an ephemeral agent too). Golem has no host call that
+keeps a record of an ephemeral agent too). A submitted call's
+`ShemInbox` is its receipt's record, and stays. Golem has no host call that
 deletes an agent, so `host` deletes them through Golem's REST API,
 given `cleanup`:
 

@@ -7,7 +7,7 @@ area: [core, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391, 400]
+decisions: [391, 400, 401]
 resolution: null
 closed_by: null
 ---
@@ -55,4 +55,18 @@ providers" is removed.
   `test/ticket14.ts` (shem-cluster) checks a restart before its time, a
   restart with no implementation, a restart while it runs, an
   interceptor, and timeliness; the first four failed before. Cloudflare
-  and Golem remain (other sessions).
+  remains.
+- 2026-12-10: Golem's part fixed. A function implementation running in a
+  `ShemFunction` worker now sees a provider of the worker's own whose
+  `triggerFunction` schedules a Golem invocation (`run`) of a new worker
+  agent at the call's time, carrying the call's wire, its key, and the
+  place of the implementation the caller saw among those the worker built
+  (`implemented`), so the new worker, building the same Layer, runs that
+  one. Golem keeps the schedule and the worker until the call has ended.
+  `shem-golem/scripts/trigger-at.mjs` (run by `test.sh`):
+  `trigger-at-kept` (runs once, with its key, at its time, after its
+  caller's agent was deleted) and `trigger-at-crash` (a run whose worker
+  is crashed with `golem agent simulate-crash` goes on to its end, once,
+  with its key) both failed before (the first never ran; the second ran
+  in its caller's agent and stopped at the crash) and pass. Cloudflare
+  remains.

@@ -156,6 +156,11 @@ if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "n
 # sent elements while it runs
 rc=$(node scripts/router-checks.mjs "$run" 2>&1) || fail=1
 echo "$rc"
+# the rest of the client API through the router, as through Http.handler (ticket 15): creation, submission and
+# re-attachment (a stream's, a receiving method's, a receipt never submitted), methods that receive, by hand and through
+# Http.provider; a re-attached caller that goes away interrupts the invocation
+hr=$(node scripts/http-receipts.mjs "$run" 2>&1) || fail=1
+echo "$hr"
 # each call's helper agents are deleted once it ends (ticket 10): a waiter, a function's worker and input agents (a
 # receiving function's too), an inbox read by a waiter, by the router, and one whose router's caller went away
 comp=$(golem component get shemgolem:effect-main --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).componentId))') || true
@@ -174,4 +179,8 @@ missing=""; for v in comp fh hh mh rh gh; do if [[ -z "${!v}" ]]; then missing+=
 gone=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "${helpers[@]}" 2>&1) || true
 if [[ -z "$missing" && "$gone" != *left* && "$gone" == *gone* ]]; then echo "ok - helpers-deleted"
 else echo "not ok - helpers-deleted:${missing:+ no handle for$missing;} $(echo "$gone" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
+# a function's triggerAt, from a function in a worker agent, is a Golem scheduled invocation (ticket 14): it runs at its
+# time after its caller's agent is deleted, once, with its key; a run that crashes is carried on to its end
+ta=$(node scripts/trigger-at.mjs "$run" "${comp:-none}" 2>&1) || fail=1
+echo "$ta"
 exit $fail

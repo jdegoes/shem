@@ -19,6 +19,8 @@ so (see `src/shem-golem.ts` and decision 145):
 | a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
 | a streaming method, from outside | `ShemCall.stream`, live |
 | a call through the HTTP router | a promise, and a `ShemInbox` it polls |
+| a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
+| a function's `triggerAt` | a scheduled `run` of a new `ShemFunction` |
 | a helper agent whose call ended | deleted through Golem's REST API |
 | `Budget` | quota tokens (`budget`: reserve, then commit) |
 | an actor in another component | the same agent shape, reached by name |
@@ -106,6 +108,20 @@ What a caller sends a running function (its `receives`) goes to a
 `ShemFunctionInput` agent per call (`push`, `cancel`, `read`): the worker
 polls it every 50 ms for new elements and for interruption, since an agent
 cannot be called while it is busy (the `receives` check).
+
+A function implementation running in a worker sees a provider of its
+own, which offers a function's `triggerAt` (`Fn.client(F).triggerAt`)
+and nothing else: the call becomes a Golem scheduled invocation of a new
+`ShemFunction` agent (`run`), kept by Golem until it has ended, as memory
+and SQLite keep it in their store (ticket 14). That worker builds the
+same Layer and runs the implementation the caller saw (its place among
+those built, so one built only inside another implementation's Layer, or
+intercepted, runs as the caller saw it), with the caller's idempotency
+key; a failure is logged. `scripts/trigger-at.mjs` checks it
+(`trigger-at-kept`: it runs once, with its key, at its time, after its
+caller's agent was deleted; `trigger-at-crash`: a run whose worker
+crashes is carried on to its end). Before, it ran in the caller's agent,
+a fiber sleeping there, and was lost with it.
 
 ## Policies
 
@@ -211,14 +227,33 @@ The router sends each invocation itself, as `Http.handler` does
 - A method that receives takes an NDJSON body read as it arrives: a first
   line `{"argument": ...}` (left out for none), then `{"element": ...}`
   lines, sent to the invocation in order (`router-receives`, which sends
-  each element only after the previous one's answer).
+  each element only after the previous one's answer). It answers NDJSON,
+  as `Http.handler` does, a method that only receives too.
+- `POST /shem/<actor>` creates an actor (a `create:` key; its agent starts
+  it from its first wire) and answers `{"key": ...}`.
+- `POST /shem/<actor>/<key>/<method>/receipts` submits a call: its record
+  is the call's `ShemInbox`, made first and kept (never deleted, as memory
+  keeps a receipt's record), and a `ShemCall` agent (`open`, then `keep`)
+  awaits its end, a promise of its own, and hands it to the record. It
+  answers 202 with the receipt once the record and the invocation are in.
+- `POST .../receipts/<handle>` re-attaches: it polls the record for the
+  elements and the end, answered as the call is, as often as asked (a
+  method that receives takes element lines). A handle never submitted, or
+  another method's, ends interrupted. Each poll says the caller is there,
+  and a re-attached caller that goes away interrupts the invocation, as on
+  memory. `scripts/http-receipts.mjs` checks all of it by hand and through
+  `Http.provider`, as `code/shem/test/http-receipts.ts` checks
+  `Http.handler` (`router-hr1-routes`, `router-hr2-provider`,
+  `router-receipt-interrupt`; ticket 15).
 
 ## Deleting helper agents
 
 Each call makes Golem agents: a `ShemCall` waiter, a `ShemInbox`, a
 function call's `ShemFunction` and `ShemFunctionInput`, and each router
 request's own ephemeral agent (`ShemHttp()[phantom]`: Golem keeps an
-ephemeral agent's record too). Golem has no host call that deletes an
+ephemeral agent's record too). A submitted call's `ShemInbox` is its
+receipt's record and stays; its keeper `ShemCall` deletes itself once it
+has handed the end over. Golem has no host call that deletes an
 agent, so `host({ ..., cleanup })` deletes them through Golem's REST API
 (`DELETE /v1/components/{id}/workers/{agent}`), given its URL and a token;
 `cleanupFromEnv` reads `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN`,

@@ -290,6 +290,23 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+  ShemLater:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?env/shemgolem:effect-main/ShemLater(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
+          - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
+  ShemHrcounter:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?env/shemgolem:effect-main/ShemHrcounter(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
   ShemRelay:
     initialCard:
       lowerBound:

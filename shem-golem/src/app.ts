@@ -1,10 +1,10 @@
 /** A sample Shem application, hosted on Golem: a counter, a desk that
  *  prices an item while racing a timer, and a front actor that calls the
  *  counter (actor to actor). */
-import { Cause, Duration, Effect, Schema, Exit, Option } from "effect"
+import { Cause, Duration, Effect, Layer, Schema, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
-import { Retry } from "@golemcloud/effect-golem"
+import { defineAgent, method, Retry } from "@golemcloud/effect-golem"
 import { Actor, Budget, Fn, Idempotency, Timer, Call, Method } from "shem"
 import type {} from "./shem-golem.js" // its `meta.golem` declarations
 
@@ -412,5 +412,82 @@ export const whom = Actor.implement(Whom)({
     me: ({ caller, emit, succeed }) => [emit(JSON.stringify(caller)), succeed("done")],
     // (the same, then never ending: its caller goes away)
     wait: Method.implement(Whom.methods.wait)({ on: { start: ({ caller, emit }) => [emit(JSON.stringify(caller))] } })
+  }
+})
+
+/** Ticket 14: a function's `triggerAt`, called from a function running in a worker agent, is kept as a Golem
+ *  scheduled invocation. `plan` triggers `note` at a time, with a key of its own, and answers its worker agent's id
+ *  (that agent is deleted once it has answered); `note` (built only inside `plan`'s Layer, not hosted itself) reports
+ *  each run to a `TriggerLog` agent: what it was given, its key, its worker agent, and whether it has finished. */
+export const TriggerLog = defineAgent({
+  name: "TriggerLog",
+  description: "What test runs of a triggered function reported",
+  mode: "durable",
+  id: { run: Schema.String },
+  methods: {
+    add: method({ input: { entry: Schema.String }, success: Schema.Void }),
+    list: method({ input: {}, success: Schema.String, description: "The entries, as a JSON array" })
+  }
+})
+export const Note = Fn.define("note", { argument: { run: Schema.String, n: Schema.Number, wait: Schema.Number }, result: Schema.Number })
+export const note = Fn.implement(Note)(({ run, n, wait }) => Effect.gen(function* () {
+  const key = Option.getOrUndefined(yield* Effect.serviceOption(Idempotency.IdempotencyKey))
+  const agent = String(process.env.GOLEM_AGENT_ID)
+  const log = yield* TriggerLog.client.get({ run })
+  yield* log.add({ entry: JSON.stringify({ n, key, agent, done: false }) })
+  if (wait > 0) yield* Effect.sleep(wait)
+  yield* log.add({ entry: JSON.stringify({ n, key, agent, done: true }) })
+  return n
+}).pipe(Effect.scoped, Effect.orDie))
+export const Plan = Fn.define("plan", { argument: { run: Schema.String, n: Schema.Number, delay: Schema.Number, wait: Schema.Number }, result: Schema.String })
+export const plan = Fn.implement(Plan)(({ run, n, delay, wait }) => Effect.as(
+  Idempotency.withIdempotencyKey(Fn.client(Note).triggerAt(new Date(Date.now() + delay), { run, n, wait }), `tk-${run}-${n}`),
+  String(process.env.GOLEM_AGENT_ID))).pipe(Layer.provide(note))
+/** An actor whose method calls `plan` (a function runs in a worker agent when an actor calls it). */
+export const Later = Actor.define("later", { methods: { plan: { argument: { run: Schema.String, n: Schema.Number, delay: Schema.Number, wait: Schema.Number }, result: Schema.String } } })
+export const later = Actor.implement(Later)({
+  methods: {
+    plan: Method.implement(Later.methods.plan)({
+      calls: { p: Call.one(Plan) },
+      on: {
+        start: ({ argument, request }) => [request.p(argument)],
+        response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
+      }
+    })
+  }
+})
+
+/** Ticket 15: the actor `code/shem/test/http-receipts.ts` checks `Http.handler` with (and a method that never ends),
+ *  so the router is checked the same way: creation, receipts, methods that receive. */
+export const HrCounter = Actor.define("hrcounter", {
+  make: { start: Schema.Number },
+  methods: {
+    next: { result: Schema.Number },
+    count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String },
+    // (each element but 0 emitted times the scale and added up; 0 ends it with the sum)
+    feed: { argument: { scale: Schema.Number }, receives: Schema.Number, emits: Schema.Number, result: Schema.Number },
+    // (receives only: the sum once 0 comes)
+    sum: { receives: Schema.Number, result: Schema.Number },
+    // (never ends: interrupted when its re-attached caller goes away; `open` counts those still running)
+    hang: { result: Schema.Number },
+    open: { result: Schema.Number }
+  }
+})
+export const hrcounter = Actor.implement(HrCounter)({
+  state: Schema.Number,
+  on: { start: ({ argument: { start } }) => ({ state: start }) },
+  methods: {
+    next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
+    count: Method.implement(HrCounter.methods.count)({ on: { start: ({ argument, emit, succeed }) => [...Array.from({ length: argument.to }, (_, i) => emit(i + 1)), succeed("done")] } }),
+    feed: Method.implement(HrCounter.methods.feed)({
+      state: Schema.Struct({ scale: Schema.Number, sum: Schema.Number }),
+      on: { start: ({ argument }) => ({ state: { scale: argument.scale, sum: 0 } }),
+        received: ({ state, element, emit, succeed }) => element === 0 ? [succeed(state.sum)] : { state: { ...state, sum: state.sum + element }, do: [emit(element * state.scale)] } }
+    }),
+    sum: Method.implement(HrCounter.methods.sum)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }) => element === 0 ? [succeed(state)] : { state: state + element } }
+    }),
+    hang: Method.implement(HrCounter.methods.hang)({}),
+    open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)]
   }
 })

@@ -7,7 +7,7 @@ area: [http, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391]
+decisions: [391, 401]
 resolution: null
 closed_by: null
 ---
@@ -49,3 +49,20 @@ a method that receives through `Http.provider`; the line in the website's
   router accept methods that receive, on the same wire (`{"argument": ...}`
   first, then `{"element": ...}` lines; merged in 4417ea6); creation and
   receipts remain there, and all three in the Worker.
+- 2026-12-10: Golem's router done. Decision 396 had made it read a
+  receiving method's NDJSON body, but it answered a method that only
+  receives (no `emits`) as JSON, not NDJSON as `Http.handler` does, so
+  `c.sum()` through `Http.provider` failed ("a stream that is not
+  NDJSON"): it now answers NDJSON for any method that streams or
+  receives. It now creates (`POST /<actor>`: an `init` wire to a fresh
+  `create:` key, answered `{"key"}`), submits (`.../receipts`: the call's
+  inbox agent is made its record, kept, and a `ShemCall` keeper awaits
+  the end and hands it to the record; 202 with the receipt) and
+  re-attaches (`.../receipts/<handle>`: the record polled for elements
+  and end, answered as the call, any number of times; element lines for
+  a method that receives; a handle never submitted ends interrupted; a
+  re-attached caller that goes away interrupts the invocation).
+  `shem-golem/scripts/http-receipts.mjs` runs `test/http-receipts.ts`'s
+  checks against the router, by hand and through `Http.provider` (all
+  but `/fn/`, which the router does not serve), and the interruption;
+  all failed before (404 on creation) and pass. The Worker remains.

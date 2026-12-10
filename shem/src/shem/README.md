@@ -671,9 +671,9 @@ anywhere reaches actors served behind HTTP (by `Http.handler`, an Effect
 Cluster runner, the Cloudflare Worker, or the Golem app's `ShemHttp`
 router) with
 `Http.provider(url)`, a client-only provider: the ordinary client API,
-calls and streams, keys and interruption, and, behind `Http.handler` or
-an Effect Cluster runner, `create`, receipts and methods that receive
-(the Cloudflare Worker and the Golem router serve neither yet: ticket
+calls and streams, keys and interruption, and, behind `Http.handler`,
+an Effect Cluster runner or the Golem router, `create`, receipts and
+methods that receive (the Cloudflare Worker serves neither yet: ticket
 15). Golem's router honours keys and interruption and streams each
 element as it is emitted (it polls the call's inbox agent, and notices a
 caller gone while awaiting an answer within about three seconds); the
@@ -689,7 +689,15 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
 Golem and Cloudflare host actors for their platforms' callers, with the exit and,
 for streaming methods, the elements in order. Golem's router also takes a
 receiving method's argument and elements as an NDJSON body read as it
-arrives (`{"argument": ...}`, then `{"element": ...}` lines). Golem
+arrives (`{"argument": ...}`, then `{"element": ...}` lines), answering
+NDJSON, and serves creation and receipts: a submitted invocation's record
+is its inbox agent, kept (never deleted), which holds its elements and
+its end, so a receipt re-attaches any number of times, and a re-attached
+caller that goes away interrupts the invocation. On Golem a function's
+`triggerAt` (`Fn.client(F).triggerAt`, made in a function's worker
+agent) is a Golem scheduled invocation of a new worker agent, which runs
+the call at its time through the implementation its caller saw, with its
+key; Golem keeps it until the call has ended. Golem
 keeps every agent it makes, so its `host` deletes each call's helper
 agents (waiter, inbox, function worker and input, the router request's
 own) through Golem's REST API once the call ends, given `cleanup` (its
