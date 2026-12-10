@@ -78,6 +78,10 @@ as its clients, or an `Http.handler` built from it, are used.
 
 ## Limits
 
+Some of these are platform limits, which stay; the rest are bugs being
+fixed. [What differs between providers](/docs/providers/#what-differs-between-providers)
+says which.
+
 - One process. For several processes sharing actors, use
   [Effect Cluster](/docs/providers/cluster/).
 - A function's `triggerAt` call, `Fn.client(F).triggerAt`, runs in this

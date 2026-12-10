@@ -119,6 +119,10 @@ needs nothing more.
 
 ## Limits
 
+Some of these are platform limits, which stay; the rest are bugs being
+fixed. [What differs between providers](/docs/providers/#what-differs-between-providers)
+says which.
+
 - Every runner hosts the same actor types and functions.
 - Shem's `Store` is synchronous, so it is a SQLite file the runners share:
   one machine, or a shared filesystem SQLite trusts.

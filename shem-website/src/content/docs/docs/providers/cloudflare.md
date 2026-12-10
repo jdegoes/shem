@@ -93,6 +93,10 @@ sandbox with `WorkspaceRemote`; see [Workspaces](/docs/guides/workspaces/).
 
 ## Limits
 
+Some of these are platform limits, which stay; the rest are bugs being
+fixed. [What differs between providers](/docs/providers/#what-differs-between-providers)
+says which.
+
 - Function calls run in the calling actor's object, so a long call cannot
   outlive it.
 - An evicted object sends its stored outbox again when a wire, or its

@@ -17,6 +17,9 @@ change.
 | [`shem-golem/`](shem-golem/) | the Golem provider, as a Golem application |
 | [`shem-website/`](shem-website/) | the website and documentation (Astro and Starlight) |
 | [`shem-machines/`](shem-machines/) | Shem's scenarios rebuilt on effect-machine, for comparison |
+| [`shem-tickets/`](shem-tickets/) | tickets: bugs and work to do, one file each (format in its `AGENTS.md`) |
+
+Agents: start with [`AGENTS.md`](AGENTS.md), a map of this folder.
 
 ## Build and test
 

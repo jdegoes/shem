@@ -1,0 +1,33 @@
+---
+id: 13
+title: "Deploying new code while work is in flight has no story"
+state: open
+kind: feature
+area: [core, docs]
+assignee: unassigned
+created: 2026-12-10
+updated: 2026-12-10
+decisions: []
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+Neither the guide nor the website says what happens to open invocations
+and stored snapshots when actor or function code changes (Schemas,
+handlers). Every reader in the market research and cold reads asked
+about it.
+
+## Expected
+
+A documented, tested story: what survives a deploy, how a snapshot whose
+Schema changed is read, and how in-flight calls are handled.
+
+## Plan
+
+Design first (semantics), then implement and test on every provider.
+
+## Done when
+
+The guide and website document it, with tests on each provider.

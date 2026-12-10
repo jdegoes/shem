@@ -126,6 +126,10 @@ sandbox with `WorkspaceRemote`; see [Workspaces](/docs/guides/workspaces/).
 
 ## Limits
 
+Some of these are platform limits, which stay; the rest are bugs being
+fixed. [What differs between providers](/docs/providers/#what-differs-between-providers)
+says which.
+
 - Golem compares agent names in kebab-case, so `counter` and `Counter` are
   one name; `host` refuses two such actor types in one component.
 - An actor whose key would make an agent id over 512 bytes is hosted by an
