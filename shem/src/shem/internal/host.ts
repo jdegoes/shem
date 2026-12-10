@@ -94,7 +94,7 @@ const own = <V>(r: Readonly<Record<string, V>>, k: string): V | undefined => Obj
 /** The latest time a timer is scheduled for: the start of 2189 (Cloudflare's alarms go no further). */
 const LAST_TIMER = Date.UTC(2189, 0, 1)
 /** Schemas that pass values through (core capabilities answered locally). */
-const passthrough = { name: "", owner: "", schemas: { argument: Schema.Unknown, result: Schema.Unknown, error: Schema.Unknown, yields: Schema.Unknown, receives: Schema.Unknown } } as unknown as Definition<Signature>
+const passthrough = { name: "", owner: "", schemas: { argument: Schema.Unknown, result: Schema.Unknown, error: Schema.Unknown, emits: Schema.Unknown, receives: Schema.Unknown } } as unknown as Definition<Signature>
 
 /** Whether `path` is `p` or under it. */
 const under = (path: Path, p: Path): boolean => p.length <= path.length && p.every((x, n) => path[n] === x)
@@ -204,7 +204,7 @@ export class ActorHost {
         if (wire.toCaller) {
           const o = this.outgoing[wire.handle]
           if (!o) return
-          const value = this.decoded(() => decodeWith(this.target(o).schemas.yields, wire.value), `an element of ${o.request.name}`)
+          const value = this.decoded(() => decodeWith(this.target(o).schemas.emits, wire.value), `an element of ${o.request.name}`)
           return value === BAD ? undefined : this.process({ _tag: "Element", path: o.path, value: value })
         }
         const i = this.incoming[wire.handle]
@@ -460,7 +460,7 @@ export class ActorHost {
     const o = toCaller === true ? undefined : this.outgoing[handle]
     if (o) { const w: Wire = { t: "element", handle, value: encodeWith(this.target(o).schemas.receives, value), toCaller: false }; return () => { if (this.outgoing[handle]) this.transport.send(o.callee, w) } }
     const i = toCaller === false ? undefined : this.incoming[handle]
-    if (i) { const w: Wire = { t: "element", handle, value: encodeWith(this.method(i).schemas.yields, value), toCaller: true }; return () => { if (this.incoming[handle]) this.transport.send(i.caller, w) } }
+    if (i) { const w: Wire = { t: "element", handle, value: encodeWith(this.method(i).schemas.emits, value), toCaller: true }; return () => { if (this.incoming[handle]) this.transport.send(i.caller, w) } }
     return undefined
   }
   /** The end of `handle`, encoded now and sent when the turn commits. */

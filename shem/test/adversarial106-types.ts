@@ -40,7 +40,7 @@ export const conditionalInvocationChildren106 = (c: boolean) =>
 // `number | boolean`. `DoneBy` (internal/node.ts) reads each slot as `KS[K & keyof KS]`, and for a pattern `K` the
 // intersection keeps `search.${string} & review.${string}`, which TypeScript does not reduce to never, so the
 // indexed access takes the review family's slot too. `yielded`, which indexes `S[K]`, is exact.)
-const Search106 = Fn.define("search106", { argument: Schema.String, yields: Schema.String, result: Schema.Number })
+const Search106 = Fn.define("search106", { argument: Schema.String, emits: Schema.String, result: Schema.Number })
 const Review106 = Fn.define("review106", { argument: Schema.String, result: Schema.Boolean })
 // Since decision 313 pattern-keyed children are refused where they are given.
 export const twoFamilies106 = (kids: { [k: `search.${string}`]: ManyOf106<typeof Search106>; [k: `review.${string}`]: ManyOf106<typeof Review106> }) =>

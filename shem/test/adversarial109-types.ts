@@ -20,16 +20,23 @@ export const literalBesidePatternRouted109 = () =>
 
 // (2: a function declared only in an optional slot (or, before decision 313, one keyed by a pattern) could not be
 // triggered: with no slot surely awaiting it, `Route` read it as declared nowhere, `NotInChildren`, which has no
-// `trigger`; it is a requirement all the same, and the run time sends it.)
+// `trigger`; it is a requirement all the same, and the run time sends it. Since decision 380 a trigger names its call,
+// as a request does, and takes the calls a request takes: an optional call may be absent at run time (its key is not
+// in the calls), so it is no call to trigger, as it is none to request; a call surely there is.)
 export const optionalDeclaredTrigger109 = (c: boolean) => Actor.implement(P109)({
   calls: { ...(c ? { f: Call.one(F109) } : {}), k: Call.one(K109) },
-  on: { start: (cx) => [cx.trigger(F109)(1)] }, methods: { go: () => [], poke: () => [] }
+  // @ts-expect-error the optional call f may be absent: no trigger.f (decision 380)
+  on: { start: (cx) => [cx.trigger.f(1)] }, methods: { go: () => [], poke: () => [] }
 })
-// (a function declared nowhere is still refused, triggered or not)
+export const sureDeclaredTrigger109 = () => Actor.implement(P109)({
+  calls: { f: Call.one(F109), k: Call.one(K109) },
+  on: { start: (cx) => [cx.trigger.f(1)] }, methods: { go: () => [], poke: () => [] }
+})
+// (a function declared nowhere is still refused: no call names it)
 export const undeclaredTrigger109 = () => Actor.implement(P109)({
   calls: { k: Call.one(K109) },
-  // @ts-expect-error F109 is in no child: declare it (Call.one(F109)) so it is a requirement
-  on: { start: (cx) => [cx.trigger(F109)(1)] }, methods: { go: () => [], poke: () => [] }
+  // @ts-expect-error no call f: declare F109 (f: Call.one(F109)) so it is a requirement, and trigger.f names it
+  on: { start: (cx) => [cx.trigger.f(1)] }, methods: { go: () => [], poke: () => [] }
 })
 
 // (3, a documented limit: TypeScript drops a spread's index signatures, so a pattern-keyed record spread among other

@@ -88,9 +88,9 @@ const adv2 = check("ADV78-2 a stopping succeed whose value does not encode is th
 }) as never)
 
 // ---------------------------------------------------------------- ADV78-3
-// As ADV78-2, for an element: an invocation's stopping `emit` whose element its method's `yields` refuses (1.5 for
+// As ADV78-2, for an element: an invocation's stopping `emit` whose element its method's `emits` refuses (1.5 for
 // `Schema.Int`) is encoded by the host (`elementOn`) for the whole removing turn, which crashed and was undone.
-const Chatty = Actor.define("adv78chatty", { methods: { go: { result: Schema.Number, yields: Schema.Int }, kill: { result: Schema.Number } } })
+const Chatty = Actor.define("adv78chatty", { methods: { go: { result: Schema.Number, emits: Schema.Int }, kill: { result: Schema.Number } } })
 const chatty = Actor.implement(Chatty)({
   methods: {
     go: Method.implement(Chatty.methods.go)({ on: { stop: ({ emit }) => [emit(1.5)] } }),

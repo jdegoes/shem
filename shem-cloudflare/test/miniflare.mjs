@@ -59,7 +59,7 @@ try {
   console.log("ok - CF8 a harness with a workspace (Workspace.files: files in the object's storage)")
   // CF9. Effect code elsewhere calls these actors with Shem's client API, through Http.provider
   const Counter = Actor.define("counter", { make: { start: Schema.Number }, methods: { next: { result: Schema.Number } } })
-  const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
+  const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
   const client = ShemProvider.remote({ actors: [Counter, Ticker] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (url, init) => mf.dispatchFetch(url, init) })))
   const [n, ticks] = await Effect.runPromise(Effect.gen(function* () {
     const c = Actor.client(Counter)({ start: 100 })

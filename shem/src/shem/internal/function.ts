@@ -3,7 +3,7 @@
  *
  * A **function** is a named computation outside any actor: `input -> result`,
  * with a Schema for each, an optional error Schema (default: it cannot
- * fail), and optionally streams: zero or more elements it `yields` before its
+ * fail), and optionally streams: zero or more elements it `emits` before its
  * result, and zero or more it `receives` from its caller while it runs.
  * A function is declared here (its definition) and executed elsewhere (its
  * implementation, supplied to the runtime).
@@ -25,7 +25,7 @@ export interface Signature {
   readonly argument: unknown
   readonly result: unknown
   readonly error: unknown
-  readonly yields: unknown
+  readonly emits: unknown
   readonly receives: unknown
 }
 
@@ -34,18 +34,18 @@ export interface Schemas {
   readonly argument: Schema.Top
   readonly result: Schema.Top
   readonly error: Schema.Top
-  readonly yields: Schema.Top
+  readonly emits: Schema.Top
   readonly receives: Schema.Top
 }
 
 declare const SIG: unique symbol
 declare const END: unique symbol
-/** The caller's handle on an invocation: send it what it receives; hear what it yields.
+/** The caller's handle on an invocation: send it what it receives; hear what it emits.
  *  (Its signature is a declared-only part: an `{ id }` alone is not a handle, and the
  *  operations refuse one widened to `Signature`; keep one in
  *  state with `Fn.outgoingSchema(d)`.) */
 export interface Outgoing<Sg extends Signature> { readonly id: string; readonly [SIG]: (signature: Sg) => Sg; readonly [END]: "outgoing" }
-/** The callee's handle on an invocation: emit what it yields; hear what it receives.
+/** The callee's handle on an invocation: emit what it emits; hear what it receives.
  *  (Keep one in state with `Fn.incomingSchema(m)`.) */
 export interface Incoming<Sg extends Signature> { readonly id: string; readonly [SIG]: (signature: Sg) => Sg; readonly [END]: "incoming" }
 /** The Schema of handles on invocations of `d` its callee holds (a waiting caller kept in state). */
@@ -102,7 +102,7 @@ export const schemaOfLike = (x: SchemaLike | undefined): Schema.Top => {
 
 /** What a signature is declared with: a plain record. Missing parts default
  *  to: no argument (void), result void, error never (cannot fail), no
- *  yields, no receives. */
+ *  emits, no receives. */
 export interface SignatureSpec {
   readonly description?: string
   /** Provider-specific metadata (extend `Meta.Signature` by declaration merging). */
@@ -110,7 +110,7 @@ export interface SignatureSpec {
   readonly argument?: SchemaLike
   readonly result?: SchemaLike
   readonly error?: PureSchema
-  readonly yields?: PureSchema
+  readonly emits?: PureSchema
   readonly receives?: PureSchema
 }
 /** What a function is declared with: a signature, whose metadata may also be a function's only. */
@@ -129,13 +129,13 @@ type Part<S, K extends string, D> = S extends { readonly [P in K]: infer X exten
  * what they mean, and TypeScript's variance shortcut on an alias over the spec (which could call
  * two specs differing in their error related) never applies.
  */
-export type SigOf<N extends string, O extends string, S> = Sig<N, O, ArgOf<S>, ResultOf<S>, ErrorOf<S>, YieldsOf<S>, ReceivesOf<S>>
+export type SigOf<N extends string, O extends string, S> = Sig<N, O, ArgOf<S>, ResultOf<S>, ErrorOf<S>, EmitsOf<S>, ReceivesOf<S>>
 // (where a signature is built, write `Sig<…, ArgOf<S>, …>` itself: an alias over the spec would
 // keep the spec as its type argument, and TypeScript compares instances of one alias by those)
 export type ArgOf<S> = S extends { readonly argument: infer A } ? TypeOfLike<A> : void
 export type ResultOf<S> = S extends { readonly result: infer R } ? TypeOfLike<R> : void
 export type ErrorOf<S> = Part<S, "error", never>
-export type YieldsOf<S> = Part<S, "yields", never>
+export type EmitsOf<S> = Part<S, "emits", never>
 export type ReceivesOf<S> = Part<S, "receives", never>
 /** What a signature is: its kind, or (a signature without one, written by hand or known only at
  *  runtime) a function if its owner may be "", else a method. Decided on a generic name, as the kind is
@@ -153,14 +153,14 @@ export interface Sig<N extends string, O extends string, A, R, E, Y, Rc, K exten
    *  Shem's own (a creation, a timer). Requirements are told apart by it, not by names a helper may leave generic. */
   readonly kind?: K
   readonly argument: A; readonly result: R; readonly error: E
-  readonly yields: Y; readonly receives: Rc
+  readonly emits: Y; readonly receives: Rc
 }
 export const schemasOf = (s: SignatureSpec, where = "define"): Schemas => {
   const schemas: Schemas = {
     argument: schemaOfLike(s.argument),
     result: schemaOfLike(s.result),
     error: neverOf(s.error),
-    yields: neverOf(s.yields),
+    emits: neverOf(s.emits),
     receives: neverOf(s.receives)
   }
   // (a part whose values cannot cross JSON exactly is refused here, not corrupted on the wire: json.ts)
@@ -286,7 +286,7 @@ export const urlSpelled = (name: string): boolean => { try { encodeURIComponent(
  *     const Price = Fn.define("price", { argument: { item: Schema.String }, result: Schema.Number })
  */
 export function define<const N extends `shem.${string}` | `create:${string}`, const S extends FunctionSpec>(name: N, spec: Exact<S, FunctionSpec>): ReservedName<N>
-export function define<const N extends string, const S extends FunctionSpec>(name: N, spec: Exact<S, FunctionSpec>): Fn<Sig<N, "", ArgOf<S>, ResultOf<S>, ErrorOf<S>, YieldsOf<S>, ReceivesOf<S>>>
+export function define<const N extends string, const S extends FunctionSpec>(name: N, spec: Exact<S, FunctionSpec>): Fn<Sig<N, "", ArgOf<S>, ResultOf<S>, ErrorOf<S>, EmitsOf<S>, ReceivesOf<S>>>
 export function define(name: string, spec: SignatureSpec): unknown {
   if (/^(shem\.|create:)/.test(name)) throw new Error(`Fn.define: the name ${name} is reserved (shem. names Shem's own functions; create: an actor creation)`)
   if (name === "" || name === "." || name === "..") throw new Error(`Fn.define: a function's name may not be "${name}" (a URL path cannot carry it)`)
@@ -298,7 +298,7 @@ export function define(name: string, spec: SignatureSpec): unknown {
 // say, cannot match it, so it gets the function)
 export interface ReservedName<N extends string> { readonly "this name is reserved (shem. and create: are Shem's)": N }
 /** `define` without the reserved-name check: Shem's own functions (`shem.sleep`). */
-export const defineCore = <const N extends string, const S extends SignatureSpec>(name: N, spec: Exact<S, SignatureSpec>): Fn<Sig<N, "", ArgOf<S>, ResultOf<S>, ErrorOf<S>, YieldsOf<S>, ReceivesOf<S>, "core">> => ({
+export const defineCore = <const N extends string, const S extends SignatureSpec>(name: N, spec: Exact<S, SignatureSpec>): Fn<Sig<N, "", ArgOf<S>, ResultOf<S>, ErrorOf<S>, EmitsOf<S>, ReceivesOf<S>, "core">> => ({
   kind: "function", name, owner: "", schemas: schemasOf(spec, `Fn.define("${name}")`),
   ...(spec.description ? { description: spec.description } : {}),
   ...(spec.meta ? { meta: spec.meta } : {})

@@ -18,7 +18,7 @@ export const SHAPES = [
 ] as const
 export type Shape = (typeof SHAPES)[number]
 /** The positions. */
-export const POSITIONS = ["argument and result", "error", "yields", "receives", "make", "state", "triggered argument", "receipt"] as const
+export const POSITIONS = ["argument and result", "error", "emits", "receives", "make", "state", "triggered argument", "receipt"] as const
 export type Position = (typeof POSITIONS)[number]
 
 /** A shape's Schema and representatives, given Effect's `Schema`, `Option` and Shem's nothing. */
@@ -56,7 +56,7 @@ export const makeValueActors = (Schema: any, Actor: any, Call: any, Method: any,
     methods: {
       echo: { argument: { v: schema }, result: schema },
       fails: { argument: { v: schema }, error: schema },
-      stream: { argument: { v: schema }, yields: schema, result: Schema.Number },
+      stream: { argument: { v: schema }, emits: schema, result: Schema.Number },
       take: { receives: schema, result: schema },
       keep: { argument: { v: schema } },
       read: { result: schema }
@@ -75,7 +75,8 @@ export const makeValueActors = (Schema: any, Actor: any, Call: any, Method: any,
   })
   const R = Actor.define(`vlr${i}`, { make: { r: Schema.String }, methods: { pass: { argument: { v: schema, m: schema } } } })
   const rel = Actor.implement(R)({
-    methods: { pass: ({ self, argument, trigger }: any) => [trigger(Actor.idFor(V)({ r: JSON.parse(String(self.key).replace(/^arg:/, "")).r, m: argument.m })).keep({ v: argument.v })] }
+    calls: { keep: Call.one(V.methods.keep) },
+    methods: { pass: ({ self, argument, trigger }: any) => [trigger.keep({ v: argument.v }, Actor.idFor(V)({ r: JSON.parse(String(self.key).replace(/^arg:/, "")).r, m: argument.m }))] }
   })
   return { V, v, R, rel }
 }
@@ -110,7 +111,7 @@ export const probe = (m: { readonly Effect: any; readonly Exit: any; readonly Ch
         const err = f?.error
         return f !== undefined ? { t: "got", value: err } : { t: "refused", why: String(x.cause).split("\n")[0]!.slice(0, 300) }
       })
-      case "yields": return outcome(Effect.flatMap(client(other), (c: any) => {
+      case "emits": return outcome(Effect.flatMap(client(other), (c: any) => {
         const got: Array<unknown> = []
         return Effect.as(inCtx(Ch.runForEach(c.stream({ v: value }), (e: unknown) => Effect.sync(() => { got.push(e) }))), got)
       }), (got: Array<unknown>) => got.length === 1 ? { t: "got", value: got[0] } : { t: "garbled", why: `${got.length} elements, one sent` })

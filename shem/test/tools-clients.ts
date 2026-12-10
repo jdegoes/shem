@@ -47,7 +47,7 @@ const program = Effect.gen(function* () {
   assert.throws(() => (Fn.tool as any)(quote, {}), /give the tool a \{ name \}/)
   assert.throws(() => Fn.toolkit(quoteTool, Fn.tool(Fn.client(Parse), { name: "quote" }) as never), /"quote" used twice/)
   assert.throws(() => Harness.loop({ tools: [quoteTool] as never }), /a list of tools|by address/)
-  const Count = Fn.define("count", { argument: { to: Schema.Number }, yields: Schema.Number })
+  const Count = Fn.define("count", { argument: { to: Schema.Number }, emits: Schema.Number })
   assert.throws(() => Fn.toolkit(Fn.tool(Fn.client(Count), { name: "count" }) as never), /streams/)
   ok("T3 a definition given to Fn.tool, a missing name, a name used twice, a loop harness and a streaming client are refused")
 })

@@ -26,7 +26,7 @@ const hold = Actor.implement(Hold)({
     wait: Method.implement(Hold.methods.wait)({
       state: Schema.Number,
       calls: { t: Call.one(Timer.Sleep) },
-      on: { start: ({ argument, request }) => { const state = (({ ms }) => ms)(argument); return { state, do: [request.t({ millis: state })] } }, response: { t: ({ succeed }) => [succeed("ended")] } }
+      on: { start: ({ argument, request }) => ({ state: argument.ms, do: [request.t({ millis: argument.ms })] }), response: { t: ({ succeed }) => [succeed("ended")] } }
     }),
     count: ({ state, succeed }) => [succeed(\`heard=\${state.heard} ended=\${state.ended}\`)]
   }
@@ -38,7 +38,7 @@ const b2 = Actor.implement(B2)({
       state: Schema.Number,
       calls: { o: Call.one(Hold.methods.wait), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ run }) => run)(argument); return { state, do: [request.o({ ms: 400 }, Actor.idFor(Hold)({ run: state })), request.t({ millis: 100 })] } },
+        start: ({ argument, request }) => ({ state: argument.run, do: [request.o({ ms: 400 }, Actor.idFor(Hold)({ run: argument.run })), request.t({ millis: 100 })] }),
         response: { t: ({ state, request }) => [request.o({ ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }))], o: ({ response, succeed }) => [succeed(outcome(response))] }
       }
     }),
@@ -46,7 +46,7 @@ const b2 = Actor.implement(B2)({
       state: Schema.Number,
       calls: { m: Call.many(Hold.methods.wait), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ run }) => run)(argument); return { state, do: [request.m({ ms: 400 }, Actor.idFor(Hold)({ run: state }), { key: "a" }), request.t({ millis: 100 })] } },
+        start: ({ argument, request }) => ({ state: argument.run, do: [request.m({ ms: 400 }, Actor.idFor(Hold)({ run: argument.run }), { key: "a" }), request.t({ millis: 100 })] }),
         response: { t: ({ state, request }) => [request.m({ ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }), { key: "a" })], m: ({ response, key, succeed }) => [succeed(\`\${key} \${outcome(response)}\`)] }
       }
     })
@@ -64,7 +64,7 @@ const mo = Actor.implement(Mo)({
       calls: { t: Call.one(Timer.Sleep) },
   modes: { idle: Schema.Struct({ n: Schema.Number }), slow: Hold.methods.wait, "0": F1 },
       on: {
-        start: ({ argument, enter, request }) => { const state = (({ run }) => ({ run, log: [] }))(argument); return { state, do: [enter("slow", { ms: 60000 }, Actor.idFor(Hold)({ run: state.run })), request.t({ millis: 300 })] } },
+        start: ({ argument, enter, request }) => ({ state: { run: argument.run, log: [] }, do: [enter("slow", { ms: 60000 }, Actor.idFor(Hold)({ run: argument.run })), request.t({ millis: 300 })] }),
         response: {
           t: ({ state, enter }) => ({ state: { ...state, log: [...state.log, "t"] }, do: [enter("0", 21)] }),
           slow: ({ state, response, enter, succeed }) => ({ state: { ...state, log: [...state.log, \`m:\${outcome(response)}\`] }, do: [enter("idle", { n: 1 }), succeed([...state.log, \`m:\${outcome(response)}\`].join(" "))] }),
@@ -75,9 +75,9 @@ const mo = Actor.implement(Mo)({
     linked: Method.implement(Mo.methods.linked)({
       state: Schema.Struct({ run: Schema.Number, ms: Schema.Number, parentMs: Schema.Number }),
       calls: { "1": Call.linked(Hold.methods.wait), t: Call.one(Timer.Sleep) },
-      startWith: { "1": (argument) => ((s) => ({ to: Actor.idFor(Hold)({ run: s.run }), argument: { ms: s.ms } }))(((a) => a)(argument)) },
+      startWith: { "1": (argument) => ({ to: Actor.idFor(Hold)({ run: argument.run }), argument: { ms: argument.ms } }) },
       on: {
-        start: ({ argument, request }) => { const state = ((a) => a)(argument); return { state, do: [request.t({ millis: state.parentMs })] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.t({ millis: argument.parentMs })] }),
         response: { t: ({ succeed }) => [succeed("parent timer")] },
         stop: ({ reason, succeed }) => reason.kind === "child" ? [succeed("linked child ended")] : []
       }
@@ -86,10 +86,10 @@ const mo = Actor.implement(Mo)({
       state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }),
       calls: { many: Call.many(Hold.methods.wait), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ run }) => ({ run, log: [] }))(argument); return { state, do: [
-          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => request.many({ ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.idFor(Hold)({ run: state.run * 10 + i }), { key: \`k\${i}\` })),
+        start: ({ argument, request }) => ({ state: { run: argument.run, log: [] }, do: [
+          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => request.many({ ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.idFor(Hold)({ run: argument.run * 10 + i }), { key: \`k\${i}\` })),
           request.t({ millis: 1000 })
-        ] } },
+        ] }),
         response: {
           many: ({ state, response, key }) => ({ state: { ...state, log: [...state.log, \`\${key}:\${outcome(response)}\`] } }),
           t: ({ state, calls, interrupt, succeed }) => {
@@ -159,11 +159,11 @@ const snd = Actor.implement(Snd)({
       state: Schema.Struct({ run: Schema.Number, heard: Schema.Array(Schema.String) }),
       calls: { m: Call.many(sender), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ run }) => ({ run, heard: [] }))(argument); return { state, do: [
-          ...[1, 2, 3, 4].map((i) => request.m({ n: 3 }, Actor.idFor(Rcv)({ run: state.run * 10 + i }), { key: \`k\${i}\` })),
-          request.m({ n: 4 }, Actor.idFor(Rcv)({ run: state.run * 10 + 5 }), { key: "stuck" }),
+        start: ({ argument, request }) => ({ state: { run: argument.run, heard: [] }, do: [
+          ...[1, 2, 3, 4].map((i) => request.m({ n: 3 }, Actor.idFor(Rcv)({ run: argument.run * 10 + i }), { key: \`k\${i}\` })),
+          request.m({ n: 4 }, Actor.idFor(Rcv)({ run: argument.run * 10 + 5 }), { key: "stuck" }),
           request.t({ millis: 1500 })
-        ] } },
+        ] }),
         response: {
           m: ({ state, response, key, succeed }) => {
             const heard = [...state.heard, \`\${key}:\${outcome(response)}\`]

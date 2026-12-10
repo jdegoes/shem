@@ -36,10 +36,10 @@ export const cliAppLayerProvidesEverything = () => {
 //    such a signature element by element (`FnClient`, `Norm`); these do not.
 const M1 = Actor.define("m1u27", { methods: {
   go: { argument: { n: Schema.Number }, result: Schema.Number },
-  st: { receives: Schema.Number, yields: Schema.Number } } })
+  st: { receives: Schema.Number, emits: Schema.Number } } })
 const M2 = Actor.define("m1u27", { methods: {
   go: { argument: { s: Schema.String }, result: Schema.Number },
-  st: { receives: Schema.String, yields: Schema.Number } } })
+  st: { receives: Schema.String, emits: Schema.Number } } })
 type Go1 = Fn.SignatureOf<typeof M1.methods.go>
 type Go2 = Fn.SignatureOf<typeof M2.methods.go>
 type St1 = Fn.SignatureOf<typeof M1.methods.st>

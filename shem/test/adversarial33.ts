@@ -27,7 +27,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // no end line.
 const Bad1 = Fn.define("bad331", { argument: { n: Schema.Number }, result: Schema.Number, error: Schema.Literal("bad") })
 const bad1 = Fn.implement(Bad1)(((a: { n: number }) => a.n === 0 ? Effect.succeed("not a number") : Effect.fail("worse")) as never)
-const Stream1 = Fn.define("stream331", { yields: Schema.String, result: Schema.Number })
+const Stream1 = Fn.define("stream331", { emits: Schema.String, result: Schema.Number })
 const stream1 = Fn.implement(Stream1)((() => Ch.fromIterable((function* () { yield "a"; return "not a number" })())) as never)
 const adv331 = check("ADV33-1 Http.handler POST /fn/<name>: an outcome its Schema refuses is a defect (500, or a defect line), not a rejected handler or a broken stream", Effect.gen(function* () {
   const handle = yield* (Http.handler(Bad1, Stream1) as unknown as Effect.Effect<Http.Handler>)

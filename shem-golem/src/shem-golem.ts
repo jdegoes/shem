@@ -445,8 +445,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       snapshot: Snapshot.ref<State>()
     } as never)
     agents.set(name, def)
-    streaming.set(name, new Set(Object.entries(impl.definition.methods as Record<string, { schemas: { yields: Schema.Top } }>)
-      .filter(([, m]) => m.schemas.yields.ast._tag !== "Never").map(([k]) => k)))
+    streaming.set(name, new Set(Object.entries(impl.definition.methods as Record<string, { schemas: { emits: Schema.Top } }>)
+      .filter(([, m]) => m.schemas.emits.ast._tag !== "Never").map(([k]) => k)))
   }
 
   /** A function call, run in its own agent; the answer is triggered back. */

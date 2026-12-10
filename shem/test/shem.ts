@@ -19,11 +19,11 @@ const Chunk = Schema.Union([Schema.Struct({ op: Schema.Literal("write"), chunk: 
 
 export const Transcriber = Actor.define("transcriber", {
   make: Schema.Null,
-  methods: { transcribe: { argument: Lang, receives: Chunk, yields: Schema.String, error: Schema.Literal("bad-audio") } }
+  methods: { transcribe: { argument: Lang, receives: Chunk, emits: Schema.String, error: Schema.Literal("bad-audio") } }
 })
 export const Voice = Actor.define("voice", {
   make: Schema.Null,
-  methods: { converse: { argument: Lang, receives: Chunk, yields: Schema.String, error: Schema.Literal("transcription failed") } }
+  methods: { converse: { argument: Lang, receives: Chunk, emits: Schema.String, error: Schema.Literal("transcription failed") } }
 })
 export const Clock = Actor.define("clock", {
   make: Schema.Null,
@@ -53,13 +53,13 @@ export const Desk = Actor.define("desk", {
 export const Llm = Actor.define("llm", {
   make: Schema.Null,
   methods: {
-    generate: { argument: Schema.Null, yields: Schema.Literal("token") },
+    generate: { argument: Schema.Null, emits: Schema.Literal("token") },
     emitToken: { argument: Schema.Null }
   }
 })
 export const Agent = Actor.define("agent", {
   make: Schema.Null,
-  methods: { run: { argument: Schema.Null, receives: Schema.Literal("act"), yields: Schema.Literal("token") } }
+  methods: { run: { argument: Schema.Null, receives: Schema.Literal("act"), emits: Schema.Literal("token") } }
 })
 // Functions: computations outside actors.
 // the core timer (decision 205: TestRuntime runs `Timer.Sleep`, as every provider does)
@@ -91,7 +91,7 @@ const voice = Actor.implement(Voice)({
       state: Lang,
       calls: { transcription: Call.one(Transcriber.methods.transcribe) },
       on: {
-        start: ({ argument, request }) => { const state = ((argument) => argument)(argument); return { state, do: [request.transcription(state, Actor.idFor(Transcriber)(null))] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.transcription(argument, Actor.idFor(Transcriber)(null))] }),
         received: ({ element, calls, send }) => (calls.transcription ? [send(calls.transcription, element)] : []),
         emitted: { transcription: ({ element, emit }) => [emit(element)] },
         response: { transcription: ({ response, succeed, fail }) => [Exit.isSuccess(response) ? succeed() : fail("transcription failed")] }
@@ -116,7 +116,7 @@ const bookings = Actor.implement(Bookings)({
       state: Schema.Struct({ amount: Schema.Number }),
       calls: { wait: Call.one(Clock.methods.wait) },
       on: {
-        start: ({ argument, request }) => { const state = ((amount) => ({ amount }))(argument); return { state, do: [request.wait(null, Actor.idFor(Clock)(null))] } },
+        start: ({ argument, request }) => ({ state: { amount: argument }, do: [request.wait(null, Actor.idFor(Clock)(null))] }),
         response: { wait: ({ response, state, succeed, fail }) => [Exit.isSuccess(response) ? succeed(state.amount) : fail("clock failed")] }
       }
     }),
@@ -139,7 +139,7 @@ const desk = Actor.implement(Desk)({
       state: Schema.Struct({ amount: Schema.Number }),
       calls: { approval: Call.one(Approver.methods.approve), timeout: Call.one(Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = ((amount) => ({ amount }))(argument); return { state, do: [request.approval(state.amount, Actor.idFor(Approver)(null)), request.timeout({ millis: 10 })] } },
+        start: ({ argument, request }) => ({ state: { amount: argument }, do: [request.approval(argument, Actor.idFor(Approver)(null)), request.timeout({ millis: 10 })] }),
         response: {
           approval: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "approved" : Exit.hasFails(response) ? `refused: ${Option.getOrThrow(Exit.findErrorOption(response))}` : "approver left")],
           timeout: ({ succeed }) => [succeed("timed out")]
@@ -162,7 +162,7 @@ const agent = Actor.implement(Agent)({
       state: Schema.Struct({ tokens: Schema.Number }),
       modes: { thinking: Llm.methods.generate, acting: Schema.Struct({ step: Schema.Number }) },
       on: {
-        start: ({ argument, enter }) => { const state = (() => ({ tokens: 0 }))(); return { state, do: [enter("thinking", null, Actor.idFor(Llm)(null))] } },
+        start: ({ enter }) => ({ state: { tokens: 0 }, do: [enter("thinking", null, Actor.idFor(Llm)(null))] }),
         received: ({ enter }) => [enter("acting", { step: 1 })],
         emitted: { thinking: ({ state, element, emit }) => ({ state: { tokens: state.tokens + 1 }, do: [emit(element)] }) }
       }
@@ -255,7 +255,7 @@ const world = () => {
         state: Schema.String,
         calls: { price: Call.one(Price) },
         on: {
-          start: ({ argument, request }) => { const state = ((item) => item)(argument); return { state, do: [request.price(state)] } },
+          start: ({ argument, request }) => ({ state: argument, do: [request.price(argument)] }),
           response: { price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : Exit.hasFails(response) ? `${state}: ${Option.getOrThrow(Exit.findErrorOption(response))}` : `${state}: ?`)] }
         }
       })
@@ -298,7 +298,7 @@ const world = () => {
         state: Schema.Struct({ start: Schema.Number, made: Schema.NullOr(Actor.idSchema(Counter)) }),
         calls: { make: Call.one(Actor.create(Counter)), next: Call.one(Counter.methods.next) },
         on: {
-          start: ({ argument, request }) => { const state = ((start) => ({ start, made: null }))(argument); return { state, do: [request.make({ start: state.start })] } },
+          start: ({ argument, request }) => ({ state: { start: argument, made: null }, do: [request.make({ start: argument })] }),
           response: {
             make: ({ state, response, request }) => Exit.isSuccess(response) ? { state: { ...state, made: response.value }, do: [request.next(null, response.value)] } : undefined,
             next: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)]
@@ -359,7 +359,7 @@ const world = () => {
       converse: Method.implement(Voice.methods.converse)({
         state: Lang,
         calls: { transcription: Call.linked(relay) },
-        startWith: { transcription: (argument) => ((s) => ({ to: Actor.idFor(Transcriber)(null), argument: s }))(((argument) => argument)(argument)) },
+        startWith: { transcription: (argument) => ({ to: Actor.idFor(Transcriber)(null), argument }) },
         provides: ({ caller }) => ({ caller }),
         on: { start: ({ argument: argument }) => ({ state: argument }), received: ({ element, calls, send }) => [send(calls.transcription, element)] }
       })

@@ -28,7 +28,7 @@ const napper = Actor.implement(Napper)({
   on: { start: () => ({ state: 0 }), ended: { nap: ({ state }) => ({ state: state + 1 }) } }
 })
 const Kicker = Actor.define("kick110cf", { make: { r: Schema.String }, methods: { kick: { argument: Schema.String } } })
-const kicker = Actor.implement(Kicker)({ methods: { kick: ({ argument, request, trigger }) => [trigger(Actor.idFor(Napper)({ r: argument })).nap(50)] } })
+const kicker = Actor.implement(Kicker)({ calls: { nap: Call.one(Napper.methods.nap) }, methods: { kick: ({ argument, request, trigger }) => [trigger.nap(50, Actor.idFor(Napper)({ r: argument }))] } })
 const Kid = Actor.define("kid110cf", { make: { start: Schema.Number }, methods: { value: { result: Schema.Number } } })
 const kid = Actor.implement(Kid)({ state: Schema.Number, on: { start: ({ argument: { start } }) => ({ state: start }) }, methods: { value: ({ state, succeed }) => [succeed(state * 10)] } })
 const Spawner = Actor.define("spawn110cf", { make: { r: Schema.String }, methods: { spawn: { argument: Schema.Number, result: Schema.String } } })

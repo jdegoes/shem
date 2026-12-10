@@ -70,7 +70,7 @@ A client has one call per method (a function's client is itself the
 call):
 
 - an `Effect<result, error, R>` for a method that streams nothing;
-- a Channel of its yields, error, result and receives for one that
+- a Channel of its emits, error, result and receives for one that
   streams, with the same `R` as its environment (Effect's seventh
   Channel parameter).
 
@@ -141,7 +141,7 @@ translate losslessly.
 [Turns](/docs/concepts/turns/#two-forms).
 
 :::note
-Inside an actor's handlers, `request.<call>(…)` and `trigger(…)` are
+Inside an actor's handlers, `request.<call>(…)` and `trigger.<call>(…)` are
 something else: they build requests, which are outputs of a turn, not
 client values. See
 [Calls and modes](/docs/concepts/calls-and-modes/#making-requests).

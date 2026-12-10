@@ -172,7 +172,7 @@ const notes = Actor.implement(Notes)({
   on: { start: () => ({ state: [] }) }
 })
 const Teller = Actor.define("adv103teller", { methods: { tell: { argument: { s: Schema.String } } } })
-const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, request, trigger }) => [trigger(Actor.idFor(Notes)()).note({ s: argument.s })] } })
+const teller = Actor.implement(Teller)({ calls: { note: Call.one(Notes.methods.note) }, methods: { tell: ({ argument, request, trigger }) => [trigger.note({ s: argument.s }, Actor.idFor(Notes)())] } })
 const adv7 = Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined

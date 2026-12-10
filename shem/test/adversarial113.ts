@@ -27,7 +27,7 @@ const silently = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
 // (`LocalSystem.save`, internal/local.ts), so after a restart the actor numbered its next element from 0 again, and the
 // record dropped it as one it already had: the receipt never heard it (G1, "an emitted element"; G2, "each message is
 // applied at least once"). The same count was lost when a turn was refused and the actor reloaded.
-const W1 = Actor.define("adv113w1", { methods: { watch: { yields: Schema.Number }, poke: { result: Schema.Number } } })
+const W1 = Actor.define("adv113w1", { methods: { watch: { emits: Schema.Number }, poke: { result: Schema.Number } } })
 const w1 = Actor.implement(W1)({
   state: Schema.Number, methods: {
     watch: Method.implement(W1.methods.watch)({

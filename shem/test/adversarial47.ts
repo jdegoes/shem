@@ -57,7 +57,7 @@ const adv1 = check("ADV47-1 a request mode replaced by another mode before it op
 // TestRuntime B starts, and its own start runs (it pings).
 const Woken = Actor.define("adv47woken", { methods: { hello: {} } })
 const woken = Actor.implement(Woken)({
-  on: { start: ({ request, trigger }: any) => [trigger(Ping)({ n: 9 })] },
+  on: { start: ({ request, trigger }: any) => [trigger.p({ n: 9 })] },
   calls: { p: Call.one(Ping) },
   methods: { hello: () => [] }
 } as never)

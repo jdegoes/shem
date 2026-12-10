@@ -12,7 +12,7 @@ const source = `
 import { Schema } from "effect"
 import { Actor } from "shem"
 import { host } from "./shem-cloudflare.js"
-// ADV30-CF1: an actor whose initial state does not encode (Schema.Int, init 0.5). Its first call that leaves
+// ADV30-CF1: an actor whose initial state does not encode (Schema.Int, on.start gives 0.5). Its first call that leaves
 // the state as it is crashes its turn (the new state must encode) and is answered interrupted, as on memory;
 // on Cloudflare the snapshot put after the wire throws, so the answer in the outbox never leaves.
 const Half = Actor.define("half30cf", { methods: {

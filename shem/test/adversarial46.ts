@@ -71,7 +71,8 @@ const notes = Actor.implement(Notes)({
 const Keeper = Actor.define("adv46keeper", { methods: { poke: {} } })
 const keeper = Actor.implement(Keeper)({
   state: Schema.Struct({ to: Actor.idSchema(Notes) }),
-  methods: { poke: ({ request, state, trigger }: any) => [trigger(state.to).opt({ a: undefined })] },
+  calls: { opt: Call.one(Notes.methods.opt) },
+  methods: { poke: ({ request, state, trigger }: any) => [trigger.opt({ a: undefined }, state.to)] },
   on: { start: () => ({ state: { to: Actor.idFor(Notes)() } }) }
 } as never)
 const adv2 = check("ADV46-2 persistent: a triggered call through an argument id kept in state encodes the same after a restart as before it", Effect.gen(function* () {
@@ -103,7 +104,7 @@ const Fire = Actor.define("adv46fire", { methods: { go: { argument: Schema.Numbe
 const fire = Actor.implement(Fire)({
   // (the child only makes the function's implementation reach a provider's host: the call is triggered)
   calls: { c: Call.one(Count) },
-  methods: { go: ({ request, argument, trigger }: any) => [trigger(Count)({ n: argument, extra: true })] }
+  methods: { go: ({ request, argument, trigger }: any) => [trigger.c({ n: argument, extra: true })] }
 } as never)
 const adv3 = check("ADV46-3 TestRuntime: a triggered function call's argument goes through the function's Schema, as on memory", Effect.gen(function* () {
   const seen: Array<string> = []

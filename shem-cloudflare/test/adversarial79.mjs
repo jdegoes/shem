@@ -46,7 +46,7 @@ const loop = Actor.implement(Loop)({
       state: Schema.Struct({ n: Schema.Number, left: Schema.Number }),
       calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = ((left) => ({ n: 0, left }))(argument); return { state, do: [request.t({ millis: 0 })] } },
+        start: ({ argument, request }) => ({ state: { n: 0, left: argument }, do: [request.t({ millis: 0 })] }),
         response: { t: ({ state, request, succeed }) => state.n + 1 >= state.left ? [succeed(state.n + 1)] : { state: { ...state, n: state.n + 1 }, do: [request.t({ millis: 0 })] } }
       }
     })

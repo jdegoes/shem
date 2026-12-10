@@ -8,8 +8,8 @@ import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 // 1. Decision 261 refused a mode's `on.received` because no element reaches a mode: its `Received` carries `never`
 //    (`ElementOf`) and `messageSchema` reads it as `Schema.Never`. The same holds, by signature, for an invocation
 //    of a method with no `receives` (nothing can be sent to it: `send` takes `never`, and the host decodes through
-//    `Schema.Never`) and for a request whose callee yields nothing; and a `yielded` handler for a child that emits
-//    nothing (no `emit` Schema, a function that yields nothing) never runs either. Each is offered, with an input
+//    `Schema.Never`) and for a request whose callee emits nothing; and a `yielded` handler for a child that emits
+//    nothing (no `emit` Schema, a function that emits nothing) never runs either. Each is offered, with an input
 //    typed `never`, and nothing refuses it when built.
 const Svc79 = Actor.define("svc79", { methods: { ping: { result: Schema.Number }, quiet: { result: Schema.Number } } })
 const Price79 = Fn.define("price79", { argument: { item: Schema.String }, result: Schema.Number })
@@ -23,7 +23,7 @@ export const invocationReceivedNever79 = (log: Array<string>) =>
 export const requestReceivedNever79 = (log: Array<string>) =>
   Call.handled(Price79, {
     on: {
-      // (refused when built, decision 262) `price79` yields nothing: no element ever reaches the request, so this never runs
+      // (refused when built, decision 262) `price79` emits nothing: no element ever reaches the request, so this never runs
       received: () => { log.push("received"); return [] }
     }
   })
@@ -33,7 +33,7 @@ export const yieldedNever79 = (log: Array<string>) =>
     methods: { ping: ({ succeed }) => [succeed(1)], quiet: ({ succeed }) => [succeed(1)] },
     on: {
       emitted: {
-        // (refused when built, decision 262) `price79` yields nothing, so its inline request never emits: this never runs
+        // (refused when built, decision 262) `price79` emits nothing, so its inline request never emits: this never runs
         p: () => { log.push("p"); return [] },
         // (refused when built, decision 262) a request node without an `emit` Schema never emits: this never runs
         r: () => { log.push("r"); return [] }

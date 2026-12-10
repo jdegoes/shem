@@ -80,7 +80,7 @@ const echo = Actor.implement(Echo)({
 })
 
 // a handled call: handlers of its own, between me and what I call
-const Ticks = Fn.define("m1.ticks", { argument: { n: Schema.Number }, yields: Schema.Number })
+const Ticks = Fn.define("m1.ticks", { argument: { n: Schema.Number }, emits: Schema.Number })
 const ticks = Fn.implement(Ticks)(({ n }) => Ch.fromIterable(Array.from({ length: n }, (_, i) => i + 1)))
 const Sum = Actor.define("m1.sum", { methods: { sum: { argument: { n: Schema.Number }, result: Schema.Number } } })
 const sum = Actor.implement(Sum)({
@@ -101,6 +101,35 @@ const sum = Actor.implement(Sum)({
       }
     })
   }
+})
+
+// triggers name their call, as requests do (decision 380): the slot's definition, the one the run time registered, is
+// what is sent, so a slot typed as a union sends the member it holds
+const Fa = Fn.define("m5.a", { argument: { s: Schema.String }, result: Schema.Number })
+const Fb = Fn.define("m5.b", { argument: { s: Schema.String }, result: Schema.Number })
+const heard: string[] = []
+const fa = Fn.implement(Fa)(({ s }) => Effect.sync(() => (heard.push(`a:${s}`), 1)))
+const fb = Fn.implement(Fb)(({ s }) => Effect.sync(() => (heard.push(`b:${s}`), 2)))
+const Tally = Actor.define("m5.tally", { methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
+const tally = Actor.implement(Tally)({
+  state: Schema.Number,
+  on: { start: () => ({ state: 0 }) },
+  methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] }
+})
+const pick = (first: boolean) => (first ? Fa : Fb) as Fn.Definition<Fn.SignatureOf<typeof Fa> | Fn.SignatureOf<typeof Fb>>
+const Kick = Actor.define("m5.kick", { methods: { go: {} } })
+const kick = Actor.implement(Kick)({
+  calls: { one: Call.one(pick(false)), add: Call.one(Tally.methods.add) },
+  methods: { go: ({ trigger, succeed }) =>
+    [trigger.one({ s: "x" }), trigger.add({ by: 5 }, Actor.idFor(Tally)()), succeed()] }
+})
+
+// an actor whose start throws is refused at creation (decision 212); TestRuntime says so of its id, not a TypeError
+const Fragile = Actor.define("m6.fragile", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
+const fragile = Actor.implement(Fragile)({
+  state: Schema.Number,
+  on: { start: ({ argument }) => { if (argument.n < 0) throw new Error("negative"); return { state: argument.n } } },
+  methods: { get: ({ succeed }) => [succeed(1)] }
 })
 
 // Checked at compile time (these lines must not compile):
@@ -139,8 +168,26 @@ export const responseIsExit = () => Method.implement(Sized.methods.checkout)({
   }
 })
 
-const app = Layer.mergeAll(ShemProvider.host(shop), ShemProvider.host(desk), ShemProvider.host(echo), ShemProvider.host(sum))
-  .pipe(Layer.provideMerge(Layer.mergeAll(charge, ship, review, ticks)), Layer.provideMerge(ShemProvider.memory))
+// a trigger by definition is gone: two definitions of one union type passed for each other (decision 380)
+export const byDefinition = () => Actor.implement(Kick)({
+  calls: { one: Call.one(pick(true)) },
+  // @ts-expect-error trigger names a call: `trigger.one(...)`
+  methods: { go: ({ trigger, succeed }) => [trigger(pick(false))({ s: "x" }), succeed()] }
+})
+export const noSuchTrigger = () => Actor.implement(Kick)({
+  calls: { one: Call.one(Fa) },
+  // @ts-expect-error a trigger names a declared call
+  methods: { go: ({ trigger, succeed }) => [trigger.two({ s: "x" }), succeed()] }
+})
+export const triggerNeedsTo = () => Actor.implement(Kick)({
+  calls: { add: Call.one(Tally.methods.add) },
+  // @ts-expect-error a trigger to a method names its actor
+  methods: { go: ({ trigger, succeed }) => [trigger.add({ by: 1 }), succeed()] }
+})
+
+const app = Layer.mergeAll(ShemProvider.host(shop), ShemProvider.host(desk), ShemProvider.host(echo), ShemProvider.host(sum),
+  ShemProvider.host(kick), ShemProvider.host(tally))
+  .pipe(Layer.provideMerge(Layer.mergeAll(charge, ship, review, ticks, fa, fb)), Layer.provideMerge(ShemProvider.memory))
 
 const program = Effect.gen(function* () {
   yield* Actor.client(Shop)().checkout({ order: { id: "o1" } })
@@ -158,6 +205,17 @@ const program = Effect.gen(function* () {
   ok("M3 a machine sees its argument beside its state")
   assert.equal(yield* Actor.client(Sum)().sum({ n: 3 }), 60)
   ok("M4 a handled call: received from its callee, emitted to me")
+  yield* Actor.client(Kick)().go()
+  yield* Effect.sleep("100 millis")
+  assert.deepEqual(heard, ["b:x"])                                   // the member the slot holds, registered and run
+  assert.equal(yield* Actor.client(Tally)().total(), 5)
+  ok("M5 triggers by call: a slot typed as a union sends the member it holds; a method's names its actor")
+  const rt = new TestRuntime().register(fragile)
+  const bad = Actor.idFor(Fragile)({ n: -1 })
+  const h = rt.invoke(bad, Fragile.methods.get, undefined)
+  rt.run()
+  assert.deepEqual(rt.inbox, [`${h.id} interrupted`])                // refused: the call ends interrupted
+  assert.throws(() => rt.state(bad), /no actor m6\.fragile\/.* is running here \(never created, or its creation was refused\)/)
+  ok("M6 an actor whose start throws is refused at creation; TestRuntime says so of its id")
 })
-void TestRuntime
 Effect.runPromise(program.pipe(Effect.provide(app))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

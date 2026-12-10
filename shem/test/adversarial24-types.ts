@@ -59,14 +59,17 @@ export const createChildOfUnion = (c: boolean) => Actor.implement(P)({
 })
 
 // 5. In a handler, `request(id)` with an id typed by a union definition (as
-//    `Actor.idSchema(c ? G1 : G2)` decodes) merges a method both share into
+//    `Actor.idSchema(c ? G1 : G2)` decodes) merged a method both share into
 //    one request taking either argument (`RefFromDef` infers one union
-//    signature).
+//    signature). Since decision 380 a trigger names its call, not the id: a
+//    call whose definition may be either actor's go is no one call, so there
+//    is no `trigger.go` to take either argument.
 declare const idU: Schema.Schema.Type<ReturnType<typeof Actor.idSchema<typeof G1 | typeof G2>>>
-export const clientOfUnionId = Actor.implement(P)({
+export const clientOfUnionId = (c: boolean) => Actor.implement(P)({
+  calls: { go: Call.one(c ? G1.methods.go : G2.methods.go) },
   methods: { run: ({ request, succeed, trigger }) => [
-    // @ts-expect-error the actor may be g2u24, whose go takes { s }
-    trigger(idU).go({ n: 1 }),
+    // @ts-expect-error the call may be g2u24's go, whose go takes { s }: no one call to trigger
+    trigger.go({ n: 1 }, idU),
     succeed()] }
 })
 

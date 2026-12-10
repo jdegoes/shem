@@ -11,7 +11,7 @@ import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Invocation, ShemProvider } from "../src/shem/index.js"
+import { Actor, Call, Invocation, ShemProvider } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void>) => body().then(
@@ -24,7 +24,8 @@ const note = Actor.implement(Note)({
 })
 const Poker = Actor.define("adv123poker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })] }
+  calls: { note: Call.one(Note.methods.note) },
+  methods: { poke: ({ argument, request, trigger }) => [trigger.note({ n: argument.n }, Actor.idFor(Note)({ r: "n" }))] }
 })
 const Counter = Actor.define("adv123counter", { make: { r: Schema.String }, methods: { add: { argument: { by: Schema.Number }, result: Schema.Number } } })
 const counter = Actor.implement(Counter)({

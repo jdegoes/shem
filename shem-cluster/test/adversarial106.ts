@@ -39,7 +39,7 @@ const clusterLayer = (hosted: Layer.Layer<never, never, any>) => Effect.gen(func
 // dropped order between messages (a stream's elements and end included), so the oracle is now: the caller hears the
 // end once, and no element twice, across a restart. (An element that arrives after its stream's end has no child left
 // to hear it: decision 293 accepts that.)
-const Feeder = Actor.define("adv106feeder", { make: { r: Schema.String }, methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
+const Feeder = Actor.define("adv106feeder", { make: { r: Schema.String }, methods: { feed: { emits: Schema.Number, result: Schema.Number } } })
 const feeder = Actor.implement(Feeder)({ methods: { feed: ({ emit, succeed }) => [emit(0), emit(1), emit(2), succeed(3)] } })
 const Parent = Actor.define("adv106parent", { make: { r: Schema.String }, methods: { go: { result: Schema.String }, heard: { result: Schema.Array(Schema.String) } } })
 const parent = Actor.implement(Parent)({

@@ -59,7 +59,7 @@ export const literalMessage = (client: Actor.MessageClient<Actor.MessageOf<typeo
 //    `failFor` infer `Q = Signature` and take anything. Keeping a waiting
 //    caller in state (the only Schema one can write for it is `{ id }`)
 //    silently turns every later `…For` on it unchecked: here a string ends a
-//    Boolean method, a method that yields nothing yields, and one that
+//    Boolean method, a method that emits nothing emits, and one that
 //    cannot fail fails.
 const Approver4 = Actor.define("approver5", { methods: {
   approve: { argument: { what: Schema.String }, result: Schema.Boolean },
@@ -71,7 +71,7 @@ export const plainHandle = () => Actor.implement(Approver4)({
     decide: ({ state, succeedFor, emitFor, failFor }) => state === null ? [] : [
       // @ts-expect-error approve's result is a boolean (an { id } is no typed handle)
       succeedFor(state, "not a boolean"),
-      // @ts-expect-error ... it yields nothing
+      // @ts-expect-error ... it emits nothing
       emitFor(state, 42),
       // @ts-expect-error ... and it cannot fail
       failFor(state, "boom")

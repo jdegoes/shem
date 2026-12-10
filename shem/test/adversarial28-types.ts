@@ -77,7 +77,7 @@ export const schemasInGenericHelpers = () => {
 //    (Decision 210: `Fn.implement` now refuses it when called, a defect, and
 //    the guide says so; through a helper the types cannot. The line stays,
 //    marked, so a TypeScript that decides it shows here.)
-const Upto28 = Fn.define("upto28", { argument: { to: Schema.Number }, yields: Schema.Number })
+const Upto28 = Fn.define("upto28", { argument: { to: Schema.Number }, emits: Schema.Number })
 export const policyOnStreamThroughHelper = () => {
   const withTimeout = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>, run: Fn.Implementation<Sg, never>) =>
     Fn.implement(f)(run, { timeout: "1 second" })

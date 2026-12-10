@@ -30,7 +30,7 @@ const built = (f: () => unknown): string => { try { f(); return "built" } catch 
 // answers 404 `{"error":"no such actor"}`, not 409.
 const Thr4 = Actor.define("thr344", { methods: { get: { result: Schema.Number } } })
 const thr4 = Actor.implement(Thr4)({ state: Schema.Number, methods: { get: ({ succeed }) => [succeed(1)] },
-  on: { start: () => ({ state: ((): number => { throw new Error("no") })() }) } })
+  on: { start: () => { throw new Error("no") } } })
 const kind4 = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
 const call4 = Effect.map(Effect.exit(Effect.timeout(Actor.client(Thr4)().get(), "2 seconds")), kind4)
 const adv344 = check("ADV34-4 memory: an actor for an argument that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404", Effect.gen(function* () {

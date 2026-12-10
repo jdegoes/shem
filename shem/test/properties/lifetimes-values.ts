@@ -246,14 +246,14 @@ const shrinkCase = (c: Case): ReadonlyArray<Case> => {
 // ---------------------------------------------------------------- definitions
 
 const F = Fn.define("ltv-f", { argument: Schema.Number, result: Schema.Number, error: Schema.String })
-const S = Fn.define("ltv-s", { argument: Schema.Number, yields: Schema.String, result: Schema.Number, error: Schema.String })
+const S = Fn.define("ltv-s", { argument: Schema.Number, emits: Schema.String, result: Schema.Number, error: Schema.String })
 const W = Fn.define("ltv-w", { argument: Schema.Number, result: Schema.Number, error: Schema.String })
 const B = Actor.define("ltv-b", { methods: {
-  work: { argument: Schema.Number, yields: Schema.String, result: Schema.Int, error: Schema.String },
+  work: { argument: Schema.Number, emits: Schema.String, result: Schema.Int, error: Schema.String },
   peek: { result: Schema.String }, log: { result: Schema.String }
 } })
 const A = Actor.define("ltv-a", { methods: {
-  go: { argument: Schema.Number, yields: Schema.String, result: Schema.Int, error: Schema.String },
+  go: { argument: Schema.Number, emits: Schema.String, result: Schema.Int, error: Schema.String },
   bg: { argument: Schema.Number, result: Schema.Int, error: Schema.String },
   poke: { argument: Schema.Number, result: Schema.Number },
   peek: { result: Schema.String }, log: { result: Schema.String }
@@ -314,9 +314,9 @@ const build = (nd: Node, env: Env, method?: any): any => {
     } else calls[names[i]!] = s.op === "one" ? Call.one(childDef(s.children[0]!)) : s.op === "many" ? Call.many(childDef(s.children[0]!)) : Call.linked(childDef(s.children[0]!))
   })
   const callNames = names.filter((k) => k in calls)
-  // (whether a slot's child can emit: any of its cases' emit Schemas has values; and whether a request's callee yields)
-  // (a node type's elements are its `emit`; a definition's, as a mode that is a call, its `yields`)
-  const emitsDef = (d: unknown): boolean => { const sc = (d as { schemas: Record<string, { ast: { _tag: string } } | undefined> }).schemas; return (sc["emit"] ?? sc["yields"])!.ast._tag !== "Never" }
+  // (whether a slot's child can emit: any of its cases' emit Schemas has values; and whether a request's callee emits)
+  // (a node type's elements are its `emit`; a definition's, as a mode that is a call, its `emits`)
+  const emitsDef = (d: unknown): boolean => { const sc = (d as { schemas: Record<string, { ast: { _tag: string } } | undefined> }).schemas; return (sc["emit"] ?? sc["emits"])!.ast._tag !== "Never" }
   const emits = (slot: unknown): boolean => emitsDef((slot as { def: unknown }).def)
   const yieldsOf = (t: Target | undefined): boolean => t !== undefined && emits(Call.one(childDef({ relay: t })))
   // (a node's own number: its argument, a request node's to a timer 0)
@@ -400,7 +400,7 @@ const build = (nd: Node, env: Env, method?: any): any => {
     start: react("start"), stop: react("stopping"),
     // (a call's end, and each mode's: every mode here can end, none is a Schema)
     response: Object.fromEntries([...unlinked.map((k) => [k, react("done", k)]), ...Object.keys(modes).map((m) => [m, react("done", modeSlot[m])])]),
-    // (only where the call or mode can emit, and a request's received only where its callee yields: a handler that
+    // (only where the call or mode can emit, and a request's received only where its callee emits: a handler that
     // would never run is refused when built, decision 262)
     emitted: Object.fromEntries([...callNames.filter((k) => emits(calls[k])).map((k) => [k, react("yielded", k)]),
       ...Object.keys(modes).filter((m) => emitsDef(modes[m])).map((m) => [m, react("yielded", modeSlot[m])])]),

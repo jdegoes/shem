@@ -214,5 +214,5 @@ export const typeOnly = () => {
   // @ts-expect-error an around intercepts a client only
   Actor.intercept(Desk, { quote: (_a, next) => next })(desk)
   // @ts-expect-error after sees one answer: a streaming method has none
-  Actor.after(Actor.define("s-x", { methods: { s: { yields: Schema.Number } } }), "s", "s-x.after").name
+  Actor.after(Actor.define("s-x", { methods: { s: { emits: Schema.Number } } }), "s", "s-x.after").name
 }

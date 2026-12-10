@@ -258,7 +258,7 @@ const Recv = Actor.define("intrecv", {
   make: { r: Schema.String },
   methods: {
     slow: { argument: { n: Schema.Number }, result: Schema.Number },
-    feed: { argument: { n: Schema.Number }, yields: Schema.Number, result: Schema.Number },
+    feed: { argument: { n: Schema.Number }, emits: Schema.Number, result: Schema.Number },
     bump: { argument: { label: Schema.String } },
     report: { result: Schema.Struct({ applied: Schema.Array(Schema.String), endLog: Schema.Array(Schema.String) }) }
   }
@@ -304,11 +304,11 @@ const fwd = Actor.implement(Fwd)({
   methods: {
     go: Method.implement(Fwd.methods.go)({
       state: Schema.Struct({ left: Schema.Number, r: Schema.String }),
-      calls: { t: tick },
+      calls: { t: tick, bump: Call.one(Recv.methods.bump) },
       on: {
         start: ({ argument, request, self }: any) => ({ state: { left: argument.steps, r: JSON.parse(self.key.replace(/^arg:/, "")).r }, do: [request.t({ millis: 5 })] }),
         response: { t: ({ state, request, succeed, trigger }: any) => state.left > 1 ? { state: { ...state, left: state.left - 1 }, do: [request.t({ millis: 5 })] }
-          : { state: { ...state, left: 0 }, do: [trigger(Actor.idFor(Recv)({ r: state.r })).bump({ label: "triggered" }), succeed()] } }
+          : { state: { ...state, left: 0 }, do: [trigger.bump({ label: "triggered" }, Actor.idFor(Recv)({ r: state.r })), succeed()] } }
       }
     } as never)
   } as never

@@ -13,14 +13,14 @@ const Price = Fn.define("price", { argument: { item: Schema.String }, result: Sc
 // 1. In a one-turn method, `caller` is typed `never` (Ctx's `caller: never`
 //    for the actor root, intersected with the method's `Incoming<Sg>`), so
 //    the "For" operations on it are unchecked: a string result for a Number
-//    method, an element for a method that yields nothing. At runtime the
+//    method, an element for a method that emits nothing. At runtime the
 //    output does not encode: a defect, and the call ends interrupted.
 const Counter1 = Actor.define("counter1", { methods: { next: { result: Schema.Number }, tick: {} } })
 export const turnCallerIsNever = () => Actor.implement(Counter1)({
   methods: {
     // @ts-expect-error next's result is a number, not a string
     next: ({ caller, succeedFor }) => [succeedFor(caller, "not a number")],
-    // @ts-expect-error tick yields nothing
+    // @ts-expect-error tick emits nothing
     tick: ({ caller, emitFor }) => [emitFor(caller, "an element")]
   }
 })
@@ -33,13 +33,13 @@ export const turnCallerId = () => Actor.implement(Counter1)({
 })
 
 // 2. `emit()` with no element compiles wherever nothing is yielded (a
-//    method without `yields`, a request with no `emit` Schema): Optional<never>
+//    method without `emits`, a request with no `emit` Schema): Optional<never>
 //    is [], not uncallable. At runtime: "Expected never", a defect, and the
 //    call ends interrupted.
 const Shop2 = Actor.define("shop2", { methods: { buy: { result: Schema.Number } } })
 export const emitNothing = () => [
   Actor.implement(Shop2)({
-    // @ts-expect-error buy yields nothing: a one-turn handler cannot emit
+    // @ts-expect-error buy emits nothing: a one-turn handler cannot emit
     methods: { buy: ({ emit, succeed }) => [emit(), succeed(1)] }
   }),
   // @ts-expect-error ... nor can its invocation child
@@ -70,8 +70,8 @@ export const childShadowedByMethod = () =>
 //    created actor has no other id for itself (rejects a correct program).
 const Self4 = Actor.define("self4", { make: { n: Schema.Number }, methods: { kick: {}, add: { argument: { by: Schema.Number } } } })
 export const selfSend = () => Actor.implement(Self4)({
-  state: Schema.Number, methods: {
-    kick: ({ request, self, trigger }) => [trigger(self).add({ by: 5 })],
+  state: Schema.Number, calls: { selfAdd: Call.one(Self4.methods.add) }, methods: {
+    kick: ({ request, self, trigger }) => [trigger.selfAdd({ by: 5 }, self)],
     add: ({ state, argument }) => ({ state: state + argument.by })
   },
   on: { start: () => ({ state: 0 }) }
@@ -97,7 +97,7 @@ export const coreStateWithoutInit = () => [
 //    (a union of messages) answers a Channel whenever any method streams:
 //    `Call` is not distributive. For `next` the runtime answers an Effect,
 //    and running it as a Channel dies ("toTransform(...) is not a function").
-const Ticker6 = Actor.define("ticker6", { methods: { next: { result: Schema.Number }, watch: { yields: Schema.Number } } })
+const Ticker6 = Actor.define("ticker6", { methods: { next: { result: Schema.Number }, watch: { emits: Schema.Number } } })
 export const unionMessage = (client: Actor.MessageClient<Actor.MessageOf<typeof Ticker6>>, message: Actor.MessageOf<typeof Ticker6>) =>
   // @ts-expect-error the call may be an Effect (next) or a Channel (watch): not certainly a Channel
   Ch.runCollect(client(message))

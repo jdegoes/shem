@@ -35,7 +35,7 @@ export const desk = Actor.implement(Desk)({
       state: Schema.Struct({ item: Schema.String, waitMillis: Schema.Number }),
       calls: { price: Call.one(Price), timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = ((a) => a)(argument); return { state, do: [request.price({ item: state.item }), request.timer({ millis: state.waitMillis })] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.price({ item: argument.item }), request.timer({ millis: argument.waitMillis })] }),
         response: {
           price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state.item}: ${response.value}` : "no price")],
           timer: ({ succeed }) => [succeed("timed out")]
@@ -53,7 +53,7 @@ export const front = Actor.implement(Front)({
       state: Schema.Number,
       calls: { next: Call.one(Counter.methods.next) },
       on: {
-        start: ({ argument, request }) => { const state = (({ start }) => start)(argument); return { state, do: [request.next(undefined, Actor.idFor(Counter)({ start: state }))] } },
+        start: ({ argument, request }) => ({ state: argument.start, do: [request.next(undefined, Actor.idFor(Counter)({ start: argument.start }))] }),
         response: { next: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
@@ -68,7 +68,7 @@ export const alarm = Actor.implement(Alarm)({
       state: Schema.Number,
       calls: { timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ millis }) => millis)(argument); return { state, do: [request.timer({ millis: state })] } },
+        start: ({ argument, request }) => ({ state: argument.millis, do: [request.timer({ millis: argument.millis })] }),
         response: { timer: ({ succeed }) => [succeed("rang")] }
       }
     })
@@ -77,7 +77,7 @@ export const alarm = Actor.implement(Alarm)({
 
 /** A ticker: streams 1..to to its caller, `gap` milliseconds apart (each element reaches the caller as yielded). */
 export const Ticker = Actor.define("ticker", {
-  methods: { count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String } }
+  methods: { count: { argument: { to: Schema.Number, gap: Schema.Number }, emits: Schema.Number, result: Schema.String } }
 })
 export const ticker = Actor.implement(Ticker)({
   methods: {
@@ -85,9 +85,9 @@ export const ticker = Actor.implement(Ticker)({
       state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
       calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, emit, request, succeed }) => { const state = (({ to, gap }) => ({ to, gap, n: 0 }))(argument); const r = (state.gap <= 0
-          ? [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")]
-          : state.to < 1 ? [succeed("done")] : { state: { ...state, n: 1 }, do: [emit(1), request.t({ millis: state.gap })] }) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        start: ({ argument: { to, gap }, emit, request, succeed }) => gap <= 0
+          ? { state: { to, gap, n: 0 }, do: [...Array.from({ length: to }, (_, i) => emit(i + 1)), succeed("done")] }
+          : to < 1 ? { state: { to, gap, n: 0 }, do: [succeed("done")] } : { state: { to, gap, n: 1 }, do: [emit(1), request.t({ millis: gap })] },
         response: {
           t: ({ state, emit, request, succeed }) => state.n >= state.to ? [succeed("done")]
             : { state: { ...state, n: state.n + 1 }, do: [emit(state.n + 1), request.t({ millis: state.gap })] }
@@ -98,7 +98,7 @@ export const ticker = Actor.implement(Ticker)({
 })
 
 /** A function that receives: uppercases each word it is sent, until ".", and answers how many it heard. */
-export const Upper = Fn.define("upper", { receives: Schema.String, yields: Schema.String, result: Schema.Number })
+export const Upper = Fn.define("upper", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
 export const upper = Fn.implement(Upper)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.sync(() => {
   let heard = 0
   return Effect.flatMap(Effect.orDie(input), (word) => word === "." ? Cause.done(heard) : Effect.sync(() => { heard++; return word.toUpperCase() }))
@@ -146,8 +146,9 @@ export const selfy = Actor.implement(Selfy)({
 export const Spin = Actor.define("spin", { make: { run: Schema.Number, cap: Schema.Number }, methods: { kick: {}, stop: {}, count: { result: Schema.Number } } })
 export const spin = Actor.implement(Spin)({
   state: Schema.Struct({ n: Schema.Number, cap: Schema.Number, stopped: Schema.Boolean }),
+  calls: { nextKick: Call.one(Spin.methods.kick) },
   methods: {
-    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger(self).kick()] }),
+    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger.nextKick(undefined, self)] }),
     stop: ({ state, succeed }) => ({ state: { ...state, stopped: true }, do: [succeed()] }),
     count: ({ state, succeed }) => [succeed(state.n)]
   },
@@ -162,7 +163,7 @@ export const trio = Actor.implement(Trio)({
       state: Schema.String,
       calls: { long: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep), c: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (() => "")(); return { state, do: [request.long({ millis: 1001 }), request.b({ millis: 1000 }), request.c({ millis: 1000 })] } },
+        start: ({ request }) => ({ state: "", do: [request.long({ millis: 1001 }), request.b({ millis: 1000 }), request.c({ millis: 1000 })] }),
         response: {
           long: ({ state, succeed }) => state.length === 2 ? [succeed(`${state}L`)] : { state: `${state}L` },
           b: ({ state, succeed }) => state.length === 2 ? [succeed(`${state}b`)] : { state: `${state}b` },

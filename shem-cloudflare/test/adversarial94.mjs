@@ -36,7 +36,7 @@ const many = Actor.implement(Many)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, done: Schema.Number }),
       calls: { ties: Call.many(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ n, t }) => ({ n, t, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        start: ({ argument: { n, t }, request }) => ({ state: { n, t, done: 0 }, do: Array.from({ length: n }, (_, i) => request.ties({ millis: t }, { key: String(i) })) }),
         response: { ties: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
       }
     })
@@ -51,7 +51,7 @@ const fan = Actor.implement(Fan)({
       state: Schema.Struct({ n: Schema.Number, done: Schema.Number }),
       calls: { pings: Call.many(Leaf.methods.ping) },
       on: {
-        start: ({ argument, request }) => { const state = ((n) => ({ n, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.pings(undefined, Actor.idFor(Leaf)(), { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        start: ({ argument, request }) => ({ state: { n: argument, done: 0 }, do: Array.from({ length: argument }, (_, i) => request.pings(undefined, Actor.idFor(Leaf)(), { key: String(i) })) }),
         response: { pings: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
       }
     })
@@ -78,7 +78,7 @@ const sender = Actor.implement(Sender)({
       state: Schema.Number,
       calls: { take: Call.one(Sink.methods.take) },
       on: {
-        start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.take(Array.from({ length: state }, () => 0.1), Actor.idFor(Sink)())] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.take(Array.from({ length: argument }, () => 0.1), Actor.idFor(Sink)())] }),
         response: { take: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })

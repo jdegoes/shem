@@ -19,13 +19,13 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 // (two elements, each after a sleep, then the end: each reaches the record in a write of its own)
-const W = Actor.define("adv114cw", { methods: { watch: { yields: Schema.Number, result: Schema.String } } })
+const W = Actor.define("adv114cw", { methods: { watch: { emits: Schema.Number, result: Schema.String } } })
 const w = Actor.implement(W)({
   methods: {
     watch: Method.implement(W.methods.watch)({
       state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.t({ millis: 100 })] } },
+        start: ({ request }) => ({ state: 0, do: [request.t({ millis: 100 })] }),
         response: { t: ({ state, emit, request, succeed }) => state < 2 ? { state: state + 1, do: [emit(state + 1), request.t({ millis: 100 })] } : [succeed("done")] }
       }
     })

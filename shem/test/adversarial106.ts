@@ -55,11 +55,11 @@ const rcv = Actor.implement(Rcv)({
 })
 const Snd = Actor.define("adv106snd", { make: { r: Schema.String }, methods: { go: {} } })
 const snd = Actor.implement(Snd)({
-  calls: { req: Call.many(Rcv.methods.mark) },
+  calls: { req: Call.many(Rcv.methods.mark), mark: Call.one(Rcv.methods.mark) },
   methods: {
     go: ({ self, request, trigger }) => {
       const to = Actor.idFor(Rcv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r as string })
-      return [request.req({ label: "first: a request" }, to), trigger(to).mark({ label: "second: triggered" })]
+      return [request.req({ label: "first: a request" }, to), trigger.mark({ label: "second: triggered" }, to)]
     }
   }
 })

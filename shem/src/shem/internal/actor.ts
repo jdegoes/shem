@@ -13,7 +13,7 @@
  */
 import { checkJson, fromJson, toJson } from "./json.js"
 import { Schema } from "effect"
-import type { ArgOf, Definition, ErrorOf, Exact, ReceivesOf, ResultOf, SchemaLike, Sig, SigOf, SignatureSpec, TypeOfLike, YieldsOf } from "./function.js"
+import type { ArgOf, Definition, ErrorOf, Exact, ReceivesOf, ResultOf, SchemaLike, Sig, SigOf, SignatureSpec, TypeOfLike, EmitsOf } from "./function.js"
 import { schemaOfLike, schemasOf, urlSpelled, voidAst } from "./function.js"
 import type { Fn } from "./function.js"
 import type * as Meta from "../Meta.js"
@@ -26,7 +26,7 @@ export interface Method<Sg extends import("./function.js").Signature> extends De
 // (each key as the string a method is named by at run time: a numeric key, or a string enum's member, is
 // its string, so it is neither dropped nor kept as the enum type; decision 283)
 export type MethodsOf<N extends string, M> = {
-  readonly [K in keyof M & (string | number) as `${K}`]: Method<Sig<`${K}`, N, ArgOf<M[K]>, ResultOf<M[K]>, ErrorOf<M[K]>, YieldsOf<M[K]>, ReceivesOf<M[K]>, "method">>
+  readonly [K in keyof M & (string | number) as `${K}`]: Method<Sig<`${K}`, N, ArgOf<M[K]>, ResultOf<M[K]>, ErrorOf<M[K]>, EmitsOf<M[K]>, ReceivesOf<M[K]>, "method">>
 }
 
 declare const ACTOR: unique symbol
@@ -244,10 +244,10 @@ export const idSchema = <D extends ActorDefinitionBase<any, any, any>>(d: D): Sc
  */
 export type CreateSig<N extends string, C, D = unknown> = {
   readonly name: `create:${N}`; readonly owner: ""; readonly argument: C; readonly result: ActorId<N, D>
-  readonly error: never; readonly yields: never; readonly receives: never; readonly kind?: "create"
+  readonly error: never; readonly emits: never; readonly receives: never; readonly kind?: "create"
 }
 export const createDefinition = <D extends ActorDefinitionBase<any, any, any>>(d: D): Fn<CreateSig<D["name"], ConstructorOf<D>, D>> => ({
   kind: "function", name: `create:${d.name}`, owner: "",
   description: `Create an actor of ${d.name}`,
-  schemas: { argument: d.constructorSchema, result: idSchema(d), error: Schema.Never, yields: Schema.Never, receives: Schema.Never }
+  schemas: { argument: d.constructorSchema, result: idSchema(d), error: Schema.Never, emits: Schema.Never, receives: Schema.Never }
 }) as never

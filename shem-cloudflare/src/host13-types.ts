@@ -68,7 +68,7 @@ export const hostMakerAndHelperActor = <const N extends `svc.${string}`>(name: N
 const Svc13 = Actor.define("svc13c", { methods: { get: { result: Schema.Number } } })
 type GetSig = {
   readonly name: "get"; readonly owner: "svc13c"; readonly argument: void; readonly result: number
-  readonly error: never; readonly yields: never; readonly receives: never
+  readonly error: never; readonly emits: never; readonly receives: never
 }
 declare const Get: Actor.Method<GetSig>
 const Caller13 = Actor.define("caller13c", { methods: { run: { argument: { id: Actor.idSchema(Svc13) }, result: Schema.Number } } })

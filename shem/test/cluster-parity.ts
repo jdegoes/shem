@@ -14,7 +14,7 @@ const ok = (name: string) => console.log(`ok - ${name}`)
 const Sum = Actor.define("sum", {
   methods: {
     feed: { receives: Schema.Number, result: Schema.Number },
-    echo: { receives: Schema.Number, yields: Schema.Number, result: Schema.Number }
+    echo: { receives: Schema.Number, emits: Schema.Number, result: Schema.Number }
   }
 })
 const sum = Actor.implement(Sum)({

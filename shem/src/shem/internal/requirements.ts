@@ -14,10 +14,10 @@ import type { ActorImpl } from "./implement.js"
 type IsAny<T> = 0 extends 1 & T ? true : false
 // (each member of children typed as a union of records, `cond ? { g: … } : {}`: either may be the one)
 type ChildDefs<S> = IsAny<S> extends true ? never : string extends keyof S ? never : S extends unknown ? { [K in keyof S]: SlotChild<S[K]> }[keyof S] : never
-// (each member of a slot typed as a union, `cond ? Child.one(F) : Child.many(F)`: either may be the one)
+// (each member of a slot typed as a union, `cond ? Call.one(F) : Call.many(F)`: either may be the one)
 type SlotChild<Sl> = Sl extends One<infer C, any> ? C : Sl extends Many<infer C> ? C : Sl extends Modes<infer Cs> ? CaseOf<Cs> : never
 /** What lies deeper than the types read, as a request no Layer provides (rather than nothing needed). */
-interface TooDeep { readonly kind: "function"; readonly owner: ""; readonly name: "children nest deeper than Shem's types read (12 levels): flatten them"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly yields: unknown; readonly receives: unknown }
+interface TooDeep { readonly kind: "function"; readonly owner: ""; readonly name: "children nest deeper than Shem's types read (12 levels): flatten them"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly emits: unknown; readonly receives: unknown }
 
 /** The signatures a node and its descendants request. */
 export type RequestsOf<C, Depth extends unknown[] = []> = Depth["length"] extends 12 ? (C extends Def<any, any> ? TooDeep : never)
@@ -48,9 +48,9 @@ export type CreationRequirements<Sg> = Sg extends { readonly kind?: infer K; rea
 export type AllRequests<I> = I extends { readonly role: "actor"; readonly children: infer S; readonly _methods?: infer MI }
   ? ("_methods" extends keyof I ? RequestsOf<ChildDefs<S> | MethodDefs<MI>> | UnknownChildrenOf<S> : UnknownRequests)
   : I extends { readonly role: "actor" } ? UnknownRequests : never
-interface UnknownRequests { readonly kind: "function"; readonly owner: ""; readonly name: "this implementation's requests are not known: keep its type (a bound, <I extends Actor.AnyImplementation<D>>, not an annotation)"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly yields: unknown; readonly receives: unknown }
+interface UnknownRequests { readonly kind: "function"; readonly owner: ""; readonly name: "this implementation's requests are not known: keep its type (a bound, <I extends Actor.AnyImplementation<D>>, not an annotation)"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly emits: unknown; readonly receives: unknown }
 // (children whose names are not known, an implementation annotated with `Slots` for its children (a record given
 // with keys that are not literals is refused where it is given, decision 313): what they request is not known
 // either, so a requirement no Layer provides)
 type UnknownChildrenOf<S> = IsAny<S> extends true ? never : string extends keyof S ? UnknownChildren : never
-interface UnknownChildren { readonly kind: "function"; readonly owner: ""; readonly name: "the children's names are not known (a conditional record?): give one record of slots"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly yields: unknown; readonly receives: unknown }
+interface UnknownChildren { readonly kind: "function"; readonly owner: ""; readonly name: "the children's names are not known (a conditional record?): give one record of slots"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly emits: unknown; readonly receives: unknown }

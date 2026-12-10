@@ -54,7 +54,7 @@ export const rootReceived77 = (log: Array<string>) =>
     }
   })
 // (a correct program: an invocation child's `stopping` and `received`, and the actor's other handlers, are kept)
-const Chat77 = Actor.define("chat77", { methods: { talk: { receives: Schema.String, yields: Schema.String, result: Schema.Number } } })
+const Chat77 = Actor.define("chat77", { methods: { talk: { receives: Schema.String, emits: Schema.String, result: Schema.Number } } })
 export const childStopping77 = () =>
   Actor.implement(Chat77)({
     methods: {

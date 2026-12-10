@@ -22,8 +22,8 @@ export const callUnionKey = (c: boolean) => Actor.implement(Self52)({
     return [
       // @ts-expect-error the child may be b, whose fb52 takes { n }, not { s }
       request[k]({ s: "x" }),
-      // (decision 232's documented limit, since decision 373: `request[kv]` is a union of functions, which TypeScript
-      // calls with the fewest arguments, so a may be left without its { s })
+      // @ts-expect-error the child may be a, whose fa52 takes { s } (decision 380: calls take fixed parameters, so a
+      // union of them needs what each needs; decision 232's client limit does not reach requests)
       request[kv](),
       succeed(1)]
   } }
@@ -67,9 +67,10 @@ export const callUnionRequest = Actor.implement(Self52)({
 export const clientUnionRequest = (): void => { Actor.implement(Self52)({
   calls: { u: Call.one(requestU52) },
   // (decision 235: a union request's argument is read across its members where it is called, and refused; since
-  // decision 373 the routed `request(F)` is a trigger, `trigger(F)`, read the same way)
+  // decision 373 the routed `request(F)` is a trigger, and since decision 380 a trigger names its call,
+  // `trigger.u(…)`, read the same way)
   // @ts-expect-error the function may be fb52, which takes { n }, not { s }
-  methods: { run: ({ trigger, succeed }) => [trigger(Fu52)({ s: "x" }), succeed(1)] }
+  methods: { run: ({ trigger, succeed }) => [trigger.u({ s: "x" }), succeed(1)] }
 }) }
 export const startUnionRequest = Actor.implement(Self52)({
   calls: { u: Call.linked(requestU52) },

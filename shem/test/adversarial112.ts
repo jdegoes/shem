@@ -73,7 +73,7 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
 // elements an actor sends a submitted invocation are now numbered and kept by it until the record holding them is
 // saved, as those it sends an actor caller are (pass 107); the restart's re-sent invoke replays them, and the record
 // drops the ones it has.
-const W2 = Actor.define("adv112w2", { methods: { watch: { yields: Schema.Number }, total: { result: Schema.Number } } })
+const W2 = Actor.define("adv112w2", { methods: { watch: { emits: Schema.Number }, total: { result: Schema.Number } } })
 const w2 = Actor.implement(W2)({
   state: Schema.Number, methods: {
     watch: Method.implement(W2.methods.watch)({

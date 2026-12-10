@@ -19,11 +19,11 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // (Decisions 249-251, incomplete.) function.ts `emptyAst` reads Never, Union, Enum and Suspend, and takes every
 // other AST as having values. A template literal with a part typed never (`Schema.TemplateLiteral(["a",
 // Schema.Union([])])`, whose Type is `a${never}`, i.e. never) has no values either, but is read as having them: a
-// part typed never by it is no `Schema.Never`, so a function whose `yields` it is hands back a Channel where its
+// part typed never by it is no `Schema.Never`, so a function whose `emits` it is hands back a Channel where its
 // types promise an Effect, and a method whose `receives` it is is refused over HTTP ("receives elements") where
 // its types say it receives nothing.
 const NeverText = Schema.TemplateLiteral(["a", Schema.Union([])])
-const TlYields = Fn.define("adv691y", { result: Schema.Number, yields: NeverText })
+const TlYields = Fn.define("adv691y", { result: Schema.Number, emits: NeverText })
 const tlYields = Fn.implement(TlYields)(() => Effect.succeed(1))
 const TlBox = Actor.define("adv691box", { methods: { get: { result: Schema.Number, receives: NeverText } } })
 const tlBox = Actor.implement(TlBox)({ methods: { get: ({ succeed }) => [succeed(7)] } })

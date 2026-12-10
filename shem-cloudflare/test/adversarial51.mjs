@@ -34,7 +34,7 @@ const racer = Actor.implement(Racer)({
     nap: Method.implement(Racer.methods.nap)({
       state: Schema.Number,
       calls: { t: Call.one(Timer.Sleep) },
-      on: { start: ({ argument, request }) => { const state = (({ ms }) => ms)(argument); return { state, do: [request.t({ millis: state })] } }, response: { t: ({ succeed }) => [succeed("rested")] } }
+      on: { start: ({ argument, request }) => ({ state: argument.ms, do: [request.t({ millis: argument.ms })] }), response: { t: ({ succeed }) => [succeed("rested")] } }
     })
   }
 })

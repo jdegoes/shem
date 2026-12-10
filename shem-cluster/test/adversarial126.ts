@@ -31,18 +31,19 @@ const Quick = Fn.define("adv126c.quick", { result: Schema.Number })
 const quick = Fn.implement(Quick)(() => Effect.succeed(5))
 const Poker = Actor.define("adv126cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } }, nap: { argument: { n: Schema.Number } }, fn: {} } })
 const poker = Actor.implement(Poker)({
+  calls: { note: Call.one(Note.methods.note) },
   methods: {
-    poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })],
+    poke: ({ argument, request, trigger }) => [trigger.note({ n: argument.n }, Actor.idFor(Note)({ r: "n" }))],
     // (a timer to itself, then the note: the timer's persisted copy is the refused send)
     nap: Method.implement(Poker.methods.nap)({
       state: Schema.Number, 
-      calls: { t: Call.one(Timer.Sleep) },
-      on: { start: ({ argument, request }) => { const state = (({ n }) => n)(argument); return { state, do: [request.t({ millis: 200 })] } }, response: { t: ({ state, request, succeed, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: state }), succeed()] } }
+      calls: { t: Call.one(Timer.Sleep), note: Call.one(Note.methods.note) },
+      on: { start: ({ argument, request }) => ({ state: argument.n, do: [request.t({ millis: 200 })] }), response: { t: ({ state, request, succeed, trigger }) => [trigger.note({ n: state }, Actor.idFor(Note)({ r: "n" })), succeed()] } }
     }),
     // (a function call, then the note: the call's `Run` is the refused send)
     fn: Method.implement(Poker.methods.fn)({
-      calls: { q: Call.one(Quick) },
-      on: { start: ({ request }) => [request.q(undefined)], response: { q: ({ response, request, succeed, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: Exit.isSuccess(response) ? response.value + 2 : -100 }), succeed()] } }
+      calls: { q: Call.one(Quick), note: Call.one(Note.methods.note) },
+      on: { start: ({ request }) => [request.q(undefined)], response: { q: ({ response, request, succeed, trigger }) => [trigger.note({ n: Exit.isSuccess(response) ? response.value + 2 : -100 }, Actor.idFor(Note)({ r: "n" })), succeed()] } }
     })
   }
 })

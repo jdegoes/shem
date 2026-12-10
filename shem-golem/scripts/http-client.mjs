@@ -7,7 +7,7 @@ import { Actor, Http, ShemProvider } from "shem"
 
 const start = Number(process.argv[2])
 const Counter = Actor.define("counter", { make: { start: Schema.Number }, methods: { next: { result: Schema.Number } } })
-const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
+const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
 const env = ShemProvider.remote({ actors: [Counter, Ticker] }).pipe(Layer.provideMerge(Http.provider("http://localhost:9006/shem")))
 const out = await Effect.runPromise(Effect.gen(function* () {
   const c = Actor.client(Counter)({ start })

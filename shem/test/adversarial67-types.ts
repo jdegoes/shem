@@ -11,11 +11,11 @@ import { Actor, Fn } from "../src/shem/index.js"
 //    Everything below compiles, as it should; the fix is at run time, where `neverOf` (function.ts) reads every
 //    schema whose values are none as `Schema.Never` (a runtime check must accompany it, as `adversarial66.ts` does).
 export const neverPartsNotEmptyUnion67 = () => Effect.gen(function* () {
-  const U = Fn.define("u67", { result: Schema.Number, yields: Schema.Union([Schema.Never]) })
-  const S = Fn.define("s67", { result: Schema.Number, yields: Schema.suspend(() => Schema.Never) })
-  const N = Fn.define("n67", { result: Schema.Number, yields: Schema.Enum({}) })
+  const U = Fn.define("u67", { result: Schema.Number, emits: Schema.Union([Schema.Never]) })
+  const S = Fn.define("s67", { result: Schema.Number, emits: Schema.suspend(() => Schema.Never) })
+  const N = Fn.define("n67", { result: Schema.Number, emits: Schema.Enum({}) })
   const R = Fn.define("r67", { result: Schema.Number, receives: Schema.Union([Schema.Union([])]) })
-  const D = Actor.define("d67", { methods: { go: { result: Schema.Number, yields: Schema.Union([Schema.Never]) } } })
+  const D = Actor.define("d67", { methods: { go: { result: Schema.Number, emits: Schema.Union([Schema.Never]) } } })
   const u = Fn.client(U)
   const a: number = yield* u()
   yield* u.trigger()

@@ -7,7 +7,7 @@ import { Actor, Fn, TestRuntime, Call } from "../src/shem/index.js"
 //    (`ArgsAll`, `ArgsOf`, `ConstructorArgs`, node.ts's `OneCallArgs`/`AcrossArgs`) reads `[never] extends [void]`
 //    as true, so the call takes no argument: `c()` compiles, and at runtime `undefined` is refused by
 //    `Schema.Never` (the client's `Schema.asserts`, the constructor's `toJson`, `argumentOf`): a defect on every
-//    call. A natural slip for "no argument" (`Schema.Never` is what `yields`/`receives`/`error` default to).
+//    call. A natural slip for "no argument" (`Schema.Never` is what `emits`/`receives`/`error` default to).
 const Never61 = Fn.define("never61", { argument: Schema.Never, result: Schema.Number })
 const NeverActor61 = Actor.define("neveractor61", { make: Schema.Never, methods: { go: { argument: Schema.Never, result: Schema.Number } } })
 export const neverArgumentClient61 = () => Effect.gen(function* () {

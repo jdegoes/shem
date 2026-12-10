@@ -81,7 +81,7 @@ export const executeCall = (
       const pull = yield* Ch.toPull(channel)
       while (true) {
         const pulled = yield* Effect.exit(pull)
-        if (Exit.isSuccess(pulled)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.yields, pulled.value), toCaller: true }); continue }
+        if (Exit.isSuccess(pulled)) { yield* say({ t: "element", handle: wire.handle, value: encode(sc.emits, pulled.value), toCaller: true }); continue }
         const done = Pull.doneExitFromCause(pulled.cause)
         return yield* (Exit.isSuccess(done) ? Effect.succeed(done.value) : Effect.failCause(done.cause))
       }
@@ -100,7 +100,7 @@ export const callJson = (f: FunctionService, argument: unknown): Effect.Effect<u
     ? Effect.mapBoth(c, { onSuccess: (v) => encode(sc.result, v), onFailure: (e) => encode(sc.error, e) })
     // (what the caller sends decoded too, as `executeCall` decodes it: the caller's side sent it as its JSON, adversarial
     // pass 127)
-    : receiving(sc.receives, c.pipe(Ch.map((v: unknown) => encode(sc.yields, v)), Ch.mapError((e: unknown) => encode(sc.error, e)), Ch.mapDone((v: unknown) => encode(sc.result, v))), decode) as never
+    : receiving(sc.receives, c.pipe(Ch.map((v: unknown) => encode(sc.emits, v)), Ch.mapError((e: unknown) => encode(sc.error, e)), Ch.mapDone((v: unknown) => encode(sc.result, v))), decode) as never
 }
 /** A Channel call whose input elements (what its caller sends, its `receives`) pass through `code` with the Schema. */
 // (only where it receives: a call that receives nothing ignores what it is sent, and `receives` is never there)
@@ -109,12 +109,12 @@ const receiving = (receives: Schema.Top, c: Channel.Channel<unknown, unknown, un
 /** The caller's side of a JSON call: encode the argument with the caller's
  *  definition and decode what comes back with it, so two definitions agree
  *  on the encoded form only (which resolution compares). */
-export const viaJson = (signature: { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top; readonly yields: Schema.Top; readonly receives: Schema.Top },
+export const viaJson = (signature: { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top; readonly receives: Schema.Top },
   call: (json: unknown) => Effect.Effect<unknown, unknown> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>) => (argument: unknown) => {
   const c = call(encode(signature.argument, argument))
   return Effect.isEffect(c)
     ? Effect.mapBoth(c, { onSuccess: (v) => decode(signature.result, v), onFailure: (e) => decode(signature.error, e) })
     // (and what the caller sends encoded with the caller's definition, as the argument is: sent as it was, the callee read
     // a value of the caller's type as one of its own, a number where its Schema says a string, adversarial pass 127)
-    : receiving(signature.receives, c.pipe(Ch.map((v: unknown) => decode(signature.yields, v)), Ch.mapError((e: unknown) => decode(signature.error, e)), Ch.mapDone((v: unknown) => decode(signature.result, v))), encode) as never
+    : receiving(signature.receives, c.pipe(Ch.map((v: unknown) => decode(signature.emits, v)), Ch.mapError((e: unknown) => decode(signature.error, e)), Ch.mapDone((v: unknown) => decode(signature.result, v))), encode) as never
 }

@@ -94,14 +94,14 @@ const adv33 = check("ADV3-3 Cluster: an id that names no actor fails, as on memo
 }))
 
 // ---------------------------------------------------------------- ADV3-4
-// An actor for an argument whose `init` throws: on memory it does not exist and its
+// An actor for an argument whose `on.start` throws: on memory it does not exist and its
 // call fails; on Cluster the throw escapes the entity's
 // handler and the caller waits for ever.
 const Frag = Actor.define("frag4", { make: { start: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const frag = Actor.implement(Frag)({
   state: Schema.Number,
   methods: { get: ({ state, succeed }) => [succeed(state)] },
-  on: { start: ({ argument }) => ({ state: (({ start }) => { if (start < 0) throw new Error("negative start"); return start })(argument) }) }
+  on: { start: ({ argument }) => { if (argument.start < 0) throw new Error("negative start"); return { state: argument.start } } }
 })
 const fragCall = Effect.exit(Effect.timeout(Actor.client(Frag)({ start: -1 }).get(), "1 second"))
 const adv34 = check("ADV3-4 Cluster: a call to an actor whose start throws fails, as on memory (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
@@ -183,8 +183,8 @@ const adv37 = check("ADV3-7 a harness's workspace id from outside reaches the wo
 // argument (null in JSON) did not decode, and the request was dropped.
 const Tick = Actor.define("tick8", { methods: { kick: {}, tick: {}, count: { result: Schema.Number } } })
 const tick = Actor.implement(Tick)({
-  state: Schema.Number, methods: {
-    kick: ({ request, trigger }) => [trigger(Actor.idFor(Tick)()).tick()],
+  state: Schema.Number, calls: { selfTick: Call.one(Tick.methods.tick) }, methods: {
+    kick: ({ request, trigger }) => [trigger.selfTick(undefined, Actor.idFor(Tick)())],
     tick: ({ state }) => ({ state: state + 1 }),
     count: ({ state, succeed }) => [succeed(state)]
   },

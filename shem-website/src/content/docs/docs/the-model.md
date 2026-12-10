@@ -18,7 +18,7 @@ const Counter = Actor.define("counter", {      // an actor definition
   make: { start: Schema.Number },              // its constructor
   methods: {
     next: { result: Schema.Number },
-    watch: { yields: Schema.Number }           // streams to the caller
+    watch: { emits: Schema.Number }           // streams to the caller
   }
 })
 ```
@@ -57,7 +57,7 @@ Calling a method or a function opens an **invocation**. It has one
 end: a **result**, an **error**, or an **interruption**.
 
 The two sides of an invocation are the **caller** and the **callee**. An
-element sent to the caller is one the invocation **yields**; one sent by
+element sent to the caller is one the invocation **emits**; one sent by
 the caller is one it **receives**.
 
 ## Turns

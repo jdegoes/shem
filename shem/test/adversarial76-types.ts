@@ -10,7 +10,7 @@ import { Actor, Fn, Call, Method, Mode } from "../src/shem/index.js"
 //    never reaches `yielded`, and `outputs` skips both (`else if (op.stop) continue`) with no defect. The parent is
 //    often alive: it interrupted the request, called its `one` slot again, entered another mode, or the node's
 //    linked child ended (then the parent hears `done` interrupted, not the node's result).
-const Watch76 = Fn.define("watch76", { argument: { q: Schema.String }, result: Schema.Number, yields: Schema.String })
+const Watch76 = Fn.define("watch76", { argument: { q: Schema.String }, result: Schema.Number, emits: Schema.String })
 const Host76 = Actor.define("host76", { methods: { go: { argument: { q: Schema.String }, result: Schema.Number } } })
 export const stoppingEmitDropped76 = () =>
   Actor.implement(Host76)({

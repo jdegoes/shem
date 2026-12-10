@@ -10,7 +10,7 @@
  * The SDK runs its own agent loop (its model calls, its built-in tools, its
  * context) in a separate process, so in Shem it is a side effect behind a
  * function: `ClaudeAgent.Run` is one run, a streaming Shem function that
- * yields the run's events and receives steering while it runs. The harness
+ * emits the run's events and receives steering while it runs. The harness
  * actor requests it, so a run is a request like any other: logged, keyed,
  * interruptible, re-executed by providers that recover at least once.
  *
@@ -149,7 +149,7 @@ export const Run = defineFn("claude.run", {
   description: "One Claude Agent SDK run: a prompt to its result, continuing a conversation",
   argument: { conversation: Schema.String, system: Schema.String, prompt: Schema.String, result: Schema.optional(Schema.Json) },
   receives: Schema.String,
-  yields: Harness.Event,
+  emits: Harness.Event,
   result: Harness.Reply,
   error: Harness.Failure
 })

@@ -8,7 +8,7 @@ const counter = Actor.implement(Counter)({
   state: Schema.Number, methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }), fail: ({ fail }) => [fail("nope")] },
   on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
-const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
+const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
 const ticker = Actor.implement(Ticker)({
   methods: {
     count: Method.implement(Ticker.methods.count)({

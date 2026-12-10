@@ -57,10 +57,12 @@ among `actors`, since every actor type lives in this Worker's one
 namespace.
 
 :::caution[Calls the types cannot see]
-A call an actor triggers (`trigger(id).m(…)`) leaves no trace in its types, and
-neither does a harness's workspace. Host the actor types such calls reach
-yourself: `Workspace.files` beside a harness whose instances have a
-workspace.
+A handler's trigger (`trigger.<call>(…)`) names a declared call, so it is
+checked as a request is. A call triggered through the foundation (`Core`'s
+`request(id).m(…).trigger()`, with no call to await it) leaves no trace in the
+actor's types, and neither does a harness's workspace. Host the actor types
+such calls reach yourself: `Workspace.files` beside a harness whose instances
+have a workspace.
 :::
 
 ## Callers outside

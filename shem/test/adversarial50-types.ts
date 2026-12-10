@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 50: type-safety holes an adversarial read found (decision 232).
 // Type-only: every check is inside a function never called.
 import { Effect, Schema } from "effect"
-import { Actor, Fn, TestRuntime } from "../src/shem/index.js"
+import { Actor, Call, Fn, TestRuntime } from "../src/shem/index.js"
 
 // 1. (Regression of decision 231.) `TestRuntime.invoke` takes its argument as a rest tuple typed through a
 //    conditional (`[Sg["argument"]] extends [void] ? [input?, key?] : [input, key?]`). In a helper generic in a
@@ -65,11 +65,13 @@ export const unionKeyVoidMember = (k: "none" | "num", id: Actor.Id<"e50", typeof
   yield* cl[k]()
   // (the limit) `k` may be "num", which takes a number
   yield* cl[k].trigger()
-  const ok = Actor.implement(Dv50)({
-    methods: { go: ({ trigger, succeed }) => [
-      // (the limit) `k` may be "num", which takes a number
-      trigger(id)[k](),
-      succeed(1)] }
-  })
-  return ok
+})
+// (Since decision 380 a handler's trigger names its call, and calls take fixed parameters: the limit does not reach
+// it. A union of the calls needs what each needs, so `k` being "num" refuses the argument left out.)
+export const unionKeyTrigger = (k: "none" | "num", id: Actor.Id<"e50", typeof E50>) => Actor.implement(Dv50)({
+  calls: { none: Call.one(E50.methods.none), num: Call.one(E50.methods.num) },
+  methods: { go: ({ trigger, succeed }) => [
+    // @ts-expect-error `k` may be "num", which takes a number
+    trigger[k](undefined, id),
+    succeed(1)] }
 })

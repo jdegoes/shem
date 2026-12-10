@@ -92,7 +92,7 @@ const adv82 = check("ADV8-2 an invocation ended by a node inside it is heard by 
 const Waiter3 = Actor.define("waiter83", { methods: { woke: { result: Schema.Boolean } } })
 const waiter3 = Actor.implement(Waiter3)({
   state: Schema.Boolean, calls: { t: Call.one(Timer.Sleep) },
-  on: { start: ({ argument, request }) => { const state = (() => false)(); return { state, do: [request.t({ millis: Infinity })] } }, response: { t: () => ({ state: true }) } },
+  on: { start: ({ request }) => ({ state: false, do: [request.t({ millis: Infinity })] }), response: { t: () => ({ state: true }) } },
   methods: { woke: ({ state, succeed }) => [succeed(state)] }
 })
 const adv83 = check("ADV8-3 a sleep that never ends does not end after a restart", Effect.gen(function* () {

@@ -56,7 +56,7 @@ const adv341 = check("ADV34-1 a done handler for a slot that may be linked, or m
 // outcome's encoding).
 const Throw2 = Fn.define("throw342", { argument: { n: Schema.Number }, result: Schema.Number })
 const throw2 = Fn.implement(Throw2)((() => { throw new Error("boom") }) as never)
-const ThrowS2 = Fn.define("throws342", { yields: Schema.String, result: Schema.Number })
+const ThrowS2 = Fn.define("throws342", { emits: Schema.String, result: Schema.Number })
 const throwS2 = Fn.implement(ThrowS2)((() => { throw new Error("boom") }) as never)
 const adv342 = check("ADV34-2 Http.handler POST /fn/<name>: an implementation that throws when called is a defect (500), not a rejected handler", Effect.gen(function* () {
   const handle = yield* (Http.handler(Throw2, ThrowS2) as unknown as Effect.Effect<Http.Handler>)
@@ -84,7 +84,7 @@ const adv343 = check("ADV34-3 registry call: an implementation that throws when 
 }).pipe(Effect.provide(ShemProvider.register(Throw3).pipe(Layer.provide(throw3), Layer.provideMerge(ShemProvider.memory)))) as never)
 
 // ---------------------------------------------------------------- ADV34-4
-// An actor for an argument that cannot start (its `init` throws, or its initial state does not encode: decision 212,
+// An actor for an argument that cannot start (its `on.start` throws, or its initial state does not encode: decision 212,
 // "the actor does not start, and its callers hear interruption, on every provider"). On Effect Cluster the
 // call is answered interrupted (ClusterProvider `start` returns the argument id; the entity's `absent` answers
 // the invocation `Interrupt`), Cloudflare's Worker answers 409 (shem-cloudflare/test/adversarial30.mjs CF1,
@@ -95,7 +95,7 @@ const adv343 = check("ADV34-3 registry call: an implementation that throws when 
 // answers 404 `{"error":"no such actor"}`, not 409.
 const Thr4 = Actor.define("thr344", { methods: { get: { result: Schema.Number } } })
 const thr4 = Actor.implement(Thr4)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
-  on: { start: ({ argument }) => ({ state: ((): number => { throw new Error("no") })() }) } })
+  on: { start: () => { throw new Error("no") } } })
 const kind4 = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
 const call4 = Effect.map(Effect.exit(Effect.timeout(Actor.client(Thr4)().get(), "2 seconds")), kind4)
 const adv344 = check("ADV34-4 memory: an actor for an argument that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404 (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {

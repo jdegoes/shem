@@ -50,7 +50,7 @@ const cnt = Actor.implement(Cnt)({
 })
 const Rec = Actor.define("rec", { make: Schema.Record(Schema.String, Schema.Number), methods: { id: { result: Schema.String } } })
 const rec = Actor.implement(Rec)({ methods: { id: ({ self, succeed }) => [succeed(self.key)] } })
-const T = Actor.define("t", { methods: { tick: { yields: Schema.Number }, wait: { result: Schema.Number }, open: { result: Schema.Number } } })
+const T = Actor.define("t", { methods: { tick: { emits: Schema.Number }, wait: { result: Schema.Number }, open: { result: Schema.Number } } })
 const t = Actor.implement(T)({
   methods: {
     tick: Method.implement(T.methods.tick)({ on: { start: ({ emit }) => [emit(1)] } }),   // never ends
@@ -71,7 +71,7 @@ const selfTicker = Actor.implement(SelfTicker)({
   state: Schema.Struct({ every: Schema.Number, ticks: Schema.Number }),
   calls: { wait: Call.one(Timer.Sleep) },
   on: {
-    start: ({ argument, request }) => { const state = (({ every }) => ({ every, ticks: 0 }))(argument); return { state, do: [request.wait({ millis: state.every })] } },
+    start: ({ argument, request }) => ({ state: { every: argument.every, ticks: 0 }, do: [request.wait({ millis: argument.every })] }),
     response: { wait: ({ state, request }) => ({ state: { ...state, ticks: state.ticks + 1 }, do: [request.wait({ millis: state.every })] }) }
   },
   methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }

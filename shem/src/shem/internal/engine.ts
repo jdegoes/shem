@@ -317,10 +317,10 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     }
     /** The Schemas an invocation node's ends and elements travel through: its method's (as the host's `endOn` and
      *  `elementOn` encode them), and its own (as its logged `return` encodes them). */
-    const wireSchemas = (path: Path): ReadonlyArray<{ readonly result: Schema.Top; readonly error: Schema.Top; readonly yields: Schema.Top }> => {
+    const wireSchemas = (path: Path): ReadonlyArray<{ readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top }> => {
       const d = defAt(path)
-      const own = { result: d.schemas.result, error: d.schemas.error, yields: d.schemas.emit }
-      const method = path.length === 2 ? (root as { readonly definition?: { readonly methods: Record<string, { readonly schemas: { result: Schema.Top; error: Schema.Top; yields: Schema.Top } }> } }).definition?.methods[path[0]!] : undefined
+      const own = { result: d.schemas.result, error: d.schemas.error, emits: d.schemas.emit }
+      const method = path.length === 2 ? (root as { readonly definition?: { readonly methods: Record<string, { readonly schemas: { result: Schema.Top; error: Schema.Top; emits: Schema.Top } }> } }).definition?.methods[path[0]!] : undefined
       return method ? [own, method.schemas] : [own]
     }
     const exitCheck = (path: Path, exit: Exit): void => {
@@ -341,7 +341,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         return
       }
       if (o._tag === "Emit") {
-        if (role === "invocation") for (const sc of wireSchemas(p)) toJson(sc.yields, o.value)
+        if (role === "invocation") for (const sc of wireSchemas(p)) toJson(sc.emits, o.value)
         return
       }
       if (o._tag === "Send") {
@@ -350,7 +350,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         const req = o.toCaller === true ? undefined : holders.find((q) => defAt(q).role === "request")
         if (req) { const t = defAt(req).target; if (t) toJson(t.schemas.receives, o.value); return }
         const inv = o.toCaller === false ? undefined : holders.find((q) => defAt(q).role === "invocation")
-        if (inv) for (const sc of wireSchemas(inv)) toJson(sc.yields, o.value)
+        if (inv) for (const sc of wireSchemas(inv)) toJson(sc.emits, o.value)
       }
     }
     // (it returns the end the node's own stopping turn gave itself, which its parent hears in place of an interruption;

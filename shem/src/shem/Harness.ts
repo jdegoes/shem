@@ -82,7 +82,7 @@ const harnessSpec = {
     prompt: {
       description: "Run one exchange to completion; optionally ask for a structured result",
       argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, // a SchemaRepresentation
-      yields: Event, result: Reply, error: Failure
+      emits: Event, result: Reply, error: Failure
     },
     steer: { description: "Add guidance; it joins the next model step", argument: { text: Schema.String } },
     compact: { description: "Summarize the conversation", result: Schema.String, error: Schema.Literal("model failed") },

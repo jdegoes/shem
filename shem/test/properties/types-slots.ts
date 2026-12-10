@@ -3,20 +3,21 @@
  * style of `types-requirements.ts`: the compiler is the type oracle, a run on `TestRuntime` (and `Actor.permissions`)
  * the run-time oracle. Pass 110 found the class: a function declared only in a linked slot, a modes case or one member
  * of a slot typed as a union could not be triggered (nor a method only an optional or linked slot declares, through an
- * id typed without its definition). Passes 110–120 found holes in the per-key checks of pattern keys; decision 313
+ * id typed without its definition); since decision 380 a trigger names its call, as a request does, so it takes the calls
+ * a request takes (a linked call, a mode, an optional call or a member of a call typed as a union is none). Passes 110–120 found holes in the per-key checks of pattern keys; decision 313
  * ends that class by refusing every key that is not a string literal. Four properties, each over declared shapes
  * (`shapes.ts`, decision 289: every shape, not random samples):
  *
  * - `requests`: where the target is declared at the actor (`Call.one`, `Call.many`, `Call.linked`, an optional call, a
  *   mode that is a call (its `modes` table), a member of a call typed as a union, a union slot
  *   `c ? one(T) : many(T)`, nowhere) × the target (a function, an actor's method) × the request (`request.<call>`,
- *   `trigger(T)`, `request.<call>` and `trigger` to an id typed without its definition, `request.<call>` with a key,
- *   `enter` by the mode's name) × a `host` given or not the target's Layer.
+ *   `trigger.<call>`, `request.<call>` and `trigger.<call>` to an id typed without its definition, `request.<call>`
+ *   with a key, `enter` by the mode's name) × a `host` given or not the target's Layer.
  *   The oracle is the guide's rule, checked against the run time: `request.<call>` takes a call surely there and of
- *   one target (`one`, `many`, a union slot of one target), with a key only a `many`; a function is triggered where a
- *   call declares it (decision 373: under `calls`), a method always through a typed id and, through a bare id, where a
- *   call of one definition declares it; `enter` takes a mode; `host` needs the target's Layer wherever a call or mode
- *   declares a function. Every accepted program is built and run on `TestRuntime` both ways the choice can go, and
+ *   one target (`one`, `many`, a union slot of one target), with a key only a `many`; since decision 380
+ *   `trigger.<call>` takes the same calls (a trigger names its call as a request does, so what the types check and
+ *   where the run time sends cannot disagree), a method's with its actor's id, typed or bare; `enter` takes a mode;
+ *   `host` needs the target's Layer wherever a call or mode declares a function. Every accepted program is built and run on `TestRuntime` both ways the choice can go, and
  *   must run without a defect, its request reaching its target (or, triggered, sent); `Actor.permissions` must list
  *   the function wherever the rule says it is needed.
  * - `literal-only` (decision 313): every form of a calls (or modes) record's keys × every site a record is given at.
@@ -119,9 +120,9 @@ const preamble = [
   `import { Actor, Call, Fn, Method, Mode, ShemProvider, TestRuntime } from "shem-under-test"`,
   `import * as Core from "shem-under-test/core"`,
   `export { Actor, TestRuntime }`,
-  `const F = Fn.define("f", { argument: Schema.Number, result: Schema.Number, yields: Schema.Number })`,
+  `const F = Fn.define("f", { argument: Schema.Number, result: Schema.Number, emits: Schema.Number })`,
   `const G = Fn.define("g", { argument: Schema.Number, result: Schema.Number })`,
-  `const K = Fn.define("k", { argument: Schema.String, result: Schema.String, yields: Schema.String })`,
+  `const K = Fn.define("k", { argument: Schema.String, result: Schema.String, emits: Schema.String })`,
   `const Q = Actor.define("q", { methods: { m: { argument: Schema.Number, result: Schema.Number }, m2: { argument: Schema.Number, result: Schema.Number } } })`,
   `const Self = Actor.define("self", { methods: { go: {} } })`,
   `const Yr = Actor.define("yr", { methods: { s: { argument: Schema.Number, receives: Schema.Number, result: Schema.Number } } })`,
@@ -177,13 +178,12 @@ const callable = (d: Declared) => ["one", "many", "union slot"].includes(d)
 const reqRule = (c: Req): boolean | undefined => {
   switch (c.request) {
     case "request": return callable(c.declared)
-    // (a function triggered is declared under `calls`, so the actor's requirements are known; a method's, through an
-    // id typed by its definition, needs no declaration)
-    case "trigger": return c.target === "method" || (c.declared !== "nowhere" && c.declared !== "modes case")
+    // (decision 380: a trigger names its call as a request does, the same calls, so the actor's requirements are known
+    // and the run time sends what the call holds)
+    case "trigger": return callable(c.declared)
     case "request to a bare id": return c.target === "function" ? undefined : callable(c.declared)
-    // (through an id typed without its definition: a call of one definition declares the method; one typed as a union
-    // awaits one of them at run time, decisions 203, 235)
-    case "trigger to a bare id": return c.target === "function" ? undefined : c.declared !== "nowhere" && c.declared !== "union member" && c.declared !== "modes case"
+    // (through an id typed without its definition: the call names the method, the id only its actor)
+    case "trigger to a bare id": return c.target === "function" ? undefined : callable(c.declared)
     // (a key names one of a `Call.many`'s calls)
     case "request with a key": return c.declared === "many"
     case "enter": return c.declared === "modes case"
@@ -195,9 +195,9 @@ const reqProgram = (c: Req, i: number): Program => {
   const id = c.target === "method" ? ", Actor.idFor(Q)()" : ""
   const op = {
     "request": `cx.request.${s.key}(1${id})`,
-    "trigger": c.target === "function" ? "cx.trigger(F)(1)" : "cx.trigger(Actor.idFor(Q)()).m(1)",
+    "trigger": `cx.trigger.${s.key}(1${id})`,
     "request to a bare id": `cx.request.${s.key}(1, bare)`,
-    "trigger to a bare id": "cx.trigger(bare).m(1)",
+    "trigger to a bare id": `cx.trigger.${s.key}(1, bare)`,
     "request with a key": `cx.request.${s.key}(1${id}, { key: "k1" })`,
     "enter": `cx.enter("${s.key}", 1${id})`,
     "host without its Layer": ""

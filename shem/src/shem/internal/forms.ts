@@ -18,7 +18,7 @@
  *
  * A **call** is how Effect code sees one invocation, typed by its
  * signature: an `Effect<result, error>` when it streams nothing, and
- * otherwise a `Channel` whose output elements are what it yields, whose
+ * otherwise a `Channel` whose output elements are what it emits, whose
  * input elements are what it receives, and whose done value is its result.
  *
  * Names: message, messages, message form and method form won cold reads;
@@ -82,14 +82,14 @@ export const messageSchema = <D extends ActorDefinitionBase<any, any, any>>(d: D
 // ---- An actor, from Effect code.
 
 /** Whether invocations of `Sg` stream (yield or receive elements). */
-export type Streams<Sg extends Signature> = [Sg["yields"]] extends [never] ? ([Sg["receives"]] extends [never] ? false : true) : true
+export type Streams<Sg extends Signature> = [Sg["emits"]] extends [never] ? ([Sg["receives"]] extends [never] ? false : true) : true
 /** What a Channel call takes in: the elements it receives, or anything if
  *  it receives none (so `Channel.runDrain` and friends accept it). */
 export type InputOf<Sg extends Signature> = [Sg["receives"]] extends [never] ? unknown : Sg["receives"]
 /** One invocation as Effect code sees it: an Effect, or a Channel if it streams. */
 // (`R`: what the call needs, a function client's call the function available, decision 340)
 export type Call<Sg extends Signature, R = never> = Sg extends Signature ? (Streams<Sg> extends true   // per signature: a union of messages is a union of calls
-  ? Channel.Channel<Sg["yields"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown, R>
+  ? Channel.Channel<Sg["emits"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown, R>
   : Effect.Effect<Sg["result"], Sg["error"], R>) : never
 
 /** A client in message form: one function over all messages, each answered at its own type. */
@@ -150,7 +150,7 @@ export const effectCall = (port: InvocationPort): Effect.Effect<unknown, unknown
     }, key)
   }))
 
-/** A streaming call: a Channel. Output elements are the invocation's yields
+/** A streaming call: a Channel. Output elements are the invocation's emitted elements
  *  and its done value is its result; input elements are sent to it. Closing
  *  the Channel's scope early interrupts the invocation. */
 export const channelCall = (port: InvocationPort): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>

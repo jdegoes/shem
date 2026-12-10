@@ -27,9 +27,9 @@ export const misspelledDo80 = () =>
 export const misspelledDoInvocation80 = () =>
   Method.implement(Tally80.methods.bump)({
     state: Schema.Number,
-    on: { start: ({ argument, succeed }) => { const state = (() => 0)(); return ({ state: state + 1,
+    on: { start: ({ succeed }) => ({ state: 1,
       // (refused at run time, decision 263) `does` is not a key of a reaction (a misspelling of `do`)
-      does: [succeed(state + 1)] }) } }
+      does: [succeed(1)] }) }
   })
 
 // 2. An inline Schema case of `Child.modes` is a mode that only holds data: it has no handlers and no children, so

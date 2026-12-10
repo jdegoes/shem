@@ -17,10 +17,10 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // ---------------------------------------------------------------- ADV44-1
 // A child given as a definition (`Call.one(D.methods.m)`) is a relay (node.ts `relay`): its decision is the
 // element itself, and `decide` answers undefined for "no decision". So an element that is undefined (every
-// element of a `yields: Schema.Void` stream, the `undefined` of an `UndefinedOr`) is never passed up: the
+// element of a `emits: Schema.Void` stream, the `undefined` of an `UndefinedOr`) is never passed up: the
 // parent's `yielded` handler never runs for it. Decision 225 refuses such a decision Schema in Core, but the
-// relay is built from the callee's `yields` Schema by `make` directly, unchecked.
-const Ticker = Actor.define("adv44ticker", { methods: { tick: { yields: Schema.Void, result: Schema.Number } } })
+// relay is built from the callee's `emits` Schema by `make` directly, unchecked.
+const Ticker = Actor.define("adv44ticker", { methods: { tick: { emits: Schema.Void, result: Schema.Number } } })
 const ticker = Actor.implement(Ticker)({
   methods: { tick: Method.implement(Ticker.methods.tick)({ on: { start: ({ emit, succeed }: any) => [emit(undefined), emit(undefined), emit(undefined), succeed(3)] } } as never) }
 } as never)
@@ -102,7 +102,8 @@ const notes = Actor.implement(Notes)({
 } as never)
 const Sender = Actor.define("adv44sender", { methods: { go: {} } })
 const sender = Actor.implement(Sender)({
-  methods: { go: ({ request, trigger }: any) => [trigger(Actor.idFor(Notes)()).note({ at: new Date(7) })] }
+  calls: { note: Call.one(Notes.methods.note) },
+  methods: { go: ({ request, trigger }: any) => [trigger.note({ at: new Date(7) }, Actor.idFor(Notes)())] }
 } as never)
 const adv3 = check("ADV44-3 a triggered call whose argument's JSON differs from its value runs (memory as TestRuntime)", Effect.gen(function* () {
   const rt = new TestRuntime().register(notes as never).register(sender as never)

@@ -22,7 +22,8 @@ const note = Actor.implement(Note)({
 })
 const Poker = Actor.define("adv124cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })] }
+  calls: { note: Call.one(Note.methods.note) },
+  methods: { poke: ({ argument, request, trigger }) => [trigger.note({ n: argument.n }, Actor.idFor(Note)({ r: "n" }))] }
 })
 // runners over one memory store and one message storage whose `saveRequest` takes 300 ms (as in ADV123)
 const slowRunner = Effect.gen(function* () {

@@ -119,7 +119,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Timer, Exit, Option, LAST,
   // (a program starts by a triggered request from Starter, kept in its outbox once its call answers: a restart after
   // that loses nothing)
   const Starter = Actor.define("tmrsstart", { methods: { kick: { argument: GoArg } } })
-  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, trigger }) => [trigger(Actor.idFor(T)()).go(argument)] } })
+  const starter = Actor.implement(Starter)({ calls: { go: Call.one(T.methods.go) }, methods: { kick: ({ argument, trigger }) => [trigger.go(argument, Actor.idFor(T)())] } })
   return { tmrs, starter }
 }
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-timers-"))

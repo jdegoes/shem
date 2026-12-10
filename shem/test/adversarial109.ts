@@ -68,9 +68,9 @@ const b2 = Actor.implement(B2)({
   on: { start: () => ({ state: [] }) }
 })
 const a2 = (Actor.implement(A2) as any)({
-  calls: { z: Call.many(Timer.Sleep) },
-  methods: { go: ({ argument, request, trigger }: any) => argument.what === "trigger" ? [trigger(Actor.idFor(B2)()).note({ s: "from a refused turn" })] : [request.z({ millis: 30 })] },
-  on: { response: { z: ({ trigger }: any) => [trigger(Actor.idFor(B2)()).note({ s: "from a refused turn's timer" })] } }
+  calls: { z: Call.many(Timer.Sleep), note: Call.one(B2.methods.note) },
+  methods: { go: ({ argument, request, trigger }: any) => argument.what === "trigger" ? [trigger.note({ s: "from a refused turn" }, Actor.idFor(B2)())] : [request.z({ millis: 30 })] },
+  on: { response: { z: ({ trigger }: any) => [trigger.note({ s: "from a refused turn's timer" }, Actor.idFor(B2)())] } }
 })
 /** A store that cannot list its ids, refusing (once) the snapshot of adv109a2 whose turn wrote `~triggered` or `~timers`
  *  just before it (the turn's held writes come right before its snapshot). */

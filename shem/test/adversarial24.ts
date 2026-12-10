@@ -30,13 +30,13 @@ const seen = Actor.implement(Seen)({
 })
 const Leaf = Actor.define("leaf241", { make: { n: Schema.Number }, methods: { n: { result: Schema.Number } } })
 const leaf = Actor.implement(Leaf)({
-  state: Schema.Number, on: { start: ({ argument, request, trigger }) => { const state = (({ n }) => n)(argument); return { state, do: [trigger(Actor.idFor(Seen)()).saw(state)] } } },
+  state: Schema.Number, calls: { saw: Call.one(Seen.methods.saw) }, on: { start: ({ argument, trigger }) => ({ state: argument.n, do: [trigger.saw(argument.n, Actor.idFor(Seen)())] }) },
   methods: { n: ({ state, succeed }) => [succeed(state)] }
 })
 const Maker = Actor.define("maker241", { methods: { make: { argument: Schema.Number } } })
 const maker = Actor.implement(Maker)({
   calls: { c: Call.one(Actor.create(Leaf)) },
-  methods: { make: ({ argument, request, trigger }) => [trigger(Actor.create(Leaf))({ n: argument })] }
+  methods: { make: ({ argument, request, trigger }) => [trigger.c({ n: argument })] }
 })
 const adv241 = check("ADV24-1 a triggered creation (request(Actor.create(D))(arg).trigger()) creates the actor on memory, as TestRuntime does", Effect.gen(function* () {
   const rt = new TestRuntime().register(maker).register(leaf).register(seen)
@@ -125,7 +125,7 @@ const chain = Actor.implement(Chain)({
     go: Method.implement(Chain.methods.go)({
       state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.t({ millis: 20 })] } },
+        start: ({ request }) => ({ state: 0, do: [request.t({ millis: 20 })] }),
         response: { t: ({ state, request, succeed }) => state === 0 ? { state: 1, do: [request.t({ millis: 30 })] } : [succeed("both")] }
       }
     })

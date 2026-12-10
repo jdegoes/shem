@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect"
 import { Actor, Fn } from "../src/shem/index.js"
 
 // 1. A spec part that may be absent, written as the guide writes conditional children and tools
-//    (`{ ...(c ? { result } : {}) }`), is an optional key: `ArgOf`, `ResultOf`, `Part` (error, yields, receives)
+//    (`{ ...(c ? { result } : {}) }`), is an optional key: `ArgOf`, `ResultOf`, `Part` (error, emits, receives)
 //    and `CtorOf` match only a required key, so the part reads as absent (void, or never for an error) while
 //    `schemasOf` uses its Schema whenever it is there.
 export const resultOptional58 = (c: boolean) => {

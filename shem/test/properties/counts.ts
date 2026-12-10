@@ -36,7 +36,7 @@ const WHERE = ["memory-durable", "SQLite"] as const
 const LATER = 400
 
 // the sender of a stream: one element at once, the second after a sleep
-const E = Actor.define("pcnte", { methods: { watch: { yields: Schema.Number }, poke: { result: Schema.Number } } })
+const E = Actor.define("pcnte", { methods: { watch: { emits: Schema.Number }, poke: { result: Schema.Number } } })
 const e = Actor.implement(E)({
   methods: {
     watch: Method.implement(E.methods.watch)({
@@ -53,7 +53,7 @@ const r = Actor.implement(R)({
     go: Method.implement(R.methods.go)({
       state: Schema.Number, calls: { s: Call.one(E.methods.watch) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.s(undefined, Actor.idFor(E)())] } },
+        start: ({ request }) => ({ state: 0, do: [request.s(undefined, Actor.idFor(E)())] }),
         emitted: { s: ({ state, element }) => ({ state: state + element }) },
         response: { s: ({ state, response, succeed }) => Exit.isSuccess(response) ? [succeed(state)] : [] }
       }

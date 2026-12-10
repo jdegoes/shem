@@ -8,7 +8,7 @@
  * the caller's type as one of its own, a number where its Schema says a string (T1, G4).
  *
  * Dimensions (decision 289, every combination): the kind (a function through `remote`, an actor through `remote`),
- * the position (argument, result, error, yields, receives, and an actor's constructor, got-or-created by `Actor.client` or
+ * the position (argument, result, error, emits, receives, and an actor's constructor, got-or-created by `Actor.client` or
  * created by `Actor.create`), the pair of Schemas (the caller's a number from a string and the callee's a string, the
  * reverse, the same inside a struct, and one Schema on both sides), and where (memory, SQLite). 2 x 7 x 4 x 2, less a
  * function's constructors: 96 cases. Pass 127 found a second hole with it: `Actor.create` encoded its argument with
@@ -31,7 +31,7 @@ import { fail, finish, same } from "./common.js"
 import { combinations, Coverage, dimension, shapePass } from "./shapes.js"
 
 const KINDS = ["function", "actor"] as const
-const POSITIONS = ["argument", "result", "error", "yields", "receives", "make", "create"] as const
+const POSITIONS = ["argument", "result", "error", "emits", "receives", "make", "create"] as const
 const PAIRS = ["number from string / string", "string / number from string", "struct of either", "one Schema"] as const
 const WHERE = ["memory", "SQLite"] as const
 type Position = typeof POSITIONS[number]
@@ -53,7 +53,7 @@ const signatureOf = (position: Position, s: Schema.Top) =>
   position === "argument" ? { argument: s, result: Schema.Boolean }
   : position === "result" ? { result: s }
   : position === "error" ? { error: s }
-  : position === "yields" ? { yields: s }
+  : position === "emits" ? { emits: s }
   : position === "receives" ? { receives: s, result: Schema.Boolean }
   : { result: Schema.Boolean }
 
@@ -76,7 +76,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       cs.position === "argument" ? Effect.succeed(saw(argument))
       : cs.position === "result" ? Effect.succeed(calleeValue)
       : cs.position === "error" ? Effect.fail(calleeValue)
-      : cs.position === "yields" ? Ch.fromIterable([calleeValue])
+      : cs.position === "emits" ? Ch.fromIterable([calleeValue])
       : Fn.fold(false, (_: boolean, v: unknown) => Cause.Done(saw(v))))
     const remote = ShemProvider.remote({ functions: [FK] } as never).pipe(Layer.provide(ShemProvider.register(FC as never)), Layer.provide(impl))
     calleeLayer = remote as never
@@ -85,7 +85,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       cs.position === "argument" ? Effect.map(c(callerValue), (b) => [b])
       : cs.position === "result" ? Effect.map(c(), (v) => [v])
       : cs.position === "error" ? Effect.map(Effect.flip(c()), (v) => [v])
-      : cs.position === "yields" ? Effect.map(Ch.runCollect(c()), (vs) => [...vs])
+      : cs.position === "emits" ? Effect.map(Ch.runCollect(c()), (vs) => [...vs])
       : Effect.map(Ch.runDrain(Ch.pipeTo(Ch.fromIterable([callerValue]), c())), (b) => [b]))
     heard = call as unknown as Effect.Effect<ReadonlyArray<unknown>, unknown, never>
     if (fingerprint(FK) !== fingerprint(FC)) return Effect.succeed(fail("the pair's definitions do not agree on JSON (the case is no twin)"))
@@ -96,7 +96,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     const impl = (Actor.implement as any)(DC)({
       ...(make ? { state: callee, on: { start: ({ argument }: any) => ({ state: argument }) } } : {}),
       methods: {
-        m: cs.position === "yields" ? Method.implement(DC.methods.m)({ on: { start: ({ emit, succeed }: any) => [emit(calleeValue), succeed()] } })
+        m: cs.position === "emits" ? Method.implement(DC.methods.m)({ on: { start: ({ emit, succeed }: any) => [emit(calleeValue), succeed()] } })
           : cs.position === "receives" ? Method.implement(DC.methods.m)({ on: { received: ({ element, succeed }: any) => [succeed(saw(element))] } })
           : ({ argument, state, succeed, fail: failWith }: any) =>
             cs.position === "argument" ? [succeed(saw(argument))]
@@ -112,7 +112,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       cs.position === "argument" ? Effect.map(c.m(callerValue), (b) => [b])
       : cs.position === "result" || make ? Effect.map(c.m(), (v) => [v])
       : cs.position === "error" ? Effect.map(Effect.flip(c.m()), (v) => [v])
-      : cs.position === "yields" ? Effect.map(Ch.runCollect(c.m()), (vs) => [...vs])
+      : cs.position === "emits" ? Effect.map(Ch.runCollect(c.m()), (vs) => [...vs])
       : Effect.map(Ch.runDrain(Ch.pipeTo(Ch.fromIterable([callerValue]), c.m())), (b) => [b])) as never
     if (fingerprint(DK) !== fingerprint(DC)) return Effect.succeed(fail("the pair's definitions do not agree on JSON (the case is no twin)"))
   }

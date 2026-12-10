@@ -18,7 +18,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 const METHODS = ["count", "label", "nums", "words"] as const
 type M = typeof METHODS[number]
-const R = Actor.define("adv115cr", { methods: { count: { result: Schema.Number }, label: { result: Schema.String }, nums: { yields: Schema.Number }, words: { yields: Schema.String } } })
+const R = Actor.define("adv115cr", { methods: { count: { result: Schema.Number }, label: { result: Schema.String }, nums: { emits: Schema.Number }, words: { emits: Schema.String } } })
 const later = { t: Call.one(Timer.Sleep) }
 const r = Actor.implement(R)({
   methods: {

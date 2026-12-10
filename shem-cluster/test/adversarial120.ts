@@ -19,12 +19,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 const Q = Actor.define("adv120cq", { methods: {
   m: { result: Schema.Number },
-  s: { yields: Schema.Number, result: Schema.Number },
+  s: { emits: Schema.Number, result: Schema.Number },
   r: { receives: Schema.Number, result: Schema.Number }
 } })
 const Q2 = Actor.define("adv120cq", { methods: {
   m: { result: Schema.String },
-  s: { yields: Schema.String, result: Schema.Number },
+  s: { emits: Schema.String, result: Schema.Number },
   r: { receives: Schema.String, result: Schema.Number }
 } })
 const q2 = Actor.implement(Q2)({
@@ -49,7 +49,7 @@ const a = Actor.implement(A)({
     s: Method.implement(A.methods.s)({
       state: Schema.Number, calls: { c: Call.one(Q.methods.s) },
       on: {
-        start: ({ argument, request }) => ({ state: 0, do: [request.c(undefined, Actor.idFor(Q)())] }),
+        start: ({ request }) => ({ state: 0, do: [request.c(undefined, Actor.idFor(Q)())] }),
         emitted: { c: ({ state }) => ({ state: state + 1 }) },
         response: { c: ({ state, response, succeed }) => [succeed(`${state} elements, ${outcome(response)}`)] }
       }

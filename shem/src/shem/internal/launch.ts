@@ -92,7 +92,7 @@ type ProvidedImplsIn<L> = { [K in keyof L]: ProvidedActor<RawDefinitionOfImpl<L[
 /** A function's implementation, which may use services `Env`. */
 // (from Streams<Sg> directly, not through Call's distribution: a generic helper's signature resolves)
 export type Implementation<Sg extends Signature, Env> = (argument: Sg["argument"]) => [Streams<Sg>] extends [true]
-  ? Channel.Channel<Sg["yields"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown, Env>
+  ? Channel.Channel<Sg["emits"], Sg["error"], Sg["result"], InputOf<Sg>, unknown, unknown, Env>
   : Effect.Effect<Sg["result"], Sg["error"], Env>
 
 /** A policy applies to functions that answer one value: retrying a stream
@@ -113,7 +113,7 @@ export function implement<Sg extends Signature>(f: Fn<Sg>): unknown {
   if (/^(shem\.|create:)/.test(String(f.name))) throw new Error(`Fn.implement: ${String(f.name)} is Shem's own (every host answers it itself), so an implementation would never run`)
   return (<Env = never>(run: Implementation<Sg, Env>, policy?: PolicyFor<Sg>): Layer.Layer<ProvidedFn<Sg>, never, Env> => {
     // (a policy for a streaming function, which a helper generic over its signature passes unchecked, is refused here)
-    if (policy !== undefined && (f.schemas.yields.ast._tag !== "Never" || f.schemas.receives.ast._tag !== "Never")) throw new Error(`Fn.implement: ${String(f.name)} streams; a policy applies to functions that answer one value`)
+    if (policy !== undefined && (f.schemas.emits.ast._tag !== "Never" || f.schemas.receives.ast._tag !== "Never")) throw new Error(`Fn.implement: ${String(f.name)} streams; a policy applies to functions that answer one value`)
     // (a policy's keys and timeout checked when the implementation is built, not at each call, adversarial pass 102)
     if (policy !== undefined) Policy.check(`Fn.implement(${String(f.name)})`, policy)
     // (the services the Layer was built with, less the idempotency key: a call's key is the call's own, provided
@@ -287,7 +287,7 @@ export class Unavailable extends Data.TaggedError("Unavailable")<{ readonly kind
 /** A definition's shape, for comparing a definition with the one an implementation was built from. */
 export const fingerprint = (d: { readonly kind: string } & Record<string, any>): string => {
   const js = (x: Schema.Top) => JSON.stringify(Schema.toJsonSchemaDocument(x as never))
-  const sig = (m: Definition<Signature>) => [m.name, js(m.schemas.argument), js(m.schemas.result), js(m.schemas.error), js(m.schemas.yields), js(m.schemas.receives)].join("|")
+  const sig = (m: Definition<Signature>) => [m.name, js(m.schemas.argument), js(m.schemas.result), js(m.schemas.error), js(m.schemas.emits), js(m.schemas.receives)].join("|")
   return d.kind === "actor"
     ? [js(d.constructorSchema), ...Object.values(d.methods as Record<string, Definition<Signature>>).map(sig).sort()].join("\n")
     : sig(d as never)
@@ -661,7 +661,7 @@ export const idOf = <D extends ActorDefinitionBase<any, any, any>>(client: Clien
 const idSymbol = Symbol.for("shem/actor-id")
 
 // (by the AST, as Cluster and Http decide: an annotated Schema.Never is another object, and never streams)
-const streams = (m: Definition<Signature>) => m.schemas.yields.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
+const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
 
 const prints = new WeakMap<object, string>()
 const printOf = (d: ActorDefinitionBase<any, any, any>) => { let p = prints.get(d); if (p === undefined) { p = fingerprint(d as never); prints.set(d, p) } return p }
@@ -718,7 +718,7 @@ const spawn = (d: ActorDefinitionBase<any, any, any>, argument: unknown) =>
   })
 
 /** Creating actors of `D`: callable from Effect code (a fresh actor and its
- *  client), and a function definition actors request (`Child.one(...)`). */
+ *  client), and a function definition actors request (`Call.one(...)`). */
 // (per member of a union definition: a child awaiting it is then a union of relays, which `call` refuses)
 export type Create<D extends ActorDefinitionBase<any, any, any>> = (D extends unknown ? Definition<CreateSig<D["name"], ConstructorOf<D>, D>> : never) & { readonly kind: "function" } & {
   (...argument: ConstructorArgs<D>): Effect.Effect<Client<D>, never, ShemProvider | ActorAvailableOf<D>>
@@ -827,7 +827,7 @@ export interface ClientTypes<Sg, R> { readonly "~signature"?: Sg; readonly "~req
 export type AnyClient = ((...argument: never) => unknown) & ClientSignature
 /** The Schemas of a function that answers one value. */
 export const oneValueSchemas = (s: { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top }): Schemas =>
-  ({ argument: s.argument, result: s.result, error: s.error, yields: Schema.Never, receives: Schema.Never }) as never
+  ({ argument: s.argument, result: s.result, error: s.error, emits: Schema.Never, receives: Schema.Never }) as never
 /**
  * A client of calls that answer one value (decision 340): `call` with its Schemas and description, and `trigger` and
  * `triggerAt`, which run a call detached in this process (not durably), with the caller's idempotency key (or a fresh
@@ -848,7 +848,7 @@ const whenOf = (what: string, at: unknown): Effect.Effect<void> =>
   at instanceof Date && !Number.isNaN(at.getTime()) ? Effect.void : Effect.die(new Error(`${what}.triggerAt: ${at instanceof Date ? "an Invalid Date" : String(at)} is not a time`))
 /** The client of function `f`, a value: `const price = Fn.client(Price)`. Its calls require `Fn.Available<F>`. */
 // (and a choice of definitions, `c ? F : G`: an invariant `Fn<Sg>` infers `Sg` from its first member alone, so the
-// second signature was refused; it reads the definition's own type, as `Child.caller` does, adversarial pass 108)
+// second signature was refused; it reads the definition's own type, as `Call.handled` does, adversarial pass 108)
 export const fnClient: {
   <Sg extends Signature>(f: Fn<Sg>): FnClient<Sg>
   <D extends Fn<any>>(f: D): FnClient<SignatureOf<D>>
@@ -871,7 +871,7 @@ export const fnClient: {
           return e._tag === "Some" ? Effect.flatMap(conform(sc.error, e.value), Effect.fail) : Effect.failCause(cause)
         }), (v) => conform(sc.result, v))
       : (c as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>).pipe(
-          Ch.mapEffect((v: unknown) => conform(sc.yields, v)),
+          Ch.mapEffect((v: unknown) => conform(sc.emits, v)),
           Ch.catchCause((cause: Cause.Cause<unknown>) => {
             const e = Cause.findErrorOption(cause)
             return e._tag === "Some" ? Ch.fromEffect(Effect.flatMap(conform(sc.error, e.value), Effect.fail)) : Ch.failCause(cause)

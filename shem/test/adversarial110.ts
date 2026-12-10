@@ -205,7 +205,7 @@ const b5 = Actor.implement(B5)({
   on: { start: () => ({ state: [] }) }
 })
 const A5 = Actor.define("adv110a5", { methods: { go: { result: Schema.String } } })
-const a5 = (Actor.implement(A5) as any)({ methods: { go: ({ trigger, succeed }: any) => [trigger(Actor.idFor(B5)()).note({ s: "once" }), succeed("sent")] } })
+const a5 = (Actor.implement(A5) as any)({ calls: { note: Call.one(B5.methods.note) }, methods: { go: ({ trigger, succeed }: any) => [trigger.note({ s: "once" }, Actor.idFor(B5)()), succeed("sent")] } })
 const adv5 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined

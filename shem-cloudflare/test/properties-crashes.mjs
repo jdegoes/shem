@@ -87,7 +87,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Fn, Timer, Effect, Layer, 
     const st = { ...st0, log: [...st0.log, ...entries] };
     const out = [...first];
     const bId = Actor.idFor(B)({ k: String(st.n) });
-    const tell = (s) => ctx.trigger(Actor.idFor(Sink)()).note({ s });
+    const tell = (s) => ctx.trigger.note({ s }, Actor.idFor(Sink)());
     while (st.pc < st.steps.length) {
       const s = st.steps[st.pc];
       st.pc++;
@@ -147,7 +147,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Fn, Timer, Effect, Layer, 
   };
   const go = Method.implement(A.methods.go)({
     state: GoState,
-    calls: { f: Call.one(F), z: Call.one(Timer.Sleep), w: Call.one(B.methods.work), nt: Call.one(B.methods.note), r: Call.one(B.methods.read), many: Call.many(F), mk: Call.one(Actor.create(Kid)), kv: Call.one(Kid.methods.value), l: Call.one(Timer.Sleep), cf: Call.one(F), fq: Call.one(Call.handled(FRecv, { on: { start: ({ callee, send }) => [send(callee, 4)] } })) },
+    calls: { f: Call.one(F), z: Call.one(Timer.Sleep), w: Call.one(B.methods.work), nt: Call.one(B.methods.note), r: Call.one(B.methods.read), many: Call.many(F), mk: Call.one(Actor.create(Kid)), kv: Call.one(Kid.methods.value), l: Call.one(Timer.Sleep), cf: Call.one(F), note: Call.one(Sink.methods.note), fq: Call.one(Call.handled(FRecv, { on: { start: ({ callee, send }) => [send(callee, 4)] } })) },
     modes: { dbl: Double, neg: Negate },
     on: {
       start: (ctx) => proceed(ctx, { n: ctx.argument.n, steps: ctx.argument.steps, pc: 0, log: [], got: [], pending: 0 }, []),
@@ -193,7 +193,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Fn, Timer, Effect, Layer, 
   // (a program starts by a triggered request from Starter, kept in Starter's outbox once its call answers: a cut of A
   // later breaks no caller's wait)
   const Starter = Actor.define("rsstart", { methods: { kick: { argument: ProgS } } })
-  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, trigger }) => [trigger(Actor.idFor(A)()).go(argument)] } })
+  const starter = Actor.implement(Starter)({ calls: { go: Call.one(A.methods.go) }, methods: { kick: ({ argument, trigger }) => [trigger.go(argument, Actor.idFor(A)())] } })
   return { a, b, sink, kid, starter, functions }
 }
 /** The storage cut: a count of the objects' writes (module-wide); the write after the planned number aborts its object. */

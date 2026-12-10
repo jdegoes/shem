@@ -81,14 +81,14 @@ const B = Actor.define("flb", {
     note: { argument: { s: Schema.String } },
     read: { result: Schema.String },
     work: { argument: { x: Schema.Number }, result: Schema.Number, error: Schema.String },
-    feed: { argument: { x: Schema.Number }, yields: Schema.Number, result: Schema.Number },
-    burst: { argument: { x: Schema.Number }, yields: Schema.Number, result: Schema.Number },
+    feed: { argument: { x: Schema.Number }, emits: Schema.Number, result: Schema.Number },
+    burst: { argument: { x: Schema.Number }, emits: Schema.Number, result: Schema.Number },
     // (pass 109) a linked child; a request node sending an element (`send`, `received`); a stopping turn; an
     // invocation another method ends (`emitFor`, `succeedFor`, `failFor`), and that method
     lnk: { argument: { x: Schema.Number }, result: Schema.Number },
     recv: { argument: { x: Schema.Number }, receives: Schema.Number, result: Schema.Number },
-    stp: { argument: { x: Schema.Number }, yields: Schema.Number, result: Schema.Number },
-    wait: { argument: { x: Schema.Number, how: Schema.String }, yields: Schema.Number, result: Schema.Number, error: Schema.String },
+    stp: { argument: { x: Schema.Number }, emits: Schema.Number, result: Schema.Number },
+    wait: { argument: { x: Schema.Number, how: Schema.String }, emits: Schema.Number, result: Schema.Number, error: Schema.String },
     poke: { argument: { x: Schema.Number, how: Schema.String } }
   }
 })
@@ -154,7 +154,8 @@ const b = (Actor.implement(B) as any)({
     }),
     // (an invocation with nothing of its own to do: it pokes its own actor, whose `poke` ends it)
     wait: (Method.implement(B.methods.wait) as any)({
-      on: { start: ({ argument, self, trigger }: any) => [trigger(self).poke({ x: argument.x, how: argument.how })] }
+      calls: { poke: Call.one(B.methods.poke) },
+      on: { start: ({ argument, self, trigger }: any) => [trigger.poke({ x: argument.x, how: argument.how }, self)] }
     }),
     poke: ({ serving, argument, emitFor, succeedFor, failFor }: any) => Object.values(serving.wait).flatMap((h) =>
       argument.how === "emitFor" ? [emitFor(h, argument.x), succeedFor(h, argument.x + 7)] : argument.how === "succeedFor" ? [succeedFor(h, argument.x + 7)] : [failFor(h, `pf${argument.x}`)]),
@@ -184,7 +185,7 @@ const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: Rea
   const st: GoSt = { ...st0, log: [...st0.log, ...entries] }
   const out: Array<unknown> = [...first]
   const bId = Actor.idFor(B)({ k: String(st.n) })
-  const tell = (s: string) => ctx.trigger(Actor.idFor(Sink)()).note({ s })
+  const tell = (s: string) => ctx.trigger.note({ s }, Actor.idFor(Sink)())
   while (st.pc < st.steps.length) {
     const s = st.steps[st.pc]!
     st.pc++
@@ -231,7 +232,7 @@ const go = (Method.implement(A.methods.go) as any)({
     many: Call.many(F), mk: Call.one(Actor.create(Kid)), kv: Call.one(Kid.methods.value),
     l: Call.one(Timer.Sleep), cf: Call.one(F), fd: Call.one(B.methods.feed), u: Call.one(B.methods.burst),
     lk: Call.one(B.methods.lnk), sp: Call.one(B.methods.stp), wt: Call.one(B.methods.wait), hs: Call.one(HSched), hg: Call.one(HTrig),
-    zz: Call.many(Timer.Sleep),
+    zz: Call.many(Timer.Sleep), note: Call.one(Sink.methods.note),
     // (a request node: its opening turn sends the callee one element, 4)
     rq: Call.one((Call.handled as any)(B.methods.recv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } })),
     // (pass 111: the same, to a function that receives)

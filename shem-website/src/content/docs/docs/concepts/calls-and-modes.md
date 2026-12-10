@@ -87,11 +87,15 @@ of the turn, descriptions of invocations, not the
 [client](/docs/concepts/clients/) calls that Effect code makes.
 
 ```ts
-calls: { wait: Call.one(Clock.methods.wait), price: Call.one(Price) },
+calls: {
+  wait: Call.one(Clock.methods.wait), note: Call.one(Clock.methods.note),
+  price: Call.one(Price)
+},
 on: {
   start: ({ request, trigger }) => [
     request.wait(undefined, clockId),            // response: response.wait
-    trigger(clockId).note({ text: "hi" })        // fire and forget
+    trigger.note({ text: "hi" }, clockId),       // fire and forget
+    trigger.price({ item: "milk" })              // a function's, likewise
   ],
   response: { wait: ({ request }) => [request.price({ item: "tea" })] }
 }
@@ -103,11 +107,29 @@ method's call names its actor (`to`), and a `Call.many`'s takes
 `{ key }`. Requests go only to declared calls: `request.<call>` of a name
 not in `calls` is a compile error.
 
-`trigger` sends a request and hears nothing back. `trigger(id).m(argument)`
-needs no declaration; its methods are typed when the id carries its
-definition (ids from `Actor.idFor`, `Actor.create` and `Actor.idSchema`
-do). `trigger(F)(argument)` sends to a function, which must still be
-declared under `calls`, so the actor's requirements are known.
+`trigger.<call>(argument, to?)` sends to the call declared under that
+name and hears nothing back. A trigger names its call, as a request
+does: the name fixes both what the types check (the call's signature,
+and the actor's requirements, which read every call) and what the run
+time sends (the definition that call holds, the one the host registers),
+so the two cannot disagree. To trigger something, declare it, as `note`
+and `price` above; to trigger one of the actor's own methods, declare it
+and pass `self`:
+
+```ts
+calls: { again: Call.one(Spin.methods.kick) },
+methods: { kick: ({ self, trigger }) => [trigger.again(undefined, self)] }
+```
+
+:::note[Why a trigger names its call]
+Shem once took a trigger by definition, `trigger(F)(argument)`, checked by
+`F`'s type alone. Two definitions of one union type passed for each
+other, so the types could accept a trigger of a function no call
+declared; the host registers only the definitions an actor's calls hold,
+and the message was dropped at run time ("no implementation of …") while
+the types called the program complete. A trigger by call cannot do that:
+it sends what its call holds.
+:::
 
 Creating an actor is a call too: `Call.one(Actor.create(Counter))`. A
 request to a `one` slot holding an open call, or under a `Call.many` key
@@ -153,11 +175,11 @@ on: {
 
 Its laws:
 
-- what its callee yields reaches its `received`, not mine; what it
+- what its callee emits reaches its `received`, not mine; what it
   `emit`s reaches my `on.emitted.<call>`;
 - when its callee ends, it ends too, unless it ended first; its end is
   my `on.response.<call>`;
-- a `received` handler on a handled call whose callee yields nothing is
+- a `received` handler on a handled call whose callee emits nothing is
   refused when the implementation is built.
 
 ## Modes

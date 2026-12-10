@@ -42,12 +42,12 @@ const desk = Actor.implement(Desk)({
   methods: {
     quote: Method.implement(Desk.methods.quote)({
       state: Schema.String,
-      calls: { wait: Call.one(Clock.methods.wait), price: Call.one(Price) },
+      calls: { wait: Call.one(Clock.methods.wait), price: Call.one(Price), note: Call.one(Clock.methods.note) },
       on: {
-        start: ({ argument, request, trigger }) => { const state = (({ item }) => item)(argument); return { state, do: [
+        start: ({ argument, request, trigger }) => ({ state: argument.item, do: [
           request.wait(undefined, Actor.idFor(Clock)()),                                   // outcome: done.wait
-          trigger(Actor.idFor(Clock)()).note({ text: `quoting ${state}` }) // no child awaits it
-        ] } },
+          trigger.note({ text: `quoting ${argument.item}` }, Actor.idFor(Clock)())         // nothing comes back
+        ] }),
         response: {
           wait: ({ state, request }) => [request.price({ item: state })],          // outcome: done.price
           price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : "?")]
@@ -89,8 +89,8 @@ export const unroutedFn = Method.implement(Desk.methods.quote)({
   on: { start: ({ request }) => [request(Price)({ item: "tea" })] }
 })
 export const triggered = Method.implement(Desk.methods.quote)({
-  calls: { price: Call.one(Price) },               // a function request is declared, even to trigger it
-  on: { start: ({ request, trigger }) => [trigger(Actor.idFor(Clock)()).note({ text: "x" }), trigger(Price)({ item: "tea" })] }
+  calls: { price: Call.one(Price), note: Call.one(Clock.methods.note) },   // a trigger names a declared call, as a request does
+  on: { start: ({ request, trigger }) => [trigger.note({ text: "x" }, Actor.idFor(Clock)()), trigger.price({ item: "tea" })] }
 })
 export const badArg = Method.implement(Desk.methods.quote)({
   calls: { wait: Call.one(Clock.methods.wait) },

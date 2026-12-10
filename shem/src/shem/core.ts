@@ -20,7 +20,7 @@ type Cx<R extends "invocation" | "request" | "mode", Sg extends Signature, ST, X
 // (a decision is never `undefined`: `decide`'s undefined means none, so a Schema admitting it would drop decisions;
 // refused when the node is built, as a check on a generic Schema could not decide it)
 // (and a state is kept as its Schema's JSON: one whose values cannot cross JSON exactly is refused, as the handler
-// API's `Child.callee` and `Child.caller` refuse it, decision 257)
+// API's `Method.implement` and `Call.handled` refuse it, decision 257)
 const decisionChecked = <A extends { readonly decision?: unknown; readonly state?: unknown }>(where: string, cfg: A): A => {
   const ds = cfg.decision as Schema.Top | undefined
   if (ds !== undefined && Schema.is(ds as never)(undefined)) throw new Error("Core: a decision's Schema may not admit undefined (decide's undefined means no decision)")
@@ -43,8 +43,8 @@ export type CoreConfig<C extends import("./internal/node.js").Spec, Sg extends S
 
 /** A child actor handling each invocation of `m`, written as decide / evolve / outputs. */
 export const callee = <Sg extends Signature, ST extends PureSchema | undefined = undefined, DS extends PureSchema | undefined = undefined, S extends Slots = {}, U = {}>(
-  m: Method<Sg>, cfg: CoreConfig<Cx<"invocation", Sg, ST, Sg["result"], Sg["error"], Sg["yields"], U>, Sg, ST, DS, S, U>
-): Def<MkSpec<"invocation", Sg, V0<ST>, TypeOf<DS>, Sg["result"], Sg["error"], Sg["yields"], UsesOf<U, S>, never>, NoInfer<S>> =>
+  m: Method<Sg>, cfg: CoreConfig<Cx<"invocation", Sg, ST, Sg["result"], Sg["error"], Sg["emits"], U>, Sg, ST, DS, S, U>
+): Def<MkSpec<"invocation", Sg, V0<ST>, TypeOf<DS>, Sg["result"], Sg["error"], Sg["emits"], UsesOf<U, S>, never>, NoInfer<S>> =>
   make("invocation", { ...decisionChecked("Core.callee", cfg), target: m }) as never
 /** A child actor for one request of `d`, written as decide / evolve / outputs. */
 export const caller = <Sg extends Signature, ST extends PureSchema | undefined = undefined, DS extends PureSchema | undefined = undefined, S extends Slots = {}, ES extends PureSchema | undefined = undefined, U = {}>(

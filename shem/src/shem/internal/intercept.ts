@@ -40,10 +40,10 @@ const never = (s: Schema.Top) => s.ast._tag === "Never"
 const isClient = (c: unknown): c is AnyClient => typeof c === "function" && typeof (c as { schemas?: unknown }).schemas === "object"
 const isLayer = (l: unknown): boolean => Layer.isLayer(l)
 type Call1 = (argument?: unknown) => Effect.Effect<unknown, unknown, any> | Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown, any>
-const streamsOf = (schemas: { readonly yields: Schema.Top; readonly receives: Schema.Top }) => !never(schemas.yields) || !never(schemas.receives)
+const streamsOf = (schemas: { readonly emits: Schema.Top; readonly receives: Schema.Top }) => !never(schemas.emits) || !never(schemas.receives)
 
 /** A call, intercepted: `around` given the call as made, lazily, and the call itself. */
-const wrap = (what: string, call: Call1, around: (argument: unknown, next: unknown, call: Call1) => unknown, schemas: Record<string, Schema.Top> & { readonly yields: Schema.Top; readonly receives: Schema.Top }, description?: string): unknown => {
+const wrap = (what: string, call: Call1, around: (argument: unknown, next: unknown, call: Call1) => unknown, schemas: Record<string, Schema.Top> & { readonly emits: Schema.Top; readonly receives: Schema.Top }, description?: string): unknown => {
   const streams = streamsOf(schemas)
   const lazily = (argument?: unknown) => streams
     ? Ch.unwrap(Effect.sync(() => call(argument) as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown, any>))
@@ -134,7 +134,7 @@ const interceptActor = (where: string, d: ActorDefinitionBase<any, any, any>, ar
     if (Layer.isLayer(client)) throw new Error(`${where}: give an actor's client, or its implementation (not a Layer)`)
     if (typeof client !== "object" || client === null || !(ID_KEY in client)) throw new Error(`${where}: give an actor's client (Actor.client, Actor.fromId or Actor.create)`)
     const out: Record<string | symbol, unknown> = { [ID_KEY]: (client as Record<symbol, unknown>)[ID_KEY] }
-    for (const [tag, m] of Object.entries(d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top> & { yields: Schema.Top; receives: Schema.Top }; description?: string }>)) {
+    for (const [tag, m] of Object.entries(d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top> & { emits: Schema.Top; receives: Schema.Top }; description?: string }>)) {
       const call = (client as Record<string, Call1>)[tag]
       if (call === undefined) throw new Error(`${where}: the client has no method ${tag}; is it ${d.name}'s?`)
       const around = aroundOf(tag)

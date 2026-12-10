@@ -10,7 +10,7 @@ const Price = Fn.define("price", { argument: Schema.String, result: Schema.Numbe
 const Shop = Actor.define("shop", {
   make: Schema.Number,
   methods: {
-    quote: { argument: Schema.String, result: Schema.Number, error: Schema.Literal("sold out"), yields: Schema.String, receives: Schema.Literal("more") },
+    quote: { argument: Schema.String, result: Schema.Number, error: Schema.Literal("sold out"), emits: Schema.String, receives: Schema.Literal("more") },
     count: { argument: Schema.Null, result: Schema.Number },
     note: { argument: Schema.String }
   }
@@ -40,7 +40,7 @@ export const shop = Actor.implement(Shop)({
         ] }),
         received: ({ element, emit, succeed, fail }) => [
           emit("an element"),
-          // @ts-expect-error quote yields strings
+          // @ts-expect-error quote emits strings
           emit(1),
           // @ts-expect-error quote receives "more"
           ...(element === "less" ? [] : []),
@@ -71,7 +71,7 @@ export const shop = Actor.implement(Shop)({
     note: ({ fail }) => [fail("x")]
   },
   // @ts-expect-error the constructor input is a number
-  on: { start: ({ argument }) => ({ state: ((n: string) => n.length)(argument) }) }
+  on: { start: ({ argument }) => ({ state: argument.length }) }
 })
 
 // @ts-expect-error outputs are opaque: only the operations build them

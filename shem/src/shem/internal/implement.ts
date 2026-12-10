@@ -79,7 +79,7 @@ export type MachineCtx<C extends Spec, S> = Omit<Ctx<C, CallsOf<S>>, "state" | "
   readonly mode: ModeOf<S>
   /** `request.<call>(argument, to?, { key }?)`: start that call; its response arrives at `on.response.<call>` */
   readonly request: Requests<S>
-  /** `trigger(F)(argument)`, `trigger(id).method(argument)`: send, and hear nothing back */
+  /** `trigger.<call>(argument, to?)`: send to that call, and hear nothing back */
   readonly trigger: Triggers<CallsOf<S>>
 }
 /** The operations: `enter(mode, argument)` in place of the foundation's `call` and `enter`. */
@@ -162,7 +162,7 @@ type FailArgs<E> = [error: E]
 type EmitArgs<T> = [element: T]
 /** In a one-turn method, `emit`, `succeed` and `fail` act on that method's invocation, and `park` keeps it open. */
 export type TurnOps<C extends Spec, S, Sg extends Signature> = Omit<MachineOps<C, S>, "emit" | "succeed" | "fail"> & {
-  emit(...element: EmitArgs<Sg["yields"]>): Out
+  emit(...element: EmitArgs<Sg["emits"]>): Out
   succeed(...result: Optional<Sg["result"]>): Out
   fail(...error: FailArgs<Sg["error"]>): Out
   /**
@@ -197,9 +197,9 @@ export interface ActorHandlers<C extends Spec, S> extends Omit<Handlers<C, S>, "
   readonly ended?: { readonly [K in (keyof C["serving"] & string) | NoChild]?: K extends NoChild ? never : Handler<C, S, { readonly key: string; readonly outcome: ExitIn<By<InOf<C, S, "Ended">, "method", K>> }> }
 }
 /** An actor's root: what it was created with is its constructor's argument. */
-type RootSig<D> = { readonly name: ""; readonly owner: ""; readonly argument: ConstructorOf<D>; readonly result: never; readonly error: never; readonly yields: never; readonly receives: never }
+type RootSig<D> = { readonly name: ""; readonly owner: ""; readonly argument: ConstructorOf<D>; readonly result: never; readonly error: never; readonly emits: never; readonly receives: never }
 type RootSpec<D, ST> = Cx<"actor", RootSig<D>, Own<ST, ConstructorOf<D>>, never, never, never, {}, MethodSigs<D>, MethodSigs<D>, D> & HoldsIf<ST>
-type NoSig = { readonly name: ""; readonly owner: ""; readonly argument: unknown; readonly result: never; readonly error: never; readonly yields: never; readonly receives: never }
+type NoSig = { readonly name: ""; readonly owner: ""; readonly argument: unknown; readonly result: never; readonly error: never; readonly emits: never; readonly receives: never }
 
 /** How an actor definition is implemented. */
 // (decision 313's refusal first, as in `NodeConfig`)
@@ -276,7 +276,7 @@ const messageSchema = (node: AnyDef, on: string, key?: string): Schema.Top => {
   const t = node.target
   switch (on) {
     case "start": return Schema.Struct({ _tag: tag("Start") })
-    case "received": return Schema.Struct({ _tag: tag("Received"), value: node.role === "request" ? t!.schemas.yields : node.role === "invocation" ? t!.schemas.receives : Schema.Never })
+    case "received": return Schema.Struct({ _tag: tag("Received"), value: node.role === "request" ? t!.schemas.emits : node.role === "invocation" ? t!.schemas.receives : Schema.Never })
     case "yielded": return Schema.Struct({ _tag: tag("Yielded"), child: tag(key!), key: Schema.String, value: anyOf(defsOf(node.children[key!]!).map((c) => c.schemas.emit)) })
     case "done": {
       const ds = defsOf(node.children[key!]!)
@@ -362,7 +362,7 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
   // helper's generic signature, which cannot decide it, decision 262)
   const never = (s: Schema.Top | undefined) => s === undefined || s.ast._tag === "Never"
   if (table["received"] !== undefined && (role === "request" || role === "invocation"))
-    if (never(role === "request" ? node.target?.schemas.yields : node.target?.schemas.receives))
+    if (never(role === "request" ? node.target?.schemas.emits : node.target?.schemas.receives))
       throw new Error(`${where}: on.received would never run (${role === "request" ? "its callee emits nothing" : "its method receives nothing"})`)
   // (a mode written as a Schema only holds data and never ends: a response handler for it would never run)
   for (const k of Object.keys((table["response"] ?? {}) as object)) {
@@ -531,8 +531,8 @@ export const isImplementation = (impl: unknown): boolean =>
 
 /** A method's implementation that lasts many turns: one machine per invocation, for as long as it lasts. */
 export const method = <Sg extends Signature>(m: Method<Sg>) => <ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, U = {}>(
-  cfg: NodeConfig<Cx<"invocation", Sg, Own<ST, Sg["argument"]>, Sg["result"], Sg["error"], Sg["yields"], U> & HoldsIf<ST>, ST, S, U, M>
-): Def<MkSpec<"invocation", Sg, Own<ST, Sg["argument"]>, HandlerRun, Sg["result"], Sg["error"], Sg["yields"], UsesOf<U, MachineSlots<S, M>>, never>, NoInferU<MachineSlots<S, M>>> =>
+  cfg: NodeConfig<Cx<"invocation", Sg, Own<ST, Sg["argument"]>, Sg["result"], Sg["error"], Sg["emits"], U> & HoldsIf<ST>, ST, S, U, M>
+): Def<MkSpec<"invocation", Sg, Own<ST, Sg["argument"]>, HandlerRun, Sg["result"], Sg["error"], Sg["emits"], UsesOf<U, MachineSlots<S, M>>, never>, NoInferU<MachineSlots<S, M>>> =>
   compile("invocation", cfg as never, (m as unknown as Definition<Signature>).schemas.argument, { target: m }) as never
 
 /** A call with handlers of its own (for one request of `d`, a function or an actor's method). It ends with its
@@ -554,7 +554,7 @@ type SignatureOfU<D> = D extends Definition<infer Sg> ? Sg : never
 // typed as a union is read across its members where it is called: `request`, `trigger` and `startWith`)
 type RequestDef<Sg extends Signature, V, E, U, S extends Slots> = Def<MkSpec<"request", Sg, V, HandlerRun, Sg["result"], Sg["error"], E, U, never>, S>
 
-type ModeSig<IS> = { readonly name: ""; readonly owner: ""; readonly argument: TypeOf<IS, undefined>; readonly result: never; readonly error: never; readonly yields: never; readonly receives: never }
+type ModeSig<IS> = { readonly name: ""; readonly owner: ""; readonly argument: TypeOf<IS, undefined>; readonly result: never; readonly error: never; readonly emits: never; readonly receives: never }
 /** A mode with behavior of its own (in `modes`; a mode that only holds data is written as its Schema). */
 export const mode = <IS extends PureSchema | undefined = undefined, ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, XS extends PureSchema | undefined = undefined, ES extends PureSchema | undefined = undefined, U = {}>(
   // a mode without a `result` ends with none (void)

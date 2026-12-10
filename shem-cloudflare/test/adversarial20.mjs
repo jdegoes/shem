@@ -20,7 +20,7 @@ import { host } from "./shem-cloudflare.js"
 // Worker for a created id never created; but ShemActor.call checks only the "create:" prefix, so "foo"
 // goes on to deliver, load() finds no host, and the caller hears interruption: 409 (Http.provider: an
 // interruption, not a defect), or a 200 NDJSON stream ending interrupted for a streaming method.
-const Plain = Actor.define("plain20cf", { methods: { go: { result: Schema.Number }, tick: { yields: Schema.Number, result: Schema.Number } } })
+const Plain = Actor.define("plain20cf", { methods: { go: { result: Schema.Number }, tick: { emits: Schema.Number, result: Schema.Number } } })
 const plain = Actor.implement(Plain)({ methods: { go: ({ succeed }) => [succeed(1)], tick: ({ succeed }) => [succeed(1)] } })
 const { ShemActor, worker } = host({ actors: [plain] })
 export { ShemActor }

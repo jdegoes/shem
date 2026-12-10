@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor } from "shem"
+import { Actor, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV64-CF1: an actor that drives itself (each kick triggers the next, \`request(self).kick().trigger()\`) until a
 // stop arrives, or a cap. On memory a stop sent meanwhile lands within the burst (local.ts \`run\` yields after
@@ -21,8 +21,9 @@ const Spin = Actor.define("spin64cf", { make: { cap: Schema.Number }, methods: {
 const spin = Actor.implement(Spin)({
   state: Schema.Struct({ n: Schema.Number, cap: Schema.Number, stopped: Schema.Boolean }),
   on: { start: ({ argument: { cap } }) => ({ state: { n: 0, cap, stopped: false } }) },
+  calls: { nextKick: Call.one(Spin.methods.kick) },
   methods: {
-    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger(self).kick()] }),
+    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger.nextKick(undefined, self)] }),
     stop: ({ state, succeed }) => ({ state: { ...state, stopped: true }, do: [succeed()] }),
     count: ({ state, succeed }) => [succeed(state.n)]
   }

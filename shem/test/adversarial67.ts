@@ -19,11 +19,11 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // Schemas whose type is never too are still read as streaming by every runtime (their AST is not `Never`): a union
 // of never (`Schema.Union([Schema.Never])`, `Schema.Union([Schema.Union([])])`) and a suspended never
 // (`Schema.suspend(() => Schema.Never)`). The types make the client an Effect; the runtime hands back a Channel.
-const E67 = Fn.define("e67u", { result: Schema.Number, yields: Schema.Union([Schema.Never]) })
-const S67 = Fn.define("s67s", { result: Schema.Number, yields: Schema.suspend(() => Schema.Never) })
-const N67 = Fn.define("n67e", { result: Schema.Number, yields: Schema.Enum({}) })
+const E67 = Fn.define("e67u", { result: Schema.Number, emits: Schema.Union([Schema.Never]) })
+const S67 = Fn.define("s67s", { result: Schema.Number, emits: Schema.suspend(() => Schema.Never) })
+const N67 = Fn.define("n67e", { result: Schema.Number, emits: Schema.Enum({}) })
 const R67 = Fn.define("r67n", { result: Schema.Number, receives: Schema.Union([Schema.Union([])]) })
-const D67 = Actor.define("d67u", { methods: { go: { result: Schema.Number, yields: Schema.Union([Schema.Never]) } } })
+const D67 = Actor.define("d67u", { methods: { go: { result: Schema.Number, emits: Schema.Union([Schema.Never]) } } })
 const d67 = Actor.implement(D67)({ methods: { go: ({ succeed }) => [succeed(3)] } })
 const adv1 = check("ADV67-1 a part typed never by a union of never, or a suspended never, is no stream: its call answers one value", Effect.gen(function* () {
   const e67 = Fn.implement(E67)(() => Effect.succeed(1))

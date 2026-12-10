@@ -54,11 +54,14 @@ Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 every function the actors call (and need nothing more), and every actor
 type they create or call must be among `actors`, since every actor type
 lives in this Worker's one namespace (`src/host-types.ts`,
-`src/host2-types.ts` and `src/host3-types.ts` hold the checks). A call
-an actor triggers (`.trigger()`, with no child to await it) leaves no trace
-in its types, and neither does a harness's workspace (constructor data,
-an id or null), so host the actor types such calls reach yourself:
-`Workspace.files` beside a harness whose instances have a workspace.
+`src/host2-types.ts` and `src/host3-types.ts` hold the checks). A
+handler's trigger (`trigger.<call>(…)`) names a declared call, so it is
+checked as a request is. A call triggered through the foundation
+(`Core`'s `request(id).m(…).trigger()`, with no call to await it) leaves
+no trace in the actor's types, and neither does a harness's workspace
+(constructor data, an id or null), so host the actor types such calls
+reach yourself: `Workspace.files` beside a harness whose instances have a
+workspace.
 
 `POST /call` takes `{ actor, key, method, argument }`: the key is the
 actor id's key (`arg:<argument as JSON>`, respelled canonically), the

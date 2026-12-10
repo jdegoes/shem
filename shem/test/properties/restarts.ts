@@ -135,7 +135,7 @@ const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: Rea
   const st: GoSt = { ...st0, log: [...st0.log, ...entries] }
   const out: Array<unknown> = [...first]
   const bId = Actor.idFor(B)({ k: String(st.n) })
-  const tell = (s: string) => ctx.trigger(Actor.idFor(Sink)()).note({ s })
+  const tell = (s: string) => ctx.trigger.note({ s }, Actor.idFor(Sink)())
   while (st.pc < st.steps.length) {
     const s = st.steps[st.pc]!
     st.pc++
@@ -168,7 +168,7 @@ const go = (Method.implement(A.methods.go) as any)({
   calls: {
     f: Call.one(F), z: Call.one(Timer.Sleep), w: Call.one(B.methods.work), nt: Call.one(B.methods.note), r: Call.one(B.methods.read),
     many: Call.many(F), mk: Call.one(Actor.create(Kid)), kv: Call.one(Kid.methods.value),
-    l: Call.one(Timer.Sleep), cf: Call.one(F)
+    l: Call.one(Timer.Sleep), cf: Call.one(F), note: Call.one(Sink.methods.note)
   },
   modes: { dbl: Double, neg: Negate },
   on: {

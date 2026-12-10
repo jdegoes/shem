@@ -7,8 +7,8 @@
 import { Effect, Exit, Layer, Schema } from "effect"
 import { Actor, Fn, ShemProvider, Timer, Call, Method, Mode } from "../src/shem/index.js"
 
-const F110 = Fn.define("f110", { argument: Schema.Number, result: Schema.Number, yields: Schema.Number })
-const K110 = Fn.define("k110", { argument: Schema.String, result: Schema.String, yields: Schema.String })
+const F110 = Fn.define("f110", { argument: Schema.Number, result: Schema.Number, emits: Schema.Number })
+const K110 = Fn.define("k110", { argument: Schema.String, result: Schema.String, emits: Schema.String })
 const G110 = Fn.define("g110", { argument: Schema.Number, result: Schema.Number })
 const P110 = Actor.define("p110", { methods: { go: { argument: Schema.Number } } })
 const Q110 = Actor.define("q110", { methods: { m: { argument: Schema.Number, result: Schema.Number } } })
@@ -18,42 +18,55 @@ const pat110 = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })
 // triggered: pass 109's `Declares` read slots through `SlotSig`, which leaves out linked children, modes and union
 // members, so `Route` gave `NotInChildren`, which has no `trigger`. Each is a requirement (`RequestsOf` reads every member and
 // case, and `host` asks for its Layer), and the run time sends the triggered request.)
+// (Since decision 380 a trigger names its call, as a request does, and takes the calls a request takes: one call of
+// one definition, surely there, not linked. A linked call starts with its machine and a mode is entered, so neither is
+// triggered; and a member of a call typed as a union is the very hole decision 380 closes: the slot holds one member
+// at run time, the host registers only that one, and a trigger of the other went to a function never registered.)
 export const linkedDeclaredTrigger110 = () => Actor.implement(P110)({
   calls: { f: Call.linked(F110) }, startWith: { f: () => 1 },
-  on: { start: (cx) => [cx.trigger(F110)(1)] }, methods: { go: () => [] }
+  // @ts-expect-error f is a linked call: it starts with its machine, it is not triggered (decision 380)
+  on: { start: (cx) => [cx.trigger.f(1)] }, methods: { go: () => [] }
 })
-// (since decision 373 a triggered function is declared under `calls`: a mode that is F110 is no call, decision 373)
 export const modesDeclaredTrigger110 = () => Actor.implement(P110)({
   modes: { x: F110 },
-  // @ts-expect-error f110 is a mode here, not a call: declare it under calls (Call.one(F110)) to trigger it
-  on: { start: (cx) => [cx.trigger(F110)(1)] }, methods: { go: () => [] }
+  // @ts-expect-error x is a mode, entered, not a call: declare F110 under calls (Call.one(F110)) to trigger it
+  on: { start: (cx) => [cx.trigger.x(1)] }, methods: { go: () => [] }
 })
 export const memberDeclaredTrigger110 = (c: boolean) => Actor.implement(P110)({
   calls: { f: Call.one(c ? F110 : G110) },
-  on: { start: (cx) => [cx.trigger(F110)(1)] }, methods: { go: () => [] }
+  // @ts-expect-error the slot may hold g110's request or f110's: no one call to trigger (decision 380)
+  on: { start: (cx) => [cx.trigger.f(1)] }, methods: { go: () => [] }
 })
-// (awaiting it is still refused there: a call whose slot is typed as a union of functions is not requested; trigger it)
+// (awaiting it is refused there too: a call whose slot is typed as a union of functions is not requested)
 export const memberDeclaredAwaited110 = (c: boolean) => Actor.implement(P110)({
   calls: { f: Call.one(c ? F110 : G110) },
-  // @ts-expect-error the slot may hold g110's request or f110's: request.f is not offered (trigger it)
+  // @ts-expect-error the slot may hold g110's request or f110's: request.f is not offered
   on: { start: (cx) => [cx.request.f(1)] }, methods: { go: () => [] }
 })
-// (and a function declared nowhere is still refused, triggered or not)
+// (and a function declared nowhere is still refused: no call names it)
 export const undeclaredTrigger110 = () => Actor.implement(P110)({
   calls: { f: Call.linked(F110) }, startWith: { f: () => 1 },
-  // @ts-expect-error g110 is in no child: declare it so it is a requirement
-  on: { start: (cx) => [cx.trigger(G110)(1)] }, methods: { go: () => [] }
+  // @ts-expect-error no call g: declare G110 so it is a requirement, and trigger.g names it
+  on: { start: (cx) => [cx.trigger.g(1)] }, methods: { go: () => [] }
 })
 // (the same for an id typed without its definition: `RefFromSlots` offered only the methods a slot surely awaits, so a
-// method only an optional or linked slot declares was no property of `request(id)`, not even to trigger)
+// method only an optional or linked slot declares was no property of `request(id)`, not even to trigger. Since
+// decision 380 the call names the method, and the id, typed or bare, only its actor: an optional or linked call is
+// refused as above, one surely there takes the bare id.)
 declare const bare110: Actor.Id<"q110">
 export const bareOptionalTrigger110 = (c: boolean) => Actor.implement(P110)({
   calls: { ...(c ? { m: Call.one(Q110.methods.m) } : {}), g: Call.one(G110) },
-  on: { start: (cx) => [cx.trigger(bare110).m(1)] }, methods: { go: () => [] }
+  // @ts-expect-error the optional call m may be absent: no trigger.m (decision 380)
+  on: { start: (cx) => [cx.trigger.m(1, bare110)] }, methods: { go: () => [] }
 })
 export const bareLinkedTrigger110 = () => Actor.implement(P110)({
   calls: { m: Call.linked(Q110.methods.m) }, startWith: { m: () => ({ to: Actor.idFor(Q110)(), argument: 1 }) },
-  on: { start: (cx) => [cx.trigger(bare110).m(1)] }, methods: { go: () => [] }
+  // @ts-expect-error m is a linked call: it starts with its machine, it is not triggered (decision 380)
+  on: { start: (cx) => [cx.trigger.m(1, bare110)] }, methods: { go: () => [] }
+})
+export const bareSureTrigger110 = () => Actor.implement(P110)({
+  calls: { m: Call.one(Q110.methods.m) },
+  on: { start: (cx) => [cx.trigger.m(1, bare110)] }, methods: { go: () => [] }
 })
 export const bareOptionalAwaited110 = (c: boolean) => Actor.implement(P110)({
   calls: { ...(c ? { m: Call.one(Q110.methods.m) } : {}), g: Call.one(G110) },
@@ -77,7 +90,7 @@ const requiresImpl110 = Actor.implement(P110)({
 export const literalRequired110 = () =>
   Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P110)().go(1), ShemProvider.host(requiresImpl110).pipe(Layer.provide(kL110), Layer.provideMerge(ShemProvider.memory)))))
 // (2b) its `response` and `emitted` handlers (were `done`, `yielded`) saw the pattern's child: a string result and elements, where c0 ends with and
-// yields numbers.
+// emits numbers.
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const literalDone110 = () => Actor.implement(P110)({
   calls: litBeside110(Call.one(F110), Call.one(K110)),

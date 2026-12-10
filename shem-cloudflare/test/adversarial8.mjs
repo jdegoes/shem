@@ -31,7 +31,7 @@ const fwd = Actor.implement(Fwd)({
       state: Schema.Struct({ target: Actor.idSchema(Counter) }),
       calls: { add: Call.one(Counter.methods.add) },
       on: {
-        start: ({ argument, request }) => { const state = ((a) => a)(argument); return { state, do: [request.add(undefined, state.target)] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.add(undefined, argument.target)] }),
         response: { add: ({ succeed }) => [succeed()] }
       }
     })

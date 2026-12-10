@@ -89,7 +89,7 @@ const started3 = Fn.implement(Started3)(() => Effect.sync(() => { starts3++ }))
 const Day3 = Actor.define("day103", { make: { day: Schema.Date }, methods: { add: {}, value: { result: Schema.Number } } })
 const day3 = Actor.implement(Day3)({
   state: Schema.Number, calls: { s: Call.one(Started3) },
-  on: { start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.s()] } } },
+  on: { start: ({ request }) => ({ state: 0, do: [request.s()] }) },
   methods: {
     add: ({ state, succeed }) => ({ state: state + 1, do: [succeed()] }),
     value: ({ state, succeed }) => [succeed(state)]

@@ -154,7 +154,7 @@ const Counter = Actor.define("pcounter", {
     get: { result: Schema.Struct({ value: Schema.Number, ops: Schema.Number }) },
     hang: { result: Schema.Number },
     open: { result: Schema.Number },
-    ticks: { argument: { n: Schema.Number }, yields: Schema.Number, result: Schema.String },
+    ticks: { argument: { n: Schema.Number }, emits: Schema.Number, result: Schema.String },
     nap: { argument: { ms: Schema.Number }, result: Schema.Number },
     pick: { argument: { which: Schema.Literals(["dbl", "neg"]), n: Schema.Number }, result: Schema.Number }
   }

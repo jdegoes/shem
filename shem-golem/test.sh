@@ -71,7 +71,7 @@ check budget "charged 1" meter 'arg:' charge '{"amount":1}'                # wit
 check cross-component "\\\"value\\\":$((run + 8))" relay "arg:{\"run\":$run}" bump "{\"start\":$((run + 7))}" ShemOtherCall # actors across components
 check receives "HI THERE" shouter 'arg:' shout '{"words":["hi","there"]}'   # a function receives while it runs
 check stream "elements\\\":[1,2,3]" ticker 'arg:' count '{"to":3}'          # elements to an external caller
-# live: the waiter's `stream` method yields each element as it arrives, then the exit
+# live: the waiter's `stream` method emits each element as it arrives, then the exit
 live=$(golem agent invoke -L "ShemCall(\"$run-live\")" stream ticker 'arg:' count '{"to":3}' 2>&1) || true
 if [[ "$live" == *'{\"element\":1}'*'{\"element\":3}'*'\"value\":\"done\"'* ]]; then echo "ok - live-stream"; else echo "not ok - live-stream: $live"; fail=1; fi
 # a harness on Golem: its model steps are streaming function calls in worker agents

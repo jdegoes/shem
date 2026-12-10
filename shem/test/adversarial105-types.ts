@@ -12,7 +12,7 @@ import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 // tables are the only refusal).)
 export const nonCanonicalNumericKey105 = () => {
   const Name = Fn.define("name105a", { argument: Schema.Number, result: Schema.String })
-  const Ticks = Fn.define("ticks105a", { argument: Schema.Number, yields: Schema.String, result: Schema.Number })
+  const Ticks = Fn.define("ticks105a", { argument: Schema.Number, emits: Schema.String, result: Schema.Number })
   const A = Actor.define("a105a", { methods: { go: { result: Schema.Number } } })
   const done = Actor.implement(A)({
     calls: { "01": Call.one(Name) },

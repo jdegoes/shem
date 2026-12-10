@@ -17,7 +17,7 @@ export const makeBookkeeping = (Schema: any, Actor: any, Call: any, Method: any,
   const C = Actor.define("bkc", {
     methods: {
       ping: { argument: { how: Schema.String }, result: Schema.Number, error: Schema.String },
-      feed: { argument: { how: Schema.String }, yields: Schema.Number, result: Schema.Number, error: Schema.String },
+      feed: { argument: { how: Schema.String }, emits: Schema.Number, result: Schema.Number, error: Schema.String },
       log: { result: Schema.Array(Schema.String) }
     }
   })
@@ -54,7 +54,7 @@ export const makeBookkeeping = (Schema: any, Actor: any, Call: any, Method: any,
               : state.kind === "stream" ? [request.s({ how }, Actor.idFor(C)())]
               : state.kind === "function call" ? [request.f({ how })]
               : state.kind === "sleep" ? [request.z({ millis: state.end === "answered" ? 5 : 1e9 })]
-              : [trigger(Actor.idFor(C)()).ping({ how })]
+              : [trigger.r({ how }, Actor.idFor(C)())]
             if (state.kind === "triggered request" || state.end === "the caller's invocation ends") return [...req, succeed("ended with it open")]
             // (the caller interrupts it in a turn of its own, after a 2 ms timer; a sleep it ends so too, as a long one)
             return state.end === "the caller interrupts it" || (state.kind === "sleep" && state.end !== "answered") ? [...req, request.t({ millis: 2 })] : req

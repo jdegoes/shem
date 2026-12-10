@@ -62,9 +62,9 @@ const Counter = Actor.define("counter", {     // an actor definition
 
 ## E–I
 
-- **Element**: One streamed value before an invocation's end: what it yields to
+- **Element**: One streamed value before an invocation's end: what it emits to
   its caller or receives from it.
-- **Emit**: `emit(v)` sends an element of what a signature `yields`, on the
+- **Emit**: `emit(v)` sends an element of what a signature `emits`, on the
   invocation a node handles.
 - **Error**: The value an invocation ends with on failure. A signature without
   an `error` cannot fail.
@@ -174,7 +174,7 @@ const Counter = Actor.define("counter", {     // an actor definition
   invocation it serves ended, it is stopping. Named after Akka Typed's
   signals.
 - **Signature**: The Schemas of a function or method: `argument`, `result`,
-  `error`, `yields` and `receives`.
+  `error`, `emits` and `receives`.
 - **Snapshot**: An actor's state, saved after each turn so restoring is cheap.
 - **State**: What a machine remembers, described by a Schema and built
   first by `on.start`. Changed only by evolve. A machine without one
@@ -189,8 +189,8 @@ const Counter = Actor.define("counter", {     // an actor definition
   the clock.
 - **Trigger**: Send a call without awaiting it (fire and forget): a
   client's `trigger(argument)` or `triggerAt(date, argument)`, or a
-  handler's `trigger(F)(argument)` or `trigger(id).m(argument)`. Nothing
-  comes back. Kept in the store until applied.
+  handler's `trigger.<call>(argument, to?)`, which names a declared call
+  as a request does. Nothing comes back. Kept in the store until applied.
 - **Turn**: One input processed: decide, then evolve, then outputs.
 - **Union of actors**: Actors' clients joined by `Actor.taggedUnion`:
   client-side and anonymous, with one call per part and method.

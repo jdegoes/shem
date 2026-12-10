@@ -80,7 +80,7 @@ const adv2 = Effect.gen(function* () {
 // decision 293 dropped order between messages, so the oracle is now delivery: each is applied once, none lost
 // (TestRuntime and memory). Found by delivery.ts's callee-to-caller kinds.
 const A = Actor.define("adv107a", { make: { r: Schema.String }, methods: { start: { argument: Schema.String }, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
-const B = Actor.define("adv107b", { make: { r: Schema.String }, methods: { serve: { argument: { kind: Schema.String, r: Schema.String }, yields: Schema.Number, result: Schema.Number } } })
+const B = Actor.define("adv107b", { make: { r: Schema.String }, methods: { serve: { argument: { kind: Schema.String, r: Schema.String }, emits: Schema.Number, result: Schema.Number } } })
 const a = Actor.implement(A)({
   state: Schema.Array(Schema.String), calls: { b: Call.many(B.methods.serve) },
   methods: {
@@ -91,9 +91,10 @@ const a = Actor.implement(A)({
   on: { start: () => ({ state: [] }), response: { b: ({ state }) => ({ state: [...state, "the end of serve"] }) }, emitted: { b: ({ state }) => ({ state: [...state, "an element"] }) } }
 })
 const b = Actor.implement(B)({
+  calls: { mark: Call.one(A.methods.mark) },
   methods: {
     serve: ({ argument, request, succeed, emit, trigger }) => {
-      const note = trigger(Actor.idFor(A)({ r: argument.r })).mark({ label: "a triggered request" })
+      const note = trigger.mark({ label: "a triggered request" }, Actor.idFor(A)({ r: argument.r }))
       return argument.kind === "element" ? [note, emit(1), succeed(1)] : [note, succeed(1)]
     }
   }
@@ -132,7 +133,7 @@ const refusingStore = (refuse: { test?: (k: string) => boolean }) => {
 }
 const capEnv = (store: ReturnType<typeof refusingStore>) => ShemProvider.host(cap, fwd).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
 const Fwd = Actor.define("adv107fwd", { methods: { go: { argument: { s: Schema.String } } } })
-const fwd = Actor.implement(Fwd)({ methods: { go: ({ argument, request, trigger }) => [trigger(Actor.idFor(C)()).add({ s: argument.s })] } })
+const fwd = Actor.implement(Fwd)({ calls: { add: Call.one(C.methods.add) }, methods: { go: ({ argument, request, trigger }) => [trigger.add({ s: argument.s }, Actor.idFor(C)())] } })
 
 // ADV107-4: `triggerAt(at)` on memory/SQLite (internal/local.ts `schedule`) arms the timer in memory (`this.arm(t)`) and
 // then saves it (`this.store!.save(TIMER + t.id, ...)`). When the save throws, the caller's `triggerAt` fails, but the
@@ -209,11 +210,11 @@ const r7 = Actor.implement(R7)({
 })
 const S7 = Actor.define("adv107s7", { make: { r: Schema.String }, methods: { go: {} } })
 const s7 = Actor.implement(S7)({
-  calls: { req: Call.many(R7.methods.mark) },
+  calls: { req: Call.many(R7.methods.mark), mark: Call.one(R7.methods.mark) },
   methods: {
     go: ({ self, request, trigger }) => {
       const to = Actor.idFor(R7)({ r: JSON.parse(self.key.slice("arg:".length)).r as string })
-      return [request.req({ label: "first: a request" }, to), trigger(to).mark({ label: "second: triggered" })]
+      return [request.req({ label: "first: a request" }, to), trigger.mark({ label: "second: triggered" }, to)]
     }
   }
 })
@@ -250,7 +251,7 @@ const adv7 = Effect.gen(function* () {
 // element, so the caller hears the end without it (only Effect code's durable client records keep elements). Found by
 // delivery.ts's callee-to-caller kinds at the restart point "during recovery", on SQLite and memory-durable.
 const A8 = Actor.define("adv107a8", { make: { r: Schema.String }, methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
-const B8 = Actor.define("adv107b8", { make: { r: Schema.String }, methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
+const B8 = Actor.define("adv107b8", { make: { r: Schema.String }, methods: { feed: { emits: Schema.Number, result: Schema.Number } } })
 const a8 = Actor.implement(A8)({
   state: Schema.Array(Schema.String), calls: { b: Call.many(B8.methods.feed) },
   methods: {

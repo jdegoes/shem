@@ -826,7 +826,7 @@ export class LocalSystem {
   }
   private decoding(m: Definition<Signature>, events: Events): Events {
     return {
-      element: (v) => events.element(decode(m.schemas.yields, v)),
+      element: (v) => events.element(decode(m.schemas.emits, v)),
       // (an end that does not decode ends the call interrupted, as an actor's request hears it (host.ts), and is a
       // defect: thrown here, the caller was never told, and waited for ever, pass 114)
       end: (exit) => {
@@ -883,7 +883,7 @@ export class LocalSystem {
         send: (v) => { if (handle) this.send(d, handle, v) },
         interrupt: () => { if (handle) this.interrupt(handle) }
       }
-      const streams = method.schemas.yields.ast._tag !== "Never" || method.schemas.receives.ast._tag !== "Never"   // (by the AST: an annotated Schema.Never is another object)
+      const streams = method.schemas.emits.ast._tag !== "Never" || method.schemas.receives.ast._tag !== "Never"   // (by the AST: an annotated Schema.Never is another object)
       return streams ? channelCall(port) : effectCall(port)
     }) as never
   }

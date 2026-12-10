@@ -29,7 +29,7 @@ const counter = Actor.implement(Counter)({
     add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
     hold: Method.implement(Counter.methods.hold)({
       state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
-      on: { start: ({ argument, request }) => { const state = (({ ms }) => ms)(argument); return { state, do: [request.t({ millis: state })] } }, response: { t: ({ succeed }) => [succeed("held")] } }
+      on: { start: ({ argument, request }) => ({ state: argument.ms, do: [request.t({ millis: argument.ms })] }), response: { t: ({ succeed }) => [succeed("held")] } }
     }),
     get: ({ state, succeed }) => [succeed(state)]
   },
@@ -88,7 +88,8 @@ const note = Actor.implement(Note)({
 })
 const Poker = Actor.define("adv123cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })] }
+  calls: { note: Call.one(Note.methods.note) },
+  methods: { poke: ({ argument, request, trigger }) => [trigger.note({ n: argument.n }, Actor.idFor(Note)({ r: "n" }))] }
 })
 const slowRunner = Effect.gen(function* () {
   const storeScope = yield* Scope.make()

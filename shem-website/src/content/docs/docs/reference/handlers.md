@@ -82,7 +82,7 @@ calls, named after Akka Typed's signals.
 | `provided` | What my ancestors provide |
 | `self` | My actor's id |
 | `request` | `request.<call>(argument, to?, { key }?)` |
-| `trigger` | `trigger(F)(argument)`, `trigger(id).m(argument)` |
+| `trigger` | `trigger.<call>(argument, to?)` |
 
 The context also holds the operations below.
 
@@ -100,13 +100,13 @@ compile error.
 | Operation | Effect |
 | --- | --- |
 | `request.<call>(argument, to?, { key }?)` | start a call (`to`: actor id) |
-| `trigger(F)(arg)`, `trigger(id).m(arg)` | send, and hear nothing back |
-| `emit(v)` | yield an element of my `yields` to my caller (or parent) |
+| `trigger.<call>(argument, to?)` | send to a call, and hear nothing back |
+| `emit(v)` | emit an element of my `emits` to my caller (or parent) |
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
 | `enter(mode, argument, to?)` | switch to a mode |
-| `emitFor(h, v)` | yield an element on another invocation I serve |
+| `emitFor(h, v)` | emit an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
 | `interrupt(h)` | interrupt one I made (it goes: no `response`) or serve |
 | `park()` | (a one-turn method) keep my invocation open past the turn |
@@ -118,8 +118,18 @@ Their laws:
 - A request to a `one` slot holding an open call, or under a `Call.many`
   key that holds one, replaces it: the earlier call is interrupted (its
   callee hears so, if it was sent) and its `response` does not run.
-- `trigger(F)` needs `F` declared under `calls`; `trigger(id)` needs no
-  declaration. Nothing comes back from a trigger.
+- `trigger.<call>` names a key of `calls`, and takes exactly the calls
+  `request.<call>` takes (a `Call.one` or `Call.many` of a function, a
+  method or `Actor.create(D)`, surely there, not linked, of one
+  definition; not a mode), with the same argument and, for a method, its
+  actor's id; it takes no `{ key }`. A trigger to an undeclared call is
+  a compile error: declare it, so the actor's requirements are known.
+- A trigger sends the definition its call holds, so what the types check
+  is what the run time sends; a call typed as a union of signatures sends
+  the one it holds, its argument fitting every member.
+- Nothing comes back from a trigger: no `response` or `emitted` handler
+  runs for it, and it takes no place in its call (`calls.<call>` is
+  unchanged; a `Call.one` with an open request may still be triggered).
 - `enter` removes the mode before, and its `response` does not run.
 - `park()` keeps an invocation open exactly as `Method.implement(m)({})`
   would hold it. Parking and ending one invocation in one turn is a

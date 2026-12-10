@@ -48,7 +48,7 @@ export const genericDefinition = () => {
   return layer
 }
 
-// 2. Two definitions of one name that differ only in whether a method declares an `error`, `yields` or
+// 2. Two definitions of one name that differ only in whether a method declares an `error`, `emits` or
 //    `receives` are assignable to each other (both ways). `ActorDefinitionBase<N, C, M>` keeps the spec `M` as its
 //    type argument and reaches the signatures' parts only through `MethodsOf<N, M>` (`Part<…>` conditionals),
 //    so TypeScript's variance shortcut on `M` relates them (pass 5 fixed this for evidence, through `Meaning`,

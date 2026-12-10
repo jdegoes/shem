@@ -27,7 +27,7 @@ const sender = Actor.implement(Sender)({
       state: Schema.Number,
       calls: { take: Call.one(Sink.methods.take) },
       on: {
-        start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.take(state, Actor.idFor(Sink)())] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.take(argument, Actor.idFor(Sink)())] }),
         response: { take: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
@@ -42,7 +42,7 @@ const worker = Actor.implement(Worker)({
     go: Method.implement(Worker.methods.go)({
       state: Schema.Number,
       calls: { f: Call.one(Slow) },
-      on: { start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.f(state)] } }, response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
+      on: { start: ({ argument, request }) => ({ state: argument, do: [request.f(argument)] }), response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })
@@ -52,7 +52,7 @@ const front = Actor.implement(Front)({
     go: Method.implement(Front.methods.go)({
       state: Schema.Number,
       calls: { w: Call.one(Worker.methods.go) },
-      on: { start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.w(state, Actor.idFor(Worker)())] } }, response: { w: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
+      on: { start: ({ argument, request }) => ({ state: argument, do: [request.w(argument, Actor.idFor(Worker)())] }), response: { w: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })

@@ -30,7 +30,7 @@ const harnessMake74 = {
 const Plus74 = Actor.define("plus74", {
   make: harnessMake74,
   methods: {
-    prompt: { argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, yields: Harness.Event, result: Harness.Reply, error: Harness.Failure },
+    prompt: { argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, emits: Harness.Event, result: Harness.Reply, error: Harness.Failure },
     steer: { argument: { text: Schema.String } },
     compact: { result: Schema.String, error: Schema.Literal("model failed") },
     interrupt: {},
@@ -41,7 +41,7 @@ const Plus74 = Actor.define("plus74", {
 const Narrow74 = Actor.define("narrow74", {
   make: harnessMake74,
   methods: {
-    prompt: { argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, yields: Harness.Event, result: Harness.Reply, error: Harness.Failure },
+    prompt: { argument: { text: Schema.String, result: Schema.optional(Schema.Json) }, emits: Harness.Event, result: Harness.Reply, error: Harness.Failure },
     steer: { argument: { text: Schema.String } },
     compact: { result: Schema.Literal("ok"), error: Schema.Literal("model failed") },
     interrupt: {},
@@ -76,8 +76,8 @@ export const harnessAsAnyDefinition74 = () => {
 
 // 3. An invocation child without a `state` holds its argument as its state (`compile` gives it the argument's
 //    Schema and `init: (a) => a`), as `on.start` sees it; `startWith` is typed with `V0<ST>`, which is `null`.
-const Watch74 = Fn.define("watch74", { argument: { q: Schema.String }, yields: Schema.String })
-const Feeder74 = Actor.define("feeder74", { methods: { run: { argument: { q: Schema.String }, yields: Schema.String } } })
+const Watch74 = Fn.define("watch74", { argument: { q: Schema.String }, emits: Schema.String })
+const Feeder74 = Actor.define("feeder74", { methods: { run: { argument: { q: Schema.String }, emits: Schema.String } } })
 export const startWithSeesArgument74 = () =>
   Actor.implement(Feeder74)({
     methods: {
@@ -99,7 +99,7 @@ export const stoppingAfterLinkedEnd74 = () =>
       run: Method.implement(Feeder74.methods.run)({
         state: Schema.String,
         calls: { feed: Call.linked(Watch74) },
-        startWith: { feed: (argument) => ((q) => ({ q }))((({ q }) => q)(argument)) },
+        startWith: { feed: (argument) => ({ q: argument.q }) },
         on: { start: ({ argument: { q } }) => ({ state: q }),
           stop: ({ calls, reason, emit }) => reason.kind !== "child" ? [] : [
             // @ts-expect-error the linked child that ended (the cause names it) is gone: no handle here

@@ -18,7 +18,7 @@ const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded"
 // ---------------------------------------------------------------- ADV36-1
 const Thr1 = Actor.define("thr361", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const thr1 = Actor.implement(Thr1)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
-  on: { start: ({ argument }) => ({ state: ((): number => { throw new Error("no") })() }) } })
+  on: { start: () => { throw new Error("no") } } })
 const Maker1 = Actor.define("maker361", { methods: { make: { result: Schema.String } } })
 const maker1 = Actor.implement(Maker1)({
   methods: {

@@ -13,7 +13,7 @@ import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 //    guide's approval pattern then builds only for a literal actor name
 //    (`succeedFor(caller, v)` on the invocation's own handle builds).
 const approvalSpec31 = { methods: {
-  approve: { argument: { what: Schema.String }, result: Schema.Boolean, error: Schema.String, yields: Schema.Number },
+  approve: { argument: { what: Schema.String }, result: Schema.Boolean, error: Schema.String, emits: Schema.Number },
   decide: { argument: { yes: Schema.Boolean } } } } as const
 export const approverNamed = <const N extends `approver31.${string}`>(name: N) => {
   const A = Actor.define(name, approvalSpec31)

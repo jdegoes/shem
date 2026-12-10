@@ -31,7 +31,7 @@ const crash1 = Actor.implement(Crash1)({
     go: Method.implement(Crash1.methods.go)({
       state: Schema.Number, calls: { p: Call.one(Echo1) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(1)] } },
+        start: ({ request }) => ({ state: 0, do: [request.p(1)] }),
         response: { p: () => { throw new Error("bang") } }
       }
     }),
@@ -66,7 +66,7 @@ const caller2 = Actor.implement(Caller2)({
     go: Method.implement(Caller2.methods.go)({
       state: Schema.Number, calls: { p: Call.one(Tgt2.methods.ping) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(undefined, ghost)] } },
+        start: ({ request }) => ({ state: 0, do: [request.p(undefined, ghost)] }),
         response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
       }
     })
@@ -84,7 +84,7 @@ const adv252 = check("ADV25-2 TestRuntime: an actor's request to a never-created
 }) as never)
 
 // ---------------------------------------------------------------- ADV25-3
-// An actor for an argument whose `init` throws: TestRuntime's `start` calls
+// An actor for an argument whose `on.start` throws: TestRuntime's `start` calls
 // `impl.init` unguarded, reached from `calleeOf` -> `ensure` inside `process`'s
 // outputs loop, outside its try: the exception escapes `run()` after the
 // caller's turn committed, and the rest of the queue is not delivered.
@@ -92,7 +92,7 @@ const adv252 = check("ADV25-2 TestRuntime: an actor's request to a never-created
 const Bad3 = Actor.define("bad253", { make: { n: Schema.Number }, methods: { ping: { result: Schema.Number } } })
 const bad3 = Actor.implement(Bad3)({
   state: Schema.Number, methods: { ping: ({ state, succeed }) => [succeed(state)] },
-  on: { start: ({ argument }) => ({ state: (({ n }) => { if (n < 0) throw new Error("negative"); return n })(argument) }) }
+  on: { start: ({ argument }) => { if (argument.n < 0) throw new Error("negative"); return { state: argument.n } } }
 })
 const Caller3 = Actor.define("caller253", { methods: { go: { result: Schema.String } } })
 const caller3 = Actor.implement(Caller3)({
@@ -100,7 +100,7 @@ const caller3 = Actor.implement(Caller3)({
     go: Method.implement(Caller3.methods.go)({
       state: Schema.Number, calls: { p: Call.one(Bad3.methods.ping) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(undefined, Actor.idFor(Bad3)({ n: -1 }))] } },
+        start: ({ request }) => ({ state: 0, do: [request.p(undefined, Actor.idFor(Bad3)({ n: -1 }))] }),
         response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
       }
     })
@@ -129,7 +129,7 @@ const caller4 = Actor.implement(Caller4)({
     go: Method.implement(Caller4.methods.go)({
       state: Schema.Number, calls: { p: Call.one(Thrower4) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(1)] } },
+        start: ({ request }) => ({ state: 0, do: [request.p(1)] }),
         response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
       }
     })
@@ -152,13 +152,13 @@ const adv254 = check("ADV25-4 TestRuntime: a function stand-in that throws (a de
 // changes nothing and is a defect, and the invocation it belongs to ends as
 // interrupted". Providers encode every element when the turn is planned
 // (`ActorHost.elementOn`, inside `turnOnce`'s try); TestRuntime's `process` passes
-// an element (`Send` from `outputs`) raw: `emit(1.5)` on `yields: Schema.Int`
+// an element (`Send` from `outputs`) raw: `emit(1.5)` on `emits: Schema.Int`
 // reaches the client and the invocation succeeds.
-const Strm5 = Actor.define("strm255", { methods: { go: { yields: Schema.Int, result: Schema.Number } } })
+const Strm5 = Actor.define("strm255", { methods: { go: { emits: Schema.Int, result: Schema.Number } } })
 const strm5 = Actor.implement(Strm5)({
-  methods: { go: Method.implement(Strm5.methods.go)({ state: Schema.Number, on: { start: ({ argument, emit, succeed }) => { const state = (() => 0)(); return { state, do: [emit(1.5), succeed(2)] } } } }) }
+  methods: { go: Method.implement(Strm5.methods.go)({ state: Schema.Number, on: { start: ({ emit, succeed }) => ({ state: 0, do: [emit(1.5), succeed(2)] }) } }) }
 })
-const adv255 = check("ADV25-5 TestRuntime: an element that does not encode (emit(1.5) on yields Schema.Int) is a defect and its invocation ends interrupted, as on memory", Effect.gen(function* () {
+const adv255 = check("ADV25-5 TestRuntime: an element that does not encode (emit(1.5) on emits Schema.Int) is a defect and its invocation ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const c = Actor.client(Strm5)()
     const e = yield* Effect.exit(Effect.timeout(Ch.runCollect(c.go()), "1 second")); return interrupted(e as never)
@@ -179,7 +179,7 @@ const caller6 = Actor.implement(Caller6)({
   methods: {
     go: Method.implement(Caller6.methods.go)({
       state: Schema.Number, calls: { p: Call.one(Int6) },
-      on: { start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(1.5)] } }, response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `got ${response.value}` : "not ok")] } }
+      on: { start: ({ request }) => ({ state: 0, do: [request.p(1.5)] }), response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `got ${response.value}` : "not ok")] } }
     })
   }
 })

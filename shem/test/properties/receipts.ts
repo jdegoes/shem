@@ -35,8 +35,8 @@ const R = Actor.define("prrec", {
   methods: {
     one: { argument: { by: Schema.Number }, result: Schema.Number },
     later: { result: Schema.Number },
-    timed: { yields: Schema.Number },
-    burst: { yields: Schema.Number },
+    timed: { emits: Schema.Number },
+    burst: { emits: Schema.Number },
     total: { result: Schema.Number }
   }
 })

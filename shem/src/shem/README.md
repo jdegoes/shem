@@ -47,14 +47,14 @@ const Counter = Actor.define("counter", {
   methods: {
     next: { result: Schema.Number },          // no argument: next()
     add: { argument: { by: Schema.Number } }, // void result
-    watch: { yields: Schema.Number }          // streams to the caller
+    watch: { emits: Schema.Number }          // streams to the caller
   }
 })
 ```
 
 A signature has `argument` (a Schema, named fields, or omitted for none),
 and optionally `result` (default: void), `error` (default: cannot fail),
-`yields` (elements to the caller), `receives` (elements from the caller)
+`emits` (elements to the caller), `receives` (elements from the caller)
 and `description`; a part is void or never as its type reads, however its
 Schema spells it (a union with `Schema.Never`, a suspension). A
 misspelled key is a compile error. An actor's
@@ -132,7 +132,7 @@ implementation: `Fn.implement` for a function, `Actor.implement` for an
 actor, `Method.implement` for a method that lasts many turns.
 
 A function implementation returns an Effect, or a Channel if the
-function streams; it is a Layer. A function that yields returns a Channel
+function streams; it is a Layer. A function that emits returns a Channel
 of its elements; one that receives reads what its caller sends. A caller
 sends no end of input, so a receiving callee decides when it has heard
 enough (here, at a 0); `Fn.fold` is the common case, any Channel the
@@ -140,7 +140,7 @@ general one:
 
 ```ts
 const Upto = Fn.define("upto",
-  { argument: { to: Schema.Number }, yields: Schema.Number })
+  { argument: { to: Schema.Number }, emits: Schema.Number })
 const upto = Fn.implement(Upto)(({ to }) =>
   Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
 const Sum = Fn.define("sum", { receives: Schema.Number, result: Schema.Number })
@@ -221,10 +221,10 @@ const program = Effect.gen(function* () {
   result, error or element that does not, local implementation or remote.
   A `triggerAt` at an Invalid Date is a defect too.
 - A client has one call per method: an `Effect<result, error, R>`, or a
-  `Channel` of its yields, error, result and receives (its environment
+  `Channel` of its emits, error, result and receives (its environment
   `R`, the seventh parameter) if the method streams; `R` is what the call
   requires. Calls
-  that are one value also have `trigger` and `triggerAt`. A `yields` or
+  that are one value also have `trigger` and `triggerAt`. A `emits` or
   `receives` typed never streams nothing: `Schema.Never`, an empty union
   or enum, a template with a part that is never, or a suspension of one
   (the limit: a `Schema.declare` typed
@@ -325,9 +325,10 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
   begins, naming it).
 - Type calls with a type alias, not an `interface`: an interface has
   no index signature, so the types refuse it, though the run time reads
-  both alike. `request.<call>` starts a call only when it is surely
-  there: one optional or linked, or one member of a call typed as a
-  union, is triggered (it is a requirement all the same).
+  both alike. `request.<call>` and `trigger.<call>` take a call only
+  when it is surely there: one optional or linked, or one member of a
+  call typed as a union, is neither requested nor triggered (it is a
+  requirement all the same).
 - Records joined by `Object.assign` should not hold one key twice:
   TypeScript types the join as their intersection, which reads such a
   key as both calls, while the run time holds one. Where the two
@@ -955,24 +956,25 @@ The context also has `state`, `calls` (handles of my open calls),
 (actor: handles of my open invocations, by method), `caller` (a method's
 machine: my handle on the caller), `callee` (a handled call: my handle on
 the callee), `provided` (what my ancestors provide), `self` (my actor's
-id), `request` (`request.<call>(argument)`), `trigger`, and the
-operations. A `Call.many` slot's handles and each method's `serving` are
-records keyed by invocation id: a handle read by a key that is not there
-is undefined, though TypeScript types an index signature's read as
-present, so check one read by a key before using it.
+id), `request` (`request.<call>(argument)`), `trigger`
+(`trigger.<call>(argument)`), and the operations. A `Call.many` slot's
+handles and each method's `serving` are records keyed by invocation id: a
+handle read by a key that is not there is undefined, though TypeScript
+types an index signature's read as present, so check one read by a key
+before using it.
 
 ## Operations
 
 | Operation | Effect |
 | --- | --- |
 | `request.<call>(argument, to?, { key }?)` | start a call (`to`: actor id) |
-| `trigger(F)(arg)`, `trigger(id).m(arg)` | send, and hear nothing back |
-| `emit(v)` | yield an element of my `yields` to my caller (or parent) |
+| `trigger.<call>(argument, to?)` | send to a call, and hear nothing back |
+| `emit(v)` | emit an element of my `emits` to my caller (or parent) |
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
 | `enter(mode, argument, to?)` | switch to a mode |
-| `emitFor(h, v)` | yield an element on another invocation I serve |
+| `emitFor(h, v)` | emit an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
 | `interrupt(h)` | interrupt one I made (it goes: no `response`) or serve |
 | `park()` | (a one-turn method) keep my invocation open past the turn |
@@ -1042,11 +1044,15 @@ const desk = Actor.implement(Desk)({
 ## Requests inside actors
 
 ```ts
-calls: { wait: Call.one(Clock.methods.wait), price: Call.one(Price) },
+calls: {
+  wait: Call.one(Clock.methods.wait), note: Call.one(Clock.methods.note),
+  price: Call.one(Price)
+},
 on: {
   start: ({ request, trigger }) => [
     request.wait(undefined, clockId),            // response: response.wait
-    trigger(clockId).note({ text: "hi" })        // fire and forget
+    trigger.note({ text: "hi" }, clockId),       // fire and forget
+    trigger.price({ item: "milk" })              // a function's, likewise
   ],
   response: { wait: ({ request }) => [request.price({ item: "tea" })] }
 }
@@ -1054,11 +1060,38 @@ on: {
 
 `request.<call>` starts the call declared under that name; a method's
 call names its actor (`to`), and a `Call.many`'s takes `{ key }`.
-`trigger(id)` gives the actor's methods (typed from its definition when
-the id carries it, as ids from `Actor.idFor`, `Actor.create` and
-`Actor.idSchema` do), `trigger(F)` a function, which must still be
-declared under `calls` (so the actor's requirements are known); a
-trigger sends its request and nothing comes back.
+`trigger.<call>` sends to the call declared under that name and hears
+nothing back: a trigger names its call, as a request does (decision
+380). The name fixes both what the types check (the call's signature,
+and the actor's requirements, which read every call) and what the run
+time sends (the definition that call holds, which is what the host
+registers), so the two cannot disagree. (A trigger by definition,
+`trigger(F)`, was checked by F's type alone: two definitions of one
+union type passed for each other, and the run time sent to a function
+no call declared, which no host had registered.) To trigger something,
+declare it, as `note` and `price` above; to trigger one of the actor's
+own methods, declare it too and pass `self`:
+
+```ts
+calls: { again: Call.one(Spin.methods.kick) },
+methods: { kick: ({ self, trigger }) => [trigger.again(undefined, self)] }
+```
+
+The laws of `trigger.<call>`:
+
+- it takes the calls `request.<call>` takes (a `Call.one` or `Call.many`
+  of a function, a method or `Actor.create(D)`, surely there, not linked,
+  of one definition; not a mode), with the same argument and, for a
+  method, its actor's id; no `{ key }`, as nothing comes back to match;
+- it sends the definition its call holds: a call typed as a union of
+  signatures (`Fn.Fn<A | B>`) sends the one it holds, its argument fitting
+  every member;
+- nothing comes back: no `response` or `emitted` handler runs for it, and
+  it takes no place in its call (`calls.<call>` is unchanged, and a
+  `Call.one` with an open request may still be triggered);
+- what it reaches is declared, so a triggered function is a requirement
+  and a triggered method's actor type is among `Actor.permissions`.
+
 Shem's one consistency guarantee is per actor: an actor runs one turn at
 a time over its own state, so that state is consistent. Shem keeps no
 order between messages: requests in flight at once, triggers and
@@ -1071,11 +1104,9 @@ element that arrives after its end is dropped, on every provider (no
 handler runs for it after `response`, and nothing of it is kept). Where
 order matters, let the receiver's state say what comes next, or await one
 call before making the next.
-A triggered request's argument is encoded through its Schema when the client knows
-it: `trigger(F)`, or an id of an actor type this process defined (from
-`Actor.idFor`, state, an argument or a creation alike). Otherwise it goes
-as plain JSON, so keep such arguments JSON-shaped. One that does not
-encode is a defect, and only that request is dropped.
+A triggered request's argument is encoded through the Schema of the
+definition its call holds. One that does not encode is a defect, and
+only that request is dropped.
 Creating is a call too: `Call.one(Actor.create(Counter))`. A request to
 a `one` slot holding an open call, or under a `Call.many` key that holds
 one, replaces it: the earlier call is interrupted (its callee hears so,
@@ -1187,8 +1218,8 @@ Every type is inferred from values. The compiler rejects:
 - hosting two implementations of one actor type (the second would never
   run; a different definition under a hosted name is also refused when
   the Layer is built);
-- a request to a call that is not declared (`request.<call>` names a
-  key of `calls`), or a function triggered that no call declares;
+- a request or a trigger to a call that is not declared
+  (`request.<call>` and `trigger.<call>` name a key of `calls`);
 - a provider's `host` (Cloudflare, Golem) whose actors call a function
   its `functions` Layer does not implement, or (Cloudflare, where every
   actor type is hosted together) create or call an actor type it does not
@@ -1214,10 +1245,9 @@ Every type is inferred from values. The compiler rejects:
   `Schema.Codec<A, I>` (no services, value type `A`);
 - a function given where an actor's method is expected, or a method where
   a function is (`Fn.implement`, `Fn.client`, `Http.handler`, `Actor.tool`);
-- `trigger(id)` with an id whose actor type is unknown (`ActorId<string>`,
-  or `self` below the actor itself: a method's machine's names its
-  actor's type, so a call's `to` takes it, but not the definition): it
-  offers no methods;
+- a trigger to a method whose `to` names another actor type, or none the
+  types know (`ActorId<string>`, as a handled call's or a mode's `self`;
+  a method's machine's `self` names its actor's type, so it is taken);
 - a `state` that is not a Schema, a `state` Schema without an `on.start`
   that gives the first state (unless null is one of its values: the state
   is null until a handler sets one), and a state answered by a machine
@@ -1249,10 +1279,8 @@ used, with one limit: TypeScript cannot tell whether a name constrained
 only as `string` is another name in the list, so the duplicate checks
 (an actor type hosted twice, a tool name used twice) do not reduce.
 Constrain such a name to a pattern of its own (`` `reviewer.${string}`
-``) and they do. And in a helper, `trigger(id)` offers the methods of an id
-typed with its definition (`Actor.Id<N, typeof D>`); one without it
-offers those its calls declare for the helper's generic name, which
-TypeScript cannot decide (`request.<call>` works either way). A helper
+``) and they do. In a helper, `request.<call>` and `trigger.<call>`
+name their call, so a generic name does not hide it. A helper
 generic over a whole signature (`<Sg extends Fn.Signature>(f: Fn.Fn<Sg>,
 …)`) takes a request's arguments as `...args: Fn.CallArgs<Sg>` and
 passes them on (`request.s(...args)`, or `enter` of a mode that is a
@@ -1304,18 +1332,19 @@ argument: C)`) to pass a constructor argument.
 A call typed as a union (`c ? Call.one(G) : Call.many(G)`), or an
 optional one, is read member by member: a `startWith` must fit every
 linked member, `response` handles any unlinked one, and handlers see
-every member's handle. `request` and `enter` take a call only when it is
-surely one call awaiting requests: not optional, never linked, and its
-members one definition (`Call.one(c ? G : H)` is not).
+every member's handle. `request`, `trigger` and `enter` take a call only
+when it is surely one call awaiting requests: not optional, never linked,
+and its members one definition (`Call.one(c ? G : H)` is not).
 
 TypeScript prints the whole type it was checking, so an error can run to
 hundreds of characters; its last lines say what is wrong:
 
 - `"sell" is not assignable to type "buy"`: a `Method.implement` built
   for another method.
-- `NotInCalls<"price">`: declare the function in `calls` (to trigger it).
-- `Property 'price' does not exist on type 'Requests<…>'`: declare the
-  call in `calls`, or `trigger` the request.
+- `Property 'price' does not exist on type 'Requests<…>'` (or
+  `'Triggers<…>'`): declare the call in `calls`, surely there, not
+  linked, of one definition (a trigger names its call, as a request
+  does).
 - `modes: x is also a call's name`: give the mode another name.
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
@@ -1337,7 +1366,12 @@ signature); key it by `string`, or by its literal keys.
 take `decide` (returning a decision with a `decision` Schema), `evolve`
 and `outputs`. The handler API compiles to it: its decision is a `HandlerRun`
 (the handler and the input), whose codec is derived from Schemas the
-actor already has.
+actor already has. Its outputs reach other nodes by definition,
+`request(F)(argument)` and `request(id).m(argument)`; a request no child
+awaits is sent with `.trigger()`. A function so triggered must be
+declared by a call that holds that one definition for sure, and F's own
+type must not be a union (decision 380): a call typed as a union holds
+one member at run time, which may not be F.
 
 ## Names
 

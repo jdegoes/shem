@@ -28,8 +28,8 @@ const parts = {
 }
 const adv1 = check("ADV68-1 a part typed never by a union naming the same never member twice is no stream: its call answers one value", Effect.gen(function* () {
   const got: Record<string, unknown> = {}
-  for (const [k, yields] of Object.entries(parts)) {
-    const D: any = Fn.define(`adv681${k}`, { result: Schema.Number, yields: yields as Schema.Codec<unknown> })
+  for (const [k, emits] of Object.entries(parts)) {
+    const D: any = Fn.define(`adv681${k}`, { result: Schema.Number, emits: emits as Schema.Codec<unknown> })
     const impl = (Fn.implement as any)(D)(() => Effect.succeed(1)) as Layer.Layer<never>
     got[k] = yield* (Effect.gen(function* () {
       const c: any = Fn.client(D as any)
@@ -48,7 +48,7 @@ const adv1 = check("ADV68-1 a part typed never by a union naming the same never 
 // (defined as the module loads, as an application defines it: the Schemas below are not yet initialized)
 const defined = (() => {
   try {
-    Fn.define("adv682y", { result: Schema.Number, yields: Schema.suspend((): Schema.Codec<number> => LaterYield) })
+    Fn.define("adv682y", { result: Schema.Number, emits: Schema.suspend((): Schema.Codec<number> => LaterYield) })
     Fn.define("adv682e", { result: Schema.Number, error: Schema.suspend((): Schema.Codec<string> => LaterError) })
     return "defined"
   } catch (e) { return `threw: ${e instanceof Error ? e.message : String(e)}` }

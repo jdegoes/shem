@@ -76,7 +76,7 @@ const adv4 = Effect.sync(() => {
 // ---------------------------------------------------------------- ADV96-5
 // ADV96-1 names actors too: an argument id is the constructor argument's JSON (`toJson`), so with a nested union as
 // `make`, the distinct arguments `{ b: "x" }` and `{}` are one actor (both keys `arg:{}`), and the `{ b: "x" }`
-// actor's init receives `{}`.
+// actor's `on.start` receives `{}`.
 const K = Actor.define("adv96key", { make: nested, methods: { who: { result: Schema.String }, bump: { result: Schema.Number } } })
 const k = Actor.implement(K)({
   state: Schema.Struct({ who: Schema.String, n: Schema.Number }), methods: {

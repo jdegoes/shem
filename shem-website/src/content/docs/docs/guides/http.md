@@ -61,7 +61,7 @@ receives elements.
 
 ## Streaming
 
-A method that yields answers with NDJSON: one line per element as it is
+A method that emits answers with NDJSON: one line per element as it is
 yielded, `{ "element": ... }`, then one line for the end, such as
 `{ "result": ... }` or `{ "error": ... }`.
 

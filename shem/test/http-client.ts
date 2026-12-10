@@ -23,7 +23,7 @@ const counter = Actor.implement(Counter)({
   },
   on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
-const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String }, hang: { result: Schema.Number }, drip: { yields: Schema.Number }, open: { result: Schema.Number } } })
+const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String }, hang: { result: Schema.Number }, drip: { emits: Schema.Number }, open: { result: Schema.Number } } })
 const ticker = Actor.implement(Ticker)({
   methods: {
     count: Method.implement(Ticker.methods.count)({ on: { start: ({ argument: state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }),
@@ -34,7 +34,7 @@ const ticker = Actor.implement(Ticker)({
 })
 const Price = Fn.define("price", { argument: { item: Schema.String }, result: Schema.Number, error: Schema.Literal("unknown item") })
 const price = Fn.implement(Price)(({ item }) => item === "tea" ? Effect.succeed(3) : Effect.fail("unknown item" as const))
-const Upto = Fn.define("upto", { argument: { to: Schema.Number }, yields: Schema.Number })
+const Upto = Fn.define("upto", { argument: { to: Schema.Number }, emits: Schema.Number })
 const upto = Fn.implement(Upto)(({ to }) => Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
 const keys: Array<string | null> = []
 

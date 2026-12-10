@@ -23,14 +23,14 @@ const seen = Actor.implement(Seen)({
 })
 const Leaf = Actor.define("leaf24cf", { make: { n: Schema.Number }, methods: { n: { result: Schema.Number } } })
 const leaf = Actor.implement(Leaf)({
-  state: Schema.Number,
-  on: { start: ({ argument, request, trigger }) => { const state = (({ n }) => n)(argument); return { state, do: [trigger(Actor.idFor(Seen)()).saw(state)] } } },
+  state: Schema.Number, calls: { saw: Call.one(Seen.methods.saw) },
+  on: { start: ({ argument, trigger }) => ({ state: argument.n, do: [trigger.saw(argument.n, Actor.idFor(Seen)())] }) },
   methods: { n: ({ state, succeed }) => [succeed(state)] }
 })
 const Maker = Actor.define("maker24cf", { methods: { make: { argument: Schema.Number } } })
 const maker = Actor.implement(Maker)({
   calls: { c: Call.one(Actor.create(Leaf)) },
-  methods: { make: ({ argument, request, trigger }) => [trigger(Actor.create(Leaf))({ n: argument })] }
+  methods: { make: ({ argument, request, trigger }) => [trigger.c({ n: argument })] }
 })
 const { ShemActor, worker } = host({ actors: [maker, leaf, seen] })
 export { ShemActor }

@@ -53,7 +53,7 @@ const program = Effect.gen(function* () {
   // "toTransform(...) is not a function".)
   yield* check("Policy.retry refuses a schedule that is none, and a call that streams, saying why", Effect.gen(function* () {
     refuses(() => Policy.retry(3 as never), "Policy.retry", "Schedule")
-    const S = Fn.define("adv109s", { yields: Schema.Number, result: Schema.Number })
+    const S = Fn.define("adv109s", { emits: Schema.Number, result: Schema.Number })
     const s = Fn.implement(S)(() => Ch.succeed(1) as never)
     const m = yield* Effect.suspend(() => { const c = Fn.client(S); return Effect.sync(() => threw(() => Policy.retry(Schedule.recurs(1))(c() as never))) }).pipe(Effect.provide(Layer.provideMerge(s, ShemProvider.memory)))
     assert.ok(m?.includes("streams"), `a stream: ${m}`)

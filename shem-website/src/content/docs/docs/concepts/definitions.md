@@ -29,7 +29,7 @@ const Counter = Actor.define("counter", {
   methods: {
     next: { result: Schema.Number },          // no argument: next()
     add: { argument: { by: Schema.Number } }, // void result
-    watch: { yields: Schema.Number }          // streams to the caller
+    watch: { emits: Schema.Number }          // streams to the caller
   }
 })
 ```
@@ -44,7 +44,7 @@ the argument is optional:
 | `argument` | The starting value: a Schema or named fields | No argument |
 | `result` | The value it ends with on success | Void |
 | `error` | The value it ends with on failure | Cannot fail |
-| `yields` | Elements streamed to the caller | Streams nothing out |
+| `emits` | Elements streamed to the caller | Streams nothing out |
 | `receives` | Elements streamed from the caller | Streams nothing in |
 | `description` | Text for people, tools and models | None |
 

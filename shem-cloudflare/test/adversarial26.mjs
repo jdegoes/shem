@@ -17,7 +17,7 @@ import { host } from "./shem-cloudflare.js"
 // ActorHost.elementOn (shem host.ts) looks in outgoing first: the callee's emit is encoded through the
 // request's receives Schema (Never), the turn crashes ("Expected never"), and the self-call ends
 // interrupted, so done.p sees no result and the caller gets [-1] instead of [1,2,3].
-const Self = Actor.define("self26cf", { methods: { nums: { yields: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
+const Self = Actor.define("self26cf", { methods: { nums: { emits: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
 const self = Actor.implement(Self)({
   methods: {
     nums: Method.implement(Self.methods.nums)({ on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
@@ -25,7 +25,7 @@ const self = Actor.implement(Self)({
       state: Schema.Array(Schema.Number),
       calls: { p: Call.one(Self.methods.nums) },
       on: {
-        start: ({ argument, request, self }) => { const state = (() => [])(argument); return { state, do: [request.p(undefined, self)] } },
+        start: ({ request, self }) => ({ state: [], do: [request.p(undefined, self)] }),
         emitted: { p: ({ state, element }) => ({ state: [...state, element], do: [] }) },
         response: { p: ({ state, response, succeed }) => [succeed([...state, Exit.isSuccess(response) ? response.value : -1])] }
       }
@@ -57,7 +57,7 @@ const post = async (path, body) => {
 }
 
 try {
-  await check("ADV26-CF1 a streaming method an actor calls on itself yields its elements to the calling node", async () => {
+  await check("ADV26-CF1 a streaming method an actor calls on itself emits its elements to the calling node", async () => {
     const r = await post(`/self26cf/${encodeURIComponent("arg:")}/go`)
     assert.deepEqual({ status: r.status, text: r.text }, { status: 200, text: "[1,2,3]" })
   })

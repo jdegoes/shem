@@ -17,7 +17,7 @@ const outcome = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? e.value 
 
 // ---------------------------------------------------------------- ADV31-1
 // An actor creates an actor that is refused at its start (its initial state does not encode, decision 212;
-// the same for an `init` that throws). On every provider the host completes a creation itself, at once
+// the same for an `on.start` that throws). On every provider the host completes a creation itself, at once
 // (`ActorHost.begin`: the init wire goes out and the request ends with the new id), so the creator's
 // `done` hears ok; TestRuntime starts the created actor synchronously (`Runtime.begin` -> `make`) and ends
 // the creation interrupted instead: the creator takes the other branch.

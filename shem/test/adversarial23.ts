@@ -113,7 +113,7 @@ const Starter = Actor.define("starter234", { methods: { starts: { result: Schema
 const Ping = Fn.define("ping234", { result: Schema.Number })
 const starter = Actor.implement(Starter)({
   state: Schema.Number, calls: { p: Call.one(Ping) },
-  on: { start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p()] } }, response: { p: ({ state, response }) => ({ state: state + (Exit.isSuccess(response) ? response.value : 100) }) } },
+  on: { start: ({ request }) => ({ state: 0, do: [request.p()] }), response: { p: ({ state, response }) => ({ state: state + (Exit.isSuccess(response) ? response.value : 100) }) } },
   methods: { starts: ({ state, succeed }) => [succeed(state)] }
 })
 const adv234 = check("ADV23-4 TestRuntime runs an actor's on.start, as every provider does", Effect.gen(function* () {

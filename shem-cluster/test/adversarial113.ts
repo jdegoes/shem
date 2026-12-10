@@ -17,7 +17,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 const LATER = 1500 // well past the poke that arms the refusal, so the sender's timer turn is always the refused one
-const E = Actor.define("adv113ce", { methods: { watch: { yields: Schema.Number }, poke: { result: Schema.Number } } })
+const E = Actor.define("adv113ce", { methods: { watch: { emits: Schema.Number }, poke: { result: Schema.Number } } })
 const e = Actor.implement(E)({
   methods: {
     watch: Method.implement(E.methods.watch)({
@@ -33,7 +33,7 @@ const r = Actor.implement(R)({
     go: Method.implement(R.methods.go)({
       state: Schema.Number, calls: { s: Call.one(E.methods.watch) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.s(undefined, Actor.idFor(E)())] } },
+        start: ({ request }) => ({ state: 0, do: [request.s(undefined, Actor.idFor(E)())] }),
         emitted: { s: ({ state, element }) => ({ state: state + element }) },
         response: { s: ({ state, response, succeed }) => Exit.isSuccess(response) ? [succeed(state)] : [] }
       }

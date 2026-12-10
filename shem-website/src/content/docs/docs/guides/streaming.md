@@ -1,10 +1,10 @@
 ---
 title: Streaming
-description: Functions and methods that yield elements to their caller or receive elements from it, written and called as Effect Channels.
+description: Functions and methods that emit elements to their caller or receive elements from it, written and called as Effect Channels.
 ---
 
 An invocation carries one argument and one end, but it may also carry
-**elements** in between: values it **yields** to its caller, or values it
+**elements** in between: values it **emits** to its caller, or values it
 **receives** from it. This page shows how to declare streaming functions,
 implement them as Channels, and run them from a program.
 
@@ -14,7 +14,7 @@ import * as Ch from "effect/Channel"
 import { Fn } from "shem"
 
 const Upto = Fn.define("upto",
-  { argument: { to: Schema.Number }, yields: Schema.Number })
+  { argument: { to: Schema.Number }, emits: Schema.Number })
 const upto = Fn.implement(Upto)(({ to }) =>
   Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
 
@@ -29,20 +29,20 @@ A signature declares streams with two optional parts:
 
 | Part | Meaning |
 | --- | --- |
-| `yields` | elements the callee sends to its caller before it ends |
+| `emits` | elements the callee sends to its caller before it ends |
 | `receives` | elements the caller sends to the callee while it runs |
 
 Both are Schemas, like `argument`, `result` and `error`. A signature may
 have either, both, or neither. The end is still exactly one result, error
 or interruption; elements come before it.
 
-A `yields` or `receives` typed never, such as `Schema.Never` or an empty
+A `emits` or `receives` typed never, such as `Schema.Never` or an empty
 union, streams nothing, and the call is an ordinary Effect.
 
 ## Implementing a stream
 
 A function implementation returns an Effect when it answers one value, and
-a **Channel** when it streams. A function that yields returns a Channel of
+a **Channel** when it streams. A function that emits returns a Channel of
 its elements; the Channel's end is the invocation's result. In the example
 above, `upto` emits `1` to `to` and ends.
 
@@ -57,7 +57,7 @@ the invocation. Any Channel works for the general case.
 ## Calling a stream
 
 A client gives one call per function or method. A call that streams is a
-`Channel<yields, error, result, receives>`, not an Effect. Run it with the
+`Channel<emits, error, result, receives>`, not an Effect. Run it with the
 functions in `effect/Channel`:
 
 ```ts
@@ -82,7 +82,7 @@ yield* Ch.runForEach(Actor.client(Counter)({ start: 0 }).watch(),
 
 ## Streaming methods
 
-Actor methods stream the same way. A method with `yields` is called as a
+Actor methods stream the same way. A method with `emits` is called as a
 Channel, and its implementation is usually a method's machine,
 `Method.implement`, that emits elements with `emit` and ends with
 `succeed`:
@@ -90,7 +90,7 @@ Channel, and its implementation is usually a method's machine,
 ```ts
 const Counter = Actor.define("counter", {
   make: { start: Schema.Number },
-  methods: { watch: { yields: Schema.Number } }
+  methods: { watch: { emits: Schema.Number } }
 })
 
 const counter = Actor.implement(Counter)({
@@ -112,7 +112,7 @@ the handlers and operations.
 
 ## Streams in a harness
 
-A harness's `prompt` method yields `Harness.Event`s (text, tool calls and
+A harness's `prompt` method emits `Harness.Event`s (text, tool calls and
 their results) and ends with a `Harness.Reply`. Model steps are streaming
 function calls too, so harnesses run on every provider. See
 [Harnesses](/docs/guides/harnesses/).

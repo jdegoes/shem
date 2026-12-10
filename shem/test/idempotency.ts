@@ -18,7 +18,7 @@ const shop = Actor.implement(Shop)({
       state: Schema.Array(Schema.String),
       calls: { first: Call.one(Charge), second: Call.one(Charge) },
       on: {
-        start: ({ argument, request }) => { const state = (() => [])(); return { state, do: [request.first({ cents: 100 }), request.second({ cents: 200 })] } },
+        start: ({ request }) => ({ state: [], do: [request.first({ cents: 100 }), request.second({ cents: 200 })] }),
         response: {
           first: ({ state, response, succeed }) => (Exit.isSuccess(response) ? (state.length === 1 ? [succeed([...state, response.value])] : { state: [...state, response.value] }) : undefined),
           second: ({ state, response, succeed }) => (Exit.isSuccess(response) ? (state.length === 1 ? [succeed([...state, response.value])] : { state: [...state, response.value] }) : undefined)

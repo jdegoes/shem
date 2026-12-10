@@ -27,7 +27,7 @@ const s = Actor.implement(S)({
     go: Method.implement(S.methods.go)({
       state: Schema.Number, calls: { z: Call.one(Timer.Sleep), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = ((long: number) => long)(argument); return { state, do: [request.z({ millis: state }), request.t({ millis: 300 })] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.z({ millis: argument }), request.t({ millis: 300 })] }),
         response: { t: ({ calls, interrupt, succeed }) => [...(calls.z ? [interrupt(calls.z)] : []), succeed()], z: ({ succeed }) => [succeed()] }
       }
     })

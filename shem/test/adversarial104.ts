@@ -124,7 +124,7 @@ const Tally = Actor.define("adv104tally", { methods: { note: { argument: { s: Sc
 const tally = Actor.implement(Tally)({ state: Schema.Number, methods: { note: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] },
   on: { start: () => ({ state: 0 }) } })
 const Fan = Actor.define("adv104fan", { methods: { go: { argument: Schema.Number } } })
-const fan = Actor.implement(Fan)({ methods: { go: ({ argument, request, trigger }) => Array.from({ length: argument }, (_, i) => trigger(Actor.idFor(Tally)()).note({ s: i })) } })
+const fan = Actor.implement(Fan)({ calls: { note: Call.one(Tally.methods.note) }, methods: { go: ({ argument, request, trigger }) => Array.from({ length: argument }, (_, i) => trigger.note({ s: i }, Actor.idFor(Tally)())) } })
 const adv4 = Effect.gen(function* () {
   const n = 2000
   const m = new Map<string, string>()

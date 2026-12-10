@@ -10,7 +10,7 @@ behaves.
 
 ```ts
 const Upto = Fn.define("upto",
-  { argument: { to: Schema.Number }, yields: Schema.Number })
+  { argument: { to: Schema.Number }, emits: Schema.Number })
 const upto = Fn.implement(Upto)(({ to }) =>
   Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
 
@@ -22,7 +22,7 @@ yield* Ch.runCollect(Fn.client(Upto)({ to: 3 }))   // [1, 2, 3]
 An invocation has:
 
 - one **argument**, the value it starts with;
-- zero or more **elements** each way: those it **yields** to its caller,
+- zero or more **elements** each way: those it **emits** to its caller,
   and those it **receives** from its caller;
 - exactly one end: a **result**, an **error**, or an **interruption**.
 
@@ -57,7 +57,7 @@ interrupted. So does a handler that throws.
 ## Streaming in both directions
 
 A call that streams nothing is an Effect. A call that streams is a Channel:
-`Channel<yields, error, result, receives>`. Run it with `effect/Channel`.
+`Channel<emits, error, result, receives>`. Run it with `effect/Channel`.
 
 A caller sends no end of input. A receiving callee decides when it has
 heard enough, here at a 0:
@@ -71,8 +71,8 @@ yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
   Fn.client(Sum)()))                                // 3
 ```
 
-Actor methods stream the same way. A method's machine yields with `emit`,
-which sends what its signature `yields`, and hears its caller's elements
+Actor methods stream the same way. A method's machine emits with `emit`,
+which sends what its signature `emits`, and hears its caller's elements
 in its `received` handler.
 
 ## Handles and serving

@@ -33,7 +33,7 @@ const chain = Actor.implement(Chain)({
       state: Schema.Struct({ n: Schema.Number, at: Schema.Number }), calls: { w: Call.one(Worker79.methods.work), t: Call.one(Timer.Sleep) },
       on: {
         // one call after another, all in one delivery burst; after the last, a 200 ms sleep
-        start: ({ argument, request }) => { const state = (() => ({ n: 0, at: 0 }))(); return { state, do: [request.w(0, Actor.idFor(Worker79)())] } },
+        start: ({ request }) => ({ state: { n: 0, at: 0 }, do: [request.w(0, Actor.idFor(Worker79)())] }),
         response: {
           w: ({ state, request }) => state.n + 1 === N
             ? { state: { n: N, at: Date.now() }, do: [request.t({ millis: 200 })] }
@@ -55,11 +55,11 @@ const adv1 = check("ADV79-1 memory: a sleep started after a long burst of short 
 
 // ---------------------------------------------------------------- ADV79-2
 // (Found by the type pass.) A handler for what its node's signature never carries is refused when built (decision
-// 262): `received` on an invocation of a method that receives nothing, or on a request whose callee yields nothing,
+// 262): `received` on an invocation of a method that receives nothing, or on a request whose callee emits nothing,
 // (and `yielded` for a child that emits nothing, until the type-grammar suite); one that can carry them is accepted.
 const Svc79r = Actor.define("svc79r", { methods: { quiet: { result: Schema.Number }, feed: { receives: Schema.String, result: Schema.Number } } })
 const Price79r = Fn.define("price79r", { argument: { item: Schema.String }, result: Schema.Number })
-const Ticks79r = Fn.define("ticks79r", { yields: Schema.Number })
+const Ticks79r = Fn.define("ticks79r", { emits: Schema.Number })
 const adv2 = check("ADV79-2 a received or yielded handler for what its node never carries is refused when built", Effect.sync(() => {
   assert.throws(() => Method.implement(Svc79r.methods.quiet)({ on: { received: () => [] } }), /on\.received would never run/)
   assert.throws(() => Call.handled(Price79r, { on: { received: () => [] } }), /on\.received would never run/)

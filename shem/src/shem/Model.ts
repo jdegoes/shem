@@ -49,7 +49,7 @@ export type Entry = typeof Entry.Type
 export const Step = defineFn("model.step", {
   description: "One model step: the reply text (streamed) and the tool calls it asks for",
   argument: { system: Schema.String, messages: Schema.Array(Entry), tools: Schema.Array(ToolSpec) },
-  yields: Schema.String,
+  emits: Schema.String,
   result: { text: Schema.String, calls: Schema.Array(ToolCall) },
   error: Schema.Literals(["model failed", "budget exceeded"])
 })

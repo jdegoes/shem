@@ -42,7 +42,7 @@ export const stoppingCalls75 = () =>
             // @ts-expect-error a stopping turn may not interrupt: a defect, dropped
             ctx.interrupt(ctx.caller),
             // @ts-expect-error a stopping turn may not make a request, triggered or not: a defect, dropped
-            ctx.trigger(Note75)({ s: "bye" }),
+            ctx.trigger.n({ s: "bye" }),
             // (it may end its invocation, and send)
             ctx.succeed(1)
           ]

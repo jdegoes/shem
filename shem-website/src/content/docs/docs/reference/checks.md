@@ -21,9 +21,9 @@ hundreds of characters. Its last lines say what is wrong:
 
 - `"sell" is not assignable to type "buy"`: a `Method.implement` built
   for another method.
-- `NotInCalls<"price">`: declare the function in `calls` (to trigger it).
-- `Property 'price' does not exist on type 'Requests<…>'`: declare the
-  call in `calls`, or `trigger` the request.
+- `Property 'price' does not exist on type 'Requests<…>'` (or
+  `'Triggers<…>'`): declare the call in `calls`, surely there, not linked,
+  of one definition (a trigger names its call, as a request does).
 - `modes: x is also a call's name`: give the mode another name.
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
@@ -60,12 +60,12 @@ hundreds of characters. Its last lines say what is wrong:
 
 ## Calls, modes and requests
 
-- A request to a call that is not declared: `request.<call>` names a key
-  of `calls`. A function triggered that no call declares.
+- A request or a trigger to a call that is not declared: `request.<call>`
+  and `trigger.<call>` name a key of `calls`.
 - A request to an actor's method without an actor id, or with the id of
   another actor; a function request with an id.
-- `trigger(id)` with an id whose actor type is unknown: it offers no
-  methods.
+- A trigger to an actor's method without an actor id, or with the id of
+  another actor (or one whose actor type is unknown, `ActorId<string>`).
 - A missing or wrong `startWith` for a linked call.
 - A `calls` record, or `modes`, whose keys are not all string literals: a
   pattern such as `` `c${string}` ``, a number, or `string`. Use

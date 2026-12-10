@@ -25,7 +25,7 @@ let failed = false
 // ---------------------------------------------------------------- the actors (as shem's test/adversarial-drop307.ts)
 
 const RECEIVED = new Set<number>()
-const Src = Actor.define("drop307csrc", { methods: { feed: { argument: Schema.Number, yields: Schema.Number, result: Schema.Number }, poke: {} } })
+const Src = Actor.define("drop307csrc", { methods: { feed: { argument: Schema.Number, emits: Schema.Number, result: Schema.Number }, poke: {} } })
 const src = Actor.implement(Src)({
   methods: { feed: ({ argument, emit, succeed }) => [...Array.from({ length: argument }, (_, i) => emit(i + 1)), succeed(argument)], poke: ({ succeed }) => [succeed()] }
 })

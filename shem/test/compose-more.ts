@@ -131,7 +131,7 @@ const program = Effect.gen(function* () {
 
   // C9. Operators refuse at run time what types cannot see.
   assert.throws(() => (Fn.map as any)(Near, Schema.String, String), /a definition is not a client/)
-  const Upto = Fn.define("upto", { argument: { to: Schema.Number }, yields: Schema.Number })
+  const Upto = Fn.define("upto", { argument: { to: Schema.Number }, emits: Schema.Number })
   assert.throws(() => (Fn.race as any)(Fn.client(Upto), Fn.client(Upto)), /streams/)
   assert.throws(() => (Fn.cases as any)(fastest), /not a tagged union/)
   ok("C9 a definition, a streaming part, and cases of another composite are refused")

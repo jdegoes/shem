@@ -20,7 +20,7 @@ const Counter = Actor.define("counter", {
   methods: {
     next: { result: Schema.Number },
     add: { argument: { by: Schema.Number } },
-    watch: { yields: Schema.Number }
+    watch: { emits: Schema.Number }
   }
 })
 const counter = Actor.implement(Counter)({
@@ -66,11 +66,11 @@ const OtherPrice = Fn.define("price", { argument: { item: Schema.Number }, resul
 // @ts-expect-error evidence for one definition named "price" is not evidence for another
 export const wrongPrice: Effect.Effect<unknown> = Effect.provide(Fn.client(OtherPrice), price)
 export const unawaited = Method.implement(Shop.methods.buy)({
-  // @ts-expect-error a function triggered is declared under calls, so the actor's requirements include it
-  on: { start: ({ argument, trigger }) => [trigger(Price)({ item: argument.item })] }
+  // @ts-expect-error a trigger names a call declared under calls, so the actor's requirements include it
+  on: { start: ({ argument, trigger }) => [trigger.price({ item: argument.item })] }
 })
 
-const Count = Fn.define("count", { yields: Schema.Number })
+const Count = Fn.define("count", { emits: Schema.Number })
 // (never called: `Fn.implement` also refuses it when called, decision 210)
 // @ts-expect-error a policy applies to functions that answer one value, not to streams
 export const timedCount = () => Fn.implement(Count)(() => Ch.fromIterable([1, 2]), { timeout: "1 second" })
@@ -103,7 +103,7 @@ const model = Model.scripted((a) => {
   return answered ? { text: "Tea costs 3." } : { text: "", calls: [{ id: "c1", name: "price", params: { item: "tea" } }] }
 })
 // Streaming functions (the guide's "Streaming and receiving functions")
-const Upto = Fn.define("upto", { argument: { to: Schema.Number }, yields: Schema.Number })
+const Upto = Fn.define("upto", { argument: { to: Schema.Number }, emits: Schema.Number })
 const upto = Fn.implement(Upto)(({ to }) => Ch.fromIterable(Array.from({ length: to }, (_, i) => i + 1)))
 const Sum = Fn.define("sum", { receives: Schema.Number, result: Schema.Number })
 // a caller sends no end of input: the callee decides when it has heard enough (here, a 0)
@@ -154,7 +154,7 @@ const program = Effect.gen(function* () {
   assert.deepEqual(Array.from(yield* Ch.runCollect(counted({ to: 3 }))), [1, 2, 3])
   const total = Fn.client(Sum)
   assert.equal(yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), total())), 3)
-  ok("G6 a function that yields, and one that receives until it has heard enough")
+  ok("G6 a function that emits, and one that receives until it has heard enough")
 })
 
 // G7: the guide's and the website's examples of park() and server-side interception (decisions 348, 349), as written there

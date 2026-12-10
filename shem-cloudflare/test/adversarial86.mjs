@@ -25,13 +25,13 @@ const many = Actor.implement(Many)({
   methods: {
     go: Method.implement(Many.methods.go)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, late: Schema.Number, done: Schema.Number }),
-      calls: { ties: Call.many(Timer.Sleep), late: Call.one(Timer.Sleep) },
+      calls: { ties: Call.many(Timer.Sleep), late: Call.one(Timer.Sleep), bump: Call.one(Tally.methods.bump) },
       on: {
-        start: ({ argument, request }) => { const state = (({ n, t, late }) => ({ n, t, late, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        start: ({ argument: { n, t, late }, request }) => ({ state: { n, t, late, done: 0 }, do: Array.from({ length: n }, (_, i) => request.ties({ millis: t }, { key: String(i) })) }),
         response: {
           late: ({ state, succeed }) => [succeed(state.done)],
           // (the first tie to end sets a later sleep: set while the alarm still sends the other ties)
-          ties: ({ state, request, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger(Actor.idFor(Tally)()).bump(), ...(state.done === 0 ? [request.late({ millis: state.late })] : [])] })
+          ties: ({ state, request, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger.bump(undefined, Actor.idFor(Tally)()), ...(state.done === 0 ? [request.late({ millis: state.late })] : [])] })
         }
       }
     })

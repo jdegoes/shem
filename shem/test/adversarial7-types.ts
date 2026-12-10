@@ -19,7 +19,7 @@ const Approver = Actor.define("approver7", { methods: {
   decide: { argument: { yes: Schema.Boolean } } } })
 type Approve = Fn.SignatureOf<typeof Approver.methods.approve>
 type Label = Fn.SignatureOf<typeof Approver.methods.label>
-type LooseApprove = { readonly name: "approve"; readonly owner: "approver7"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly yields: unknown; readonly receives: unknown }
+type LooseApprove = { readonly name: "approve"; readonly owner: "approver7"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly emits: unknown; readonly receives: unknown }
 export const widenedHandles = () => Actor.implement(Approver)({
   methods: {
     approve: Method.implement(Approver.methods.approve)({}),

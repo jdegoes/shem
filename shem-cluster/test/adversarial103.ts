@@ -29,7 +29,7 @@ const pair = Actor.implement(Pair)({
       state: Schema.Struct({ ds: Schema.Array(Schema.Number), got: Schema.Array(Schema.String) }),
       calls: { s: Call.many(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = ((ds) => ({ ds, got: [] }))(argument); const r = (state.ds.map((d, i) => request.s({ millis: d }, { key: `k${i}` }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        start: ({ argument, request }) => ({ state: { ds: argument, got: [] }, do: argument.map((d, i) => request.s({ millis: d }, { key: `k${i}` })) }),
         response: { s: ({ state, response, key, succeed }) => { const got = [...state.got, key]; return { state: { ...state, got }, do: got.length === state.ds.length ? [succeed(got.join(" "))] : [] } } }
       }
     })

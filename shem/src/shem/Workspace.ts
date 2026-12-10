@@ -57,7 +57,7 @@ export const Sandbox = {
 /** An invocation child relaying to function `Fg`: its type keeps the request, so
  *  the workspace's requirements include every sandbox function. */
 type Relay<Sg extends Signature, Fg extends Signature> =
-  Def<MkSpec<"invocation", Sg, Sg["argument"], HandlerRun, Sg["result"], Sg["error"], Sg["yields"], {}, never>, { readonly op: One<Norm<Definition<Fg>>, false> }>
+  Def<MkSpec<"invocation", Sg, Sg["argument"], HandlerRun, Sg["result"], Sg["error"], Sg["emits"], {}, never>, { readonly op: One<Norm<Definition<Fg>>, false> }>
 /** A method handled by requesting its sandbox function for this workspace, relaying
  *  the outcome. (The casts only move values through; the result type is exact.) */
 const relay = <Sg extends Signature, Fg extends Signature>(m: Method<Sg>, f: Definition<Fg>): Relay<Sg, Fg> =>

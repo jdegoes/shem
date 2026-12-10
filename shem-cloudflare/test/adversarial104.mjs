@@ -23,7 +23,7 @@ import { host } from "./shem-cloudflare.js"
 const Sink = Actor.define("sink104cf", { methods: { add: { argument: Schema.Number }, total: { result: Schema.Array(Schema.Number) } } })
 const sink = Actor.implement(Sink)({ state: Schema.Array(Schema.Number), on: { start: () => ({ state: [] }) }, methods: { add: ({ state, argument }) => ({ state: [...state, argument] }), total: ({ state, succeed }) => [succeed(state)] } })
 const Teller = Actor.define("teller104cf", { methods: { tell: { argument: Schema.Number } } })
-const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, request, trigger }) => [trigger(Actor.idFor(Sink)()).add(argument)] } })
+const teller = Actor.implement(Teller)({ calls: { add: Call.one(Sink.methods.add) }, methods: { tell: ({ argument, request, trigger }) => [trigger.add(argument, Actor.idFor(Sink)())] } })
 // (ADV104-CF2: a method that runs a while, and one that marks)
 const Lane = Actor.define("lane104cf", { methods: { slow: {}, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const lane = Actor.implement(Lane)({

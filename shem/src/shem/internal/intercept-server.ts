@@ -26,7 +26,7 @@ import { many, ops, parkOut, schemaCodec } from "./node.js"
 
 /** A method's interception: its functions, which take its argument, or (`sum`, `Actor.interceptAll`) its message. */
 export interface Spec { readonly before?: Definition<Signature>; readonly after?: Definition<Signature>; readonly sum?: true }
-type Schemas = { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top; readonly yields: Schema.Top; readonly receives: Schema.Top }
+type Schemas = { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top; readonly receives: Schema.Top }
 const never = (s: Schema.Top) => s.ast._tag === "Never"
 const methodsOf = (d: ActorDefinitionBase<any, any, any>) => d.methods as unknown as Record<string, { readonly schemas: Schemas }>
 
@@ -45,10 +45,10 @@ export const afterArgument = (m: { readonly schemas: Schemas }) => Schema.Struct
 /** A method's `after`: a function from its argument and outcome to its answer. */
 export const after = (d: ActorDefinitionBase<any, any, any>, method: string, name: string): unknown => {
   const m = check("Actor.after", d, method)
-  if (!never(m.schemas.yields) || !never(m.schemas.receives)) throw new Error(`Actor.after: ${d.name}.${method} streams; after sees one answer`)
+  if (!never(m.schemas.emits) || !never(m.schemas.receives)) throw new Error(`Actor.after: ${d.name}.${method} streams; after sees one answer`)
   return define(name, { argument: afterArgument(m), result: m.schemas.result, error: m.schemas.error } as never)
 }
-const streams = (m: { readonly schemas: Schemas }) => !never(m.schemas.yields) || !never(m.schemas.receives)
+const streams = (m: { readonly schemas: Schemas }) => !never(m.schemas.emits) || !never(m.schemas.receives)
 const unionOf = (xs: ReadonlyArray<Schema.Top>): Schema.Top => { const ys = xs.filter((x) => !never(x)); return ys.length === 0 ? Schema.Never : ys.length === 1 ? ys[0]! : Schema.Union(ys as never) }
 const messagesOf = (d: ActorDefinitionBase<any, any, any>, which: ReadonlyArray<string>) =>
   unionOf(which.map((m) => Schema.Struct({ _tag: Schema.Literal(m), argument: methodsOf(d)[m]!.schemas.argument })))

@@ -35,7 +35,7 @@
  * decode ends the request interrupted, an element that does not decode is dropped, an argument that does not decode
  * ends the call interrupted. TestRuntime decoded through the callee's Schemas only, and the receiving turn crashed.
  * Dimensions: the caller's child's definition beside the registered one (the same object; another of the same meaning;
- * its argument, result, error, yields or receives differs; a narrower result), where the caller requests it (`one`,
+ * its argument, result, error, emits or receives differs; a narrower result), where the caller requests it (`one`,
  * `many`, a `modes` case) and how the callee ends (success or failure). 8 x 3 x 2 = 48 cases, each run on memory and on
  * TestRuntime. The oracle: TestRuntime answers what memory answers.
  * Creations (pass 120): `Call.one(Actor.create(B2))` with another definition B1 of the name registered. A creation is a
@@ -156,12 +156,12 @@ const runFnCase = (cs: FnCase): Failure | undefined => {
   return refused ? undefined : fail(`not refused: the caller heard ${JSON.stringify(heard)}`)
 }
 
-const REQ_RELATIONS = ["the same object", "the same meaning", "argument differs", "result differs", "error differs", "yields differs", "receives differs", "a narrower result"] as const
+const REQ_RELATIONS = ["the same object", "the same meaning", "argument differs", "result differs", "error differs", "emits differs", "receives differs", "a narrower result"] as const
 const ENDINGS = ["success", "failure"] as const
 interface ReqCase { readonly relation: typeof REQ_RELATIONS[number]; readonly site: typeof SITES[number]; readonly ending: typeof ENDINGS[number] }
 const N = Schema.Number, S = Schema.String
-const Callee = Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, yields: N, receives: N } } })
-// (yields its argument, then ends on the element it hears: 0 fails, another succeeds with it + 40; or after 50 ms, -1)
+const Callee = Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, emits: N, receives: N } } })
+// (emits its argument, then ends on the element it hears: 0 fails, another succeeds with it + 40; or after 50 ms, -1)
 const callee = Actor.implement(Callee)({ methods: { go: Method.implement(Callee.methods.go)({
   calls: { t: Call.one(Timer.Sleep) },
   on: {
@@ -173,13 +173,13 @@ const callee = Actor.implement(Callee)({ methods: { go: Method.implement(Callee.
 const nums = (e: ReqCase["ending"]) => e === "success" ? 2 : 0
 const views: Record<ReqCase["relation"], { readonly d: Actor.Definition<"prdefsq", any, any>; readonly argument: unknown; readonly element: (ending: ReqCase["ending"]) => unknown }> = {
   "the same object": { d: Callee, argument: 1, element: nums },
-  "the same meaning": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, yields: N, receives: N } } }), argument: 1, element: nums },
-  "argument differs": { d: Actor.define("prdefsq", { methods: { go: { argument: S, result: N, error: S, yields: N, receives: N } } }), argument: "1", element: nums },
-  "result differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: S, error: S, yields: N, receives: N } } }), argument: 1, element: nums },
-  "error differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: N, yields: N, receives: N } } }), argument: 1, element: nums },
-  "yields differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, yields: S, receives: N } } }), argument: 1, element: nums },
-  "receives differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, yields: N, receives: S } } }), argument: 1, element: (e) => String(nums(e)) },
-  "a narrower result": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: Schema.Int, error: S, yields: N, receives: N } } }), argument: 1, element: nums }
+  "the same meaning": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, emits: N, receives: N } } }), argument: 1, element: nums },
+  "argument differs": { d: Actor.define("prdefsq", { methods: { go: { argument: S, result: N, error: S, emits: N, receives: N } } }), argument: "1", element: nums },
+  "result differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: S, error: S, emits: N, receives: N } } }), argument: 1, element: nums },
+  "error differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: N, emits: N, receives: N } } }), argument: 1, element: nums },
+  "emits differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, emits: S, receives: N } } }), argument: 1, element: nums },
+  "receives differs": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, emits: N, receives: S } } }), argument: 1, element: (e) => String(nums(e)) },
+  "a narrower result": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: Schema.Int, error: S, emits: N, receives: N } } }), argument: 1, element: nums }
 }
 const Requester = Actor.define("prdefsr", { methods: { go: { result: Schema.String } } })
 const summary = (n: number, response: Exit.Exit<unknown, unknown>) =>

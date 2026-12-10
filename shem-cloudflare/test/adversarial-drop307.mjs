@@ -28,7 +28,7 @@ G.__received ??= new Set()
 G.__errors ??= []
 const error = console.error
 console.error = (...a) => { const m = a.map(String).join(" "); if (m.includes("drop307f")) G.__errors.push(m.slice(0, 300)); error(...a) }
-const Src = Actor.define("drop307fsrc", { methods: { feed: { argument: Schema.Number, yields: Schema.Number, result: Schema.Number } } })
+const Src = Actor.define("drop307fsrc", { methods: { feed: { argument: Schema.Number, emits: Schema.Number, result: Schema.Number } } })
 const src = Actor.implement(Src)({
   methods: { feed: ({ argument, emit, succeed }) => [...Array.from({ length: argument }, (_, i) => emit(i + 1)), succeed(argument)] }
 })

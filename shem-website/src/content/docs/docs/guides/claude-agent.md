@@ -22,7 +22,7 @@ const harnesses = ShemProvider.host(ClaudeAgent.harness()).pipe(
 
 The SDK runs its own agent loop in its own process, so a run is a side
 effect. Shem puts side effects behind functions: `ClaudeAgent.Run` is a
-streaming function that yields the run's events and receives steering
+streaming function that emits the run's events and receives steering
 while it runs, and `ClaudeAgent.run` implements it.
 
 The pieces in the example above:

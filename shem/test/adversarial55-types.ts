@@ -2,10 +2,11 @@
 // Type-only: every check is inside a function never called.
 import { Schema } from "effect"
 import { Actor, Fn, type Out, Call } from "../src/shem/index.js"
+import * as Core from "../src/shem/core.js"
 
 const Self55 = Actor.define("self55", { methods: { run: { result: Schema.Number } } })
-const G55 = Fn.define("g55", { argument: { s: Schema.String }, result: Schema.Number, yields: Schema.String })
-const H55 = Fn.define("h55", { argument: { s: Schema.String }, result: Schema.Number, yields: Schema.Number })
+const G55 = Fn.define("g55", { argument: { s: Schema.String }, result: Schema.Number, emits: Schema.String })
+const H55 = Fn.define("h55", { argument: { s: Schema.String }, result: Schema.Number, emits: Schema.Number })
 const A55 = Actor.define("a55", { methods: { m: { argument: { s: Schema.String }, result: Schema.Number } } })
 declare const aid55: Actor.Id<"a55", typeof A55>
 declare const cfg55: Fn.Token<{ readonly k: number }>
@@ -68,13 +69,39 @@ const Fu55 = Fn.define("f55u", { argument: { s: Schema.String }, result: Schema.
 const Gu55 = Fn.define("g55u", { argument: { s: Schema.String }, result: Schema.Number })
 declare const d1u55: Fn.Definition<Fn.SignatureOf<typeof Fu55> | Fn.SignatureOf<typeof Gu55>>
 declare const d2u55: Fn.Definition<Fn.SignatureOf<typeof Fu55> | Fn.SignatureOf<typeof Gu55>>
+//    Since decision 380 a trigger names its call (`trigger.u`), which sends the definition the slot holds, the one the
+//    host registered; a trigger by definition, which could not tell d1 from d2, is gone. The foundation's
+//    `request(F)(…).trigger()` counts F as declared only by a slot holding one definition for sure, and only when F's
+//    own type is not a union, so it refuses d2 (and d1 too: their types are the same).
 export const clientUnionSlot55 = () => Actor.implement(Self55)({
   calls: { u: Call.one(Call.handled(d1u55, {})) },
   methods: { run: ({ trigger, succeed }) => {
-    // (a documented limit, decision 373: a trigger, as a request names its call; but the slot may declare f55u while
-    // d2 is g55u, so d2 may be declared by no call, and the types cannot tell d1 and d2 apart: `trigger` takes a
-    // definition whose type some call declares, so this compiles)
-    const o: Out = trigger(d2u55)({ s: "x" })
+    const o: Out = trigger.u({ s: "x" })   // the slot's own definition: sound
     return [o, succeed(1)]
   } }
+})
+export const clientUnionSlotByDefinition55 = () => Actor.implement(Self55)({
+  calls: { u: Call.one(Call.handled(d1u55, {})) },
+  methods: { run: ({ trigger, succeed }) => [
+    // @ts-expect-error a trigger names its call, not a definition: d2 may be declared by no call
+    trigger(d2u55)({ s: "x" }),
+    succeed(1)] }
+})
+export const coreUnionSlot55 = () => Core.callee(Self55.methods.run, {
+  children: { u: Call.one(Call.handled(d1u55, {})) },
+  decision: Schema.Number,
+  decide: () => 1,
+  outputs: ({ request }) => [
+    // @ts-expect-error d2's type is a union: the slot holds one member at run time, which may not be d2
+    request(d2u55)({ s: "x" }).trigger()
+  ]
+})
+export const coreUnionSlotSame55 = () => Core.callee(Self55.methods.run, {
+  children: { u: Call.one(Call.handled(d1u55, {})) },
+  decision: Schema.Number,
+  decide: () => 1,
+  outputs: ({ request }) => [
+    // @ts-expect-error d1's type is a union too, the same as d2's: the types cannot tell which the slot holds
+    request(d1u55)({ s: "x" }).trigger()
+  ]
 })

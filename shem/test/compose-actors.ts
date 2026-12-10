@@ -92,7 +92,7 @@ const program = Effect.gen(function* () {
   ok("C4 Fn.implement(F)(a method's client) implements a function by a method: same outcomes, at the actor routed to")
 
   // C5. What the types cannot see is refused when the operator is called.
-  const Feed = Actor.define("feed", { methods: { feed: { yields: Schema.Number } } })
+  const Feed = Actor.define("feed", { methods: { feed: { emits: Schema.Number } } })
   assert.throws(() => (Actor.fn as any)(Feed, "feed"), /streams/)
   assert.throws(() => (Actor.fn as any)(Counter, "nope"), /has no method nope/)
   assert.throws(() => (Actor.fn as any)(Deposit, "add"), /not an actor's definition/)
@@ -107,7 +107,7 @@ Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.erro
 
 // C6 (type-only): the types of a method as a function, and what they refuse.
 export const typeOnly = () => {
-  const Feed = Actor.define("feed", { methods: { feed: { yields: Schema.Number } } })
+  const Feed = Actor.define("feed", { methods: { feed: { emits: Schema.Number } } })
   // @ts-expect-error a streaming method is not a function
   Actor.fn(Feed, "feed")
   // @ts-expect-error no such method

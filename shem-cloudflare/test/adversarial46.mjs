@@ -24,7 +24,7 @@ const hits = Actor.implement(Hits)({
 const X = Mode.make({
   argument: Schema.Number, state: Schema.Number,
   calls: { r: Call.many(Hits.methods.hit) },
-  on: { start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.r({ n: state }, Actor.idFor(Hits)())] } } }
+  on: { start: ({ argument, request }) => ({ state: argument, do: [request.r({ n: argument }, Actor.idFor(Hits)())] }) }
 })
 const Again = Actor.define("again46cf", { methods: { go: {} } })
 const again = Actor.implement(Again)({

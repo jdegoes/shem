@@ -186,7 +186,8 @@ const made = Actor.implement(Made)({ state: Schema.String, methods: { tag: ({ st
   on: { start: ({ argument }: any) => ({ state: argument.tag }) } } as never)
 const Fwd = Actor.define("limfwd", { make: { r: Schema.String }, methods: { go: { argument: { s: Schema.String } } } })
 const fwd = Actor.implement(Fwd)({
-  methods: { go: ({ self, argument, trigger }: any) => [trigger(Actor.idFor(Recv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r })).add({ s: argument.s })] }
+  calls: { add: Call.one(Recv.methods.add) },
+  methods: { go: ({ self, argument, trigger }: any) => [trigger.add({ s: argument.s }, Actor.idFor(Recv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r }))] }
 } as never)
 
 const storeDims = [

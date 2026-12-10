@@ -18,7 +18,7 @@ const Gate = Actor.define("park-gate", {
     wait: { argument: { who: Schema.String }, result: Schema.String },
     open: { argument: { word: Schema.String }, result: Schema.Number },
     heard: { result: Schema.Array(Schema.String) },
-    feed: { yields: Schema.Number, result: Schema.String },
+    feed: { emits: Schema.Number, result: Schema.String },
     push: { argument: { n: Schema.Number, last: Schema.Boolean }, result: Schema.Number },
     both: { result: Schema.String },
     waiting: { result: Schema.Number }

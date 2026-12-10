@@ -166,7 +166,7 @@ const adv26 = check("ADV2-6 steering no step took joins the next prompt's first 
 
 // ---------------------------------------------------------------- ADV2-7
 // The memory provider delivers a created actor's `init` inside its creator's
-// turn, so a created actor whose `init` throws throws inside the creator's
+// turn, so a created actor whose `on.start` throws throws inside the creator's
 // turn: the creator's turn stops half done, its creation never completes,
 // and its invocation never ends (when the init was queued, the throw was
 // the created actor's own defect).
@@ -174,7 +174,7 @@ const Fragile = Actor.define("fragile7", { make: { start: Schema.Number }, metho
 const fragile = Actor.implement(Fragile)({
   state: Schema.Number,
   methods: { get: ({ state, succeed }) => [succeed(state)] },
-  on: { start: ({ argument }) => ({ state: (({ start }) => { if (start < 0) throw new Error("negative start"); return start })(argument) }) }
+  on: { start: ({ argument }) => { if (argument.start < 0) throw new Error("negative start"); return { state: argument.start } } }
 })
 const Maker7 = Actor.define("maker7", { methods: { make: { result: Schema.String } } })
 const maker7 = Actor.implement(Maker7)({

@@ -29,7 +29,7 @@ const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded"
 // interrupted, and `Http.handler` answers 409, as it does for an actor for an argument that cannot start.
 const Thr1 = Actor.define("thr351", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const thr1 = Actor.implement(Thr1)({ state: Schema.Number, methods: { get: ({ succeed }) => [succeed(1)] },
-  on: { start: () => ({ state: ((): number => { throw new Error("no") })() }) } })
+  on: { start: () => { throw new Error("no") } } })
 const prog1 = Effect.gen(function* () {
   const c = yield* Actor.create(Thr1)({ n: 1 })
   const direct = kind(yield* Effect.exit(Effect.timeout(c.get(), "2 seconds")))

@@ -181,7 +181,7 @@ export const methodTools = <D extends ActorDefinitionBase<any, any, any>>(d: D):
   ((to: ActorId<string, unknown>, options?: { readonly exclude?: ReadonlyArray<string> }) => {
     const excluded = new Set<string>(options?.exclude ?? [])
     return Object.values(d.methods as Record<string, Definition<Signature>>)
-      .filter((m) => !excluded.has(m.name) && m.schemas.yields.ast._tag === "Never" && m.schemas.receives.ast._tag === "Never")
+      .filter((m) => !excluded.has(m.name) && m.schemas.emits.ast._tag === "Never" && m.schemas.receives.ast._tag === "Never")
       .map((m) => methodTool(m as never, { to: to as never }))
   }) as never
 
@@ -192,7 +192,7 @@ export const checkTools = (where: string, tools: ReadonlyArray<ToolkitTool>): vo
   for (const t0 of tools) {
     if (isClientTool(t0)) {
       if (where === "Harness.loop") throw new Error(`Harness.loop: the tool ${t0.name} is a client; a durable turn calls functions by address, so give a definition (implement a definition with the client: Fn.implement(F)(client))`)
-      if (t0.client.schemas.yields.ast._tag !== "Never" || t0.client.schemas.receives.ast._tag !== "Never")
+      if (t0.client.schemas.emits.ast._tag !== "Never" || t0.client.schemas.receives.ast._tag !== "Never")
         throw new Error(`${where}: ${t0.name} streams; a streaming function or method cannot be a tool (a tool call is one value)`)
       continue
     }
@@ -200,7 +200,7 @@ export const checkTools = (where: string, tools: ReadonlyArray<ToolkitTool>): vo
     const d = isMethodTool(t) ? t.method : t as Definition<Signature>
     if (!isMethodTool(t) && (t as { kind?: string }).kind !== "function")
       throw new Error(`${where}: ${d.name} is an actor's method; it is a tool through Actor.tool(method, { to })`)
-    if (d.schemas.yields.ast._tag !== "Never" || d.schemas.receives.ast._tag !== "Never")
+    if (d.schemas.emits.ast._tag !== "Never" || d.schemas.receives.ast._tag !== "Never")
       throw new Error(`${where}: ${isMethodTool(t) ? t.name : d.name} streams; a streaming function or method cannot be a tool (a tool call is one value)`)
   }
 }
@@ -279,7 +279,7 @@ export type StreamingTool<Ts extends ReadonlyArray<unknown>> = Ts[number] extend
 /** Whether a tool streams (by its parts, decided on a generic name; one known only at runtime, an MCP
  *  tool's, is checked when the list is built). */
 type StreamsAsTool<T> = (T extends MethodTool<infer Sg, any, any> ? Sg : T extends ClientTool<infer Sg, any, any> ? Sg : T extends Definition<infer Sg> ? Sg : never) extends infer Sg
-  ? (KnownAtRuntime<Sg> extends true ? false : Sg extends { readonly yields: infer Y; readonly receives: infer R } ? ([Y] extends [never] ? ([R] extends [never] ? false : true) : true) : false) : false
+  ? (KnownAtRuntime<Sg> extends true ? false : Sg extends { readonly emits: infer Y; readonly receives: infer R } ? ([Y] extends [never] ? ([R] extends [never] ? false : true) : true) : false) : false
 /** `Fn.toolkit` calls a method tool's actor itself, so each must name it. */
 type BoundOnly<T> = T extends MethodTool<any, any, infer B> ? (B extends true ? T : never) : T
 

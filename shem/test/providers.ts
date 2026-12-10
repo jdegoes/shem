@@ -40,7 +40,7 @@ const desk = Actor.implement(Desk)({
 })
 
 // A streaming method; a crashing function; a harness (its model steps are a streaming function).
-const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
+const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
 const ticker = Actor.implement(Ticker)({
   methods: { count: Method.implement(Ticker.methods.count)({ on: { start: ({ argument: state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }) }
 })
@@ -83,7 +83,7 @@ const hold = Actor.implement(Hold)({
 })
 /** A streaming function that receives: uppercases each word it is sent,
  *  until ".", and answers how many it heard. */
-const Upper = Fn.define("upper", { receives: Schema.String, yields: Schema.String, result: Schema.Number })
+const Upper = Fn.define("upper", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
 const upper = Fn.implement(Upper)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.sync(() => {
   let heard = 0
   return Effect.flatMap(Effect.orDie(input), (word) => word === "." ? Cause.done(heard) : Effect.sync(() => { heard++; return word.toUpperCase() }))
@@ -108,7 +108,7 @@ const shouter = Actor.implement(Shouter)({
         }))
       },
       on: {
-        start: ({ argument, request }) => { const state = (({ words }) => ({ words, heard: [] }))(argument); return { state, do: [request.up()] } },
+        start: ({ argument, request }) => ({ state: { words: argument.words, heard: [] }, do: [request.up()] }),
         emitted: { up: ({ state, element }) => ({ state: { ...state, heard: [...state.heard, element] } }) },
         response: { up: ({ state, succeed }) => [succeed(state.heard.join(" "))] }
       }
@@ -122,7 +122,7 @@ const note = Fn.implement(Note)(() => Effect.sync(() => { noted++ }))
 const Logger = Actor.define("logger", { methods: { log: { argument: { text: Schema.String } } } })
 const logger = Actor.implement(Logger)({
   calls: { note: Call.many(Note) },                // declared, so the logger's requirements include it
-  methods: { log: ({ argument, request, trigger }) => [trigger(Note)({ text: argument.text })] }
+  methods: { log: ({ argument, request, trigger }) => [trigger.note({ text: argument.text })] }
 })
 
 const program = (label: string) => Effect.gen(function* () {

@@ -31,16 +31,17 @@ export const callHelperActor = <const N extends `svc.${string}`>(name: N) => {
     }
   })
 }
-//    (b) `request(id).m().trigger()` with no child awaiting `m`
+//    (b) `request(id).m().trigger()` with no child awaiting `m` (since decision 380, `trigger.<call>(argument, id)`)
 export const triggerHelperActor = <const N extends `svc.${string}`>(name: N) => {
   const Svc = helperSvc(name)
   const Caller = Actor.define("caller13b", { methods: { run: { argument: { id: Actor.idSchema(Svc) } } } })
   return Actor.implement(Caller)({
     methods: {
       run: Method.implement(Caller.methods.run)({
+        calls: { put: Call.one(Svc.methods.put) },
         on: {
           // rejects a correct program: fire and forget to the helper's actor
-          start: ({ argument: state, request, succeed, trigger }) => [trigger(state.id).put({ v: 1 }), succeed()]
+          start: ({ argument: state, request, succeed, trigger }) => [trigger.put({ v: 1 }, state.id), succeed()]
         }
       })
     }
@@ -81,7 +82,7 @@ export const hostHarnessWithAnyTools = () => {
 const Svc13 = Actor.define("svc13", { methods: { get: { result: Schema.Number } } })
 type FindSig = {
   readonly name: "find13"; readonly owner: ""; readonly argument: void; readonly result: Actor.Id<"svc13", typeof Svc13>
-  readonly error: never; readonly yields: never; readonly receives: never
+  readonly error: never; readonly emits: never; readonly receives: never
 }
 declare const Find: Fn.Fn<FindSig>
 export const hostCallerOfIdFunction = () => {

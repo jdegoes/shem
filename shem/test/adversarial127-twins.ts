@@ -5,7 +5,7 @@
  * the encoded form only (which resolution compares)"). A function's received elements skipped both: a caller whose
  * definition receives numbers carried as strings (`Schema.NumberFromString`) sent `1`, and the callee, whose
  * definition receives strings, read the number `1` as its string (T1: a value of a type the types call impossible;
- * G4: a value does not cross unchanged). Its arguments, results, errors and yields, and every actor position, were
+ * G4: a value does not cross unchanged). Its arguments, results, errors and emitted elements, and every actor position, were
  * already read through each side's Schemas. And `Actor.create` encoded its argument with the hosted definition's
  * constructor, not the caller's (as `Actor.client` and every call do): a creation with a value of the caller's type
  * died as "Expected string" (G4: a value of the declared Schema refused). Every position and kind:

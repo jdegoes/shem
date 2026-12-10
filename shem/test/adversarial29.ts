@@ -19,7 +19,7 @@ const outcome = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? e.value 
 const Bad1 = Actor.define("bad291", { methods: { get: { result: Schema.Number } } })
 const bad1 = Actor.implement(Bad1)({
   state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
-  on: { start: ({ argument }) => ({ state: ((): number => { throw new Error("no") })() }) }
+  on: { start: () => { throw new Error("no") } }
 })
 const adv291 = check("ADV29-1 TestRuntime.messageClient: a call to an actor for an argument whose start crashes ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.exit(Effect.timeout(Actor.client(Bad1)().get(), "1 second")
@@ -33,11 +33,11 @@ const adv291 = check("ADV29-1 TestRuntime.messageClient: a call to an actor for 
 }) as never)
 
 // ---------------------------------------------------------------- ADV29-2
-const Quiet2 = Actor.define("quiet292", { methods: { get: { result: Schema.Number, yields: Schema.Never.annotate({ description: "nothing" }) } } })
+const Quiet2 = Actor.define("quiet292", { methods: { get: { result: Schema.Number, emits: Schema.Never.annotate({ description: "nothing" }) } } })
 const quiet2 = Actor.implement(Quiet2)({
   methods: { get: ({ succeed }) => [succeed(7)] }
 })
-const adv292 = check("ADV29-2 memory: a method whose yields is an annotated Schema.Never answers as an Effect, as its type says", Effect.gen(function* () {
+const adv292 = check("ADV29-2 memory: a method whose emits is an annotated Schema.Never answers as an Effect, as its type says", Effect.gen(function* () {
   const c = Actor.client(Quiet2)()
   const r = yield* Effect.exit(Effect.timeout(c.get(), "1 second"))
   assert.equal(outcome(r), 7)

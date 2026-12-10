@@ -23,7 +23,7 @@
  *   machine and a handled call: start, received, emitted, response, stop; a mode: start, emitted, response, stop);
  * - the signature's shape, of the call the node makes, of the method its machine (or one-turn handler) serves and of
  *   the handled call's callee: argument void / optional / union / never, result void / union / never, error none /
- *   union, yields none / one / union, receives or not;
+ *   union, emits none / one / union, receives or not;
  * - where the node's call sits: `Call.one`, `Call.many`, its `modes` table (a mode that is a call), a union slot
  *   (`c ? Call.one(T) : Call.many(T)`), a string enum's member as the key (since decision 313 a calls record's keys
  *   are string literals: a pattern or a number key is refused where it is given, `types-slots.ts`), `Call.linked`;
@@ -33,8 +33,9 @@
  *
  * The handler under test also does, one at a time, the operations its slot and role offer: `request.<call>` and
  * `enter` with an argument of no part's type, without the actor's id, with another actor's id, with a key on a call
- * that is not many, on a call or mode the node has not; `trigger(method)` without an id, `trigger(id).m(…)` with a
- * wrong argument; its own `emit`, `succeed`, `fail`, `send` and the `...For` forms with values of no part's type, or
+ * that is not many, on a call or mode the node has not; `trigger.<call>` (decision 380: a trigger names its call, as a
+ * request does) on a call the node has not, a mode or a linked call, without the actor's id, with another actor's id,
+ * with a wrong argument; its own `emit`, `succeed`, `fail`, `send` and the `...For` forms with values of no part's type, or
  * where it has no caller. tsc must refuse each; the allowed ones beside them (a keyed request on a many call, a
  * trigger, an element emitted or sent where one is carried) must compile and run without a defect.
  *
@@ -89,13 +90,13 @@ const roleDim = dimension("role", ["actor", "invocation", "request", "mode"] as 
 const argument = dimension("argument", ["void", "optional", "union", "never"] as const)
 const result = dimension("result", ["void", "union", "never"] as const)
 const error = dimension("error", ["none", "union"] as const)
-const yields = dimension("yields", ["none", "one", "union"] as const)
+const emits = dimension("emits", ["none", "one", "union"] as const)
 const receives = dimension("receives", ["no", "yes"] as const)
 const slot = dimension("slot", ["one", "many", "modes", "unionSlot", "enumKey", "linked"] as const)
 const reach = dimension("reach", ["direct", "unionDefinition", "generic", "annotation"] as const)
 type Site = typeof sites[number]
 type Arg = typeof argument.shapes[number]; type Res = typeof result.shapes[number]; type Err = typeof error.shapes[number]
-type Yld = typeof yields.shapes[number]; type Rcv = typeof receives.shapes[number]
+type Yld = typeof emits.shapes[number]; type Rcv = typeof receives.shapes[number]
 type SlotShape = typeof slot.shapes[number]; type Reach = typeof reach.shapes[number]
 const roleOf = (s: Site) => s.slice(0, s.indexOf(".")) as "actor" | "invocation" | "request" | "mode"
 const handlerOf = (s: Site) => s.slice(s.indexOf(".") + 1) as typeof handlerDim.shapes[number]
@@ -105,7 +106,7 @@ interface Case {
   readonly site: Site; readonly arg: Arg; readonly res: Res; readonly err: Err; readonly yld: Yld; readonly rcv: Rcv
   readonly slot: SlotShape; readonly reach: Reach
 }
-const showCase = (c: Case) => `${c.site}; signature (argument ${c.arg}, result ${c.res}, error ${c.err}, yields ${c.yld}, receives ${c.rcv}); child ${c.slot}, reached ${c.reach}`
+const showCase = (c: Case) => `${c.site}; signature (argument ${c.arg}, result ${c.res}, error ${c.err}, emits ${c.yld}, receives ${c.rcv}); child ${c.slot}, reached ${c.reach}`
 
 // ---------------------------------------------------------------- signatures, as Schemas and as values
 
@@ -116,7 +117,7 @@ const spec = (c: Case, second = false): string => {
   if (c.arg !== "void") parts.push(`argument: ${{ optional: "Schema.Union([Schema.Number, Schema.Undefined])", union: NS, never: "Schema.Never" }[c.arg]}`)
   if (c.res !== "void") parts.push(`result: ${c.res === "never" ? "Schema.Never" : second ? "Schema.Boolean" : NS}`)
   if (c.err === "union") parts.push(`error: ${second ? `Schema.Literal("e3")` : `Schema.Literals(["e1", "e2"])`}`)
-  if (c.yld !== "none") parts.push(`yields: ${second ? "Schema.Boolean" : c.yld === "one" ? "Schema.Number" : NS}`)
+  if (c.yld !== "none") parts.push(`emits: ${second ? "Schema.Boolean" : c.yld === "one" ? "Schema.Number" : NS}`)
   if (c.rcv === "yes") parts.push(`receives: ${second ? "Schema.Boolean" : NS}`)
   return `{ ${parts.join(", ")} }`
 }
@@ -124,7 +125,7 @@ const spec = (c: Case, second = false): string => {
 const sigType = (c: Case, owner: string, name: string): string =>
   `{ readonly name: "${name}"; readonly owner: "${owner}"; readonly argument: ${{ void: "void", optional: "number | undefined", union: "string | number", never: "never" }[c.arg]}; `
   + `readonly result: ${{ void: "void", union: "string | number", never: "never" }[c.res]}; readonly error: ${c.err === "union" ? `"e1" | "e2"` : "never"}; `
-  + `readonly yields: ${{ none: "never", one: "number", union: "string | number" }[c.yld]}; readonly receives: ${c.rcv === "yes" ? "string | number" : "never"} }`
+  + `readonly emits: ${{ none: "never", one: "number", union: "string | number" }[c.yld]}; readonly receives: ${c.rcv === "yes" ? "string | number" : "never"} }`
 type V = undefined | number | string | boolean
 const argValues = (a: Arg): ReadonlyArray<V> => ({ void: [undefined], optional: [undefined, 1], union: [1, "a"], never: [] } as Record<Arg, ReadonlyArray<V>>)[a]
 const resultValues = (r: Res, second = false): ReadonlyArray<V> => r === "void" ? [undefined] : r === "never" ? [] : second ? [true] : [2, "s"]
@@ -372,7 +373,7 @@ const probesOf = (c: Case, d: Delivered): ReadonlyArray<Probe> => {
     }
     case "emitted": {
       neg(IMP, "an element of no part's type")
-      if (!booleanPossible(c)) neg("true", "a boolean element (no member yields one)")
+      if (!booleanPossible(c)) neg("true", "a boolean element (no member emits one)")
       if (c.yld === "none") neg("1", "an element from a call that emits none")
       break
     }
@@ -422,9 +423,15 @@ const opsOf = (c: Case): ReadonlyArray<Op> => {
       if (c.slot === "linked") out.push({ kind: "forbidden", expr: `cx.request.c(${A}, ${to})`, what: "request a linked call" })
     }
     out.push({ kind: "forbidden", expr: `cx.request.zz(${A}, ${to})`, what: "request a call the node has not" })
-    out.push({ kind: "forbidden", expr: `cx.trigger(Q.methods.m)`, what: "a method triggered without an id" })
-    out.push({ kind: "forbidden", expr: `cx.trigger(${to}).m(${IMP})`, what: "a trigger with an argument of no part's type" })
-    if (a !== undefined) out.push({ kind: "allowed", expr: `cx.trigger(${to}).m(${a})`, what: "a method triggered" })
+    // (since decision 380 a trigger names its call, as a request does: the same calls, a method's with its actor's id)
+    const fire = c.slot === "modes" ? "cx.trigger.a" : k.request.replace("cx.request", "cx.trigger")
+    out.push({ kind: "forbidden", expr: `cx.trigger.zz(${A}, ${to})`, what: "trigger a call the node has not" })
+    out.push({ kind: "forbidden", expr: `${fire}(${A})`, what: "trigger a method without its actor's id" })
+    out.push({ kind: "forbidden", expr: `${fire}(${IMP}, ${to})`, what: "a trigger with an argument of no part's type" })
+    out.push({ kind: "forbidden", expr: `${fire}(${A}, Actor.idFor(R)())`, what: "trigger with another actor's id" })
+    if (c.slot === "modes") out.push({ kind: "forbidden", expr: `${fire}(${A}, ${to})`, what: "trigger a mode" })
+    else if (c.slot === "linked") out.push({ kind: "forbidden", expr: `${fire}(${A}, ${to})`, what: "trigger a linked call" })
+    else if (a !== undefined) out.push({ kind: "allowed", expr: `${fire}(${a}, ${to})`, what: "a method triggered" })
   }
   const own = h === "method" ? "turn" : role
   out.push({ kind: "forbidden", expr: `cx.emit(${IMP})`, what: "emit an element of no part's type" })
@@ -521,11 +528,11 @@ const inBatches = async <A>(programs: ReadonlyArray<Program>, f: (b: number, ps:
 
 const rows = (): ReadonlyArray<Row> => {
   const structural: ReadonlyArray<Dimension> = [site, slot, reach]
-  const rest: ReadonlyArray<Dimension> = [argument, result, error, yields, receives]
+  const rest: ReadonlyArray<Dimension> = [argument, result, error, emits, receives]
   const r = rng(seedOf(`${seed}/handlers/rows`))
   const full = product(structural).map((row, i) => ({
     ...row, argument: argument.shapes[i % 4]!, result: result.shapes[Math.floor(i / 4) % 3]!, error: error.shapes[Math.floor(i / 12) % 2]!,
-    yields: yields.shapes[Math.floor(i / 2) % 3]!, receives: receives.shapes[Math.floor(i / 3) % 2]!
+    emits: emits.shapes[Math.floor(i / 2) % 3]!, receives: receives.shapes[Math.floor(i / 3) % 2]!
   }))
   return [...full, ...pairwise([...structural, ...rest], r)]
 }
@@ -552,13 +559,13 @@ const documentedRefusal = (c: Case, refused: string): string | undefined =>
  * definition (`c ? D : D2`, whose other member has other parts; a form a union definition does not offer is the
  * guide's limit, not generated), through a generic helper, or through an annotation (`Actor.Client<typeof D>`,
  * `Fn.Client<…>`). Each delivered result, error and element is assigned to the call's type; impossible ones must be
- * refused. Functions are generated without streaming (their yields and receives are left out).
+ * refused. Functions are generated without streaming (their emits and receives are left out).
  */
 const form = dimension("form", ["actorClient", "fnClient", "messageOfClient", "testMessageClient", "testMethodClient"] as const)
 type Form = typeof form.shapes[number]
 interface ClientCase { readonly row: Row; readonly form: Form; readonly reach: Reach; readonly arg: Arg; readonly res: Res; readonly err: Err; readonly yld: Yld; readonly rcv: Rcv }
 const asCase = (k: ClientCase): Case => ({ row: k.row, site: "actor.start", arg: k.arg, res: k.res, err: k.err, yld: k.form === "fnClient" ? "none" : k.yld, rcv: k.form === "fnClient" ? "no" : k.rcv, slot: "one", reach: k.reach })
-const showClient = (k: ClientCase) => `${k.form}, reached ${k.reach}; signature (argument ${k.arg}, result ${k.res}, error ${k.err}, yields ${k.yld}, receives ${k.rcv})`
+const showClient = (k: ClientCase) => `${k.form}, reached ${k.reach}; signature (argument ${k.arg}, result ${k.res}, error ${k.err}, emits ${k.yld}, receives ${k.rcv})`
 const streamsOf = (c: Case) => c.yld !== "none" || c.rcv === "yes"
 /** The client forms a union definition offers (`methodClient` and `messageClient` give none, decision 230's guide). */
 const offered = (k: ClientCase) => !(k.reach === "unionDefinition" && (k.form === "messageOfClient" || k.form === "testMessageClient" || k.form === "testMethodClient"))
@@ -690,14 +697,14 @@ const clientProbes = (k: ClientCase, d: ClientDelivered): ReadonlyArray<Probe> =
 }
 const clientRows = (): ReadonlyArray<Row> => {
   const r = rng(seedOf(`${seed}/handlers/clients`))
-  const full = product([form, reach]).flatMap((row, i) => product([argument, result]).map((sig, j) => ({ ...row, ...sig, error: error.shapes[(i + j) % 2]!, yields: yields.shapes[(i + j) % 3]!, receives: receives.shapes[Math.floor((i + j) / 3) % 2]! })))
-  return [...full, ...pairwise([form, reach, argument, result, error, yields, receives], r)]
+  const full = product([form, reach]).flatMap((row, i) => product([argument, result]).map((sig, j) => ({ ...row, ...sig, error: error.shapes[(i + j) % 2]!, emits: emits.shapes[(i + j) % 3]!, receives: receives.shapes[Math.floor((i + j) / 3) % 2]! })))
+  return [...full, ...pairwise([form, reach, argument, result, error, emits, receives], r)]
 }
 const clientPart = (dir: string) => Effect.gen(function* () {
-  const coverage = new Coverage("types-handlers clients", [form, reach, argument, result, error, yields, receives])
+  const coverage = new Coverage("types-handlers clients", [form, reach, argument, result, error, emits, receives])
   const cases: Array<ClientCase> = []
   for (const row of clientRows()) {
-    const k: ClientCase = { row, form: row["form"] as Form, reach: row["reach"] as Reach, arg: row["argument"] as Arg, res: row["result"] as Res, err: row["error"] as Err, yld: row["yields"] as Yld, rcv: row["receives"] as Rcv }
+    const k: ClientCase = { row, form: row["form"] as Form, reach: row["reach"] as Reach, arg: row["argument"] as Arg, res: row["result"] as Res, err: row["error"] as Err, yld: row["emits"] as Yld, rcv: row["receives"] as Rcv }
     if (!offered(k)) continue
     coverage.saw(row)
     cases.push(k)
@@ -752,11 +759,11 @@ const clientPart = (dir: string) => Effect.gen(function* () {
 const program = Effect.gen(function* () {
   const started = Date.now()
   const dir = scratch()
-  const coverage = new Coverage("types-handlers", [site, handlerDim, roleDim, argument, result, error, yields, receives, slot, reach])
+  const coverage = new Coverage("types-handlers", [site, handlerDim, roleDim, argument, result, error, emits, receives, slot, reach])
   const cases: Array<Case> = rows().map((row) => {
     const s = row["site"] as Site
     coverage.saw({ ...row, handler: handlerOf(s), role: roleOf(s) })
-    return { row, site: s, arg: row["argument"] as Arg, res: row["result"] as Res, err: row["error"] as Err, yld: row["yields"] as Yld, rcv: row["receives"] as Rcv, slot: row["slot"] as SlotShape, reach: row["reach"] as Reach }
+    return { row, site: s, arg: row["argument"] as Arg, res: row["result"] as Res, err: row["error"] as Err, yld: row["emits"] as Yld, rcv: row["receives"] as Rcv, slot: row["slot"] as SlotShape, reach: row["reach"] as Reach }
   })
   // phase 1: run every program (no probes), recording what each tested handler saw
   const bare = cases.map((c, i) => ({ key: `h${i}`, text: programText(c, `h${i}`, []).text, show: showCase(c) }))

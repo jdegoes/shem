@@ -16,7 +16,7 @@ const Commands90 = Actor.define("commands90", {
   },
   methods: {
     prompt: { argument: { text: Schema.Literals(["summarize", "review"]), result: Schema.optional(Schema.Json) },
-      yields: Harness.Event, result: Harness.Reply, error: Harness.Failure },
+      emits: Harness.Event, result: Harness.Reply, error: Harness.Failure },
     steer: { argument: { text: Schema.String } },
     compact: { result: Schema.String, error: Schema.Literal("model failed") },
     interrupt: {},

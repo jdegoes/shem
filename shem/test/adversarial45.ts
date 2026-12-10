@@ -70,9 +70,10 @@ const notes = Actor.implement(Notes)({
 } as never)
 const Sender = Actor.define("adv45sender", { methods: { opt: {}, big: {} } })
 const sender = Actor.implement(Sender)({
+  calls: { noteOpt: Call.one(Notes.methods.opt), noteBig: Call.one(Notes.methods.big) },
   methods: {
-    opt: ({ request, trigger }: any) => [trigger(Actor.idFor(Notes)()).opt({ a: undefined })],
-    big: ({ request, trigger }: any) => [trigger(Actor.idFor(Notes)()).big({ n: 5n })]
+    opt: ({ request, trigger }: any) => [trigger.noteOpt({ a: undefined }, Actor.idFor(Notes)())],
+    big: ({ request, trigger }: any) => [trigger.noteBig({ n: 5n }, Actor.idFor(Notes)())]
   }
 } as never)
 const triggered = (method: "opt" | "big") => Effect.gen(function* () {

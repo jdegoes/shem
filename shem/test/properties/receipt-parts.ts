@@ -11,7 +11,7 @@
  * (each of: one number, one string, a stream of numbers, a stream of strings), when it is attached (after the
  * invocation ended, while it runs), and where (memory, SQLite). 4 x 4 x 2 x 2 = 64 cases.
  *
- * The oracle, by the types alone: the attached call ends (within 3 seconds), and every element it yields and the
+ * The oracle, by the types alone: the attached call ends (within 3 seconds), and every element it emits and the
  * result it ends with is a value of the receipt's method's Schemas. A receipt whose method is the handle's must end
  * with that invocation's own outcome; one whose method is another's is not that invocation, and ends interrupted (as a
  * handle never submitted does on these providers).
@@ -37,8 +37,8 @@ const R = Actor.define("prparts", {
   methods: {
     count: { result: Schema.Number },
     label: { result: Schema.String },
-    nums: { yields: Schema.Number },
-    words: { yields: Schema.String }
+    nums: { emits: Schema.Number },
+    words: { emits: Schema.String }
   }
 })
 const later = { t: Call.one(Timer.Sleep) }
@@ -85,8 +85,8 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     const m = R.methods[cs.receipt]
     if (Exit.isSuccess(exit)) {
       const { elements, value } = exit.value
-      const strays = elements.filter((e) => !Schema.is(m.schemas.yields)(e))
-      if (strays.length > 0) return fail(`the ${cs.receipt} receipt's call yielded ${JSON.stringify(strays)}, not values of its method's yields`)
+      const strays = elements.filter((e) => !Schema.is(m.schemas.emits)(e))
+      if (strays.length > 0) return fail(`the ${cs.receipt} receipt's call emitted ${JSON.stringify(strays)}, not values of its method's emits`)
       if (!streams(cs.receipt) && !Schema.is(m.schemas.result)(value)) return fail(`the ${cs.receipt} receipt's call answered ${JSON.stringify(value)} (${typeof value}), not a value of its method's result`)
     }
     if (cs.handle === cs.receipt) {

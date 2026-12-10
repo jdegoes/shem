@@ -18,7 +18,7 @@ export const desk = Actor.implement(Desk)({
       state: Schema.Struct({ item: Schema.String, wait: Schema.Number }),
       calls: { price: Call.one(Price), timer: Call.one(Timer.Sleep), next: Call.one(Counter.methods.next) },
       on: {
-        start: ({ argument, request }) => { const state = ((a) => a)(argument); return { state, do: [request.price({ item: state.item }), request.timer({ millis: state.wait })] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.price({ item: argument.item }), request.timer({ millis: argument.wait })] }),
         response: {
           price: ({ request }) => [request.next(undefined, Actor.idFor(Counter)({ start: 0 }))],
           next: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state.item} #${response.value}` : "?")],
@@ -36,13 +36,13 @@ export const alarm = Actor.implement(Alarm)({
     ring: Method.implement(Alarm.methods.ring)({
       state: Schema.Number,
       calls: { timer: Call.one(Timer.Sleep) },
-      on: { start: ({ argument, request }) => { const state = (({ millis }) => millis)(argument); return { state, do: [request.timer({ millis: state })] } }, response: { timer: ({ succeed }) => [succeed("rang")] } }
+      on: { start: ({ argument, request }) => ({ state: argument.millis, do: [request.timer({ millis: argument.millis })] }), response: { timer: ({ succeed }) => [succeed("rang")] } }
     })
   }
 })
 
 /** A ticker: streams numbers to its caller (NDJSON over the Worker). */
-export const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
+export const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
 export const ticker = Actor.implement(Ticker)({
   methods: {
     count: Method.implement(Ticker.methods.count)({

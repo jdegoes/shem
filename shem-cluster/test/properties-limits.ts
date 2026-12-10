@@ -60,7 +60,7 @@ const recv = (Actor.implement(Recv) as any)({
   on: { start: () => ({ state: [] }), ended: { later: ({ state, outcome }: any) => Exit.isSuccess(outcome) ? { state: [...state, `later:${outcome.value}`] } : undefined } }
 } as never)
 const Fwd = Actor.define("cllfwd", { make: { r: Schema.String }, methods: { go: { argument: { s: Schema.String } } } })
-const fwd = Actor.implement(Fwd)({ methods: { go: ({ self, argument, request, trigger }) => [trigger(Actor.idFor(Recv)({ r: JSON.parse(self.key.slice("arg:".length)).r as string })).add({ s: argument.s })] } })
+const fwd = Actor.implement(Fwd)({ calls: { add: Call.one(Recv.methods.add) }, methods: { go: ({ self, argument, request, trigger }) => [trigger.add({ s: argument.s }, Actor.idFor(Recv)({ r: JSON.parse(self.key.slice("arg:".length)).r as string }))] } })
 
 // ---------------------------------------------------------------- the store that refuses
 

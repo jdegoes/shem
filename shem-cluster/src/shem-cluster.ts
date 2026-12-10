@@ -135,8 +135,8 @@ const realSleep = (ms: number): Effect.Effect<void> => Effect.callback<void>((re
 
 const encode = toJson
 const decode = fromJson
-/** A method that is a Channel for its caller: it yields, or it receives. */
-const streams = (m: Definition<Signature>) => m.schemas.yields.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
+/** A method that is a Channel for its caller: it emits, or it receives. */
+const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
 
 /** The Effect Cluster provider: requires `Sharding` (a runner layer) and a `Store`. */
 export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sharding | ShemProvider.Store> = Layer.effect(ShemProvider.ShemProvider, Effect.gen(function* () {
@@ -623,7 +623,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         if (end) { const exit = exitOf(end); return exit._tag === "Success" ? Cause.done(exit.value) : settle(exit) }
         return Effect.flatMap(polled(from), (r) => {
           from += r.elements.length
-          for (const e of r.elements) buffer.push(decode(m.schemas.yields, e))
+          for (const e of r.elements) buffer.push(decode(m.schemas.emits, e))
           if (r.end) end = r.end
           return pull
         })
@@ -632,7 +632,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     }))
   }
   /** A call of a method that receives, opened: what the caller pipes in goes to the actor as elements (no end of
-   *  input is sent, spec §4.3); what it yields and its end come back. */
+   *  input is sent, spec §4.3); what it emits and its end come back. */
   const receiving = (m: Definition<Signature>, handle: string, actor: Address) =>
     Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope) => Effect.gen(function* () {
       const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() =>
@@ -646,7 +646,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const actor: Address = { kind: "actor", actor: id.actor, key: id.key }
     if (m.schemas.receives.ast._tag !== "Never") {
       // a method that receives: what the caller pipes in goes to the actor as elements
-      // (no end of input is sent, spec §4.3); what it yields and its end come back
+      // (no end of input is sent, spec §4.3); what it emits and its end come back
       return Ch.unwrap(Effect.map(Effect.service(Idempotency.IdempotencyKey), (key) => {
         const handle = `c-${Idempotency.fresh()}`
         invoke(d, id, method, argument, handle, key ?? Idempotency.fresh())
@@ -658,7 +658,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       invoke(d, id, method, argument, handle, key ?? Idempotency.fresh())
       return awaitEnd(m, handle, actor)
     })
-    return m.schemas.yields.ast._tag === "Never"
+    return m.schemas.emits.ast._tag === "Never"
       ? Effect.flatMap(start, (e) => e as Effect.Effect<unknown, unknown>)
       : Ch.unwrap(start as Effect.Effect<never>)
   }

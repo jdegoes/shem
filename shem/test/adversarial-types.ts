@@ -8,7 +8,7 @@ import { Actor, Fn, Harness, Http, Invocation, Mcp, ShemProvider, Call, Method }
 import * as Cli from "../src/shem/Cli.js"
 
 const Price = Fn.define("price", { argument: { item: Schema.String }, result: Schema.Number })
-const Ticks = Fn.define("ticks", { argument: Schema.Number, yields: Schema.Number })
+const Ticks = Fn.define("ticks", { argument: Schema.Number, emits: Schema.Number })
 const Clock = Actor.define("clock", { methods: { wait: { result: Schema.String } } })
 const A = Actor.define("a", { methods: { m: { result: Schema.Number } } })
 const B = Actor.define("b", { methods: { m: { result: Schema.Number } } })

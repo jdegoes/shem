@@ -28,8 +28,8 @@ interface SignatureEntry {
   readonly argument: object
   readonly result: object
   readonly error: object
-  /** JSON Schema has no streams: whether it yields or receives elements. */
-  readonly streams: { readonly yields?: object; readonly receives?: object }
+  /** JSON Schema has no streams: whether it emits or receives elements. */
+  readonly streams: { readonly emits?: object; readonly receives?: object }
 }
 export interface FunctionEntry extends SignatureEntry { readonly kind: "function" }
 export interface MethodEntry extends SignatureEntry { readonly kind: "method" }
@@ -58,11 +58,11 @@ const entryOf = (d: Definition<Signature>) => ({
   result: jsonSchema(d.schemas.result),
   error: jsonSchema(d.schemas.error),
   streams: {
-    ...(isNever(d.schemas.yields) ? {} : { yields: jsonSchema(d.schemas.yields) }),
+    ...(isNever(d.schemas.emits) ? {} : { emits: jsonSchema(d.schemas.emits) }),
     ...(isNever(d.schemas.receives) ? {} : { receives: jsonSchema(d.schemas.receives) })
   }
 })
-const streams = (d: Definition<Signature>) => !isNever(d.schemas.yields) || !isNever(d.schemas.receives)
+const streams = (d: Definition<Signature>) => !isNever(d.schemas.emits) || !isNever(d.schemas.receives)
 const json = (s: Schema.Top) => jsonCodec(s) as unknown as Schema.Codec<unknown, Json>
 const decode = (s: Schema.Top, v: Json) => Effect.try({
   try: () => Schema.decodeUnknownSync(json(s))(v),

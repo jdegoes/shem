@@ -42,7 +42,7 @@ export const numericClient103 = () => {
 enum Op103 { Price = "price", Ticks = "ticks" }
 export const enumHandlers103 = () => {
   const Price = Fn.define("price103b", { argument: Schema.Number, result: Schema.Number })
-  const Ticks = Fn.define("ticks103b", { argument: Schema.Number, yields: Schema.String, result: Schema.Number })
+  const Ticks = Fn.define("ticks103b", { argument: Schema.Number, emits: Schema.String, result: Schema.Number })
   const A = Actor.define("a103b", { methods: { go: { result: Schema.Number } } })
   return Actor.implement(A)({
     calls: { [Op103.Price]: Call.one(Price), [Op103.Ticks]: Call.one(Ticks) },

@@ -682,7 +682,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (!rest.join("/").startsWith("arg:") && !this.host && (await this.state.storage.get("host")) === undefined && (await this.state.storage.get("hostParts")) === undefined && (await this.state.storage.get("created")) === undefined)
         return new Response(JSON.stringify({ error: "no such actor" }), { status: 404, headers: { "content-type": "application/json" } })
       const m = methodOf(impl.definition, method)
-      const streams = m.schemas.yields.ast._tag !== "Never"
+      const streams = m.schemas.emits.ast._tag !== "Never"
       const handle = `ext-${Idempotency.fresh()}`
       if (async && !streams) {
         await this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" } })
@@ -758,7 +758,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const name = `${actor}/${key}`
       const idempotencyKey = request.headers.get("idempotency-key") ?? undefined
       // (fire and forget, as Http.handler answers `Prefer: respond-async`: 202 once the actor has it, adversarial pass 104)
-      const async = http && m.schemas.yields.ast._tag === "Never" && /(^|[\s,;])respond-async($|[\s,;=])/i.test(request.headers.get("prefer") ?? "")
+      const async = http && m.schemas.emits.ast._tag === "Never" && /(^|[\s,;])respond-async($|[\s,;=])/i.test(request.headers.get("prefer") ?? "")
       // the caller's going away reaches the object, which interrupts the invocation
       const answer = await env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/call", { method: "POST", signal: async ? undefined : request.signal, body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, ...(async ? { async: true } : {}) }) })
       if (!http || answer.status !== 200) return answer

@@ -72,8 +72,8 @@ const saved = Schema.encodeSync(IdJson)(Actor.idOf(h))
 const h2 = Actor.fromId(Harness.Harness)(Schema.decodeSync(IdJson)(saved))
 ```
 
-Ids decoded with `Actor.idSchema` carry their definition, so
-`trigger(id)` inside an actor is typed from it. An actor that is found by its
+Ids decoded with `Actor.idSchema` carry their actor type, so a request or
+a trigger inside an actor takes one as its `to`. An actor that is found by its
 constructor argument needs no saved id: `Actor.client(D)(argument)` names
 the same actor again.
 

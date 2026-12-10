@@ -26,8 +26,9 @@ const note = Actor.implement(Note)({
 })
 const Poker = Actor.define("adv125poker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } }, ask: { result: Schema.Number } } })
 const poker = Actor.implement(Poker)({
+  calls: { note: Call.one(Note.methods.note) },
   methods: {
-    poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })],
+    poke: ({ argument, request, trigger }) => [trigger.note({ n: argument.n }, Actor.idFor(Note)({ r: "n" }))],
     ask: Method.implement(Poker.methods.ask)({
       calls: { e: Call.one(Note.methods.echo) },
       on: { start: ({ request }) => [request.e({ n: 7 }, Actor.idFor(Note)({ r: "n" }))], response: { e: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }

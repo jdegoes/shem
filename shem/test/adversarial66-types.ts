@@ -10,9 +10,9 @@ import { Actor, Fn } from "../src/shem/index.js"
 //    empty union as `Schema.Never` (function.ts `neverOf`), so the types' reading below is the one that runs
 //    (`adversarial66.ts` checks it).
 export const emptyUnionPart66 = () => Effect.gen(function* () {
-  const E66 = Fn.define("e66", { result: Schema.Number, yields: Schema.Union([]) })
+  const E66 = Fn.define("e66", { result: Schema.Number, emits: Schema.Union([]) })
   const R66 = Fn.define("r66", { result: Schema.Number, receives: Schema.Literals([]) })
-  const D66 = Actor.define("d66", { methods: { go: { result: Schema.Number, yields: Schema.Union([]) } } })
+  const D66 = Actor.define("d66", { methods: { go: { result: Schema.Number, emits: Schema.Union([]) } } })
   const e = Fn.client(E66)
   const n: number = yield* e()
   yield* e.trigger()

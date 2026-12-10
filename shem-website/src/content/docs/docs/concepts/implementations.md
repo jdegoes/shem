@@ -38,7 +38,7 @@ gives an Effect: `Fn.implement(Quote)(quote)` gives a composite of
 clients the address `Quote` by implementing `Quote` with the composite.
 See [How the pieces fit](/docs/concepts/pieces/).
 
-A function that yields returns a Channel of its elements. One that
+A function that emits returns a Channel of its elements. One that
 receives reads what its caller sends. A caller sends no end of input, so a
 receiving function decides when it has heard enough. `Fn.fold` covers the
 common case:

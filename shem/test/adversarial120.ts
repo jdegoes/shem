@@ -20,12 +20,12 @@ const quiet = Layer.empty
 // encoding then crashed it: the caller's whole invocation ended interrupted (or the callee's), not the request.
 const Q = Actor.define("adv120q", { methods: {
   m: { result: Schema.Number },
-  s: { yields: Schema.Number, result: Schema.Number },
+  s: { emits: Schema.Number, result: Schema.Number },
   r: { receives: Schema.Number, result: Schema.Number }
 } })
 const Q2 = Actor.define("adv120q", { methods: {
   m: { result: Schema.String },
-  s: { yields: Schema.String, result: Schema.Number },
+  s: { emits: Schema.String, result: Schema.Number },
   r: { receives: Schema.String, result: Schema.Number }
 } })
 const q2 = Actor.implement(Q2)({
@@ -51,7 +51,7 @@ const a = Actor.implement(A)({
     s: Method.implement(A.methods.s)({
       state: Schema.Number, calls: { c: Call.one(Q.methods.s) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.c(undefined, Actor.idFor(Q)())] } },
+        start: ({ request }) => ({ state: 0, do: [request.c(undefined, Actor.idFor(Q)())] }),
         emitted: { c: ({ state }) => ({ state: state + 1 }) },
         response: { c: ({ state, response, succeed }) => [succeed(`${state} elements, ${outcome(response)}`)] }
       }
@@ -71,7 +71,7 @@ const onTestRuntime = (which: "m" | "s" | "r"): string[] => {
   return rt.inbox.filter((l) => l.startsWith(`${h.id} `)).map((l) => l.slice(h.id.length + 1))
 }
 for (const which of ["m", "s", "r"] as const) {
-  const what = { m: "an end", s: "an element it yields", r: "an element sent to it" }[which]
+  const what = { m: "an end", s: "an element it emits", r: "an element sent to it" }[which]
   await check(`ADV120-1 TestRuntime: ${what} that does not decode at the other side of a request to another definition of a registered name is treated as on memory`, async () => {
     const memory = await onMemory(which)
     const test = onTestRuntime(which)

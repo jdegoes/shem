@@ -24,7 +24,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // invocation, so only ending is lost. Here an invocation whose linked child ends answers -1 from its stopping turn.
 const Q = Actor.define("q75r", { methods: { work: { argument: { n: Schema.Number }, result: Schema.Number } } })
 const q = Actor.implement(Q)({ methods: { work: ({ argument, succeed }) => [succeed(argument.n * 2)] } })
-const P = Actor.define("p75r", { methods: { go: { argument: { n: Schema.Number }, result: Schema.Number, yields: Schema.String } } })
+const P = Actor.define("p75r", { methods: { go: { argument: { n: Schema.Number }, result: Schema.Number, emits: Schema.String } } })
 const p = Actor.implement(P)({
   methods: {
     go: Method.implement(P.methods.go)({

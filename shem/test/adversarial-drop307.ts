@@ -36,7 +36,7 @@ const quiet = Logger.layer([])
 /** The values Sink's `received` handler ran for (a handler that runs after its invocation's end would add 2; a set, as
  *  the engine may run a handler more than once in a turn). */
 const RECEIVED = new Set<number>()
-const Src = Actor.define("drop307src", { methods: { feed: { argument: Schema.Number, yields: Schema.Number, result: Schema.Number }, poke: {} } })
+const Src = Actor.define("drop307src", { methods: { feed: { argument: Schema.Number, emits: Schema.Number, result: Schema.Number }, poke: {} } })
 const src = Actor.implement(Src)({
   methods: {
     // (every element and the end in one turn: they leave together, the last element just before the end)

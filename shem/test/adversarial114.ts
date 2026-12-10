@@ -22,20 +22,20 @@ const memStore = (): ShemProvider.Store["Service"] => {
 }
 
 // ---------------------------------------------------------------- ADV114-1 (noted: cost)
-// On ShemProvider.memory (no store) every element an actor yields to another actor's request was numbered and kept by
+// On ShemProvider.memory (no store) every element an actor emits to another actor's request was numbered and kept by
 // its sender until the stream ended (`LocalSystem` transport `send`, internal/local.ts): `save`, which trims them once
 // the caller's snapshot holds them, writes nothing without a store, so a long stream kept every element in memory
 // (about 5 MB per 1,000 elements of 5 KB, measured). Without a store there is no restart nor refused turn to replay
 // after, so they are no longer kept.
 setFlagsFromString("--expose-gc")
 const gc = runInNewContext("gc") as () => void
-const Src = Actor.define("adv114src", { methods: { watch: { yields: Schema.String } } })
+const Src = Actor.define("adv114src", { methods: { watch: { emits: Schema.String } } })
 const src = Actor.implement(Src)({
   methods: {
     watch: Method.implement(Src.methods.watch)({
       state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.t({ millis: 0 })] } },
+        start: ({ request }) => ({ state: 0, do: [request.t({ millis: 0 })] }),
         // (each element a flat string of its own, about 5 KB)
         response: { t: ({ state, emit, request }) => ({ state: state + 1, do: [emit(Array.from({ length: 1000 }, (_, i) => state + i).join(",")), request.t({ millis: 0 })] }) }
       }
@@ -68,8 +68,8 @@ const adv1 = Effect.scoped(Effect.gen(function* () {
 // An actor's typed id names definition Q, but its name is hosted as another definition Q2 (an actor's ids are not
 // requirements: "an actor may live in another process or component"). Q2's result and element do not decode as Q's: each is a
 // defect, and the request ends, interrupted (host.ts `receive`); the outer call ends with one outcome (G5).
-const Q = Actor.define("adv114q", { methods: { m: { result: Schema.Number }, s: { yields: Schema.Number, result: Schema.Number } } })
-const Q2 = Actor.define("adv114q", { methods: { m: { result: Schema.String }, s: { yields: Schema.String, result: Schema.String } } })
+const Q = Actor.define("adv114q", { methods: { m: { result: Schema.Number }, s: { emits: Schema.Number, result: Schema.Number } } })
+const Q2 = Actor.define("adv114q", { methods: { m: { result: Schema.String }, s: { emits: Schema.String, result: Schema.String } } })
 const q2 = Actor.implement(Q2)({
   methods: {
     m: ({ succeed }) => [succeed("not a number")],

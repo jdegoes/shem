@@ -10,8 +10,10 @@
  * and its input agent (what it sends a running call, and interruption) only
  * if it calls functions, and the inboxes only if it streams. Helper
  * agents keep the default card. Pure: no Golem SDK, so it runs at build
- * time. A triggered call (`.trigger()`, with no child to await it) is not in
- * an actor's permissions: declare the types such calls reach (`reaches`).
+ * time. A handler's trigger (`trigger.<call>`) names a declared call, so it is
+ * in an actor's permissions; one made through the foundation (`Core`'s
+ * `request(id).m(…).trigger()`, with no call to await it) is not: declare the
+ * types such calls reach (`reaches`).
  */
 import { Actor } from "shem"
 import type { ActorImpl } from "shem/provider"
@@ -24,8 +26,8 @@ export interface Component {
   readonly component: string
   readonly scope?: string
   readonly actors: ReadonlyArray<ActorImpl<any, any, any, any>>
-  /** Actor types an actor reaches by calls it triggers (`.trigger()`, with no child to await them),
-   *  which its permissions cannot show: by actor type, the types it reaches so. */
+  /** Actor types an actor reaches by calls it triggers through the foundation (`.trigger()`, with no call
+   *  to await them), which its permissions cannot show: by actor type, the types it reaches so. */
   readonly reaches?: Readonly<Record<string, ReadonlyArray<string>>>
 }
 export interface Card { readonly lowerBound: { readonly positive: ReadonlyArray<string> } }
@@ -47,7 +49,7 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
     const r = perms.get(name)!
     const callers = [...perms].filter(([, x]) => x.calls.includes(name) || x.creates.includes(name)).map(([n]) => n)
     const peers = [...new Set([name, ...r.calls, ...r.creates, ...callers])].sort()
-    const streams = Object.values(a.definition.methods as Record<string, { schemas: { yields: { ast: { _tag: string } } } }>).some((m) => m.schemas.yields.ast._tag !== "Never")
+    const streams = Object.values(a.definition.methods as Record<string, { schemas: { emits: { ast: { _tag: string } } } }>).some((m) => m.schemas.emits.ast._tag !== "Never")
     const positive = [
       "env(?agent) @ ?agent : read : GOLEM_AGENT_ID",
       ...peers.filter((p) => where.has(p)).map((p) => agent(where.get(p)!, "Shem" + pascal(p), "deliver")),

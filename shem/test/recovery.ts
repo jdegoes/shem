@@ -19,7 +19,7 @@ const Order = Actor.define("order", {
   make: { id: Schema.String },
   methods: {
     place: { argument: { cents: Schema.Number }, result: Schema.String },
-    progress: { yields: Schema.Number, result: Schema.String }
+    progress: { emits: Schema.Number, result: Schema.String }
   }
 })
 const order = Actor.implement(Order)({
@@ -28,7 +28,7 @@ const order = Actor.implement(Order)({
       state: Schema.Number,
       calls: { charge: Call.one(Charge) },
       on: {
-        start: ({ argument, request }) => { const state = (({ cents }) => cents)(argument); return { state, do: [request.charge({ cents: state })] } },
+        start: ({ argument, request }) => ({ state: argument.cents, do: [request.charge({ cents: argument.cents })] }),
         response: { charge: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `paid ${response.value}` : "failed")] }
       }
     }),

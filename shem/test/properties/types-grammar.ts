@@ -250,29 +250,31 @@ const childOf = (k: ChildKey): { readonly entry: string; readonly key: string } 
  *  argument part of what it calls or enters. */
 interface A4 {
   readonly ctx: Ctx; readonly op: Op
-  readonly result: Part; readonly error: boolean; readonly yields: boolean; readonly receives: boolean
+  readonly result: Part; readonly error: boolean; readonly emits: boolean; readonly receives: boolean
   readonly arg: Part; readonly childKey: ChildKey
 }
-const showA4 = (c: A4) => `A4 ${c.ctx} ${c.op} (result ${c.result}${c.error ? ", error" : ""}${c.yields ? ", yields" : ""}${c.receives ? ", receives" : ""}; called argument ${c.arg}; child key ${c.childKey})`
+const showA4 = (c: A4) => `A4 ${c.ctx} ${c.op} (result ${c.result}${c.error ? ", error" : ""}${c.emits ? ", emits" : ""}${c.receives ? ", receives" : ""}; called argument ${c.arg}; child key ${c.childKey})`
 /** A4's dimensions, as declared shapes (decision 289): every pair of them is generated. */
 const a4Dims = {
   ctx: dimension("context", ctxs), op: dimension("op", opsList), result: dimension("result", parts), error: dimension("error", ["no", "yes"] as const),
-  yields: dimension("yields", ["no", "yes"] as const), receives: dimension("receives", ["no", "yes"] as const), arg: dimension("argument", parts),
+  emits: dimension("emits", ["no", "yes"] as const), receives: dimension("receives", ["no", "yes"] as const), arg: dimension("argument", parts),
   childKey: dimension("child key", childKeys)
 }
-const a4Case = (r: Row): A4 => ({ ctx: r["context"] as Ctx, op: r["op"] as Op, result: r["result"] as Part, error: r["error"] === "yes", yields: r["yields"] === "yes",
+const a4Case = (r: Row): A4 => ({ ctx: r["context"] as Ctx, op: r["op"] as Op, result: r["result"] as Part, error: r["error"] === "yes", emits: r["emits"] === "yes",
   receives: r["receives"] === "yes", arg: r["argument"] as Part, childKey: r["child key"] as ChildKey })
 const nodeOf = (c: Ctx) => c.slice(0, c.indexOf(".")) as "actor" | "inv" | "req" | "mode"
 
 /** The operation's text (an array of outputs), in a handler whose context is `cx`. Since decision 373 a request names
  *  the call it starts (`request.<call>`): `call` spells it by the key as written (`cx.request["01"]`, `cx.request[E.C]`),
- *  `request` by property where the key allows (`cx.request.c`); a sleep is the request of the `z` call; `trigger`
- *  sends to a function declared under `calls` and hears nothing back. */
+ *  `request` by property where the key allows (`cx.request.c`); a sleep is the request of the `z` call. Since decision
+ *  380 a trigger names its call as a request does: `trigger` sends to the called call (`cx.trigger.c`) and hears nothing
+ *  back, and `selfCall` triggers the actor's own `hold` through the call `h` declaring it (`cx.trigger.h(…, cx.self)`). */
 const opText = (c: A4): string => {
   const own = nodeOf(c.ctx) === "actor" && c.ctx !== "actor.method" ? "1" : valueOf(c.result)
   const arg = valueOf(c.arg)
   const key = childOf(c.childKey).key
   const prop = c.childKey === "plain" ? `cx.request.c` : `cx.request[${key}]`
+  const fire = c.childKey === "plain" ? `cx.trigger.c` : `cx.trigger[${key}]`
   switch (c.op) {
     case "succeed": return `[cx.succeed(${own})]`
     case "succeedNone": return `[cx.succeed()]`
@@ -286,7 +288,7 @@ const opText = (c: A4): string => {
     case "sleepNone": return `[cx.request.z()]`
     case "request": return `[${prop}(${arg})]`
     case "requestNone": return `[${prop}()]`
-    case "trigger": return `[cx.trigger(F)(${arg})]`
+    case "trigger": return `[${fire}(${arg})]`
     case "enter": return `[cx.enter("a", ${arg})]`
     case "enterNone": return `[cx.enter("a")]`
     case "interruptCaller": return `[cx.interrupt(cx.caller)]`
@@ -298,7 +300,7 @@ const opText = (c: A4): string => {
     case "send": return `[cx.send(cx.callee, 1)]`
     case "succeedForServing": return `Object.values(cx.serving.hold).map((h) => cx.succeedFor(h, 7))`
     case "interruptServing": return `Object.values(cx.serving.hold).map((h) => cx.interrupt(h))`
-    case "selfCall": return `[cx.trigger(cx.self).hold()]`
+    case "selfCall": return `[cx.trigger.h(undefined, cx.self)]`
   }
 }
 
@@ -331,7 +333,7 @@ const a4Rule = (c: A4): string | undefined => {
   if (skeleton !== undefined) return skeleton
   // (a one-turn method's emit, succeed, fail and caller act on that method's invocation, `TurnOps`)
   const node = c.ctx === "actor.method" ? "inv" : nodeOf(c.ctx)
-  const emits = node !== "actor" && c.yields
+  const emits = node !== "actor" && c.emits
   switch (c.op) {
     case "succeed": return node === "actor" ? "succeed at the actor" : hasValue(c.result) ? undefined : "a result typed never"
     case "succeedNone": return node === "actor" ? "succeed at the actor" : voidMember(c.result) ? undefined : "a result left out without a void member"
@@ -343,7 +345,7 @@ const a4Rule = (c: A4): string | undefined => {
     case "call": case "request": case "trigger": case "enter": return hasValue(c.arg) ? undefined : "an argument typed never"
     case "callNone": case "requestNone": case "enterNone": return voidish(c.arg) || voidMember(c.arg) ? undefined : "an argument left out that is neither voidish nor has a void member"
     case "interruptCaller": return node === "inv" ? undefined : "no caller"
-    case "emitForCaller": return node !== "inv" ? "no caller" : c.yields ? undefined : "emit where nothing is yielded"
+    case "emitForCaller": return node !== "inv" ? "no caller" : c.emits ? undefined : "emit where nothing is yielded"
     case "succeedForCaller": return node !== "inv" ? "no caller" : hasValue(c.result) ? undefined : "a result typed never"
     case "failForCaller": return node !== "inv" ? "no caller" : c.error ? undefined : "fail where no error is declared"
     case "interruptCallee": return node === "req" ? undefined : "no callee"
@@ -360,11 +362,12 @@ const a4Program = (c: A4, i: number, tag: "" | "c" | "s" = ""): Program => {
   const control = tag === "c"
   const name = `a4n${i}${tag}`
   const fnArg = c.arg === "absent" ? "" : `argument: ${schemaOf(c.arg)}, `
-  const sig = (base: string) => `{ ${base}${c.result === "absent" ? "" : `result: ${schemaOf(c.result)}, `}${c.error ? `error: Schema.Literal("e"), ` : ""}${c.yields ? "yields: Schema.Number, " : ""}${c.receives ? "receives: Schema.Number, " : ""}}`
+  const sig = (base: string) => `{ ${base}${c.result === "absent" ? "" : `result: ${schemaOf(c.result)}, `}${c.error ? `error: Schema.Literal("e"), ` : ""}${c.emits ? "emits: Schema.Number, " : ""}${c.receives ? "receives: Schema.Number, " : ""}}`
   const op = control ? "[]" : opText(c)
   const OP = `...(W ? ${op} : [])`
-  // (a node's calls: the called one under the case's key, K, and a sleep; and its modes: one, entered with the argument)
-  const CALLS = `${childOf(c.childKey).entry}, k: Call.one(K), z: Call.one(Timer.Sleep)`
+  // (a node's calls: the called one under the case's key, K, a sleep, and the actor's own hold, which a self-trigger
+  // names; and its modes: one, entered with the argument)
+  const CALLS = `${childOf(c.childKey).entry}, k: Call.one(K), z: Call.one(Timer.Sleep), h: Call.one(P.methods.hold)`
   const MODES = `modes: { a: ${c.arg === "absent" ? "Schema.Void" : schemaOf(c.arg)} }`
   // (a node's parts: its calls (and more), its startWith if any, its modes, its handlers)
   const node_ = (calls: string, on: string, startWith = "") => `calls: KIDS({ ${calls} }), ${startWith}${MODES}, on: { ${on} }`
@@ -373,14 +376,14 @@ const a4Program = (c: A4, i: number, tag: "" | "c" | "s" = ""): Program => {
   const callYs = `cx.request.ys(1, Actor.idFor(Y)())`
   const node = nodeOf(c.ctx)
   const forward = node === "req" || node === "mode"
-  const goSig = forward ? `{ argument: Schema.Number, result: Schema.String, yields: Schema.String }` : sig("argument: Schema.Number, ")
+  const goSig = forward ? `{ argument: Schema.Number, result: Schema.String, emits: Schema.String }` : sig("argument: Schema.Number, ")
   const lines: Array<string> = [
     `export const ${name} = (W: boolean) => {`,
     `  const F = Fn.define("${name}f", { ${fnArg}result: Schema.Number })`,
     // (what the program's own scaffolding calls: always a number)
     `  const K = Fn.define("${name}k", { argument: Schema.Number, result: Schema.Number })`,
     `  const P = Actor.define("${name}", { methods: { go: ${goSig}, poke: {}, hold: { result: Schema.Number } } })`,
-    `  const Y = Actor.define("${name}y", { methods: { s: { argument: Schema.Number, result: Schema.Number, yields: Schema.Number } } })`,
+    `  const Y = Actor.define("${name}y", { methods: { s: { argument: Schema.Number, result: Schema.Number, emits: Schema.Number } } })`,
     `  const y = Actor.implement(Y)({ methods: { s: Method.implement(Y.methods.s)({ on: { start: (cx) => [cx.emit(1)] } }) } })`,
     `  const E = { C: "c" } as const`,
     "  const pat = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })",
@@ -408,10 +411,10 @@ const a4Program = (c: A4, i: number, tag: "" | "c" | "s" = ""): Program => {
     default: {
       // a request (to Q's method, which never ends by itself) or a mode, under an invocation that forwards what it hears
       // (for a request's received turn, Q's method emits an element when it starts, if it emits)
-      const qEmits = c.ctx === "req.received" && c.yields ? "start: (cx) => [cx.emit(1)], " : ""
+      const qEmits = c.ctx === "req.received" && c.emits ? "start: (cx) => [cx.emit(1)], " : ""
       const qOn = `${qEmits}${c.receives ? `received: (cx) => [cx.request.k(9)]` : ""}`
       extra = `  const Q = Actor.define("${name}q", { methods: { m: ${sig("argument: Schema.Number, ")} } })\n  const q = Actor.implement(Q)({ methods: { m: Method.implement(Q.methods.m)(${qOn ? `{ ${c.receives ? "calls: { k: Call.one(K) }, " : ""}on: { ${qOn} } }` : "{}"}) } })`
-      const emitOpt = c.yields ? "emit: Schema.Number, " : ""
+      const emitOpt = c.emits ? "emit: Schema.Number, " : ""
       const emitted = c.ctx === "req.emitted" || c.ctx === "mode.emitted"
       const own =
         c.ctx === "req.start" || c.ctx === "mode.start" ? `start: (cx) => [${OP}]`
@@ -421,7 +424,7 @@ const a4Program = (c: A4, i: number, tag: "" | "c" | "s" = ""): Program => {
         : `stop: (cx) => [${OP}]`
       const linked = c.ctx.endsWith(".linked")
       const inner = node_(`${CALLS}${emitted ? YS : ""}${linked ? ", l: Call.linked(K)" : ""}`, own, linked ? `startWith: { l: () => 3 }, ` : "")
-      const fwd = c.yields ? `, emitted: { ${node === "req" ? "r" : "a"}: (cx) => [cx.emit(JSON.stringify(cx.element) ?? "undefined")] }` : ""
+      const fwd = c.emits ? `, emitted: { ${node === "req" ? "r" : "a"}: (cx) => [cx.emit(JSON.stringify(cx.element) ?? "undefined")] }` : ""
       if (node === "req") {
         go = `Method.implement(P.methods.go)({ calls: { r: Call.one(Call.handled(Q.methods.m, { ${emitOpt}${inner} })) }, `
           + `on: { start: (cx) => [cx.request.r(1, Actor.idFor(Q)())], response: { r: (cx) => [cx.succeed(JSON.stringify(cx.response))] }${fwd} } })`
@@ -503,7 +506,7 @@ const combine = (vs: ReadonlyArray<Verdict>): Verdict => vs.find((v) => v.k === 
 /** An actor's or a function's shape: the parts an axis varies. */
 interface Shape {
   readonly name: string; readonly arg: "Number" | "String" | "absent"; readonly res: "Number" | "String"
-  readonly method: "m" | "n"; readonly make: "Number" | "String" | "absent"; readonly yields: boolean; readonly error: boolean
+  readonly method: "m" | "n"; readonly make: "Number" | "String" | "absent"; readonly emits: boolean; readonly error: boolean
 }
 type Axis = "argType" | "argVoid" | "resultType" | "methodSet" | "makeVoid" | "makeType" | "streams" | "name" | "error"
 const actorAxes: ReadonlyArray<Axis> = ["argType", "argVoid", "resultType", "methodSet", "makeVoid", "makeType", "streams", "name", "error"]
@@ -516,14 +519,14 @@ const vary = (s: Shape, a: Axis): Shape => {
     case "methodSet": return { ...s, method: s.method === "m" ? "n" : "m" }
     case "makeVoid": return { ...s, make: s.make === "absent" ? "Number" : "absent" }
     case "makeType": return { ...s, make: s.make === "String" ? "Number" : "String" }
-    case "streams": return { ...s, yields: !s.yields }
+    case "streams": return { ...s, emits: !s.emits }
     case "name": return { ...s, name: `${s.name}x` }
     case "error": return { ...s, error: !s.error }
   }
 }
-const sigText = (s: Shape) => `${s.arg === "absent" ? "" : `argument: Schema.${s.arg}, `}result: Schema.${s.res}${s.error ? `, error: Schema.Literal("e")` : ""}${s.yields ? ", yields: Schema.Number" : ""}`
+const sigText = (s: Shape) => `${s.arg === "absent" ? "" : `argument: Schema.${s.arg}, `}result: Schema.${s.res}${s.error ? `, error: Schema.Literal("e")` : ""}${s.emits ? ", emits: Schema.Number" : ""}`
 const actorText = (s: Shape) => `Actor.define("${s.name}", { ${s.make === "absent" ? "" : `make: { k: Schema.${s.make} }, `}methods: { ${s.method}: { ${sigText(s)} }, o: { result: Schema.Number } } })`
-const implText = (d: string, s: Shape) => `Actor.implement(${d})({ methods: { ${s.method}: (cx) => [${s.yields ? "cx.emit(1), " : ""}cx.succeed(${s.res === "Number" ? "1" : `"s"`})], o: (cx) => [cx.succeed(2)] } })`
+const implText = (d: string, s: Shape) => `Actor.implement(${d})({ methods: { ${s.method}: (cx) => [${s.emits ? "cx.emit(1), " : ""}cx.succeed(${s.res === "Number" ? "1" : `"s"`})], o: (cx) => [cx.succeed(2)] } })`
 const fnText = (s: Shape) => `Fn.define("${s.name}", { ${sigText(s)} })`
 const argOf = (s: Shape) => s.arg === "absent" ? "" : s.arg === "Number" ? "1" : `"s"`
 const makeOf = (s: Shape) => s.make === "absent" ? "" : s.make === "Number" ? "{ k: 1 }" : `{ k: "s" }`
@@ -545,7 +548,8 @@ const positions: ReadonlyArray<Position> = [
   { name: "TestRuntime.create and invoke", kind: "actor", rule: "all", runs: true,
     body: (x) => `const rt = new TestRuntime().register(${x.I}); const id = rt.create(${x.D})(${x.MK}); rt.invoke(id, ${x.D}.methods.m, ${x.A || "undefined"}); rt.run(); return rt.inbox` },
   { name: "TestRuntime.messageClient", kind: "actor", rule: "all", body: (x) => `const rt = new TestRuntime().register(${x.I}); return rt.messageClient(${x.D}, rt.create(${x.D})(${x.MK}))({ _tag: "m", argument: ${x.A || "undefined"} })` },
-  { name: "a handler's trigger(id)", kind: "actor", rule: "all", body: (x) => `return Actor.implement(H)({ on: { start: (cx) => [cx.trigger(Actor.idFor(${x.D})(${x.MK})).m(${x.A})] }, methods: { z: () => [] } })` },
+  // (since decision 380 a trigger names its call: the method's call, then its trigger to the actor's id)
+  { name: "a handler's trigger.<call> to a method", kind: "actor", rule: "all", body: (x) => `return Actor.implement(H)({ calls: { t: Call.one(${x.D}.methods.m) }, on: { start: (cx) => [cx.trigger.t(${x.A || "undefined"}, Actor.idFor(${x.D})(${x.MK}))] }, methods: { z: () => [] } })` },
   { name: "Actor.tools", kind: "actor", rule: "all", body: (x) => `return Actor.tools(${x.D})(Actor.idFor(D1)(${x.MK1}))` },
   { name: "Actor.messageClient", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(D1)(${x.MK1}); return Actor.messageClient(${x.D})(cl) })` },
   { name: "Invocation.attach", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(D1)(${x.MK1}); const r = yield* cl.o.submit(); return Invocation.attach(${x.D})(r) })` },
@@ -554,13 +558,14 @@ const positions: ReadonlyArray<Position> = [
   { name: "ShemProvider.remote({ actors }) as evidence for the first member", kind: "actor", rule: "none",
     body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(D1)(${x.MK1}).o(), ShemProvider.remote({ actors: [${x.D}] }).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
   { name: "Fn.client, then a call", kind: "fn", rule: "all", body: (x) => `return Effect.gen(function* () { const f = Fn.client(${x.D}); return f(${x.A}) })` },
-  { name: "a handler's trigger(F), declared as a call of the first member", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ calls: { s: Call.one(D1) }, on: { start: (cx) => [cx.trigger(${x.D})(${x.A})] }, methods: { z: () => [] } })` },
+  { name: "Call.one(F), then its trigger", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ calls: { s: Call.one(${x.D}) }, on: { start: (cx) => [cx.trigger.s(${x.A})] }, methods: { z: () => [] } })` },
   { name: "Call.one(F), then its request", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ calls: { s: Call.one(${x.D}) }, on: { start: (cx) => [cx.request.s(${x.A})] }, methods: { z: () => [] } })` },
   { name: "TestRuntime.provide", kind: "fn", rule: "all", body: (x) => `return new TestRuntime().provide(${x.D}, (_x: unknown) => ({ ok: true as const, result: ${x.R1} }))` },
   { name: "Fn.toolkit", kind: "fn", rule: "all", body: (x) => `return Fn.toolkit(${x.D})` },
   { name: "Fn.implement", kind: "fn", rule: "all", body: (x) => `return Fn.implement(${x.D})((_a: unknown) => Effect.succeed(${x.R1}) as never)` },
   { name: "a slot, then its request", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { start: (cx) => [cx.request.s(${x.A})] }, methods: { z: () => [] } })` },
-  { name: "a slot, then trigger(F) declared by it", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { start: (cx) => [cx.trigger(D1)(${x.A})] }, methods: { z: () => [] } })` },
+  // (since decision 380 a slot's trigger sends what the slot holds: a union slot is sound, so it keeps the rule)
+  { name: "a slot, then its trigger", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { start: (cx) => [cx.trigger.s(${x.A})] }, methods: { z: () => [] } })` },
   { name: "a slot, its startWith", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}methods: { z: () => [] } })` },
   { name: "a slot, a response handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { response: { s: (cx) => [] } }, methods: { z: () => [] } })` },
   { name: "a slot, an emitted handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { emitted: { s: (cx) => [] } }, methods: { z: () => [] } })` },
@@ -603,7 +608,7 @@ const slotOf = (pair: Pair, m: "1" | "2" | "U"): { readonly S: string; readonly 
 /** A1's dimensions, as declared shapes (decision 289): per kind of position (actor, function, slot), every pair. */
 const a1Common = {
   arg: dimension("argument", ["Number", "absent", "String"] as const), res: dimension("result", ["Number", "String"] as const),
-  yields: dimension("yields", ["no", "yes"] as const), error: dimension("error", ["no", "yes"] as const), from: dimension("values of", ["1", "2"] as const),
+  emits: dimension("emits", ["no", "yes"] as const), error: dimension("error", ["no", "yes"] as const), from: dimension("values of", ["1", "2"] as const),
   sameName: dimension("same name", ["no", "yes"] as const)
 }
 const a1Make = dimension("make", ["Number", "absent", "String"] as const)
@@ -621,7 +626,7 @@ const a1Cases = (): ReadonlyArray<A1> => {
     const position = positions.findIndex((p) => p.name === row["position"])
     out.push({ position, axis: row["axis"] as Axis, from: row["values of"] === "2" ? 2 : 1, sameName: row["same name"] === "yes", pair: (row["pair"] ?? "oneMany") as Pair,
       base: { name: "", arg: row["argument"] as Shape["arg"], res: row["result"] as Shape["res"], method: "m", make: g.kind === "actor" ? row["make"] as Shape["make"] : "absent",
-        yields: row["yields"] === "yes", error: row["error"] === "yes" } })
+        emits: row["emits"] === "yes", error: row["error"] === "yes" } })
   }
   return [...new Map(out.map((c) => [JSON.stringify(c), c])).values()]
 }
@@ -662,7 +667,7 @@ const a1Program = (c: A1, i: number, m: Member): Program => {
       // (as the guide has a helper generic over a whole signature do: a request's arguments as `Fn.CallArgs<Sg>`, a
       // linked child's start as `Fn.StartOf<Sg>`, any other use of the argument as `Sg["argument"]`)
       const lifted = p.body({ D: "D", I: "", A: "arg_", MK: "", MK1: "", R1: resultOf(s1), S, SW: slot.linked ? `startWith: { s: () => start_ }, ` : "" })
-        .replace(`cx.request.s(arg_)`, `cx.request.s(...args_)`)
+        .replace(`cx.request.s(arg_)`, `cx.request.s(...args_)`).replace(`cx.trigger.s(arg_)`, `cx.trigger.s(...args_)`)
       // (each passed only where the program uses it: the concrete program checks it nowhere else)
       const A = argOf(vals)
       const params = [
@@ -684,10 +689,9 @@ const a1Program = (c: A1, i: number, m: Member): Program => {
 
 /** A2's documented limits (the guide, "Checked at compile time", and decisions 205, 221, 225, 270, 272, 277). */
 // (the positions lifted leave out those the guide names, TestRuntime.provide and hosting)
+// (since decision 380 a handler's trigger names its call, `trigger.s(...args)`, as a request does: no limit of its own)
 const a2Limit = (c: A1, laundered: boolean, _generic: ReadonlyArray<string>): string | undefined =>
-  !laundered && positions[c.position]!.name.includes("trigger(F)")
-    ? "the guide (Checked at compile time): in a helper, trigger(F) for a function whose signature is generic is matched against the calls declared, which TypeScript cannot decide; request.<call>(...args) works either way"
-  : !laundered && /then (trigger|triggerAt)$/.test(positions[c.position]!.name)
+  !laundered && /then (trigger|triggerAt)$/.test(positions[c.position]!.name)
     ? "the guide (Checked at compile time): a helper generic over a whole signature cannot know it answers one value (it may stream), so its client has no trigger or triggerAt"
     : undefined
 
@@ -695,11 +699,8 @@ const a2Limit = (c: A1, laundered: boolean, _generic: ReadonlyArray<string>): st
 const a1Limit = (c: A1, why: string, related: boolean): string | undefined => {
   if (c.sameName && related) return "the guide (Checked at compile time): two definitions of one name, one a subtype of the other, are told apart only when it runs; a union of the two reads as the wider"
   // (evidence is keyed by a definition's name: names that are not one literal share it, the guide's limit)
-  // (decision 373: a function triggered is declared under `calls`; a call whose definition is a union of F and another
-  // declares F's requirement too, so the union is accepted where the other member alone is not; the run time takes the
-  // trigger either way)
-  if (why === "distribution" && positions[c.position]!.name.includes("trigger(F)") && ["inner", "oneOther", "manyOther"].includes(c.pair))
-    return "the guide (Calls): trigger(F) needs F declared under calls (so the actor's requirements are known); a call whose definition may be F declares it, so a union of F's call and another's is accepted, though the other's alone is not"
+  // (decision 380: decision 373's limit, a union of F's call and another's declaring F for `trigger(F)`, is gone: a
+  // trigger names its call, and sends the definition that call holds)
   if (why === "evidence" && c.axis === "name") return "the guide (Checked at compile time): evidence is keyed by a definition's name; definitions whose names are not one literal (a union, `c ? \"a\" : \"b\"`) share it"
   return undefined
 }
@@ -805,15 +806,17 @@ const a3Positions: Record<A3["what"], ReadonlyArray<readonly [string, (x: string
   id: [
     ["TestRuntime.invoke", (x) => `const rt = new TestRuntime().register(i1).register(i2); rt.invoke(${x}, D1.methods.o, undefined); rt.run(); return rt.inbox`],
     ["Actor.fromId, hosted D1", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.fromId(D1)(${x}).o(), ShemProvider.host(i1).pipe(Layer.provideMerge(ShemProvider.host(i2)), Layer.provideMerge(ShemProvider.memory)))))`],
-    ["a handler's trigger(id)", (x) => `const T = Actor.define(D1.name + "t", { methods: { go: {} } }); const rt = new TestRuntime().register(i1).register(i2).register(Actor.implement(T)({ methods: { go: (cx) => [cx.trigger(${x}).o()] } })); rt.invoke(Actor.idFor(T)(), T.methods.go, undefined); rt.run(); return rt.ids().map((i) => i.actor).sort().join(",")`]
+    // (since decision 380 a trigger names its call, D1's o here, and the id names its actor)
+    ["a handler's trigger.<call>, to the id", (x) => `const T = Actor.define(D1.name + "t", { methods: { go: {} } }); const rt = new TestRuntime().register(i1).register(i2).register(Actor.implement(T)({ calls: { o: Call.one(D1.methods.o) }, methods: { go: (cx) => [cx.trigger.o(undefined, ${x})] } })); rt.invoke(Actor.idFor(T)(), T.methods.go, undefined); rt.run(); return rt.ids().map((i) => i.actor).sort().join(",")`]
   ],
   handle: [
     ["succeedFor, from serving", (x) => `const W = Actor.define(D1.name + "w", { methods: { hold: { result: Schema.Number }, end: {} } }); const rt = new TestRuntime().register(Actor.implement(W)({ methods: { hold: Method.implement(W.methods.hold)({}), end: (cx) => Object.values(cx.serving.hold).map((h) => cx.succeedFor(${x}, 7)) } })); rt.invoke(Actor.idFor(W)(), W.methods.hold, undefined); rt.invoke(Actor.idFor(W)(), W.methods.end, undefined); rt.run(); return rt.inbox.map((l) => l.replace(/^\\S+/, "h"))`]
   ]
 }
 const a3Cases = (): ReadonlyArray<A3> => (Object.keys(a3Mutations) as Array<A3["what"]>).flatMap((what) =>
-  // (the other definition's own id is a valid value where any id goes, as a triggered request's: not a mutant there)
-  a3Mutations[what].filter(([m]) => m !== "itself").flatMap(([mutation]) => a3Positions[what].filter(([position]) => !(mutation === "the other's" && position === "a handler's trigger(id)")).flatMap(([position]) =>
+  // (the other definition's own id was a valid value where any id went, as a triggered request's to the id's actor;
+  // since decision 380 the trigger names D1's o, so the other's id is a mutant there too)
+  a3Mutations[what].filter(([m]) => m !== "itself").flatMap(([mutation]) => a3Positions[what].flatMap(([position]) =>
     (["same", "narrower"] as const).map((shape) => ({ what, mutation, position, shape })))))
 const showA3 = (c: A3) => `A3 ${c.what} ${c.mutation} at ${c.position} (the other definition ${c.shape === "same" ? "of the same shape" : "with a narrower result"})`
 const a3Program = (c: A3, i: number, original: boolean): Program => {
@@ -946,7 +949,7 @@ const a4 = (dir: string) => Effect.gen(function* () {
   const dims = Object.values(a4Dims) as ReadonlyArray<Dimension>
   const rows = pairwise(dims, rng(seedOf(`${seed}/types-grammar/A4`)))
   const unique = [...new Map(rows.map(a4Case).map((c) => [JSON.stringify(c), c])).values()]
-  for (const c of unique) coverage.a4.saw({ context: c.ctx, op: c.op, result: c.result, error: c.error ? "yes" : "no", yields: c.yields ? "yes" : "no", receives: c.receives ? "yes" : "no", argument: c.arg, "child key": c.childKey })
+  for (const c of unique) coverage.a4.saw({ context: c.ctx, op: c.op, result: c.result, error: c.error ? "yes" : "no", emits: c.emits ? "yes" : "no", receives: c.receives ? "yes" : "no", argument: c.arg, "child key": c.childKey })
   const programs = unique.map((c, i) => a4Program(c, i))
   // (each distinct skeleton once without its operation: a control, which must compile, or the generator is wrong)
   const controls = [...new Map(unique.map((c, i) => [JSON.stringify({ ...c, op: "" }), { c, p: a4Program(c, i, "c") }])).values()]
@@ -988,7 +991,7 @@ const a4Limit = (c: A4, o: Outcome, v: Verdict): string | undefined => {
   const node = nodeOf(c.ctx)
   if (o === "hole" && c.ctx === "inv.received" && !c.receives && v.k === "refused" && v.how.includes("on.received would never run") && a4Rule(c) === undefined)
     return "the guide (Handlers): a handler that could never run (received where nothing is received) is refused when the implementation is built"
-  if (o === "hole" && c.ctx === "req.received" && !c.yields && v.k === "refused" && /never run/.test(v.how) && a4Rule(c) === undefined)
+  if (o === "hole" && c.ctx === "req.received" && !c.emits && v.k === "refused" && /never run/.test(v.how) && a4Rule(c) === undefined)
     return "the guide (Handlers): a handler that could never run (a request's received, its callee yielding nothing) is refused when the implementation is built"
   if (o === "hole" && c.ctx === "actor.stop" && v.k === "refused" && v.how.startsWith("build"))
     return "the guide (Handlers): a handler that could never run (an actor's own stopping) is refused when the implementation is built"
@@ -1001,7 +1004,7 @@ const a4Limit = (c: A4, o: Outcome, v: Verdict): string | undefined => {
   if (o === "over-refusal" && c.childKey === "pattern spread" && (c.op === "call" || c.op === "callNone" || c.op === "request" || c.op === "requestNone" || c.op === "trigger"))
     return "the guide (Children): a pattern-keyed record spread among other children loses its pattern (TypeScript drops a spread's index signatures), so decision 313 cannot refuse it and its child is not in the types: give each child a literal key"
   if (o === "over-refusal" && c.op === "selfCall" && node !== "actor")
-    return "the guide (Checked at compile time): trigger(self) below the actor itself offers no methods (a method's machine's self names its actor's type, not the definition)"
+    return "the guide (Checked at compile time): a request's or a mode's self names no actor type (`Actor.Id<string>`), so a trigger to its actor's own method cannot take it as its actor"
   return undefined
 }
 

@@ -27,14 +27,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 let naps = 0
 const Nap = Fn.define("adv65nap", { argument: { millis: Schema.Number }, result: Schema.Number })
 const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++naps))
-const Tick = Actor.define("adv65tick", { methods: { count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
+const Tick = Actor.define("adv65tick", { methods: { count: { argument: { to: Schema.Number, gap: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
 const tick = Actor.implement(Tick)({
   methods: {
     count: Method.implement(Tick.methods.count)({
       state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
       calls: { t: Call.one(Nap) },
       on: {
-        start: ({ argument, emit, request }) => { const state = (({ to, gap }) => ({ to, gap, n: 0 }))(argument); return ({ state: { ...state, n: 1 }, do: [emit(1), request.t({ millis: state.gap })] }) },
+        start: ({ argument: { to, gap }, emit, request }) => ({ state: { to, gap, n: 1 }, do: [emit(1), request.t({ millis: gap })] }),
         response: {
           t: ({ state, emit, request, succeed }) => state.n >= state.to ? [succeed("done")]
             : { state: { ...state, n: state.n + 1 }, do: [emit(state.n + 1), request.t({ millis: state.gap })] }

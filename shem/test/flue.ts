@@ -47,7 +47,7 @@ const orchestrator = Actor.implement(Orchestrator)({
       state: Schema.Struct({ topics: Schema.Array(Schema.String), answers: Schema.Record(Schema.String, Schema.String) }),
       calls: { make: Call.many(Actor.create(Harness.Harness)), ask: Call.many(Harness.Harness.methods.prompt) },
       on: {
-        start: ({ argument, request }) => { const state = (({ topics }) => ({ topics, answers: {} }))(argument); const r = (state.topics.map((t) => request.make({ instructions: "Research.", workspace: null }, { key: t }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        start: ({ argument, request }) => ({ state: { topics: argument.topics, answers: {} }, do: argument.topics.map((t) => request.make({ instructions: "Research.", workspace: null }, { key: t })) }),
         response: {
           make: ({ response, key, request }) => (Exit.isSuccess(response) ? [request.ask({ text: key }, response.value, { key: key })] : []),
           ask: ({ state, response, key, succeed }) => {
@@ -186,7 +186,7 @@ const cron = Actor.implement(Cron)({
       state: Schema.Struct({ every: Schema.Number, left: Schema.Number, ran: Schema.Number }),
       calls: { wait: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ every, times }) => ({ every, left: times, ran: 0 }))(argument); return { state, do: [request.wait({ millis: state.every })] } },
+        start: ({ argument, request }) => ({ state: { every: argument.every, left: argument.times, ran: 0 }, do: [request.wait({ millis: argument.every })] }),
         response: {
           // the job runs here (a request, a trigger); then the next wait
           wait: ({ state, request, succeed }) => state.left > 1

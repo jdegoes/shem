@@ -12,11 +12,11 @@ const source = `
 import { Schema, Exit } from "effect"
 import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
-// ADV36-CF1: an actor creates an actor whose init throws. The creation completes with the new id (the host
+// ADV36-CF1: an actor creates an actor whose on.start throws. The creation completes with the new id (the host
 // completes it), and a call to that id is answered interrupted (409) on memory, SQLite and Cluster (a recorded
 // creation, decision 217). On Cloudflare the created object never stored a host, so the call is 404.
 const Thr = Actor.define("thr36cf", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
-const thr = Actor.implement(Thr)({ state: Schema.Number, on: { start: ({ argument }) => ({ state: (() => { throw new Error("no") })(argument) }) }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const thr = Actor.implement(Thr)({ state: Schema.Number, on: { start: () => { throw new Error("no") } }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
 const Maker = Actor.define("maker36cf", { methods: { make: { result: Schema.String } } })
 const maker = Actor.implement(Maker)({
   methods: {

@@ -17,7 +17,7 @@
  *     cases       :: the inverse of taggedUnion
  *     provide     :: Client i o e (r | s) -> Context s -> Client i o e r         (Effect.provide)
  *
- * All take clients that answer one value (no `yields`, no `receives`). Each composite has `trigger` and `triggerAt`.
+ * All take clients that answer one value (no `emits`, no `receives`). Each composite has `trigger` and `triggerAt`.
  */
 import { Cause, Context, Effect, Option, Schema } from "effect"
 import { dual } from "effect/Function"
@@ -45,7 +45,7 @@ export const isClient = (c: unknown): c is AnyClient =>
 type Call1 = (argument?: unknown) => Effect.Effect<unknown, unknown, any>
 const refuseStreams = (op: string, c: unknown): Call1 => {
   if (!isClient(c)) throw new Error(`Fn.${op}: ${typeof c === "object" && c !== null && "kind" in c ? "a definition is not a client: compose its client, Fn.client(F)" : "not a client"}`)
-  if (!never(c.schemas.yields) || !never(c.schemas.receives)) throw new Error(`Fn.${op}: a part streams; ${op} takes clients that answer one value`)
+  if (!never(c.schemas.emits) || !never(c.schemas.receives)) throw new Error(`Fn.${op}: a part streams; ${op} takes clients that answer one value`)
   return c as unknown as Call1
 }
 const client = (op: string, call: Call1, s: { argument: Schema.Top; result: Schema.Top; error: Schema.Top }): unknown =>
@@ -58,7 +58,7 @@ type SameArgument<F extends Signature, G extends Signature> = [F["argument"]] ex
 type Same<F extends Signature, G extends Signature> = [F["argument"]] extends [G["argument"]]
   ? ([F["result"]] extends [G["result"]] ? unknown : { readonly "the results differ": [F["result"], G["result"]] })
   : { readonly "the arguments differ": [F["argument"], G["argument"]] }
-type Answers<Sg extends Signature> = [Sg["yields"], Sg["receives"]] extends [never, never] ? unknown
+type Answers<Sg extends Signature> = [Sg["emits"], Sg["receives"]] extends [never, never] ? unknown
   : { readonly "a part streams; composition takes clients that answer one value": Sg["name"] }
 
 type BinaryOp = "andThen" | "orElse" | "race" | "zip"
@@ -116,7 +116,7 @@ export const race: Binary<"race"> = binaryOp("race", (f, g) => (a) => raceBoth(f
 export const zip: Binary<"zip"> = binaryOp("zip", (f, g) => (a) => Effect.zip(f(a), g(a), { concurrent: true }),
   (f, g) => ({ result: Schema.Tuple([f.schemas.result, g.schemas.result]), error: errorOf(f.schemas.error, g.schemas.error) })) as never
 
-type OneValue = Signature & { readonly yields: never; readonly receives: never }
+type OneValue = Signature & { readonly emits: never; readonly receives: never }
 type OneValueOf<C> = S<C> extends OneValue ? C : never
 /** Call `first`, then a pure `f` on its result, which `schema` describes. */
 export const map: {
@@ -188,7 +188,7 @@ export type MethodFn<D extends ActorDefinitionBase<any, any, any>, K extends key
     ? OneValueClient<MethodArgument<ActorId<D["name"], D>, M["argument"]>, M["result"], M["error"], ShemProvider | ActorAvailableOf<D>>
     : never
 type OneValueMethods<D extends ActorDefinitionBase<any, any, any>> =
-  { [K in keyof D["methods"] & string]: [MethodSig<D, K>["yields"], MethodSig<D, K>["receives"]] extends [never, never] ? K : never }[keyof D["methods"] & string]
+  { [K in keyof D["methods"] & string]: [MethodSig<D, K>["emits"], MethodSig<D, K>["receives"]] extends [never, never] ? K : never }[keyof D["methods"] & string]
 
 /**
  * An actor's method as a function's client: `Actor.fn(Desk, "quote")` takes `{ to, argument }` (the actor's id, and
@@ -202,7 +202,7 @@ export const methodFn = <D extends ActorDefinitionBase<any, any, any>, const K e
   if ((d as { kind?: string })?.kind !== "actor") throw new Error(`Actor.fn: ${String((d as { name?: unknown })?.name)} is not an actor's definition`)
   const m = Object.hasOwn(d.methods, method) ? (d.methods as unknown as Record<string, { schemas: Record<string, Schema.Top>; description?: string }>)[method] : undefined
   if (m === undefined) throw new Error(`Actor.fn: ${d.name} has no method ${String(method)}`)
-  if (!never(m.schemas.yields!) || !never(m.schemas.receives!)) throw new Error(`Actor.fn: ${d.name}.${method} streams; a function answers one value`)
+  if (!never(m.schemas.emits!) || !never(m.schemas.receives!)) throw new Error(`Actor.fn: ${d.name}.${method} streams; a function answers one value`)
   const clientFromId = fromId(d) as unknown as (id: unknown) => Record<string, Call1>
   return oneValueClient(`${d.name}.${method}`, (argument) => Effect.suspend(() => {
     const { to, argument: inner } = argument as MethodArgument<unknown, unknown>

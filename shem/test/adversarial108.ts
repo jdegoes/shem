@@ -36,7 +36,7 @@ const mapStore = (onSave: (id: string, v: string) => "refuse" | "drop" | undefin
 // snapshot, which holds no count before the first element, so the retried element 0 was taken for one already had and
 // dropped: the caller heard the end without it. Found by faults.ts (`feed` under `refuse` between save and send).
 const A1 = Actor.define("adv108a1", { make: { r: Schema.String }, methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
-const B1 = Actor.define("adv108b1", { make: { r: Schema.String }, methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
+const B1 = Actor.define("adv108b1", { make: { r: Schema.String }, methods: { feed: { emits: Schema.Number, result: Schema.Number } } })
 const a1 = Actor.implement(A1)({
   state: Schema.Array(Schema.String), calls: { b: Call.many(B1.methods.feed) },
   methods: { start: ({ request }) => [request.b(undefined as never, Actor.idFor(B1)({ r: "x" }))], log: ({ state, succeed }) => [succeed(state)] },
@@ -128,7 +128,7 @@ const adv3 = Effect.gen(function* () {
 // handle was never removed, and was saved in every later snapshot of the callee, for good. Found by faults.ts's "no
 // leaked store entry once quiescent" (a `feed` whose program is interrupted).
 const A4 = Actor.define("adv108a4", { methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
-const B4 = Actor.define("adv108b4", { methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
+const B4 = Actor.define("adv108b4", { methods: { feed: { emits: Schema.Number, result: Schema.Number } } })
 const a4 = Actor.implement(A4)({
   state: Schema.Array(Schema.String), calls: { b: Call.one(B4.methods.feed) },
   methods: { start: ({ request }) => [request.b(undefined as never, Actor.idFor(B4)())], log: ({ state, succeed }) => [succeed(state)] },
@@ -193,7 +193,7 @@ const adv5 = Effect.gen(function* () {
 // again, and the caller, past that number, dropped it as one it had. Found while checking pass 107's `emitted` with
 // faults.ts (`feed` under `refuse` and `restart`).
 const A6 = Actor.define("adv108a6", { methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
-const B6 = Actor.define("adv108b6", { methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
+const B6 = Actor.define("adv108b6", { methods: { feed: { emits: Schema.Number, result: Schema.Number } } })
 const a6 = Actor.implement(A6)({
   state: Schema.Array(Schema.String), calls: { b: Call.many(B6.methods.feed) },
   methods: { start: ({ request }) => [request.b(undefined as never, Actor.idFor(B6)())], log: ({ state, succeed }) => [succeed(state)] },

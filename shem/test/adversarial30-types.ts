@@ -54,7 +54,7 @@ export const succeedNever = () => Actor.implement(Never30)({
 const F30 = Fn.define("f30", { argument: Schema.Number, result: Schema.Number })
 export const genericValueOps = <T>(s: Schema.Codec<T>, v: T) => {
   const D = Actor.define("gen30", { methods: {
-    one: { result: s }, many: { result: s }, bad: { argument: Schema.Number, error: s }, st: { yields: s }, poke: {} } })
+    one: { result: s }, many: { result: s }, bad: { argument: Schema.Number, error: s }, st: { emits: s }, poke: {} } })
   // correct: an invocation child ending its method with a T
   const many = Method.implement(D.methods.many)({ on: { start: ({ succeed }) => [succeed(v)] } })
   // correct: an invocation child yielding a T

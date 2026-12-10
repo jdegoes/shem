@@ -84,8 +84,10 @@ requests, creates or is requested by, invoke the function worker only if
 it calls functions, and push to inboxes only if it streams. `npm run
 cards` prints the cards for `golem.yaml`.
 
-A triggered call (`trigger(id).m(…)`) is not among an actor's permissions, so a
-component lists the types such calls reach, or Golem denies them.
+A handler's trigger (`trigger.<call>(…)`) names a declared call, so the actor
+type it reaches is among the actor's permissions. A call triggered through the
+foundation (`Core`'s `request(id).m(…).trigger()`, with no call to await it) is
+not, so a component lists the types such calls reach, or Golem denies them.
 
 ## Policies and budgets
 

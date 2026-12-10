@@ -25,10 +25,10 @@ const many = Actor.implement(Many)({
     count: ({ state, succeed }) => [succeed(state)],
     go: Method.implement(Many.methods.go)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, done: Schema.Number }),
-      calls: { ties: Call.many(Timer.Sleep) },
+      calls: { ties: Call.many(Timer.Sleep), bump: Call.one(Many.methods.bump) },
       on: {
-        start: ({ argument, request }) => { const state = (({ n, t }) => ({ n, t, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
-        response: { ties: ({ state, request, self, succeed, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger(self).bump(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
+        start: ({ argument: { n, t }, request }) => ({ state: { n, t, done: 0 }, do: Array.from({ length: n }, (_, i) => request.ties({ millis: t }, { key: String(i) })) }),
+        response: { ties: ({ state, request, self, succeed, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger.bump(undefined, self), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
       }
     })
   }

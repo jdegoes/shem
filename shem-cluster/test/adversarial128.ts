@@ -2,7 +2,7 @@
  * Adversarial checks, pass 128, on Effect Cluster (run time, under decision 297): decision 320's twin definitions
  * (two definitions of one name that agree on JSON, each side reading values through its own Schemas) where an actor
  * is the caller: an actor's child calling a function whose definition differs from the registered one (its argument,
- * yields and received elements), and an actor's child getting-or-creating, creating and calling an actor through a twin; and
+ * emitted and received elements), and an actor's child getting-or-creating, creating and calling an actor through a twin; and
  * Effect code creating through a twin (`Provider.start` with the caller's definition). Each value must reach the
  * callee as a value of its own Schema, and come back as one of the caller's.
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
@@ -22,9 +22,9 @@ const check = <R>(name: string, body: Effect.Effect<void, unknown, R>) => Effect
 const expect = (what: string, got: unknown, want: unknown) => got === want ? Effect.void : Effect.fail(new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`))
 
 // the registered function's definition: a string argument, string elements both ways
-const Heard = Fn.define("adv128cheard", { argument: Schema.String, receives: Schema.String, yields: Schema.String, result: Schema.String })
+const Heard = Fn.define("adv128cheard", { argument: Schema.String, receives: Schema.String, emits: Schema.String, result: Schema.String })
 // the caller's: the same JSON, read as numbers
-const Sent = Fn.define("adv128cheard", { argument: Schema.NumberFromString, receives: Schema.NumberFromString, yields: Schema.NumberFromString, result: Schema.String })
+const Sent = Fn.define("adv128cheard", { argument: Schema.NumberFromString, receives: Schema.NumberFromString, emits: Schema.NumberFromString, result: Schema.String })
 const heard = Fn.implement(Heard)((a) => Ch.concatWith(Ch.fromIterable([a]), () =>
   Fn.fold(`${typeof a} ${JSON.stringify(a)};`, (seen: string, s: string) => s === "0" ? Cause.Done(seen) : `${seen}${typeof s} ${JSON.stringify(s)};`)) as never)
 
@@ -42,7 +42,7 @@ const caller = Actor.implement(Caller)({
         }))
       },
       on: {
-        start: ({ argument, request }) => ({ state: "", do: [request.h(9)] }),
+        start: ({ request }) => ({ state: "", do: [request.h(9)] }),
         emitted: { h: ({ state, element }) => ({ state: `${state}y:${element};` }) },
         response: { h: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}r:${response.value}` : `${state}failed`)] }
       }
@@ -84,7 +84,7 @@ const env = Layer.mergeAll(
 ).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore), Layer.provide(Logger.layer([])))
 
 const program = Effect.gen(function* () {
-  yield* check("ADV128C-1 an actor's child calling a function through a twin definition: the callee hears its argument and each element as its own strings, the caller its yields as its numbers",
+  yield* check("ADV128C-1 an actor's child calling a function through a twin definition: the callee hears its argument and each element as its own strings, the caller its emitted elements as its numbers",
     Effect.flatMap(Actor.client(Caller)().go(), (s) => expect("go", s, `y:number 9;r:string "9";string "1";`)))
   yield* check("ADV128C-2 an actor's child getting-or-creating and calling an actor through a twin definition",
     Effect.flatMap(Actor.client(Maker)().up(), (s) => expect("up", s, "number 415")))

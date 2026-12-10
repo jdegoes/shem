@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor } from "shem"
+import { Actor, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV45-CF1: a triggered call carries its argument as plain JSON (host.ts \`plan\`, pass 44), not the callee's
 // Schema JSON: an undefined field (Schema.UndefinedOr, null in the Schema's JSON) is dropped, the callee's
@@ -21,7 +21,7 @@ const notes = Actor.implement(Notes)({
   methods: { opt: ({ state, argument }) => ({ state: [...state, "opt " + argument.a] }), seen: ({ state, succeed }) => [succeed(state)] }
 })
 const Sender = Actor.define("sender45cf", { methods: { go: {} } })
-const sender = Actor.implement(Sender)({ methods: { go: ({ request, trigger }) => [trigger(Actor.idFor(Notes)()).opt({ a: undefined })] } })
+const sender = Actor.implement(Sender)({ calls: { opt: Call.one(Notes.methods.opt) }, methods: { go: ({ request, trigger }) => [trigger.opt({ a: undefined }, Actor.idFor(Notes)())] } })
 const { ShemActor, worker } = host({ actors: [notes, sender] })
 export { ShemActor }
 export default worker

@@ -4,8 +4,8 @@ import { Schema, Exit } from "effect"
 import { Actor, Fn, Call } from "../src/shem/index.js"
 
 const Self56 = Actor.define("self56", { methods: { run: { result: Schema.Number } } })
-const G56 = Fn.define("g56", { argument: { s: Schema.String }, result: Schema.Number, yields: Schema.String })
-const H56 = Fn.define("h56", { argument: { n: Schema.Number }, result: Schema.Number, yields: Schema.Number })
+const G56 = Fn.define("g56", { argument: { s: Schema.String }, result: Schema.Number, emits: Schema.String })
+const H56 = Fn.define("h56", { argument: { n: Schema.Number }, result: Schema.Number, emits: Schema.Number })
 const gOne56 = Call.one(G56)
 const hOne56 = Call.one(H56)
 const hLinked56 = Call.linked(H56)

@@ -61,7 +61,7 @@ const adv281 = check("ADV28-1 TestRuntime: a request replaced by a later one in 
 // (`ActorHost.plan`: `this.engine.snapshot(state)` before anything commits):
 // a defect, the state kept, the invocation interrupted. TestRuntime's `process`
 // encodes the log (inputs) but never the state, so it commits it and answers.
-// So does an `init` whose state does not encode: every provider turn crashes
+// So does an `on.start` whose state does not encode: every provider turn crashes
 // (the actor answers nothing but interruption); TestRuntime answers 0.5.
 const Int2 = Actor.define("int282", { methods: { bump: { argument: Schema.Number, result: Schema.Number }, get: { result: Schema.Number } } })
 const int2 = Actor.implement(Int2)({
@@ -89,7 +89,7 @@ const half2 = Actor.implement(Half2)({
   on: { start: () => ({ state: 0.5 }) }
 })
 const adv282b = check("ADV28-2b TestRuntime: a start whose state does not encode answers nothing but interruption, as on memory", Effect.gen(function* () {
-  // (decision 212: refused as an `init` that throws, on memory when the client is made)
+  // (decision 212: refused as an `on.start` that throws, on memory when the client is made)
   const onMemory = yield* Effect.gen(function* () {
     const g = yield* Effect.exit(Effect.timeout(Actor.client(Half2)().get(), "1 second"))
     return Exit.isSuccess(g) ? g.value : Exit.hasInterrupts(g) ? "interrupted" : "refused"

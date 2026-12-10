@@ -8,12 +8,12 @@ import type * as McpServer from "effect/ai/McpServer"
 import { Actor, Fn, Harness, Mcp, ShemProvider, TestRuntime } from "../src/shem/index.js"
 
 // 1. (Incomplete, decision 196: `NotATool`/`StreamsAsTool`.) A streaming
-//    function or method whose yields are `Schema.Unknown` is taken as a tool
+//    function or method whose emits are `Schema.Unknown` is taken as a tool
 //    by `Fn.toolkit` and `Mcp.serve`: `StreamsAsTool` reads `unknown extends Y`
 //    as "a signature known only at runtime" (an MCP tool's), though this one
 //    is fully known and streams. `checkTools` refuses it when the list is
 //    built; the loop harness's `Unary` rejects the same function statically.
-const YieldsUnknown = Fn.define("yu15", { argument: { x: Schema.Number }, result: Schema.Number, yields: Schema.Unknown })
+const YieldsUnknown = Fn.define("yu15", { argument: { x: Schema.Number }, result: Schema.Number, emits: Schema.Unknown })
 const yieldsUnknown = Fn.implement(YieldsUnknown)(({ x }) => Ch.end(x))
 export const toolkitStreamingUnknown = () => {
   const { handlers } = Fn.toolkit(YieldsUnknown)
@@ -26,7 +26,7 @@ export const mcpServeStreamingUnknown = () => {
   const layer: Layer.Layer<never, never, McpServer.McpServer> = Mcp.serve(YieldsUnknown).pipe(Layer.provide(yieldsUnknown))
   return layer
 }
-const Feed = Actor.define("feed15", { methods: { watch: { result: Schema.Number, yields: Schema.Unknown } } })
+const Feed = Actor.define("feed15", { methods: { watch: { result: Schema.Number, emits: Schema.Unknown } } })
 const feed = Actor.implement(Feed)({ methods: { watch: ({ succeed }) => [succeed(1)] } })
 export const toolkitStreamingUnknownMethod = () => {
   const { handlers } = Fn.toolkit(Actor.tool(Feed.methods.watch, { to: Actor.idFor(Feed)() }))
@@ -41,7 +41,7 @@ export const toolkitStreamingUnknownMethod = () => {
 //    from configuration) is taken as a tool; `Harness.loop` refuses it
 //    when built. (`Fn.toolkit` rejects the same function, through its parts.)
 declare const configuredName: string
-const StreamsByName = Fn.define(configuredName, { argument: { x: Schema.Number }, result: Schema.Number, yields: Schema.Number })
+const StreamsByName = Fn.define(configuredName, { argument: { x: Schema.Number }, result: Schema.Number, emits: Schema.Number })
 // (since decision 251 the harness takes its list as given, refusing a streaming tool in its requirements: where it is hosted)
 export const loopStreamingNamedString = () => {
   const harness = Harness.loop({ tools: [StreamsByName], workspaceTools: false })

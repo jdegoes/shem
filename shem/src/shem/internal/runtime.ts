@@ -177,11 +177,18 @@ export class Runtime {
   ids(): ReadonlyArray<ActorId<string>> {
     return [...this.running.keys()].map((k) => ({ actor: k.slice(0, k.indexOf("/")), key: k.slice(k.indexOf("/") + 1) }) as ActorId<string>)
   }
-  state(id: ActorId<string>): NodeState { return this.running.get(showId(this.canon(id)))!.state }
+  // (an id that names no running actor, one never created or one whose creation was refused, is said so, not read
+  // through as a TypeError)
+  private runningAt(id: ActorId<string>) {
+    const r = this.running.get(showId(this.canon(id)))
+    if (!r) throw new Error(`TestRuntime: no actor ${showId(this.canon(id))} is running here (never created, or its creation was refused)`)
+    return r
+  }
+  state(id: ActorId<string>): NodeState { return this.runningAt(id).state }
   paths(id: ActorId<string>): string[] { return nodePaths(this.state(id)).slice(1).map((p) => p.join("/")) }
   /** Rebuild an actor's state from its encoded log. */
   replay(id: ActorId<string>): NodeState {
-    const r = this.running.get(showId(this.canon(id)))!
+    const r = this.runningAt(id)
     const s = r.log.map((line) => (JSON.parse(line) as unknown[]).map(r.engine.decode)).reduce((s, ops) => r.engine.evolve(ops, s), r.initial)
     // (a start that crashed is no logged turn: the actor began without it)
     return r.startedByCrash ? { ...s, started: true } : s
@@ -238,7 +245,7 @@ export class Runtime {
         send: (v) => { if (h) { this.send(h as never, v as never); this.run() } },
         interrupt: () => { if (h) { this.interrupt(h as never); this.run() } }
       }
-      const streams = method.schemas.yields.ast._tag !== "Never" || method.schemas.receives.ast._tag !== "Never"   // (by the AST)
+      const streams = method.schemas.emits.ast._tag !== "Never" || method.schemas.receives.ast._tag !== "Never"   // (by the AST)
       return streams ? channelCall(port) : effectCall(port)
     }) as never
   }
@@ -437,14 +444,14 @@ export class Runtime {
     for (const f of later) f()
   }
   /** An element as it travels: through the Schema at its end of the route (a request's `receives`, a
-   *  method's `yields`), encoded and decoded; throws if it does not encode. */
+   *  method's `emits`), encoded and decoded; throws if it does not encode. */
   private wired(key: string, handle: string, value: unknown, toCaller?: boolean): unknown {
     const route = this.routes.get(handle)
     const impl = this.impls.get(key.slice(0, key.indexOf("/")))
     if (!route || !impl) return value
     const fromCallee = toCaller ?? (route.callee.kind === "actor" && route.callee.id === key)
     const schema = fromCallee
-      ? (impl.definition.methods as Record<string, Definition<Signature>>)[String(route.calleePath[0])]?.schemas.yields
+      ? (impl.definition.methods as Record<string, Definition<Signature>>)[String(route.calleePath[0])]?.schemas.emits
       : this.running.get(key)?.engine.targetAt(route.callerPath)?.schemas.receives
     return schema ? fromJson(schema, toJson(schema, value)) : value
   }
@@ -574,10 +581,10 @@ export class Runtime {
     if (r.callee.kind === "actor") {
       const actor = r.callee.id.slice(0, r.callee.id.indexOf("/"))
       const m = (this.impls.get(actor)?.definition.methods as Record<string, Definition<Signature>> | undefined)?.[String(r.calleePath[0])]
-      if (m) return m.schemas.yields
+      if (m) return m.schemas.emits
     }
     const t = r.caller.kind === "actor" ? this.running.get(r.caller.id)?.engine.targetAt(r.callerPath) : undefined
-    return t?.schemas.yields
+    return t?.schemas.emits
   }
   /** A value as an inbox line writes it: its Schema's JSON (a bigint threw out of `run()` as `JSON.stringify` of the
    *  value, and a Map was written as {}; adversarial pass 99), or, with no Schema, its own JSON. */
@@ -599,12 +606,12 @@ export class Runtime {
     if (to.kind === "void" || to.kind === "function") return
     if (to.kind !== "actor") return
     // decoded at the receiving end through its own Schema, as a provider's host decodes it (`receive`): the caller's
-    // child's `yields`, the callee's method's `receives`; they differ when the caller's child names another definition
+    // child's `emits`, the callee's method's `receives`; they differ when the caller's child names another definition
     // of the callee's name ("calls to other actors by id are not requirements"), and one that does not decode is a defect,
     // dropped (pass 120: the other side's Schema let it through, and the receiver's turn crashed on it)
     if (r.caller.kind === "actor" && r.callee.kind === "actor") {
       const callee = this.calleeMethod(r)?.schemas, caller = this.callerTarget(r)?.schemas
-      const [from, into] = toCaller ? [callee?.yields, caller?.yields] : [caller?.receives, callee?.receives]
+      const [from, into] = toCaller ? [callee?.emits, caller?.emits] : [caller?.receives, callee?.receives]
       if (from && into && from !== into) {
         try { value = fromJson(into, toJson(from, value)) }
         catch (e) { return void this.defects.push(`${to.id}: an element ${toCaller ? "of" : "sent to"} ${String(r.calleePath[0])} does not decode: ${String(e)}`) }

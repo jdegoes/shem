@@ -51,9 +51,11 @@ whole application (`src/cards.ts`): it may read `GOLEM_AGENT_ID`, invoke
 by (and itself, for timers), invoke the function worker only if it calls
 functions, and push to inboxes only if it streams. One actor cannot know
 who will call it, but the application can: its callers are the
-implementations that request or create it. A triggered call
-(`.trigger()`, with no child to await it) is not among an actor's
-permissions: a component lists the types such calls reach (`reaches` in
+implementations that request or create it. A handler's trigger
+(`trigger.<call>(…)`) names a declared call, so it is among the
+permissions; a call triggered through the foundation (`Core`'s
+`request(id).m(…).trigger()`, with no call to await it) is not: a
+component lists the types such calls reach (`reaches` in
 `scripts/cards.ts`), or Golem denies them. `npm run cards` prints the
 cards for `golem.yaml`; `test.sh` fails if they are stale. Verified on a
 local server: with the cards, every check passes; with the meter's

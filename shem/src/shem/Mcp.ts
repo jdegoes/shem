@@ -117,7 +117,7 @@ const functionOf = (callTool: (tool: ListedTool, args: Record<string, unknown>) 
   const definition = {
     kind: "function", name: tool.name, owner: "",
     ...(tool.description ? { description: tool.description } : {}),
-    schemas: { argument, result: Schema.Unknown, error: Schema.Unknown, yields: Schema.Never, receives: Schema.Never }
+    schemas: { argument, result: Schema.Unknown, error: Schema.Unknown, emits: Schema.Never, receives: Schema.Never }
   } as unknown as Fn<McpSignature>
   return {
     definition,
@@ -143,7 +143,7 @@ export interface Tools {
 }
 /** An MCP tool's signature: its argument and result known only at runtime (no kind: checked there), and one value
  *  per call, neither yielding nor receiving, as `functionOf` builds it (decision 254). */
-export interface McpSignature extends Signature { readonly owner: ""; readonly yields: never; readonly receives: never }
+export interface McpSignature extends Signature { readonly owner: ""; readonly emits: never; readonly receives: never }
 /**
  * An MCP server's tools as typed-by-their-schemas Shem functions, for a
  * loop harness's `tools` (or any actor's children):

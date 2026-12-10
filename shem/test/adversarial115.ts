@@ -21,7 +21,7 @@ const quiet = Logger.layer([])
 // invocation: the caller's request ended interrupted, and the callee's elements and success after it were dropped.
 // Found by `properties/faults.ts` (seed pass115: "memory-durable, cannot list ids / refuse / restart / between save
 // and send"). A refused turn of an invocation already applied is now held and retried, as other wires are.
-const B = Actor.define("adv115b", { methods: { watch: { yields: Schema.Number, result: Schema.String } } })
+const B = Actor.define("adv115b", { methods: { watch: { emits: Schema.Number, result: Schema.String } } })
 const b = Actor.implement(B)({
   methods: {
     watch: Method.implement(B.methods.watch)({
@@ -36,7 +36,7 @@ const a = Actor.implement(A)({
     go: Method.implement(A.methods.go)({
       state: Schema.Array(Schema.Number), calls: { w: Call.one(B.methods.watch) },
       on: {
-        start: ({ argument, request }) => { const state = (() => [])(); return { state, do: [request.w(undefined, Actor.idFor(B)())] } },
+        start: ({ request }) => ({ state: [], do: [request.w(undefined, Actor.idFor(B)())] }),
         emitted: { w: ({ state, element }) => ({ state: [...state, element] }) },
         response: { w: ({ state, response, succeed }) => [succeed(`${JSON.stringify(state)} ${Exit.isSuccess(response) ? response.value : Exit.hasInterrupts(response) ? "interrupted" : "failed"}`)] }
       }

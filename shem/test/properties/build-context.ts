@@ -40,7 +40,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
   const name = `bctx${made++}`
   const seen: Array<string | undefined> = []
   const stream = cs.impl === "stream"
-  const F = (stream ? Fn.define(name, { yields: Schema.String, error: Schema.String }) : Fn.define(name, { result: Schema.String, error: Schema.String })) as Fn.Fn<any>
+  const F = (stream ? Fn.define(name, { emits: Schema.String, error: Schema.String }) : Fn.define(name, { result: Schema.String, error: Schema.String })) as Fn.Fn<any>
   // (it fails its first attempt under `Policy.retry`, so a second, with a derived key, is made)
   const read = Effect.flatMap(Effect.service(Idempotency.IdempotencyKey), (k) => {
     seen.push(k)

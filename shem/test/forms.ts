@@ -19,7 +19,7 @@ const Approver = Actor.define("approver", {
     approve: { argument: Schema.Number, result: Schema.Literal("granted"), error: Schema.Literal("denied") },
     rule: { argument: Schema.Literals(["grant", "deny", "leave"]) },
     pending: { argument: Schema.Null, result: Schema.Number },
-    watch: { argument: Schema.Null, yields: Schema.String }
+    watch: { argument: Schema.Null, emits: Schema.String }
   }
 })
 const approver = Actor.implement(Approver)({
@@ -118,7 +118,7 @@ const Chunk = Schema.Union([Schema.Struct({ op: Schema.Literal("write"), chunk: 
 const Transcriber = Actor.define("transcriber", {
   make: Schema.Null,
   methods: {
-    transcribe: { argument: Lang, receives: Chunk, yields: Schema.String, result: Schema.Number, error: Schema.Literal("bad-audio") },
+    transcribe: { argument: Lang, receives: Chunk, emits: Schema.String, result: Schema.Number, error: Schema.Literal("bad-audio") },
     count: { argument: Schema.Null, result: Schema.Number }
   }
 })

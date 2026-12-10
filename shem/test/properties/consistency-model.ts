@@ -170,7 +170,7 @@ export const makeConsistency = (Schema: any, Actor: any, Call: any, Method: any,
   const Id = Schema.Struct({ id: Schema.String })
   const Flagged = Schema.Struct({ id: Schema.String, boom: Schema.Boolean })
   const Echo = Fn.define("cnsecho", { argument: { id: Schema.String }, result: Schema.String })
-  const Src = Actor.define("cnssrc", { make: { r: Schema.String }, methods: { feed: { argument: { ids: Schema.Array(Schema.String) }, yields: Schema.String, result: Schema.Number } } })
+  const Src = Actor.define("cnssrc", { make: { r: Schema.String }, methods: { feed: { argument: { ids: Schema.Array(Schema.String) }, emits: Schema.String, result: Schema.Number } } })
   const Cons = Actor.define("cnsact", {
     make: { r: Schema.String },
     methods: {
@@ -208,8 +208,9 @@ export const makeConsistency = (Schema: any, Actor: any, Call: any, Method: any,
       pull: ({ self, argument, request }: any) => { if (argument.boom) throw new Error("planned"); return [request.feed({ ids: [argument.id] }, Actor.idFor(Src)({ r: rOf(self) }))] },
       selfDo: ({ self, argument, request, trigger }: any) => {
         const me = consOf(rOf(self))
-        if (argument.kind === "handler request") return [request[argument.method === "slow" ? "meSlow" : argument.method === "boom" ? "meBoom" : "me"]({ id: argument.id }, me)]
-        return [trigger(me)[argument.method]({ id: argument.id })]
+        const call = argument.method === "slow" ? "meSlow" : argument.method === "boom" ? "meBoom" : "me"
+        if (argument.kind === "handler request") return [request[call]({ id: argument.id }, me)]
+        return [trigger[call]({ id: argument.id }, me)]
       },
       log: ({ state, succeed }: any) => [succeed({ log: state.log, replies: state.replies })]
     },
@@ -245,7 +246,7 @@ export const makeConsistency = (Schema: any, Actor: any, Call: any, Method: any,
         let open = 0
         for (const s of state.sends) {
           if (s.kind === "handler request") { out.push(request[s.method]({ id: s.id }, to)); open++ }
-          else out.push(trigger(to)[s.method]({ id: s.id }))
+          else out.push(trigger[s.method]({ id: s.id }, to))
         }
         const st = { ...state, open }
         return { state: st, do: open === 0 ? [...out, succeed(JSON.stringify({ replies: [], failed: 0 }))] : out }

@@ -53,7 +53,7 @@ const json = (status: number, body: unknown) =>
 const encode = toJson
 import { fromJson, toJson } from "./internal/json.js"
 import { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
-const streams = (m: Definition<Signature>) => m.schemas.yields.ast._tag !== "Never"
+const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never"
 // (void or undefined, or a union of them, as a tool's reads it: one check, `takesNothingOf`)
 const takesNothing = (m: Definition<Signature>) => takesNothingOf(m.schemas.argument)
 
@@ -153,7 +153,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         const body = new ReadableStream<Uint8Array>({
           start: async (controller) => {
             const line = (v: unknown) => controller.enqueue(new TextEncoder().encode(JSON.stringify(v) + "\n"))
-            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.sync(() => line({ element: encode(m.schemas.yields, e) }))) as Effect.Effect<unknown, unknown>)
+            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.sync(() => line({ element: encode(m.schemas.emits, e) }))) as Effect.Effect<unknown, unknown>)
             request.signal.addEventListener("abort", () => { if (fiber) Effect.runFork(Fiber.interrupt(fiber)) })
             if (request.signal.aborted) Effect.runFork(Fiber.interrupt(fiber))   // gone before it started
             const exit = await Effect.runPromise(Fiber.await(fiber))
@@ -284,7 +284,7 @@ export const provider = (url: string, options: {
   /** How JSON from the endpoint becomes values: through a definition's Schemas, or left as JSON. */
   interface Decode { readonly result: (j: unknown) => unknown; readonly error: (j: unknown) => unknown; readonly element: (j: unknown) => unknown }
   const decoding = (m: Definition<Signature>): Decode => ({
-    result: (j) => fromJson(m.schemas.result, j), error: (j) => fromJson(m.schemas.error, j), element: (j) => fromJson(m.schemas.yields, j)
+    result: (j) => fromJson(m.schemas.result, j), error: (j) => fromJson(m.schemas.error, j), element: (j) => fromJson(m.schemas.emits, j)
   })
   const asJson: Decode = { result: (j) => j, error: (j) => j, element: (j) => j }
   /** The end a response describes: a result (200), an error (422), interruption (409), or a defect. */
@@ -339,7 +339,7 @@ export const provider = (url: string, options: {
       return next
     }))
   }
-  const streams = (m: Definition<Signature>) => m.schemas.yields.ast._tag !== "Never"
+  const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never"
   /** An actor's method: POST /<actor>/<key>/<method>, decoded by the method's Schemas. */
   // (`async`: fire and forget, answered once sent by an endpoint that knows `Prefer: respond-async`, else at its end)
   const call = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, async = false): unknown => {

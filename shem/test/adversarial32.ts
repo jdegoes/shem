@@ -16,11 +16,11 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 const outcome = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? e.value : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : String(e)
 
 // ---------------------------------------------------------------- ADV32-1
-// `TestRuntime.create(D)(argument)` hands the argument to `init` as given (runtime.ts `create` -> `make` ->
+// `TestRuntime.create(D)(argument)` hands the argument to `on.start` as given (runtime.ts `create` -> `make` ->
 // `start`: `impl.init(input)`), never through the constructor Schema. Every provider sends it encoded
 // (local.ts `create`: `encode(constructorSchema, argument)`, as an `init` wire carries it) and the host
 // decodes it (host.ts `ActorHost.start`: `decodeWith(constructorSchema, argument)`): undeclared keys are
-// dropped, and a value the Schema refuses is refused. So `init` sees another value under TestRuntime.
+// dropped, and a value the Schema refuses is refused. So `on.start` sees another value under TestRuntime.
 const Made1 = Actor.define("made321", { make: { n: Schema.Number }, methods: { keys: { result: Schema.Array(Schema.String) } } })
 const made1 = Actor.implement(Made1)({
   state: Schema.Array(Schema.String), methods: { keys: ({ state, succeed }) => [succeed(state)] },

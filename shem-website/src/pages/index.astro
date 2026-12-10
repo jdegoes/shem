@@ -25,7 +25,7 @@ export const Counter = Actor.define("counter", {
   methods: {
     next: { result: Schema.Number },
     add: { argument: { by: Schema.Number } },
-    watch: { yields: Schema.Number }      // streams to the caller
+    watch: { emits: Schema.Number }      // streams to the caller
   }
 })`
 
@@ -281,7 +281,7 @@ const faqs = [
               <span class="node caller">caller</span>
               <div class="wires">
                 <div class="wire w-arg"><span>argument</span></div>
-                <div class="wire w-yield"><span>yields · · ·</span></div>
+                <div class="wire w-yield"><span>emits · · ·</span></div>
                 <div class="wire w-recv"><span>· · · receives</span></div>
               </div>
               <span class="node callee">callee</span>

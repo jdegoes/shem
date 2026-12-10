@@ -42,7 +42,7 @@ const factory = Actor.implement(Factory)({
       state: Schema.Number,
       calls: { make: Call.one(Actor.create(Counter)), next: Call.one(Counter.methods.next) },
       on: {
-        start: ({ argument, request }) => { const state = ((start) => start)(argument); return { state, do: [request.make({ start: state })] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.make({ start: argument })] }),
         response: {
           make: ({ response, request }) => (Exit.isSuccess(response) ? [request.next(undefined, response.value)] : []),
           next: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)]
@@ -54,12 +54,12 @@ const factory = Actor.implement(Factory)({
 const codebaseA = Layer.mergeAll(ShemProvider.host(counter, factory), ShemProvider.register(Price)).pipe(Layer.provide(price))
 
 // ---- Codebase B: implements the shop and a streaming Llm; Price and Counter only as definitions.
-const Llm = Fn.define("llm", { argument: Schema.String, yields: Schema.String, result: Schema.Number })
+const Llm = Fn.define("llm", { argument: Schema.String, emits: Schema.String, result: Schema.Number })
 const Shop = Actor.define("shop", {
   description: "Quotes prices",
   methods: {
     quote: { description: "Quote an item", argument: Schema.String, result: Schema.String },
-    write: { argument: Schema.String, yields: Schema.String, result: Schema.Number }
+    write: { argument: Schema.String, emits: Schema.String, result: Schema.Number }
   }
 })
 const shop = Actor.implement(Shop)({
@@ -68,7 +68,7 @@ const shop = Actor.implement(Shop)({
       state: Schema.String,
       calls: { price: Call.one(Price) },
       on: {
-        start: ({ argument, request }) => { const state = ((item) => item)(argument); return { state, do: [request.price({ item: state })] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.price({ item: argument })] }),
         response: { price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : Exit.hasFails(response) ? `${state}: ${Option.getOrThrow(Exit.findErrorOption(response))}` : "?")] }
       }
     }),
@@ -76,7 +76,7 @@ const shop = Actor.implement(Shop)({
       state: Schema.String,
       calls: { gen: Call.one(Llm) },
       on: {
-        start: ({ argument, request }) => { const state = ((prompt) => prompt)(argument); return { state, do: [request.gen(state)] } },
+        start: ({ argument, request }) => ({ state: argument, do: [request.gen(argument)] }),
         emitted: { gen: ({ element, emit }) => [emit(element)] },
         response: { gen: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
@@ -136,7 +136,7 @@ const program = Effect.gen(function* () {
   const registry = yield* ShemProvider.registry
   assert.deepEqual(registry.functions.map((e) => [e.name, e.description]), [["price", "Price an item"]])
   assert.deepEqual(registry.actors.map((e) => e.name).sort(), ["counter", "factory", "shop"])
-  assert.deepEqual(registry.actors.find((e) => e.name === "shop")!.methods.map((m) => [m.name, Object.keys(m.streams)]), [["quote", []], ["write", ["yields"]]])
+  assert.deepEqual(registry.actors.find((e) => e.name === "shop")!.methods.map((m) => [m.name, Object.keys(m.streams)]), [["quote", []], ["write", ["emits"]]])
   assert.equal(yield* registry.call("price", { item: "tea" }), 3)
   assert.deepEqual(yield* Effect.flip(registry.call("price", { item: "gold" })), { _tag: "Failure", error: "unknown item" })
   assert.equal((yield* Effect.flip(registry.call("price", 5)))._tag, "Invalid")

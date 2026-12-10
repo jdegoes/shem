@@ -111,7 +111,7 @@ let naps = 0
 const Nap = Fn.define("adv66nap", { argument: { millis: Schema.Number }, result: Schema.Number })
 const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++naps))
 const Tick = Actor.define("adv66tick", { methods: {
-  count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String },
+  count: { argument: { to: Schema.Number, gap: Schema.Number }, emits: Schema.Number, result: Schema.String },
   wait: { argument: { to: Schema.Number, gap: Schema.Number }, result: Schema.String } } })
 const stepping = (m: any, emits: boolean) => Method.implement(m)({
   state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),

@@ -162,28 +162,28 @@ const adv265 = check("ADV26-5 TestRuntime: an element a client sends reaches the
 }) as never)
 
 // ---------------------------------------------------------------- ADV26-6
-// A self-call's elements: the method yields on its incoming handle, which is
+// A self-call's elements: the method emits on its incoming handle, which is
 // the same handle as the caller's outgoing one (the host derives it from the
 // request, and the callee serves it under that id). `ActorHost.elementOn`
 // looks in `outgoing` first, so the callee's `emit` is sent as an element
 // *to the callee* (`toCaller: false`), where its own invocation receives it
 // (or, ended in the same turn, drops it): the calling node's `yielded`
 // never runs. Every provider uses ActorHost; TestRuntime delivers them.
-const Self6 = Actor.define("self266", { methods: { nums: { yields: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
+const Self6 = Actor.define("self266", { methods: { nums: { emits: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
 const self6 = Actor.implement(Self6)({
   methods: {
     nums: Method.implement(Self6.methods.nums)({ on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
     go: Method.implement(Self6.methods.go)({
       state: Schema.Array(Schema.Number), calls: { p: Call.one(Self6.methods.nums) },
       on: {
-        start: ({ argument, request, self }) => { const state = (() => [])(); return { state, do: [request.p(undefined, self as never)] } },
+        start: ({ request, self }) => ({ state: [], do: [request.p(undefined, self as never)] }),
         emitted: { p: ({ state, element }) => ({ state: [...state, element], do: [] }) },
         response: { p: ({ state, response, succeed }) => [succeed([...state, Exit.isSuccess(response) ? response.value : -1])] }
       }
     })
   }
 })
-const adv266 = check("ADV26-6 memory (ActorHost): a method an actor calls on itself yields its elements to the calling node", Effect.gen(function* () {
+const adv266 = check("ADV26-6 memory (ActorHost): a method an actor calls on itself emits its elements to the calling node", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const c = Actor.client(Self6)()
     return yield* Effect.timeout(c.go(), "1 second")

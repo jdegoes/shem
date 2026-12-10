@@ -8,7 +8,7 @@
  * json-grammar suite's, copied below: that file runs its suite when
  * imported):
  *
- * - definitions: `Fn.define`'s argument, result, error, yields and receives;
+ * - definitions: `Fn.define`'s argument, result, error, emits and receives;
  *   `Actor.define`'s constructor (as a Schema and as a named field) and a
  *   method's five parts (a tool's parameters, `Http.handler`'s bodies and
  *   `Mcp.serve`'s tools are these parts);
@@ -192,10 +192,10 @@ interface Site { readonly name: string; readonly build: (s: Schema.Top) => unkno
 const any = (x: unknown) => x as never
 const admitsUndefined = (s: Schema.Top) => { try { return Schema.is(s as never)(undefined) } catch { return false } }
 const SITES: ReadonlyArray<Site> = [
-  ...(["argument", "result", "error", "yields", "receives"] as const).map((part): Site => ({ name: `Fn.define: the ${part}`, build: (s) => Fn.define(nm("f"), any({ [part]: s })) })),
+  ...(["argument", "result", "error", "emits", "receives"] as const).map((part): Site => ({ name: `Fn.define: the ${part}`, build: (s) => Fn.define(nm("f"), any({ [part]: s })) })),
   { name: "Actor.define: the constructor (a Schema)", build: (s) => Actor.define(nm("a"), any({ make: s, methods: {} })) },
   { name: "Actor.define: a constructor field", build: (s) => Actor.define(nm("a"), any({ make: { f: s }, methods: {} })) },
-  ...(["argument", "result", "error", "yields", "receives"] as const).map((part): Site => ({ name: `Actor.define: a method's ${part}`, build: (s) => Actor.define(nm("a"), any({ methods: { m: { [part]: s } } })) })),
+  ...(["argument", "result", "error", "emits", "receives"] as const).map((part): Site => ({ name: `Actor.define: a method's ${part}`, build: (s) => Actor.define(nm("a"), any({ methods: { m: { [part]: s } } })) })),
   { name: "Actor.implement: the state", build: (s) => Actor.implement(Host)(any({ state: s, methods: { m: ({ succeed }: any) => [succeed("x")] } })) },
   { name: "Method.implement: the state", build: (s) => Method.implement(Host.methods.m)(any({ state: s })) },
   { name: "Call.handled: the state", build: (s) => Call.handled(F0, any({ state: s })) },

@@ -22,7 +22,7 @@ const sleeper = Actor.implement(S)({
       state: Schema.Array(Schema.String),
       calls: { t: Call.one(Timer.Sleep), u: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (() => [])(argument); return { state, do: [request.t({ millis: 1200 }), request.u({ millis: 100 })] } },
+        start: ({ request }) => ({ state: [], do: [request.t({ millis: 1200 }), request.u({ millis: 100 })] }),
         response: {
           u: ({ state, calls, interrupt, request }) => ({ state: [...state, "u"], do: [...(calls.t ? [interrupt(calls.t)] : []), request.t({ millis: 2500 })] }),
           t: ({ state, succeed }) => [succeed([...state, "t"])]

@@ -18,7 +18,7 @@ const desk = Actor.implement(Desk)({
       state: Schema.Number,
       calls: { approval: Call.one(Approve), timeout: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ amount }) => amount)(argument); return { state, do: [request.approval({ amount: state }), request.timeout({ millis: 20 })] } },
+        start: ({ argument, request }) => ({ state: argument.amount, do: [request.approval({ amount: argument.amount }), request.timeout({ millis: 20 })] }),
         response: {
           approval: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? (response.value ? "approved" : "denied") : "no answer")],
           timeout: ({ succeed }) => [succeed("timed out")]

@@ -96,12 +96,12 @@ export type Slots = Readonly<Record<string, Slot>>
  *  state is that Schema, entered with its value". */
 // (a mode's Schema is stored with the node: one needing services would fail every turn)
 export type ChildInput = AnyDef | Definition<any> | PureSchema
-// (one node type, over the whole signature, as `Child.caller` gives since decision 253: a helper generic over a
+// (one node type, over the whole signature, as `Call.handled` gives since decision 253: a helper generic over a
 // signature declares an inline child (decision 263); a definition typed `Fn<A | B>` is refused where it is called,
 // as `call`, `request(F)` and `startWith` read a union signature across its members)
 export type Norm<C> = C extends Definition<infer Sg> ? RelayDef<Sg> : C extends AnyDef ? C : C extends Schema.Top ? ModeDef<C["Type"]> : never
-type RelayDef<Sg extends Signature> = Def<MkSpec<"request", Sg, null, Sg["yields"], Sg["result"], Sg["error"], Sg["yields"], {}, {}>, {}>
-type ModeSig<T> = { readonly name: ""; readonly owner: ""; readonly argument: T; readonly result: never; readonly error: never; readonly yields: never; readonly receives: never }
+type RelayDef<Sg extends Signature> = Def<MkSpec<"request", Sg, null, Sg["emits"], Sg["result"], Sg["error"], Sg["emits"], {}, {}>, {}>
+type ModeSig<T> = { readonly name: ""; readonly owner: ""; readonly argument: T; readonly result: never; readonly error: never; readonly emits: never; readonly receives: never }
 type ModeDef<T> = Def<MkSpec<"mode", ModeSig<T>, T, never, never, never, never, {}, {}>, {}>
 
 const isDef = (x: unknown): x is AnyDef => typeof x === "object" && x !== null && "decide" in x && "role" in x
@@ -111,7 +111,7 @@ type M = { input: { _tag: string; value?: unknown } }
  *  callee's ending (result, error, interruption) becomes its own. */
 // (the element wrapped as its decision: an undefined element, a void stream's, is an element, not "no decision")
 const relay = (d: Definition<Signature>): AnyDef => make("request", {
-  target: d, decision: Schema.Struct({ value: d.schemas.yields }), emit: d.schemas.yields,
+  target: d, decision: Schema.Struct({ value: d.schemas.emits }), emit: d.schemas.emits,
   decide: ({ input }: M) => (input._tag === "Received" ? { value: input.value } : undefined),
   outputs: ({ decision, emit }: { decision: { value: unknown }; emit: (v: unknown) => Out }) => [emit(decision.value)]
 })
@@ -150,7 +150,7 @@ export const servedSlot = (def: AnyDef): Many<AnyDef> => ({ kind: "many", def })
 // inferred whole, and checked member by member, which `NoInfer<A | B>` is not)
 export const modes = <Cs extends Record<string, Definition<any> | PureSchema | (AnyDef & { readonly role: "mode" | "request" })>>(cases: Cs & LiteralKeysOnly<NoInferU<Cs>, "modes: the case", "give each mode its own key">): Modes<{ [K in keyof Cs]: Norm<Cs[K]> }> => {
   refusePrototypeKey("modes", cases)
-  for (const [k, c] of Object.entries(cases)) if (norm(c as ChildInput).role === "invocation") throw new Error(`Child.modes: the case ${k} is an invocation node; a mode is a mode or a request`)
+  for (const [k, c] of Object.entries(cases)) if (norm(c as ChildInput).role === "invocation") throw new Error(`modes: the case ${k} is a method's machine (an invocation); a mode is a Mode.make, a Schema or a call`)
   // (a case written as its data's Schema is that mode's state, kept as JSON: refused as a handler-written state is, decision 257)
   for (const [k, c] of Object.entries(cases)) if (Schema.isSchema(c)) checkJson(`modes: the case ${k}`, c as Schema.Top)
   const out: Record<string, AnyDef> = {}
@@ -205,24 +205,24 @@ export type ChildrenKeys<S> = LiteralKeysOnly<S, "children: the key", "give each
 export type CaseOf<Cs> = Cs extends unknown ? Cs[keyof Cs] : never
 type SlotChild<Sl> = Sl extends One<infer C, any> ? C : Sl extends Many<infer C> ? C : Sl extends Modes<infer Cs> ? CaseOf<Cs> : never
 export type ChildSpec<S, K extends keyof S> = SpecOf<SlotChild<S[K]>>
-// (a slot the children may hold, `{ ...(cond ? { g: Child.linked(G) } : {}) }`, is linked too)
+// (a slot the children may hold, `{ ...(cond ? { g: Call.linked(G) } : {}) }`, is linked too)
 // (and each member of children typed as a union of records)
 // (and a slot typed as a union is linked if any member is: that member may be the one)
 export type LinkedChildren<S> = S extends unknown ? { [K in keyof S]-?: true extends IsLinked<NonNullable<S[K]>> ? KeyString<K> : never }[keyof S] : never
 type IsLinked<Sl> = Sl extends One<any, true> ? true : false
 /** How each linked member of a slot starts, all at once (any may be the one): their start values' intersection. */
 // (one linked child, the common case, read directly, so a helper's generic signature decides)
-// (and a slot typed as a union with one linked member, `c ? Child.one(G) : Child.linked(G)`, by that member alone)
+// (and a slot typed as a union with one linked member, `c ? Call.one(G) : Call.linked(G)`, by that member alone)
 type StartOfSlot<Sl> = [LinkedMembers<Sl>] extends [One<infer C, true>] ? ([C] extends [UnionToIntersection<C>] ? StartOf<SpecOf<C>["sig"]> : StartsOfMembers<Sl>) : StartsOfMembers<Sl>
 type LinkedMembers<Sl> = Sl extends One<any, true> ? Sl : never
 // (`All`: every member's argument; a void member, beside one taking an argument, takes any, as `ArgsAll` reads it)
 type StartsOfMembers<Sl, All = MemberArguments<Sl>> = (Sl extends One<infer C, true> ? StartOfMember<C, All> : never) extends (x: infer I) => void ? I : never
 type MemberArguments<Sl> = Sl extends One<infer C, true> ? (C extends unknown ? ArgumentsOfSigs<SpecOf<C>["sig"]> : never) : never
-// (each member of a child typed as a union too, `Child.linked(c ? G : H)`)
+// (each member of a child typed as a union too, `Call.linked(c ? G : H)`)
 type StartOfMember<C, All> = C extends unknown ? (x: StartOf<SpecOf<C>["sig"], All>) => void : never
 /** Whether a slot's members, and their children, are one child (`cond ? Call.one(G) : Call.many(G)` is):
  *  one whose members differ may be either, so neither's argument is sure to fit. */
-// (a modes slot: one slot, each of its cases one child, `Child.modes({ a: c ? G : H })` not)
+// (a modes slot: one slot, each of its cases one child, `modes: ({ a: c ? G : H })` not)
 type OneChild<Sl> = [Sl] extends [Modes<infer Cs>] ? ([Sl] extends [UnionToIntersection<Sl>] ? ([{ [c in keyof Cs]-?: [NonNullable<Cs[c]>] extends [UnionToIntersection<NonNullable<Cs[c]>>] ? never : c }[keyof Cs]] extends [never] ? true : false) : false)
   : [Sl] extends [One<infer C, any>] ? ([C] extends [UnionToIntersection<C>] ? true : false)
   : [Sl] extends [Many<infer C>] ? ([C] extends [UnionToIntersection<C>] ? true : false)
@@ -246,7 +246,7 @@ export type SureCases<Cs> = { [c in keyof Cs]-?: {} extends Pick<Cs, c> ? never 
 
 /** A parent sees its children as their invocation handles, never their state. */
 type HandleOf<C> = SpecOf<C>["role"] extends "request" ? Outgoing<SpecOf<C>["sig"]> : SpecOf<C>["role"] extends "invocation" ? Incoming<SpecOf<C>["sig"]> : undefined
-// (each member of a slot typed as a union, `cond ? Child.one(G) : Child.many(G)`; an optional slot, absent)
+// (each member of a slot typed as a union, `cond ? Call.one(G) : Call.many(G)`; an optional slot, absent)
 export type Children<S> = { readonly [K in keyof S]: SlotHandle<NonNullable<S[K]>> | (undefined extends S[K] ? undefined : never) }
 /** What a node's `stopping` handler sees of its children: a linked child's handle may be gone, as the linked child
  *  whose end stops it was removed first (its reason names it). */
@@ -284,7 +284,7 @@ export interface Ctx<Sp extends Spec, S> {
 }
 
 // (the slot as a whole, not member by member: an optional slot, or one that may be linked, awaits nothing for sure)
-// (and one child: `Child.one(c ? D.methods.go : D.methods.stop)` may await either, so neither for sure)
+// (and one child: `Call.one(c ? D.methods.go : D.methods.stop)` may await either, so neither for sure)
 type SlotSig<Sl> = [Sl] extends [One<infer C, false> | Many<infer C>] ? (OneChild<Sl> extends true ? (SpecOf<C>["role"] extends "request" ? SpecOf<C>["sig"] : never) : never) : never
 /** The child awaiting requests of `Q`: the same signature (another definition of that name is not it). */
 // (each test decidable in a generic helper: no `Sg extends Signature`, which narrows, and names compared
@@ -298,8 +298,12 @@ type SlotFor<S, Q extends Signature> = { [K in keyof S & string]-?: {} extends P
  *  may (it is a requirement all the same, as `RequestsOf` reads every member and case); it was refused, `NotInChildren`. */
 // (every child a slot may hold, `SlotChild`, as the requirements read them: a linked child and a modes case were left out,
 // so a function only they declare could not be triggered, adversarial pass 110)
+// (only a slot holding one definition for sure, `UnitChildren`, and only a definition of one signature: a slot typed as a
+// union holds one member at run time, and the host registers only what the tree holds, so a trigger of another member
+// went to a function never registered while the types called the program complete; and two definitions of one union
+// type pass for each other, decision 380)
 type ChildDeclares<C, Q extends Signature> = C extends unknown ? (SpecOf<C>["role"] extends "request" ? Same<SpecOf<C>["sig"], Q> : false) : never
-type Declares<S, Q extends Signature> = true extends { [K in keyof S]-?: true extends ChildDeclares<SlotChild<NonNullable<S[K]>>, Q> ? true : never }[keyof S] ? true : false
+type Declares<S, Q extends Signature> = [Q] extends [UnionToIntersection<Q>] ? (true extends { [K in keyof S]-?: true extends ChildDeclares<UnitChildren<NonNullable<S[K]>>, Q> ? true : never }[keyof S] ? true : false) : false
 /** The signatures some slot declares requests of (each member, each case, optional and linked slots too),
  *  where the child is one definition of one signature: a child typed as a union awaits one of them at run time, which
  *  may be another method (decisions 203, 235), so it offers none of them here. */
@@ -317,7 +321,7 @@ export interface Unrouted { readonly trigger: () => Out }
  *  function an actor may call is declared in its children (so its requirements are
  *  known); `.trigger()` on the child's request drops the outcome. */
 /** A function request whose function no child declares: the error names it. */
-export interface NotInChildren<N extends string> { readonly "declare this function in children, e.g. Child.one(F)": N }
+export interface NotInChildren<N extends string> { readonly "declare this function in children, e.g. Core.one(F)": N }
 // (a method among a union's members, member by member, as `AcrossArgs` reads it)
 type AnyMethod<Sg extends Signature> = true extends (Sg extends unknown ? IsMethod<Sg> : never) ? true : false
 type Route<S, Sg extends Signature> =
@@ -365,30 +369,42 @@ export const MODES = "~modes"
 export type CallsOf<S> = S extends unknown ? { readonly [K in keyof S as K extends typeof MODES ? never : K]: S[K] } : never
 /** `request.<call>(argument, to?, options?)`: start the call declared under that name; its response arrives at
  *  `on.response.<call>`. A method's call names its actor (`to`); a `Call.many`'s takes `{ key }`. */
-export type Requests<S> = { readonly [K in CallableChildren<CallsOf<S>>]: (...args: CallArgs<ChildSpec<Keyed<CallsOf<S>>, K & keyof Keyed<CallsOf<S>>>["sig"], CallOptionsOf<Keyed<CallsOf<S>>[K & keyof Keyed<CallsOf<S>>]>>) => Out }
-// (a trigger's argument, as a request's: one fitting every member of a union signature)
-type TriggerBuild<Sg extends Signature, All = ArgumentsOfSigs<Sg>> = (...argument: [Sg] extends [UnionToIntersection<Sg>] ? ArgsAll<Sg["argument"], All> : ArgsAll<AcrossInput<Sg>, All>) => Out
-type TriggerFromDef<D> = { readonly [K in keyof MethodsOfDef<D>]: MethodsOfDef<D>[K] extends Definition<infer Sg> ? TriggerBuild<Sg, ArgumentsOf<MethodsOfDef<D>[K]>> : never }
-type TriggerFromSlots<S, N> = { readonly [Sg in DeclaredSigs<S> as Sg extends { readonly owner: infer O; readonly name: infer M extends string } ? ([N] extends [O] ? ([O] extends [N] ? M : never) : never) : never]: TriggerBuild<Sg & Signature> }
-/** A function triggered is declared under `calls` (so the actor's requirements are known); an actor's method is not. */
-type TriggerOfFunction<S, Sg extends Signature> = string extends keyof S ? NotInCalls<Sg["name"]> : Declares<S, Sg> extends true ? TriggerBuild<Sg> : NotInCalls<Sg["name"]>
-/** A function triggered that no call declares: the error names it. */
-export interface NotInCalls<N extends string> { readonly "declare this function in calls, e.g. Call.one(F)": N }
-/** `trigger(F)(argument)`, `trigger(id).method(argument)`: send without awaiting; no response comes back. */
-export interface Triggers<S> {
-  <N extends string, D>(id: ActorId<N, D> & IdOfItsDefinition<N, D>): unknown extends D ? TriggerFromSlots<S, N> : TriggerFromDef<D>
-  <Sg extends Signature>(f: Definition<Sg>): AnyMethod<Sg> extends true ? RequestedThroughId<Sg["owner"]> : TriggerOfFunction<S, Sg>
-}
+export type Requests<S> = { readonly [K in CallableChildren<CallsOf<S>>]: Positional<CallArgs<ChildSpec<Keyed<CallsOf<S>>, K & keyof Keyed<CallsOf<S>>>["sig"], CallOptionsOf<Keyed<CallsOf<S>>[K & keyof Keyed<CallsOf<S>>]>>> }
+/** A call's arguments as fixed parameters, not a rest tuple: TypeScript calls a union of functions with rest tuples
+ *  (`request[k]` for `k: "a" | "v"`) with the fewest arguments any member takes, so `a`'s required argument could be
+ *  left out; a union of functions with fixed parameters needs the arguments every member needs (decision 380). */
+// (required forms before optional ones: `[A]` also extends `[A?]`)
+type Positional<T> =
+  [T] extends [readonly []] ? () => Out
+  : [T] extends [readonly [infer A]] ? (argument: A) => Out
+  : [T] extends [readonly [infer A, infer B]] ? (B extends ActorId<string> ? (argument: A, to: B) => Out : (argument: A, options: B) => Out)
+  : [T] extends [readonly [infer A, infer B, infer C]] ? (argument: A, to: B, options: C) => Out
+  : [T] extends [readonly [(infer A)?]] ? (argument?: A) => Out
+  : [T] extends [readonly [infer A, (infer B)?]] ? (B extends ActorId<string> ? (argument: A, to?: B) => Out : (argument: A, options?: B) => Out)
+  : [T] extends [readonly [infer A, infer B, (infer C)?]] ? (argument: A, to: B, options?: C) => Out
+  : [T] extends [readonly [(infer A)?, (infer B)?]] ? (argument?: A, options?: B) => Out
+  : T extends readonly unknown[] ? (...args: T) => Out : never
+/** `trigger.<call>(argument, to?)`: send to the call declared under that name, and hear nothing back. A trigger
+ *  names its call as a request does (decision 380): the name fixes both what the types check (its signature, and the
+ *  actor's requirements, which read every call) and where the run time sends it (the definition that slot holds), so
+ *  the two cannot disagree. (A trigger by definition, `trigger(F)`, was checked by F's type alone: two definitions of
+ *  one union type passed for each other, and the run time sent to one no call declared.) */
+export type Triggers<S> = { readonly [K in CallableChildren<CallsOf<S>>]: Positional<CallArgs<ChildSpec<Keyed<CallsOf<S>>, K & keyof Keyed<CallsOf<S>>>["sig"]>> }
 /** The `request` of a machine with these slots (runtime): a call by its name. */
 export const requestsFor = (children: Slots): Requests<any> => new Proxy({}, {
   get: (_, k) => (typeof k === "string" && k !== MODES && Object.hasOwn(children, k) ? (argument: unknown, ...rest: unknown[]) => (ops.call as (c: string, a: unknown, ...r: unknown[]) => Out)(k, argument, ...rest) : undefined)
 }) as never
-/** The `trigger` of a machine with these slots (runtime). */
-export const triggersFor = (children: Slots): Triggers<any> => ((target: Record<string, unknown>) => {
-  const req = (requestFor(children) as unknown as (t: unknown) => unknown)(target)
-  const fire = (b: unknown) => (...a: unknown[]) => ((b as (...x: unknown[]) => { trigger: () => Out })(...a)).trigger()
-  if ("actor" in target && "key" in target) return new Proxy({}, { get: (_, m) => (typeof m === "string" ? fire((req as Record<string, unknown>)[m]) : undefined) })
-  return fire(req)
+/** The `trigger` of a machine with these slots (runtime): the definition its slot holds, sent and forgotten. */
+export const triggersFor = (children: Slots): Triggers<any> => new Proxy({}, {
+  get: (_, k) => {
+    if (typeof k !== "string" || k === MODES || !Object.hasOwn(children, k)) return undefined
+    const sl = children[k] as Slot & { def?: AnyDef }
+    return (argument: unknown, to?: ActorId<string>) => {
+      const d = sl.kind === "modes" ? undefined : sl.def
+      if (!d || d.role !== "request" || !d.target) throw new Error(`trigger.${k}: ${k} is no call that sends (a function's, a method's or a creation)`)
+      return out({ _tag: "Trigger", request: { name: d.target.name, owner: d.target.owner, argument, ...(to ? { to } : {}), argumentSchema: d.target.schemas.argument } })
+    }
+  }
 }) as never
 
 /** The `request` of a node with these children (runtime). */
@@ -416,7 +432,7 @@ export type StopReason =
   | { readonly kind: "ended" }                          // the other end ended the invocation
   | { readonly kind: "parent" }                         // an ancestor removed me
   | { readonly kind: "child"; readonly child: string }  // a linked child ended
-type ElementOf<Sp extends Spec> = Sp["role"] extends "request" ? Sp["sig"]["yields"] : Sp["role"] extends "invocation" ? Sp["sig"]["receives"] : never
+type ElementOf<Sp extends Spec> = Sp["role"] extends "request" ? Sp["sig"]["emits"] : Sp["role"] extends "invocation" ? Sp["sig"]["receives"] : never
 // (per member of children typed as a union of records: a key one member has yields as that member's slot)
 type YieldedIn<S> = S extends unknown ? YieldedOf<Keyed<S>> : never
 type YieldedOf<S> = { [K in keyof S & string]: { readonly _tag: "Yielded"; readonly child: K; readonly key: string; readonly value: ChildSpec<S, K>["emit"] } }[keyof S & string]
@@ -467,15 +483,15 @@ export type Out = RawOut & { readonly [OUT]: true }
 type Optional<T> = [result: T]
 /** A request to an actor's method names the actor; a request to a function does not. */
 type Target<Sg extends Signature> = IsMethod<Sg> extends true ? [to: ActorId<Sg["owner"]>] : []
-/** How a request is started: `key` names it in a `Child.many` (for example a
+/** How a request is started: `key` names it in a `Call.many` (for example a
  *  tool call's id), so its outcome can be matched; the runtime picks one otherwise. */
 export interface CallOptions { readonly key?: string; readonly actor?: never }
 // (a child, or a mode, named by a key typed as a union may be any of them: its argument fits every member, a void
 // member taking any, and is left out only if every member takes none, as `ArgsAll` reads a union's call)
-// (`O`: the options, `{ key }`, only for a `Child.many` slot, which keys its requests by them: a `Child.one` request is
+// (`O`: the options, `{ key }`, only for a `Call.many` slot, which keys its requests by them: a `Call.one` request is
 // keyed "" and a mode by its name, so neither takes them)
 export type CallArgs<Sg extends Signature, O extends ReadonlyArray<unknown> = []> = [Sg] extends [UnionToIntersection<Sg>] ? OneCallArgs<Sg, O> : AcrossArgs<Sg, O>
-/** The options a slot's `call` takes: a key, for a `Child.many` only. */
+/** The options a slot's `call` takes: a key, for a `Call.many` only. */
 export type CallOptionsOf<Sl> = [Sl] extends [Many<any>] ? [options?: CallOptions] : []
 type Intersect<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never
 type MemberInput<Sg extends Signature, All> = Voidish<All> extends true ? Sg["argument"] : TakesAny<Sg["argument"]> extends true ? unknown : Sg["argument"]
@@ -508,7 +524,7 @@ type Known<Q extends Signature, Args extends ReadonlyArray<unknown>> = [Signatur
 /** A handle's name is one literal (not `string`, a pattern, or a union of several methods'). */
 type OneMethod<T> = [T] extends [string] ? ({} extends Record<T, 1> ? false : [T] extends [UnionToIntersection<T>] ? true : false) : false
 export interface Ops<Sp extends Spec, S> {
-  /** yield an element: to my caller (invocation), or to my parent */
+  /** emit an element: to my caller (invocation), or to my parent */
   emit(...value: EmitArgs<Sp["emit"]>): Out
   /** end my own invocation with its result */
   succeed(...result: Sp["role"] extends "actor" ? [never] : Optional<Sp["result"]>): Out   // the actor itself has no invocation to end
@@ -516,8 +532,8 @@ export interface Ops<Sp extends Spec, S> {
   fail(...error: FailArgs<Sp["error"]>): Out
   /** send an element to an invocation I (or an ancestor) made */
   send<Q extends Signature>(to: Outgoing<Q>, ...element: Known<Q, [element: Q["receives"]]>): Out
-  /** yield an element on another invocation I serve (or an ancestor's) */
-  emitFor<Q extends Signature>(to: Incoming<Q>, ...element: Known<Q, [element: Q["yields"]]>): Out
+  /** emit an element on another invocation I serve (or an ancestor's) */
+  emitFor<Q extends Signature>(to: Incoming<Q>, ...element: Known<Q, [element: Q["emits"]]>): Out
   /** end another invocation I serve, with its result */
   succeedFor<Q extends Signature>(to: Incoming<Q>, ...result: Known<Q, Optional<Q["result"]>>): Out
   /** end another invocation I serve, with an error */
@@ -616,7 +632,7 @@ export type MkSpec<R extends Role, Sg extends Signature, V, D, X, Er, Em, U, P, 
 /** Build a runtime node from a config (shared by every constructor). */
 /** A request's signature, as JSON Schemas (two definitions of one name compared by what they mean). */
 const printOf = (t: Definition<Signature>): string =>
-  [t.schemas.argument, t.schemas.result, t.schemas.error, t.schemas.yields, t.schemas.receives].map((x) => JSON.stringify(meaning(Schema.toJsonSchemaDocument(x as never) as never))).join("|")
+  [t.schemas.argument, t.schemas.result, t.schemas.error, t.schemas.emits, t.schemas.receives].map((x) => JSON.stringify(meaning(Schema.toJsonSchemaDocument(x as never) as never))).join("|")
 /**
  * A JSON Schema document as what it means (as the types compare): references inlined, annotations
  * dropped where a schema stands (not property names: a field may be called `description`), keys and
@@ -665,7 +681,7 @@ const refuseSplitRoutes = (children: Slots | undefined): void => {
     seen.set(at, t)
   }
 }
-/** A record written with a key `__proto__` in an object literal (`{ __proto__: Child.one(G) }`) holds no such entry:
+/** A record written with a key `__proto__` in an object literal (`{ __proto__: Call.one(G) }`) holds no such entry:
  *  the literal sets its prototype, while TypeScript types the key as an entry (children, modes' cases and methods
  *  alike), so a child the types count, and request for, would be lost or half there. Refused (adversarial pass 121;
  *  the types refuse the key too). */
@@ -684,7 +700,7 @@ export const make = (role: Role, cfg: Record<string, any>): AnyDef => {
   // would garble a value its JSON cannot carry, decisions 257 and 276; a mode's argument too, as every part a Schema is
   // given at is, adversarial pass 102)
   for (const [k, sc] of [["result", result], ["error", error], ["emit", emit], ["argument", rest["argument"]]] as const)
-    if (Schema.isSchema(sc)) checkJson(`a ${role === "mode" ? "Child.mode" : `${role} node`}: the ${k}`, sc as Schema.Top)
+    if (Schema.isSchema(sc)) checkJson(`a ${role === "mode" ? "Mode.make" : `${role} node`}: the ${k}`, sc as Schema.Top)
   const t = target as Definition<Signature> | undefined
   return {
     role,
@@ -697,7 +713,7 @@ export const make = (role: Role, cfg: Record<string, any>): AnyDef => {
       state: state ?? Schema.Null,
       result: result ?? t?.schemas.result ?? (role === "mode" ? Schema.Void : Schema.Never),   // a mode without a result ends with none
       error: error ?? t?.schemas.error ?? Schema.Never,
-      emit: emit ?? (role === "invocation" ? t?.schemas.yields : undefined) ?? Schema.Never
+      emit: emit ?? (role === "invocation" ? t?.schemas.emits : undefined) ?? Schema.Never
     },
     decisions: decisions ?? schemaCodec(decision ?? Schema.Never),
     decide: () => undefined,

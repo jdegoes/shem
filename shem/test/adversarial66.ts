@@ -18,9 +18,9 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // A part typed never that is not `Schema.Never` (`Schema.Union([])`, `Schema.Literals([])`, an empty union): the
 // types read it as no elements (an Effect client, `trigger`, a policy), every runtime read its AST (a Union) as
 // streaming: `yield*` of the client was a defect, `trigger` missing, a policy refused. `define` now reads it as never.
-const E66 = Fn.define("e66r", { result: Schema.Number, yields: Schema.Union([]) })
+const E66 = Fn.define("e66r", { result: Schema.Number, emits: Schema.Union([]) })
 const R66 = Fn.define("r66r", { result: Schema.Number, receives: Schema.Literals([]) })
-const D66 = Actor.define("d66r", { methods: { go: { result: Schema.Number, yields: Schema.Union([]) } } })
+const D66 = Actor.define("d66r", { methods: { go: { result: Schema.Number, emits: Schema.Union([]) } } })
 const d66 = Actor.implement(D66)({ methods: { go: ({ succeed }) => [succeed(3)] } })
 const adv1 = check("ADV66-1 a part typed never by an empty union is no stream: its call answers one value, as its type says", Effect.gen(function* () {
   const e66 = Fn.implement(E66)(() => Effect.succeed(1), { timeout: "1 second" })

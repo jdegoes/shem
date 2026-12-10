@@ -83,7 +83,7 @@ export const pairtwo = Actor.implement(Pairtwo)({
       state: Schema.String,
       calls: { a: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (() => "")(); return { state, do: [request.a({ millis: 300 }), request.b({ millis: 300 })] } },
+        start: ({ request }) => ({ state: "", do: [request.a({ millis: 300 }), request.b({ millis: 300 })] }),
         response: {
           a: ({ state, succeed }) => state.length === 1 ? [succeed(`${state}a`)] : { state: `${state}a` },
           b: ({ state, succeed }) => state.length === 1 ? [succeed(`${state}b`)] : { state: `${state}b` }
@@ -100,7 +100,7 @@ export const alarm = Actor.implement(Alarm)({
       state: Schema.Number,
       calls: { timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ millis }) => millis)(argument); return { state, do: [request.timer({ millis: state })] } },
+        start: ({ argument, request }) => ({ state: argument.millis, do: [request.timer({ millis: argument.millis })] }),
         response: { timer: ({ succeed }) => [succeed("rang")] }
       }
     })
@@ -108,7 +108,7 @@ export const alarm = Actor.implement(Alarm)({
 })
 
 /** A ticker: streams numbers to its caller (collected in the call's inbox). */
-export const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
+export const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
 export const ticker = Actor.implement(Ticker)({
   methods: {
     count: Method.implement(Ticker.methods.count)({
@@ -140,7 +140,7 @@ export const meter = Actor.implement(Meter)({
 
 /** A streaming function that receives: uppercases each word it is sent,
  *  until ".", and answers how many it heard. */
-export const Upper = Fn.define("upper", { receives: Schema.String, yields: Schema.String, result: Schema.Number })
+export const Upper = Fn.define("upper", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
 export const upper = Fn.implement(Upper)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>) => Effect.sync(() => {
   let heard = 0
   return Effect.flatMap(Effect.orDie(input), (word) => word === "." ? Cause.done(heard) : Effect.sync(() => { heard++; return word.toUpperCase() }))
@@ -165,7 +165,7 @@ export const shouter = Actor.implement(Shouter)({
         }))
       },
       on: {
-        start: ({ argument, request }) => { const state = (({ words }) => ({ words, heard: [] }))(argument); return { state, do: [request.up()] } },
+        start: ({ argument, request }) => ({ state: { words: argument.words, heard: [] }, do: [request.up()] }),
         emitted: { up: ({ state, element }) => ({ state: { ...state, heard: [...state.heard, element] } }) },
         response: { up: ({ state, succeed }) => [succeed(state.heard.join(" "))] }
       }
@@ -200,7 +200,7 @@ export const ptrio = Actor.implement(PTrio)({
       state: Schema.String,
       calls: { long: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep), c: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (() => "")(); return { state, do: [request.long({ millis: 1001 }), request.b({ millis: 1000 }), request.c({ millis: 1000 })] } },
+        start: ({ request }) => ({ state: "", do: [request.long({ millis: 1001 }), request.b({ millis: 1000 }), request.c({ millis: 1000 })] }),
         response: {
           long: ({ state, succeed }) => state.length === 2 ? [succeed(`${state}L`)] : { state: `${state}L` },
           b: ({ state, succeed }) => state.length === 2 ? [succeed(`${state}b`)] : { state: `${state}b` },
@@ -233,7 +233,7 @@ export const alarmrun = Actor.implement(AlarmRun)({
       state: Schema.Number,
       calls: { timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => { const state = (({ millis }) => millis)(argument); return { state, do: [request.timer({ millis: state })] } },
+        start: ({ argument, request }) => ({ state: argument.millis, do: [request.timer({ millis: argument.millis })] }),
         response: { timer: ({ succeed }) => [succeed("rang")] }
       }
     })
@@ -249,7 +249,7 @@ export const xorder = Actor.implement(Xorder)({
       state: Schema.Struct({ n: Schema.Number, x: Schema.Number, t: Schema.Number, done: Schema.Number, xdone: Schema.Boolean }),
       calls: { x: Call.one(Timer.Sleep), kick: Call.one(Xorder.methods.pong), ties: Call.many(Timer.Sleep) },
       on: {
-        start: ({ argument, request, self }) => { const state = (({ n, x, t }) => ({ n, x, t, done: 0, xdone: false }))(argument); return { state, do: [request.x({ millis: state.x }), request.kick(undefined, Actor.idFor(Xorder)({ run: -Math.abs(Number(JSON.parse(self.key.slice("arg:".length)).run)) }))] } },
+        start: ({ argument: { n, x, t }, request, self }) => ({ state: { n, x, t, done: 0, xdone: false }, do: [request.x({ millis: x }), request.kick(undefined, Actor.idFor(Xorder)({ run: -Math.abs(Number(JSON.parse(self.key.slice("arg:".length)).run)) }))] }),
         response: {
           kick: ({ state, request }) => Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) })),
           ties: ({ state, succeed }) => state.done + 1 === state.n && state.xdone
@@ -279,8 +279,9 @@ export const selfy = Actor.implement(Selfy)({
 export const Spin = Actor.define("spin", { make: { run: Schema.Number, cap: Schema.Number }, methods: { kick: {}, stop: {}, count: { result: Schema.Number } } })
 export const spin = Actor.implement(Spin)({
   state: Schema.Struct({ n: Schema.Number, cap: Schema.Number, stopped: Schema.Boolean }),
+  calls: { nextKick: Call.one(Spin.methods.kick) },
   methods: {
-    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger(self).kick()] }),
+    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger.nextKick(undefined, self)] }),
     stop: ({ state, succeed }) => ({ state: { ...state, stopped: true }, do: [succeed()] }),
     count: ({ state, succeed }) => [succeed(state.n)]
   },
@@ -301,7 +302,7 @@ export const caller83 = Actor.implement(Caller83)({
     go: Method.implement(Caller83.methods.go)({
       state: Schema.Number, calls: { t: Call.one(Target83.methods.ping) },
       on: {
-        start: ({ argument, request }) => { const state = (({ len }) => len)(argument); return { state, do: [request.t(undefined, Actor.idFor(Target83)({ name: "n".repeat(state) }))] } },
+        start: ({ argument, request }) => ({ state: argument.len, do: [request.t(undefined, Actor.idFor(Target83)({ name: "n".repeat(argument.len) }))] }),
         response: { t: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
       }
     })

@@ -54,7 +54,7 @@ const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: 
     methods: {
       mark: { argument: Entry },
       echo: { argument: Entry, result: Schema.Number },
-      feed: { argument: Schema.Struct({ from: Schema.String, seq: Schema.Number, count: Schema.Number }), yields: Schema.Number, result: Schema.Number },
+      feed: { argument: Schema.Struct({ from: Schema.String, seq: Schema.Number, count: Schema.Number }), emits: Schema.Number, result: Schema.Number },
       log: { result: Schema.Array(Schema.String) }
     }
   })
@@ -74,7 +74,7 @@ const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: 
   // (the callee of the callee-to-caller kinds: its own type, so the receiver above stays as the providers' files copy it)
   const Recv2 = Actor.define("ordcallee", {
     make: { r: Schema.String },
-    methods: { back: { argument: Schema.Struct({ r: Schema.String, plan: Plan, end: Schema.String }), yields: Schema.Number, result: Schema.Number, error: Schema.String } }
+    methods: { back: { argument: Schema.Struct({ r: Schema.String, plan: Plan, end: Schema.String }), emits: Schema.Number, result: Schema.Number, error: Schema.String } }
   })
   const Recv2Method = Recv2.methods.back
   const Send = Actor.define("ordsend", {
@@ -93,7 +93,7 @@ const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: 
     const out: Array<unknown> = []
     for (const k of st.plan[st.seg] ?? []) {
       const seq = st.seq
-      if (k === "trigger") { out.push(ctx.trigger(recvId(st)).mark({ from: "snd", seq })); st = { ...st, seq: seq + 1 } }
+      if (k === "trigger") { out.push(ctx.trigger.mark({ from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1 } }
       else if (k === "request") { out.push(ctx.request.req({ from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
       else if (k === "reply") { out.push(ctx.request.echo({ from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1, echoSent: [...st.echoSent, seq] } }
       else if (k === "emit") { out.push(ctx.request.feed({ from: "snd", seq, count: 3 }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
@@ -112,7 +112,7 @@ const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: 
     state: GoState,
     calls: {
       req: Call.many(Recv.methods.mark), echo: Call.many(Recv.methods.echo), feed: Call.many(Recv.methods.feed),
-      t: Call.many(Timer.Sleep), next: Call.many(Timer.Sleep)
+      t: Call.many(Timer.Sleep), next: Call.many(Timer.Sleep), mark: Call.one(Recv.methods.mark)
     },
     on: {
       start: (ctx: any) => {
@@ -127,7 +127,7 @@ const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: 
         t: (ctx: any) => {
           const st = ctx.state as St
           const seq = st.seq
-          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.trigger(recvId(st)).mark({ from: "snd", seq })])
+          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.trigger.mark({ from: "snd", seq }, recvId(st))])
         },
         next: (ctx: any) => {
           const st = ctx.state as St
@@ -155,7 +155,7 @@ const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: 
     const out: Array<unknown> = []
     let seq = st.seq
     for (const k of st.plan[st.seg] ?? []) {
-      if (k === "trigger") out.push(ctx.trigger(to).note({ from: "rcv", seq }))
+      if (k === "trigger") out.push(ctx.trigger.note({ from: "rcv", seq }, to))
       else if (k === "request") out.push(ctx.request.ask({ from: "rcv", seq }, to))
       else if (k === "element") out.push(ctx.emit(seq))
       seq++
@@ -167,7 +167,7 @@ const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: 
   }
   const back = Method.implement(Recv2Method)({
     state: Schema.Struct({ r: Schema.String, plan: Plan, end: Schema.String, seg: Schema.Number, seq: Schema.Number }),
-    calls: { ask: Call.many(Back.methods.note), t: Call.many(Timer.Sleep) },
+    calls: { ask: Call.many(Back.methods.note), t: Call.many(Timer.Sleep), note: Call.one(Back.methods.note) },
     on: {
       start: (ctx: any) => backOf(ctx, { r: ctx.argument.r, plan: ctx.argument.plan, end: ctx.argument.end, seg: 0, seq: 0 }),
       response: { ask: (ctx: any) => ({ state: ctx.state }), t: (ctx: any) => backOf(ctx, { ...ctx.state, seg: ctx.state.seg + 1 }) }
@@ -676,7 +676,7 @@ const showAck = (c: AckCase) => `Effect Cluster: ${c.op}, ${c.fault}\n    as JSO
 // dropped: kept in the actor's outbox, it went again only once the actor was next restored, and a caller waited for ever.
 const RefNote = Actor.define("refnote", {
   make: { r: Schema.String },
-  methods: { note: { argument: { n: Schema.Number } }, echo: { argument: { n: Schema.Number }, result: Schema.Number }, feed: { yields: Schema.Number, result: Schema.Number }, get: { result: Schema.Number } }
+  methods: { note: { argument: { n: Schema.Number } }, echo: { argument: { n: Schema.Number }, result: Schema.Number }, feed: { emits: Schema.Number, result: Schema.Number }, get: { result: Schema.Number } }
 })
 const refNote = Actor.implement(RefNote)({
   state: Schema.Number, methods: {
@@ -694,8 +694,9 @@ const RefSender = Actor.define("refsender", {
   methods: { trigger: { argument: { n: Schema.Number } }, request: { result: Schema.Number }, timer: { result: Schema.Number }, fn: { result: Schema.Number } }
 })
 const refSender = Actor.implement(RefSender)({
+  calls: { note: Call.one(RefNote.methods.note) },
   methods: {
-    trigger: ({ argument, request, trigger }) => [trigger(Actor.idFor(RefNote)({ r: "n" })).note({ n: argument.n })],
+    trigger: ({ argument, request, trigger }) => [trigger.note({ n: argument.n }, Actor.idFor(RefNote)({ r: "n" }))],
     request: Method.implement(RefSender.methods.request)({
       calls: { e: Call.one(RefNote.methods.echo) },
       on: { start: ({ request }) => [request.e({ n: 4 }, Actor.idFor(RefNote)({ r: "n" }))], response: { e: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }

@@ -11,27 +11,33 @@ import { Actor, Fn, TestRuntime, Timer, Call } from "../src/shem/index.js"
 const Dv51 = Actor.define("dv51", { make: { a: Schema.Number }, methods: { go: { result: Schema.Number } } })
 const Dn51 = Actor.define("dn51", { make: { b: Schema.String }, methods: { go: { argument: { s: Schema.String }, result: Schema.Number } } })
 const Self51 = Actor.define("self51", { methods: { run: { result: Schema.Number } } })
+//    (Since decision 380 a trigger names its call, not an id: a call whose definition may be either actor's go is no
+//    one call, so `trigger.go` is refused whatever its argument; the void-member rule is checked on a function
+//    typed as a union of signatures, one call (Fu51, defined at 4).)
 export const clientOfUnionIdLeavesOut = (c: boolean, both: { a: number } & { b: string }) => {
   const id = Actor.idFor(c ? Dv51 : Dn51)(both)
   return Actor.implement(Self51)({
+    calls: { go: Call.one(c ? Dv51.methods.go : Dn51.methods.go), f: Call.one(Fu51) },
     methods: { run: ({ request, succeed, trigger }) => [
-      // @ts-expect-error the actor may be dn51, whose go takes { s }
-      trigger(id).go(),
+      // @ts-expect-error the call may be dn51's go or dv51's: no one call to trigger
+      trigger.go(undefined, id),
+      // @ts-expect-error the function may be fs51, which takes { s }
+      trigger.f(),
       succeed(1)] }
   })
 }
 // 2. (Over-tight.) The same: the void member's builder takes `void`, so the union's call takes `void & { s }`,
 //    and the argument every member accepts (dv51's go, taking void, takes any: `Schema.Void` encodes any value)
 //    is refused; `Actor.client(c ? Dv51 : Dn51)(both)` takes it (`cl.go({ s })`).
-export const clientOfUnionIdGivesArgument = (c: boolean, both: { a: number } & { b: string }) => {
-  const id = Actor.idFor(c ? Dv51 : Dn51)(both)
-  return Actor.implement(Self51)({
-    methods: { run: ({ request, succeed, trigger }) => [
-      // rejects a correct program: { s } fits both members' go
-      trigger(id).go({ s: "x" }),
-      succeed(1)] }
-  })
-}
+//    (Since decision 380, on the one call typed as a union of signatures: the call to either actor's go, above, is
+//    refused, as `request.<call>` refuses it.)
+export const clientOfUnionIdGivesArgument = () => Actor.implement(Self51)({
+  calls: { f: Call.one(Fu51) },
+  methods: { run: ({ request, succeed, trigger }) => [
+    // rejects a correct program: { s } fits both members (fv51 takes void, which takes any)
+    trigger.f({ s: "x" }),
+    succeed(1)] }
+})
 
 // 3. Decision 232's `TestRuntime.provide` overload for Shem's own names takes `run: never`; an implementation
 //    fails it and falls through to the general overload, which takes `Timer.Sleep` and a creation. Decision 231's
