@@ -10,7 +10,8 @@ explains how to read its errors.
 ```ts
 const Counter = Actor.define("counter", {
   methods: { next: { reslt: Schema.Number } }
-  //                 ^ "reslt" is not a key here (a misspelling?)
+  //                 ^ 'reslt' does not exist in type 'SignatureSpec & {}'.
+  //                   Did you mean to write 'result'?
 })
 ```
 
@@ -28,7 +29,8 @@ hundreds of characters. Its last lines say what is wrong:
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
 - `"reslt" is not a key here (a misspelling?)`: a key a definition does not
-  have.
+  have (in an actor's method, TypeScript's own "Did you mean to write
+  'result'?").
 - `"nxt" is not a method of counter`: an implementation's method key the
   definition does not have.
 

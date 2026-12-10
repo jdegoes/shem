@@ -48,7 +48,7 @@ calls it holds and how long they live:
 | `Call.one(x)` | at most one call at a time, started with `request` |
 | `Call.linked(x)` | exactly one, lives and dies with me |
 | `Call.many(x)` | any number, keyed by invocation id: fan-out |
-| `Call.handled(F, { … })` | a call with handlers of its own |
+| `Call.handled(F, { … })` | handlers of its own (inside one, many, linked) |
 
 `x` is a function's definition, an actor's method, `Actor.create(D)`, or
 `Call.handled(F, { … })`. A call to a definition passes its callee's

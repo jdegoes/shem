@@ -76,7 +76,8 @@ implementation, because callers never see it.
 ## Provider metadata
 
 Definitions take an optional `meta` for provider-specific settings. Its
-type is extended by declaration merging on `Meta.Signature` and
+type is extended by declaration merging on `Meta.Signature` (a
+function or a method), `Meta.Function` (a function only) and
 `Meta.Actor`, in the way Effect Schema's annotations are:
 
 ```ts

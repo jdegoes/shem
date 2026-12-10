@@ -27,8 +27,9 @@ app.pipe(Layer.provideMerge(ShemProvider.persistent),
 | [Cloudflare](/docs/providers/cloudflare/) | `host` (`shem-cloudflare`) | the Worker's HTTP routes |
 
 Effect Cluster, Golem and Cloudflare are packages of their own, so Shem's
-core carries none of their code. Each imports only `shem` and
-`shem/provider`.
+core carries none of their code. Each imports `shem`, `shem/provider`
+and a few of Shem's internal modules (`shem/internal/actor`,
+`function`, `options` and `system`).
 
 ## Same code everywhere
 

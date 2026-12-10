@@ -118,7 +118,7 @@ const Counter = Actor.define("counter", {     // an actor definition
 - **Message form**, **method form**: An actor's interface as the union of its
   messages, or as a record of methods. They translate losslessly.
 - **Meta**: Provider-specific metadata on definitions, typed by declaration
-  merging on `Meta.Signature` and `Meta.Actor`.
+  merging on `Meta.Signature`, `Meta.Function` and `Meta.Actor`.
 - **Method**: A named operation an actor offers, with Schemas for its argument,
   result, error and elements.
 - **Mode**: What a machine is now, declared in its `modes`: a Schema (it
@@ -195,7 +195,9 @@ const Counter = Actor.define("counter", {     // an actor definition
 - **Trigger**: Send a call without awaiting it (fire and forget): a
   client's `trigger(argument)` or `triggerAt(date, argument)`, or a
   handler's `trigger.<call>(argument, to?)`, which names a declared call
-  as a request does. Nothing comes back. Kept in the store until applied.
+  as a request does. Nothing comes back. An actor client's trigger is
+  kept in the store until applied; a function client's runs detached in
+  the calling process.
 - **Turn**: One input processed: decide, then evolve, then outputs.
 - **Union of actors**: Actors' clients joined by `Actor.taggedUnion`:
   client-side and anonymous, with one call per part and method.

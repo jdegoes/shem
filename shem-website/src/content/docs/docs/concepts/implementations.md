@@ -58,8 +58,9 @@ each a **machine**, written as one record:
 - `calls`: what it calls, typed references it requests later
   (`Call.one`, `Call.many`, `Call.linked`).
 - `modes`: the modes it can be in, one at a time or none.
-- `on`: what happens to it, in dual pairs: `start` and `stop`, `request`
-  and `response`, `emit` and `emitted`, `send` and `received`.
+- `on`: what happens to it: `start`, `stop`, `received`, `emitted`,
+  `response` and `ended`; `received`, `emitted` and `response` hear the
+  duals of the operations `send`, `emit` and `request`.
 
 `Actor.implement(D)({ ... })` takes a machine and `methods`, one entry
 per method in the definition. A method key that names no method is a

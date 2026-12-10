@@ -163,8 +163,9 @@ each a **machine**, written as one record:
 - `uses` (not an actor's) and `provides`: what it reads from its
   ancestors (by Schema),
   and what it gives its descendants.
-- `on`: what happens to it, in dual pairs: `start` and `stop`, `request`
-  and `response`, `emit` and `emitted`, `send` and `received`.
+- `on`: what happens to it: `start`, `stop`, `received`, `emitted`,
+  `response` and `ended`; `received`, `emitted` and `response` hear the
+  duals of the operations `send`, `emit` and `request`.
 
 Every handler sees `argument`, what the machine was created with. A
 machine that declares a `state` builds its first one in `on.start`:
@@ -974,7 +975,7 @@ before using it.
 | --- | --- |
 | `request.<call>(argument, to?, { key }?)` | start a call (`to`: actor id) |
 | `trigger.<call>(argument, to?)` | send to a call, and hear nothing back |
-| `emit(v)` | emit an element of my `emits` to my caller (or parent) |
+| `emit(v)` | emit an element (my `emits`, or my `emit` Schema) upward |
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
@@ -991,7 +992,7 @@ before using it.
 | `Call.one(x)` | at most one call at a time, started with `request` |
 | `Call.linked(x)` | exactly one, lives and dies with me |
 | `Call.many(x)` | any number, keyed by invocation id: fan-out |
-| `Call.handled(F, { … })` | a call with handlers of its own |
+| `Call.handled(F, { … })` | handlers of its own (inside one, many, linked) |
 
 Each call sits under its own string literal key. For fan-out, one
 `Call.many` slot holds any number of calls, each under its own key:
@@ -1386,7 +1387,8 @@ hundreds of characters; its last lines say what is wrong:
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
 - `"reslt" is not a key here (a misspelling?)`: a key a definition does
-  not have.
+  not have (in an actor's method, TypeScript's own "Did you mean to
+  write 'result'?").
 - `"nxt" is not a method of counter`: an implementation's method key the
   definition does not have.
 

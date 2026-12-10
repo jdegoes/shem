@@ -101,7 +101,7 @@ compile error.
 | --- | --- |
 | `request.<call>(argument, to?, { key }?)` | start a call (`to`: actor id) |
 | `trigger.<call>(argument, to?)` | send to a call, and hear nothing back |
-| `emit(v)` | emit an element of my `emits` to my caller (or parent) |
+| `emit(v)` | emit an element (my `emits`, or my `emit` Schema) upward |
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
@@ -146,7 +146,7 @@ Their laws:
 | `Call.one(x)` | at most one call at a time, started with `request` |
 | `Call.linked(x)` | exactly one, lives and dies with me |
 | `Call.many(x)` | any number, keyed by invocation id: fan-out |
-| `Call.handled(F, { … })` | a call with handlers of its own |
+| `Call.handled(F, { … })` | handlers of its own (inside one, many, linked) |
 | `Method.implement(D.methods.m)({ … })` | a method's machine |
 | `Mode.make({ … })` | a mode with behavior of its own |
 
