@@ -1,16 +1,16 @@
 // Adversarial compile-time checks, pass 37 (type-only; never run, and not
 // bundled): holes an adversarial read found (decision 219). Each `@ts-expect-error` names a
 // wrong program that compiles.
-import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Schema, Exit } from "effect"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 
 const Other37 = Actor.define("other37cf", { methods: { ask: { argument: Schema.Number, result: Schema.String } } })
 const Front37 = Actor.define("front37cf", { methods: { wait: { argument: Schema.Number, result: Schema.String } } })
 /** `wait` handled by an invocation child that calls other37cf's `ask`. */
-const waitByAsk = Child.callee(Front37.methods.wait, { children: { a: Child.many(Other37.methods.ask) }, on: {
-  start: ({ state, call }) => [call("a", state, Actor.idFor(Other37)())],
-  done: { a: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } })
+const waitByAsk = Method.implement(Front37.methods.wait)({ calls: { a: Call.many(Other37.methods.ask) }, on: {
+  start: ({ argument: state, request }) => [request.a(state, Actor.idFor(Other37)())],
+  response: { a: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] } } })
 
 // CF-37. `Actor.Implementation<D, ST, S>` leaves `MI` at `unknown`, erasing the methods' invocation
 //        children from the requests `host` reads (`ActorTypesCalled`): front37cf calls other37cf, which

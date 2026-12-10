@@ -3,7 +3,7 @@
 // each plain line marked "correct" is a correct program rejected.
 // Type-only: every check is inside a function never called.
 import { Context, Effect, Layer, Schema, SchemaGetter } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
 import * as Core from "../src/shem/core.js"
 
@@ -25,15 +25,18 @@ export const implementationSchemasRequiringServices = () => {
   const actor = Actor.implement(Ctr29)({
     // @ts-expect-error the state's Schema needs Rate29 to encode and decode, which Shem never provides
     state: Cents29,
-    init: () => 0,
-    methods: { add: ({ argument, succeed }) => [succeed(argument.n)] }
+    methods: { add: ({ argument, succeed }) => [succeed(argument.n)] },
+    on: { start: () => ({ state: 0 }) }
   })
   // @ts-expect-error a Core decision's Schema needing Rate29: every decision is logged through it
   const decided = Core.callee(Ctr29.methods.add, { decision: Cents29, decide: () => 1 })
   // @ts-expect-error a request's emit Schema needing Rate29: its elements are logged through it
-  const emitting = Child.caller(F29, { emit: Cents29 })
-  // @ts-expect-error an inline mode Schema needing Rate29: the mode's state is stored through it
-  const modes = Child.modes({ counting: Cents29 })
+  const emitting = Call.handled(F29, { emit: Cents29 })
+  const modes = Actor.implement(Ctr29)({
+    // @ts-expect-error an inline mode Schema needing Rate29: the mode's state is stored through it
+    modes: { counting: Cents29 },
+    methods: { add: ({ argument, succeed }) => [succeed(argument.n)] }
+  })
   return [actor, decided, emitting, modes]
 }
 

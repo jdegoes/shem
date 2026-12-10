@@ -10,19 +10,21 @@
  * is generated whole (decision 289:
  * every shape, not random samples). Dimensions, each declared with its shapes (`shapes.ts`):
  *
- * - where the typed children appear: an actor's own children, a method's invocation children
- *   (`Child.callee`, read through `_methods`), an invocation child in a method given as a choice
- *   (`c ? Child.callee(…) : turn`), `Child.caller`'s children, a `Child.mode` case's children, and the
- *   cases of `Child.modes` themselves;
+ * - where the typed record appears: an actor's own `calls`, a method's machine's `calls`
+ *   (`Method.implement`, read through `_methods`), a method's machine given as a choice
+ *   (`c ? Method.implement(…)(…) : turn`), `Call.handled`'s calls, a `Mode.make` case's calls, and a
+ *   `modes` table itself (decision 373: what was `Child.modes`' cases; the actor's own at depth 1, deeper on a
+ *   handled call's machine);
  * - how deep: the typed record's slot 1, 2 or 3 nodes below the actor (wrappers: a request to the actor's own
- *   method, or a mode, with children; randomness picks which);
+ *   method, or a mode (on a handled call's modes table), with calls; randomness picks which);
  * - how the record is typed: one literal record, a union of records, a conditional expression, an intersection,
  *   an optional slot, an optional slot by a spread, `Record<string, …>` (keys that are not string literals: refused
  *   since decision 313, so tsc must refuse it with that rule's message whatever is provided, as a conditional
  *   expression, which infers a record keyed by `string`), a variable with an annotation,
  *   a generic helper's result, `satisfies`, an interface;
- * - how the slot is typed: `Child.one`, `Child.many`, `Child.modes`, a union slot (`c ? one(T) : many(G)`); in
- *   the cases of `Child.modes`: the target inline, a `Child.caller` of it, a `Child.mode` whose child requests it,
+ * - how the slot is typed: `Call.one`, `Call.many`, a modes table (on a handled call's machine, decision 373: was
+ *   `Child.modes`), a union slot (`c ? one(T) : many(G)`); in a modes table's cases: the target inline, a
+ *   `Call.handled` of it, a `Mode.make` whose call requests it,
  *   and a choice (`c ? T : G`);
  * - what the slot requests: a function, another actor's method, a creation (`Actor.create(D)`);
  * - who asks: `ShemProvider.host`, Cloudflare's, Golem's and Effect Cluster's `host`;
@@ -75,7 +77,7 @@ type Where = typeof where.shapes[number]; type Typing = typeof typing.shapes[num
 type Target = typeof target.shapes[number]; type Asker = typeof asker.shapes[number]
 
 /** The typings whose keys are not string literals: refused where they are given, whatever is provided (decision 313; a
- *  conditional expression of records, children or `Child.modes`' cases, infers a record keyed by `string`). */
+ *  conditional expression of records, calls or a modes table's cases, infers a record keyed by `string`). */
 const notLiteral = (c: { readonly typing: Typing }): boolean => c.typing === "recordString" || c.typing === "conditional"
 /** Decision 313's refusal, as tsc words it (for a union of records, tsc may name the type). */
 const NON_LITERAL = /is not a string literal|ChildrenKeys<|LiteralKeysOnly</
@@ -106,15 +108,18 @@ const requirementsOf = (a: Asker, reach: ReadonlyArray<Item>): ReadonlyArray<Ite
 const EXTRA: Item = "fn:x"
 
 const T = (t: Target) => t === "function" ? "F" : t === "method" ? "Other.methods.m" : "Actor.create(Made)"
-/** A slot (or, in the cases of `Child.modes`, a case) requesting the target. */
+/** A slot holding a modes table: a call (to the actor's own method) whose machine has those modes (a modes table is a
+ *  node's, beside its calls, decision 373; inside a calls record it sits on such a node). */
+const modesAt = (table: string): string => `Call.one(Call.handled(Self.methods.go, { modes: ${table} }))`
+/** A slot (or, in a modes table, a case) requesting the target. */
 const baseSlot = (c: Case): string => {
   const t = T(c.target)
-  if (c.where === "modesCases") return { one: t, many: `Child.caller(${t}, {})`, modes: `Child.mode({ children: { a: Child.one(${t}) } })`, unionSlot: `c2 ? ${t} : G`, unionChild: `Child.caller(c2 ? ${t} : G, {})` }[c.slot]
-  return { one: `Child.one(${t})`, many: `Child.many(${t})`, modes: `Child.modes({ x: ${t} })`, unionSlot: `c2 ? Child.one(${t}) : Child.many(G)`, unionChild: `Child.one(c2 ? ${t} : G)` }[c.slot]
+  if (c.where === "modesCases") return { one: t, many: `Call.handled(${t}, {})`, modes: `Mode.make({ calls: { a: Call.one(${t}) } })`, unionSlot: `c2 ? ${t} : G`, unionChild: `Call.handled(c2 ? ${t} : G, {})` }[c.slot]
+  return { one: `Call.one(${t})`, many: `Call.many(${t})`, modes: modesAt(`{ x: ${t} }`), unionSlot: `c2 ? Call.one(${t}) : Call.many(G)`, unionChild: `Call.one(c2 ? ${t} : G)` }[c.slot]
 }
 const wrap = (s: string, ws: ReadonlyArray<"mode" | "request">): string => ws.reduce((acc, w) => w === "mode"
-  ? `Child.modes({ k: Child.mode({ children: { w: ${acc} } }) })`
-  : `Child.one(Child.caller(Self.methods.go, { children: { w: ${acc} } }))`, s)
+  ? modesAt(`{ k: Mode.make({ calls: { w: ${acc} } }) }`)
+  : `Call.one(Call.handled(Self.methods.go, { calls: { w: ${acc} } }))`, s)
 /** Whether the record's entries are the deep part (the record sits at the actor or a method), or the record's container is. */
 const recordAtTop = (w: Where) => w === "actor" || w === "invocation" || w === "methodChoice"
 
@@ -133,7 +138,7 @@ const record = (c: Case, a: string, b: string): { readonly decls: ReadonlyArray<
     case "annotated": return { decls: [...decls, `const kids: { a: typeof sA } = { a: sA }`], expr: "kids" }
     case "generic": return c.genericOverDefinition && c.where !== "modesCases" && c.depth === 1 && (c.slot === "one" || c.slot === "many")
       // (a helper generic over the definition requested, building the slot itself)
-      ? { decls: [`const mk = <X extends Fn.Definition<any>>(x: X) => ({ a: Child.${c.slot}(x) })`], expr: `mk(${T(c.target)})` }
+      ? { decls: [`const mk = <X extends Fn.Definition<any>>(x: X) => ({ a: Call.${c.slot}(x) })`], expr: `mk(${T(c.target)})` }
       : { decls: [...decls, `const mk = <X,>(x: X) => ({ a: x })`], expr: "mk(sA)" }
     case "satisfies": return { decls: c.inline ? [] : decls, expr: `({ a: ${A} }) satisfies Record<string, unknown>` }
     case "interface": return { decls: [...decls, `interface Kids { a: typeof sA }`, `const pick = (): Kids => ({ a: sA })`], expr: "pick()" }
@@ -146,15 +151,18 @@ const TURN = "({ succeed }) => [succeed(1)]"
 /** The implementation of Self holding the typed record where the case puts it. */
 const implementation = (c: Case): { readonly decls: ReadonlyArray<string>; readonly impl: string } => {
   const deep = (s: string) => recordAtTop(c.where) ? wrap(s, c.wrappers) : s
-  const r = record(c, deep(baseSlot(c)), deep(c.where === "modesCases" ? "H" : "Child.one(H)"))
+  const r = record(c, deep(baseSlot(c)), deep(c.where === "modesCases" ? "H" : "Call.one(H)"))
   const container = (inner: string) => wrap(inner, c.wrappers)
+  // (a modes table: the actor's own at depth 1; deeper, on the innermost node, a call whose machine has it, in place of
+  // the innermost wrapper, so that the table sits as deep as the depth says)
+  const modesPart = (table: string) => c.wrappers.length === 0 ? `modes: ${table}` : `calls: { r: ${wrap(modesAt(table), c.wrappers.slice(1))} }`
   switch (c.where) {
-    case "actor": return { decls: r.decls, impl: `Actor.implement(Self)({ children: ${r.expr}, methods: { go: ${TURN} } })` }
-    case "invocation": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: Child.callee(Self.methods.go, { children: ${r.expr} }) } })` }
-    case "methodChoice": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: c3 ? Child.callee(Self.methods.go, { children: ${r.expr} }) : ${TURN} } })` }
-    case "request": return { decls: r.decls, impl: `Actor.implement(Self)({ children: { r: ${container(`Child.one(Child.caller(Self.methods.go, { children: ${r.expr} }))`)} }, methods: { go: ${TURN} } })` }
-    case "mode": return { decls: r.decls, impl: `Actor.implement(Self)({ children: { r: ${container(`Child.modes({ k: Child.mode({ children: ${r.expr} }) })`)} }, methods: { go: ${TURN} } })` }
-    case "modesCases": return { decls: r.decls, impl: `Actor.implement(Self)({ children: { r: ${container(`Child.modes(${r.expr})`)} }, methods: { go: ${TURN} } })` }
+    case "actor": return { decls: r.decls, impl: `Actor.implement(Self)({ calls: ${r.expr}, methods: { go: ${TURN} } })` }
+    case "invocation": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: Method.implement(Self.methods.go)({ calls: ${r.expr} }) } })` }
+    case "methodChoice": return { decls: r.decls, impl: `Actor.implement(Self)({ methods: { go: c3 ? Method.implement(Self.methods.go)({ calls: ${r.expr} }) : ${TURN} } })` }
+    case "request": return { decls: r.decls, impl: `Actor.implement(Self)({ calls: { r: ${container(`Call.one(Call.handled(Self.methods.go, { calls: ${r.expr} }))`)} }, methods: { go: ${TURN} } })` }
+    case "mode": return { decls: r.decls, impl: `Actor.implement(Self)({ ${modesPart(`{ k: Mode.make({ calls: ${r.expr} }) }`)}, methods: { go: ${TURN} } })` }
+    case "modesCases": return { decls: r.decls, impl: `Actor.implement(Self)({ ${modesPart(r.expr)}, methods: { go: ${TURN} } })` }
   }
 }
 const layerOf = (i: Item) => `${i.slice(3)}L`
@@ -196,7 +204,7 @@ const programOf = (c: Case, i: number): Program => {
 
 const preamble = [
   `import { Effect, Layer, Schema } from "effect"`,
-  `import { Actor, Child, Fn, ShemProvider } from "shem-under-test"`,
+  `import { Actor, Call, Fn, Method, Mode, ShemProvider } from "shem-under-test"`,
   `import * as CF from "shem-cloudflare-under-test"`,
   `import * as GO from "shem-golem-under-test"`,
   `import * as CL from "shem-cluster-under-test"`,
@@ -214,7 +222,7 @@ const preamble = [
   `const Other = Actor.define("other", { methods: { m: { argument: Schema.String, result: Schema.Number } } })`,
   `const madeImpl = Actor.implement(Made)({ methods: { m: ({ succeed }) => [succeed(1)] } })`,
   `const otherImpl = Actor.implement(Other)({ methods: { m: ({ succeed }) => [succeed(1)] } })`,
-  `void [fL, gL, hL, xL, madeImpl, otherImpl, CF, GO, CL]`
+  `void [fL, gL, hL, xL, madeImpl, otherImpl, CF, GO, CL, Call, Method, Mode]`
 ]
 const BATCH = Number(process.env.SHEM_TYPES_BATCH) > 0 ? Number(process.env.SHEM_TYPES_BATCH) : 250
 const parallel = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)))

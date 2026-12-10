@@ -9,9 +9,9 @@
 //   C=<scratch>/golem-copy; rsync -a --exclude golem-temp --exclude other ./ $C/; cd $C
 //   rm -f "$C"/src/host*-types.ts "$C"/src/app.ts "$C"/package-lock.json
 //   # package.json: "shem": "file:<abs>/code/shem", and the cards script's esbuild path made absolute
-//   # src/ordering.ts: `import { Schema } from "effect"; import { Actor, Child, Timer } from "shem"`, then
+//   # src/ordering.ts: `import { Schema } from "effect"; import { Actor, Call, Method, Mode, Timer } from "shem"`, then
 //   #   delivery.ts's makeDefinitions (verbatim), then
-//   #   export const orderingActors = [d.recv, d.send, d.backRecv, d.backer] where d = makeDefinitions(Schema, Actor, Child, Timer)
+//   #   export const orderingActors = [d.recv, d.send, d.backRecv, d.backer] where d = makeDefinitions(Schema, Actor, Call, Method, Mode, Timer)
 //   # src/actors.ts: export { orderingActors as mainActors } from "./ordering.js"
 //   # src/main.ts:   (host as any)({ actors: mainActors, http: "/shem" })   (the definitions are untyped)
 //   # scripts/cards.ts: cards([{ component: "shemgolem108:effect-main", actors: mainActors }])

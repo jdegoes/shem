@@ -79,11 +79,11 @@ const adv4 = Effect.sync(() => {
 // actor's init receives `{}`.
 const K = Actor.define("adv96key", { make: nested, methods: { who: { result: Schema.String }, bump: { result: Schema.Number } } })
 const k = Actor.implement(K)({
-  state: Schema.Struct({ who: Schema.String, n: Schema.Number }), init: (m: unknown) => ({ who: JSON.stringify(m), n: 0 }),
-  methods: {
+  state: Schema.Struct({ who: Schema.String, n: Schema.Number }), methods: {
     who: ({ state, succeed }: any) => [succeed(state.who)],
     bump: ({ state, succeed }: any) => ({ state: { ...state, n: state.n + 1 }, do: [succeed(state.n + 1)] })
-  }
+  },
+  on: { start: ({ argument }: any) => ({ state: { who: JSON.stringify(argument), n: 0 } }) }
 } as never)
 const adv5 = Effect.gen(function* () {
   const x = (Actor.client(K) as any)({ b: "x" })

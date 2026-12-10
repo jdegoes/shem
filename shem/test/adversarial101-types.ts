@@ -2,7 +2,7 @@
 // Type-only: every check is inside a function never called. A plain line that errors is a correct
 // program the types reject.
 import { Effect, Schema } from "effect"
-import { Actor, Child } from "../src/shem/index.js"
+import { Actor, Method } from "../src/shem/index.js"
 
 // (1: a method defined with a numeric key (`{ 1: ... }`) is now typed by its string, "1" (decision 283), but
 // `Actor.implement` still refuses its handler written the way it was defined, `1:`: the misspelling check maps
@@ -14,7 +14,7 @@ export const numericImplementKey101 = () => {
   const A = Actor.define("numeric101", { methods: { 1: { result: Schema.Number }, 2: { argument: Schema.String, result: Schema.Number } } })
   const turn = Actor.implement(A)({ methods: { 1: ({ succeed }) => [succeed(1)], "2": ({ argument, succeed }) => [succeed(argument.length)] } })
   const child = Actor.implement(A)({
-    methods: { "1": ({ succeed }) => [succeed(1)], 2: Child.callee(A.methods[2], { on: { start: ({ state, succeed }) => [succeed(state.length)] } }) }
+    methods: { "1": ({ succeed }) => [succeed(1)], 2: Method.implement(A.methods[2])({ on: { start: ({ argument: state, succeed }) => [succeed(state.length)] } }) }
   })
   return [turn, child]
 }

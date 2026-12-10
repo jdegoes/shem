@@ -24,7 +24,7 @@
  * written against the dynamic level (`as never` at the seams); its type
  * (`Loop<Fs>`) is still computed, so its requirements are checked where it runs.
  */
-import { Effect, Exit, Schema } from "effect"
+import { Effect, Exit, Option, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import * as Model from "./Model.js"
 import { Workspace } from "./Workspace.js"
@@ -33,7 +33,7 @@ import type { ActorId, NamelessActor } from "./internal/actor.js"
 import type { Definition, Fn, Signature, SignatureOf, Token } from "./internal/function.js"
 import { isDefinition, refuseUnknownKeys } from "./internal/function.js"
 import { isStringArray, refuseNonObject, refuseValue, shown } from "./internal/options.js"
-import { implement as implementActor, callee } from "./internal/implement.js"
+import { implement as implementActor, method } from "./internal/implement.js"
 import type { ActorImpl } from "./internal/implement.js"
 import type { Client, ClientRequirements } from "./internal/launch.js"
 import { fingerprint } from "./internal/launch.js"
@@ -149,8 +149,8 @@ export const structured = <A, I, N extends string = "harness">(client: Client<Ha
     }) as Effect.Effect<{ readonly data: A; readonly reply: Reply }, Failure | Schema.SchemaError, ClientRequirements<HarnessDefinition<N>>>)
 
 // (a harness root's steering and compaction bookkeeping, shared with `ClaudeAgent.harness`: internal/bookkeeping.ts)
-import { interruptedAll, bookkeepingFields, endedCompact, endedPrompt, steered, steeringStart, summarized } from "./internal/bookkeeping.js"
-import type { Outcome, Serving } from "./internal/bookkeeping.js"
+import { interruptedAll, bookkeepingFields, endedCompact, endedPrompt, outcomeOf, steered, steeringStart, summarized } from "./internal/bookkeeping.js"
+import type { Serving } from "./internal/bookkeeping.js"
 
 const RootState = Schema.Struct({
   instructions: Schema.String,
@@ -339,15 +339,15 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
   const wsSpecs = wsMethods.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument))
   const otherSpecs = [...fns.map((d) => spec(d.name, d.description ?? d.name, d.schemas.argument)),
     ...actorTools.map((t) => spec(t.name, t.method.description ?? t.name, t.method.schemas.argument))]
-  const children: Record<string, unknown> = { model: one(Model.Step) }
-  for (const m of wsMethods) children[`ws:${m.name}`] = many(m as never)
-  for (const f of fns) children[`fn:${f.name}`] = many(f as never)
-  for (const t of actorTools) children[`actor:${t.name}`] = many(t.method as never)
+  const calls: Record<string, unknown> = { model: one(Model.Step) }
+  for (const m of wsMethods) calls[`ws:${m.name}`] = many(m as never)
+  for (const f of fns) calls[`fn:${f.name}`] = many(f as never)
+  for (const t of actorTools) calls[`actor:${t.name}`] = many(t.method as never)
   // reading context files uses the workspace's read method
   const readCtx = !wsMethods.some((m) => m.name === "read") && contextFiles.length > 0 ? "ctx:read" : "ws:read"
-  if (readCtx === "ctx:read") children["ctx:read"] = many(Workspace.methods.read as never)
+  if (readCtx === "ctx:read") calls["ctx:read"] = many(Workspace.methods.read as never)
 
-  type Ctx = { state: PromptState; provided: { harness: Provided }; call: (...a: Array<unknown>) => unknown; emit: (e: Event) => unknown; succeed: (r: Reply) => unknown; fail: (e: Failure) => unknown }
+  type Ctx = { state: PromptState; provided: { harness: Provided }; request: Record<string, (...a: Array<unknown>) => unknown>; emit: (e: Event) => unknown; succeed: (r: Reply) => unknown; fail: (e: Failure) => unknown }
   /** The tools of a step: workspace methods only if there is a workspace; `finish` if a result is asked for. */
   const stepSpecs = (s: PromptState, workspace: RootState["workspace"]) => {
     const specs = workspace === null ? otherSpecs : [...wsSpecs, ...otherSpecs]
@@ -358,7 +358,7 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
     if (s.steps >= maxSteps) return { state: s, do: [c.fail("step limit")] }
     const steering = c.provided.harness.steers.slice(s.seen).map((text): Model.Entry => ({ role: "user", text: `${STEERING}${text}` }))
     const state: PromptState = { ...s, entries: [...s.entries, ...extra, ...steering], seen: c.provided.harness.steers.length, steps: s.steps + 1, batch: [], waiting: [], answers: [], at: [] }
-    return { state, do: [c.call("model", { system: systemOf(c.provided.harness.instructions, state.context, skills), messages: [...c.provided.harness.history, ...state.entries], tools: stepSpecs(state, c.provided.harness.workspace) })] }
+    return { state, do: [c.request["model"]!({ system: systemOf(c.provided.harness.instructions, state.context, skills), messages: [...c.provided.harness.history, ...state.entries], tools: stepSpecs(state, c.provided.harness.workspace) })] }
   }
   const failed = (call: Model.ToolCall, result: unknown): Model.Entry => ({ role: "tool", id: call.id, name: call.name, result, failed: true })
   /** All tool answers are in: add them in call order, then take the next step. */
@@ -367,9 +367,9 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
     return nextStep({ ...s, entries: [...s.entries, ...ordered] }, c)
   }
 
-  const onModel = (c: Ctx & { input: { ok: boolean; result?: { text: string; calls: ReadonlyArray<Model.ToolCall> }; error?: string } }) => {
-    if (!c.input.ok) return [c.fail("error" in c.input && c.input.error === "budget exceeded" ? "budget exceeded" : "model failed")]
-    const r = c.input.result!
+  const onModel = (c: Ctx & { response: Exit.Exit<{ text: string; calls: ReadonlyArray<Model.ToolCall> }, string> }) => {
+    if (!Exit.isSuccess(c.response)) return [c.fail(Option.getOrUndefined(Exit.findErrorOption(c.response)) === "budget exceeded" ? "budget exceeded" : "model failed")]
+    const r = c.response.value
     const s: PromptState = { ...c.state, entries: [...c.state.entries, { role: "assistant", text: r.text, calls: [...r.calls] }] }
     const finish = s.result === null ? undefined : r.calls.find((x) => x.name === FINISH)
     if (finish) {
@@ -423,73 +423,73 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
       if (tool.to === "bound" && to === null) { answer(i, failed(call, `the tool ${call.name} is not bound for this harness (its constructor's bindings)`)); continue }
       // a binding names an actor of the tool's method's type: another type's same-named method is not the tool (decision 254)
       if (tool.to === "bound" && to !== null && tool.owner !== undefined && to.actor !== tool.owner) { answer(i, failed(call, `the tool ${call.name} is bound to an actor of type ${to.actor}, not ${tool.owner} (its constructor's bindings)`)); continue }
-      out.push(to ? c.call(tool.slot, params, to, { key: `tool:${i}` }) : c.call(tool.slot, params, { key: `tool:${i}` }))
+      out.push(to ? c.request[tool.slot]!(params, to, { key: `tool:${i}` }) : c.request[tool.slot]!(params, { key: `tool:${i}` }))
       waiting.push(`tool:${i}`)
     }
     const next: PromptState = { ...s, batch: [...r.calls], waiting, answers, at }
     return waiting.length === 0 ? settle(next, c) : { state: next, do: out }
   }
-  const onTool = (c: Ctx & { input: { key: string; ok: boolean; result?: unknown; error?: unknown } }) => {
-    if (!c.input.key.startsWith("tool:")) return onContext(c)
-    const i = Number(c.input.key.slice("tool:".length))
+  const onTool = (c: Ctx & { key: string; response: Exit.Exit<unknown, unknown> }) => {
+    if (!c.key.startsWith("tool:")) return onContext(c)
+    const i = Number(c.key.slice("tool:".length))
     const call = c.state.batch[i]
-    if (!call || !c.state.waiting.includes(c.input.key)) return undefined
+    if (!call || !c.state.waiting.includes(c.key)) return undefined
     const sc = tools.get(call.name)!.schemas
-    const result = c.input.ok ? toJson(sc.result, c.input.result) ?? null : "error" in c.input ? toJson(sc.error, c.input.error) : "interrupted"
-    const answer: Model.Entry = { role: "tool", id: call.id, name: call.name, result, failed: !c.input.ok }
-    const s: PromptState = { ...c.state, waiting: c.state.waiting.filter((k) => k !== c.input.key), answers: [...c.state.answers, answer], at: [...c.state.at, i] }
-    const event = c.emit({ type: "result", id: call.id, name: call.name, failed: !c.input.ok, result: result as Schema.Json })
+    const error = Exit.findErrorOption(c.response)
+    const result = Exit.isSuccess(c.response) ? toJson(sc.result, c.response.value) ?? null : Option.isSome(error) ? toJson(sc.error, error.value) : "interrupted"
+    const answer: Model.Entry = { role: "tool", id: call.id, name: call.name, result, failed: !Exit.isSuccess(c.response) }
+    const s: PromptState = { ...c.state, waiting: c.state.waiting.filter((k) => k !== c.key), answers: [...c.state.answers, answer], at: [...c.state.at, i] }
+    const event = c.emit({ type: "result", id: call.id, name: call.name, failed: !Exit.isSuccess(c.response), result: result as Schema.Json })
     if (s.waiting.length > 0) return { state: s, do: [event] }
     const next = settle(s, c)
     return { state: next.state, do: [event, ...next.do] }
   }
   /** A context file answered (or is missing): when all have, take the first step. */
-  const onContext = (c: Ctx & { input: { key: string; ok: boolean; result?: unknown } }) => {
-    if (!c.state.waiting.includes(c.input.key)) return undefined
-    const file = c.input.key.slice("ctx:".length)
+  const onContext = (c: Ctx & { key: string; response: Exit.Exit<unknown, unknown> }) => {
+    if (!c.state.waiting.includes(c.key)) return undefined
+    const file = c.key.slice("ctx:".length)
     // (in the order `contextFiles` lists them, whichever read answers first: one system prompt per harness)
     const at = (f: string) => contextFiles.indexOf(f)
-    const context = c.input.ok ? [...c.state.context, { file, text: String(c.input.result) }].sort((a, b) => at(a.file) - at(b.file)) : c.state.context
-    const s: PromptState = { ...c.state, waiting: c.state.waiting.filter((k) => k !== c.input.key), context }
+    const context = Exit.isSuccess(c.response) ? [...c.state.context, { file, text: String(c.response.value) }].sort((a, b) => at(a.file) - at(b.file)) : c.state.context
+    const s: PromptState = { ...c.state, waiting: c.state.waiting.filter((k) => k !== c.key), context }
     return s.waiting.length > 0 ? { state: s } : nextStep(s, c)
   }
-  const done: Record<string, unknown> = { model: onModel }
-  if (readCtx === "ctx:read") done["ctx:read"] = onContext
-  for (const t of tools.values()) done[t.slot] = onTool
+  const response: Record<string, unknown> = { model: onModel }
+  if (readCtx === "ctx:read") response["ctx:read"] = onContext
+  for (const t of tools.values()) response[t.slot] = onTool
   const uses = { harness: {} as Token<Provided> }
 
-  const prompt = callee(definition.methods.prompt as never, {
+  const prompt = method(definition.methods.prompt as never)({
     state: PromptState as never,
-    init: ({ text, result }: { text: string; result?: Schema.Json }) =>
-      ({ entries: [{ role: "user", text }], seen: 0, steps: 0, result: result ?? null, batch: [], waiting: [], answers: [], at: [], context: [] }),
     uses,
-    children,
+    calls,
     on: {
-      start: (c0: Ctx) => {
+      start: (c0: Ctx & { argument: { text: string; result?: Schema.Json } }) => {
         // steering some prompt already took is not given again: start where the reading stands
         const at = steeringStart(c0.provided.harness)
-        const c = { ...c0, state: { ...c0.state, seen: at, from: at } }
+        const { text, result } = c0.argument
+        const first: PromptState = { entries: [{ role: "user", text }], seen: at, from: at, steps: 0, result: result ?? null, batch: [], waiting: [], answers: [], at: [], context: [] } as never
+        const c = { ...c0, state: first }
         // Read context files from the workspace first, if there is one.
         if (c.provided.harness.workspace === null || contextFiles.length === 0) return nextStep(c.state, c)
         const pending = contextFiles.map((f) => `ctx:${f}`)
-        return { state: { ...c.state, waiting: pending }, do: contextFiles.map((f) => c.call(readCtx, { path: f }, c.provided.harness.workspace, { key: `ctx:${f}` })) }
+        return { state: { ...c.state, waiting: pending }, do: contextFiles.map((f) => c.request[readCtx]!({ path: f }, c.provided.harness.workspace, { key: `ctx:${f}` })) }
       },
-      yielded: { model: ({ input, emit }: { input: { value: string }; emit: Ctx["emit"] }) => [emit({ type: "text", text: input.value })] },
-      done
+      emitted: { model: ({ element, emit }: { element: string; emit: Ctx["emit"] }) => [emit({ type: "text", text: element })] },
+      response
     }
   } as never)
-  const compact = callee(definition.methods.compact as never, {
+  const compact = method(definition.methods.compact as never)({
     uses,
-    children: { model: one(Model.Step) },
+    calls: { model: one(Model.Step) },
     on: {
-      start: ({ provided, call }: Ctx) => [call("model", { system: "Summarize this conversation so far, keeping every fact needed to continue it.", messages: summarized(provided.harness), tools: [] })],
-      done: { model: ({ input, succeed, fail }: { input: { ok: boolean; result?: { text: string } }; succeed: (s: string) => unknown; fail: Ctx["fail"] }) => [input.ok ? succeed(input.result!.text) : fail("model failed")] }
+      start: ({ provided, request }: Ctx) => [request["model"]!({ system: "Summarize this conversation so far, keeping every fact needed to continue it.", messages: summarized(provided.harness), tools: [] })],
+      response: { model: ({ response, succeed, fail }: { response: Exit.Exit<{ text: string }, unknown>; succeed: (s: string) => unknown; fail: Ctx["fail"] }) => [Exit.isSuccess(response) ? succeed(response.value.text) : fail("model failed")] }
     }
   } as never)
 
   return implementActor(definition)({
     state: RootState,
-    init: ({ instructions, workspace, bindings }: { instructions: string; workspace: RootState["workspace"]; bindings?: RootState["bindings"] }) => ({ instructions, workspace: workspace === null ? null : { actor: workspace.actor, key: respelled(undefined, workspace.key) }, bindings: bindings ?? {}, history: [], steers: [] }),
     // what prompts read: the state, and how many prompts are open (a prompt that starts while others
     // run starts after the steering given so far: theirs, which they may have taken)
     provides: ({ state, serving }: { state: RootState; serving: { prompt: Record<string, unknown> } }) => ({ harness: { ...state, open: Object.keys(serving.prompt).length } }),
@@ -504,15 +504,17 @@ export function loop(options: LoopOptions<ReadonlyArray<AnyTool>, HarnessDefinit
       history: ({ state, succeed }: { state: RootState; succeed: (r: unknown) => unknown }) => [succeed(state.history)]
     },
     on: {
+      start: ({ argument: { instructions, workspace, bindings } }: { argument: { instructions: string; workspace: RootState["workspace"]; bindings?: RootState["bindings"] } }) =>
+        ({ state: { instructions, workspace: workspace === null ? null : { actor: workspace.actor, key: respelled(undefined, workspace.key) }, bindings: bindings ?? {}, history: [], steers: [] } }),
       ended: {
         // steering is dropped once no prompt is open (each open prompt keeps its place in it), but
         // only what the ended prompt took: steering given during its last step joins the next prompt's
         // first step (a failed prompt's steering, from its recorded start, goes with it)
-        prompt: ({ state, input, serving }: { state: RootState; input: Outcome<Reply>; serving: Serving }) =>
-          ({ state: endedPrompt(state, input, serving) }),
+        prompt: ({ state, key, outcome, serving }: { state: RootState; key: string; outcome: Exit.Exit<Reply, unknown>; serving: Serving }) =>
+          ({ state: endedPrompt(state, outcomeOf(key, outcome), serving) }),
         // (each compaction keeps after its summary what prompts added while it ran, its own list: decision 185)
-        compact: ({ state, input, serving }: { state: RootState; input: Outcome<string>; serving: Serving }) =>
-          ({ state: endedCompact(state, input, serving) })
+        compact: ({ state, key, outcome, serving }: { state: RootState; key: string; outcome: Exit.Exit<string, unknown>; serving: Serving }) =>
+          ({ state: endedCompact(state, outcomeOf(key, outcome), serving) })
       }
     }
   } as never) as never

@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpTest from "effect/ai/McpTest"
-import { Actor, Child, Fn, Mcp, ShemProvider, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Mcp, ShemProvider, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 
 let failed = false
@@ -46,7 +46,7 @@ const Desc2b = Fn.define("same132", { argument: { a: Schema.String, description:
 const Root2 = Actor.define("root132", { methods: { go: {}, again: {} } })
 const adv132 = check("ADV13-2 two children whose signatures differ in a field named `description` are refused as split routes", Effect.sync(() => {
   let refused = false
-  try { Actor.implement(Root2)({ methods: { go: Child.callee(Root2.methods.go, { children: { a: Child.one(Desc2a), b: Child.many(Desc2b) } }), again: () => [] } }) }
+  try { Actor.implement(Root2)({ methods: { go: Method.implement(Root2.methods.go)({ calls: { a: Call.one(Desc2a), b: Call.many(Desc2b) } }), again: () => [] } }) }
   catch { refused = true }
   assert.ok(refused, "not refused: a String field and a Number field compared equal")
 }))
@@ -67,11 +67,11 @@ const Un3b = Fn.define("un133", { argument: { a: Schema.Union([Schema.Number, Sc
 const Root3 = Actor.define("root133", { methods: { go: {}, again: {} } })
 const adv133 = check("ADV13-3 two children of one signature (an identifier, a literal or union order apart) are not refused as split routes", Effect.sync(() => {
   const wrong: Array<string> = []
-  try { Actor.implement(Root3)({ methods: { go: Child.callee(Root3.methods.go, { children: { a: Child.one(Id3a), b: Child.many(Id3b) } }), again: () => [] } }) }
+  try { Actor.implement(Root3)({ methods: { go: Method.implement(Root3.methods.go)({ calls: { a: Call.one(Id3a), b: Call.many(Id3b) } }), again: () => [] } }) }
   catch (e) { wrong.push(`identifier: ${String(e).slice(0, 90)}`) }
-  try { Actor.implement(Root3)({ methods: { go: Child.callee(Root3.methods.go, { children: { a: Child.one(Lit3a), b: Child.many(Lit3b) } }), again: () => [] } }) }
+  try { Actor.implement(Root3)({ methods: { go: Method.implement(Root3.methods.go)({ calls: { a: Call.one(Lit3a), b: Call.many(Lit3b) } }), again: () => [] } }) }
   catch (e) { wrong.push(`literals: ${String(e).slice(0, 90)}`) }
-  try { Actor.implement(Root3)({ methods: { go: Child.callee(Root3.methods.go, { children: { a: Child.one(Un3a), b: Child.many(Un3b) } }), again: () => [] } }) }
+  try { Actor.implement(Root3)({ methods: { go: Method.implement(Root3.methods.go)({ calls: { a: Call.one(Un3a), b: Call.many(Un3b) } }), again: () => [] } }) }
   catch (e) { wrong.push(`union: ${String(e).slice(0, 90)}`) }
   assert.deepEqual(wrong, [])
 }))

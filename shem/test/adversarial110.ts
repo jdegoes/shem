@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "60 seconds") => Effect.gen(function* () {
@@ -26,19 +26,19 @@ const silently = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
 // before it. A restart then armed only the last timer, and the invocation waiting on the others waited for ever.
 const A1 = Actor.define("adv110a1", { methods: { go: {}, count: { result: Schema.Number } } })
 const a1 = (Actor.implement(A1) as any)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number,
   methods: {
-    go: (Child.callee as any)(A1.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { x: Child.one(Timer.Sleep), y: Child.one(Timer.Sleep) },
+    go: (Method.implement as any)(A1.methods.go)({
+      state: Schema.Number,
+      calls: { x: Call.one(Timer.Sleep), y: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }: any) => [call("x", { millis: 150 }), call("y", { millis: 150 })],
-        done: { x: ({ state, succeed }: any) => state === 1 ? [succeed()] : { state: 1 }, y: ({ state, succeed }: any) => state === 1 ? [succeed()] : { state: 1 } }
+        start: ({ request }: any) => ({ state: 0, do: [request.x({ millis: 150 }), request.y({ millis: 150 })] }),
+        response: { x: ({ state, succeed }: any) => state === 1 ? [succeed()] : { state: 1 }, y: ({ state, succeed }: any) => state === 1 ? [succeed()] : { state: 1 } }
       }
     }),
     count: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { ended: { go: ({ state }: any) => ({ state: state + 1 }) } }
+  on: { start: () => ({ state: 0 }), ended: { go: ({ state }: any) => ({ state: state + 1 }) } }
 })
 const unlisted = () => {
   const m = new Map<string, string>()
@@ -74,11 +74,11 @@ const F2 = Fn.define("adv110f2", { argument: { x: Schema.Number }, result: Schem
 const A2 = Actor.define("adv110a2", { methods: { go: { result: Schema.String } } })
 const a2 = (Actor.implement(A2) as any)({
   methods: {
-    go: (Child.callee as any)(A2.methods.go, {
-      children: { l: Child.one(Timer.Sleep), f: Child.one(F2) },
+    go: (Method.implement as any)(A2.methods.go)({
+      calls: { l: Call.one(Timer.Sleep), f: Call.one(F2) },
       on: {
-        start: ({ call }: any) => [call("l", { millis: 1e9 }), call("f", { x: 1 })],
-        done: { l: () => [], f: ({ children, interrupt, succeed }: any) => [...(children.l ? [interrupt(children.l)] : []), succeed("done")] }
+        start: ({ request }: any) => [request.l({ millis: 1e9 }), request.f({ x: 1 })],
+        response: { l: () => [], f: ({ calls, interrupt, succeed }: any) => [...(calls.l ? [interrupt(calls.l)] : []), succeed("done")] }
       }
     })
   }
@@ -115,12 +115,12 @@ const adv2 = silently(Effect.gen(function* () {
 const F3 = Fn.define("adv110f3", { argument: { x: Schema.Number }, result: Schema.Number })
 const A3 = Actor.define("adv110a3", { methods: { go: {}, count: { result: Schema.Number } } })
 const a3 = (Actor.implement(A3) as any)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number,
   methods: {
-    go: (Child.callee as any)(A3.methods.go, { children: { f: Child.one(F3) }, on: { start: ({ call }: any) => [call("f", { x: 1 })], done: { f: ({ succeed }: any) => [succeed()] } } }),
+    go: (Method.implement as any)(A3.methods.go)({ calls: { f: Call.one(F3) }, on: { start: ({ request }: any) => [request.f({ x: 1 })], response: { f: ({ succeed }: any) => [succeed()] } } }),
     count: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { ended: { go: ({ state }: any) => ({ state: state + 1 }) } }
+  on: { start: () => ({ state: 0 }), ended: { go: ({ state }: any) => ({ state: state + 1 }) } }
 })
 const f3 = (Fn.implement(F3) as any)(({ x }: { x: number }) => Effect.as(Effect.sleep(100), x))
 const adv3 = silently(Effect.gen(function* () {
@@ -151,14 +151,14 @@ const adv3 = silently(Effect.gen(function* () {
 const B4 = Actor.define("adv110b4", { methods: { hang: {}, open: { result: Schema.Number } } })
 const b4 = (Actor.implement(B4) as any)({
   methods: {
-    hang: (Child.callee as any)(B4.methods.hang, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ call }: any) => [call("z", { millis: 1e9 })], done: { z: ({ succeed }: any) => [succeed()] } } }),
+    hang: (Method.implement as any)(B4.methods.hang)({ calls: { z: Call.one(Timer.Sleep) }, on: { start: ({ request }: any) => [request.z({ millis: 1e9 })], response: { z: ({ succeed }: any) => [succeed()] } } }),
     open: ({ serving, succeed }: any) => [succeed(Object.keys(serving.hang).length)]
   }
 })
 const A4 = Actor.define("adv110a4", { methods: { go: {}, cut: {} } })
 const a4 = (Actor.implement(A4) as any)({
   methods: {
-    go: (Child.callee as any)(A4.methods.go, { children: { h: Child.one(B4.methods.hang) }, on: { start: ({ call }: any) => [call("h", undefined, Actor.idFor(B4)())], done: { h: ({ succeed }: any) => [succeed()] } } }),
+    go: (Method.implement as any)(A4.methods.go)({ calls: { h: Call.one(B4.methods.hang) }, on: { start: ({ request }: any) => [request.h(undefined, Actor.idFor(B4)())], response: { h: ({ succeed }: any) => [succeed()] } } }),
     cut: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed()]
   }
 })
@@ -201,11 +201,11 @@ const adv4 = silently(Effect.gen(function* () {
 // Now the one entry names them too.
 const B5 = Actor.define("adv110b5", { methods: { note: { argument: { s: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const b5 = Actor.implement(B5)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const A5 = Actor.define("adv110a5", { methods: { go: { result: Schema.String } } })
-const a5 = (Actor.implement(A5) as any)({ methods: { go: ({ request, succeed }: any) => [request(Actor.idFor(B5)()).note({ s: "once" }).trigger(), succeed("sent")] } })
+const a5 = (Actor.implement(A5) as any)({ methods: { go: ({ trigger, succeed }: any) => [trigger(Actor.idFor(B5)()).note({ s: "once" }), succeed("sent")] } })
 const adv5 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined
@@ -239,8 +239,8 @@ const adv5 = silently(Effect.gen(function* () {
 // to the server's `trigger` by `Prefer: respond-async`, its turn refused); the same holds of a trigger made locally.
 const B6 = Actor.define("adv110b6", { methods: { note: { argument: { s: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const b6 = Actor.implement(B6)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const adv6 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()

@@ -1,8 +1,8 @@
 // Adversarial compile-time checks, pass 7 (type-only; never run, and not
 // bundled): holes an adversarial read found (decision 189). Each expected
 // error below names a wrong program that once compiled.
-import { Actor, Child } from "shem"
-import { Schema } from "effect"
+import { Actor, Call, Method } from "shem"
+import { Schema, Exit } from "effect"
 import { host } from "./shem-cloudflare.js"
 
 // CF-F. Decision 188 refuses two implementations of one actor type in
@@ -17,11 +17,11 @@ const s2 = Actor.implement(S2)({ methods: { m: ({ succeed }) => [succeed("one")]
 const Caller = Actor.define("caller7", { methods: { go: { result: Schema.Number } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    go: Child.callee(Caller.methods.go, {
-      children: { m: Child.one(S1.methods.m) },
+    go: Method.implement(Caller.methods.go)({
+      calls: { m: Call.one(S1.methods.m) },
       on: {
-        start: ({ request }) => [request(Actor.idFor(S1)()).m()],
-        done: { m: ({ input, succeed }) => [succeed(input.ok ? input.result : 0)] }
+        start: ({ request }) => [request.m(undefined, Actor.idFor(S1)())],
+        response: { m: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : 0)] }
       }
     })
   }

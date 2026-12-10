@@ -7,7 +7,7 @@
 import { Cause, Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "shem"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -19,13 +19,13 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const METHODS = ["count", "label", "nums", "words"] as const
 type M = typeof METHODS[number]
 const R = Actor.define("adv115cr", { methods: { count: { result: Schema.Number }, label: { result: Schema.String }, nums: { yields: Schema.Number }, words: { yields: Schema.String } } })
-const later = { t: Child.one(Timer.Sleep) }
+const later = { t: Call.one(Timer.Sleep) }
 const r = Actor.implement(R)({
   methods: {
-    count: Child.callee(R.methods.count, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
-    label: Child.callee(R.methods.label, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed("seven")] } } }),
-    nums: Child.callee(R.methods.nums, { children: later, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
-    words: Child.callee(R.methods.words, { children: later, on: { start: ({ call, emit }) => [emit("a"), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
+    count: Method.implement(R.methods.count)({ calls: later, on: { start: ({ request }) => [request.t({ millis: 60 })], response: { t: ({ succeed }) => [succeed(7)] } } }),
+    label: Method.implement(R.methods.label)({ calls: later, on: { start: ({ request }) => [request.t({ millis: 60 })], response: { t: ({ succeed }) => [succeed("seven")] } } }),
+    nums: Method.implement(R.methods.nums)({ calls: later, on: { start: ({ request, emit }) => [emit(1), request.t({ millis: 60 })], response: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
+    words: Method.implement(R.methods.words)({ calls: later, on: { start: ({ request, emit }) => [emit("a"), request.t({ millis: 60 })], response: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
   }
 })
 

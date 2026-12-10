@@ -14,7 +14,7 @@ import { Schema } from "effect"
 import { Actor } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Count = Actor.define("count102cf", { make: { k: Schema.String }, methods: { bump: { result: Schema.Number } } })
-const count = Actor.implement(Count)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
+const count = Actor.implement(Count)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
 const hosted = host({ actors: [count] })
 export class ShemActor extends hosted.ShemActor {}
 export default hosted.worker
@@ -40,7 +40,7 @@ const check = async (name, f) => {
 // exits 2 either way, but Http.provider and any HTTP client tell a missing route from a bad body by the status). Found
 // by test/properties-addresses.mjs's status differential.
 const Count = Actor.define("count102cf", { make: { k: Schema.String }, methods: { bump: { result: Schema.Number } } })
-const count = Actor.implement(Count)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
+const count = Actor.implement(Count)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
 const scope = await Effect.runPromise(Scope.make())
 try {
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.host(count).pipe(Layer.provideMerge(ShemProvider.memory)), scope))

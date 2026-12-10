@@ -5,8 +5,8 @@
 // extends definitions by declaration merging. The expected type errors at
 // the end must fail for the reasons given.
 import assert from "node:assert/strict"
-import { Effect, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Effect, Fiber, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -30,28 +30,27 @@ const Desk = Actor.define("desk", { methods: { quote: { argument: { item: Schema
 
 const clock = Actor.implement(Clock)({
   state: Schema.Array(Schema.String),
-  init: () => [],
   methods: {
-    wait: Child.callee(Clock.methods.wait, {}),
+    wait: Method.implement(Clock.methods.wait)({}),
     tick: ({ serving, succeedFor }) => Object.values(serving.wait).map((h) => succeedFor(h, "tock")),
     note: ({ state, argument }) => ({ state: [...state, argument.text] }),
     notes: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: [] }) }
 })
 const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.callee(Desk.methods.quote, {
+    quote: Method.implement(Desk.methods.quote)({
       state: Schema.String,
-      init: ({ item }) => item,
-      children: { wait: Child.one(Clock.methods.wait), price: Child.one(Price) },
+      calls: { wait: Call.one(Clock.methods.wait), price: Call.one(Price) },
       on: {
-        start: ({ state, request }) => [
-          request(Actor.idFor(Clock)()).wait(),                                   // outcome: done.wait
-          request(Actor.idFor(Clock)()).note({ text: `quoting ${state}` }).trigger() // no child awaits it
-        ],
-        done: {
-          wait: ({ state, request }) => [request(Price)({ item: state })],          // outcome: done.price
-          price: ({ state, input, succeed }) => [succeed(input.ok ? `${state}: ${input.result}` : "?")]
+        start: ({ argument, request, trigger }) => { const state = (({ item }) => item)(argument); return { state, do: [
+          request.wait(undefined, Actor.idFor(Clock)()),                                   // outcome: done.wait
+          trigger(Actor.idFor(Clock)()).note({ text: `quoting ${state}` }) // no child awaits it
+        ] } },
+        response: {
+          wait: ({ state, request }) => [request.price({ item: state })],          // outcome: done.price
+          price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : "?")]
         }
       }
     })
@@ -79,26 +78,26 @@ Effect.runPromise(program.pipe(Effect.provide(env))).catch((e) => { console.erro
 
 // ---- Type-only checks (never run); one per handler, since an error in
 // one element would widen the whole output array.
-export const unrouted = Child.callee(Desk.methods.quote, {
-  children: { wait: Child.one(Clock.methods.wait) },
+export const unrouted = Method.implement(Desk.methods.quote)({
+  calls: { wait: Call.one(Clock.methods.wait) },
   // @ts-expect-error no child awaits note: it can only be triggered
   on: { start: ({ request }) => [request(Actor.idFor(Clock)()).note({ text: "x" })] }
 })
-export const unroutedFn = Child.callee(Desk.methods.quote, {
-  children: { wait: Child.one(Clock.methods.wait) },
+export const unroutedFn = Method.implement(Desk.methods.quote)({
+  calls: { wait: Call.one(Clock.methods.wait) },
   // @ts-expect-error no child is declared for price
   on: { start: ({ request }) => [request(Price)({ item: "tea" })] }
 })
-export const triggered = Child.callee(Desk.methods.quote, {
-  children: { price: Child.one(Price) },               // a function request is declared, even to trigger it
-  on: { start: ({ request }) => [request(Actor.idFor(Clock)()).note({ text: "x" }).trigger(), request(Price)({ item: "tea" }).trigger()] }
+export const triggered = Method.implement(Desk.methods.quote)({
+  calls: { price: Call.one(Price) },               // a function request is declared, even to trigger it
+  on: { start: ({ request, trigger }) => [trigger(Actor.idFor(Clock)()).note({ text: "x" }), trigger(Price)({ item: "tea" })] }
 })
-export const badArg = Child.callee(Desk.methods.quote, {
-  children: { wait: Child.one(Clock.methods.wait) },
+export const badArg = Method.implement(Desk.methods.quote)({
+  calls: { wait: Call.one(Clock.methods.wait) },
   // @ts-expect-error wait takes no argument
-  on: { start: ({ request }) => [request(Actor.idFor(Clock)()).wait(1)] }
+  on: { start: ({ request }) => [request.wait(1, Actor.idFor(Clock)())] }
 })
-export const noMethod = Child.callee(Desk.methods.quote, {
+export const noMethod = Method.implement(Desk.methods.quote)({
   // @ts-expect-error the clock has no method nope
   on: { start: ({ request }) => [request(Actor.idFor(Clock)()).nope()] }
 })

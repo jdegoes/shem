@@ -9,7 +9,7 @@ import { Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
 import * as TestClock from "effect/testing/TestClock"
-import { Actor, Child, Fn, ShemProvider } from "shem"
+import { Actor, Fn, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -22,20 +22,18 @@ const Sum = Actor.define("sum", {
 })
 const sum = Actor.implement(Sum)({
   methods: {
-    feed: Child.callee(Sum.methods.feed, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
+    feed: Method.implement(Sum.methods.feed)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }) => element === 0 ? [succeed(state)] : { state: state + element } }
     }),
-    echo: Child.callee(Sum.methods.echo, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, emit, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + 1, do: [emit(input.value * 10)] } }
+    echo: Method.implement(Sum.methods.echo)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, emit, succeed }) => element === 0 ? [succeed(state)] : { state: state + 1, do: [emit(element * 10)] } }
     })
   }
 })
 const Counter = Actor.define("counter", { make: { start: Schema.Number }, methods: { next: { result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: ({ start }) => start,
-  methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }
+  state: Schema.Number, methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 
 const parity = (label: string) => Effect.gen(function* () {
@@ -62,14 +60,14 @@ const gate2 = Effect.runSync(Deferred.make<void>())
 const Work2 = Fn.define("work2", { result: Schema.String })
 const work2 = Fn.implement(Work2)(() => Effect.andThen(Effect.sync(() => { tallies++ }), Effect.as(Deferred.await(gate2), "done")))
 const tally = Actor.implement(Tally)({ methods: {
-  bump: Child.callee(Tally.methods.bump, { children: { w: Child.one(Work2) },
-    on: { start: ({ request }) => [request(Work2)()], done: { w: ({ succeed }) => [succeed(tallies)] } } })
+  bump: Method.implement(Tally.methods.bump)({ calls: { w: Call.one(Work2) },
+    on: { start: ({ request }) => [request.w()], response: { w: ({ succeed }) => [succeed(tallies)] } } })
 } })
 const boss = Actor.implement(Boss)({ methods: {
-  go: Child.callee(Boss.methods.go, { children: { work: Child.one(Work) },
-    on: { start: ({ request }) => [request(Work)()], done: { work: ({ input, succeed }) => [succeed(input.ok ? input.result : "x")] } } }),
-  tally: Child.callee(Boss.methods.tally, { children: { bump: Child.one(Tally.methods.bump) },
-    on: { start: ({ request }) => [request(Actor.idFor(Tally)()).bump()], done: { bump: ({ input, succeed }) => [succeed(input.ok ? String(input.result) : "x")] } } })
+  go: Method.implement(Boss.methods.go)({ calls: { work: Call.one(Work) },
+    on: { start: ({ request }) => [request.work()], response: { work: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "x")] } } }),
+  tally: Method.implement(Boss.methods.tally)({ calls: { bump: Call.one(Tally.methods.bump) },
+    on: { start: ({ request }) => [request.bump(undefined, Actor.idFor(Tally)())], response: { bump: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? String(response.value) : "x")] } } })
 } })
 
 const real = (ms: number) => Effect.promise(() => new Promise((r) => setTimeout(r, ms)))

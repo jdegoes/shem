@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
 import * as ShemCluster from "../src/shem-cluster.js"
-import { Actor, Child, Harness, Invocation, Model, ShemProvider } from "shem"
+import { Actor, Harness, Invocation, Model, ShemProvider } from "shem"
 import * as Ch from "effect/Channel"
 import * as LanguageModel from "effect/ai/LanguageModel"
 import { Stream } from "effect"
@@ -34,7 +34,8 @@ const diskOf = () => {
 
 // ---------------------------------------------------------------- ADV38-1
 const C1 = Actor.define("c381", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
-const c1 = Actor.implement(C1)({ state: Schema.Number, init: ({ n }): number => n, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const c1 = Actor.implement(C1)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { n } }) => ({ state: n }) } })
 const adv381 = check("ADV38-1 Cluster: a creation through a provider whose scope has ended writes nothing to the store (a later provider does not accept that id), as on memory/SQLite (decision 219)", Effect.gen(function* () {
   const disk = diskOf()
   const boot = () => ShemProvider.host(c1).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(disk.layer))

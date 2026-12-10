@@ -12,8 +12,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV18-CF1: a functions Layer that fails to build. Cloudflare builds it lazily, in the caller's object,
 // when the first function call is sent (functionContext); the rejected promise escapes send (the call is
@@ -25,9 +25,9 @@ const broken = Fn.implement(F)((s) => Effect.succeed("answered " + s)).pipe(Laye
 const Asker = Actor.define("asker18cf", { make: { run: Schema.String }, methods: { ask: { argument: Schema.String, result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    ask: Child.callee(Asker.methods.ask, {
-      children: { f: Child.one(F) },
-      on: { start: ({ state, call }) => [call("f", state)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "the request failed")] } }
+    ask: Method.implement(Asker.methods.ask)({
+      calls: { f: Call.one(F) },
+      on: { start: ({ argument: state, request }) => [request.f(state)], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "the request failed")] } }
     })
   }
 })

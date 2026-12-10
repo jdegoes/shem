@@ -15,33 +15,32 @@ import { Miniflare } from "miniflare"
 // delivered once the storage took writes again. Now an alarm that cannot be set is tried again from memory, backing
 // off, until it is set.
 const source = `
-import { Effect, Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Effect, Schema, Exit } from "effect"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Napper = Actor.define("nap110cf", { make: { r: Schema.String }, methods: { nap: { argument: Schema.Number }, count: { result: Schema.Number } } })
 const napper = Actor.implement(Napper)({
   state: Schema.Number,
-  init: () => 0,
   methods: {
-    nap: Child.callee(Napper.methods.nap, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ state, call }) => [call("z", { millis: state })], done: { z: ({ succeed }) => [succeed()] } } }),
+    nap: Method.implement(Napper.methods.nap)({ calls: { z: Call.one(Timer.Sleep) }, on: { start: ({ argument: state, request }) => [request.z({ millis: state })], response: { z: ({ succeed }) => [succeed()] } } }),
     count: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { nap: ({ state }) => ({ state: state + 1 }) } }
+  on: { start: () => ({ state: 0 }), ended: { nap: ({ state }) => ({ state: state + 1 }) } }
 })
 const Kicker = Actor.define("kick110cf", { make: { r: Schema.String }, methods: { kick: { argument: Schema.String } } })
-const kicker = Actor.implement(Kicker)({ methods: { kick: ({ argument, request }) => [request(Actor.idFor(Napper)({ r: argument })).nap(50).trigger()] } })
+const kicker = Actor.implement(Kicker)({ methods: { kick: ({ argument, request, trigger }) => [trigger(Actor.idFor(Napper)({ r: argument })).nap(50)] } })
 const Kid = Actor.define("kid110cf", { make: { start: Schema.Number }, methods: { value: { result: Schema.Number } } })
-const kid = Actor.implement(Kid)({ state: Schema.Number, init: ({ start }) => start, methods: { value: ({ state, succeed }) => [succeed(state * 10)] } })
+const kid = Actor.implement(Kid)({ state: Schema.Number, on: { start: ({ argument: { start } }) => ({ state: start }) }, methods: { value: ({ state, succeed }) => [succeed(state * 10)] } })
 const Spawner = Actor.define("spawn110cf", { make: { r: Schema.String }, methods: { spawn: { argument: Schema.Number, result: Schema.String } } })
 const spawner = Actor.implement(Spawner)({
   methods: {
-    spawn: Child.callee(Spawner.methods.spawn, {
-      children: { mk: Child.one(Actor.create(Kid)), kv: Child.one(Kid.methods.value) },
+    spawn: Method.implement(Spawner.methods.spawn)({
+      calls: { mk: Call.one(Actor.create(Kid)), kv: Call.one(Kid.methods.value) },
       on: {
-        start: ({ state, call }) => [call("mk", { start: state })],
-        done: {
-          mk: ({ input, call, succeed }) => input.ok ? [call("kv", undefined, input.result)] : [succeed("not created")],
-          kv: ({ input, succeed }) => [succeed(input.ok ? String(input.result) : input.interrupted ? "interrupted" : "failed")]
+        start: ({ argument: state, request }) => [request.mk({ start: state })],
+        response: {
+          mk: ({ response, request, succeed }) => Exit.isSuccess(response) ? [request.kv(undefined, response.value)] : [succeed("not created")],
+          kv: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? String(response.value) : Exit.hasInterrupts(response) ? "interrupted" : "failed")]
         }
       }
     })

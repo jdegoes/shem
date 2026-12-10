@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Timer, Call, Method, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -27,12 +27,12 @@ const slow = Fn.implement(Slow)((ms) => Effect.sync(() => { const t = Date.now()
 const Nap = Actor.define("adv78nap", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    go: Child.callee(Nap.methods.go, {
-      children: { f: Child.one(Slow), t: Child.one(Timer.Sleep) },
+    go: Method.implement(Nap.methods.go)({
+      calls: { f: Call.one(Slow), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("f", state)],
+        start: ({ argument: state, request }) => [request.f(state)],
         // the slow call answered: now wait 200 ms, and answer when the sleep ended
-        done: { f: ({ call }) => [call("t", { millis: 200 })], t: ({ succeed }) => [succeed(Date.now())] }
+        response: { f: ({ request }) => [request.t({ millis: 200 })], t: ({ succeed }) => [succeed(Date.now())] }
       }
     })
   }
@@ -59,7 +59,7 @@ const adv1 = check("ADV78-1 memory: a sleep started after a slow call in the sam
 const Stuck = Actor.define("adv78stuck", { methods: { go: { result: Schema.Int }, kill: { result: Schema.Number } } })
 const stuck = Actor.implement(Stuck)({
   methods: {
-    go: Child.callee(Stuck.methods.go, { on: { stopping: ({ succeed }) => [succeed(1.5)] } }),
+    go: Method.implement(Stuck.methods.go)({ on: { stop: ({ succeed }) => [succeed(1.5)] } }),
     // interrupt every waiting invocation, and say how many there were
     kill: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
@@ -93,7 +93,7 @@ const adv2 = check("ADV78-2 a stopping succeed whose value does not encode is th
 const Chatty = Actor.define("adv78chatty", { methods: { go: { result: Schema.Number, yields: Schema.Int }, kill: { result: Schema.Number } } })
 const chatty = Actor.implement(Chatty)({
   methods: {
-    go: Child.callee(Chatty.methods.go, { on: { stopping: ({ emit }) => [emit(1.5)] } }),
+    go: Method.implement(Chatty.methods.go)({ on: { stop: ({ emit }) => [emit(1.5)] } }),
     kill: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
 })
@@ -109,14 +109,14 @@ const adv3 = check("ADV78-3 a stopping emit whose element does not encode is tha
 
 // ---------------------------------------------------------------- ADV78-4
 // (Found by the type pass.) Handlers that never run, refused when built as the types refuse them (decision 261):
-// an actor's own `on.stopping`/`on.received` (it is never removed, has no invocation of its own), however its `on`
+// an actor's own `on.stop`/`on.received` (it is never removed, has no invocation of its own), however its `on`
 // table was written, and a mode's `on.received` (no element reaches a mode).
 const Svc78r = Actor.define("svc78r", { methods: { ping: { result: Schema.Number } } })
-const adv4 = check("ADV78-4 handlers that never run (an actor's stopping and received, a mode's received) are refused when built", Effect.sync(() => {
-  const handlers: Record<string, unknown> = { stopping: () => [] }
-  assert.throws(() => Actor.implement(Svc78r)({ methods: { ping: ({ succeed }) => [succeed(1)] }, on: handlers as never }), /on\.stopping would never run/)
+const adv4 = check("ADV78-4 handlers that never run (an actor's stop and received, a mode's received) are refused when built", Effect.sync(() => {
+  const handlers: Record<string, unknown> = { stop: () => [] }
+  assert.throws(() => Actor.implement(Svc78r)({ methods: { ping: ({ succeed }) => [succeed(1)] }, on: handlers as never }), /on\.stop would never run/)
   assert.throws(() => Actor.implement(Svc78r)({ methods: { ping: ({ succeed }) => [succeed(1)] }, on: { received: () => [] } as never }), /on\.received would never run/)
-  assert.throws(() => Child.mode({ on: { received: () => [] } as never }), /on\.received would never run/)
+  assert.throws(() => Mode.make({ on: { received: () => [] } as never }), /on\.received would never run/)
 }))
 
 Effect.runPromise(Effect.gen(function* () {

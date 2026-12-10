@@ -27,11 +27,11 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // answers (from then on nothing reaches either storage); a second runner over the same storage attaches to the receipt.
 const Counter = Actor.define("adv122ccounter", { make: { r: Schema.String }, methods: { add: { argument: { by: Schema.Number }, result: Schema.Number }, get: { result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
     get: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const advC1 = Effect.gen(function* () {
   const storeScope = yield* Scope.make()

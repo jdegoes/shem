@@ -29,9 +29,21 @@ export interface NodeState {
   /** an invocation node's idempotency key */
   readonly ikey?: string
   readonly state: unknown
+  /** the argument it was created with, for a node that declares a state of its own (decision 373): a node without one
+   *  holds its argument as its state */
+  readonly argument?: unknown
   readonly started: boolean
   readonly children: Readonly<Record<string, Readonly<Record<string, NodeState>>>>
 }
+
+/** A node as it is created, from its argument: its first state is its `init`'s value as it is (undefined included),
+ *  or null without one; a node that declares a state of its own remembers its argument beside it (decision 373). */
+export const freshNode = (d: AnyDef, argument: unknown): NodeState => ({
+  state: d.init ? d.init(argument as never) : null, started: false, children: {},
+  ...(d.remembers !== undefined ? { argument } : {})
+})
+/** What a node was created with: its remembered argument, or else (holding it) its state. */
+export const argumentOf = (d: AnyDef, n: NodeState): unknown => (d.remembers !== undefined ? n.argument : n.state)
 
 /** A request on the wire: a function (owner "") or an actor's method (owner, to). */
 export interface Request {
@@ -123,7 +135,7 @@ export interface Engine {
 }
 
 type Reason = { readonly kind: "exit"; readonly exit: Exit; readonly own: boolean } | { readonly kind: "ended" } | { readonly kind: "child"; readonly child: string }
-type AnyCtx = { state: unknown; caller: unknown; callee: unknown; children: Record<string, unknown>; serving: Record<string, unknown>; provided: Record<string, unknown>; request: unknown; self: ActorId<string> | undefined }
+type AnyCtx = { state: unknown; argument: unknown; caller: unknown; callee: unknown; children: Record<string, unknown>; serving: Record<string, unknown>; provided: Record<string, unknown>; request: unknown; self: ActorId<string> | undefined }
 
 export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   const defAt = (path: Path): AnyDef => {
@@ -150,6 +162,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     let n = s, d = root, provided: Record<string, unknown> = {}
     const mk = (): AnyCtx => ({
       state: n.state,
+      argument: argumentOf(d, n),
       caller: d.role === "invocation" ? n.handle : undefined,
       callee: d.role === "request" ? n.handle : undefined,
       children: views(n, d, false), serving: views(n, d, true), provided,
@@ -256,8 +269,8 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
           const p = [...path, o.child, o.mode]
           // a request mode is opened by the runtime (see outputs); meanwhile its place is held, so the
           // latest Enter is the mode: another Enter removes the placeholder, and its Opened is an orphan
-          if (defAt(p).role === "request") return apply({ k: "put", path: p, node: { state: initial(p, o.argument), started: false, children: {} } })
-          return create(p, { state: initial(p, o.argument as never), started: false, children: {} })
+          if (defAt(p).role === "request") return apply({ k: "put", path: p, node: freshNode(defAt(p), o.argument) })
+          return create(p, freshNode(defAt(p), o.argument))
         }
         case "Park":
           // (a one-turn method's own invocation, in its turn: `park` is offered there only)
@@ -272,8 +285,6 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         default: return
       }
     }
-    /** A node's first state: its `init`'s value as it is (undefined included), or null without one. */
-    const initial = (p: Path, argument: unknown): unknown => { const init = defAt(p).init; return init ? init(argument as never) : null }
     const create = (path: Path, node: NodeState): void => {
       apply({ k: "put", path, node })
       begin(path, node)
@@ -286,8 +297,8 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         // (the types ask a `startWith` entry of every linked child they see; one hidden from them (children typed with
         // fewer slots, a documented limit) has none: a defect naming it, not a TypeError, adversarial pass 121)
         const from = d.startWith !== undefined && Object.hasOwn(d.startWith, name) ? d.startWith[name] : undefined
-        if (typeof from !== "function") throw new Error(`the linked child ${name} has no startWith entry (its children's type does not show it): give startWith.${name}, a function of the state that says how it starts`)
-        const start = from(node.state) as { to?: ActorId<string>; argument?: unknown } | unknown
+        if (typeof from !== "function") throw new Error(`the linked child ${name} has no startWith entry (its children's type does not show it): give startWith.${name}, a function of the argument that says how it starts`)
+        const start = from(d.startsFromArgument ? argumentOf(d, node) : node.state) as { to?: ActorId<string>; argument?: unknown } | unknown
         const child = (sl as Slot & { def: AnyDef }).def
         const req = child.target!.owner === "" ? requestOf(child, start) : requestOf(child, (start as { argument: unknown }).argument, (start as { to: ActorId<string> }).to)
         apply({ k: "open", path, slot: name, request: req })
@@ -436,7 +447,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
             // (parked, then ended in the same turn: the end stands, and the park is a defect)
             if (turn.ended) apply({ k: "defect", message: `method ${method} ended an invocation it parked` })
             // it goes on as an invocation that handles nothing (its slot is the method's, decision 348)
-            else { const p = [method, input.handle.id]; create(p, { handle: input.handle, ...(input.idempotencyKey ? { ikey: input.idempotencyKey } : {}), state: initial(p, value as never), started: false, children: {} }) }
+            else { const p = [method, input.handle.id]; create(p, { handle: input.handle, ...(input.idempotencyKey ? { ikey: input.idempotencyKey } : {}), ...freshNode(defAt(p), value) }) }
           } else if (!turn.ended) {
             // (by the AST: an annotated `Schema.Void` is another object, and is void; so is a union of void beside
             // members with no values, or a suspension of void, as the types read it, decision 253)
@@ -447,7 +458,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
           break
         }
         const p = [method, input.handle.id]
-        create(p, { handle: input.handle, ...(input.idempotencyKey ? { ikey: input.idempotencyKey } : {}), state: initial(p, value as never), started: false, children: {} })
+        create(p, { handle: input.handle, ...(input.idempotencyKey ? { ikey: input.idempotencyKey } : {}), ...freshNode(defAt(p), value) })
         break
       }
       case "Opened": {
@@ -462,7 +473,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         // (the replaced request's stopping turn may have ended the invocation the parent belongs to, removing the
         // parent: the request, sent already, is an orphan, interrupted, adversarial pass 77)
         if (!get(cur, input.path)) { apply({ k: "orphan", handle: input.handle }); break }
-        create(p, { handle: input.handle, state: initial(p, input.argument as never), started: false, children: {} })
+        create(p, { handle: input.handle, ...freshNode(defAt(p), input.argument) })
         break
       }
       case "Element": react(input.path, { _tag: "Received", value: input.value as never }); break
@@ -543,7 +554,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     exit._tag === "Success" ? { _tag: "Success", value: f(sc.result)(exit.value) } : exit._tag === "Failure" ? { _tag: "Failure", error: f(sc.error)(exit.error) } : exit
   const encode = (op: Op): unknown => {
     switch (op.k) {
-      case "put": return { ...op, node: { ...op.node, state: codec(defAt(op.path).schemas.state).encode(op.node.state) } }
+      case "put": return { ...op, node: argumentCoded(defAt(op.path), { ...op.node, state: codec(defAt(op.path).schemas.state).encode(op.node.state) }, "encode") }
       case "ev": return { ...op, d: defAt(op.path).decisions.encode(op.d) }
       case "return": return { ...op, exit: mapExit(op.exit, (s) => codec(s).encode, exitSchemas(op)) }
       default: return op
@@ -552,7 +563,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   const decode = (x: unknown): Op => {
     const op = x as Op
     switch (op.k) {
-      case "put": return { ...op, node: { ...op.node, state: codec(defAt(op.path).schemas.state).decode(op.node.state) } }
+      case "put": return { ...op, node: argumentCoded(defAt(op.path), { ...op.node, state: codec(defAt(op.path).schemas.state).decode(op.node.state) }, "decode") }
       case "ev": return { ...op, d: defAt(op.path).decisions.decode(op.d) }
       case "return": return { ...op, exit: mapExit(op.exit, (s) => codec(s).decode, exitSchemas(op)) }
       default: return op
@@ -562,14 +573,16 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   /** The whole tree, every node's state encoded through its Schema: an O(1)
    *  restore point (Golem snapshots, durable stores). */
   const stateCodec = (path: Path) => { const sc = defAt(path).schemas?.state; return sc ? codec(sc) : { encode: (x: unknown) => x, decode: (x: unknown) => x } }
-  const mapTree = (n: NodeState, path: Path, f: (path: Path) => (v: unknown) => unknown): NodeState => ({
-    ...n,
+  const argumentCoded = (d: AnyDef, n: NodeState, way: "encode" | "decode"): NodeState =>
+    d.remembers !== undefined && "argument" in n ? { ...n, argument: codec(d.remembers)[way](n.argument) } : n
+  const mapTree = (n: NodeState, path: Path, f: (path: Path) => (v: unknown) => unknown, way: "encode" | "decode"): NodeState => ({
+    ...argumentCoded(defAt(path), n, way),
     state: f(path)(n.state),
     children: Object.fromEntries(Object.entries(n.children).map(([slot, nodes]) =>
-      [slot, Object.fromEntries(Object.entries(nodes).map(([key, c]) => [key, mapTree(c, [...path, slot, key], f)]))]))
+      [slot, Object.fromEntries(Object.entries(nodes).map(([key, c]) => [key, mapTree(c, [...path, slot, key], f, way)]))]))
   })
-  const snapshot = (n: NodeState): unknown => mapTree(n, [], (p) => stateCodec(p).encode)
-  const restore = (x: unknown): NodeState => mapTree(x as NodeState, [], (p) => stateCodec(p).decode)
+  const snapshot = (n: NodeState): unknown => mapTree(n, [], (p) => stateCodec(p).encode, "encode")
+  const restore = (x: unknown): NodeState => mapTree(x as NodeState, [], (p) => stateCodec(p).decode, "decode")
 
   const definition = (root as { readonly definition?: Parameters<typeof messageSchema>[0] }).definition
   const messages: Codec = definition ? schemaCodec(messageSchema(definition)) : { encode: (x) => x, decode: (x) => x }

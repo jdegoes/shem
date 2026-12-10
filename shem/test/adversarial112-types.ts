@@ -5,7 +5,7 @@
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
 // `string` is refused where it is given, whatever else it holds; these regressions now check that refusal.)
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const F112 = Fn.define("f112", { argument: Schema.Number, result: Schema.Number })
 const K112 = Fn.define("k112", { argument: Schema.String, result: Schema.String })
@@ -34,52 +34,37 @@ const either112 = <A, B>(first: boolean, a: A, b: B): A | B => first ? a : b
 // refused where its children are given.)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const unionCall112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.one(F112), Child.one(K112)), pat112(Child.one(K112))),
-  methods: { go: ({ call, succeed }) => [call(viaPattern112("c0"), "x"), succeed(true)] }
-})
-// @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-export const unionCallModes112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.modes({ a: Schema.Number }), Child.one(F112)), pat112(Child.one(F112))),
-  methods: { go: ({ call, succeed }) => [call(viaPattern112("c0"), 1), succeed(true)] }
-})
-// @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-export const unionEnter112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.modes({ a: Schema.Number }), Child.modes({ a: Schema.String })), pat112(Child.modes({ a: Schema.String }))),
-  methods: { go: ({ enter, succeed }) => [enter(viaPattern112("c0"), "a", "x"), succeed(true)] }
+  calls: either112(first, lit112(Call.one(F112), Call.one(K112)), pat112(Call.one(K112))),
+  methods: { go: ({ request, succeed }) => [request[viaPattern112("c0")]("x"), succeed(true)] }
 })
 // (what fits every slot the key may name is still taken, and the literal and union keys as before)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const unionSameChild112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.one(F112), Child.one(F112)), pat112(Child.one(F112))),
-  methods: { go: ({ call, succeed }) => [call(viaPattern112("c0"), 1), call("c1", 2), succeed(true)] }
-})
-// @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-export const unionSameModes112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.modes({ a: Schema.Number }), Child.modes({ a: Schema.Number })), pat112(Child.modes({ a: Schema.Number }))),
-  methods: { go: ({ enter, succeed }) => [enter(viaPattern112("c0"), "a", 1), succeed(true)] }
+  calls: either112(first, lit112(Call.one(F112), Call.one(F112)), pat112(Call.one(F112))),
+  methods: { go: ({ request, succeed }) => [request[viaPattern112("c0")](1), request.c1(2), succeed(true)] }
 })
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const unionPatternKey112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.one(F112), Child.one(K112)), pat112(Child.one(K112))),
-  methods: { go: ({ call, succeed }) => [call("c1", "x"), succeed(true)] }
+  calls: either112(first, lit112(Call.one(F112), Call.one(K112)), pat112(Call.one(K112))),
+  methods: { go: ({ request, succeed }) => [request.c1("x"), succeed(true)] }
 })
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const unionKeyCall112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.one(F112), Child.one(K112)), pat112(Child.one(K112))),
-  // @ts-expect-error the union of keys holds c0, whose child takes a number
-  methods: { go: ({ argument, call, succeed }) => [call(viaUnion112(argument ? "c0" : "c1"), "x"), succeed(true)] }
+  calls: either112(first, lit112(Call.one(F112), Call.one(K112)), pat112(Call.one(K112))),
+  methods: { go: ({ argument, request, succeed }) => [request[viaUnion112(argument ? "c0" : "c1")]("x"), succeed(true)] }
 })
 // (a guard: a string enum's member as the key, which an intersection with the record's keys would make never)
 enum Op112 { Price = "price" }
 export const enumKey112 = () => Actor.implement(P112)({
-  children: { [Op112.Price]: Child.one(F112), m: Child.modes({ a: Schema.Number }) },
-  methods: { go: ({ call, enter, succeed }) => [call(Op112.Price, 1), enter("m", "a", 1), succeed(true)] }
+  calls: { [Op112.Price]: Call.one(F112) },
+  modes: { a: Schema.Number },
+  methods: { go: ({ request, enter, succeed }) => [request[Op112.Price](1), enter("a", 1), succeed(true)] }
 })
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const unionHandle112 = (first: boolean) => Actor.implement(P112)({
-  children: either112(first, lit112(Child.one(R112), Child.one(S112)), pat112(Child.one(S112))),
-  methods: { go: ({ children, send, succeed }) => {
-    const h = children[viaPattern112("c0")]
+  calls: either112(first, lit112(Call.one(R112), Call.one(S112)), pat112(Call.one(S112))),
+  methods: { go: ({ calls, send, succeed }) => {
+    const h = calls[viaPattern112("c0")]
     return h ? [send(h, "x"), succeed(true)] : [succeed(false)]
   } }
 })
@@ -87,24 +72,24 @@ export const unionHandle112 = (first: boolean) => Actor.implement(P112)({
 // (2: T1. At an actor's root a linked child that ended is gone, its handle absent (decision 258; `StoppingChildren`),
 // and a node's `stopping` turn sees a linked child whose end stops it as gone too. A key typed by the pattern may name a
 // linked literal c0 the pattern covers, but `StoppingChildren` asked only whether the pattern's own slot was linked:
-// beside a `Child.many` pattern, whose record of handles is never absent, `children[k]` was typed present, and a handler
+// beside a `Call.many` pattern, whose record of handles is never absent, `children[k]` was typed present, and a handler
 // using it crashed ("a handler crashed: TypeError: Cannot convert undefined or null to object", and at an invocation's
 // stopping turn "a stopping handler crashed ... Cannot convert undefined or null to object"). It now asks of each
 // linked literal the key covers too (`CoveredLinked`, removed with decision 301).)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const rootLinkedHandle112 = () => Actor.implement(P112)({
-  children: Object.assign({ c0: Child.linked(F112) }, pat112(Child.many(F112))), startWith: { c0: () => 5 },
-  methods: { go: ({ children, succeed }) => {
-    const h = children[viaPattern112("c0")]
+  calls: Object.assign({ c0: Call.linked(F112) }, pat112(Call.many(F112))), startWith: { c0: () => 5 },
+  methods: { go: ({ calls, succeed }) => {
+    const h = calls[viaPattern112("c0")]
     return [succeed(Object.keys(h).length > 0)]
   } }
 })
 export const stoppingLinkedHandle112 = () => Actor.implement(P112)({
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-  methods: { go: Child.callee(P112.methods.go, {
-    children: Object.assign({ c0: Child.linked(F112) }, pat112(Child.many(F112))), startWith: { c0: () => 5 },
-    on: { stopping: ({ children, succeed }) => {
-      const h = children[viaPattern112("c0")]
+  methods: { go: Method.implement(P112.methods.go)({
+    calls: Object.assign({ c0: Call.linked(F112) }, pat112(Call.many(F112))), startWith: { c0: () => 5 },
+    on: { stop: ({ calls, succeed }) => {
+      const h = calls[viaPattern112("c0")]
       return [succeed(Object.keys(h).length > 0)]
     } }
   }) }
@@ -112,38 +97,38 @@ export const stoppingLinkedHandle112 = () => Actor.implement(P112)({
 // (checked, the handle is used; and the pattern's own record, read by c1, a literal no linked child holds, is present)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const rootLinkedChecked112 = () => Actor.implement(P112)({
-  children: Object.assign({ c0: Child.linked(F112) }, pat112(Child.many(F112))), startWith: { c0: () => 5 },
-  methods: { go: ({ children, succeed }) => {
-    const h = children[viaPattern112("c0")]
+  calls: Object.assign({ c0: Call.linked(F112) }, pat112(Call.many(F112))), startWith: { c0: () => 5 },
+  methods: { go: ({ calls, succeed }) => {
+    const h = calls[viaPattern112("c0")]
     return [succeed(h !== undefined && Object.keys(h).length > 0)]
   } }
 })
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const manyOnlyHandle112 = () => Actor.implement(P112)({
-  children: Object.assign({ c0: Child.many(F112) }, pat112(Child.many(F112))),
-  methods: { go: ({ children, succeed }) => [succeed(Object.keys(children[viaPattern112("c0")]).length > 0)] }
+  calls: Object.assign({ c0: Call.many(F112) }, pat112(Call.many(F112))),
+  methods: { go: ({ calls, succeed }) => [succeed(Object.keys(calls[viaPattern112("c0")]).length > 0)] }
 })
 
 // (Noted, not bugs under decision 297, made documented limits in the guide (Running, Handlers). Both compile and fail
 // at run time, but the types say nothing Shem decides: TypeScript's own index-signature reads and width subtyping.)
-// (a) A `Child.many` slot's handles, and `serving`, are records keyed by invocation id: one read by a key that is not
+// (a) A `Call.many` slot's handles, and `serving`, are records keyed by invocation id: one read by a key that is not
 // there is undefined, though typed present (TypeScript types an index signature's read as present, without
 // `noUncheckedIndexedAccess`): `send(children.m[k], 1)` with an unknown k crashed the handler ("Cannot read properties
 // of undefined (reading 'id')"). Typing the read as possibly absent would make `Object.values(serving.m)` hold
 // undefined too. The guide asks for a check before using a handle read by a key.
 const manyKeyed112 = () => Actor.implement(Actor.define("q112", { methods: { go: { argument: Schema.String, result: Schema.Boolean } } }))({
-  children: { m: Child.many(R112) },
-  methods: { go: ({ argument, children, send, succeed }) => { const h = children.m[argument]; return h ? [send(h, 1), succeed(true)] : [succeed(false)] } }
+  calls: { m: Call.many(R112) },
+  methods: { go: ({ argument, calls, send, succeed }) => { const h = calls.m[argument]; return h ? [send(h, 1), succeed(true)] : [succeed(false)] } }
 })
 // (b) Children are read from their type: a record typed with fewer slots than it holds (a variable annotated with fewer,
 // or a choice of two helpers' records, which TypeScript reduces to the smaller one, `{ f, k } | { k }` to `{ k }`) runs
 // with every slot, but the types do not see the others: a linked one's `startWith` is not asked for ("a handler crashed:
 // TypeError: Cannot read properties of undefined (reading 'f')"), nor its function's Layer. The guide asks for children
 // as one record whose type names every slot.
-const withF112 = () => ({ f: Child.linked(F112), k: Child.one(K112) })
-const withoutF112 = () => ({ k: Child.one(K112) })
+const withF112 = () => ({ f: Call.linked(F112), k: Call.one(K112) })
+const withoutF112 = () => ({ k: Call.one(K112) })
 const reduced112 = (first: boolean) => Actor.implement(P112)({
-  children: first ? withF112() : withoutF112(),
+  calls: first ? withF112() : withoutF112(),
   methods: { go: ({ succeed }) => [succeed(true)] }
 })
 

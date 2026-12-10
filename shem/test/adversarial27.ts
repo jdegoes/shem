@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -31,12 +31,11 @@ const Appr1 = Actor.define("appr271", { methods: {
   get: { result: Schema.Struct({ got: Schema.Number, open: Schema.Number }) }
 } })
 const appr1 = Actor.implement(Appr1)({
-  state: Schema.Number, init: () => 0,
-  children: { p: Child.one(Appr1.methods.approve) },
-  on: { done: { p: ({ input }) => ({ state: input.ok ? input.result : -1, do: [] }) } },
+  state: Schema.Number, calls: { p: Call.one(Appr1.methods.approve) },
+  on: { start: () => ({ state: 0 }), response: { p: ({ response }) => ({ state: Exit.isSuccess(response) ? response.value : -1, do: [] }) } },
   methods: {
-    approve: Child.callee(Appr1.methods.approve, {}),
-    go: ({ call, self }) => [call("p", undefined, self as never)],
+    approve: Method.implement(Appr1.methods.approve)({}),
+    go: ({ request, self }) => [request.p(undefined, self as never)],
     decide: ({ serving, argument, succeedFor }) => Object.values(serving.approve).map((h) => succeedFor(h, argument)),
     get: ({ state, serving, succeed }) => [succeed({ got: state, open: Object.keys(serving.approve).length })]
   }
@@ -70,14 +69,14 @@ const Echo2 = Fn.define("echo272", { argument: Schema.Number, result: Schema.Num
 const Self2 = Actor.define("self272", { methods: { go: {}, hold: {}, count: { result: Schema.Number } } })
 const self2 = Actor.implement(Self2)({
   methods: {
-    go: Child.callee(Self2.methods.go, {
-      children: { p: Child.one(Self2.methods.hold), q: Child.one(Echo2) },
+    go: Method.implement(Self2.methods.go)({
+      calls: { p: Call.one(Self2.methods.hold), q: Call.one(Echo2) },
       on: {
-        start: ({ call, self }) => [call("p", undefined, self as never), call("q", 1)],
-        done: { q: () => { throw new Error("bang") } }
+        start: ({ request, self }) => [request.p(undefined, self as never), request.q(1)],
+        response: { q: () => { throw new Error("bang") } }
       }
     }),
-    hold: Child.callee(Self2.methods.hold, {}),
+    hold: Method.implement(Self2.methods.hold)({}),
     count: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)]
   }
 })

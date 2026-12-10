@@ -172,7 +172,8 @@ const Keyed = Actor.define("akeyed", {
   make: { s: Schema.String, n: Schema.Number, d: Schema.optionalKey(Schema.Date) },
   methods: { bump: { result: Schema.Number } }
 })
-const keyed = Actor.implement(Keyed)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
+const keyed = Actor.implement(Keyed)({ state: Schema.Number, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) },
+  on: { start: () => ({ state: 0 }) } })
 
 /** A JSON string literal with every character escaped as \uXXXX. */
 const escaped = (s: string) => `"${Array.from({ length: s.length }, (_, i) => `\\u${s.charCodeAt(i).toString(16).padStart(4, "0")}`).join("")}"`
@@ -293,10 +294,11 @@ const reqArb: Arbitrary.Arbitrary<Req> = Arbitrary.all({
   verb: elementOf(["POST", "GET", "PUT"] as const)
 })
 const Echo = Actor.define("aecho", { make: { k: Schema.String }, methods: { bump: { result: Schema.Number }, echo: { argument: { x: Schema.Number }, result: Schema.Number } } })
-const echo = Actor.implement(Echo)({ state: Schema.Number, init: () => 0, methods: {
+const echo = Actor.implement(Echo)({ state: Schema.Number, methods: {
   bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
   echo: ({ argument, succeed }) => [succeed(argument.x)]
-} })
+},
+  on: { start: () => ({ state: 0 }) } })
 const EchoFn = Fn.define("aechofn", { argument: { x: Schema.Number }, result: Schema.Number })
 const echoFn = Fn.implement(EchoFn)(({ x }) => Effect.succeed(x))
 const keyOf = (k: Req["key"]): { readonly segment: string; readonly raw: string } => {

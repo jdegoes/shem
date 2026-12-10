@@ -17,12 +17,12 @@ const Counter = Actor.define("counter-i", {
   methods: { add: { argument: { n: Schema.Number }, result: Schema.Number }, get: { result: Schema.Number }, fail: { error: Schema.Literal("no") } }
 })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, argument, succeed }) => ({ state: state + argument.n, do: [succeed(state + argument.n)] }),
     get: ({ state, succeed }) => [succeed(state)],
     fail: ({ fail }) => [fail("no")]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 
 const outcome = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.matchCause(call, {

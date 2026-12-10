@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 import * as Core from "../src/shem/core.js"
 
 let failed = false
@@ -16,7 +16,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 })
 
 // ---------------------------------------------------------------- ADV43-1
-// A creation (`Child.one(Actor.create(D))`) is a core request: a provider's host completes it only when the
+// A creation (`Call.one(Actor.create(D))`) is a core request: a provider's host completes it only when the
 // request opens, and only if the requesting node still holds it (host.ts `begin`: "the requesting node was
 // removed meanwhile"; `process` sends a core request after its opening turn). TestRuntime begins every request
 // at the end of the turn that made it (runtime.ts `process`, `later`), so it creates the actor (whose start
@@ -25,15 +25,14 @@ const Ping = Fn.define("adv43.ping", { argument: { who: Schema.String } })
 const Made = Actor.define("adv43made", { make: { n: Schema.Number }, methods: {} })
 const made = Actor.implement(Made)({
   state: Schema.Number,
-  init: ({ n }: any) => n,
-  children: { ping: Child.one(Ping) },
+  calls: { ping: Call.one(Ping) },
   methods: {},
-  on: { start: ({ request }: any) => [request(Ping)({ who: "made" })] }
+  on: { start: ({ argument, request }: any) => ({ state: argument.n, do: [request.ping({ who: "made" })] }) }
 } as never)
 const Maker = Actor.define("adv43maker", { methods: { go: {} } })
 const maker = Actor.implement(Maker)({
-  children: { mk: Child.one(Child.caller(Actor.create(Made) as never, { on: { start: () => { throw new Error("boom") } } } as never)) },
-  methods: { go: ({ call }: any) => [call("mk", { n: 1 })] }
+  calls: { mk: Call.one(Call.handled(Actor.create(Made) as never, { on: { start: () => { throw new Error("boom") } } } as never)) },
+  methods: { go: ({ request }: any) => [request.mk({ n: 1 })] }
 } as never)
 
 const adv1 = check("ADV43-1a TestRuntime: the opening turn of a creation crashes: no creation, on TestRuntime as on memory", Effect.gen(function* () {
@@ -55,13 +54,13 @@ const adv1 = check("ADV43-1a TestRuntime: the opening turn of a creation crashes
 const Maker2 = Actor.define("adv43maker2", { methods: { go: {} } })
 const maker2 = Actor.implement(Maker2)({
   methods: {
-    go: Child.callee(Maker2.methods.go, {
+    go: Method.implement(Maker2.methods.go)({
       provides: ({ caller }: any) => ({ inv: caller }),
-      children: {
-        a: Child.one(Child.caller(Ping as never, { uses: { inv: {} }, on: { start: ({ provided, interrupt }: any) => [interrupt(provided.inv)] } } as never)),
-        mk: Child.one(Actor.create(Made))
+      calls: {
+        a: Call.one(Call.handled(Ping as never, { uses: { inv: {} }, on: { start: ({ provided, interrupt }: any) => [interrupt(provided.inv)] } } as never)),
+        mk: Call.one(Actor.create(Made))
       },
-      on: { start: ({ call }: any) => [call("a", { who: "a" }), call("mk", { n: 2 })] }
+      on: { start: ({ request }: any) => [request.a({ who: "a" }), request.mk({ n: 2 })] }
     } as never)
   }
 } as never)
@@ -88,15 +87,15 @@ const adv1b = check("ADV43-1b TestRuntime: a creation whose requester is gone be
 const Maker3 = Actor.define("adv43maker3", { methods: { go: {} } })
 const maker3 = Actor.implement(Maker3)({
   methods: {
-    go: Child.callee(Maker3.methods.go, {
-      children: {
-        b: Child.one(Child.caller(Ping as never, { emit: Schema.String, on: { start: ({ emit }: any) => [emit("again")] } } as never)),
-        x: Child.one(Ping)
+    go: Method.implement(Maker3.methods.go)({
+      calls: {
+        b: Call.one(Call.handled(Ping as never, { emit: Schema.String, on: { start: ({ emit }: any) => [emit("again")] } } as never)),
+        x: Call.one(Ping)
       },
       on: {
-        start: ({ call }: any) => [call("b", { who: "b" }), call("x", { who: "x1" })],
-        yielded: { b: ({ call }: any) => [call("x", { who: "x2" })] },
-        done: { x: ({ succeed }: any) => [succeed()] }
+        start: ({ request }: any) => [request.b({ who: "b" }), request.x({ who: "x1" })],
+        emitted: { b: ({ request }: any) => [request.x({ who: "x2" })] },
+        response: { x: ({ succeed }: any) => [succeed()] }
       }
     } as never)
   }

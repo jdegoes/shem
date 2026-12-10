@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Http, Idempotency, Model, ShemProvider, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Idempotency, Model, ShemProvider, Workspace, Call } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -61,10 +61,10 @@ const hang2 = Fn.implement(Hang2)(({ tag }) => Effect.andThen(Effect.sync(() => 
   .pipe(Effect.onInterrupt(() => Effect.sync(() => { log2.push(`interrupted ${tag}`) }))))
 const Machine = Actor.define("machine3", { methods: { go: {}, which: { result: Schema.String } } })
 const machine = Actor.implement(Machine)({
-  children: { m: Child.modes({ a: Hang2, b: Schema.String }) },
+  modes: { a: Hang2, b: Schema.String },
   methods: {
-    go: ({ enter }) => [enter("m", "a", { tag: "a" }), enter("m", "b", "data")],
-    which: ({ children, succeed }) => [succeed(children.m?.mode ?? "none")]
+    go: ({ enter }) => [enter("a", { tag: "a" }), enter("b", "data")],
+    which: ({ calls, mode, succeed }) => [succeed(mode?.mode ?? "none")]
   }
 })
 const adv32 = check("ADV3-2 a data mode entered after a request mode in the same turn is the mode", Effect.gen(function* () {
@@ -82,7 +82,8 @@ const adv32 = check("ADV3-2 a data mode entered after a request mode in the same
 // on the memory provider; on Effect Cluster the entity starts an actor at
 // that key with no constructor argument, so the call succeeds.
 const Plain = Actor.define("plain3", { methods: { get: { result: Schema.Number } } })
-const plain = Actor.implement(Plain)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const plain = Actor.implement(Plain)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 7 }) } })
 const ghost = Effect.gen(function* () {
   const exit = yield* Effect.exit(Effect.timeout(Actor.fromId(Plain)({ actor: "plain3", key: "bogus" }).get(), "1 second"))
   return exit
@@ -99,11 +100,11 @@ const adv33 = check("ADV3-3 Cluster: an id that names no actor fails, as on memo
 const Frag = Actor.define("frag4", { make: { start: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const frag = Actor.implement(Frag)({
   state: Schema.Number,
-  init: ({ start }) => { if (start < 0) throw new Error("negative start"); return start },
-  methods: { get: ({ state, succeed }) => [succeed(state)] }
+  methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument }) => ({ state: (({ start }) => { if (start < 0) throw new Error("negative start"); return start })(argument) }) }
 })
 const fragCall = Effect.exit(Effect.timeout(Actor.client(Frag)({ start: -1 }).get(), "1 second"))
-const adv34 = check("ADV3-4 Cluster: a call to an actor whose init throws fails, as on memory (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
+const adv34 = check("ADV3-4 Cluster: a call to an actor whose start throws fails, as on memory (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   const onMemory = yield* (fragCall.pipe(Effect.provide(ShemProvider.host(frag).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<Exit.Exit<number, unknown>>)
   assert.ok(Exit.isFailure(onMemory) && !String(onMemory).includes("Timeout"), `memory: ${String(onMemory)}`)
 }))
@@ -119,13 +120,12 @@ const Slow5 = Fn.define("slow5", { result: Schema.Number })
 const slow5 = Fn.implement(Slow5)(() => Effect.as(Effect.andThen(Effect.sync(() => { slowRuns++ }), Effect.sleep("40 millis")), 1))
 const Kick = Actor.define("kick5", { methods: { go: {}, done: { result: Schema.Number }, busy: { result: Schema.Boolean } } })
 const kick = Actor.implement(Kick)({
-  state: Schema.Number, init: () => 0,
-  children: { slow: Child.one(Slow5) },
-  on: { done: { slow: ({ state }) => ({ state: state + 1 }) } },
+  state: Schema.Number, calls: { slow: Call.one(Slow5) },
+  on: { start: () => ({ state: 0 }), response: { slow: ({ state }) => ({ state: state + 1 }) } },
   methods: {
-    go: ({ request }) => [request(Slow5)()],
+    go: ({ request }) => [request.slow()],
     done: ({ state, succeed }) => [succeed(state)],
-    busy: ({ children, succeed }) => [succeed(children.slow !== undefined)]
+    busy: ({ calls, succeed }) => [succeed(calls.slow !== undefined)]
   }
 })
 const adv35 = check("ADV3-5 a one-turn method retried with the same key still finishes its request", Effect.gen(function* () {
@@ -183,12 +183,12 @@ const adv37 = check("ADV3-7 a harness's workspace id from outside reaches the wo
 // argument (null in JSON) did not decode, and the request was dropped.
 const Tick = Actor.define("tick8", { methods: { kick: {}, tick: {}, count: { result: Schema.Number } } })
 const tick = Actor.implement(Tick)({
-  state: Schema.Number, init: () => 0,
-  methods: {
-    kick: ({ request }) => [request(Actor.idFor(Tick)()).tick().trigger()],
+  state: Schema.Number, methods: {
+    kick: ({ request, trigger }) => [trigger(Actor.idFor(Tick)()).tick()],
     tick: ({ state }) => ({ state: state + 1 }),
     count: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv38 = check("ADV3-8 a triggered request to a method that takes nothing arrives", Effect.gen(function* () {
   const c = Actor.client(Tick)()

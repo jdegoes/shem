@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "shem"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -25,16 +25,15 @@ const Counter = Actor.define("adv123ccounter", { make: { r: Schema.String }, met
   get: { result: Schema.Number }
 } })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
-    hold: Child.callee(Counter.methods.hold, {
-      state: Schema.Number, init: ({ ms }) => ms,
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("held")] } }
+    hold: Method.implement(Counter.methods.hold)({
+      state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument, request }) => { const state = (({ ms }) => ms)(argument); return { state, do: [request.t({ millis: state })] } }, response: { t: ({ succeed }) => [succeed("held")] } }
     }),
     get: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const c1 = Effect.gen(function* () {
   const lines: Array<string> = []
@@ -84,12 +83,12 @@ const C1_EXPECTED = ["busy submit fast: true", "busy attach: 1", "hold attach: h
 // sending actor.
 const Note = Actor.define("adv123cnote", { make: { r: Schema.String }, methods: { note: { argument: { n: Schema.Number } }, get: { result: Schema.Number } } })
 const note = Actor.implement(Note)({
-  state: Schema.Number, init: () => 0,
-  methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 })
 const Poker = Actor.define("adv123cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()] }
+  methods: { poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })] }
 })
 const slowRunner = Effect.gen(function* () {
   const storeScope = yield* Scope.make()

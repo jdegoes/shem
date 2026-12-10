@@ -9,8 +9,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Timer } from "shem"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV79-CF1: a timer is stored only when the object's outbox is flushed, after the snapshot that holds its sleep
 // (shem-cloudflare.ts: transport.schedule pushes onto \`outbox\`, flushed outside the lock behind the turn's other
@@ -21,18 +21,18 @@ const Warm = Fn.define("warm79cf", { argument: Schema.Number, result: Schema.Num
 const warm = Layer.unwrap(Effect.as(Effect.sleep("1500 millis"), Fn.implement(Warm)((n) => Effect.succeed(n))))
 const Napper = Actor.define("napper79cf", { methods: { go: { result: Schema.String }, peek: { result: Schema.String } } })
 const napper = Actor.implement(Napper)({
-  state: Schema.Array(Schema.String), init: () => [],
+  state: Schema.Array(Schema.String),
   methods: {
-    go: Child.callee(Napper.methods.go, {
-      children: { f: Child.one(Warm), t: Child.one(Timer.Sleep) },
+    go: Method.implement(Napper.methods.go)({
+      calls: { f: Call.one(Warm), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("f", 1), call("t", { millis: 300 })],
-        done: { f: () => [], t: ({ succeed }) => [succeed("slept")] }
+        start: ({ request }) => [request.f(1), request.t({ millis: 300 })],
+        response: { f: () => [], t: ({ succeed }) => [succeed("slept")] }
       }
     }),
     peek: ({ state, succeed }) => [succeed(JSON.stringify(state))]
   },
-  on: { ended: { go: ({ state, input }) => ({ state: [...state, input.ok ? String(input.result) : "ended"] }) } }
+  on: { start: () => ({ state: [] }), ended: { go: ({ state, outcome }) => ({ state: [...state, Exit.isSuccess(outcome) ? String(outcome.value) : "ended"] }) } }
 })
 // ADV79-CF2: a timer set, as the alarm that just fired ends, for that alarm's own millisecond is lost: a sleep of 0 ms
 // (or less, read as 0) started when an alarm's timer ends falls due at once (\`at = now\`, the clock still at the
@@ -42,12 +42,12 @@ const napper = Actor.implement(Napper)({
 const Loop = Actor.define("loop79cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const loop = Actor.implement(Loop)({
   methods: {
-    go: Child.callee(Loop.methods.go, {
-      state: Schema.Struct({ n: Schema.Number, left: Schema.Number }), init: (left) => ({ n: 0, left }),
-      children: { t: Child.one(Timer.Sleep) },
+    go: Method.implement(Loop.methods.go)({
+      state: Schema.Struct({ n: Schema.Number, left: Schema.Number }),
+      calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("t", { millis: 0 })],
-        done: { t: ({ state, call, succeed }) => state.n + 1 >= state.left ? [succeed(state.n + 1)] : { state: { ...state, n: state.n + 1 }, do: [call("t", { millis: 0 })] } }
+        start: ({ argument, request }) => { const state = ((left) => ({ n: 0, left }))(argument); return { state, do: [request.t({ millis: 0 })] } },
+        response: { t: ({ state, request, succeed }) => state.n + 1 >= state.left ? [succeed(state.n + 1)] : { state: { ...state, n: state.n + 1 }, do: [request.t({ millis: 0 })] } }
       }
     })
   }
@@ -57,15 +57,15 @@ const loop = Actor.implement(Loop)({
 // once the object is restored, and once only.
 const Tally = Actor.define("tally79cf", { methods: { bump: { result: Schema.Number }, count: { result: Schema.Number } } })
 const tally = Actor.implement(Tally)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
   methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }), count: ({ state, succeed }) => [succeed(state)] }
 })
 const Bumper = Actor.define("bumper79cf", { methods: { go: { result: Schema.Number }, peek: { result: Schema.Number } } })
 const bumper = Actor.implement(Bumper)({
   methods: {
-    go: Child.callee(Bumper.methods.go, {
-      children: { f: Child.one(Warm), b: Child.one(Tally.methods.bump) },
-      on: { start: ({ call }) => [call("f", 1), call("b", undefined, Actor.idFor(Tally)())], done: { f: () => [], b: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    go: Method.implement(Bumper.methods.go)({
+      calls: { f: Call.one(Warm), b: Call.one(Tally.methods.bump) },
+      on: { start: ({ request }) => [request.f(1), request.b(undefined, Actor.idFor(Tally)())], response: { f: () => [], b: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     }),
     peek: ({ succeed }) => [succeed(0)]
   }

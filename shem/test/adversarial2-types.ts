@@ -4,7 +4,7 @@
 // directive unused). Type-only: every check is inside a function never
 // called.
 import { Effect, Layer, Schedule, Schema } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Http, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const Price = Fn.define("price", { argument: { item: Schema.String }, result: Schema.Number, error: Schema.Literal("unknown item") })
 const Clock = Actor.define("clock", { methods: { wait: { result: Schema.String } } })
@@ -25,8 +25,8 @@ declare const markup: Fn.Token<{ readonly markup: number }>
 // @ts-expect-error quote's invocation uses { shop }, which the actor does not provide
 export const unprovidedMethodUses = () => Actor.implement(Shop)({
   state: Schema.Struct({ markup: Schema.Number }),
-  init: () => ({ markup: 2 }),
-  methods: { quote: Child.callee(Shop.methods.quote, { uses: { shop: markup }, on: { start: ({ provided, succeed }) => [succeed(10 * provided.shop.markup)] } }) }
+  methods: { quote: Method.implement(Shop.methods.quote)({ uses: { shop: markup }, on: { start: ({ provided, succeed }) => [succeed(10 * provided.shop.markup)] } }) },
+  on: { start: () => ({ state: { markup: 2 } }) }
 })
 
 // 3. A user function whose name starts with "shem." (or "create:") is taken
@@ -47,15 +47,15 @@ export const reservedName = () => {
 // 4. A `state` Schema without `init` is accepted, and the state is typed by
 //    the Schema, but it starts as null.
 const Tally = Actor.define("tally", { methods: { add: { result: Schema.Number } } })
-// @ts-expect-error a state Schema needs an init (the state would start as null, not { n: number })
+// @ts-expect-error a state Schema needs on.start to give the first state (it would start as null, not { n: number })
 export const stateWithoutInit = () => Actor.implement(Tally)({
   state: Schema.Struct({ n: Schema.Number }),
   methods: { add: ({ state, succeed }) => ({ state: { n: state.n + 1 }, do: [succeed(state.n + 1)] }) }
 })
-// @ts-expect-error ... likewise for a child actor
-export const invocationStateWithoutInit = () => Child.callee(Tally.methods.add, {
+export const invocationStateWithoutInit = () => Method.implement(Tally.methods.add)({
   state: Schema.Struct({ n: Schema.Number }),
-  on: { start: ({ state, succeed }) => [succeed(state.n)] }
+  // @ts-expect-error ... likewise for a method's machine: its on.start gives the first state
+  on: { start: ({ succeed }) => [succeed(0)] }
 })
 
 // 5. request(id) with an id of unknown actor type (ActorId<string>: `self`,
@@ -64,10 +64,10 @@ export const invocationStateWithoutInit = () => Child.callee(Tally.methods.add, 
 //    (no `done`, no defect). `call(child, argument, self)` rejects the same.
 const Waiter = Actor.define("waiter2", { methods: { go: {} } })
 export const untypedIdRouted = () => Actor.implement(Waiter)({
-  children: { w: Child.one(Clock.methods.wait) },
+  calls: { w: Call.one(Clock.methods.wait) },
   methods: {
     // @ts-expect-error self is not a clock: request(self) should not offer the clock's wait
-    go: ({ request, self }) => [request(self).wait()]
+    go: ({ request, self }) => [request.w(undefined, self)]
   }
 })
 

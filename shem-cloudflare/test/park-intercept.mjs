@@ -8,8 +8,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Effect, Layer, Schema, Exit, Option } from "effect"
+import { Actor, Fn, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Desk = Actor.define("desk-pcf", {
   methods: {
@@ -21,7 +21,7 @@ const Desk = Actor.define("desk-pcf", {
   }
 })
 const desk = Actor.implement(Desk)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
   methods: {
     quote: ({ state, argument, succeed, fail }) => ({ state: state + 1, do: [argument.item === "tea" ? succeed(3) : fail("unknown item")] }),
     wait: ({ park }) => [park()],
@@ -33,11 +33,11 @@ const desk = Actor.implement(Desk)({
 const Caller = Actor.define("desk-pcf-caller", { methods: { ask: { argument: { item: Schema.String }, result: Schema.String } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    ask: Child.callee(Caller.methods.ask, {
-      children: { q: Child.one(Desk.methods.quote) },
+    ask: Method.implement(Caller.methods.ask)({
+      calls: { q: Call.one(Desk.methods.quote) },
       on: {
-        start: ({ state, call }) => [call("q", state, Actor.idFor(Desk)())],
-        done: { q: ({ input, succeed }) => [succeed(input.ok ? "price " + input.result : "refused " + String(input.error))] }
+        start: ({ argument: state, request }) => [request.q(state, Actor.idFor(Desk)())],
+        response: { q: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "price " + response.value : "refused " + String(Option.getOrThrow(Exit.findErrorOption(response))))] }
       }
     })
   }

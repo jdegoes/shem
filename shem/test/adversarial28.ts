@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Harness, Mcp, Model, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Harness, Mcp, Model, ShemProvider, TestRuntime, Call } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -24,19 +24,18 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // actor, runs, and changes its state; the replacement then sees that state.
 const Tgt1 = Actor.define("tgt281", { methods: { add: { argument: Schema.Number, result: Schema.Number }, total: { result: Schema.Number } } })
 const tgt1 = Actor.implement(Tgt1)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, argument, succeed }) => ({ state: state + argument, do: [succeed(state + argument)] }),
     total: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const Src1 = Actor.define("src281", { methods: { go: {}, got: { result: Schema.Number } } })
 const src1 = Actor.implement(Src1)({
-  state: Schema.Number, init: () => -1,
-  children: { p: Child.one(Tgt1.methods.add) },
-  on: { done: { p: ({ input }) => ({ state: input.ok ? input.result : -2, do: [] }) } },
+  state: Schema.Number, calls: { p: Call.one(Tgt1.methods.add) },
+  on: { start: () => ({ state: -1 }), response: { p: ({ response }) => ({ state: Exit.isSuccess(response) ? response.value : -2, do: [] }) } },
   methods: {
-    go: ({ call }) => [call("p", 1, Actor.idFor(Tgt1)()), call("p", 2, Actor.idFor(Tgt1)())],
+    go: ({ request }) => [request.p(1, Actor.idFor(Tgt1)()), request.p(2, Actor.idFor(Tgt1)())],
     got: ({ state, succeed }) => [succeed(state)]
   }
 })
@@ -66,11 +65,11 @@ const adv281 = check("ADV28-1 TestRuntime: a request replaced by a later one in 
 // (the actor answers nothing but interruption); TestRuntime answers 0.5.
 const Int2 = Actor.define("int282", { methods: { bump: { argument: Schema.Number, result: Schema.Number }, get: { result: Schema.Number } } })
 const int2 = Actor.implement(Int2)({
-  state: Schema.Int, init: () => 0,
-  methods: {
+  state: Schema.Int, methods: {
     bump: ({ state, argument, succeed }) => ({ state: state + argument, do: [succeed(state + argument)] }),
     get: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv282 = check("ADV28-2 TestRuntime: a turn whose new state does not encode is a crash (state kept, invocation interrupted), as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
@@ -86,10 +85,10 @@ const adv282 = check("ADV28-2 TestRuntime: a turn whose new state does not encod
 }) as never)
 const Half2 = Actor.define("half282", { methods: { get: { result: Schema.Number } } })
 const half2 = Actor.implement(Half2)({
-  state: Schema.Int, init: () => 0.5,
-  methods: { get: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Int, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0.5 }) }
 })
-const adv282b = check("ADV28-2b TestRuntime: an init whose state does not encode answers nothing but interruption, as on memory", Effect.gen(function* () {
+const adv282b = check("ADV28-2b TestRuntime: a start whose state does not encode answers nothing but interruption, as on memory", Effect.gen(function* () {
   // (decision 212: refused as an `init` that throws, on memory when the client is made)
   const onMemory = yield* Effect.gen(function* () {
     const g = yield* Effect.exit(Effect.timeout(Actor.client(Half2)().get(), "1 second"))

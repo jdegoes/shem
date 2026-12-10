@@ -4,7 +4,7 @@
 // once failed to compile. Type-only: every check is inside a function never
 // called.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method, Mode } from "../src/shem/index.js"
 import * as Core from "../src/shem/core.js"
 
 const Price = Fn.define("price", { argument: { item: Schema.String }, result: Schema.Number })
@@ -31,21 +31,21 @@ export const rootSucceed = () => Actor.implement(Root1)({
 //    handle ends the node itself (with an unchecked value) or is dropped.
 export const neverHandles = () => [
   Actor.implement(Root1)({
-    children: { p: Child.one(Price) },
+    calls: { p: Call.one(Price) },
     on: {
       // @ts-expect-error the actor itself has no caller (and "x" is no number)
-      done: { p: ({ caller, succeedFor }) => [succeedFor(caller, "not a number")] }
+      response: { p: ({ caller, succeedFor }) => [succeedFor(caller, "not a number")] }
     },
     methods: {
       // @ts-expect-error a one-turn method has no callee (it made no request)
       go: ({ callee, send, succeed }) => [send(callee, "anything"), succeed(1)]
     }
   }),
-  Child.caller(Price, {
+  Call.handled(Price, {
     // @ts-expect-error a request has no caller (it is the caller)
     on: { start: ({ caller, emitFor }) => [emitFor(caller, { any: "thing" })] }
   }),
-  Child.callee(Root1.methods.go, {
+  Method.implement(Root1.methods.go)({
     // @ts-expect-error an invocation has no callee
     on: { start: ({ callee, send }) => [send(callee, 42)] }
   })
@@ -59,8 +59,8 @@ export const neverHandles = () => [
 const Worker = Actor.define("worker", { methods: { go: {} } })
 const Registry = Actor.define("registry", { methods: { join: { argument: { member: Actor.idSchema(Worker) } } } })
 export const selfAsTypedId = (registry: Actor.Id<"registry", typeof Registry>) => Actor.implement(Worker)({
-  children: { j: Child.one(Registry.methods.join) },
-  methods: { go: ({ request, self }) => [request(registry).join({ member: self })] }
+  calls: { j: Call.one(Registry.methods.join) },
+  methods: { go: ({ request, self }) => [request.j({ member: self }, registry)] }
 })
 
 // 4. `Actor.tool`'s last overload takes `options?: {}`, which any object
@@ -84,8 +84,8 @@ export const toolOptions = (otherId: Actor.Id<"other", typeof Other>) => [
 //    (rejects a correct program).
 const Single = Actor.define("single", { methods: { go: {} } })
 export const callArgumentless = () => Actor.implement(Root1)({
-  children: { p: Child.one(Ping), s: Child.one(Actor.create(Single)) },
-  on: { start: ({ call }) => [call("p"), call("s")] },
+  calls: { p: Call.one(Ping), s: Call.one(Actor.create(Single)) },
+  on: { start: ({ request }) => [request.p(), request.s()] },
   methods: { go: ({ succeed }) => [succeed(1)] }
 })
 
@@ -98,23 +98,26 @@ export const stateNotASchema = () => [
   // @ts-expect-error state takes a Schema, not fields (the state would be typed null)
   Actor.implement(Root1)({ state: { n: Schema.Number }, methods: { go: ({ succeed }) => [succeed(1)] } }),
   // @ts-expect-error ... nor a string
-  Child.callee(Root1.methods.go, { state: "oops", on: { start: ({ succeed }) => [succeed(1)] } }),
+  Method.implement(Root1.methods.go)({ state: "oops", on: { start: ({ succeed }) => [succeed(1)] } }),
   // @ts-expect-error a request's emit takes a Schema
-  Child.caller(Price, { emit: { n: Schema.Number } }),
+  Call.handled(Price, { emit: { n: Schema.Number } }),
   // @ts-expect-error a mode's result takes a Schema
-  Child.mode({ result: 5 }),
+  Mode.make({ result: 5 }),
   // @ts-expect-error Core's decision takes a Schema
   Core.caller(Price, { decision: { n: Schema.Number } })
 ]
 
-// 7. An invocation with an `init` but no `state` is typed as holding its
-//    argument (InvocationState<undefined, Sg>), but `invocation` keeps the
-//    argument only when both are missing: the state Schema is Null and the
-//    state is what `init` returned, null ("Cannot read properties of null").
+// 7. An invocation with an `init` but no `state` was typed as holding its
+//    argument (InvocationState<undefined, Sg>), but `invocation` kept the
+//    argument only when both were missing: the state was what `init` returned,
+//    null ("Cannot read properties of null"). `init` is gone (decision 373): a
+//    machine without a state holds its argument, and may not answer a state.
 const Named = Actor.define("named", { methods: { go: { argument: { item: Schema.String }, result: Schema.Number } } })
-export const initWithoutState = () =>
-  // @ts-expect-error with init and no state, the state is init's null, not the argument
-  Child.callee(Named.methods.go, { init: () => null, on: { start: ({ state, succeed }) => [succeed(state.item.length)] } })
+export const initWithoutState = () => [
+  Method.implement(Named.methods.go)({ on: { start: ({ argument, succeed }) => [succeed(argument.item.length)] } }),
+  // @ts-expect-error without a state, the machine holds its argument: it answers outputs, not a state
+  Method.implement(Named.methods.go)({ on: { start: ({ succeed }) => ({ state: null, do: [succeed(1)] }) } })
+]
 
 // 8. `on.ended` is keyed by every method (RootSpec's serving is all of
 //    MethodSigs<D>), but `Ended` is raised only when an invocation child

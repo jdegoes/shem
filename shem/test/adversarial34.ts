@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Option, Schema } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Http, ShemProvider, Call } from "../src/shem/index.js"
 import { Sandbox } from "../src/shem/Workspace.js"
 import * as WorkspaceRemote from "../src/shem/WorkspaceRemote.js"
 
@@ -20,22 +20,22 @@ const built = (f: () => unknown): string => { try { f(); return "built" } catch 
 // ---------------------------------------------------------------- ADV34-1
 // The guide (README "A slot typed as a union ... or an optional one, is read member by member: ... `done`
 // handles any unlinked one") and adversarial21/22-types (`doneMaybeLinked`, `doneUnlinkedMember`) make a
-// `done` handler for a slot that may be linked (`linked ? Child.linked(G) : Child.one(G)`), or that may be
-// absent (`...(withG ? { g: Child.one(G) } : {})`), a correct program. Decision 215's runtime refusal
+// `done` handler for a slot that may be linked (`linked ? Call.linked(G) : Call.one(G)`), or that may be
+// absent (`...(withG ? { g: Call.one(G) } : {})`), a correct program. Decision 215's runtime refusal
 // (implement.ts `compile`: "on.done.g would never run") reads the slot's runtime branch, so the very same
 // typed helper throws when it is built with `linked = true` or `withG = false`: a program the types accept,
 // and that ran before pass 33 (the handler just never ran), now fails at construction.
 const G1 = Fn.define("g341", { argument: { n: Schema.Number }, result: Schema.Number })
 const C1 = Actor.define("c341", { methods: { go: { result: Schema.Number } } })
 const maybeLinked = (linked: boolean) => Actor.implement(C1)({
-  children: { g: linked ? Child.linked(G1) : Child.one(G1) },
+  calls: { g: linked ? Call.linked(G1) : Call.one(G1) },
   startWith: { g: () => ({ n: 1 }) },
-  on: { done: { g: () => [] } },
+  on: { response: { g: () => [] } },
   methods: { go: ({ succeed }) => [succeed(1)] }
 })
 const maybeAbsent = (withG: boolean) => Actor.implement(C1)({
-  children: { ...(withG ? { g: Child.one(G1) } : {}) },
-  on: { done: { g: () => [] } },
+  calls: { ...(withG ? { g: Call.one(G1) } : {}) },
+  on: { response: { g: () => [] } },
   methods: { go: ({ succeed }) => [succeed(1)] }
 })
 const adv341 = check("ADV34-1 a done handler for a slot that may be linked, or may be absent (typed, and documented), builds in every branch", Effect.gen(function* () {
@@ -94,7 +94,8 @@ const adv343 = check("ADV34-3 registry call: an implementation that throws when 
 // `spawn` dies before any invocation), and `Http.handler`, reading the failed start as an unknown actor,
 // answers 404 `{"error":"no such actor"}`, not 409.
 const Thr4 = Actor.define("thr344", { methods: { get: { result: Schema.Number } } })
-const thr4 = Actor.implement(Thr4)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const thr4 = Actor.implement(Thr4)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument }) => ({ state: ((): number => { throw new Error("no") })() }) } })
 const kind4 = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
 const call4 = Effect.map(Effect.exit(Effect.timeout(Actor.client(Thr4)().get(), "2 seconds")), kind4)
 const adv344 = check("ADV34-4 memory: an actor for an argument that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404 (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {

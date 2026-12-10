@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { Duration, Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Cause } from "effect"
-import { Actor, Child, Fn, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit: Duration.Input = "60 seconds") => Effect.gen(function* () {
@@ -36,8 +36,8 @@ const storeOf = (listed: boolean, faults: { readonly refuse?: (k: string) => boo
 // invocation without storing it; it now goes as a triggered request does, kept in the store until its actor applies it.
 const T1 = Actor.define("adv111t1", { methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
 const t1 = Actor.implement(T1)({
-  state: Schema.Number, init: () => 0,
-  methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const st = { refuseNext: false, refused: 0 }
@@ -73,29 +73,27 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
 const S2 = Actor.define("adv111s2", { methods: { sum: { receives: Schema.Number, result: Schema.Number } } })
 const s2 = Actor.implement(S2)({
   methods: {
-    sum: Child.callee(S2.methods.sum, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
+    sum: Method.implement(S2.methods.sum)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }) => element === 0 ? [succeed(state)] : { state: state + element } }
     })
   }
 })
 const A2 = Actor.define("adv111a2", { methods: { go: {}, result: { result: Schema.Number } } })
 const a2 = Actor.implement(A2)({
-  state: Schema.Number, init: () => -1,
-  methods: {
-    go: Child.callee(A2.methods.go, {
-      children: { s: Child.one(S2.methods.sum), t: Child.one(Timer.Sleep) },
+  state: Schema.Number, methods: {
+    go: Method.implement(A2.methods.go)({
+      calls: { s: Call.one(S2.methods.sum), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.idFor(S2)()), call("t", { millis: 80 })],
-        done: {
-          t: ({ children, send }) => children.s ? [send(children.s, 5), send(children.s, 2), send(children.s, 0)] : [],
-          s: ({ input, succeed }) => input.ok ? [succeed()] : []
+        start: ({ request }) => [request.s(undefined, Actor.idFor(S2)()), request.t({ millis: 80 })],
+        response: {
+          t: ({ calls, send }) => calls.s ? [send(calls.s, 5), send(calls.s, 2), send(calls.s, 0)] : [],
+          s: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed()] : []
         }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ input }) => ({ state: input.ok ? 1 : 0 }) } }
+  on: { start: () => ({ state: -1 }), ended: { go: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? 1 : 0 }) } }
 })
 const adv2 = (listed: boolean, die: boolean) => silently(Effect.gen(function* () {
   // (the process dies just after the snapshot of A's turn that sends the elements lands: every later write is lost)
@@ -129,21 +127,20 @@ const Sum3 = Fn.define("adv111sum3", { receives: Schema.Number, result: Schema.N
 const sum3 = Fn.implement(Sum3)(() => Fn.fold(0, (total, n: number) => n === 0 ? Cause.Done(total) : total + n))
 const A3 = Actor.define("adv111a3", { methods: { go: { result: Schema.Number }, result: { result: Schema.Number } } })
 const a3 = Actor.implement(A3)({
-  state: Schema.Number, init: () => -1,
-  methods: {
-    go: Child.callee(A3.methods.go, {
-      children: { s: Child.one(Sum3), t: Child.one(Timer.Sleep) },
+  state: Schema.Number, methods: {
+    go: Method.implement(A3.methods.go)({
+      calls: { s: Call.one(Sum3), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined), call("t", { millis: 80 })],
-        done: {
-          t: ({ children, send }) => children.s ? [send(children.s, 5), send(children.s, 2), send(children.s, 0)] : [],
-          s: ({ input, succeed }) => input.ok ? [succeed(input.result)] : []
+        start: ({ request }) => [request.s(undefined), request.t({ millis: 80 })],
+        response: {
+          t: ({ calls, send }) => calls.s ? [send(calls.s, 5), send(calls.s, 2), send(calls.s, 0)] : [],
+          s: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : []
         }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { start: () => ({ state: -1 }), ended: { go: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? outcome.value : 0 }) } }
 })
 const adv3 = (listed: boolean, die: boolean) => silently(Effect.gen(function* () {
   const st = { dieAfterA: false, dead: false }
@@ -174,8 +171,8 @@ const adv3 = (listed: boolean, die: boolean) => silently(Effect.gen(function* ()
 // (internal/local.ts) now forgets a submission whose record is refused.
 const T4 = Actor.define("adv111t4", { methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
 const t4 = Actor.implement(T4)({
-  state: Schema.Number, init: () => 0,
-  methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv4 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()

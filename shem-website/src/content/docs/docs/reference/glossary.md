@@ -23,21 +23,23 @@ const Counter = Actor.define("counter", {     // an actor definition
   passed around and serialized. Formed from a fresh id (create) or from the
   constructor argument (the actor for an argument, get-or-create:
   `Actor.idFor`).
-- **Actor implementation**: What `Actor.implement` supplies: state, handlers and
-  child actors. Pure: no side effects.
-- **Argument**: The one value an invocation starts with, declared as `argument`.
+- **Actor implementation**: What `Actor.implement` supplies: a machine
+  (state, calls, modes, handlers) and its methods. Pure: no side effects.
+- **Argument**: The one value an invocation starts with, declared as
+  `argument`. Every machine's handlers see the argument it was created
+  with.
 - **Available**: Typed evidence that a function or an actor can be called
   where a call runs (`Fn.AvailableOf<Fn.SignatureOf<typeof F>>`,
   `Actor.AvailableOf<typeof D>`), met by a local implementation or by the
   provider. It is what a call requires.
 - **Call**: One invocation as Effect code sees it: an Effect if it streams
   nothing, otherwise a Channel, typed with its requirements (`R`). "Call"
-  and "invoke" also name the act.
+  and "invoke" also name the act. Inside a machine, a call is what it
+  declares under a name in `calls` (`Call.one`, `linked`, `many`,
+  `handled`) and starts with `request.<call>`.
 - **Caller**, **callee**: The two ends of an invocation. In a handler,
-  `caller` is the handle on the caller (an invocation's) and `callee` the
-  handle on the callee (a request's).
-- **Child actor**: A part of an actor's state that is itself an actor, composed
-  into its parent with `Child.one`, `linked`, `many` or `modes`.
+  `caller` is the handle on the caller (a method's machine's) and `callee`
+  the handle on the callee (a handled call's).
 - **Client**: A value you call, typed from a definition. A function client
   is a call; it carries its Schemas, composes with other function clients,
   and can implement a function's definition. An actor client has one call
@@ -70,10 +72,14 @@ const Counter = Actor.define("counter", {     // an actor definition
   a tool. A named function comes as a definition and an implementation; a
   composite of function clients is anonymous.
 - **Handle**: A value naming one invocation: one an actor serves (in
-  `serving`) or a request it made (in `children`). Used to stream to,
+  `serving`) or a call it made (in `calls`). Used to stream to,
   end or interrupt it.
 - **Handler**: A pure function that processes one input in a turn and returns
   outputs, or `{ state, do }`.
+- **Handled call**: A call with handlers of its own, between a machine
+  and what it calls: `Call.handled(F, { … })`. It hears its callee's
+  elements in `received`, may `emit` its own, and ends with its callee
+  unless it ends first.
 - **Harness**: The agent definition, with `prompt`, `steer`, `compact`,
   `interrupt` and `history`. `Harness.loop` runs the loop as an actor;
   `ClaudeAgent` is an adapter.
@@ -84,8 +90,9 @@ const Counter = Actor.define("counter", {     // an actor definition
 - **Implementation**: The behavior behind one definition: a Layer for a
   function, hosted with `ShemProvider.host` for an actor. A client can
   implement a function's definition, which gives it an address.
-- **Input**: What a turn processes: a message or a signal. The handler context's
-  `input` field.
+- **Input**: What a turn processes: a message or a signal. A handler
+  hears it in named context fields (`argument`, `element`, `response`,
+  `outcome`, `reason`).
 - **Interception**: Wrapping calls without changing what they reach.
   Server-side on an implementation (every caller sees it), client-side on
   a client (only calls through it do). `Fn.intercept`, `Actor.intercept`,
@@ -97,8 +104,15 @@ const Counter = Actor.define("counter", {     // an actor definition
 
 ## L–P
 
-- **Linked child**: A child actor that lives exactly as long as its parent,
-  started with it from `startWith`.
+- **Linked call**: A call that lives exactly as long as the machine that
+  declares it (`Call.linked`), started with it from `startWith`, a
+  function of the machine's argument.
+- **Machine**: An actor, a method that lasts many turns
+  (`Method.implement`), or a mode with behavior (`Mode.make`), written as
+  one record: `state`, `calls`, `modes` and `on`. Without a `state`, it
+  holds its argument.
+- **Method's machine**: A method that lasts many turns, one machine per
+  invocation: `Method.implement(D.methods.m)({ … })`.
 - **Message**: An input that invokes one of an actor's methods, carrying its
   method's signature.
 - **Message form**, **method form**: An actor's interface as the union of its
@@ -107,23 +121,25 @@ const Counter = Actor.define("counter", {     // an actor definition
   merging on `Meta.Signature` and `Meta.Actor`.
 - **Method**: A named operation an actor offers, with Schemas for its argument,
   result, error and elements.
-- **Mode**: One state of an actor's state machine. Exactly one is active, and
-  entering one ends the others.
+- **Mode**: What a machine is now, declared in its `modes`: a Schema (it
+  holds data), a definition (it is a call), or `Mode.make(…)` (it has
+  behavior). At most one is active; `enter` switches to one, ending the
+  one before.
 - **One-turn method**: A method handled in a single turn. Its invocation
   ends there, unless the method parks it.
-- **Outcome**: How a request ended, as a child hears it: `ok` with `result`, or
-  not `ok` with `error` or `interrupted`.
+- **Outcome**: How an invocation the actor serves ended, as `on.ended`
+  hears it: an `Exit`.
 - **Outputs**: The requests and other outputs a turn produces, computed from
   the decision and the state before it (`outputs` in `shem/core`).
 - **Park**: `park()`, output by a one-turn method, keeps its invocation open
-  past the turn, held as an invocation child with no handlers would hold it.
+  past the turn, exactly as `Method.implement(m)({})` would hold it.
 - **Permissions** (`Actor.permissions`): What an actor's implementation may
   do (functions, calls, creations, core capabilities), read at run time; a
   provider derives its permissions from it (on Golem, invoke grants).
 - **Policy**: Timeouts and `Schedule`-based retries on calls and function
   implementations.
-- **Provided**: What a child actor may use from its ancestors, by name: its
-  handlers' `provided` field.
+- **Provided**: What a call or mode may use from its ancestors, by name:
+  its handlers' `provided` field.
 - **Provider**: The platform under the hosts: memory, SQLite, Effect Cluster,
   Golem or Cloudflare. It hosts local implementations and routes the rest.
 
@@ -135,10 +151,11 @@ const Counter = Actor.define("counter", {     // an actor definition
   `ShemProvider.register` (`Mcp.register` for an MCP server's tools).
 - **Registry**: What the provider offers, untyped and dynamic: entries with
   JSON Schemas and dynamic calls with JSON, through `ShemProvider.registry`.
-- **Request**: What an actor outputs in a turn to invoke a function or
-  another actor's method, built with `request(...)`:
-  `request(F)(argument)`, `request(id).m(argument)`. The invocation runs
-  outside the actor.
+- **Request**: What a machine outputs in a turn to start one of its
+  declared calls: `request.<call>(argument, to?, { key }?)`. The
+  invocation runs outside the actor.
+- **Response**: How a call or a mode ended, as `on.response.<name>` hears
+  it: an `Exit`, a success, a failure or an interruption.
 - **Requirements** (`R`): What an Effect or a Layer requires, as in Effect.
   A call requires the provider and what it calls available (see
   Available); `Actor.RequirementsOf` computes an implementation's from
@@ -147,20 +164,21 @@ const Counter = Actor.define("counter", {     // an actor definition
 - **Serve**: An actor serves the invocations of its methods; `serving`
   holds their handles. `on.ended` is heard when one ends in a way the actor
   did not make (not by its own `succeedFor`, `failFor` or `interrupt`):
-  by its invocation child, or by its caller interrupting.
+  by its method's machine, or by its caller interrupting.
 - **Server-side**: On an implementation: deployed with it and seen by
   every caller. Implementations, functions implemented by a client
   (`Fn.implement(F)(client)`) and interceptors on an implementation are
   server-side.
-- **Signal**: An input the runtime gives a node about itself and its children:
-  it started, an element was received, a child yielded or ended, an
+- **Signal**: An input the runtime gives a machine about itself and its
+  calls: it started, an element was received, a call emitted or ended, an
   invocation it serves ended, it is stopping. Named after Akka Typed's
   signals.
 - **Signature**: The Schemas of a function or method: `argument`, `result`,
   `error`, `yields` and `receives`.
 - **Snapshot**: An actor's state, saved after each turn so restoring is cheap.
-- **State**: What an actor knows. Changed only by evolve, and described by a
-  Schema.
+- **State**: What a machine remembers, described by a Schema and built
+  first by `on.start`. Changed only by evolve. A machine without one
+  holds its argument.
 - **Step**: One model call in a harness's loop (`Model.Step`): its text
   streamed, and the tool calls it asks for. Not an actor's turn.
 - **Submit**: Start an invocation whose elements and end are kept, giving a
@@ -171,8 +189,8 @@ const Counter = Actor.define("counter", {     // an actor definition
   the clock.
 - **Trigger**: Send a call without awaiting it (fire and forget): a
   client's `trigger(argument)` or `triggerAt(date, argument)`, or a
-  handler's `request(...).trigger()`. A request no child awaits must be
-  triggered. Kept in the store until applied.
+  handler's `trigger(F)(argument)` or `trigger(id).m(argument)`. Nothing
+  comes back. Kept in the store until applied.
 - **Turn**: One input processed: decide, then evolve, then outputs.
 - **Union of actors**: Actors' clients joined by `Actor.taggedUnion`:
   client-side and anonymous, with one call per part and method.

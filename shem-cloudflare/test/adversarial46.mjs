@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call, Mode } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV46-CF1: a request still waiting to open (host.ts \`process\`'s queue) is sent if SOME node is at its requester's
 // path. One turn makes request a and enters mode x (1), whose start makes request r. a's opening turn emits, and
@@ -18,22 +18,20 @@ import { host } from "./shem-cloudflare.js"
 // under x (2), which never made it.
 const Hits = Actor.define("hits46cf", { methods: { hit: { argument: { n: Schema.Number } }, log: { result: Schema.Array(Schema.Number) } } })
 const hits = Actor.implement(Hits)({
-  state: Schema.Array(Schema.Number), init: () => [],
+  state: Schema.Array(Schema.Number), on: { start: () => ({ state: [] }) },
   methods: { hit: ({ state, argument }) => ({ state: [...state, argument.n] }), log: ({ state, succeed }) => [succeed(state)] }
 })
-const X = Child.mode({
-  argument: Schema.Number, state: Schema.Number, init: (n) => n,
-  children: { r: Child.many(Hits.methods.hit) },
-  on: { start: ({ state, call }) => [call("r", { n: state }, Actor.idFor(Hits)())] }
+const X = Mode.make({
+  argument: Schema.Number, state: Schema.Number,
+  calls: { r: Call.many(Hits.methods.hit) },
+  on: { start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.r({ n: state }, Actor.idFor(Hits)())] } } }
 })
 const Again = Actor.define("again46cf", { methods: { go: {} } })
 const again = Actor.implement(Again)({
-  children: {
-    a: Child.one(Child.caller(Hits.methods.log, { emit: Schema.Number, on: { start: ({ emit }) => [emit(2)] } })),
-    m: Child.modes({ x: X })
-  },
-  methods: { go: ({ call, enter }) => [call("a", undefined, Actor.idFor(Hits)()), enter("m", "x", 1)] },
-  on: { yielded: { a: ({ enter, input }) => [enter("m", "x", input.value)] } }
+  calls: { a: Call.one(Call.handled(Hits.methods.log, { emit: Schema.Number, on: { start: ({ emit }) => [emit(2)] } })) },
+  modes: { x: X },
+  methods: { go: ({ request, enter }) => [request.a(undefined, Actor.idFor(Hits)()), enter("x", 1)] },
+  on: { emitted: { a: ({ enter, element }) => [enter("x", element)] } }
 })
 const { ShemActor, worker } = host({ actors: [hits, again] })
 export { ShemActor }

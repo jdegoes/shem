@@ -9,7 +9,7 @@ import { rmSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 
 let failed = false
@@ -47,8 +47,8 @@ const adv1 = Effect.gen(function* () {
 // build on a state the store never held). Found by limits.ts ("a later turn's snapshot", refused once).
 const C = Actor.define("adv107cap", { methods: { add: { argument: { s: Schema.String }, result: Schema.Number }, log: { result: Schema.Array(Schema.String) } } })
 const cap = Actor.implement(C)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { add: ({ state, argument, succeed }) => ({ state: [...state, argument.s], do: [succeed(state.length + 1)] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { add: ({ state, argument, succeed }) => ({ state: [...state, argument.s], do: [succeed(state.length + 1)] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const adv2 = Effect.gen(function* () {
   const m = new Map<string, string>()
@@ -82,19 +82,18 @@ const adv2 = Effect.gen(function* () {
 const A = Actor.define("adv107a", { make: { r: Schema.String }, methods: { start: { argument: Schema.String }, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const B = Actor.define("adv107b", { make: { r: Schema.String }, methods: { serve: { argument: { kind: Schema.String, r: Schema.String }, yields: Schema.Number, result: Schema.Number } } })
 const a = Actor.implement(A)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { b: Child.many(B.methods.serve) },
+  state: Schema.Array(Schema.String), calls: { b: Call.many(B.methods.serve) },
   methods: {
-    start: ({ self, call, argument }) => { const r = JSON.parse(self.key.slice("arg:".length)).r as string; return [call("b", { kind: argument, r }, Actor.idFor(B)({ r }))] },
+    start: ({ self, request, argument }) => { const r = JSON.parse(self.key.slice("arg:".length)).r as string; return [request.b({ kind: argument, r }, Actor.idFor(B)({ r }))] },
     mark: ({ state, argument }) => ({ state: [...state, argument.label] }),
     log: ({ state, succeed }) => [succeed(state)]
   },
-  on: { done: { b: ({ state }) => ({ state: [...state, "the end of serve"] }) }, yielded: { b: ({ state }) => ({ state: [...state, "an element"] }) } }
+  on: { start: () => ({ state: [] }), response: { b: ({ state }) => ({ state: [...state, "the end of serve"] }) }, emitted: { b: ({ state }) => ({ state: [...state, "an element"] }) } }
 })
 const b = Actor.implement(B)({
   methods: {
-    serve: ({ argument, request, succeed, emit }) => {
-      const note = request(Actor.idFor(A)({ r: argument.r })).mark({ label: "a triggered request" }).trigger()
+    serve: ({ argument, request, succeed, emit, trigger }) => {
+      const note = trigger(Actor.idFor(A)({ r: argument.r })).mark({ label: "a triggered request" })
       return argument.kind === "element" ? [note, emit(1), succeed(1)] : [note, succeed(1)]
     }
   }
@@ -133,7 +132,7 @@ const refusingStore = (refuse: { test?: (k: string) => boolean }) => {
 }
 const capEnv = (store: ReturnType<typeof refusingStore>) => ShemProvider.host(cap, fwd).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
 const Fwd = Actor.define("adv107fwd", { methods: { go: { argument: { s: Schema.String } } } })
-const fwd = Actor.implement(Fwd)({ methods: { go: ({ argument, request }) => [request(Actor.idFor(C)()).add({ s: argument.s }).trigger()] } })
+const fwd = Actor.implement(Fwd)({ methods: { go: ({ argument, request, trigger }) => [trigger(Actor.idFor(C)()).add({ s: argument.s })] } })
 
 // ADV107-4: `triggerAt(at)` on memory/SQLite (internal/local.ts `schedule`) arms the timer in memory (`this.arm(t)`) and
 // then saves it (`this.store!.save(TIMER + t.id, ...)`). When the save throws, the caller's `triggerAt` fails, but the
@@ -205,16 +204,16 @@ const adv6 = Effect.gen(function* () {
 // ("after deliver before ack", "before persist"), on SQLite and memory-durable.
 const R7 = Actor.define("adv107r7", { make: { r: Schema.String }, methods: { mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const r7 = Actor.implement(R7)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const S7 = Actor.define("adv107s7", { make: { r: Schema.String }, methods: { go: {} } })
 const s7 = Actor.implement(S7)({
-  children: { req: Child.many(R7.methods.mark) },
+  calls: { req: Call.many(R7.methods.mark) },
   methods: {
-    go: ({ self, call, request }) => {
+    go: ({ self, request, trigger }) => {
       const to = Actor.idFor(R7)({ r: JSON.parse(self.key.slice("arg:".length)).r as string })
-      return [call("req", { label: "first: a request" }, to), request(to).mark({ label: "second: triggered" }).trigger()]
+      return [request.req({ label: "first: a request" }, to), trigger(to).mark({ label: "second: triggered" })]
     }
   }
 })
@@ -253,19 +252,18 @@ const adv7 = Effect.gen(function* () {
 const A8 = Actor.define("adv107a8", { make: { r: Schema.String }, methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
 const B8 = Actor.define("adv107b8", { make: { r: Schema.String }, methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
 const a8 = Actor.implement(A8)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { b: Child.many(B8.methods.feed) },
+  state: Schema.Array(Schema.String), calls: { b: Call.many(B8.methods.feed) },
   methods: {
-    start: ({ self, call }) => [call("b", undefined as never, Actor.idFor(B8)({ r: JSON.parse(self.key.slice("arg:".length)).r as string }))],
+    start: ({ self, request }) => [request.b(undefined as never, Actor.idFor(B8)({ r: JSON.parse(self.key.slice("arg:".length)).r as string }))],
     log: ({ state, succeed }) => [succeed(state)]
   },
-  on: { yielded: { b: ({ state }) => ({ state: [...state, "an element"] }) }, done: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
+  on: { start: () => ({ state: [] }), emitted: { b: ({ state }) => ({ state: [...state, "an element"] }) }, response: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
 })
 const b8 = Actor.implement(B8)({
   methods: {
-    feed: Child.callee(B8.methods.feed, {
-      children: { t: Child.many(Timer.Sleep) },
-      on: { start: ({ emit, call }: any) => [emit(1), call("t", { millis: 50 })], done: { t: ({ succeed }: any) => [succeed(1)] } }
+    feed: Method.implement(B8.methods.feed)({
+      calls: { t: Call.many(Timer.Sleep) },
+      on: { start: ({ emit, request }: any) => [emit(1), request.t({ millis: 50 })], response: { t: ({ succeed }: any) => [succeed(1)] } }
     } as never)
   } as never
 })

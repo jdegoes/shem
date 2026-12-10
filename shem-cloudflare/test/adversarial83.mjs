@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV83-CF1: the object's alarm takes every due timer out of storage (shem-cloudflare.ts \`alarm\`: \`storage.delete(k)\`
 // for each, in the listing loop) before it sends any of them (the \`for (const t of due)\` loop after it). An object cut
@@ -19,17 +19,16 @@ import { host } from "./shem-cloudflare.js"
 // cut off once the first has; after a restart, and a new sleep that runs the alarm again, most never end.
 const Many = Actor.define("many83cf", { methods: { go: { argument: { n: Schema.Number, t: Schema.Number }, result: Schema.Number }, bump: {}, count: { result: Schema.Number } } })
 const many = Actor.implement(Many)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
   methods: {
     bump: ({ state }) => ({ state: state + 1 }),
     count: ({ state, succeed }) => [succeed(state)],
-    go: Child.callee(Many.methods.go, {
+    go: Method.implement(Many.methods.go)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, done: Schema.Number }),
-      init: ({ n, t }) => ({ n, t, done: 0 }),
-      children: { ties: Child.many(Timer.Sleep) },
+      calls: { ties: Call.many(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) })),
-        done: { ties: ({ state, request, self, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: [request(self).bump().trigger(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
+        start: ({ argument, request }) => { const state = (({ n, t }) => ({ n, t, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        response: { ties: ({ state, request, self, succeed, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger(self).bump(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
       }
     })
   }

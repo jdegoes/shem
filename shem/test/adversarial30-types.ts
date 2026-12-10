@@ -3,7 +3,7 @@
 // each plain line marked "correct" is a correct program rejected.
 // Type-only: every check is inside a function never called.
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method, Mode } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
 import * as Core from "../src/shem/core.js"
 
@@ -36,7 +36,7 @@ export const succeedNever = () => Actor.implement(Never30)({
       // @ts-expect-error a one-turn method whose result is never cannot succeed
       succeed()
     ],
-    wait: Child.callee(Never30.methods.wait, { on: { start: ({ succeed }) => [
+    wait: Method.implement(Never30.methods.wait)({ on: { start: ({ succeed }) => [
       // @ts-expect-error an invocation of a method whose result is never cannot succeed
       succeed()
     ] } }),
@@ -56,11 +56,11 @@ export const genericValueOps = <T>(s: Schema.Codec<T>, v: T) => {
   const D = Actor.define("gen30", { methods: {
     one: { result: s }, many: { result: s }, bad: { argument: Schema.Number, error: s }, st: { yields: s }, poke: {} } })
   // correct: an invocation child ending its method with a T
-  const many = Child.callee(D.methods.many, { on: { start: ({ succeed }) => [succeed(v)] } })
+  const many = Method.implement(D.methods.many)({ on: { start: ({ succeed }) => [succeed(v)] } })
   // correct: an invocation child yielding a T
-  const st = Child.callee(D.methods.st, { on: { start: ({ emit }) => [emit(v)] } })
+  const st = Method.implement(D.methods.st)({ on: { start: ({ emit }) => [emit(v)] } })
   // correct: a request emitting a T
-  const req = Child.caller(F30, { emit: s, on: { start: ({ emit }) => [emit(v)] } })
+  const req = Call.handled(F30, { emit: s, on: { start: ({ emit }) => [emit(v)] } })
   const impl = Actor.implement(D)({
     methods: {
       one: ({ succeed }) => [
@@ -106,12 +106,12 @@ export const pureSchemaHelperDefine = <S extends Fn.PureSchema>(s: S, v: S["Type
 export const pureSchemaHelperMode = <S extends Fn.PureSchema>(s: S, v: S["Type"]) =>
   // correct: the mode a holds an S["Type"]
   // @ts-expect-error (the limit) a helper takes `Schema.Codec<A, I>`, not `Fn.PureSchema`
-  Child.callee(Ctr30.methods.add, { children: { m: Child.modes({ a: s }) }, on: { start: ({ enter }) => [enter("m", "a", v)] } })
+  Method.implement(Ctr30.methods.add)({ modes: { a: s }, on: { start: ({ enter }) => [enter("a", v)] } })
 export const pureSchemaHelperState = <S extends Fn.PureSchema>(s: S, v: S["Type"]) => {
   // correct: a state of Schema S, initialized with an S["Type"]
   // @ts-expect-error (the limit) a helper takes `Schema.Codec<A, I>`, not `Fn.PureSchema`
-  const node = Child.mode({ state: s, init: () => v })
-  const req = Child.caller(F30, { emit: s, on: { start: ({ emit }) => [
+  const node = Mode.make({ state: s, on: { start: () => ({ state: v }) } })
+  const req = Call.handled(F30, { emit: s, on: { start: ({ emit }) => [
     // correct: the request emits S["Type"]
     // @ts-expect-error (the limit) a helper takes `Schema.Codec<A, I>`, not `Fn.PureSchema`
     emit(v)

@@ -1,10 +1,10 @@
 // Adversarial compile-time checks, pass 103: type-safety holes an adversarial read found.
 // Type-only: every check is inside a function never called. A plain line that errors is a correct
 // program the types reject.
-import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Schema, Exit } from "effect"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 
-// (1: a child keyed by a number (`{ 0: Child.one(Price) }`) is the slot "0" at run time, and decision 285 made
+// (1: a child keyed by a number (`{ 0: Call.one(Price) }`) is the slot "0" at run time, and decision 285 made
 // `call`, `enter`, `done` and `startWith` read it so, but `request(F)` and `request(id)` route by `SlotFor`
 // (internal/node.ts), which maps `keyof S & string` and drops the number key: the request reads as awaited by no
 // child (`NotInChildren<"price103a">` for a function, `Unrouted` for a method), so the handler is refused. At run
@@ -16,18 +16,18 @@ export const numericClient103 = () => {
   const A = Actor.define("a103a", { methods: { go: { result: Schema.Number }, again: { result: Schema.Number } } })
   return Actor.implement(A)({
     methods: {
-      go: Child.callee(A.methods.go, {
-        children: { "0": Child.one(Price) },
+      go: Method.implement(A.methods.go)({
+        calls: { "0": Call.one(Price) },
         on: {
-          start: ({ request }) => [request(Price)({ item: "tea" })],
-          done: { 0: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ request }) => [request["0"]({ item: "tea" })],
+          response: { 0: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       }),
-      again: Child.callee(A.methods.again, {
-        children: { "1": Child.one(Counter.methods.next) },
+      again: Method.implement(A.methods.again)({
+        calls: { "1": Call.one(Counter.methods.next) },
         on: {
-          start: ({ request }) => [request(Actor.idFor(Counter)()).next()],
-          done: { 1: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ request }) => [request["1"](undefined, Actor.idFor(Counter)())],
+          response: { 1: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }
@@ -45,10 +45,10 @@ export const enumHandlers103 = () => {
   const Ticks = Fn.define("ticks103b", { argument: Schema.Number, yields: Schema.String, result: Schema.Number })
   const A = Actor.define("a103b", { methods: { go: { result: Schema.Number } } })
   return Actor.implement(A)({
-    children: { [Op103.Price]: Child.one(Price), [Op103.Ticks]: Child.one(Ticks) },
+    calls: { [Op103.Price]: Call.one(Price), [Op103.Ticks]: Call.one(Ticks) },
     on: {
-      done: { [Op103.Price]: ({ input }) => input.ok ? [] : [] },
-      yielded: { [Op103.Ticks]: ({ input }) => input.value === "" ? [] : [] }
+      response: { [Op103.Price]: ({ response }) => Exit.isSuccess(response) ? [] : [] },
+      emitted: { [Op103.Ticks]: ({ element }) => element === "" ? [] : [] }
     },
     methods: { go: ({ succeed }) => [succeed(1)] }
   })

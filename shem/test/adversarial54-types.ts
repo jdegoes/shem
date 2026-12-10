@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 54: type-safety holes an adversarial read found (decision 236).
 // Type-only: every check is inside a function never called.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call } from "../src/shem/index.js"
 
 const Fa54 = Fn.define("fa54", { argument: { s: Schema.String }, result: Schema.Number })
 const A54 = Actor.define("a54", { methods: {
@@ -27,9 +27,9 @@ declare const abUntyped54: Actor.Id<"a54" | "b54">
 //    function-form `Build`, with no actor id, and the slot routes it. If the definition is the method, the request
 //    names no actor ("no actor for …"). `call("u", …)` on the same child is refused since decision 235.
 export const clientMixed54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.caller(dMix54, {})) },
-  // @ts-expect-error the definition may be a54's method m, whose request names its actor: request(id)
-  methods: { run: ({ request, succeed }) => [request(dMix54)({ s: "x" }), succeed(1)] }
+  calls: { u: Call.one(Call.handled(dMix54, {})) },
+  // @ts-expect-error the definition may be a54's method m, whose request names its actor
+  methods: { run: ({ request, succeed }) => [request.u({ s: "x" }), succeed(1)] }
 }) }
 
 // 2. `request(id)` with an id that carries no definition is routed by the slots (`RefFromSlots`), whose `infer`
@@ -38,19 +38,18 @@ export const clientMixed54 = (): void => { Actor.implement(Self54)({
 //    other finds no child, and `request` gives `{ trigger }` alone, not an output. (A regression of decision 235:
 //    decision 234's per-member `RequestDef` made the slot no one child, so it offered nothing.)
 export const clientIdUnionSlot54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.caller(dMN54, {})) },
+  calls: { u: Call.one(Call.handled(dMN54, {})) },
   methods: { run: ({ request, succeed }) => [
-    // @ts-expect-error the slot may await n, not m: the request may reach no child
-    request(aUntyped54).m({ s: "x" }),
-    // @ts-expect-error the slot may await m, not n: the request may reach no child
-    request(aUntyped54).n({ s: "x" }),
+    // (since decision 373 a request names its call, not a method: the slot's definition says which of m and n, so
+    // the request reaches it, and is taken)
+    request.u({ s: "x" }, aUntyped54),
     succeed(1)] }
 }) }
 export const clientIdUnionOwner54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.caller(dAB54, {})) },
+  calls: { u: Call.one(Call.handled(dAB54, {})) },
   methods: { run: ({ request, succeed }) => [
     // @ts-expect-error the slot may await b54's m while the id names a54, or the reverse
-    request(abUntyped54).m({ s: "x" }),
+    request.u({ s: "x" }, abUntyped54),
     succeed(1)] }
 }) }
 
@@ -58,7 +57,7 @@ export const clientIdUnionOwner54 = (): void => { Actor.implement(Self54)({
 //    `{ to, argument }` (`AcrossStartOf` makes `argument: void` required), where one such method starts with
 //    `{ to }` alone (`OneStartOf`, and decision 235's "as `call` reads it"). Before decision 234 this built.
 export const startUnionVoidMethods54 = Actor.implement(Self54)({
-  children: { u: Child.linked(Child.caller(dVW54, {})) },
+  calls: { u: Call.linked(Call.handled(dVW54, {})) },
   startWith: { u: () => ({ to: aid54 }) },
   methods: { run: ({ succeed }) => [succeed(1)] }
 })
@@ -66,6 +65,6 @@ export const startUnionVoidMethods54 = Actor.implement(Self54)({
 // (decision 236) A correct program: an id carrying no definition still routes to a slot of one signature.
 declare const dM54: Fn.Definition<Sg54<typeof A54.methods.m>>
 export const clientIdOneSlot54 = (): void => { Actor.implement(Self54)({
-  children: { u: Child.one(Child.caller(dM54, {})) },
-  methods: { run: ({ request, succeed }) => [request(aUntyped54).m({ s: "x" }), succeed(1)] }
+  calls: { u: Call.one(Call.handled(dM54, {})) },
+  methods: { run: ({ request, succeed }) => [request.u({ s: "x" }, aUntyped54), succeed(1)] }
 }) }

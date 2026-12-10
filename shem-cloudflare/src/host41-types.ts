@@ -2,7 +2,7 @@
 // bundled): holes an adversarial read found (decision 223). Each `@ts-expect-error` names a
 // wrong program that compiles.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Actor, Fn, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 
 const Price41 = Fn.define("price41cf", { argument: Schema.Number, result: Schema.String })
@@ -10,13 +10,13 @@ const Other41 = Actor.define("other41cf", { methods: { ask: { argument: Schema.N
 const Front41 = Actor.define("front41cf", { methods: { wait: { argument: Schema.Number, result: Schema.String } } })
 /** An implementation whose own child calls price41cf. */
 const callsPrice41 = Actor.implement(Front41)({
-  children: { p: Child.many(Price41) },
-  methods: { wait: ({ argument, call }) => [call("p", argument)] }
+  calls: { p: Call.many(Price41) },
+  methods: { wait: ({ argument, request }) => [request.p(argument)] }
 })
 /** An implementation whose own child calls other41cf's `ask`. */
 const callsOther41 = Actor.implement(Front41)({
-  children: { a: Child.many(Other41.methods.ask) },
-  methods: { wait: ({ argument, call }) => [call("a", argument, Actor.idFor(Other41)())] }
+  calls: { a: Call.many(Other41.methods.ask) },
+  methods: { wait: ({ argument, request }) => [request.a(argument, Actor.idFor(Other41)())] }
 })
 
 // CF-41. `Actor.AnyImplementation<D>` (decision 222) erases every request `host` reads: `functions` may be left

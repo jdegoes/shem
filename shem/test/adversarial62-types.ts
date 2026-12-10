@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 62: type-safety holes an adversarial read found (decision 244; hole 3 a documented limit, its lines kept as examples).
 // Type-only: every check is inside a function never called.
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Mode } from "../src/shem/index.js"
 
 // 1. Decision 243's `Voidish` is read on `All`, the union of every member's argument (`ArgsAll`, node.ts's
 //    `MemberInput`/`AcrossArgs`/`AcrossStartOf`). A `Schema.Never` member vanishes from that union (`never | void`
@@ -35,14 +35,14 @@ export const neverMemberOfUnionSignature62 = () => Effect.gen(function* () {
 })
 const Self62 = Actor.define("self62", { methods: { run: { result: Schema.Number } } })
 export const neverMemberOfUnionRequest62 = (): void => { Actor.implement(Self62)({
-  children: { n: Child.one(Child.caller(nv62, {})) },
-  methods: { run: ({ call, succeed }) => [
+  calls: { n: Call.one(Call.handled(nv62, {})) },
+  methods: { run: ({ request, succeed }) => [
     // @ts-expect-error the request may be the one taking never: no request can be made
-    call("n"),
+    request.n(),
     succeed(1)] }
 }) }
 export const neverMemberOfUnionLinked62 = (): void => { Actor.implement(Self62)({
-  children: { l: Child.linked(Child.caller(nv62, {})) },
+  calls: { l: Call.linked(Call.handled(nv62, {})) },
   // (the limit, decision 244: one name, arguments differing) the linked request may be the one taking never: it cannot start
   startWith: { l: () => undefined },
   methods: { run: ({ succeed }) => [succeed(1)] }
@@ -51,15 +51,15 @@ export const neverMemberOfUnionLinked62 = (): void => { Actor.implement(Self62)(
 // 2. `enter`'s `ModeArgs` (node.ts) was not moved to `Voidish`: its `[A] extends [never] ? [] | [argument: A]`
 //    lets a mode whose argument is `Schema.Never` be entered with none. At runtime the mode's `init` gets
 //    `undefined`, its state does not encode, and the turn is a defect ("a handler crashed: Expected never").
-const NeverMode62 = Child.mode({ argument: Schema.Never })
+const NeverMode62 = Mode.make({ argument: Schema.Never })
 export const enterNeverMode62 = (): void => { Actor.implement(Self62)({
-  children: { m: Child.modes({ a: Schema.Never, b: NeverMode62, c: Child.mode({}) }) },
+  modes: { a: Schema.Never, b: NeverMode62, c: Mode.make({}) },
   methods: { run: ({ enter, succeed }) => [
     // @ts-expect-error mode a holds never: it cannot be entered
-    enter("m", "a"),
+    enter("a"),
     // @ts-expect-error mode b takes never: it cannot be entered
-    enter("m", "b"),
-    enter("m", "c"),
+    enter("b"),
+    enter("c"),
     succeed(1)] }
 }) }
 

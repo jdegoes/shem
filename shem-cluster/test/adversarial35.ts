@@ -19,7 +19,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
 
 // ---------------------------------------------------------------- ADV35-1
-// A created actor that cannot start (its `init` throws; decision 212: "the actor does not start, and its callers
+// A created actor that cannot start (its `on.start` throws; decision 212: "the actor does not start, and its callers
 // hear interruption, on every provider"). Memory's `Actor.create` returns its id (launch.ts `start` ->
 // `sys.create`, which keeps the init in `pendingInit`), and a call through that client is interrupted. But the
 // same id given back to `Actor.fromId` (or to `Http.handler`, or `Invocation.attach`) goes through
@@ -28,7 +28,8 @@ const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded"
 // actor". On Cluster the id is one this runner created (`createdHere`), so that client works, its call is
 // interrupted, and `Http.handler` answers 409, as it does for an actor for an argument that cannot start.
 const Thr1 = Actor.define("thr351", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
-const thr1 = Actor.implement(Thr1)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const thr1 = Actor.implement(Thr1)({ state: Schema.Number, methods: { get: ({ succeed }) => [succeed(1)] },
+  on: { start: () => ({ state: ((): number => { throw new Error("no") })() }) } })
 const prog1 = Effect.gen(function* () {
   const c = yield* Actor.create(Thr1)({ n: 1 })
   const direct = kind(yield* Effect.exit(Effect.timeout(c.get(), "2 seconds")))

@@ -20,7 +20,7 @@ const Half = Actor.define("half30cf", { methods: {
   set: { argument: Schema.Number, result: Schema.Number }
 } })
 const half = Actor.implement(Half)({
-  state: Schema.Int, init: () => 0.5,
+  state: Schema.Int, on: { start: () => ({ state: 0.5 }) },
   methods: {
     get: ({ state, succeed }) => [succeed(state)],
     set: ({ argument, succeed }) => ({ state: argument, do: [succeed(argument)] })

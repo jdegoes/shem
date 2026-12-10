@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Model, ShemProvider, Call } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -62,15 +62,13 @@ const hang2 = Fn.implement(Hang2)(({ tag }) => Effect.andThen(Effect.sync(() => 
   .pipe(Effect.onInterrupt(() => Effect.sync(() => { log2.push(`interrupted ${tag}`) }))))
 const Machine = Actor.define("machine4", { methods: { go: {}, which: { result: Schema.String } } })
 const machine = Actor.implement(Machine)({
-  children: {
-    c: Child.one(Child.caller(Hang2, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
-    m: Child.modes({ a: Hang2, b: Schema.String })
-  },
-  on: { yielded: { c: ({ enter }) => [enter("m", "b", "data")] } },
+  calls: { c: Call.one(Call.handled(Hang2, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })) },
+  modes: { a: Hang2, b: Schema.String },
+  on: { emitted: { c: ({ enter }) => [enter("b", "data")] } },
   methods: {
     // c is opened first; its start emits, and the actor enters b (after a)
-    go: ({ request, enter }) => [request(Hang2)({ tag: "c" }), enter("m", "a", { tag: "a" })],
-    which: ({ children, succeed }) => [succeed(children.m?.mode ?? "none")]
+    go: ({ request, enter }) => [request.c({ tag: "c" }), enter("a", { tag: "a" })],
+    which: ({ calls, mode, succeed }) => [succeed(mode?.mode ?? "none")]
   }
 })
 const adv42 = check("ADV4-2 a mode entered after a request mode, before it opens, is the mode", Effect.gen(function* () {
@@ -91,7 +89,8 @@ const adv42 = check("ADV4-2 a mode entered after a request mode, before it opens
 // reading its Schemas throws, so the call dies instead of failing `Unknown`
 // (Http.handler and Workspace.files already guard with `Object.hasOwn`).
 const Plain3 = Actor.define("plain43", { methods: { get: { result: Schema.Number } } })
-const plain3 = Actor.implement(Plain3)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const plain3 = Actor.implement(Plain3)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 7 }) } })
 const adv43 = check("ADV4-3 registry invoke of a method named like an Object property fails Unknown", Effect.gen(function* () {
   const registry = yield* ShemProvider.registry
   assert.equal(yield* registry.invoke("plain43", null, "get", null), 7, "the registry works")
@@ -111,12 +110,12 @@ const adv43 = check("ADV4-3 registry invoke of a method named like an Object pro
 // and every later turn is lost with it (Golem, by contrast, drops the wire).
 const Halver = Actor.define("halver44", { methods: { half: { result: Schema.Number }, bump: {}, get: { result: Schema.Number } } })
 const halver = Actor.implement(Halver)({
-  state: Schema.Int, init: () => 3,
-  methods: {
+  state: Schema.Int, methods: {
     half: ({ state, succeed }) => ({ state: state / 2, do: [succeed(state / 2)] }),
     bump: ({ state }) => ({ state: state + 10 }),
     get: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 3 }) }
 })
 const adv44 = check("ADV4-4 a turn whose new state does not encode changes nothing, and later turns stay durable", Effect.gen(function* () {
   const store = Layer.succeedContext(yield* Layer.build(ShemProvider.memoryStore))

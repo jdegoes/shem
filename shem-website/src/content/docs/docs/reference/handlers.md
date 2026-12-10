@@ -1,6 +1,6 @@
 ---
 title: Handlers
-description: Reference for Shem's handlers, the handler context, the operations a handler returns, and the child actor constructors.
+description: Reference for Shem's handlers, the handler context, the operations a handler returns, and the constructors of calls and modes.
 ---
 
 A **handler** is a pure function that processes one input in one turn. It
@@ -9,12 +9,15 @@ change state too, or `undefined` to ignore the input. This page lists every
 handler, context field and operation.
 
 ```ts
+calls: { price: Call.one(Price) },
 on: {
-  start: ({ state, request }) => [request(Price)({ item: state.item })],
-  done: {
-    price: ({ input, succeed, fail }) =>
-      input.ok ? [succeed(input.result)]
-        : input.interrupted ? [] : [fail(input.error)]
+  start: ({ argument, request }) => [request.price({ item: argument.item })],
+  response: {
+    price: ({ response, succeed, fail }) => {
+      if (Exit.isSuccess(response)) return [succeed(response.value)]
+      const error = Exit.findErrorOption(response)
+      return Option.isSome(error) ? [fail(error.value)] : []
+    }
   }
 }
 ```
@@ -25,47 +28,66 @@ defect, and the invocation it belongs to ends as interrupted.
 
 ## Handlers
 
-| Handler | Input |
-| --- | --- |
-| `start` | I started (after my linked children) |
-| `received` | (invocation, request) an element arrived on my own invocation |
-| `yielded.<child>` | a child yielded an element |
-| `done.<child>` | an unlinked child ended |
-| `ended.<method>` | (actor) one I serve ended in a way I did not make |
-| `stopping` | (not the actor) I am being removed: my last turn |
-| `methods.<method>` | (actor) a one-turn method was invoked |
+| Handler | Hears | Context |
+| --- | --- | --- |
+| `start` | I was created | `argument` |
+| `received` | an element on my own invocation | `element` |
+| `emitted.<name>` | a call (or my mode) emitted | `element`, `key` |
+| `response.<name>` | an unlinked call (or my mode) ended | `response`, `key` |
+| `ended.<method>` | (actor) one I serve ended, not by me | `outcome`, `key` |
+| `stop` | (not the actor) I am being removed | `reason` |
+| `methods.<m>` | (actor) a one-turn method invoked | `argument`, `caller` |
 
-`done` and `ended` carry `ok` with `result`, or `ok: false` with `error`
-or `interrupted`. `ended` is heard when an invocation the actor serves
-ends in a way it did not make (not by its own `succeedFor`, `failFor` or
-`interrupt`): by its invocation child, or by its caller interrupting. An
-actor's `on.start` runs once, when it is created, not when it is restored.
+`<name>` is a call's name or a mode's. `received` is heard by a method's
+machine and by a handled call. Their laws:
+
+- `start` runs once, at creation (not when the machine is restored),
+  after its linked calls have opened and before any other handler of it.
+  With a `state` declared, it returns `{ state, do? }`: it is required
+  when the state's type excludes null, and the state is null until it
+  runs.
+- A machine without a `state` holds its argument: its handlers see
+  `argument` and no `state`, and answer outputs only.
+- A `response` is an `Exit`: a success (`Exit.isSuccess`, then
+  `response.value`), a failure (`Exit.findErrorOption`), or an
+  interruption (`Exit.hasInterrupts`). `outcome` is an `Exit` too.
+- `key` names a `Call.many` call (or the mode).
+- `ended` is heard when an invocation the actor serves ends in a way it
+  did not make (not by its own `succeedFor`, `failFor` or `interrupt`):
+  by its method's machine, or by its caller interrupting.
+- `stop` is a node's last turn: it may send but not call.
 
 A handler that could never run is refused when the implementation is
-built: `received` where nothing is received, an actor's own `stopping` or
-`received`, and an `on.ended` handler for what is not a method. A
-one-turn method's invocations are served too, once parked.
+built: `received` where nothing is received (a method that receives
+nothing, a callee that emits nothing), an actor's own `stop` or
+`received`, a `response` for a mode written as a Schema (it never ends),
+an `on` key that is no handler, a record key that is no part of a
+machine, and an `on.ended` handler for what is not a method. A one-turn
+method's invocations are served too, once parked.
+
+A **signal** is a fact the runtime tells a machine about itself and its
+calls, named after Akka Typed's signals.
 
 ## Context fields
 
 | Field | Meaning |
 | --- | --- |
-| `input` | What the turn processes: a signal or a message |
-| `state` | The state from before the turn |
-| `argument` | (one-turn method) the method's argument |
-| `caller` | (invocation, one-turn method) my handle on the caller |
-| `callee` | (request) my handle on the callee |
-| `children` | Handles of the requests and modes I started |
+| `argument` | What the machine was created with (one-turn: the method's) |
+| `state` | The state from before the turn (only with a `state` declared) |
+| `caller` | (method's machine, one-turn method) my handle on the caller |
+| `callee` | (a handled call) my handle on the callee |
+| `calls` | Handles of my open calls |
+| `mode` | My current mode's `{ mode, handle }`, or undefined |
 | `serving` | (actor) handles of my open invocations, by method |
 | `provided` | What my ancestors provide |
 | `self` | My actor's id |
-| `request` | Builds requests: `request(F)(argument)`, `request(id).m(…)` |
+| `request` | `request.<call>(argument, to?, { key }?)` |
+| `trigger` | `trigger(F)(argument)`, `trigger(id).m(argument)` |
 
-An invocation gets its argument through `init`, or, without a `state`, as
-its state. The context also holds the operations below.
+The context also holds the operations below.
 
 :::caution[Records keyed by invocation id]
-A `Child.many` slot's handles and each method's `serving` are records keyed
+A `Call.many` slot's handles and each method's `serving` are records keyed
 by invocation id. A handle read by a key that is not there is undefined,
 though TypeScript types it as present, so check it before use.
 :::
@@ -77,45 +99,59 @@ compile error.
 
 | Operation | Effect |
 | --- | --- |
+| `request.<call>(argument, to?, { key }?)` | start a call (`to`: actor id) |
+| `trigger(F)(arg)`, `trigger(id).m(arg)` | send, and hear nothing back |
 | `emit(v)` | yield an element of my `yields` to my caller (or parent) |
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
-| `call(child, argument, to?)` | start a request (`to`: actor id) |
-| `enter(child, mode, argument, to?)` | switch a `modes` child |
+| `enter(mode, argument, to?)` | switch to a mode |
 | `emitFor(h, v)` | yield an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
-| `interrupt(h)` | interrupt one I made (its child goes: no `done`) or serve |
+| `interrupt(h)` | interrupt one I made (it goes: no `response`) or serve |
 | `park()` | (a one-turn method) keep my invocation open past the turn |
 
-A request built with `request` is an output too. A request no child awaits
-must end in `.trigger()`, which sends it and drops the outcome.
-A `call` to a busy `one` slot, or to a `Child.many` key that holds an open
-request, replaces that request: it is interrupted, and its `done` does not
-run.
+Their laws:
 
-## Child constructors
+- `request.<call>` names a key of `calls`; a request to an undeclared call
+  is a compile error.
+- A request to a `one` slot holding an open call, or under a `Call.many`
+  key that holds one, replaces it: the earlier call is interrupted (its
+  callee hears so, if it was sent) and its `response` does not run.
+- `trigger(F)` needs `F` declared under `calls`; `trigger(id)` needs no
+  declaration. Nothing comes back from a trigger.
+- `enter` removes the mode before, and its `response` does not run.
+- `park()` keeps an invocation open exactly as `Method.implement(m)({})`
+  would hold it. Parking and ending one invocation in one turn is a
+  defect; the end stands.
+
+## Calls and modes
 
 | Constructor | Meaning |
 | --- | --- |
-| `Child.one(x)` | at most one child, started with `call` |
-| `Child.linked(x)` | exactly one, lives and dies with its parent |
-| `Child.many(x)` | any number, keyed by invocation id: fan-out |
-| `Child.modes({ a: x, b: y })` | a state machine's modes: one at a time |
+| `Call.one(x)` | at most one call at a time, started with `request` |
+| `Call.linked(x)` | exactly one, lives and dies with me |
+| `Call.many(x)` | any number, keyed by invocation id: fan-out |
+| `Call.handled(F, { … })` | a call with handlers of its own |
+| `Method.implement(D.methods.m)({ … })` | a method's machine |
+| `Mode.make({ … })` | a mode with behavior of its own |
 
-`x` is a node type, `Child.callee`, `Child.caller` or `Child.mode`, or
-inline: a function or method definition (a request that passes elements up
-and ends with its callee), or, in `modes`, a Schema (a mode that only holds
-data). A linked child starts with its parent, from `startWith`.
+`x` is a function's definition, an actor's method, `Actor.create(D)`, or
+`Call.handled(F, { … })`. A linked call starts with me, from
+`startWith`, a function of my argument. A machine's `modes` record maps
+each mode's name to a Schema (a mode that holds data), a definition (a
+mode that is a call), or `Mode.make(…)`. A mode and a call may not share
+a name.
 
 ## Writing handler tables
 
-Write a `yielded`, `done` or `ended` table as an object literal. One held
-in a variable typed with an index signature (`Record<string, H>`) is not
-checked at each key, so a handler typed for one child's outcome may hear
-another's.
+Write an `emitted`, `response` or `ended` table as an object literal. One
+held in a variable typed with an index signature (`Record<string, H>`) is
+not checked at each key, so a handler typed for one call's response may
+hear another's.
 
 ## See also
 
-- [Child actors](/docs/concepts/child-actors/) explains the slots.
+- [Calls and modes](/docs/concepts/calls-and-modes/) explains calls and
+  modes.
 - [Turns](/docs/concepts/turns/) explains what a handler may assume.

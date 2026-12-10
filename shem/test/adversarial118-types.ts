@@ -6,7 +6,7 @@
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
 // `string` is refused where it is given, whatever else it holds; these regressions now check that refusal.)
 import { Effect, Schema } from "effect"
-import { Actor, Child, TestRuntime } from "../src/shem/index.js"
+import { Actor, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 // (1: G7. "Records joined by `Object.assign` should not … hold under a pattern keys that another record's pattern covers
 // (`` `ca${string}` `` beside `` `c${string}` `` or `string`, …) … Where the two slots differ in kind (a linked and an
@@ -23,27 +23,26 @@ const D118 = Actor.define("d118", { methods: { go: { result: Schema.String } } }
 const patS = <S,>(s: S): Record<string, S> => ({ x1: s })
 const patCa = <S,>(s: S): Record<`ca${string}`, S> => ({ ca1: s })
 // @ts-expect-error refused: a `one` under `ca${string}` hidden by a `many` under `string`
-export const manyThenOne118 = () => Actor.implement(D118)({ children: Object.assign(patS(Child.many(Y118.methods.s)), patCa(Child.one(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const manyThenOne118 = () => Actor.implement(D118)({ calls: Object.assign(patS(Call.many(Y118.methods.s)), patCa(Call.one(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused: the other order
-export const oneThenMany118 = () => Actor.implement(D118)({ children: Object.assign(patCa(Child.one(Y118.methods.s)), patS(Child.many(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const oneThenMany118 = () => Actor.implement(D118)({ calls: Object.assign(patCa(Call.one(Y118.methods.s)), patS(Call.many(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused: a `many` hidden by a `one`
-export const oneUnderString118 = () => Actor.implement(D118)({ children: Object.assign(patS(Child.one(Y118.methods.s)), patCa(Child.many(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
-// @ts-expect-error refused: a modes slot hidden by a `one`
-export const modesUnderPattern118 = () => Actor.implement(D118)({ children: Object.assign(patS(Child.one(Y118.methods.s)), patCa(Child.modes({ a: Y118.methods.s }))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const oneUnderString118 = () => Actor.implement(D118)({ calls: Object.assign(patS(Call.one(Y118.methods.s)), patCa(Call.many(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+// (a modes slot hidden by a `one` is gone with the `Child.modes` slot: modes are the machine's own table, decision 373)
 // @ts-expect-error refused, at a request node too
-export const atRequest118 = () => Child.caller(Y118.methods.s, { children: Object.assign(patS(Child.many(Y118.methods.s)), patCa(Child.one(Y118.methods.s))) })
+export const atRequest118 = () => Call.handled(Y118.methods.s, { calls: Object.assign(patS(Call.many(Y118.methods.s)), patCa(Call.one(Y118.methods.s))) })
 // @ts-expect-error refused, in an invocation child
-export const atInvocation118 = () => Actor.implement(D118)({ methods: { go: Child.callee(D118.methods.go, { children: Object.assign(patS(Child.many(Y118.methods.s)), patCa(Child.one(Y118.methods.s))) }) } })
+export const atInvocation118 = () => Actor.implement(D118)({ methods: { go: Method.implement(D118.methods.go)({ calls: Object.assign(patS(Call.many(Y118.methods.s)), patCa(Call.one(Y118.methods.s))) }) } })
 // (controls: slots of one kind under both; a slot typed as a union under `string`, read member by member; a plain
 // `string` record of a union slot joined with a pattern record whose kind is among its members)
 // @ts-expect-error children: the key `string` is not a string literal (decision 313)
-export const sameKind118 = () => Actor.implement(D118)({ children: Object.assign(patS(Child.one(Y118.methods.s)), patCa(Child.one(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const sameKind118 = () => Actor.implement(D118)({ calls: Object.assign(patS(Call.one(Y118.methods.s)), patCa(Call.one(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error children: the key `string` is not a string literal (decision 313)
-export const unionSlot118 = (c: boolean) => Actor.implement(D118)({ children: patS(c ? Child.one(Y118.methods.s) : Child.many(Y118.methods.s)), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const unionSlot118 = (c: boolean) => Actor.implement(D118)({ calls: patS(c ? Call.one(Y118.methods.s) : Call.many(Y118.methods.s)), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error children: the key `string` is not a string literal (decision 313)
-export const unionBeside118 = (c: boolean) => Actor.implement(D118)({ children: Object.assign(patS(c ? Child.one(Y118.methods.s) : Child.many(Y118.methods.s)), patCa(Child.many(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const unionBeside118 = (c: boolean) => Actor.implement(D118)({ calls: Object.assign(patS(c ? Call.one(Y118.methods.s) : Call.many(Y118.methods.s)), patCa(Call.many(Y118.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error children: the key `string` is not a string literal (decision 313)
-export const plainString118 = () => Actor.implement(D118)({ children: patS(Child.many(Y118.methods.s)), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const plainString118 = () => Actor.implement(D118)({ calls: patS(Call.many(Y118.methods.s)), methods: { go: ({ succeed }) => [succeed("x")] } })
 
 // (2: T1, and G6. "a different definition of the same name does not count, for actors as for functions" (the guide,
 // Checked at compile time), and on a provider `Actor.client`, `create` and `fromId` die so ("the actor … available here

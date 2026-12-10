@@ -6,9 +6,9 @@
 // view of what the provider offers. The expected type errors at the end
 // must fail for the reasons given.
 import assert from "node:assert/strict"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -29,24 +29,23 @@ const Factory = Actor.define("factory", { methods: { spawn: { argument: Schema.N
 const price = Fn.implement(Price)(({ item }) => (item === "tea" ? Effect.succeed(3) : Effect.fail("unknown item" as const)))
 const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
   methods: {
     next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
     value: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 const factory = Actor.implement(Factory)({
   methods: {
-    spawn: Child.callee(Factory.methods.spawn, {
+    spawn: Method.implement(Factory.methods.spawn)({
       state: Schema.Number,
-      init: (start) => start,
-      children: { make: Child.one(Actor.create(Counter)), next: Child.one(Counter.methods.next) },
+      calls: { make: Call.one(Actor.create(Counter)), next: Call.one(Counter.methods.next) },
       on: {
-        start: ({ state, call }) => [call("make", { start: state })],
-        done: {
-          make: ({ input, call }) => (input.ok ? [call("next", undefined, input.result)] : []),
-          next: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
+        start: ({ argument, request }) => { const state = ((start) => start)(argument); return { state, do: [request.make({ start: state })] } },
+        response: {
+          make: ({ response, request }) => (Exit.isSuccess(response) ? [request.next(undefined, response.value)] : []),
+          next: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)]
         }
       }
     })
@@ -65,23 +64,21 @@ const Shop = Actor.define("shop", {
 })
 const shop = Actor.implement(Shop)({
   methods: {
-    quote: Child.callee(Shop.methods.quote, {
+    quote: Method.implement(Shop.methods.quote)({
       state: Schema.String,
-      init: (item) => item,
-      children: { price: Child.one(Price) },
+      calls: { price: Call.one(Price) },
       on: {
-        start: ({ state, call }) => [call("price", { item: state })],
-        done: { price: ({ state, input, succeed }) => [succeed(input.ok ? `${state}: ${input.result}` : "error" in input ? `${state}: ${input.error}` : "?")] }
+        start: ({ argument, request }) => { const state = ((item) => item)(argument); return { state, do: [request.price({ item: state })] } },
+        response: { price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : Exit.hasFails(response) ? `${state}: ${Option.getOrThrow(Exit.findErrorOption(response))}` : "?")] }
       }
     }),
-    write: Child.callee(Shop.methods.write, {
+    write: Method.implement(Shop.methods.write)({
       state: Schema.String,
-      init: (prompt) => prompt,
-      children: { gen: Child.one(Llm) },
+      calls: { gen: Call.one(Llm) },
       on: {
-        start: ({ state, call }) => [call("gen", state)],
-        yielded: { gen: ({ input, emit }) => [emit(input.value)] },
-        done: { gen: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ argument, request }) => { const state = ((prompt) => prompt)(argument); return { state, do: [request.gen(state)] } },
+        emitted: { gen: ({ element, emit }) => [emit(element)] },
+        response: { gen: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }

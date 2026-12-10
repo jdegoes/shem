@@ -28,10 +28,11 @@ Functions and actors are declared the same way: a name and a plain
 record. The examples below share these imports:
 
 ```ts
-import { Cause, Effect, Layer, Schedule, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, Layer, Option, Schedule, Schema, Stream } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Budget, Child, ClaudeAgent, Fn, Harness, Http, Idempotency,
-  Invocation, Model, Policy, ShemProvider, Timer, Workspace } from "shem"
+import { Actor, Budget, Call, ClaudeAgent, Fn, Harness, Http,
+  Idempotency, Invocation, Method, Mode, Model, Policy, ShemProvider,
+  Timer, Workspace } from "shem"
 import * as WorkspaceMemory from "shem/workspace-memory"
 
 const Price = Fn.define("price", {
@@ -110,14 +111,14 @@ not checked.
 ```ts
 const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
   methods: {
     // one-turn methods: handled and ended in one turn
     next: ({ state, succeed }) =>
       ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
-    // an invocation child actor: handles each `watch` for as long as it lasts
-    watch: Child.callee(Counter.methods.watch, {
+    // a method that lasts many turns: one machine per `watch`
+    watch: Method.implement(Counter.methods.watch)({
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }
@@ -125,6 +126,10 @@ const counter = Actor.implement(Counter)({
 const price = Fn.implement(Price)(({ item }) =>
   item === "tea" ? Effect.succeed(3) : Effect.fail("unknown item" as const))
 ```
+
+Every entity is declared by a definition and given behavior by an
+implementation: `Fn.implement` for a function, `Actor.implement` for an
+actor, `Method.implement` for a method that lasts many turns.
 
 A function implementation returns an Effect, or a Channel if the
 function streams; it is a Layer. A function that yields returns a Channel
@@ -147,9 +152,18 @@ yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
   Fn.client(Sum)()))                                     // 3
 ```
 
-A method that takes several turns is an **invocation**: a child actor per
-call, which makes requests and ends when it decides. Without a `state` of
-its own it holds its argument as its state:
+An actor, a method that lasts many turns, and a mode with behavior are
+each a **machine**, written as one record:
+
+- `state`: what it remembers. Without one, it holds its argument.
+- `calls`: what it calls, typed references it requests later
+  (`Call.one`, `Call.many`, `Call.linked`).
+- `modes`: the modes it can be in, one at a time or none.
+- `on`: what happens to it, in dual pairs: `start` and `stop`, `request`
+  and `response`, `emit` and `emitted`, `send` and `received`.
+
+Every handler sees `argument`, what the machine was created with. A
+machine that declares a `state` builds its first one in `on.start`:
 
 ```ts
 const Shop = Actor.define("shop", {
@@ -158,15 +172,17 @@ const Shop = Actor.define("shop", {
 })
 const shop = Actor.implement(Shop)({
   methods: {
-    buy: Child.callee(Shop.methods.buy, {
-      children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+    buy: Method.implement(Shop.methods.buy)({
+      calls: { price: Call.one(Price), add: Call.one(Counter.methods.add) },
       on: {
-        start: ({ state, request }) => [request(Price)({ item: state.item })],
-        done: {
-          price: ({ input, request, fail }) => {
-            const counter = request(Actor.idFor(Counter)({ start: 0 }))
-            return input.ok ? [counter.add({ by: input.result })]
-              : input.interrupted ? [] : [fail(input.error)]
+        start: ({ argument, request }) => [request.price({ item: argument.item })],
+        response: {
+          price: ({ response, request, fail }) => {
+            const counter = Actor.idFor(Counter)({ start: 0 })
+            if (Exit.isSuccess(response))
+              return [request.add({ by: response.value }, counter)]
+            const error = Exit.findErrorOption(response)
+            return Option.isSome(error) ? [fail(error.value)] : []
           },
           add: ({ succeed }) => [succeed(1)]
         }
@@ -176,8 +192,10 @@ const shop = Actor.implement(Shop)({
 })
 ```
 
-An outcome is `{ ok: true, result }`, `{ ok: false, error }` or
-`{ ok: false, interrupted: true }`; test `ok`, then `interrupted`.
+A response is Effect's `Exit`: a success (`Exit.isSuccess`, then
+`response.value`), a failure (`Exit.findErrorOption`), or an
+interruption (`Exit.hasInterrupts`). An error, or an interruption, is a
+response too.
 
 ## Clients: from a definition
 
@@ -280,24 +298,24 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
   method) surely, one shape per definition: a part that may be absent
   (`...(c ? { result: S } : {})`) reads as absent, and a spec or part typed
   as a union merges its shapes; define one for each shape instead.
-- A children record's keys (and the cases of `Child.modes`) are string
+- A `calls` record's keys (and a machine's `modes`) are string
   literals. A pattern key (`` `c${string}` ``), a number key or index,
   `` `${number}` ``, `string` and `string & {}` are refused where the
   record is given, naming the key. Such keys exist only when the program
-  runs, so no check can see what they hold. For any number of children,
-  use `Child.many` under one literal key: its children are keyed by
-  invocation id (`call(child, argument, { key })` names one).
-- No key is `__proto__`: not a child's, a `Child.modes` case's, a
+  runs, so no check can see what they hold. For any number of calls,
+  use `Call.many` under one literal key: its calls are keyed by
+  invocation id (`request.<call>(argument, { key })` names one).
+- No key is `__proto__`: not a call's, a mode's, a
   `uses` entry's, a method's, nor a field's in a record of fields. In
   an object literal, `{ __proto__: x }` sets the record's prototype and
   holds no entry, while TypeScript types it as one. The types refuse it
   (the computed spelling, `{ ["__proto__"]: x }`, too, as TypeScript
   types both alike), except as a field's name, and each is refused
   when given.
-- Give an actor's children as one record (its slots optional, as in
+- Give a machine's calls as one record (its slots optional, as in
   `{ ...(cond ? { g } : {}) }`): a conditional choice of records
   (`cond ? { g } : {}`) is typed as a record keyed by `string`, and is
-  refused. Children are read from their type, so it must name every
+  refused. Calls are read from their type, so it must name every
   slot the record holds: one typed with fewer (a variable annotated with
   fewer, a record spread among them that its type does not show, or a
   choice of two helpers' records, which TypeScript reduces to the
@@ -305,19 +323,18 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
   do not see the others, nor ask for their `startWith` or requirements (a
   linked one without a `startWith` entry is a defect when its parent
   begins, naming it).
-- Type children with a type alias, not an `interface`: an interface has
+- Type calls with a type alias, not an `interface`: an interface has
   no index signature, so the types refuse it, though the run time reads
-  both alike. `request(F)` awaits its outcome only at a child surely
-  there: a function only an optional or linked slot, a modes case or one
-  member of a slot typed as a union declares is triggered (it is a
-  requirement all the same), or called by its key with `call`.
+  both alike. `request.<call>` starts a call only when it is surely
+  there: one optional or linked, or one member of a call typed as a
+  union, is triggered (it is a requirement all the same).
 - Records joined by `Object.assign` should not hold one key twice:
   TypeScript types the join as their intersection, which reads such a
-  key as both children, while the run time holds one. Where the two
-  slots differ in kind (a linked and an unlinked child, a `one` and a
+  key as both calls, while the run time holds one. Where the two
+  slots differ in kind (a linked and an unlinked call, a `one` and a
   `many`) the slot is never, and the types refuse the record where it is
-  given; otherwise give each child its own key.
-- The types read an actor's children twelve levels deep. Deeper requests
+  given; otherwise give each call its own key.
+- The types read an actor's calls twelve levels deep. Deeper requests
   are a requirement no Layer provides ("children nest deeper than Shem's
   types read"): flatten them.
 - An actor's requirements are computed from its implementation
@@ -644,8 +661,8 @@ the rest).
 yield* p({ item: "tea" }).pipe(Policy.retry(Schedule.recurs(3))) // derived keys
 model.pipe(Model.withBudget({ resource: "llm-steps", perStep: 1 })) // steps spend
 const slow = Fn.implement(Slow)(run, { timeout: "20 millis", retry })
-children: { timeout: Child.one(Timer.Sleep) }  // a core capability:
-  // then request(Timer.Sleep)({ millis: 5000 }); its outcome is done.timeout
+calls: { timeout: Call.one(Timer.Sleep) }  // a core capability:
+  // then request.timeout({ millis: 5000 }); its response is response.timeout
 const budget = yield* Budget.Budget; yield* budget.spend("llm-tokens", 600)
 Actor.permissions(impl) // { functions, calls, creates, core }: permissions
 ```
@@ -713,16 +730,16 @@ This is server-side: every caller goes through them, a turn's request
 included. While one runs the call is parked, and its answer is logged as
 any request's is, so a restart replays it. `after` sees the answer the
 method gives, in its turn or a later one (a parked invocation's). The
-implementation sees nothing of it: its state, children and `serving` are
+implementation sees nothing of it: its state, calls and `serving` are
 its own. `Actor.interceptAll(D, { before, after })` is the sum form, with
 `Actor.beforeAll(D, name)` (from a message to a message of the same
 method; another method's interrupts the call) and `Actor.afterAll(D,
 name)` (for the methods answering one value). `{ before, after }`
 intercepts a client too, and agrees with the same on the implementation;
 an `around` intercepts a client only, since a method's turn changes state
-and cannot be run again as `next` may be. A method handled by an
-invocation child is not intercepted on the implementation (its turn is
-the child's). Laws: the identity functions change nothing, and an
+and cannot be run again as `next` may be. A method implemented by
+`Method.implement` is not intercepted on the implementation (its turns
+are its machine's). Laws: the identity functions change nothing, and an
 implementation intercepted twice runs the outer `before` first and the
 outer `after` last (`test/intercept-server.ts`).
 
@@ -892,104 +909,156 @@ It sees the state from before the turn. A turn is atomic: a handler that
 throws (or an output that does not encode) changes nothing and is a
 defect, and the invocation it belongs to ends as interrupted.
 
-| Handler | Input |
-| --- | --- |
-| `start` | I started (after my linked children) |
-| `received` | (invocation, request) an element arrived on my own invocation |
-| `yielded.<child>` | a child yielded an element |
-| `done.<child>` | an unlinked child ended (see below) |
-| `ended.<method>` | (actor) one I serve ended in a way I did not make |
-| `stopping` | (not the actor) I am being removed: my last turn |
-| `methods.<method>` | (actor) a one-turn method was invoked |
+| Handler | Hears | Context |
+| --- | --- | --- |
+| `start` | I was created | `argument` |
+| `received` | (a method, a handled call) an element for me | `element` |
+| `emitted.<call or mode>` | a call (or my mode) emitted | `element`, `key` |
+| `response.<call or mode>` | a call (or mode) ended | `response`, `key` |
+| `ended.<method>` | (actor) one I serve ended, not by me | `outcome`, `key` |
+| `stop` | (not the actor) I am being removed: my last turn | `reason` |
+| `methods.<method>` | (actor) a one-turn method was invoked | `caller` |
 
-The context's `input` is what the turn processes (a signal or a message).
-A **signal** is a fact the runtime tells a node about itself and its
-children (it started, an element arrived, a child yielded or ended, an
-invocation it serves ended, it is stopping), named after Akka Typed's
-signals; a `stopping` handler's input carries the stop's `reason`.
-`done` and `ended` carry `ok` with `result`, or `ok: false` with `error`
-or `interrupted`. A handler that could never run is refused when the
-implementation is built: `received` where nothing is received (a method
-that receives nothing, a callee that yields nothing), an actor's own
-`stopping` or `received`. (A `yielded` handler for a child that emits
-nothing is let be, and never runs: on a slot typed as a union it is
-meant for the member that emits.) Write a `yielded`, `done` or `ended`
+`start` runs once, when the machine is created (not when it is
+restored), before any other handler of it. With a `state` declared, it
+returns `{ state, do? }`: it is required when the state's type excludes
+null. An actor's first state is worked out from it when the actor is
+created (with no calls open and no ancestors), so an `on.start` that
+throws, or a first state that does not encode, refuses the creation; a
+method's or mode's state is null until its `on.start` runs. Every
+handler also sees `argument` (a one-turn method's is the method's). A
+machine without a `state` holds its argument: its handlers see no
+`state`, and answer outputs only. `response` and `outcome` are `Exit` values; `key`
+names a `Call.many` call (or the mode). A linked call's end is no
+`response`: its machine ends with it. A **signal** is a fact the
+runtime tells a machine about itself and its calls (it started, an
+element arrived, a call emitted or ended, an invocation it serves ended,
+it is stopping), named after Akka Typed's signals.
+
+A handler that could never run is refused when the implementation is
+built: `received` where nothing is received (a method that receives
+nothing, a callee that emits nothing), an actor's own `stop` or
+`received`, a `response` for a mode written as a Schema (it only holds
+data, and never ends), an `on` key that is no handler, a record key that
+is no part of a machine. (An `emitted` handler for a call that emits
+nothing is let be, and never runs: on a slot typed as a union it is meant
+for the member that emits.) Write an `emitted`, `response` or `ended`
 table as an object literal: one held in a variable typed with an index
 signature (`Record<string, H>`) is not checked at each key, as TypeScript
 does not compare an index signature with optional properties, so a
-handler typed for one child's outcome may hear another's. A
-one-turn method sees its `argument` and `caller`; an
-invocation gets its argument through `init` (or, without a `state`, as its
-state).
-The context also has `state`, `children` (handles of the requests and
-modes I started), `serving` (actor: handles of my open invocations, by
-method), `caller` (invocation: my handle on the caller), `callee`
-(request: my handle on the callee), `provided` (what my ancestors
-provide), `self` (my actor's id), `request` (builds requests:
-`request(F)(argument)`, `request(id).m(argument)`), and the operations.
-A `Child.many` slot's handles and each
-method's `serving` are records keyed by invocation id: a handle read by
-a key that is not there is undefined, though TypeScript types an index
-signature's read as present, so check one read by a key before using it.
+handler typed for one call's response may hear another's. A one-turn
+method's `argument` is its own (the method's), and `caller` its
+invocation's handle.
+
+The context also has `state`, `calls` (handles of my open calls),
+`mode` (my current mode's `{ mode, handle }`, or undefined), `serving`
+(actor: handles of my open invocations, by method), `caller` (a method's
+machine: my handle on the caller), `callee` (a handled call: my handle on
+the callee), `provided` (what my ancestors provide), `self` (my actor's
+id), `request` (`request.<call>(argument)`), `trigger`, and the
+operations. A `Call.many` slot's handles and each method's `serving` are
+records keyed by invocation id: a handle read by a key that is not there
+is undefined, though TypeScript types an index signature's read as
+present, so check one read by a key before using it.
 
 ## Operations
 
 | Operation | Effect |
 | --- | --- |
+| `request.<call>(argument, to?, { key }?)` | start a call (`to`: actor id) |
+| `trigger(F)(arg)`, `trigger(id).m(arg)` | send, and hear nothing back |
 | `emit(v)` | yield an element of my `yields` to my caller (or parent) |
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
-| `call(child, argument, to?)` | start a request (`to`: actor id) |
-| `enter(child, mode, argument, to?)` | switch a `modes` child |
+| `enter(mode, argument, to?)` | switch to a mode |
 | `emitFor(h, v)` | yield an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
-| `interrupt(h)` | interrupt one I made (its child goes: no `done`) or serve |
+| `interrupt(h)` | interrupt one I made (it goes: no `response`) or serve |
 | `park()` | (a one-turn method) keep my invocation open past the turn |
 
-## Child actors
+## Calls and modes
 
 | Constructor | Meaning |
 | --- | --- |
-| `Child.one(x)` | at most one child, started with `call` |
-| `Child.linked(x)` | exactly one, lives and dies with its parent |
-| `Child.many(x)` | any number, keyed by invocation id: fan-out |
-| `Child.modes({ a: x, b: y })` | a state machine's modes: one at a time |
+| `Call.one(x)` | at most one call at a time, started with `request` |
+| `Call.linked(x)` | exactly one, lives and dies with me |
+| `Call.many(x)` | any number, keyed by invocation id: fan-out |
+| `Call.handled(F, { … })` | a call with handlers of its own |
 
-Each child sits under its own string literal key. For fan-out, one
-`Child.many` slot holds any number of requests, each under its own key:
+Each call sits under its own string literal key. For fan-out, one
+`Call.many` slot holds any number of calls, each under its own key:
 
 ```ts
-children: { search: Child.many(Search) },
+calls: { search: Call.many(Search) },
 on: {
-  start: ({ call }) => ["tea", "milk"].map((q) => call("search", q, { key: q })),
-  done: { search: ({ input }) => [] } // input.key names the request
+  start: ({ request }) =>
+    ["tea", "milk"].map((q) => request.search(q, { key: q })),
+  response: { search: ({ key, response }) => [] } // key names the call
 }
 ```
 
-A linked child starts with its parent, from `startWith`. `x` is a node
-type (`invocation`, `request`, `mode`), or inline: a function or method
-definition (a request that passes elements up and ends with its callee),
-or, in `modes`, a Schema (a mode that only holds data).
+A linked call starts with me, from `startWith`, a function of my
+argument. `x` is a function's definition, an actor's method,
+`Actor.create(D)`, or `Call.handled(F, { … })`: a call that hears its
+callee's elements (`received`), may emit its own (`emit`), and ends
+with its callee unless it ends first.
+
+A machine's `modes` are what it is, not what it calls: exactly one
+active at a time, or none, switched with `enter`. A mode is a Schema (a
+mode that holds data), a function's or method's definition (a mode that
+is a call: entering starts it, leaving interrupts it), or
+`Mode.make({ argument, result, emit, state, calls, modes, on })`, a mode
+with behavior of its own. A mode's response and elements arrive at
+`on.response.<mode>` and `on.emitted.<mode>`; a mode and a call may not
+share a name:
+
+```ts
+const desk = Actor.implement(Desk)({
+  state: Schema.Struct({ log: Schema.Array(Schema.String) }),
+  modes: {
+    idle: Schema.Null,
+    reviewing: Review,
+    counting: Mode.make({ argument: Schema.Number, result: Schema.Number,
+      on: { start: ({ argument, succeed }) => [succeed(argument * 2)] } })
+  },
+  on: {
+    start: ({ enter }) => ({ state: { log: [] }, do: [enter("idle", null)] }),
+    response: {
+      reviewing: ({ state, response, enter }) => ({
+        state: { log: [...state.log,
+          Exit.isSuccess(response) ? response.value : "failed"] },
+        do: [enter("counting", 21)] }),
+      counting: ({ state }) => ({ state: { log: [...state.log, "counted"] } })
+    }
+  },
+  methods: {
+    submit: ({ argument, enter }) => [enter("reviewing", { doc: argument.doc })],
+    status: ({ mode, succeed }) => [succeed(mode?.mode ?? "none")]
+  }
+})
+```
 
 ## Requests inside actors
 
 ```ts
-children: { wait: Child.one(Clock.methods.wait), price: Child.one(Price) },
+calls: { wait: Call.one(Clock.methods.wait), price: Call.one(Price) },
 on: {
-  start: ({ request, state }) => [
-    request(clockId).wait(),                          // outcome: done.wait
-    request(clockId).note({ text: "hi" }).trigger()   // fire and forget
+  start: ({ request, trigger }) => [
+    request.wait(undefined, clockId),            // response: response.wait
+    trigger(clockId).note({ text: "hi" })        // fire and forget
   ],
-  done: { wait: ({ request }) => [request(Price)({ item: "tea" })] }
+  response: { wait: ({ request }) => [request.price({ item: "tea" })] }
 }
 ```
 
-`request(id)` gives the actor's methods (typed from its definition when
+`request.<call>` starts the call declared under that name; a method's
+call names its actor (`to`), and a `Call.many`'s takes `{ key }`.
+`trigger(id)` gives the actor's methods (typed from its definition when
 the id carries it, as ids from `Actor.idFor`, `Actor.create` and
-`Actor.idSchema` do); `request(F)` a function. The outcome arrives at the
-child that requests that method or function; a request no child awaits
-is only allowed with `.trigger()`, which sends it and drops the outcome.
+`Actor.idSchema` do), `trigger(F)` a function, which must still be
+declared under `calls` (so the actor's requirements are known); a
+trigger sends its request and nothing comes back.
 Shem's one consistency guarantee is per actor: an actor runs one turn at
 a time over its own state, so that state is consistent. Shem keeps no
 order between messages: requests in flight at once, triggers and
@@ -999,19 +1068,18 @@ sender to one actor. Each message is applied at least once (once where a
 provider documents it), none is lost, and a retry is deduplicated. A
 stream's elements are delivered at least once until its end arrives; an
 element that arrives after its end is dropped, on every provider (no
-handler runs for it after `done`, and nothing of it is kept). Where
+handler runs for it after `response`, and nothing of it is kept). Where
 order matters, let the receiver's state say what comes next, or await one
 call before making the next.
 A triggered request's argument is encoded through its Schema when the client knows
-it: `request(F)`, or an id of an actor type this process defined (from
+it: `trigger(F)`, or an id of an actor type this process defined (from
 `Actor.idFor`, state, an argument or a creation alike). Otherwise it goes
 as plain JSON, so keep such arguments JSON-shaped. One that does not
 encode is a defect, and only that request is dropped.
-`call(child, argument, to?)` names the child explicitly. Creating is a
-request too: `Child.one(Actor.create(Counter))`. A call to a `one` slot
-holding an open request, or under a `Child.many` key that holds one,
-replaces it: the earlier request is interrupted (its callee hears so,
-if it was sent) and its `done` does not run.
+Creating is a call too: `Call.one(Actor.create(Counter))`. A request to
+a `one` slot holding an open call, or under a `Call.many` key that holds
+one, replaces it: the earlier call is interrupted (its callee hears so,
+if it was sent) and its `response` does not run.
 
 ## Patterns
 
@@ -1022,20 +1090,19 @@ is created (not when it is restored), and each wait is a durable timer:
 const Ticker = Actor.define("ticker", { make: { every: Schema.Number },
   methods: { ticks: { result: Schema.Number } } })
 const ticker = Actor.implement(Ticker)({
-  state: Schema.Struct({ every: Schema.Number, ticks: Schema.Number }),
-  init: ({ every }) => ({ every, ticks: 0 }),
-  children: { wait: Child.one(Timer.Sleep) },
+  state: Schema.Number,
+  calls: { wait: Call.one(Timer.Sleep) },
   on: {
-    start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
-    done: { wait: ({ state, request }) => ({
-      state: { ...state, ticks: state.ticks + 1 },
-      do: [request(Timer.Sleep)({ millis: state.every })] }) }
+    start: ({ argument, request }) =>
+      ({ state: 0, do: [request.wait({ millis: argument.every })] }),
+    response: { wait: ({ state, argument, request }) =>
+      ({ state: state + 1, do: [request.wait({ millis: argument.every })] }) }
   },
-  methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }
+  methods: { ticks: ({ state, succeed }) => [succeed(state)] }
 })
 ```
 
-An approval: the invocation waits (an invocation child with no handlers
+An approval: the invocation waits (a method's machine with no handlers
 stays open), and another method ends it with `succeedFor`:
 
 ```ts
@@ -1043,13 +1110,13 @@ const Approver = Actor.define("approver", { methods: {
   approve: { argument: { what: Schema.String }, result: Schema.Boolean },
   decide: { argument: { yes: Schema.Boolean } } } })
 const approver = Actor.implement(Approver)({ methods: {
-  approve: Child.callee(Approver.methods.approve, {}),
+  approve: Method.implement(Approver.methods.approve)({}),
   decide: ({ serving, argument, succeedFor }) =>
     Object.values(serving.approve).map((h) => succeedFor(h, argument.yes)) } })
 ```
 
 A one-turn method may do the same with `park()` (decision 348): its
-invocation then goes on exactly as `Child.callee(m, {})` would hold
+invocation then goes on exactly as `Method.implement(m)({})` would hold
 it. Its handle is in `serving[m]`, a later turn ends it or streams to it,
 and an end the actor did not make (its caller interrupting) is heard by
 `on.ended[m]`. The turn that parks may change state too, so a call can
@@ -1061,15 +1128,15 @@ approve: ({ state, argument, caller, park }) =>
 ```
 
 Parking and ending one invocation in one turn is a defect; the end
-stands. A parked invocation is durable, as an invocation child's is.
+stands. A parked invocation is durable, as a method's machine's is.
 
 A handle kept in state takes its Schema from its definition
 (`Fn.incomingSchema(Approver.methods.approve)`, or `Fn.outgoingSchema(d)`
 for one a caller holds): a bare `{ id }` is not a handle, so `succeedFor`
 checks the result against the method it belongs to. A handle holds its
 method invariantly: it does not widen to another signature (a list of
-callers of several methods keeps each method's handles apart). A node may
-end, or interrupt, a handle its ancestors hold.
+callers of several methods keeps each method's handles apart). A machine
+may end, or interrupt, a handle its ancestors hold.
 
 Handlers are pure: the engine may run one more than once for a turn (to
 replay, to compute outputs), so side effects belong in functions, which
@@ -1096,11 +1163,13 @@ Every type is inferred from values. The compiler rejects:
 - `fail` on an invocation that declares no error;
 - a request to an actor's method without an actor id, or with the id of
   another actor; a function request with an id;
-- a missing `startWith` for a linked child, or a wrong one;
-- a children record (or `Child.modes` cases) whose keys are not all
-  string literals: a pattern, a number, `string`; use `Child.many` for
-  any number of children;
-- a key `__proto__` in a children record, `Child.modes` cases, a `uses`
+- a missing `startWith` for a linked call, or a wrong one;
+- a `calls` record (or `modes`) whose keys are not all
+  string literals: a pattern, a number, `string`; use `Call.many` for
+  any number of calls;
+- a mode and a call of one name (both key `on.response` and
+  `on.emitted`);
+- a key `__proto__` in a `calls` record, `modes`, a `uses`
   record or an actor's methods (an object literal takes it as the
   record's prototype, not an entry);
 - a `uses` that the child's ancestors do not provide;
@@ -1118,24 +1187,22 @@ Every type is inferred from values. The compiler rejects:
 - hosting two implementations of one actor type (the second would never
   run; a different definition under a hosted name is also refused when
   the Layer is built);
-- a request through `request` to a child built for another definition of
-  that name (requests are routed by signature; two children awaiting one
-  name with different signatures are refused when the node is built, as
-  the runtime routes by name);
+- a request to a call that is not declared (`request.<call>` names a
+  key of `calls`), or a function triggered that no call declares;
 - a provider's `host` (Cloudflare, Golem) whose actors call a function
   its `functions` Layer does not implement, or (Cloudflare, where every
   actor type is hosted together) create or call an actor type it does not
   host;
 - an `Actor.Implementation<D, ST, S>` annotation on an implementation
-  whose methods are invocation children that request things (it would
+  whose methods' machines request things (it would
   erase them; name the methods' type, or drop the annotation). A helper
   taking any implementation of `D` bounds it by `Actor.AnyImplementation<D>`
   and keeps its argument's type (as an annotation, `AnyImplementation`
   says nothing of the requests: hosting it requires what no Layer
   provides);
-- a linked child that is not a request (`Child.linked` of a mode or an
-  invocation node), or a `Child.modes` case that is an invocation node
-  (also refused when built);
+- a linked call that is not a request (`Call.linked` of a mode or a
+  method's machine), or a mode that is a method's machine (also refused
+  when built);
 - a policy on a streaming function (through a helper generic over the
   signature, `Fn.implement` refuses it when called), or a retry schedule
   written for another error type than the function's;
@@ -1147,17 +1214,20 @@ Every type is inferred from values. The compiler rejects:
   `Schema.Codec<A, I>` (no services, value type `A`);
 - a function given where an actor's method is expected, or a method where
   a function is (`Fn.implement`, `Fn.client`, `Http.handler`, `Actor.tool`);
-- `request(id)` with an id whose actor type is unknown (`ActorId<string>`,
-  or `self` below the actor itself: an invocation's names its actor's
-  type, so `call` takes it, but not the definition): it offers no
-  methods;
-- a `state` that is not a Schema, a `state` Schema without `init` (unless
-  null is one of its values: the state would start as null), and an
-  `init` without a `state`;
+- `trigger(id)` with an id whose actor type is unknown (`ActorId<string>`,
+  or `self` below the actor itself: a method's machine's names its
+  actor's type, so a call's `to` takes it, but not the definition): it
+  offers no methods;
+- a `state` that is not a Schema, a `state` Schema without an `on.start`
+  that gives the first state (unless null is one of its values: the state
+  is null until a handler sets one), and a state answered by a machine
+  that declares none (it holds its argument);
+- a response treated as a success before it is narrowed to one
+  (`response.value` reads only after `Exit.isSuccess(response)`);
 - `succeed` at the actor itself (it has no invocation to end), and a
   handle (`caller`, `callee`) a node does not have;
-- a `uses` that the actor does not provide, for its children and its
-  methods' invocation children alike;
+- a `uses` that the actor does not provide, for its calls and its
+  methods' machines alike;
 - a function named `shem.…` or `create:…` (Shem's own names; a generic
   helper's name is not known there, so `Fn.define` refuses it when it
   runs);
@@ -1169,8 +1239,9 @@ Every type is inferred from values. The compiler rejects:
   which would be hosted: it provides neither); hosting one actor type
   twice is a requirement no Layer provides, so the program does not run;
 - an implementation's method key that names no method (and, when the
-  implementation is built, an `on.ended` handler for a method handled in
-  one turn: it would never run).
+  implementation is built, an `on.ended` handler for a name that is no
+  method: it would never run; a one-turn method's parked invocation is
+  heard there, decision 348).
 
 Generic helpers (a function generic in a name, say
 `Harness.named(name)`) get the same checks, decided once the helper is
@@ -1178,15 +1249,14 @@ used, with one limit: TypeScript cannot tell whether a name constrained
 only as `string` is another name in the list, so the duplicate checks
 (an actor type hosted twice, a tool name used twice) do not reduce.
 Constrain such a name to a pattern of its own (`` `reviewer.${string}`
-``) and they do. And in a helper, `request(id)` routes through an id
-typed with its definition (`Actor.Id<N, typeof D>`): one without it is
-routed by the children's slots, keyed by the helper's generic name,
-which TypeScript cannot decide (`call(child, …)` works either way); so
-is `request(F)` for a function whose signature is generic. A helper
+``) and they do. And in a helper, `trigger(id)` offers the methods of an id
+typed with its definition (`Actor.Id<N, typeof D>`); one without it
+offers those its calls declare for the helper's generic name, which
+TypeScript cannot decide (`request.<call>` works either way). A helper
 generic over a whole signature (`<Sg extends Fn.Signature>(f: Fn.Fn<Sg>,
 …)`) takes a request's arguments as `...args: Fn.CallArgs<Sg>` and
-passes them on (`call("s", ...args)`, or `enter` of a request mode), and
-a linked child's start as `start: Fn.StartOf<Sg>`: whether the signature
+passes them on (`request.s(...args)`, or `enter` of a mode that is a
+call), and a linked call's start as `start: Fn.StartOf<Sg>`: whether the signature
 is a union or a method is undecided inside it, so an argument typed
 `Sg["argument"]` fits neither, while these are checked where the helper
 is used. Nor is it known there to answer one value (it may stream), so
@@ -1196,7 +1266,7 @@ names are not one literal (a runtime `string`, or a union such as `c ?
 "a" : "b"`) share it, so one's implementation satisfies another's
 requirement in the types. Give definitions literal names, or patterns of
 their own. A helper whose function (or actor) name is generic awaits it
-with `Child.one` or `Child.many`, not as a `Child.modes` case, where
+with `Call.one` or `Call.many`, not as a mode, where
 TypeScript does not decide the `provides` check. A definition typed as a
 union (`c ? D1 : D2`, `Fn<A | B>`) is one of them at runtime: its
 clients, constructors and messages offer only the methods every member
@@ -1231,21 +1301,22 @@ generic over a whole actor
 definition names its parts (`<N, C, M>(d: Actor.Definition<N, C, M>,
 argument: C)`) to pass a constructor argument.
 
-A slot typed as a union (`c ? Child.one(G) : Child.many(G)`), or an
+A call typed as a union (`c ? Call.one(G) : Call.many(G)`), or an
 optional one, is read member by member: a `startWith` must fit every
-linked member, `done` handles any unlinked one, and handlers see every
-member's handle. `call`, `enter` and `request(F)` take a slot only when it
-is surely one child awaiting requests: not optional, never linked, and
-its members one child (`Child.one(c ? G : H)` is not).
+linked member, `response` handles any unlinked one, and handlers see
+every member's handle. `request` and `enter` take a call only when it is
+surely one call awaiting requests: not optional, never linked, and its
+members one definition (`Call.one(c ? G : H)` is not).
 
 TypeScript prints the whole type it was checking, so an error can run to
 hundreds of characters; its last lines say what is wrong:
 
-- `"sell" is not assignable to type "buy"`: a `Child.callee` built
+- `"sell" is not assignable to type "buy"`: a `Method.implement` built
   for another method.
-- `NotInChildren<"price">`: declare the function in `children`.
-- `Unrouted` is not assignable to `Out`: no child awaits this actor
-  request; `.trigger()` it, or declare a child.
+- `NotInCalls<"price">`: declare the function in `calls` (to trigger it).
+- `Property 'price' does not exist on type 'Requests<…>'`: declare the
+  call in `calls`, or `trigger` the request.
+- `modes: x is also a call's name`: give the mode another name.
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
 - `"reslt" is not a key here (a misspelling?)`: a key a definition does
@@ -1253,7 +1324,7 @@ hundreds of characters; its last lines say what is wrong:
 - `"nxt" is not a method of counter`: an implementation's method key the
   definition does not have.
 
-Children computed at runtime from values (as the loop harness's tools
+Calls computed at runtime from values (as the loop harness's tools
 are) are beyond the static slot types: such an implementation is written
 against the dynamic level, and its type, declared by hand, still carries
 its requirements. A `uses` keyed by a template-literal pattern (`cfg${string}`)
@@ -1299,7 +1370,9 @@ The names follow a few rules, so one can be guessed from another:
 | --- | --- |
 | `Fn.ts` | `define`, `implement`, `andThen`, `orElse`, `intercept`, ... |
 | `Actor.ts` | `define`, `implement`, `fromId`, `fn`, `taggedUnion`, ... |
-| `Child.ts` | `one`, `linked`, `many`, `modes`; `callee`, `caller`, `mode` |
+| `Call.ts` | `one`, `linked`, `many`, `handled`: what a machine calls |
+| `Method.ts` | `implement`: a method's machine, lasting many turns |
+| `Mode.ts` | `make`: a mode with behavior of its own |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |
 | `Meta.ts` | provider metadata, extended by declaration merging |
 | `Provider.ts` | the provider SPI (`shem/provider`) |

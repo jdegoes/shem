@@ -31,7 +31,7 @@ const digest = (parts) => {
   for (const k of keys) { const v = parts[k]; total += v.length; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619); for (let i = 0; i < v.length; i += 97) h = Math.imul(h ^ v.charCodeAt(i), 16777619); h = Math.imul(h ^ v.length, 16777619) }
   return `${keys.length}/${total}/${h >>> 0}`
 }
-const makeDefinitions = (Schema, Actor, Child, Timer, LONG, digest) => {
+const makeDefinitions = (Schema, Actor, Call, Method, Timer, LONG, digest) => {
   const make = (name) => {
     const Big = Actor.define(name, {
       make: { pad: Schema.String },
@@ -46,7 +46,7 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LONG, digest) => {
     })
     const Parts = Schema.Record(Schema.String, Schema.String)
     const big = Actor.implement(Big)({
-      state: Parts, init: () => ({}),
+      state: Parts, on: { start: () => ({ state: {} }) },
       methods: {
         grow: ({ state, argument, succeed }) => {
           const next = { ...state }
@@ -58,20 +58,20 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LONG, digest) => {
           return { state: next, do: [succeed(digest(next))] }
         },
         take: ({ argument, succeed }) => [succeed(argument.text.length + argument.nums.length)],
-        fan: Child.callee(Big.methods.fan, {
-          state: Schema.Struct({ n: Schema.Number, done: Schema.Number }), init: (n) => ({ n, done: 0 }),
-          children: { pings: Child.many(Leaf.methods.ping) },
+        fan: Method.implement(Big.methods.fan)({
+          state: Schema.Struct({ n: Schema.Number, done: Schema.Number }),
+          calls: { pings: Call.many(Leaf.methods.ping) },
           on: {
-            start: ({ state, call, succeed }) => state.n === 0 ? [succeed(0)] : Array.from({ length: state.n }, (_, i) => call("pings", undefined, Actor.idFor(Leaf)({ i }), { key: String(i) })),
-            done: { pings: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
+            start: ({ argument: n, request, succeed }) => ({ state: { n, done: 0 }, do: n === 0 ? [succeed(0)] : Array.from({ length: n }, (_, i) => request.pings(undefined, Actor.idFor(Leaf)({ i }), { key: String(i) })) }),
+            response: { pings: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
           }
         }),
-        ties: Child.callee(Big.methods.ties, {
-          state: Schema.Struct({ n: Schema.Number, done: Schema.Number }), init: (n) => ({ n, done: 0 }),
-          children: { s: Child.many(Timer.Sleep) },
+        ties: Method.implement(Big.methods.ties)({
+          state: Schema.Struct({ n: Schema.Number, done: Schema.Number }),
+          calls: { s: Call.many(Timer.Sleep) },
           on: {
-            start: ({ state, call, succeed }) => state.n === 0 ? [succeed(0)] : Array.from({ length: state.n }, (_, i) => call("s", { millis: 30 }, { key: String(i) })),
-            done: { s: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
+            start: ({ argument: n, request, succeed }) => ({ state: { n, done: 0 }, do: n === 0 ? [succeed(0)] : Array.from({ length: n }, (_, i) => request.s({ millis: 30 }, { key: String(i) })) }),
+            response: { s: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
           }
         }),
         digest: ({ state, succeed }) => [succeed(digest(state))]
@@ -91,11 +91,11 @@ const workerFor = async (variant) => {
     stdin: {
       contents: [
         `import { Schema } from "effect"`,
-        `import { Actor, Child, Timer } from "shem"`,
+        `import { Actor, Timer, Call, Method } from "shem"`,
         `import { host } from "./shem-cloudflare.js"`,
         `import { limited } from "../test/limits-shim.mjs"`,
         `const digest = ${digest.toString()}`,
-        `const { impls } = (${makeDefinitions.toString()})(Schema, Actor, Child, Timer, ${JSON.stringify(LONG)}, digest)`,
+        `const { impls } = (${makeDefinitions.toString()})(Schema, Actor, Call, Method, Timer, ${JSON.stringify(LONG)}, digest)`,
         `const hosted = host({ actors: impls })`,
         `export class ShemActor extends hosted.ShemActor { constructor(state, env) { super(limited(state, ${JSON.stringify(variant)}), env) } }`,
         `export default hosted.worker`

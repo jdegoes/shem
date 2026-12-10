@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 63: type-safety holes an adversarial read found (decision 245; hole 3 a documented limit, its lines kept as examples).
 // Type-only: every check is inside a function never called.
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 declare const runtime: TestRuntime
 
@@ -81,9 +81,9 @@ const Selfy63 = Actor.define("selfy63", { methods: { go: { result: Schema.Number
 export const invocationSelfCall63 = (): void => { Actor.implement(Selfy63)({
   methods: {
     inner: ({ succeed }) => [succeed(7)],
-    go: Child.callee(Selfy63.methods.go, {
-      children: { in: Child.one(Selfy63.methods.inner) },
-      on: { start: ({ call, self }) => [call("in", undefined, self)], done: { in: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    go: Method.implement(Selfy63.methods.go)({
+      calls: { in: Call.one(Selfy63.methods.inner) },
+      on: { start: ({ request, self }) => [request.in(undefined, self)], response: { in: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 }) }

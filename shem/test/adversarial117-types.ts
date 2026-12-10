@@ -5,7 +5,7 @@
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
 // `string` is refused where it is given, whatever else it holds; these regressions now check that refusal.)
 import { Schema } from "effect"
-import { Actor, Child } from "../src/shem/index.js"
+import { Actor, Call, Method } from "../src/shem/index.js"
 
 // (1: T1. "The compiler rejects: … a linked child under a pattern key" (the guide, Checked at compile time; decision
 // 306), and "Where the two slots differ in kind (a linked and an unlinked child, a `one` and a `many`) the slot is
@@ -22,25 +22,25 @@ const D117 = Actor.define("d117", { methods: { go: { result: Schema.String } } }
 const patN = <S,>(s: S): Record<number, S> => ({ 1: s })
 const patT = <S,>(s: S): Record<`${number}`, S> => ({ 3: s })
 // @ts-expect-error refused (decision 313): a linked child under `${number}` beside an unlinked number index
-export const numberThenTemplate117 = () => Actor.implement(D117)({ children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const numberThenTemplate117 = () => Actor.implement(D117)({ calls: Object.assign(patN(Call.one(Y117.methods.s)), patT(Call.linked(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313): the same beside a many
-export const manyThenTemplate117 = () => Actor.implement(D117)({ children: Object.assign(patN(Child.many(Y117.methods.s)), patT(Child.linked(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const manyThenTemplate117 = () => Actor.implement(D117)({ calls: Object.assign(patN(Call.many(Y117.methods.s)), patT(Call.linked(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313): three records joined
-export const threeJoined117 = () => Actor.implement(D117)({ children: Object.assign(patN(Child.one(Y117.methods.s)), patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const threeJoined117 = () => Actor.implement(D117)({ calls: Object.assign(patN(Call.one(Y117.methods.s)), patN(Call.one(Y117.methods.s)), patT(Call.linked(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313), at a node too
-export const atRequest117 = () => Child.caller(Y117.methods.s, { children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))) })
+export const atRequest117 = () => Call.handled(Y117.methods.s, { calls: Object.assign(patN(Call.one(Y117.methods.s)), patT(Call.linked(Y117.methods.s))) })
 // @ts-expect-error refused (decision 313), in an invocation child
-export const atInvocation117 = () => Actor.implement(D117)({ methods: { go: Child.callee(D117.methods.go, { children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.linked(Y117.methods.s))) }) } })
+export const atInvocation117 = () => Actor.implement(D117)({ methods: { go: Method.implement(D117.methods.go)({ calls: Object.assign(patN(Call.one(Y117.methods.s)), patT(Call.linked(Y117.methods.s))) }) } })
 // (and, the guide's refusal of slots that differ in kind: a `one` under one spelling and a `many` under the other)
 // @ts-expect-error refused (decision 313): the slot reads as never
-export const oneThenMany117 = () => Actor.implement(D117)({ children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.many(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const oneThenMany117 = () => Actor.implement(D117)({ calls: Object.assign(patN(Call.one(Y117.methods.s)), patT(Call.many(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 
 // (controls: unlinked children under both spellings; a linked literal beside them)
 // @ts-expect-error children: the key `${number}` is not a string literal (decision 313)
-export const unlinkedSpellings117 = () => Actor.implement(D117)({ children: Object.assign(patN(Child.one(Y117.methods.s)), patT(Child.one(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const unlinkedSpellings117 = () => Actor.implement(D117)({ calls: Object.assign(patN(Call.one(Y117.methods.s)), patT(Call.one(Y117.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error children: the key `${number}` is not a string literal (decision 313)
 export const linkedBeside117 = () => Actor.implement(D117)({
-  children: Object.assign({ k: Child.linked(Y117.methods.s) }, patN(Child.one(Y117.methods.s)), patT(Child.one(Y117.methods.s))),
+  calls: Object.assign({ k: Call.linked(Y117.methods.s) }, patN(Call.one(Y117.methods.s)), patT(Call.one(Y117.methods.s))),
   startWith: { k: () => ({ to: Actor.idFor(Y117)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("x")] }
 })

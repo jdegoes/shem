@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -20,25 +20,25 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // never removes the invocation's node. Its caller hears 7, but the invocation stays in the tree, open in `serving`,
 // with its children, for good.
 const Hang = Actor.define("hang76", { methods: { hang: { argument: { n: Schema.Number }, result: Schema.Number } } })
-const hang = Actor.implement(Hang)({ methods: { hang: Child.callee(Hang.methods.hang, { on: { start: ({ state, succeed }) => state.n === 0 ? [succeed(0)] : [] } }) } })
+const hang = Actor.implement(Hang)({ methods: { hang: Method.implement(Hang.methods.hang)({ on: { start: ({ argument: state, succeed }) => state.n === 0 ? [succeed(0)] : [] } }) } })
 const Z = Actor.define("z76", { methods: { go: { result: Schema.Number }, open: { result: Schema.Number } } })
 const z = Actor.implement(Z)({
   methods: {
-    go: Child.callee(Z.methods.go, {
+    go: Method.implement(Z.methods.go)({
       provides: ({ caller }) => ({ caller }),
-      children: {
-        a: Child.one(Child.caller(Hang.methods.hang, {
+      calls: {
+        a: Call.one(Call.handled(Hang.methods.hang, {
           uses: { caller: Fn.incoming(Z.methods.go) },
           // replaced by a later call: my last turn answers the invocation I belong to
-          on: { stopping: ({ provided, succeedFor }) => [succeedFor(provided.caller, 7)] }
+          on: { stop: ({ provided, succeedFor }) => [succeedFor(provided.caller, 7)] }
         }))
         ,
-        b: Child.one(Hang.methods.hang)
+        b: Call.one(Hang.methods.hang)
       },
       on: {
-        start: ({ call }) => [call("a", { n: 1 }, Actor.idFor(Hang)()), call("b", { n: 0 }, Actor.idFor(Hang)())],
+        start: ({ request }) => [request.a({ n: 1 }, Actor.idFor(Hang)()), request.b({ n: 0 }, Actor.idFor(Hang)())],
         // b is done: a is not needed any more
-        done: { b: ({ children, interrupt }) => children.a ? [interrupt(children.a)] : [] }
+        response: { b: ({ calls, interrupt }) => calls.a ? [interrupt(calls.a)] : [] }
       }
     }),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.go).length)]
@@ -66,18 +66,18 @@ const adv1 = check("ADV76-1 a stopping turn's succeedFor of an enclosing invocat
 const Y = Actor.define("y76", { methods: { go: { result: Schema.Number } } })
 const y = Actor.implement(Y)({
   methods: {
-    go: Child.callee(Y.methods.go, {
-      children: {
-        r: Child.one(Child.caller(Hang.methods.hang, {
-          children: { l: Child.linked(Hang.methods.hang) },
+    go: Method.implement(Y.methods.go)({
+      calls: {
+        r: Call.one(Call.handled(Hang.methods.hang, {
+          calls: { l: Call.linked(Hang.methods.hang) },
           startWith: { l: () => ({ argument: { n: 0 }, to: Actor.idFor(Hang)() }) },
           // my linked child ended, so I end: my last turn gives my parent my result
-          on: { stopping: ({ input, succeed }) => input.reason.kind === "child" ? [succeed(5)] : [] }
+          on: { stop: ({ reason, succeed }) => reason.kind === "child" ? [succeed(5)] : [] }
         }))
       },
       on: {
-        start: ({ call }) => [call("r", { n: 1 }, Actor.idFor(Hang)())],
-        done: { r: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ request }) => [request.r({ n: 1 }, Actor.idFor(Hang)())],
+        response: { r: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }
@@ -99,16 +99,15 @@ const adv2 = check("ADV76-2 a request's stopping turn (its linked child ended) e
 const X = Actor.define("x76", { methods: { go: { result: Schema.Number }, last: { result: Schema.String } } })
 const x = Actor.implement(X)({
   state: Schema.String,
-  init: () => "none",
   methods: {
-    go: Child.callee(X.methods.go, {
-      children: { w: Child.linked(Hang.methods.hang) },
+    go: Method.implement(X.methods.go)({
+      calls: { w: Call.linked(Hang.methods.hang) },
       startWith: { w: () => ({ argument: { n: 0 }, to: Actor.idFor(Hang)() }) },
-      on: { stopping: ({ input, succeed }) => input.reason.kind === "child" ? [succeed(-1)] : [] }
+      on: { stop: ({ reason, succeed }) => reason.kind === "child" ? [succeed(-1)] : [] }
     }),
     last: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ input }) => ({ state: input.ok ? `= ${input.result}` : "not ok" }) } }
+  on: { start: () => ({ state: "none" }), ended: { go: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? `= ${outcome.value}` : "not ok" }) } }
 })
 const adv3 = check("ADV76-3 the actor's ended hears the end a stopping turn gave its invocation (TestRuntime and memory)", Effect.gen(function* () {
   const rt = new TestRuntime().register(x).register(hang)
@@ -131,16 +130,16 @@ const adv3 = check("ADV76-3 the actor's ended hears the end a stopping turn gave
 // not at the root, which begins without it, decision 178): `r` stays in the tree never started, and its request to
 // `held76` stays open forever (were its callee to end, `end` would tell the parent nothing: `!wasStarted`).
 const Held = Actor.define("held76", { methods: { hold: { argument: { n: Schema.Number } }, open: { result: Schema.Number } } })
-const held = Actor.implement(Held)({ methods: { hold: Child.callee(Held.methods.hold, {}), open: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)] } })
+const held = Actor.implement(Held)({ methods: { hold: Method.implement(Held.methods.hold)({}), open: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)] } })
 const W = Actor.define("w76", { methods: { go: {} } })
 const w = Actor.implement(W)({
-  children: {
-    r: Child.one(Child.caller(Held.methods.hold, {
-      children: { l: Child.linked(Child.caller(Held.methods.hold, { on: { start: () => { throw new Error("boom") } } })) },
+  calls: {
+    r: Call.one(Call.handled(Held.methods.hold, {
+      calls: { l: Call.linked(Call.handled(Held.methods.hold, { on: { start: () => { throw new Error("boom") } } })) },
       startWith: { l: () => ({ argument: { n: 1 }, to: Actor.idFor(Held)() }) }
     }))
   },
-  methods: { go: ({ call }) => [call("r", { n: 0 }, Actor.idFor(Held)())] }
+  methods: { go: ({ request }) => [request.r({ n: 0 }, Actor.idFor(Held)())] }
 })
 const adv4 = check("ADV76-4 a root child whose linked child's start crashed does not stay, half begun, holding its request (TestRuntime and memory)", Effect.gen(function* () {
   const rt = new TestRuntime().register(w).register(held)

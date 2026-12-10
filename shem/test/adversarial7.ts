@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -26,11 +26,10 @@ const hang1 = Fn.implement(Hang1)(() => Effect.andThen(Effect.sync(() => { log1.
   .pipe(Effect.onInterrupt(() => Effect.sync(() => { log1.push("interrupted") }))))
 const Parent1 = Actor.define("parent71", { methods: { go: {}, seen: { result: Schema.String } } })
 const parent1 = Actor.implement(Parent1)({
-  state: Schema.String, init: () => "nothing",
-  children: { c: Child.one(Child.caller(Hang1, { on: { start: ({ callee, interrupt }: any) => [interrupt(callee)] } } as never)) },
-  on: { done: { c: ({ input }: any) => ({ state: input.interrupted ? "interrupted" : `done ${JSON.stringify(input)}` }) } },
+  state: Schema.String, calls: { c: Call.one(Call.handled(Hang1, { on: { start: ({ callee, interrupt }: any) => [interrupt(callee)] } } as never)) },
+  on: { start: () => ({ state: "nothing" }), response: { c: ({ response }: any) => ({ state: Exit.hasInterrupts(response) ? "interrupted" : `done ${JSON.stringify(response)}` }) } },
   methods: {
-    go: (({ request }: any) => [request(Hang1)()]) as never,
+    go: (({ request }: any) => [request.c()]) as never,
     seen: (({ state, succeed }: any) => [succeed(state)]) as never
   }
 } as never)
@@ -52,8 +51,8 @@ const hang2 = Fn.implement(Hang2)(() => Effect.never)
 const Svc2 = Actor.define("svc72", { methods: { work: { result: Schema.Number } } })
 const svc2 = Actor.implement(Svc2)({
   methods: {
-    work: Child.callee(Svc2.methods.work, {
-      children: { h: Child.linked(Child.caller(Hang2, { on: { start: ({ callee, interrupt }: any) => [interrupt(callee)] } } as never)) },
+    work: Method.implement(Svc2.methods.work)({
+      calls: { h: Call.linked(Call.handled(Hang2, { on: { start: ({ callee, interrupt }: any) => [interrupt(callee)] } } as never)) },
       startWith: { h: () => undefined }
     } as never)
   }
@@ -69,12 +68,11 @@ const adv72 = check("ADV7-2 a linked child interrupting its own callee ends its 
 // Workspace.ts's `op` does) should be heard by the actor's `ended`.
 const Svc3 = Actor.define("svc73", { methods: { work: {}, seen: { result: Schema.String } } })
 const svc3 = Actor.implement(Svc3)({
-  state: Schema.String, init: () => "nothing",
-  methods: {
-    work: Child.callee(Svc3.methods.work, { on: { start: ({ caller, interrupt }: any) => [interrupt(caller)] } } as never),
+  state: Schema.String, methods: {
+    work: Method.implement(Svc3.methods.work)({ on: { start: ({ caller, interrupt }: any) => [interrupt(caller)] } } as never),
     seen: (({ state, succeed }: any) => [succeed(state)]) as never
   },
-  on: { ended: { work: ({ input }: any) => ({ state: input.interrupted ? "interrupted" : "other" }) } }
+  on: { start: () => ({ state: "nothing" }), ended: { work: ({ outcome }: any) => ({ state: Exit.hasInterrupts(outcome) ? "interrupted" : "other" }) } }
 } as never)
 const adv73 = check("ADV7-3 an invocation interrupting its own caller is heard by ended, as interrupted", Effect.gen(function* () {
   const c = Actor.client(Svc3)()

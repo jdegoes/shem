@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
-import { Actor, Child, Fn, Harness, Http, Idempotency, Model, ShemProvider, Timer, Workspace } from "shem"
+import { Actor, Fn, Harness, Http, Idempotency, Model, ShemProvider, Timer, Workspace, Call, Method } from "shem"
 import { canonicalKey } from "shem/provider"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -24,11 +24,11 @@ const boom = Actor.implement(Boom)({
 const Front = Actor.define("front", { methods: { relay: { result: Schema.Number } } })
 const front = Actor.implement(Front)({
   methods: {
-    relay: Child.callee(Front.methods.relay, {
-      children: { go: Child.one(Boom.methods.go) },
+    relay: Method.implement(Front.methods.relay)({
+      calls: { go: Call.one(Boom.methods.go) },
       on: {
-        start: ({ request }) => [request(Actor.idFor(Boom)()).go()],
-        done: { go: ({ input, succeed }) => [succeed(input.ok ? input.result : input.interrupted ? -1 : -2)] }
+        start: ({ request }) => [request.go(undefined, Actor.idFor(Boom)())],
+        response: { go: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : Exit.hasInterrupts(response) ? -1 : -2)] }
       }
     })
   }
@@ -39,23 +39,22 @@ const Cnt = Actor.define("cnt", {
 })
 const cnt = Actor.implement(Cnt)({
   state: Schema.Number,
-  init: ({ start }) => start,
   methods: {
     add: ({ state, argument }) => ({ state: state + argument.by }),
     get: ({ state, succeed }) => [succeed(state)],
-    feed: Child.callee(Cnt.methods.feed, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, succeed }) => input.value === "." ? [succeed(state)] : { state: state + 1 } }
+    feed: Method.implement(Cnt.methods.feed)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }) => element === "." ? [succeed(state)] : { state: state + 1 } }
     })
-  }
+  },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 const Rec = Actor.define("rec", { make: Schema.Record(Schema.String, Schema.Number), methods: { id: { result: Schema.String } } })
 const rec = Actor.implement(Rec)({ methods: { id: ({ self, succeed }) => [succeed(self.key)] } })
 const T = Actor.define("t", { methods: { tick: { yields: Schema.Number }, wait: { result: Schema.Number }, open: { result: Schema.Number } } })
 const t = Actor.implement(T)({
   methods: {
-    tick: Child.callee(T.methods.tick, { on: { start: ({ emit }) => [emit(1)] } }),   // never ends
-    wait: Child.callee(T.methods.wait, {}),                                           // never ends
+    tick: Method.implement(T.methods.tick)({ on: { start: ({ emit }) => [emit(1)] } }),   // never ends
+    wait: Method.implement(T.methods.wait)({}),                                           // never ends
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.tick).length + Object.keys(serving.wait).length)]
   }
 })
@@ -70,27 +69,26 @@ const quitter = Actor.implement(Quitter)({
 const SelfTicker = Actor.define("selfticker", { make: { every: Schema.Number }, methods: { ticks: { result: Schema.Number } } })
 const selfTicker = Actor.implement(SelfTicker)({
   state: Schema.Struct({ every: Schema.Number, ticks: Schema.Number }),
-  init: ({ every }) => ({ every, ticks: 0 }),
-  children: { wait: Child.one(Timer.Sleep) },
+  calls: { wait: Call.one(Timer.Sleep) },
   on: {
-    start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
-    done: { wait: ({ state, request }) => ({ state: { ...state, ticks: state.ticks + 1 }, do: [request(Timer.Sleep)({ millis: state.every })] }) }
+    start: ({ argument, request }) => { const state = (({ every }) => ({ every, ticks: 0 }))(argument); return { state, do: [request.wait({ millis: state.every })] } },
+    response: { wait: ({ state, request }) => ({ state: { ...state, ticks: state.ticks + 1 }, do: [request.wait({ millis: state.every })] }) }
   },
   methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }
 })
 // ...and its linked children open with it
 const Watched = Actor.define("watched", { methods: { kids: { result: Schema.Array(Schema.String) } } })
 const watched = Actor.implement(Watched)({
-  children: { t: Child.linked(Timer.Sleep) },
+  calls: { t: Call.linked(Timer.Sleep) },
   startWith: { t: () => ({ millis: 60_000 }) },
-  methods: { kids: ({ children, succeed }) => [succeed(Object.keys(children).filter((k) => (children as Record<string, unknown>)[k] !== undefined))] }
+  methods: { kids: ({ calls, succeed }) => [succeed(Object.keys(calls).filter((k) => (calls as Record<string, unknown>)[k] !== undefined))] }
 })
 const Payer = Actor.define("payer", { methods: { pay: { result: Schema.Number } } })
 const payer = Actor.implement(Payer)({
   methods: {
-    pay: Child.callee(Payer.methods.pay, {
-      children: { note: Child.one(Note) },
-      on: { start: ({ request }) => [request(Note)({ text: "pay" })], done: { note: ({ succeed }) => [succeed(1)] } }
+    pay: Method.implement(Payer.methods.pay)({
+      calls: { note: Call.one(Note) },
+      on: { start: ({ request }) => [request.note({ text: "pay" })], response: { note: ({ succeed }) => [succeed(1)] } }
     })
   }
 })

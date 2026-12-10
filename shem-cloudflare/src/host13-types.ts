@@ -2,8 +2,8 @@
 // bundled): holes an adversarial read found (decision 195). Each line marked
 // "rejects a correct program" once failed to compile; each expected error
 // names a wrong program that once compiled.
-import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Schema, Exit } from "effect"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 
 // CF-13a. `ActorTypesCalled` compares called and hosted methods through
@@ -17,11 +17,11 @@ export const hostCallerAndHelperActor = <const N extends `svc.${string}`>(name: 
   const Caller = Actor.define("caller13", { methods: { run: { argument: { id: Actor.idSchema(Svc) }, result: Schema.Number } } })
   const caller = Actor.implement(Caller)({
     methods: {
-      run: Child.callee(Caller.methods.run, {
-        children: { get: Child.one(Svc.methods.get) },
+      run: Method.implement(Caller.methods.run)({
+        calls: { get: Call.one(Svc.methods.get) },
         on: {
-          start: ({ state, request }) => [request(state.id).get()],
-          done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ argument: state, request }) => [request.get(undefined, state.id)],
+          response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }
@@ -41,11 +41,11 @@ const makerOf = <const N extends string>(name: N) => {
   const Maker = Actor.define("maker13", { methods: { run: { result: Schema.Number } } })
   const maker = Actor.implement(Maker)({
     methods: {
-      run: Child.callee(Maker.methods.run, {
-        children: { make: Child.one(Actor.create(Svc)) },
+      run: Method.implement(Maker.methods.run)({
+        calls: { make: Call.one(Actor.create(Svc)) },
         on: {
-          start: ({ call }) => [call("make")],
-          done: { make: ({ input, succeed }) => input.ok ? [succeed(1)] : [] }
+          start: ({ request }) => [request.make()],
+          response: { make: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(1)] : [] }
         }
       })
     }
@@ -74,11 +74,11 @@ declare const Get: Actor.Method<GetSig>
 const Caller13 = Actor.define("caller13c", { methods: { run: { argument: { id: Actor.idSchema(Svc13) }, result: Schema.Number } } })
 const callerOfHandWritten = Actor.implement(Caller13)({
   methods: {
-    run: Child.callee(Caller13.methods.run, {
-      children: { get: Child.one(Get) },
+    run: Method.implement(Caller13.methods.run)({
+      calls: { get: Call.one(Get) },
       on: {
-        start: ({ state, request }) => [request(state.id).get()],
-        done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+        start: ({ argument: state, request }) => [request.get(undefined, state.id)],
+        response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
       }
     })
   }

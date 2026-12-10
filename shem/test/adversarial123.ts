@@ -19,17 +19,17 @@ const check = (name: string, body: () => Promise<void>) => body().then(
 
 const Note = Actor.define("adv123note", { make: { r: Schema.String }, methods: { note: { argument: { n: Schema.Number } }, get: { result: Schema.Number } } })
 const note = Actor.implement(Note)({
-  state: Schema.Number, init: () => 0,
-  methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 })
 const Poker = Actor.define("adv123poker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()] }
+  methods: { poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })] }
 })
 const Counter = Actor.define("adv123counter", { make: { r: Schema.String }, methods: { add: { argument: { by: Schema.Number }, result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: () => 0,
-  methods: { add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }) }
+  state: Schema.Number, methods: { add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }) },
+  on: { start: () => ({ state: 0 }) }
 })
 
 /** Two providers over one SQLite store, one after the other: `first` on the first, which then stops; `then` on the next. */

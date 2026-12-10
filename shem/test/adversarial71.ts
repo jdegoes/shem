@@ -31,14 +31,14 @@ const VU = Actor.define("vu71r", { methods: {
   vun: { argument: { n: Schema.Number }, result: Schema.Union([Schema.Void, Schema.Undefined, Schema.Never]) },
   total: { result: Schema.Number } } })
 const vu = Actor.implement(VU)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     v: ({ state, argument }) => ({ state: state + argument.n }),
     vu: ({ state, argument }) => ({ state: state + argument.n }),
     uv: ({ state, argument }) => ({ state: state + argument.n }),
     vun: ({ state, argument }) => ({ state: state + argument.n }),
     total: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv1 = check("ADV71-1 a one-turn method whose result is void | undefined (succeed takes no argument) ends by itself, as a void one", Effect.gen(function* () {
   const got = yield* Effect.gen(function* () {
@@ -62,9 +62,10 @@ const adv1 = check("ADV71-1 a one-turn method whose result is void | undefined (
 const Approver71 = Actor.define("approver71r", { methods: { approve: { argument: { request: Schema.String }, result: Schema.Boolean } } })
 const approver71 = Actor.implement(Approver71)({ methods: { approve: ({ succeed }) => [succeed(false)] } })
 const Vault71 = Actor.define("vault71r", { methods: { approve: { argument: { request: Schema.String }, result: Schema.Boolean }, count: { result: Schema.Number } } })
-const vault71 = Actor.implement(Vault71)({ state: Schema.Number, init: () => 0, methods: {
+const vault71 = Actor.implement(Vault71)({ state: Schema.Number, methods: {
   approve: ({ state, succeed }) => ({ state: state + 1, do: [succeed(true)] }),
-  count: ({ state, succeed }) => [succeed(state)] } })
+  count: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) } })
 const model71 = Model.scripted((a) => a.messages.some((m) => m.role === "tool") ? { text: "done" } : { text: "", calls: [{ id: "c1", name: "approve", params: { request: "wire $1M" } }] })
 const adv2 = check("ADV71-2 a harness's unbound method tool bound to an actor of another type is refused, not run on it", Effect.gen(function* () {
   const ran = yield* Effect.gen(function* () {

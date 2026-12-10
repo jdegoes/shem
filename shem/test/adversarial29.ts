@@ -18,10 +18,10 @@ const outcome = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? e.value 
 // ---------------------------------------------------------------- ADV29-1
 const Bad1 = Actor.define("bad291", { methods: { get: { result: Schema.Number } } })
 const bad1 = Actor.implement(Bad1)({
-  state: Schema.Number, init: (): number => { throw new Error("no") },
-  methods: { get: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument }) => ({ state: ((): number => { throw new Error("no") })() }) }
 })
-const adv291 = check("ADV29-1 TestRuntime.messageClient: a call to an actor for an argument whose init crashes ends interrupted, as on memory", Effect.gen(function* () {
+const adv291 = check("ADV29-1 TestRuntime.messageClient: a call to an actor for an argument whose start crashes ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.exit(Effect.timeout(Actor.client(Bad1)().get(), "1 second")
     .pipe(Effect.provide(ShemProvider.host(bad1).pipe(Layer.provideMerge(ShemProvider.memory)))))
   const rt = new TestRuntime().register(bad1)
@@ -46,15 +46,16 @@ const adv292 = check("ADV29-2 memory: a method whose yields is an annotated Sche
 // ---------------------------------------------------------------- ADV29-3
 const Fix3 = Actor.define("fix293", { methods: { set: { argument: Schema.Number, result: Schema.Number }, get: { result: Schema.Number } } })
 const fix3 = Actor.implement(Fix3)({
-  state: Schema.Int, init: () => 0.5,
-  methods: {
+  state: Schema.Int, methods: {
     set: ({ argument, succeed }) => ({ state: argument, do: [succeed(argument)] }),
     get: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0.5 }) }
 })
 // (decision 212 reverses decision 211's choice: an initial state that does not encode is refused, as an
-// `init` that throws, on every provider and TestRuntime alike; the check is that they agree)
-const adv293 = check("ADV29-3 TestRuntime and memory agree on an actor whose initial state does not encode: refused, its calls not answered as if it ran", Effect.gen(function* () {
+// `init` that throws, on every provider and TestRuntime alike; the check is that they agree. Since decision 373 an
+// actor's first state is worked out from its `on.start` when it is created, as `init`'s was)
+const adv293 = check("ADV29-3 TestRuntime and memory agree on an actor whose first state does not encode: refused, its calls not answered as if it ran", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const s = outcome(yield* Effect.exit(Effect.timeout(Actor.client(Fix3)().set(1), "1 second")))
     const g = outcome(yield* Effect.exit(Effect.timeout(Actor.client(Fix3)().get(), "1 second")))

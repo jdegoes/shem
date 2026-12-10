@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Http, Idempotency, Model, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Idempotency, Model, ShemProvider, Timer, Call, Method, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -25,21 +25,20 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // and the memory provider starts a second actor for the same input.
 const Counter1 = Actor.define("counter81", { make: { start: Schema.Number, tag: Schema.String }, methods: { add: {}, value: { result: Schema.Number } } })
 const counter1 = Actor.implement(Counter1)({
-  state: Schema.Number, init: ({ start }) => start,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, succeed }) => ({ state: state + 1, do: [succeed()] }),
     value: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 const Fwd1 = Actor.define("fwd81", { methods: { poke: { argument: { target: Actor.idSchema(Counter1) } } } })
 const fwd1 = Actor.implement(Fwd1)({
   methods: {
-    poke: Child.callee(Fwd1.methods.poke, {
-      state: Schema.Struct({ target: Actor.idSchema(Counter1) }), init: (a: { target: unknown }) => a,
-      children: { add: Child.one(Counter1.methods.add) },
+    poke: Method.implement(Fwd1.methods.poke)({
+      state: Schema.Struct({ target: Actor.idSchema(Counter1) }), calls: { add: Call.one(Counter1.methods.add) },
       on: {
-        start: ({ state, request }: any) => [request(state.target).add()],
-        done: { add: ({ succeed }: any) => [succeed()] }
+        start: ({ argument, request }: any) => ({ state: argument, do: [request.add(undefined, argument.target)] }),
+        response: { add: ({ succeed }: any) => [succeed()] }
       }
     } as never)
   }
@@ -67,16 +66,14 @@ const adv81 = check("ADV8-1 an id passed in an argument reaches the actor its in
 const Svc2 = Actor.define("svc82", { methods: { work: { result: Schema.Number }, seen: { result: Schema.String } } })
 const HandleArg2 = Schema.Struct({ h: Fn.incomingSchema(Svc2.methods.work) })
 const svc2 = Actor.implement(Svc2)({
-  state: Schema.String, init: () => "nothing",
-  methods: {
-    work: Child.callee(Svc2.methods.work, {
-      children: { m: Child.modes({ deciding: Child.mode({ argument: HandleArg2, state: HandleArg2, init: (a: { h: unknown }) => a,
-        on: { start: ({ state, succeedFor }: any) => [succeedFor(state.h, 42)] } } as never) }) },
-      on: { start: ({ caller, enter }: any) => [enter("m", "deciding", { h: caller })] }
+  state: Schema.String, methods: {
+    work: Method.implement(Svc2.methods.work)({
+      modes: { deciding: Mode.make({ argument: HandleArg2, state: HandleArg2, on: { start: ({ argument, succeedFor }: any) => ({ state: argument, do: [succeedFor(argument.h, 42)] }) } } as never) },
+      on: { start: ({ caller, enter }: any) => [enter("deciding", { h: caller })] }
     } as never),
     seen: (({ state, succeed }: any) => [succeed(state)]) as never
   },
-  on: { ended: { work: ({ input }: any) => ({ state: input.ok ? `ended ${input.result}` : "ended, not ok" }) } }
+  on: { start: () => ({ state: "nothing" }), ended: { work: ({ outcome }: any) => ({ state: Exit.isSuccess(outcome) ? `ended ${outcome.value}` : "ended, not ok" }) } }
 } as never)
 const adv82 = check("ADV8-2 an invocation ended by a node inside it is heard by ended", Effect.gen(function* () {
   const c = Actor.client(Svc2)()
@@ -94,9 +91,8 @@ const adv82 = check("ADV8-2 an invocation ended by a node inside it is heard by 
 // process arms it at `null - Date.now()`: it fires at once.
 const Waiter3 = Actor.define("waiter83", { methods: { woke: { result: Schema.Boolean } } })
 const waiter3 = Actor.implement(Waiter3)({
-  state: Schema.Boolean, init: () => false,
-  children: { t: Child.one(Timer.Sleep) },
-  on: { start: ({ request }) => [request(Timer.Sleep)({ millis: Infinity })], done: { t: () => ({ state: true }) } },
+  state: Schema.Boolean, calls: { t: Call.one(Timer.Sleep) },
+  on: { start: ({ argument, request }) => { const state = (() => false)(); return { state, do: [request.t({ millis: Infinity })] } }, response: { t: () => ({ state: true }) } },
   methods: { woke: ({ state, succeed }) => [succeed(state)] }
 })
 const adv83 = check("ADV8-3 a sleep that never ends does not end after a restart", Effect.gen(function* () {
@@ -171,8 +167,8 @@ const adv85 = check("ADV8-5 a tool call is answered whatever id the model gives 
 const log6: Array<string> = []
 const Svc6 = Actor.define("svc86", { methods: { wait: {} } })
 const svc6 = Actor.implement(Svc6)({
-  methods: { wait: Child.callee(Svc6.methods.wait, {
-    on: { start: () => { log6.push("started"); return [] }, stopping: () => { log6.push("stopped"); return [] } }
+  methods: { wait: Method.implement(Svc6.methods.wait)({
+    on: { start: () => { log6.push("started"); return [] }, stop: () => { log6.push("stopped"); return [] } }
   } as never) }
 } as never)
 const adv86 = check("ADV8-6 an HTTP client that went away before its invocation started interrupts it", Effect.gen(function* () {

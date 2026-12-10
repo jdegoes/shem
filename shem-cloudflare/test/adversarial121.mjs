@@ -1,6 +1,6 @@
 // Adversarial checks for the Cloudflare provider, pass 121, on Miniflare (as test/adversarial118.mjs). No finding: these
 // check that the run time decision 313 left (literal children keys only) answers on Cloudflare as on memory
-// (shem/test/adversarial121.ts): modes, linked children under a key that reads as a number, a Child.many fan-out with
+// (shem/test/adversarial121.ts): modes, linked children under a key that reads as a number, a Call.many fan-out with
 // one request interrupted, a call to a busy slot or key replacing the request there (now documented), and receiving
 // requests across actors (elements sent, an interrupt, a fan-out, elements sent after a timer). Each prints
 // `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -11,22 +11,22 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Schema } from "effect"
-import { Actor, Child, Fn, Timer } from "shem"
+import { Effect, Schema, Exit } from "effect"
+import { Actor, Fn, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
-const outcome = (input: { readonly ok: boolean; readonly result?: unknown; readonly interrupted?: boolean }) =>
-  input.ok ? \`ok \${String(input.result)}\` : input.interrupted ? "interrupted" : "failed"
+const outcome = (response: Exit.Exit<unknown, unknown>) =>
+  Exit.isSuccess(response) ? \`ok \${String(response.value)}\` : Exit.hasInterrupts(response) ? "interrupted" : "failed"
 const F1 = Fn.define("adv121ff", { argument: Schema.Number, result: Schema.Number })
 const f1 = Fn.implement(F1)((n) => Effect.succeed(n + 1))
 const Hold = Actor.define("adv121fhold", { make: { run: Schema.Number }, methods: { wait: { argument: { ms: Schema.Number }, result: Schema.String }, count: { result: Schema.String } } })
 const hold = Actor.implement(Hold)({
-  state: Schema.Struct({ heard: Schema.Number, ended: Schema.Number }), init: () => ({ heard: 0, ended: 0 }),
-  on: { ended: { wait: ({ state, input }) => ({ state: input.ok ? { ...state, ended: state.ended + 1 } : { ...state, heard: state.heard + 1 } }) } },
+  state: Schema.Struct({ heard: Schema.Number, ended: Schema.Number }),
+  on: { start: () => ({ state: { heard: 0, ended: 0 } }), ended: { wait: ({ state, outcome }) => ({ state: Exit.isSuccess(outcome) ? { ...state, ended: state.ended + 1 } : { ...state, heard: state.heard + 1 } }) } },
   methods: {
-    wait: Child.callee(Hold.methods.wait, {
-      state: Schema.Number, init: ({ ms }) => ms,
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("ended")] } }
+    wait: Method.implement(Hold.methods.wait)({
+      state: Schema.Number,
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument, request }) => { const state = (({ ms }) => ms)(argument); return { state, do: [request.t({ millis: state })] } }, response: { t: ({ succeed }) => [succeed("ended")] } }
     }),
     count: ({ state, succeed }) => [succeed(\`heard=\${state.heard} ended=\${state.ended}\`)]
   }
@@ -34,20 +34,20 @@ const hold = Actor.implement(Hold)({
 const B2 = Actor.define("adv121fbusy", { methods: { one: { argument: { run: Schema.Number }, result: Schema.String }, many: { argument: { run: Schema.Number }, result: Schema.String } } })
 const b2 = Actor.implement(B2)({
   methods: {
-    one: Child.callee(B2.methods.one, {
-      state: Schema.Number, init: ({ run }) => run,
-      children: { o: Child.one(Hold.methods.wait), t: Child.one(Timer.Sleep) },
+    one: Method.implement(B2.methods.one)({
+      state: Schema.Number,
+      calls: { o: Call.one(Hold.methods.wait), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("o", { ms: 400 }, Actor.idFor(Hold)({ run: state })), call("t", { millis: 100 })],
-        done: { t: ({ state, call }) => [call("o", { ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }))], o: ({ input, succeed }) => [succeed(outcome(input))] }
+        start: ({ argument, request }) => { const state = (({ run }) => run)(argument); return { state, do: [request.o({ ms: 400 }, Actor.idFor(Hold)({ run: state })), request.t({ millis: 100 })] } },
+        response: { t: ({ state, request }) => [request.o({ ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }))], o: ({ response, succeed }) => [succeed(outcome(response))] }
       }
     }),
-    many: Child.callee(B2.methods.many, {
-      state: Schema.Number, init: ({ run }) => run,
-      children: { m: Child.many(Hold.methods.wait), t: Child.one(Timer.Sleep) },
+    many: Method.implement(B2.methods.many)({
+      state: Schema.Number,
+      calls: { m: Call.many(Hold.methods.wait), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("m", { ms: 400 }, Actor.idFor(Hold)({ run: state }), { key: "a" }), call("t", { millis: 100 })],
-        done: { t: ({ state, call }) => [call("m", { ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }), { key: "a" })], m: ({ input, succeed }) => [succeed(\`\${input.key} \${outcome(input)}\`)] }
+        start: ({ argument, request }) => { const state = (({ run }) => run)(argument); return { state, do: [request.m({ ms: 400 }, Actor.idFor(Hold)({ run: state }), { key: "a" }), request.t({ millis: 100 })] } },
+        response: { t: ({ state, request }) => [request.m({ ms: 100 }, Actor.idFor(Hold)({ run: state + 1 }), { key: "a" })], m: ({ response, key, succeed }) => [succeed(\`\${key} \${outcome(response)}\`)] }
       }
     })
   }
@@ -59,39 +59,41 @@ const Mo = Actor.define("adv121fmo", { methods: {
 } })
 const mo = Actor.implement(Mo)({
   methods: {
-    modes: Child.callee(Mo.methods.modes, {
-      state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }), init: ({ run }) => ({ run, log: [] }),
-      children: { m: Child.modes({ idle: Schema.Struct({ n: Schema.Number }), slow: Hold.methods.wait, "0": F1 }), t: Child.one(Timer.Sleep) },
+    modes: Method.implement(Mo.methods.modes)({
+      state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }),
+      calls: { t: Call.one(Timer.Sleep) },
+  modes: { idle: Schema.Struct({ n: Schema.Number }), slow: Hold.methods.wait, "0": F1 },
       on: {
-        start: ({ state, enter, call }) => [enter("m", "slow", { ms: 60000 }, Actor.idFor(Hold)({ run: state.run })), call("t", { millis: 300 })],
-        done: {
-          t: ({ state, enter }) => ({ state: { ...state, log: [...state.log, "t"] }, do: [enter("m", "0", 21)] }),
-          m: ({ state, input, enter, succeed }) => ({ state: { ...state, log: [...state.log, \`m:\${outcome(input)}\`] }, do: [enter("m", "idle", { n: 1 }), succeed([...state.log, \`m:\${outcome(input)}\`].join(" "))] })
+        start: ({ argument, enter, request }) => { const state = (({ run }) => ({ run, log: [] }))(argument); return { state, do: [enter("slow", { ms: 60000 }, Actor.idFor(Hold)({ run: state.run })), request.t({ millis: 300 })] } },
+        response: {
+          t: ({ state, enter }) => ({ state: { ...state, log: [...state.log, "t"] }, do: [enter("0", 21)] }),
+          slow: ({ state, response, enter, succeed }) => ({ state: { ...state, log: [...state.log, \`m:\${outcome(response)}\`] }, do: [enter("idle", { n: 1 }), succeed([...state.log, \`m:\${outcome(response)}\`].join(" "))] }),
+      "0": ({ state, response, enter, succeed }) => ({ state: { ...state, log: [...state.log, \`m:\${outcome(response)}\`] }, do: [enter("idle", { n: 1 }), succeed([...state.log, \`m:\${outcome(response)}\`].join(" "))] })
         }
       }
     }),
-    linked: Child.callee(Mo.methods.linked, {
-      state: Schema.Struct({ run: Schema.Number, ms: Schema.Number, parentMs: Schema.Number }), init: (a) => a,
-      children: { "1": Child.linked(Hold.methods.wait), t: Child.one(Timer.Sleep) },
-      startWith: { "1": (s) => ({ to: Actor.idFor(Hold)({ run: s.run }), argument: { ms: s.ms } }) },
+    linked: Method.implement(Mo.methods.linked)({
+      state: Schema.Struct({ run: Schema.Number, ms: Schema.Number, parentMs: Schema.Number }),
+      calls: { "1": Call.linked(Hold.methods.wait), t: Call.one(Timer.Sleep) },
+      startWith: { "1": (argument) => ((s) => ({ to: Actor.idFor(Hold)({ run: s.run }), argument: { ms: s.ms } }))(((a) => a)(argument)) },
       on: {
-        start: ({ state, call }) => [call("t", { millis: state.parentMs })],
-        done: { t: ({ succeed }) => [succeed("parent timer")] },
-        stopping: ({ input, succeed }) => input.reason.kind === "child" ? [succeed("linked child ended")] : []
+        start: ({ argument, request }) => { const state = ((a) => a)(argument); return { state, do: [request.t({ millis: state.parentMs })] } },
+        response: { t: ({ succeed }) => [succeed("parent timer")] },
+        stop: ({ reason, succeed }) => reason.kind === "child" ? [succeed("linked child ended")] : []
       }
     }),
-    fan: Child.callee(Mo.methods.fan, {
-      state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }), init: ({ run }) => ({ run, log: [] }),
-      children: { many: Child.many(Hold.methods.wait), t: Child.one(Timer.Sleep) },
+    fan: Method.implement(Mo.methods.fan)({
+      state: Schema.Struct({ run: Schema.Number, log: Schema.Array(Schema.String) }),
+      calls: { many: Call.many(Hold.methods.wait), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [
-          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => call("many", { ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.idFor(Hold)({ run: state.run * 10 + i }), { key: \`k\${i}\` })),
-          call("t", { millis: 1000 })
-        ],
-        done: {
-          many: ({ state, input }) => ({ state: { ...state, log: [...state.log, \`\${input.key}:\${outcome(input)}\`] } }),
-          t: ({ state, children, interrupt, succeed }) => {
-            const open = Object.values(children.many).flatMap((h) => h === undefined ? [] : [h])
+        start: ({ argument, request }) => { const state = (({ run }) => ({ run, log: [] }))(argument); return { state, do: [
+          ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => request.many({ ms: i === 3 ? 60000 : 50 + i * 20 }, Actor.idFor(Hold)({ run: state.run * 10 + i }), { key: \`k\${i}\` })),
+          request.t({ millis: 1000 })
+        ] } },
+        response: {
+          many: ({ state, response, key }) => ({ state: { ...state, log: [...state.log, \`\${key}:\${outcome(response)}\`] } }),
+          t: ({ state, calls, interrupt, succeed }) => {
+            const open = Object.values(calls.many).flatMap((h) => h === undefined ? [] : [h])
             return [...open.map((h) => interrupt(h)), succeed(\`\${[...state.log].sort().join(",")} open=\${open.length}\`)]
           }
         }
@@ -105,15 +107,14 @@ const Rcv = Actor.define("adv121frcv", { make: { run: Schema.Number }, methods: 
   count: { result: Schema.String }
 } })
 const rcv = Actor.implement(Rcv)({
-  state: Schema.Struct({ heard: Schema.Number, ended: Schema.Number }), init: () => ({ heard: 0, ended: 0 }),
-  on: { ended: { take: ({ state, input }) => ({ state: input.ok ? { ...state, ended: state.ended + 1 } : { ...state, heard: state.heard + 1 } }) } },
+  state: Schema.Struct({ heard: Schema.Number, ended: Schema.Number }),
+  on: { start: () => ({ state: { heard: 0, ended: 0 } }), ended: { take: ({ state, outcome }) => ({ state: Exit.isSuccess(outcome) ? { ...state, ended: state.ended + 1 } : { ...state, heard: state.heard + 1 } }) } },
   methods: {
-    take: Child.callee(Rcv.methods.take, {
+    take: Method.implement(Rcv.methods.take)({
       state: Schema.Struct({ need: Schema.Number, got: Schema.Number, sum: Schema.Number }),
-      init: ({ n }) => ({ need: n, got: 0, sum: 0 }),
-      on: {
-        received: ({ state, input, succeed }) => {
-          const s = { ...state, got: state.got + 1, sum: state.sum + input.value }
+      on: { start: ({ argument: { n } }) => ({ state: { need: n, got: 0, sum: 0 } }),
+        received: ({ state, element, succeed }) => {
+          const s = { ...state, got: state.got + 1, sum: state.sum + element }
           return s.got >= s.need ? { state: s, do: [succeed(\`sum=\${s.sum} got=\${s.got}\`)] } : { state: s }
         }
       }
@@ -121,7 +122,7 @@ const rcv = Actor.implement(Rcv)({
     count: ({ state, succeed }) => [succeed(\`heard=\${state.heard} ended=\${state.ended}\`)]
   }
 })
-const sender = Child.caller(Rcv.methods.take, { on: { start: ({ callee, send }) => [send(callee, 1), send(callee, 2), send(callee, 3)] } })
+const sender = Call.handled(Rcv.methods.take, { on: { start: ({ callee, send }) => [send(callee, 1), send(callee, 2), send(callee, 3)] } })
 /** A caller: \`send\` sends 3 elements to one callee; \`interrupt\` sends 3 to one awaiting 4, then interrupts it;
  *  \`many\` fans out 5 such requests to 5 callees, one of them awaiting 4, which it interrupts after 1.5 s. */
 const Snd = Actor.define("adv121fsnd", { make: { run: Schema.Number }, methods: {
@@ -130,47 +131,46 @@ const Snd = Actor.define("adv121fsnd", { make: { run: Schema.Number }, methods: 
   many: { argument: { run: Schema.Number }, result: Schema.String },
   slow: { argument: { run: Schema.Number }, result: Schema.String }
 } })
-const slowSender = Child.caller(Rcv.methods.take, {
-  children: { t: Child.one(Timer.Sleep) },
-  on: { start: ({ callee, send, call }) => [send(callee, 1), call("t", { millis: 4000 })], done: { t: ({ callee, send }) => [send(callee, 2), send(callee, 3)] } }
+const slowSender = Call.handled(Rcv.methods.take, {
+  calls: { t: Call.one(Timer.Sleep) },
+  on: { start: ({ callee, send, request }) => [send(callee, 1), request.t({ millis: 4000 })], response: { t: ({ callee, send }) => [send(callee, 2), send(callee, 3)] } }
 })
 const snd = Actor.implement(Snd)({
   methods: {
-    send: Child.callee(Snd.methods.send, {
-      children: { r: Child.one(sender) },
-      on: { start: ({ state, call }) => [call("r", { n: 3 }, Actor.idFor(Rcv)({ run: state.run }))], done: { r: ({ input, succeed }) => [succeed(outcome(input))] } }
+    send: Method.implement(Snd.methods.send)({
+      calls: { r: Call.one(sender) },
+      on: { start: ({ argument: state, request }) => [request.r({ n: 3 }, Actor.idFor(Rcv)({ run: state.run }))], response: { r: ({ response, succeed }) => [succeed(outcome(response))] } }
     }),
-    interrupt: Child.callee(Snd.methods.interrupt, {
-      children: { r: Child.one(sender), t: Child.one(Timer.Sleep) },
+    interrupt: Method.implement(Snd.methods.interrupt)({
+      calls: { r: Call.one(sender), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("r", { n: 4 }, Actor.idFor(Rcv)({ run: state.run })), call("t", { millis: 1500 })],
-        done: {
-          r: ({ input, succeed }) => [succeed(\`r ended first: \${outcome(input)}\`)],
-          t: ({ children, interrupt, succeed }) => children.r ? [interrupt(children.r), succeed("interrupted it")] : [succeed("no r")]
+        start: ({ argument: state, request }) => [request.r({ n: 4 }, Actor.idFor(Rcv)({ run: state.run })), request.t({ millis: 1500 })],
+        response: {
+          r: ({ response, succeed }) => [succeed(\`r ended first: \${outcome(response)}\`)],
+          t: ({ calls, interrupt, succeed }) => calls.r ? [interrupt(calls.r), succeed("interrupted it")] : [succeed("no r")]
         }
       }
     }),
-    slow: Child.callee(Snd.methods.slow, {
-      children: { r: Child.one(slowSender) },
-      on: { start: ({ state, call }) => [call("r", { n: 3 }, Actor.idFor(Rcv)({ run: state.run }))], done: { r: ({ input, succeed }) => [succeed(outcome(input))] } }
+    slow: Method.implement(Snd.methods.slow)({
+      calls: { r: Call.one(slowSender) },
+      on: { start: ({ argument: state, request }) => [request.r({ n: 3 }, Actor.idFor(Rcv)({ run: state.run }))], response: { r: ({ response, succeed }) => [succeed(outcome(response))] } }
     }),
-    many: Child.callee(Snd.methods.many, {
+    many: Method.implement(Snd.methods.many)({
       state: Schema.Struct({ run: Schema.Number, heard: Schema.Array(Schema.String) }),
-      init: ({ run }) => ({ run, heard: [] }),
-      children: { m: Child.many(sender), t: Child.one(Timer.Sleep) },
+      calls: { m: Call.many(sender), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [
-          ...[1, 2, 3, 4].map((i) => call("m", { n: 3 }, Actor.idFor(Rcv)({ run: state.run * 10 + i }), { key: \`k\${i}\` })),
-          call("m", { n: 4 }, Actor.idFor(Rcv)({ run: state.run * 10 + 5 }), { key: "stuck" }),
-          call("t", { millis: 1500 })
-        ],
-        done: {
-          m: ({ state, input, succeed }) => {
-            const heard = [...state.heard, \`\${input.key}:\${outcome(input)}\`]
+        start: ({ argument, request }) => { const state = (({ run }) => ({ run, heard: [] }))(argument); return { state, do: [
+          ...[1, 2, 3, 4].map((i) => request.m({ n: 3 }, Actor.idFor(Rcv)({ run: state.run * 10 + i }), { key: \`k\${i}\` })),
+          request.m({ n: 4 }, Actor.idFor(Rcv)({ run: state.run * 10 + 5 }), { key: "stuck" }),
+          request.t({ millis: 1500 })
+        ] } },
+        response: {
+          m: ({ state, response, key, succeed }) => {
+            const heard = [...state.heard, \`\${key}:\${outcome(response)}\`]
             return heard.length >= 5 ? { state: { ...state, heard }, do: [succeed(heard.sort().join(","))] } : { state: { ...state, heard } }
           },
-          t: ({ state, children, interrupt, succeed }) => {
-            const stuck = Object.values(children.m).filter((h) => h !== undefined)
+          t: ({ state, calls, interrupt, succeed }) => {
+            const stuck = Object.values(calls.m).filter((h) => h !== undefined)
             const heard = [...state.heard, \`t:\${stuck.length} open\`]
             return { state: { ...state, heard }, do: [...stuck.map((h) => interrupt(h)), ...(heard.length >= 5 ? [succeed(heard.sort().join(","))] : [])] }
           }

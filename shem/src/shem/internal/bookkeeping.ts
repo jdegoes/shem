@@ -16,7 +16,7 @@
  * then. A compaction that starts before that turn summarizes the history without that list's tail (`summarized`),
  * so the list is its own too.
  */
-import { Schema } from "effect"
+import { Exit, Schema } from "effect"
 import * as Model from "../Model.js"
 
 /** The fields of a harness root's state that keep its steering and compactions (every new field optional, and the
@@ -69,6 +69,9 @@ export interface Took {
 }
 /** How an invocation of the root ended (`ended`): with its result, or not. */
 export type Outcome<A> = { readonly ok: true; readonly key: string; readonly result: A } | { readonly ok: false; readonly key: string }
+/** An `on.ended` handler's call and outcome, as the bookkeeping reads them. */
+export const outcomeOf = <A>(key: string, outcome: Exit.Exit<A, unknown>): Outcome<A> =>
+  Exit.isSuccess(outcome) ? { ok: true, key, result: outcome.value } : { ok: false, key }
 
 /** Where a starting prompt begins reading steering: past what other open prompts were given (theirs), else at
  *  the start (once no prompt is open, only steering no step took is left; an old state's `taken`, until migrated). */

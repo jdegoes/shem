@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -25,12 +25,10 @@ const Ping = Fn.define("adv47.ping", { argument: { n: Schema.Number } })
 const Kick = Fn.define("adv47.kick", {})
 const Shift = Actor.define("adv47shift", { methods: { go: {} } })
 const shift = Actor.implement(Shift)({
-  children: {
-    a: Child.one(Child.caller(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
-    m: Child.modes({ r: Ping, y: Schema.Number } as never)
-  },
-  methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "r", { n: 1 })] },
-  on: { yielded: { a: ({ enter, input }: any) => [enter("m", "y", input.value)] } }
+  calls: { a: Call.one(Call.handled(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)) },
+  modes: { r: Ping, y: Schema.Number } as never,
+  methods: { go: ({ request, enter }: any) => [request.a(undefined), enter("r", { n: 1 })] },
+  on: { emitted: { a: ({ enter, element }: any) => [enter("y", element)] } }
 } as never)
 const adv1 = check("ADV47-1 a request mode replaced by another mode before it opens (a later turn of the same processing) is not sent (TestRuntime and memory)", Effect.gen(function* () {
   const pings: Array<number> = []
@@ -59,23 +57,20 @@ const adv1 = check("ADV47-1 a request mode replaced by another mode before it op
 // TestRuntime B starts, and its own start runs (it pings).
 const Woken = Actor.define("adv47woken", { methods: { hello: {} } })
 const woken = Actor.implement(Woken)({
-  on: { start: ({ request }: any) => [request(Ping)({ n: 9 }).trigger()] },
-  children: { p: Child.one(Ping) },
+  on: { start: ({ request, trigger }: any) => [trigger(Ping)({ n: 9 })] },
+  calls: { p: Call.one(Ping) },
   methods: { hello: () => [] }
 } as never)
-const X = Child.mode({
-  argument: Schema.Number, state: Schema.Number, init: (n: number) => n,
-  children: { r: Child.one(Woken.methods.hello) },
-  on: { start: ({ request }: any) => [request(Actor.idFor(Woken)()).hello()] }
+const X = Mode.make({
+  argument: Schema.Number, state: Schema.Number, calls: { r: Call.one(Woken.methods.hello) },
+  on: { start: ({ argument, request }: any) => ({ state: argument, do: [request.r(undefined, Actor.idFor(Woken)())] }) }
 } as never)
 const Waker = Actor.define("adv47waker", { methods: { go: {} } })
 const waker = Actor.implement(Waker)({
-  children: {
-    a: Child.one(Child.caller(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
-    m: Child.modes({ x: X, y: Schema.Number } as never)
-  },
-  methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "x", 1)] },
-  on: { yielded: { a: ({ enter, input }: any) => [enter("m", "y", input.value)] } }
+  calls: { a: Call.one(Call.handled(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)) },
+  modes: { x: X, y: Schema.Number } as never,
+  methods: { go: ({ request, enter }: any) => [request.a(undefined), enter("x", 1)] },
+  on: { emitted: { a: ({ enter, element }: any) => [enter("y", element)] } }
 } as never)
 const adv2 = check("ADV47-2 TestRuntime: a request never sent (its maker removed before it opens) does not start its callee for an argument, as on memory", Effect.gen(function* () {
   const pings: Array<number> = []

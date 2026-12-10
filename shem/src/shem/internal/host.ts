@@ -27,7 +27,7 @@ import type { ActorId } from "./actor.js"
 import { showId, argumentOf } from "./actor.js"
 import type { Exit } from "./function.js"
 import type { ActorIn, Engine, NodeState, Path, Request } from "./engine.js"
-import { childOf, engine, get } from "./engine.js"
+import { childOf, engine, freshNode, get } from "./engine.js"
 import type { AnyMessage } from "./forms.js"
 import type { AnyDef } from "./node.js"
 import type { ActorDefinitionBase } from "./actor.js"
@@ -122,7 +122,7 @@ export class ActorHost {
       this.turn = snapshot.turn
     } else {
       // not started yet: `begin` opens its linked children and runs its Start
-      this.state = { state: (impl.init ? impl.init(argument as never) : null), started: false, children: {} }
+      this.state = freshNode(impl, argument)
       // an initial state that does not encode is refused here, as an `init` that throws: the actor does not
       // start, and its callers hear interruption, on every provider (a host must always be able to snapshot)
       this.engine.snapshot(this.state)

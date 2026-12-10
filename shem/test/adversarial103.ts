@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
-import { Actor, Child, Http, ShemProvider, Timer, Workspace } from "../src/shem/index.js"
+import { Actor, Http, ShemProvider, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 
@@ -24,8 +24,8 @@ const busy = (ms: number) => { const until = Date.now() + ms; while (Date.now() 
 
 const Mark = Actor.define("adv103mark", { make: { i: Schema.Number }, methods: { mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const mark = Actor.implement(Mark)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 
 // ---------------------------------------------------------------- ADV103-1
@@ -117,15 +117,14 @@ const adv4 = Effect.gen(function* () {
 type StoreService = ShemProvider.Store["Service"]
 const Napper = Actor.define("adv103nap", { methods: { go: { result: Schema.String }, log: { result: Schema.Array(Schema.String) } } })
 const napper = Actor.implement(Napper)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: {
-    go: Child.callee(Napper.methods.go, {
-      children: { z: Child.one(Timer.Sleep) },
-      on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 20 })], done: { z: ({ succeed }) => [succeed("slept")] } }
+  state: Schema.Array(Schema.String), methods: {
+    go: Method.implement(Napper.methods.go)({
+      calls: { z: Call.one(Timer.Sleep) },
+      on: { start: ({ request }) => [request.z({ millis: 20 })], response: { z: ({ succeed }) => [succeed("slept")] } }
     }),
     log: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ state, input }) => ({ state: [...state, input.ok ? String(input.result) : "interrupted"] }) } }
+  on: { start: () => ({ state: [] }), ended: { go: ({ state, outcome }) => ({ state: [...state, Exit.isSuccess(outcome) ? String(outcome.value) : "interrupted"] }) } }
 })
 const adv5 = Effect.gen(function* () {
   const m = new Map<string, string>()
@@ -169,11 +168,11 @@ const adv5 = Effect.gen(function* () {
 // (the crashes property, once ADV103-5 was fixed). Here the store dies at the receiver's first write.
 const Notes = Actor.define("adv103notes", { methods: { note: { argument: { s: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const notes = Actor.implement(Notes)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const Teller = Actor.define("adv103teller", { methods: { tell: { argument: { s: Schema.String } } } })
-const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, request }) => [request(Actor.idFor(Notes)()).note({ s: argument.s }).trigger()] } })
+const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, request, trigger }) => [trigger(Actor.idFor(Notes)()).note({ s: argument.s })] } })
 const adv7 = Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined

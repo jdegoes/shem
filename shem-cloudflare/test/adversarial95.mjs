@@ -13,7 +13,7 @@ import { Schema } from "effect"
 import { Actor } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Count = Actor.define("count95cf", { methods: { count: { result: Schema.Number }, bump: {} } })
-const count = Actor.implement(Count)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
+const count = Actor.implement(Count)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const Padded = Actor.define("padded95cf", { make: { pad: Schema.String }, methods: { ping: { result: Schema.Number } } })
 const padded = Actor.implement(Padded)({ methods: { ping: ({ succeed }) => [succeed(1)] } })
 const hosted = host({ actors: [count, padded] })

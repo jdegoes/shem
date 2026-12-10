@@ -1,8 +1,8 @@
 // Adversarial compile-time checks, pass 12 (type-only; never run, and not
 // bundled): holes an adversarial read found (decision 194). Each expected
 // error names a wrong program that once compiled.
-import { Effect, Schema } from "effect"
-import { Actor, Child, Fn, Harness, Model } from "shem"
+import { Effect, Schema, Exit } from "effect"
+import { Actor, Fn, Harness, Model, Call, Method } from "shem"
 import { host } from "./shem-golem.js"
 
 const model = Model.scripted(() => ({ text: "done" }))
@@ -37,11 +37,11 @@ const shopOf = <const N extends string>(name: N) => {
   const Price = Fn.define(name, { argument: { item: Schema.String }, result: Schema.Number })
   const shop = Actor.implement(Shop)({
     methods: {
-      buy: Child.callee(Shop.methods.buy, {
-        children: { price: Child.one(Price) },
+      buy: Method.implement(Shop.methods.buy)({
+        calls: { price: Call.one(Price) },
         on: {
-          start: ({ state, call }) => [call("price", { item: state.item })],
-          done: { price: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ argument: state, request }) => [request.price({ item: state.item })],
+          response: { price: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }

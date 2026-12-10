@@ -3,7 +3,7 @@
 // compile once the hole is closed; each `@ts-expect-error` must be used once it is.
 import { Effect, Layer, Schema } from "effect"
 import * as Tool from "effect/ai/Tool"
-import { Actor, Child, ClaudeAgent, Fn, Harness, Model, ShemProvider, Workspace } from "../src/shem/index.js"
+import { Actor, ClaudeAgent, Fn, Harness, Model, ShemProvider, Workspace, Call, Method } from "../src/shem/index.js"
 
 // 1. A tool whose argument may be left out (a void member: `number | void`) has its `value` optional in the tool
 //    `Fn.toolkit` builds (decision 256: `Schema.optionalKey` in `toolOf`), so a model may send `{}`; the toolkit's
@@ -81,11 +81,11 @@ const Feeder74 = Actor.define("feeder74", { methods: { run: { argument: { q: Sch
 export const startWithSeesArgument74 = () =>
   Actor.implement(Feeder74)({
     methods: {
-      run: Child.callee(Feeder74.methods.run, {
-        children: { feed: Child.linked(Watch74) },
+      run: Method.implement(Feeder74.methods.run)({
+        calls: { feed: Call.linked(Watch74) },
         // rejects a correct program: the state a linked child starts from is the invocation's argument
         startWith: { feed: (s) => ({ q: s.q }) },
-        on: { start: ({ state }) => state.q === "" ? [] : [] }
+        on: { start: ({ argument: state }) => state.q === "" ? [] : [] }
       })
     }
   })
@@ -96,51 +96,50 @@ export const startWithSeesArgument74 = () =>
 export const stoppingAfterLinkedEnd74 = () =>
   Actor.implement(Feeder74)({
     methods: {
-      run: Child.callee(Feeder74.methods.run, {
+      run: Method.implement(Feeder74.methods.run)({
         state: Schema.String,
-        init: ({ q }) => q,
-        children: { feed: Child.linked(Watch74) },
-        startWith: { feed: (q) => ({ q }) },
-        on: {
-          stopping: ({ children, input, emit }) => input.reason.kind !== "child" ? [] : [
+        calls: { feed: Call.linked(Watch74) },
+        startWith: { feed: (argument) => ((q) => ({ q }))((({ q }) => q)(argument)) },
+        on: { start: ({ argument: { q } }) => ({ state: q }),
+          stop: ({ calls, reason, emit }) => reason.kind !== "child" ? [] : [
             // @ts-expect-error the linked child that ended (the cause names it) is gone: no handle here
-            emit(children.feed.id)
+            emit(calls.feed.id)
           ]
         }
       })
     }
   })
 
-// 5. `CallOptions` (`{ key }`, which names a request in a `Child.many`) are accepted where the run time drops them:
-//    a `Child.one` call (the engine keys it "" whatever is given) and `enter` (whose runtime takes
+// 5. `CallOptions` (`{ key }`, which names a request in a `Call.many`) are accepted where the run time drops them:
+//    a `Call.one` call (the engine keys it "" whatever is given) and `enter` (whose runtime takes
 //    `(child, mode, argument, to)`: the key is ignored, and for a function's mode the options object is read as
 //    `to`). `done` then hears the key "" or the mode's name, not the one given.
 const Look74 = Fn.define("look74", { argument: { q: Schema.String }, result: Schema.Number })
 const Pinged74 = Actor.define("pinged74", { methods: { ping: { argument: { n: Schema.Number }, result: Schema.Number } } })
 const Keyed74 = Actor.define("keyed74", { methods: { go: { argument: { q: Schema.String } } } })
 export const keysDropped74 = () => [
-  // a Child.many request is keyed by the options: still taken
+  // a Call.many request is keyed by the options: still taken
   Actor.implement(Keyed74)({
-    children: { many: Child.many(Look74) },
-    methods: { go: ({ argument, call }) => [call("many", { q: argument.q }, { key: "k0" })] }
+    calls: { many: Call.many(Look74) },
+    methods: { go: ({ argument, request }) => [request.many({ q: argument.q }, { key: "k0" })] }
   }),
   Actor.implement(Keyed74)({
-    children: { one: Child.one(Look74) },
+    calls: { one: Call.one(Look74) },
     methods: {
-      go: ({ argument, call }) => [
-        // @ts-expect-error a Child.one request is keyed "": the key is dropped
-        call("one", { q: argument.q }, { key: "k1" })
+      go: ({ argument, request }) => [
+        // @ts-expect-error a Call.one request is keyed "": the key is dropped
+        request.one({ q: argument.q }, { key: "k1" })
       ]
     }
   }),
   Actor.implement(Keyed74)({
-    children: { phase: Child.modes({ idle: Schema.Null, looking: Look74, pinging: Pinged74.methods.ping }) },
+    modes: { idle: Schema.Null, looking: Look74, pinging: Pinged74.methods.ping },
     methods: {
       go: ({ argument, enter }) => [
         // @ts-expect-error enter takes no options: the key is read as `to` and dropped
-        enter("phase", "looking", { q: argument.q }, { key: "k2" }),
+        enter("looking", { q: argument.q }, { key: "k2" }),
         // @ts-expect-error enter takes no options: the key is dropped
-        enter("phase", "pinging", { n: 1 }, Actor.idFor(Pinged74)(), { key: "k3" })
+        enter("pinging", { n: 1 }, Actor.idFor(Pinged74)(), { key: "k3" })
       ]
     }
   })

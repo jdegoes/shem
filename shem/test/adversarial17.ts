@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Mcp, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Mcp, Model, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -31,13 +31,13 @@ const Twin171b = Fn.define("twin171", { argument: Schema.String, result: Schema.
 const twins171 = Layer.mergeAll(Fn.implement(Twin171a)((s) => Effect.succeed(`twin a answered ${s}`)), Fn.implement(Twin171b)((s) => Effect.succeed(`twin b answered ${s}`)))
 const nested171 = (first: "ask" | "other") => {
   const D = Actor.define(`nested171${first}`, { methods: { ask: { argument: Schema.String, result: Schema.String }, other: { argument: Schema.String } } })
-  const ask = Child.callee(D.methods.ask, {
-    children: { f: Child.one(Twin171a) },
-    on: { start: ({ state, call }) => [call("f", state)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "not ok")] } }
+  const ask = Method.implement(D.methods.ask)({
+    calls: { f: Call.one(Twin171a) },
+    on: { start: ({ argument: state, request }) => [request.f(state)], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "not ok")] } }
   })
-  const other = Child.callee(D.methods.other, {
-    children: { g: Child.one(Twin171b) },
-    on: { start: ({ state, call }) => [call("g", state)], done: { g: ({ succeed }) => [succeed()] } }
+  const other = Method.implement(D.methods.other)({
+    calls: { g: Call.one(Twin171b) },
+    on: { start: ({ argument: state, request }) => [request.g(state)], response: { g: ({ succeed }) => [succeed()] } }
   })
   // (the methods' order is the order the host's check visits them in)
   const impl = Actor.implement(D)({ methods: first === "ask" ? { ask, other } : { other, ask } })

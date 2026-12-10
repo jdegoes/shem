@@ -12,11 +12,11 @@
  *   `Actor.define`'s constructor (as a Schema and as a named field) and a
  *   method's five parts (a tool's parameters, `Http.handler`'s bodies and
  *   `Mcp.serve`'s tools are these parts);
- * - states: `Actor.implement`, `Child.callee`, `Child.caller`,
- *   `Child.mode`, `Core.callee`, `Core.caller`;
- * - `Core` decisions; `Child.modes` cases given as a Schema;
- * - inline parts: `Child.mode`'s argument, result and emit;
- *   `Child.caller`'s and `Core.caller`'s emit;
+ * - states: `Actor.implement`, `Method.implement`, `Call.handled`,
+ *   `Mode.make`, `Core.callee`, `Core.caller`;
+ * - `Core` decisions; `modes` cases given as a Schema;
+ * - inline parts: `Mode.make`'s argument, result and emit;
+ *   `Call.handled`'s and `Core.caller`'s emit;
  * - `Harness.structured`.
  *
  * Oracle: each site refuses (throws when built) every Schema `checkJson`
@@ -37,7 +37,7 @@
  */
 import { Arbitrary, Effect, Schema, SchemaTransformation } from "effect"
 import * as Core from "../../src/shem/core.js"
-import { Actor, Child, Fn, Harness, Mcp } from "../../src/shem/index.js"
+import { Actor, Fn, Harness, Mcp, Call, Method, Mode } from "../../src/shem/index.js"
 import { checkJson } from "../../src/shem/internal/json.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, int, oneOf, property, runs } from "./common.js"
@@ -196,15 +196,15 @@ const SITES: ReadonlyArray<Site> = [
   { name: "Actor.define: the constructor (a Schema)", build: (s) => Actor.define(nm("a"), any({ make: s, methods: {} })) },
   { name: "Actor.define: a constructor field", build: (s) => Actor.define(nm("a"), any({ make: { f: s }, methods: {} })) },
   ...(["argument", "result", "error", "yields", "receives"] as const).map((part): Site => ({ name: `Actor.define: a method's ${part}`, build: (s) => Actor.define(nm("a"), any({ methods: { m: { [part]: s } } })) })),
-  { name: "Actor.implement: the state", build: (s) => Actor.implement(Host)(any({ state: s, init: () => null, methods: { m: ({ succeed }: any) => [succeed("x")] } })) },
-  { name: "Child.callee: the state", build: (s) => Child.callee(Host.methods.m, any({ state: s, init: () => null })) },
-  { name: "Child.caller: the state", build: (s) => Child.caller(F0, any({ state: s, init: () => null })) },
-  { name: "Child.caller: the emit", build: (s) => Child.caller(F0, any({ emit: s })) },
-  { name: "Child.mode: the state", build: (s) => Child.mode(any({ state: s, init: () => null })) },
-  { name: "Child.mode: the argument", build: (s) => Child.mode(any({ argument: s })) },
-  { name: "Child.mode: the result", build: (s) => Child.mode(any({ result: s })) },
-  { name: "Child.mode: the emit", build: (s) => Child.mode(any({ emit: s })) },
-  { name: "Child.modes: a case given as a Schema", build: (s) => Child.modes(any({ idle: Schema.Null, c: s })) },
+  { name: "Actor.implement: the state", build: (s) => Actor.implement(Host)(any({ state: s, methods: { m: ({ succeed }: any) => [succeed("x")] } })) },
+  { name: "Method.implement: the state", build: (s) => Method.implement(Host.methods.m)(any({ state: s })) },
+  { name: "Call.handled: the state", build: (s) => Call.handled(F0, any({ state: s })) },
+  { name: "Call.handled: the emit", build: (s) => Call.handled(F0, any({ emit: s })) },
+  { name: "Mode.make: the state", build: (s) => Mode.make(any({ state: s })) },
+  { name: "Mode.make: the argument", build: (s) => Mode.make(any({ argument: s })) },
+  { name: "Mode.make: the result", build: (s) => Mode.make(any({ result: s })) },
+  { name: "Mode.make: the emit", build: (s) => Mode.make(any({ emit: s })) },
+  { name: "modes: a case given as a Schema", build: (s) => Actor.implement(Host)(any({ modes: { idle: Schema.Null, c: s }, methods: { m: ({ succeed }: any) => [succeed("x")] } })) },
   { name: "Core.callee: the state", build: (s) => Core.callee(Host.methods.m, any({ state: s, init: () => null })) },
   { name: "Core.callee: the decision", build: (s) => Core.callee(Host.methods.m, any({ decision: s })), ownRule: admitsUndefined },
   { name: "Core.caller: the state", build: (s) => Core.caller(F0, any({ state: s, init: () => null })) },
@@ -220,7 +220,7 @@ const outcome = (f: () => unknown): string | undefined => { try { f(); return un
 const stats = { schemas: 0, refused: 0, perSite: new Map<string, { refused: number; accepted: number }>(), mcp: 0, mcpNoDoc: 0, mcpRefusedSource: 0, mcpImported: 0 }
 
 /** Known causes, each bucketed by its site's name. */
-// (the cause pass 102 found, Child.mode's argument unchecked, is fixed: none is known)
+// (the cause pass 102 found, Mode.make's argument unchecked, is fixed: none is known)
 const KNOWN: ReadonlyArray<Known> = []
 const sitesAgree = (g: G): Failure | undefined => {
   let s: Schema.Top

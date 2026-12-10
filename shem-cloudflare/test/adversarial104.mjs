@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 import { Effect, Layer, Logger, Schema } from "effect"
-import { Actor, Http, ShemProvider } from "shem"
+import { Actor, Http, ShemProvider, Call } from "shem"
 
 // ADV104-CF1: pass 103 keeps a numbered send that failed in the outbox and sends it again from an alarm (`retryLater`),
 // and `sendAll` skips the numbered sends after it, so they keep their order. But that holds only within one `sendAll`:
@@ -18,18 +18,18 @@ import { Actor, Http, ShemProvider } from "shem"
 // second goes through; the first never arrives.
 const source = `
 import { Effect, Schema } from "effect"
-import { Actor, Child, Fn, Timer } from "shem"
+import { Actor, Fn, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Sink = Actor.define("sink104cf", { methods: { add: { argument: Schema.Number }, total: { result: Schema.Array(Schema.Number) } } })
-const sink = Actor.implement(Sink)({ state: Schema.Array(Schema.Number), init: () => [], methods: { add: ({ state, argument }) => ({ state: [...state, argument] }), total: ({ state, succeed }) => [succeed(state)] } })
+const sink = Actor.implement(Sink)({ state: Schema.Array(Schema.Number), on: { start: () => ({ state: [] }) }, methods: { add: ({ state, argument }) => ({ state: [...state, argument] }), total: ({ state, succeed }) => [succeed(state)] } })
 const Teller = Actor.define("teller104cf", { methods: { tell: { argument: Schema.Number } } })
-const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, request }) => [request(Actor.idFor(Sink)()).add(argument).trigger()] } })
+const teller = Actor.implement(Teller)({ methods: { tell: ({ argument, request, trigger }) => [trigger(Actor.idFor(Sink)()).add(argument)] } })
 // (ADV104-CF2: a method that runs a while, and one that marks)
 const Lane = Actor.define("lane104cf", { methods: { slow: {}, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const lane = Actor.implement(Lane)({
-  state: Schema.Array(Schema.String), init: () => [],
+  state: Schema.Array(Schema.String), on: { start: () => ({ state: [] }) },
   methods: {
-    slow: Child.callee(Lane.methods.slow, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 1500 })], done: { z: ({ succeed }) => [succeed(undefined)] } } }),
+    slow: Method.implement(Lane.methods.slow)({ calls: { z: Call.one(Timer.Sleep) }, on: { start: ({ request }) => [request.z({ millis: 1500 })], response: { z: ({ succeed }) => [succeed(undefined)] } } }),
     mark: ({ state, argument }) => ({ state: [...state, argument.label] }),
     log: ({ state, succeed }) => [succeed(state)]
   }

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, ShemProvider } from "shem"
+import { Actor, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -43,20 +43,18 @@ const Feeder = Actor.define("adv106feeder", { make: { r: Schema.String }, method
 const feeder = Actor.implement(Feeder)({ methods: { feed: ({ emit, succeed }) => [emit(0), emit(1), emit(2), succeed(3)] } })
 const Parent = Actor.define("adv106parent", { make: { r: Schema.String }, methods: { go: { result: Schema.String }, heard: { result: Schema.Array(Schema.String) } } })
 const parent = Actor.implement(Parent)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: {
-    go: Child.callee(Parent.methods.go, {
-      state: Schema.Array(Schema.String), init: () => [],
-      children: { feed: Child.one(Feeder.methods.feed) },
+  state: Schema.Array(Schema.String), methods: {
+    go: Method.implement(Parent.methods.go)({
+      state: Schema.Array(Schema.String), calls: { feed: Call.one(Feeder.methods.feed) },
       on: {
-        start: ({ call, self }) => [call("feed", undefined, Actor.idFor(Feeder)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r as string }))],
-        yielded: { feed: ({ state, input }) => ({ state: [...state, `element ${String((input as { value?: unknown }).value ?? input)}`] }) },
-        done: { feed: ({ state, succeed }) => [succeed([...state, "end"].join(", "))] }
+        start: ({ request, self }) => ({ state: [], do: [request.feed(undefined, Actor.idFor(Feeder)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r as string }))] }),
+        emitted: { feed: ({ state, element }) => ({ state: [...state, `element ${String(element)}`] }) },
+        response: { feed: ({ state, succeed }) => [succeed([...state, "end"].join(", "))] }
       }
     }),
     heard: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ state, input }) => ({ state: [...state, input.ok ? input.result : "interrupted"] }) } }
+  on: { start: () => ({ state: [] }), ended: { go: ({ state, outcome }) => ({ state: [...state, Exit.isSuccess(outcome) ? outcome.value : "interrupted"] }) } }
 })
 const adv6 = check("ADV106-6 Cluster: an actor's stream reaches its caller's end once, no element twice, across a runner restart", Effect.gen(function* () {
   const cl = yield* clusterLayer(ShemProvider.host(feeder, parent) as never)

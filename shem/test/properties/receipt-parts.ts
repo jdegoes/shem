@@ -23,7 +23,7 @@ import * as Ch from "effect/Channel"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "../../src/shem/index.js"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish } from "./common.js"
 import { combinations, Coverage, dimension, shapePass } from "./shapes.js"
@@ -41,13 +41,13 @@ const R = Actor.define("prparts", {
     words: { yields: Schema.String }
   }
 })
-const later = { t: Child.one(Timer.Sleep) }
+const later = { t: Call.one(Timer.Sleep) }
 const r = Actor.implement(R)({
   methods: {
-    count: Child.callee(R.methods.count, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
-    label: Child.callee(R.methods.label, { children: later, on: { start: ({ call }) => [call("t", { millis: 60 })], done: { t: ({ succeed }) => [succeed("seven")] } } }),
-    nums: Child.callee(R.methods.nums, { children: later, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
-    words: Child.callee(R.methods.words, { children: later, on: { start: ({ call, emit }) => [emit("a"), call("t", { millis: 60 })], done: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
+    count: Method.implement(R.methods.count)({ calls: later, on: { start: ({ request }) => [request.t({ millis: 60 })], response: { t: ({ succeed }) => [succeed(7)] } } }),
+    label: Method.implement(R.methods.label)({ calls: later, on: { start: ({ request }) => [request.t({ millis: 60 })], response: { t: ({ succeed }) => [succeed("seven")] } } }),
+    nums: Method.implement(R.methods.nums)({ calls: later, on: { start: ({ request, emit }) => [emit(1), request.t({ millis: 60 })], response: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
+    words: Method.implement(R.methods.words)({ calls: later, on: { start: ({ request, emit }) => [emit("a"), request.t({ millis: 60 })], response: { t: ({ emit, succeed }) => [emit("b"), succeed()] } } })
   }
 })
 /** What each method's invocation ends with: its elements and its result. */

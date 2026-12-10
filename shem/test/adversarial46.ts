@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -22,20 +22,17 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // first mode is replaced at the same path. Its request r (n = 1) is still sent and opens under the second mode,
 // which never made it.
 const Ping = Fn.define("adv46.ping", { argument: { n: Schema.Number } })
-const X = Child.mode({
-  argument: Schema.Number, state: Schema.Number, init: (n: number) => n,
-  children: { r: Child.many(Ping) },
-  on: { start: ({ state, call }: any) => [call("r", { n: state })] }
+const X = Mode.make({
+  argument: Schema.Number, state: Schema.Number, calls: { r: Call.many(Ping) },
+  on: { start: ({ argument, request }: any) => ({ state: argument, do: [request.r({ n: argument })] }) }
 } as never)
 const Kick = Fn.define("adv46.kick", {})
 const Again = Actor.define("adv46again", { methods: { go: {} } })
 const again = Actor.implement(Again)({
-  children: {
-    a: Child.one(Child.caller(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)),
-    m: Child.modes({ x: X } as never)
-  },
-  methods: { go: ({ call, enter }: any) => [call("a", undefined), enter("m", "x", 1)] },
-  on: { yielded: { a: ({ enter, input }: any) => [enter("m", "x", input.value)] } }
+  calls: { a: Call.one(Call.handled(Kick as never, { emit: Schema.Number, on: { start: ({ emit }: any) => [emit(2)] } } as never)) },
+  modes: { x: X } as never,
+  methods: { go: ({ request, enter }: any) => [request.a(undefined), enter("x", 1)] },
+  on: { emitted: { a: ({ enter, element }: any) => [enter("x", element)] } }
 } as never)
 const adv1 = check("ADV46-1 a request made by a mode replaced before the request opens (a later turn of the same processing) is not sent (TestRuntime and memory)", Effect.gen(function* () {
   const pings: Array<number> = []
@@ -65,17 +62,17 @@ const adv1 = check("ADV46-1 a request made by a mode replaced before the request
 const Notes = Actor.define("adv46notes", { methods: { opt: { argument: { a: Schema.UndefinedOr(Schema.Number) } }, seen: { result: Schema.Array(Schema.String) } } })
 const notes = Actor.implement(Notes)({
   state: Schema.Array(Schema.String),
-  init: () => [],
   methods: {
     opt: ({ state, argument }: any) => ({ state: [...state, `opt ${argument.a}`] }),
     seen: ({ state, succeed }: any) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: [] }) }
 } as never)
 const Keeper = Actor.define("adv46keeper", { methods: { poke: {} } })
 const keeper = Actor.implement(Keeper)({
   state: Schema.Struct({ to: Actor.idSchema(Notes) }),
-  init: () => ({ to: Actor.idFor(Notes)() }),
-  methods: { poke: ({ request, state }: any) => [request(state.to).opt({ a: undefined }).trigger()] }
+  methods: { poke: ({ request, state, trigger }: any) => [trigger(state.to).opt({ a: undefined })] },
+  on: { start: () => ({ state: { to: Actor.idFor(Notes)() } }) }
 } as never)
 const adv2 = check("ADV46-2 persistent: a triggered call through an argument id kept in state encodes the same after a restart as before it", Effect.gen(function* () {
   const saved = new Map<string, string>()
@@ -105,8 +102,8 @@ const Count = Fn.define("adv46.count", { argument: { n: Schema.Int } })
 const Fire = Actor.define("adv46fire", { methods: { go: { argument: Schema.Number } } })
 const fire = Actor.implement(Fire)({
   // (the child only makes the function's implementation reach a provider's host: the call is triggered)
-  children: { c: Child.one(Count) },
-  methods: { go: ({ request, argument }: any) => [request(Count)({ n: argument, extra: true }).trigger()] }
+  calls: { c: Call.one(Count) },
+  methods: { go: ({ request, argument, trigger }: any) => [trigger(Count)({ n: argument, extra: true })] }
 } as never)
 const adv3 = check("ADV46-3 TestRuntime: a triggered function call's argument goes through the function's Schema, as on memory", Effect.gen(function* () {
   const seen: Array<string> = []

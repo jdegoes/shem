@@ -3,8 +3,8 @@
 // compiled before the fix; each line marked "rejects a correct program" failed to compile before it. Lines marked
 // "(refused at run time, decision 263)" are examples of a documented limit: the types cannot say it, and
 // adversarial80.ts checks the refusal.
-import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Schema, Exit } from "effect"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 
 // 1. A handler's reaction is outputs, or `{ state, do }`. Handlers are always typed through `Actor.implement`'s and
 //    `Child.callee`'s inferred type parameters, where TypeScript does not check a returned object literal for
@@ -17,20 +17,19 @@ const Tally80 = Actor.define("tally80", { methods: { bump: { result: Schema.Numb
 export const misspelledDo80 = () =>
   Actor.implement(Tally80)({
     state: Schema.Number,
-    init: () => 0,
     methods: {
       bump: ({ state, succeed }) => ({ state: state + 1,
         // (refused at run time, decision 263) `does` is not a key of a reaction (a misspelling of `do`)
         does: [succeed(state + 1)] })
-    }
+    },
+  on: { start: () => ({ state: 0 }) }
   })
 export const misspelledDoInvocation80 = () =>
-  Child.callee(Tally80.methods.bump, {
+  Method.implement(Tally80.methods.bump)({
     state: Schema.Number,
-    init: () => 0,
-    on: { start: ({ state, succeed }) => ({ state: state + 1,
+    on: { start: ({ argument, succeed }) => { const state = (() => 0)(); return ({ state: state + 1,
       // (refused at run time, decision 263) `does` is not a key of a reaction (a misspelling of `do`)
-      does: [succeed(state + 1)] }) }
+      does: [succeed(state + 1)] }) } }
   })
 
 // 2. An inline Schema case of `Child.modes` is a mode that only holds data: it has no handlers and no children, so
@@ -43,37 +42,37 @@ export const misspelledDoInvocation80 = () =>
 const Lamp80 = Actor.define("lamp80", { methods: { toggle: {}, lit: { result: Schema.Boolean } } })
 export const deadModesDone80 = (log: Array<string>) =>
   Actor.implement(Lamp80)({
-    children: { m: Child.modes({ off: Schema.Null, on: Schema.Number }) },
+    modes: { off: Schema.Null, on: Schema.Number },
     on: {
-      start: ({ enter }) => [enter("m", "off", null)],
-      done: {
+      start: ({ enter }) => [enter("off", null)],
+      response: {
         // @ts-expect-error a modes slot of inline Schema modes never ends: done.m never runs
-        m: ({ input }) => { log.push(`ended ${input.ok}`); return [] }
+        m: ({ response }) => { log.push(`ended ${Exit.isSuccess(response)}`); return [] }
       }
     },
     methods: {
-      toggle: ({ children, enter }) => [children.m?.mode === "on" ? enter("m", "off", null) : enter("m", "on", 1)],
-      lit: ({ children, succeed }) => [succeed(children.m?.mode === "on")]
+      toggle: ({ calls, mode, enter }) => [mode?.mode === "on" ? enter("off", null) : enter("on", 1)],
+      lit: ({ calls, mode, succeed }) => [succeed(mode?.mode === "on")]
     }
   })
 
-// 3. Decision 253 made `Child.caller` one node type again "so a helper generic over a signature hosts it". An
-//    inline child (`Child.one(f)`, `Child.many(f)`, the form the guide uses) still goes through `Norm`'s
+// 3. Decision 253 made `Call.handled` one node type again "so a helper generic over a signature hosts it". An
+//    inline child (`Call.one(f)`, `Call.many(f)`, the form the guide uses) still goes through `Norm`'s
 //    distributive `RelayOf<Sg>`, which a helper's generic signature leaves unresolved: `UsedBy` cannot read its
 //    `uses`, so `ProvidesField` demands a `provides` the node cannot give, and a helper generic over a whole
-//    signature cannot even declare the child (no handler, no call). `Child.one(Child.caller(f, {}))` builds.
+//    signature cannot even declare the child (no handler, no call). `Call.one(Call.handled(f, {}))` builds.
 //    Now `Norm` gives one `RelayDef<Sg>` (decision 263); a union signature is still refused where it is called
 //    (adversarial23-types.ts 2).
 const Relay80 = Actor.define("relay80", { methods: { ping: {} } })
 export const inlineChildInHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
   // rejects a correct program: an inline child of a function given to a helper generic over its signature
-  Actor.implement(Relay80)({ children: { f: Child.many(f) }, methods: { ping: () => [] } })
+  Actor.implement(Relay80)({ calls: { f: Call.many(f) }, methods: { ping: () => [] } })
 export const inlineChildInInvocationHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
   // rejects a correct program: the same in an invocation child
-  Child.callee(Relay80.methods.ping, { children: { f: Child.one(f) } })
+  Method.implement(Relay80.methods.ping)({ calls: { f: Call.one(f) } })
 export const requestChildInHelper80 = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>) =>
   // (builds today: the request node form)
-  Actor.implement(Relay80)({ children: { f: Child.many(Child.caller(f, {})) }, methods: { ping: () => [] } })
+  Actor.implement(Relay80)({ calls: { f: Call.many(Call.handled(f, {})) }, methods: { ping: () => [] } })
 
 // 4. `Actor.tool(method, { to })` binds the tool to `to`, or leaves it unbound (for each harness instance's
 //    `bindings`) when `to` is undefined: `methodTool` reads `options.to ? { to } : {}`. Decision 187 lets `name`

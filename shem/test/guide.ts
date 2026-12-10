@@ -3,9 +3,9 @@
 // multi-turn invocation holding its argument, clients, Channels without
 // casts, function Layers merged into the environment, a loop harness.
 import assert from "node:assert/strict"
-import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Call, Fn, Harness, Method, Model, ShemProvider } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -25,11 +25,11 @@ const Counter = Actor.define("counter", {
 })
 const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
   methods: {
     next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
-    watch: Child.callee(Counter.methods.watch, {
+    watch: Method.implement(Counter.methods.watch)({
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }
@@ -42,15 +42,17 @@ const Shop = Actor.define("shop", {
 })
 const shop = Actor.implement(Shop)({
   methods: {
-    buy: Child.callee(Shop.methods.buy, {
-      children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+    buy: Method.implement(Shop.methods.buy)({
+      calls: { price: Call.one(Price), add: Call.one(Counter.methods.add) },
       on: {
-        start: ({ state, request }) => [request(Price)({ item: state.item })],
-        done: {
-          price: ({ input, request, fail }) => {
-            const counter = request(Actor.idFor(Counter)({ start: 0 }))
-            return input.ok ? [counter.add({ by: input.result })]
-              : input.interrupted ? [] : [fail(input.error)]
+        start: ({ argument, request }) => [request.price({ item: argument.item })],
+        response: {
+          price: ({ response, request, fail }) => {
+            const counter = Actor.idFor(Counter)({ start: 0 })
+            if (Exit.isSuccess(response))
+              return [request.add({ by: response.value }, counter)]
+            const error = Exit.findErrorOption(response)
+            return Option.isSome(error) ? [fail(error.value)] : []
           },
           add: ({ succeed }) => [succeed(1)]
         }
@@ -63,9 +65,9 @@ const shop = Actor.implement(Shop)({
 const OtherPrice = Fn.define("price", { argument: { item: Schema.Number }, result: Schema.Number })
 // @ts-expect-error evidence for one definition named "price" is not evidence for another
 export const wrongPrice: Effect.Effect<unknown> = Effect.provide(Fn.client(OtherPrice), price)
-export const unawaited = Child.callee(Shop.methods.buy, {
-  // @ts-expect-error a function request needs a declared child (even to trigger it), so the actor's requirements include it
-  on: { start: ({ state, request }) => [request(Price)({ item: state.item }).trigger()] }
+export const unawaited = Method.implement(Shop.methods.buy)({
+  // @ts-expect-error a function triggered is declared under calls, so the actor's requirements include it
+  on: { start: ({ argument, trigger }) => [trigger(Price)({ item: argument.item })] }
 })
 
 const Count = Fn.define("count", { yields: Schema.Number })
@@ -84,11 +86,11 @@ export const clash = () => {
 export const Misspelt = Fn.define("misspelt", { argument: { item: Schema.String }, reslt: Schema.Number })
 export const misspelled = () => Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
   methods: {
     next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
-    watch: Child.callee(Counter.methods.watch, { on: { start: ({ succeed }) => [succeed()] } }),
+    watch: Method.implement(Counter.methods.watch)({ on: { start: ({ succeed }) => [succeed()] } }),
     // @ts-expect-error a method key that names no method of the definition
     nxt: ({ succeed }: { succeed: (n: number) => unknown }) => [succeed(1)]
   }
@@ -160,7 +162,7 @@ const Approver = Actor.define("approver-g7", { methods: {
   approve: { argument: { what: Schema.String }, result: Schema.Boolean },
   decide: { argument: { yes: Schema.Boolean } } } })
 const approver = Actor.implement(Approver)({
-  state: Schema.Record(Schema.String, Schema.String), init: () => ({}),
+  state: Schema.Record(Schema.String, Schema.String), on: { start: () => ({ state: {} }) },
   methods: {
     approve: ({ state, argument, caller, park }) =>
       ({ state: { ...state, [caller.id]: argument.what }, do: [park()] }),

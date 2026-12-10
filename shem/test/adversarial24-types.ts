@@ -3,7 +3,7 @@
 // that once compiled (or, in 6, the documented limit).
 // Type-only: every check is inside a function never called.
 import { Effect, Schema } from "effect"
-import { Actor, Child } from "../src/shem/index.js"
+import { Actor, Call } from "../src/shem/index.js"
 
 // 1. A definition typed as a union (`c ? D1 : D2`) is one of them at runtime,
 //    but its client and its message constructors offer a method only one
@@ -52,10 +52,10 @@ export const omittedConstructorArgument = (c: boolean) => Effect.gen(function* (
 //    uses `ConstructorOf<D>`, which distributes), so `call` takes either.
 const P = Actor.define("p24", { methods: { run: { argument: { c: Schema.Boolean } } } })
 export const createChildOfUnion = (c: boolean) => Actor.implement(P)({
-  children: { mk: Child.one(Actor.create(c ? D1 : D2)) },
-  methods: { run: ({ call }) => [
+  calls: { mk: Call.one(Actor.create(c ? D1 : D2)) },
+  methods: { run: ({ request }) => [
     // @ts-expect-error the creation may be d2u24's, whose constructor takes { b }
-    call("mk", { a: 1 })] }
+    request.mk({ a: 1 })] }
 })
 
 // 5. In a handler, `request(id)` with an id typed by a union definition (as
@@ -64,9 +64,9 @@ export const createChildOfUnion = (c: boolean) => Actor.implement(P)({
 //    signature).
 declare const idU: Schema.Schema.Type<ReturnType<typeof Actor.idSchema<typeof G1 | typeof G2>>>
 export const clientOfUnionId = Actor.implement(P)({
-  methods: { run: ({ request, succeed }) => [
+  methods: { run: ({ request, succeed, trigger }) => [
     // @ts-expect-error the actor may be g2u24, whose go takes { s }
-    request(idU).go({ n: 1 }).trigger(),
+    trigger(idU).go({ n: 1 }),
     succeed()] }
 })
 

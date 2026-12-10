@@ -1,5 +1,5 @@
 // A one-turn method's `park()` (decision 348): its invocation stays open, exactly as if the method were
-// implemented by `Child.callee(method, {})`. Each check runs on TestRuntime's provider peers: memory,
+// implemented by `Method.implement(method)({})`. Each check runs on TestRuntime's provider peers: memory,
 // SQLite (restarted while parked), and Http.provider in front of Http.handler.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Http, Invocation, ShemProvider } from "../src/shem/index.js"
+import { Actor, Http, Invocation, ShemProvider } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -26,7 +26,6 @@ const Gate = Actor.define("park-gate", {
 })
 const gate = Actor.implement(Gate)({
   state: Schema.Struct({ who: Schema.Record(Schema.String, Schema.String), heard: Schema.Array(Schema.String) }),
-  init: () => ({ who: {}, heard: [] }),
   methods: {
     wait: ({ state, argument, caller, park }) => ({ state: { ...state, who: { ...state.who, [caller.id]: argument.who } }, do: [park()] }),
     open: ({ state, argument, serving, succeedFor, succeed }) => [
@@ -42,9 +41,9 @@ const gate = Actor.implement(Gate)({
     both: ({ park, succeed }) => [park(), succeed("ended")],
     waiting: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)]
   },
-  on: {
+  on: { start: () => ({ state: { who: {}, heard: [] } }),
     ended: {
-      wait: ({ state, input }) => ({ state: { ...state, heard: [...state.heard, input.ok ? `ok ${String(input.result)}` : input.interrupted ? "interrupted" : "failed"] } })
+      wait: ({ state, outcome }) => ({ state: { ...state, heard: [...state.heard, Exit.isSuccess(outcome) ? `ok ${String(outcome.value)}` : Exit.hasInterrupts(outcome) ? "interrupted" : "failed"] } })
     }
   }
 })

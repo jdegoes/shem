@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
 import { Effect, Exit, Schema } from "effect"
-import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, TestRuntime, Call, Mode } from "../src/shem/index.js"
 import * as Core from "../src/shem/core.js"
 
 let failed = false
@@ -20,8 +20,8 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // Decisions 257, 274 and 275 refuse, when a node is built, every Schema whose values a log or a store reads back
 // garbled (`checkJson`: a union of null, undefined and a value whose JSON may be `{"$undefined":true}`): a definition's
 // parts, a state, a `Child.modes` case, a `Core` decision. Three inline Schemas a node is given are still not checked,
-// though what they carry is logged too: a `Child.mode`'s `result` and `emit`, and a request node's `emit`
-// (`Child.caller`'s, `Core.caller`'s). The parent's `done` / `yielded` turn is a handler-API `HandlerRun` whose input is
+// though what they carry is logged too: a `Mode.make`'s `result` and `emit`, and a request node's `emit`
+// (`Call.handled`'s, `Core.caller`'s). The parent's `done` / `yielded` turn is a handler-API `HandlerRun` whose input is
 // encoded through that child's Schema (implement.ts `messageSchema`, `decisions`), and TestRuntime replays it from
 // that JSON: `{ v: { $undefined: true } }` reads back as `{ v: undefined }`, so the replay evolves another state than
 // the run did (node.ts `make` takes `result` / `emit` as they are; implement.ts checks only `state`; core.ts
@@ -47,29 +47,26 @@ const replays = (where: RegExp, make: () => readonly [ReturnType<typeof Go>, unk
 const modeResult = replays(/result/, () => {
   const A = Go("adv93moderesult")
   return [A, Actor.implement(A)({
-    state: Schema.String, init: () => "none",
-    children: { m: Child.modes({ idle: Schema.Null, run: Child.mode({ result: V, on: { start: ({ succeed }: any) => [succeed({ v: { $undefined: true } })] } } as never) }) },
-    methods: { go: ({ enter, succeed }: any) => [enter("m", "run"), succeed(1)] },
-    on: { done: { m: ({ input }: any) => ({ state: input.ok ? show(input.result) : "not ok" }) } }
+    state: Schema.String, modes: { idle: Schema.Null, run: Mode.make({ result: V, on: { start: ({ succeed }: any) => [succeed({ v: { $undefined: true } })] } } as never) },
+    methods: { go: ({ enter, succeed }: any) => [enter("run"), succeed(1)] },
+    on: { start: () => ({ state: "none" }), response: { run: ({ response }: any) => ({ state: Exit.isSuccess(response) ? show(response.value as never) : "not ok" }) } }
   } as never)] as const
 })
 const modeEmit = replays(/emit/, () => {
   const A = Go("adv93modeemit")
   return [A, Actor.implement(A)({
-    state: Schema.String, init: () => "none",
-    children: { m: Child.modes({ idle: Schema.Null, run: Child.mode({ emit: V, on: { start: ({ emit }: any) => [emit({ v: { $undefined: true } })] } } as never) }) },
-    methods: { go: ({ enter, succeed }: any) => [enter("m", "run"), succeed(1)] },
-    on: { yielded: { m: ({ input }: any) => ({ state: show(input.value) }) } }
+    state: Schema.String, modes: { idle: Schema.Null, run: Mode.make({ emit: V, on: { start: ({ emit }: any) => [emit({ v: { $undefined: true } })] } } as never) },
+    methods: { go: ({ enter, succeed }: any) => [enter("run"), succeed(1)] },
+    on: { start: () => ({ state: "none" }), emitted: { run: ({ element }: any) => ({ state: show(element) }) } }
   } as never)] as const
 })
 const F1 = Fn.define("adv93f1", { result: Schema.Number })
 const requestEmit = replays(/emit/, () => {
   const A = Go("adv93requestemit")
   return [A, Actor.implement(A)({
-    state: Schema.String, init: () => "none",
-    children: { r: Child.one(Child.caller(F1, { emit: V, on: { start: ({ emit }: any) => [emit({ v: { $undefined: true } })] } } as never)) },
-    methods: { go: ({ call, succeed }: any) => [call("r", undefined), succeed(1)] },
-    on: { yielded: { r: ({ input }: any) => ({ state: show(input.value) }) } }
+    state: Schema.String, calls: { r: Call.one(Call.handled(F1, { emit: V, on: { start: ({ emit }: any) => [emit({ v: { $undefined: true } })] } } as never)) },
+    methods: { go: ({ request, succeed }: any) => [request.r(undefined), succeed(1)] },
+    on: { start: () => ({ state: "none" }), emitted: { r: ({ element }: any) => ({ state: show(element) }) } }
   } as never)] as const
 })
 const F2 = Fn.define("adv93f2", { result: Schema.Number })
@@ -81,16 +78,15 @@ const coreCallerEmit = replays(/emit/, () => {
     outputs: ({ emit }: any) => [emit({ v: { $undefined: true } })]
   } as never)
   return [A, Actor.implement(A)({
-    state: Schema.String, init: () => "none",
-    children: { r: Child.one(node as never) },
-    methods: { go: ({ call, succeed }: any) => [call("r", undefined), succeed(1)] },
-    on: { yielded: { r: ({ input }: any) => ({ state: show(input.value) }) } }
+    state: Schema.String, calls: { r: Call.one(node as never) },
+    methods: { go: ({ request, succeed }: any) => [request.r(undefined), succeed(1)] },
+    on: { start: () => ({ state: "none" }), emitted: { r: ({ element }: any) => ({ state: show(element) }) } }
   } as never)] as const
 })
 
 Effect.runPromise(Effect.gen(function* () {
-  yield* check("ADV93-1a Child.mode refuses a result Schema whose values cannot cross JSON (its replay garbled them)", modeResult)
-  yield* check("ADV93-1b Child.mode refuses an emit Schema whose values cannot cross JSON (its replay garbled them)", modeEmit)
-  yield* check("ADV93-1c Child.caller refuses an emit Schema whose values cannot cross JSON (its replay garbled them)", requestEmit)
+  yield* check("ADV93-1a Mode.make refuses a result Schema whose values cannot cross JSON (its replay garbled them)", modeResult)
+  yield* check("ADV93-1b Mode.make refuses an emit Schema whose values cannot cross JSON (its replay garbled them)", modeEmit)
+  yield* check("ADV93-1c Call.handled refuses an emit Schema whose values cannot cross JSON (its replay garbled them)", requestEmit)
   yield* check("ADV93-1d Core.caller refuses an emit Schema whose values cannot cross JSON (its replay garbled them)", coreCallerEmit)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

@@ -47,8 +47,8 @@ await check("ADV127-2 the same over a persistent provider", async () => {
 const Made = Actor.define("adv127made", { make: Schema.String, methods: { what: { result: Schema.String } } })
 // the caller's: the same JSON, read as a number
 const Asked = Actor.define("adv127made", { make: Schema.NumberFromString, methods: { what: { result: Schema.String } } })
-const made = Actor.implement(Made)({ state: Schema.String, init: (s) => s,
-  methods: { what: ({ state, succeed }) => [succeed(`${typeof state} ${JSON.stringify(state)}`)] } })
+const made = Actor.implement(Made)({ state: Schema.String, methods: { what: ({ state, succeed }) => [succeed(`${typeof state} ${JSON.stringify(state)}`)] },
+  on: { start: ({ argument: s }) => ({ state: s }) } })
 
 await check("ADV127-3 Actor.create through another definition that agrees on JSON encodes its argument with the caller's Schema (it died: \"Expected string\")", async () => {
   const what = await Effect.runPromise(Effect.gen(function* () {

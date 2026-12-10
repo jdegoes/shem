@@ -3,7 +3,7 @@
 // every check is inside a function never called. A plain line that errors is a correct program the types reject; a
 // `@ts-expect-error` line, a wrong program they accept, or a correct one they reject at a documented limit.
 import { Effect, Layer, Schedule, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call } from "../src/shem/index.js"
 
 const F109 = Fn.define("f109", { argument: Schema.Number, result: Schema.Number })
 const K109 = Fn.define("k109", { argument: Schema.Number, result: Schema.Number })
@@ -16,29 +16,29 @@ const pat109 = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })
 const literalBesidePattern109 = <S,>(s: S): { c0: S } & Record<`c${string}`, S> => ({ c0: s }) as never
 export const literalBesidePatternRouted109 = () =>
   // @ts-expect-error children: the key `c${string}` is not a string literal (decision 313)
-  Actor.implement(P109)({ children: literalBesidePattern109(Child.one(F109)), methods: { go: () => [], poke: () => [] } })
+  Actor.implement(P109)({ calls: literalBesidePattern109(Call.one(F109)), methods: { go: () => [], poke: () => [] } })
 
 // (2: a function declared only in an optional slot (or, before decision 313, one keyed by a pattern) could not be
 // triggered: with no slot surely awaiting it, `Route` read it as declared nowhere, `NotInChildren`, which has no
 // `trigger`; it is a requirement all the same, and the run time sends it.)
 export const optionalDeclaredTrigger109 = (c: boolean) => Actor.implement(P109)({
-  children: { ...(c ? { f: Child.one(F109) } : {}), k: Child.one(K109) },
-  on: { start: (cx) => [cx.request(F109)(1).trigger()] }, methods: { go: () => [], poke: () => [] }
+  calls: { ...(c ? { f: Call.one(F109) } : {}), k: Call.one(K109) },
+  on: { start: (cx) => [cx.trigger(F109)(1)] }, methods: { go: () => [], poke: () => [] }
 })
 // (a function declared nowhere is still refused, triggered or not)
 export const undeclaredTrigger109 = () => Actor.implement(P109)({
-  children: { k: Child.one(K109) },
-  // @ts-expect-error F109 is in no child: declare it (Child.one(F109)) so it is a requirement
-  on: { start: (cx) => [cx.request(F109)(1).trigger()] }, methods: { go: () => [], poke: () => [] }
+  calls: { k: Call.one(K109) },
+  // @ts-expect-error F109 is in no child: declare it (Call.one(F109)) so it is a requirement
+  on: { start: (cx) => [cx.trigger(F109)(1)] }, methods: { go: () => [], poke: () => [] }
 })
 
 // (3, a documented limit: TypeScript drops a spread's index signatures, so a pattern-keyed record spread among other
 // children is gone from the types: decision 313 cannot refuse it, its calls are refused, and its function is no requirement,
 // so `host` builds without its Layer and the request is a defect ("no implementation of f109") when it runs.)
 const spreadImpl109 = Actor.implement(P109)({
-  children: { ...pat109(Child.one(F109)), k: Child.one(K109) },
+  calls: { ...pat109(Call.one(F109)), k: Call.one(K109) },
   // @ts-expect-error a documented limit: the spread pattern's child c1 is gone from the types (TypeScript drops a spread's index signatures)
-  on: { start: (cx) => [cx.call("c1", 1)] }, methods: { go: () => [], poke: () => [] }
+  on: { start: (cx) => [cx.request.c1(1)] }, methods: { go: () => [], poke: () => [] }
 })
 const kL109 = Fn.implement(K109)((n) => Effect.succeed(n))
 // (compiles at this limit, though F109 is needed: no `@ts-expect-error` can mark it, as it is accepted)
@@ -46,7 +46,7 @@ export const spreadRequirements109 = () =>
   Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P109)().poke(), ShemProvider.host(spreadImpl109).pipe(Layer.provide(kL109), Layer.provideMerge(ShemProvider.memory)))))
 // (intersected, the record is refused where it is given, decision 313)
 // @ts-expect-error children: the key `c${string}` is not a string literal
-export const intersectedImpl109 = () => Actor.implement(P109)({ children: Object.assign({ k: Child.one(K109) }, pat109(Child.one(F109))), methods: { go: () => [], poke: () => [] } })
+export const intersectedImpl109 = () => Actor.implement(P109)({ calls: Object.assign({ k: Call.one(K109) }, pat109(Call.one(F109))), methods: { go: () => [], poke: () => [] } })
 
 // (4, a documented limit: a helper generic over a whole signature cannot know its function answers one value (it may
 // stream), so its client has no `trigger` or `triggerAt`; the concrete call has both.)

@@ -4,7 +4,7 @@
 // each plain line marked "rejected" is a correct program the types refuse.
 // Type-only: every check is inside a function never called.
 import { Effect, Schema } from "effect"
-import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 const C = Actor.define("c23", { methods: { go: { result: Schema.Number } } })
 
@@ -42,7 +42,7 @@ export const testMessageClientOfUnionDefinition = (c: boolean, id: Actor.Id<"d1u
 //    it is one of them, README "Running") takes either member's argument:
 //    `Fn.client`'s `ArgsOf<Sg["argument"]>`, and inside an actor `call` and
 //    `request(F)`, since `Norm` makes one `RelayDef<A | B>`, which `OneChild`
-//    reads as one child (decision 203 refuses `Child.one(c ? G : H)`, the same
+//    reads as one child (decision 203 refuses `Call.one(c ? G : H)`, the same
 //    choice spelled as a union of definitions).
 const UA = Fn.define("ua23", { argument: { n: Schema.Number }, result: Schema.Number })
 const UB = Fn.define("ub23", { argument: { s: Schema.String }, result: Schema.Number })
@@ -55,41 +55,41 @@ export const fnClientOfUnionSignature = Effect.gen(function* () {
   yield* f({ s: "x" })
 })
 export const callOfUnionSignature = () => Actor.implement(C)({
-  children: { g: Child.one(UF) },
-  methods: { go: ({ call, succeed }) => [
+  calls: { g: Call.one(UF) },
+  methods: { go: ({ request, succeed }) => [
     // @ts-expect-error the function may be ua23, which takes { n }
-    call("g", { s: "x" }),
+    request.g({ s: "x" }),
     succeed(1)] }
 })
 export const clientOfUnionSignature = () => Actor.implement(C)({
-  children: { g: Child.one(UF) },
-  // (decision 205: the request is no output, so the handler's result is refused here)
-  // @ts-expect-error the function may be ua23, which takes { n }: no child surely awaits it
+  calls: { g: Call.one(UF) },
+  // (decision 205 refused the request routed by signature, as no child surely awaited it; decision 373 requests by
+  // call, so only the argument is left to refuse)
   methods: { go: ({ request, succeed }) => [
     // (decision 235: its argument is read across the members too, and refused)
     // @ts-expect-error the function may be ua23, which takes { n }
-    request(UF)({ s: "x" }),
+    request.g({ s: "x" }),
     succeed(1)] }
 })
 
 // 3. A modes child with a request case whose function (or method) is named by
 //    a helper's generic name is refused by the `provides` check: `ProvidesKey`
-//    does not reduce for it, though nothing is used (`Child.one` of the same
+//    does not reduce for it, though nothing is used (`Call.one` of the same
 //    function reduces, and a mode holding a generic value type does too).
 //    (Decision 205: a known limit, documented; decision 264 lifts it, the key
 //    set read through an alias parameter, which reduces: each line compiles.)
 export const modesGenericFunctionName = <N extends `m23.${string}`>(name: N) => {
   const F = Fn.define(name, { argument: { n: Schema.Number }, result: Schema.Number })
   // (nothing is used, so nothing need be provided)
-  return Actor.implement(C)({ children: { m: Child.modes({ a: F }) }, methods: { go: ({ enter, succeed }) => [enter("m", "a", { n: 1 }), succeed(1)] } })
+  return Actor.implement(C)({ modes: { a: F }, methods: { go: ({ enter, succeed }) => [enter("a", { n: 1 }), succeed(1)] } })
 }
 export const modesGenericMethodOwner = <N extends `m23a.${string}`>(name: N) => {
   const D = Actor.define(name, { methods: { go: { argument: { n: Schema.Number }, result: Schema.Number } } })
   // (nothing is used, so nothing need be provided)
-  return (id: Actor.Id<N, typeof D>) => Actor.implement(C)({ children: { m: Child.modes({ a: D.methods.go }) }, methods: { go: ({ enter, succeed }) => [enter("m", "a", { n: 1 }, id), succeed(1)] } })
+  return (id: Actor.Id<N, typeof D>) => Actor.implement(C)({ modes: { a: D.methods.go }, methods: { go: ({ enter, succeed }) => [enter("a", { n: 1 }, id), succeed(1)] } })
 }
 export const modesGenericFunctionNameInvocation = <N extends `m23b.${string}`>(name: N) => {
   const F = Fn.define(name, { argument: { n: Schema.Number }, result: Schema.Number })
   // (nothing is used, so nothing need be provided)
-  return Child.callee(C.methods.go, { children: { m: Child.modes({ a: F }) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  return Method.implement(C.methods.go)({ modes: { a: F }, on: { start: ({ succeed }) => [succeed(1)] } })
 }

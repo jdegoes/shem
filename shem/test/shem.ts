@@ -4,8 +4,8 @@
 // invocations by actor id, invocations ending with an Exit. Every replay
 // decodes the actor's Schema-encoded log.
 import assert from "node:assert/strict"
-import { Schema } from "effect"
-import { Actor, Child, Fn, TestRuntime, Timer } from "../src/shem/index.js"
+import { Schema, Exit, Option } from "effect"
+import { Actor, Fn, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 import * as Core from "../src/shem/core.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -69,11 +69,10 @@ export const Price = Fn.define("price", { description: "Price an item", argument
 // ---- Implementations.
 const transcriber = Actor.implement(Transcriber)({
   methods: {
-    transcribe: Child.callee(Transcriber.methods.transcribe, {
+    transcribe: Method.implement(Transcriber.methods.transcribe)({
       state: Schema.Struct({ words: Schema.Array(Schema.String) }),
-      init: () => ({ words: [] }),
-      on: {
-        received: ({ state, input: { value: m }, emit, succeed, fail }) => {
+      on: { start: () => ({ state: { words: [] } }),
+        received: ({ state, element: m, emit, succeed, fail }) => {
           if (m.op === "close") return [...(state.words.length ? [emit(state.words.join(" "))] : []), succeed()]
           if (m.chunk === "%%%") return [fail("bad-audio")]
           return state.words.length === 1
@@ -88,15 +87,14 @@ const transcriber = Actor.implement(Transcriber)({
 // Each conversation calls the singleton transcriber and relays it.
 const voice = Actor.implement(Voice)({
   methods: {
-    converse: Child.callee(Voice.methods.converse, {
+    converse: Method.implement(Voice.methods.converse)({
       state: Lang,
-      init: (argument) => argument,
-      children: { transcription: Child.one(Transcriber.methods.transcribe) },
+      calls: { transcription: Call.one(Transcriber.methods.transcribe) },
       on: {
-        start: ({ state, call }) => [call("transcription", state, Actor.idFor(Transcriber)(null))],
-        received: ({ input, children, send }) => (children.transcription ? [send(children.transcription, input.value)] : []),
-        yielded: { transcription: ({ input, emit }) => [emit(input.value)] },
-        done: { transcription: ({ input, succeed, fail }) => [input.ok ? succeed() : fail("transcription failed")] }
+        start: ({ argument, request }) => { const state = ((argument) => argument)(argument); return { state, do: [request.transcription(state, Actor.idFor(Transcriber)(null))] } },
+        received: ({ element, calls, send }) => (calls.transcription ? [send(calls.transcription, element)] : []),
+        emitted: { transcription: ({ element, emit }) => [emit(element)] },
+        response: { transcription: ({ response, succeed, fail }) => [Exit.isSuccess(response) ? succeed() : fail("transcription failed")] }
       }
     })
   }
@@ -105,7 +103,7 @@ const voice = Actor.implement(Voice)({
 // The clock parks `wait` invocations until `tick` (a one-turn method) ends them.
 const clock = Actor.implement(Clock)({
   methods: {
-    wait: Child.callee(Clock.methods.wait, {}),
+    wait: Method.implement(Clock.methods.wait)({}),
     tick: ({ serving, succeedFor }) => Object.values(serving.wait).map((h) => succeedFor(h, "tock"))
   }
 })
@@ -113,40 +111,37 @@ const clock = Actor.implement(Clock)({
 // Each booking waits on the clock; the actor totals what was booked.
 const bookings = Actor.implement(Bookings)({
   state: Schema.Struct({ booked: Schema.Number }),
-  init: () => ({ booked: 0 }),
   methods: {
-    book: Child.callee(Bookings.methods.book, {
+    book: Method.implement(Bookings.methods.book)({
       state: Schema.Struct({ amount: Schema.Number }),
-      init: (amount) => ({ amount }),
-      children: { wait: Child.one(Clock.methods.wait) },
+      calls: { wait: Call.one(Clock.methods.wait) },
       on: {
-        start: ({ call }) => [call("wait", null, Actor.idFor(Clock)(null))],
-        done: { wait: ({ input, state, succeed, fail }) => [input.ok ? succeed(state.amount) : fail("clock failed")] }
+        start: ({ argument, request }) => { const state = ((amount) => ({ amount }))(argument); return { state, do: [request.wait(null, Actor.idFor(Clock)(null))] } },
+        response: { wait: ({ response, state, succeed, fail }) => [Exit.isSuccess(response) ? succeed(state.amount) : fail("clock failed")] }
       }
     }),
     total: ({ state, succeed }) => [succeed(state.booked)]
   },
-  on: { ended: { book: ({ state, input }) => (input.ok ? { state: { booked: state.booked + input.result } } : undefined) } }
+  on: { start: () => ({ state: { booked: 0 } }), ended: { book: ({ state, outcome }) => (Exit.isSuccess(outcome) ? { state: { booked: state.booked + outcome.value } } : undefined) } }
 })
 
 // The approver parks approvals until a ruling; the desk escalates with a timeout.
 const approver = Actor.implement(Approver)({
   methods: {
-    approve: Child.callee(Approver.methods.approve, {}),
+    approve: Method.implement(Approver.methods.approve)({}),
     rule: ({ argument, serving, succeedFor, failFor, interrupt }) => Object.values(serving.approve).map((h) =>
       argument === "grant" ? succeedFor(h, "granted") : argument === "deny" ? failFor(h, "denied") : interrupt(h))
   }
 })
 const desk = Actor.implement(Desk)({
   methods: {
-    escalate: Child.callee(Desk.methods.escalate, {
+    escalate: Method.implement(Desk.methods.escalate)({
       state: Schema.Struct({ amount: Schema.Number }),
-      init: (amount) => ({ amount }),
-      children: { approval: Child.one(Approver.methods.approve), timeout: Child.one(Sleep) },
+      calls: { approval: Call.one(Approver.methods.approve), timeout: Call.one(Sleep) },
       on: {
-        start: ({ state, call }) => [call("approval", state.amount, Actor.idFor(Approver)(null)), call("timeout", { millis: 10 })],
-        done: {
-          approval: ({ input, succeed }) => [succeed(input.ok ? "approved" : "error" in input ? `refused: ${input.error}` : "approver left")],
+        start: ({ argument, request }) => { const state = ((amount) => ({ amount }))(argument); return { state, do: [request.approval(state.amount, Actor.idFor(Approver)(null)), request.timeout({ millis: 10 })] } },
+        response: {
+          approval: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "approved" : Exit.hasFails(response) ? `refused: ${Option.getOrThrow(Exit.findErrorOption(response))}` : "approver left")],
           timeout: ({ succeed }) => [succeed("timed out")]
         }
       }
@@ -157,20 +152,19 @@ const desk = Actor.implement(Desk)({
 // The agent thinks (holding a generation) until told to act; modes switch.
 const llm = Actor.implement(Llm)({
   methods: {
-    generate: Child.callee(Llm.methods.generate, {}),
+    generate: Method.implement(Llm.methods.generate)({}),
     emitToken: ({ serving, emitFor }) => Object.values(serving.generate).map((h) => emitFor(h, "token"))
   }
 })
 const agent = Actor.implement(Agent)({
   methods: {
-    run: Child.callee(Agent.methods.run, {
+    run: Method.implement(Agent.methods.run)({
       state: Schema.Struct({ tokens: Schema.Number }),
-      init: () => ({ tokens: 0 }),
-      children: { mode: Child.modes({ thinking: Llm.methods.generate, acting: Schema.Struct({ step: Schema.Number }) }) },
+      modes: { thinking: Llm.methods.generate, acting: Schema.Struct({ step: Schema.Number }) },
       on: {
-        start: ({ enter }) => [enter("mode", "thinking", null, Actor.idFor(Llm)(null))],
-        received: ({ enter }) => [enter("mode", "acting", { step: 1 })],
-        yielded: { mode: ({ state, input, emit }) => ({ state: { tokens: state.tokens + 1 }, do: [emit(input.value)] }) }
+        start: ({ argument, enter }) => { const state = (() => ({ tokens: 0 }))(); return { state, do: [enter("thinking", null, Actor.idFor(Llm)(null))] } },
+        received: ({ enter }) => [enter("acting", { step: 1 })],
+        emitted: { thinking: ({ state, element, emit }) => ({ state: { tokens: state.tokens + 1 }, do: [emit(element)] }) }
       }
     })
   }
@@ -245,7 +239,7 @@ const world = () => {
   rt.invoke(l, Llm.methods.emitToken, null); rt.run()
   assert.deepEqual(rt.state(ag).children["run"]![t.id]!.state, { tokens: 1 })
   rt.send(t, "act"); rt.run()
-  assert.deepEqual(rt.paths(ag), [`run/${t.id}`, `run/${t.id}/mode/acting`])
+  assert.deepEqual(rt.paths(ag), [`run/${t.id}`, `run/${t.id}/~modes/acting`])
   assert.deepEqual([rt.paths(l), rt.inbox.filter((x) => x.startsWith(t.id + " "))], [[], [`${t.id} "token"`]])
   replays(rt, [ag, l])
   ok("A4 modes: leaving a mode ends its request; elements reach the caller")
@@ -257,13 +251,12 @@ const world = () => {
   const Shop = Actor.define("shop", { make: Schema.Null, methods: { quote: { argument: Schema.String, result: Schema.String } } })
   const shop = Actor.implement(Shop)({
     methods: {
-      quote: Child.callee(Shop.methods.quote, {
+      quote: Method.implement(Shop.methods.quote)({
         state: Schema.String,
-        init: (item) => item,
-        children: { price: Child.one(Price) },
+        calls: { price: Call.one(Price) },
         on: {
-          start: ({ state, call }) => [call("price", state)],
-          done: { price: ({ state, input, succeed }) => [succeed(input.ok ? `${state}: ${input.result}` : "error" in input ? `${state}: ${input.error}` : `${state}: ?`)] }
+          start: ({ argument, request }) => { const state = ((item) => item)(argument); return { state, do: [request.price(state)] } },
+          response: { price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : Exit.hasFails(response) ? `${state}: ${Option.getOrThrow(Exit.findErrorOption(response))}` : `${state}: ?`)] }
         }
       })
     }
@@ -285,8 +278,8 @@ const world = () => {
   const Counter = Actor.define("counter", { make: Schema.Struct({ start: Schema.Number }), methods: { next: { argument: Schema.Null, result: Schema.Number } } })
   const counter = Actor.implement(Counter)({
     state: Schema.Number,
-    init: ({ start }) => start,
-    methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }
+    methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
   })
   const rt = new TestRuntime().register(counter)
   const a = rt.create(Counter)({ start: 0 }), b = rt.create(Counter)({ start: 0 }), u = Actor.idFor(Counter)({ start: 10 })
@@ -301,15 +294,14 @@ const world = () => {
   const Factory = Actor.define("factory", { make: Schema.Null, methods: { spawn: { argument: Schema.Number, result: Schema.Number } } })
   const factory = Actor.implement(Factory)({
     methods: {
-      spawn: Child.callee(Factory.methods.spawn, {
+      spawn: Method.implement(Factory.methods.spawn)({
         state: Schema.Struct({ start: Schema.Number, made: Schema.NullOr(Actor.idSchema(Counter)) }),
-        init: (start) => ({ start, made: null }),
-        children: { make: Child.one(Actor.create(Counter)), next: Child.one(Counter.methods.next) },
+        calls: { make: Call.one(Actor.create(Counter)), next: Call.one(Counter.methods.next) },
         on: {
-          start: ({ state, call }) => [call("make", { start: state.start })],
-          done: {
-            make: ({ state, input, call }) => input.ok ? { state: { ...state, made: input.result }, do: [call("next", null, input.result)] } : undefined,
-            next: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
+          start: ({ argument, request }) => { const state = ((start) => ({ start, made: null }))(argument); return { state, do: [request.make({ start: state.start })] } },
+          response: {
+            make: ({ state, response, request }) => Exit.isSuccess(response) ? { state: { ...state, made: response.value }, do: [request.next(null, response.value)] } : undefined,
+            next: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)]
           }
         }
       })
@@ -329,7 +321,7 @@ const world = () => {
 {
   const Job = Actor.define("job", { make: Schema.Null, methods: { run: { argument: Schema.Null }, count: { argument: Schema.Null, result: Schema.Number }, neglect: { argument: Schema.Null, result: Schema.Number } } })
   const stubborn = Core.callee(Job.methods.run, {
-    children: { x: Child.one(Llm.methods.generate) },
+    children: { x: Call.one(Llm.methods.generate) },
     decision: Schema.Literal("again"),
     decide: ({ input }) => (input._tag === "Stopping" ? "again" : undefined),
     outputs: ({ call }) => [call("x", null, Actor.idFor(Llm)(null))]
@@ -358,19 +350,18 @@ const world = () => {
 //     to the conversation's caller, using what the conversation provides;
 //     when the linked request fails, the conversation ends (interrupted).
 {
-  const relay = Child.caller(Transcriber.methods.transcribe, {
+  const relay = Call.handled(Transcriber.methods.transcribe, {
     uses: { caller: Fn.incoming(Voice.methods.converse) },
-    on: { received: ({ input, provided, emitFor }) => [emitFor(provided.caller, input.value)] }
+    on: { received: ({ element, provided, emitFor }) => [emitFor(provided.caller, element)] }
   })
   const voice2 = Actor.implement(Voice)({
     methods: {
-      converse: Child.callee(Voice.methods.converse, {
+      converse: Method.implement(Voice.methods.converse)({
         state: Lang,
-        init: (argument) => argument,
-        children: { transcription: Child.linked(relay) },
-        startWith: { transcription: (s) => ({ to: Actor.idFor(Transcriber)(null), argument: s }) },
+        calls: { transcription: Call.linked(relay) },
+        startWith: { transcription: (argument) => ((s) => ({ to: Actor.idFor(Transcriber)(null), argument: s }))(((argument) => argument)(argument)) },
         provides: ({ caller }) => ({ caller }),
-        on: { received: ({ input, children, send }) => [send(children.transcription, input.value)] }
+        on: { start: ({ argument: argument }) => ({ state: argument }), received: ({ element, calls, send }) => [send(calls.transcription, element)] }
       })
     }
   })
@@ -389,8 +380,8 @@ const world = () => {
   const Stamp = Actor.define("stamp", { make: Schema.Null, methods: { at: { argument: Schema.Null, result: Schema.String } } })
   const stamp = Actor.implement(Stamp)({
     state: Schema.Struct({ at: Schema.DateTimeUtcFromString }),
-    init: () => ({ at: Schema.decodeSync(Schema.DateTimeUtcFromString)("2026-12-01T00:00:00.000Z") }),
-    methods: { at: ({ state, succeed }) => [succeed(String(state.at))] }
+    methods: { at: ({ state, succeed }) => [succeed(String(state.at))] },
+  on: { start: () => ({ state: { at: Schema.decodeSync(Schema.DateTimeUtcFromString)("2026-12-01T00:00:00.000Z") } }) }
   })
   const rt = new TestRuntime().register(stamp)
   const s = Actor.idFor(Stamp)(null)

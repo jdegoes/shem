@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { Duration, Effect, Exit, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit: Duration.Input = "60 seconds") => Effect.gen(function* () {
@@ -30,11 +30,11 @@ const silently = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
 // record holding it is saved, and sends it again when restored; a refused record save is also retried.
 const T1 = Actor.define("adv112t1", { methods: { add: { argument: { by: Schema.Number }, result: Schema.Number }, total: { result: Schema.Number } } })
 const t1 = Actor.implement(T1)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
     total: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()
@@ -75,14 +75,14 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
 // drops the ones it has.
 const W2 = Actor.define("adv112w2", { methods: { watch: { yields: Schema.Number }, total: { result: Schema.Number } } })
 const w2 = Actor.implement(W2)({
-  state: Schema.Number, init: () => 0,
-  methods: {
-    watch: Child.callee(W2.methods.watch, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 80 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
+  state: Schema.Number, methods: {
+    watch: Method.implement(W2.methods.watch)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request, emit }) => [emit(1), request.t({ millis: 80 })], response: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
     }),
     total: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv2 = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()

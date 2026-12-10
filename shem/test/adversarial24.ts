@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -25,19 +25,18 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // too"; `.trigger()` "sends it and drops the outcome") create it.
 const Seen = Actor.define("seen241", { methods: { saw: { argument: Schema.Number }, seen: { result: Schema.Array(Schema.Number) } } })
 const seen = Actor.implement(Seen)({
-  state: Schema.Array(Schema.Number), init: () => [],
-  methods: { saw: ({ state, argument }) => ({ state: [...state, argument] }), seen: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.Number), methods: { saw: ({ state, argument }) => ({ state: [...state, argument] }), seen: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const Leaf = Actor.define("leaf241", { make: { n: Schema.Number }, methods: { n: { result: Schema.Number } } })
 const leaf = Actor.implement(Leaf)({
-  state: Schema.Number, init: ({ n }) => n,
-  on: { start: ({ state, request }) => [request(Actor.idFor(Seen)()).saw(state).trigger()] },
+  state: Schema.Number, on: { start: ({ argument, request, trigger }) => { const state = (({ n }) => n)(argument); return { state, do: [trigger(Actor.idFor(Seen)()).saw(state)] } } },
   methods: { n: ({ state, succeed }) => [succeed(state)] }
 })
 const Maker = Actor.define("maker241", { methods: { make: { argument: Schema.Number } } })
 const maker = Actor.implement(Maker)({
-  children: { c: Child.one(Actor.create(Leaf)) },
-  methods: { make: ({ argument, request }) => [request(Actor.create(Leaf))({ n: argument }).trigger()] }
+  calls: { c: Call.one(Actor.create(Leaf)) },
+  methods: { make: ({ argument, request, trigger }) => [trigger(Actor.create(Leaf))({ n: argument })] }
 })
 const adv241 = check("ADV24-1 a triggered creation (request(Actor.create(D))(arg).trigger()) creates the actor on memory, as TestRuntime does", Effect.gen(function* () {
   const rt = new TestRuntime().register(maker).register(leaf).register(seen)
@@ -56,7 +55,7 @@ const adv241 = check("ADV24-1 a triggered creation (request(Actor.create(D))(arg
 // TestRuntime routes a request's outcome by the caller's path
 // (`Route.callerPath`, runtime.ts `endFrom`: `Ended` at `r.callerPath`),
 // never checking that the node there is still the request it answers. A
-// `Child.one` called again replaces its request; a function answers at once
+// `Call.one` called again replaces its request; a function answers at once
 // (TestRuntime's are synchronous), so the first call's `Ended` is already
 // queued when the second request opens in the same place, and it ends the
 // SECOND request with the FIRST call's result; the second's own result is
@@ -67,12 +66,11 @@ const adv241 = check("ADV24-1 a triggered creation (request(Actor.create(D))(arg
 const Echo = Fn.define("echo242", { argument: Schema.Number, result: Schema.Number })
 const Rep = Actor.define("rep242", { methods: { ask: { argument: Schema.Number }, got: { result: Schema.Array(Schema.Number) } } })
 const rep = Actor.implement(Rep)({
-  state: Schema.Array(Schema.Number), init: () => [],
-  children: { p: Child.one(Echo) },
-  on: { done: { p: ({ state, input }) => ({ state: [...state, input.ok ? input.result : -1] }) } },
-  methods: { ask: ({ argument, call }) => [call("p", argument)], got: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.Number), calls: { p: Call.one(Echo) },
+  on: { start: () => ({ state: [] }), response: { p: ({ state, response }) => ({ state: [...state, Exit.isSuccess(response) ? response.value : -1] }) } },
+  methods: { ask: ({ argument, request }) => [request.p(argument)], got: ({ state, succeed }) => [succeed(state)] }
 })
-const adv242 = check("ADV24-2 TestRuntime delivers a replaced Child.one request's outcome to it, not to the request that replaced it", Effect.gen(function* () {
+const adv242 = check("ADV24-2 TestRuntime delivers a replaced Call.one request's outcome to it, not to the request that replaced it", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const c = Actor.client(Rep)()
     yield* c.ask(1); yield* c.ask(2)
@@ -124,12 +122,11 @@ const adv243 = check("ADV24-3 TestRuntime: a handler that throws is a defect and
 const Chain = Actor.define("chain244", { methods: { go: { result: Schema.String } } })
 const chain = Actor.implement(Chain)({
   methods: {
-    go: Child.callee(Chain.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { t: Child.one(Timer.Sleep) },
+    go: Method.implement(Chain.methods.go)({
+      state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("t", { millis: 20 })],
-        done: { t: ({ state, call, succeed }) => state === 0 ? { state: 1, do: [call("t", { millis: 30 })] } : [succeed("both")] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.t({ millis: 20 })] } },
+        response: { t: ({ state, request, succeed }) => state === 0 ? { state: 1, do: [request.t({ millis: 30 })] } : [succeed("both")] }
       }
     })
   }
@@ -153,7 +150,8 @@ const adv244 = check("ADV24-4 TestRuntime.advance(60) fires a 30 ms sleep starte
 // starts a second actor beside `arg:{"a":1,"b":2}`: two counters at 1
 // where memory has one at 2.
 const Pair = Actor.define("pair245", { make: { a: Schema.Number, b: Schema.Number }, methods: { bump: { result: Schema.Number } } })
-const pair = Actor.implement(Pair)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
+const pair = Actor.implement(Pair)({ state: Schema.Number, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) },
+  on: { start: () => ({ state: 0 }) } })
 const adv245 = check("ADV24-5 TestRuntime respells an argument key, as providers do: {\"b\":2,\"a\":1} and {\"a\":1,\"b\":2} name one actor", Effect.gen(function* () {
   const spelled = { actor: "pair245", key: 'arg:{"b":2,"a":1}' } as ReturnType<ReturnType<typeof Actor.idFor<typeof Pair>>>
   const onMemory = yield* Effect.gen(function* () {

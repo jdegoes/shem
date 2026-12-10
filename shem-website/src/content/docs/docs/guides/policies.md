@@ -78,12 +78,12 @@ see [Golem](/docs/providers/golem/).
 ## Timers
 
 `Timer.Sleep` is a core capability: a function every host answers, which
-succeeds when the time has passed. Inside an actor, await it like any
-child request:
+succeeds when the time has passed. Inside an actor, declare it as a call
+like any other:
 
 ```ts
-children: { timeout: Child.one(Timer.Sleep) },
-// then request(Timer.Sleep)({ millis: 5000 }); its outcome is done.timeout
+calls: { timeout: Call.one(Timer.Sleep) },
+// then request.timeout({ millis: 5000 }); its response is response.timeout
 ```
 
 On a durable provider, each sleep is a durable timer that fires after a
@@ -196,7 +196,7 @@ request made from inside another actor's turn. While one runs, the call
 is parked, and its answer is logged as any request's is, so a restart
 replays it. `after` sees the answer the method gives, in its own turn or
 in a later one if the method parked its invocation. The implementation
-sees none of this: its state, its children and its `serving` are its
+sees none of this: its state, its calls and its `serving` are its
 own.
 
 The sum form is `Actor.interceptAll(Desk, { before, after })`, with:
@@ -208,8 +208,9 @@ The sum form is `Actor.interceptAll(Desk, { before, after })`, with:
 `{ before, after }` intercepts a client too, and agrees with the same on
 the implementation. An `around` intercepts a client only, because a
 method's turn changes the actor's state and cannot be run again as
-`next` may be. A method handled by an invocation child is not
-intercepted on the implementation, since its turn is the child's.
+`next` may be. A method handled by a method's machine
+(`Method.implement`) is not intercepted on the implementation, since its
+turns are the machine's.
 
 The laws, checked in `test/intercept-server.ts`:
 

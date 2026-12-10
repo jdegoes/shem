@@ -11,7 +11,7 @@ import { Effect, Exit, Layer, Schema, Stream } from "effect"
 import * as LanguageModel from "effect/ai/LanguageModel"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpTest from "effect/ai/McpTest"
-import { Actor, Child, Fn, Http, Mcp, ShemProvider, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Http, Mcp, ShemProvider, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 
@@ -114,9 +114,9 @@ const Order2 = Fn.define("order124", { argument: { b: Schema.Number, a: Schema.S
 const Root4 = Actor.define("root124", { methods: { go: {}, again: {} } })
 const adv124 = check("ADV12-4 two children of one signature (a description, a field order apart) are not refused as split routes", Effect.sync(() => {
   const wrong: Array<string> = []
-  try { Actor.implement(Root4)({ methods: { go: Child.callee(Root4.methods.go, { children: { a: Child.one(Desc1), b: Child.many(Desc2) } }), again: () => [] } }) }
+  try { Actor.implement(Root4)({ methods: { go: Method.implement(Root4.methods.go)({ calls: { a: Call.one(Desc1), b: Call.many(Desc2) } }), again: () => [] } }) }
   catch (e) { wrong.push(`described: ${String(e).slice(0, 120)}`) }
-  try { Actor.implement(Root4)({ methods: { go: Child.callee(Root4.methods.go, { children: { a: Child.one(Order1), b: Child.many(Order2) } }), again: () => [] } }) }
+  try { Actor.implement(Root4)({ methods: { go: Method.implement(Root4.methods.go)({ calls: { a: Call.one(Order1), b: Call.many(Order2) } }), again: () => [] } }) }
   catch (e) { wrong.push(`reordered: ${String(e).slice(0, 120)}`) }
   assert.deepEqual(wrong, [])
 }))

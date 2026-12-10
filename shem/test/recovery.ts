@@ -8,9 +8,9 @@ import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Exit } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Idempotency, Invocation, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Idempotency, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -24,16 +24,15 @@ const Order = Actor.define("order", {
 })
 const order = Actor.implement(Order)({
   methods: {
-    place: Child.callee(Order.methods.place, {
+    place: Method.implement(Order.methods.place)({
       state: Schema.Number,
-      init: ({ cents }) => cents,
-      children: { charge: Child.one(Charge) },
+      calls: { charge: Call.one(Charge) },
       on: {
-        start: ({ state, call }) => [call("charge", { cents: state })],
-        done: { charge: ({ input, succeed }) => [succeed(input.ok ? `paid ${input.result}` : "failed")] }
+        start: ({ argument, request }) => { const state = (({ cents }) => cents)(argument); return { state, do: [request.charge({ cents: state })] } },
+        response: { charge: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `paid ${response.value}` : "failed")] }
       }
     }),
-    progress: Child.callee(Order.methods.progress, {
+    progress: Method.implement(Order.methods.progress)({
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), emit(3), succeed("shipped")] }
     })
   }
@@ -88,17 +87,17 @@ const scenario = (label: string, store: Layer.Layer<ShemProvider.Store>) => Effe
 const Ledger = Actor.define("ledger", { methods: { record: { argument: { cents: Schema.Number }, result: Schema.Number } } })
 const ledger = Actor.implement(Ledger)({
   state: Schema.Number,
-  init: () => 0,
-  methods: { record: ({ state, argument, succeed }) => ({ state: state + argument.cents, do: [succeed(state + argument.cents)] }) }
+  methods: { record: ({ state, argument, succeed }) => ({ state: state + argument.cents, do: [succeed(state + argument.cents)] }) },
+  on: { start: () => ({ state: 0 }) }
 })
 const Till = Actor.define("till", { methods: { sell: { argument: { cents: Schema.Number }, result: Schema.Number } } })
 const till = Actor.implement(Till)({
   methods: {
-    sell: Child.callee(Till.methods.sell, {
-      children: { record: Child.one(Ledger.methods.record) },
+    sell: Method.implement(Till.methods.sell)({
+      calls: { record: Call.one(Ledger.methods.record) },
       on: {
-        start: ({ state, request }) => [request(Actor.idFor(Ledger)()).record({ cents: state.cents })],
-        done: { record: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ argument: state, request }) => [request.record({ cents: state.cents }, Actor.idFor(Ledger)())],
+        response: { record: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }

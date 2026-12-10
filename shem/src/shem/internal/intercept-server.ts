@@ -142,7 +142,8 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
       const held = serving[m] ?? {}
       serving[m] = Object.fromEntries(Object.entries(held).filter(([k]) => { const ph = phaseOf(s, m, k); return ph === undefined || ph.p === "method" }))
     }
-    return { ...ctx, state: s.inner, children: kids, serving }
+    // (a machine holding its argument holds it inside the wrapped state; one remembering it keeps it beside, unwrapped)
+    return { ...ctx, state: s.inner, ...(inner.remembers === undefined ? { argument: s.inner } : {}), children: kids, serving }
   }
   const invoked = (m: string, key: string, argument: unknown) => ({ _tag: "Invoked", method: m, key, argument, caller: { id: key } })
   const innerDecide = (ctx: Record<string, unknown>, input: unknown) => inner.decide({ ...innerCtx(ctx), input } as never)
@@ -302,6 +303,8 @@ export const interceptImplementation = (where: string, d: ActorDefinitionBase<an
   }
 
   const startWith = inner.startWith === undefined ? undefined
+    // (a remembered argument reaches `startWith` as it is; a state, or an argument held as the state, is wrapped)
+    : inner.startsFromArgument && inner.remembers !== undefined ? inner.startWith
     : Object.fromEntries(Object.entries(inner.startWith).map(([k, f]) => [k, (s: Wrapped) => (f as (v: unknown) => unknown)(s.inner)]))
   const out: Record<string | symbol, unknown> = {
     ...inner,

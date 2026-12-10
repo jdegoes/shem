@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV84-CF1: an alarm moves its due timers into the numbered outbox and deletes them in one write, then sends them
 // (decision 266). Cut off while sending (evicted, killed), the alarm is run again by the runtime, as an alarm that did
@@ -20,18 +20,17 @@ import { host } from "./shem-cloudflare.js"
 // Here 2000 sleeps of one time each bump another actor (tally84) as they end; the object is cut off while its alarm
 // is delivering them; after a restart nothing but the alarm runs the object, and the tally stays where it was.
 const Tally = Actor.define("tally84", { methods: { bump: {}, count: { result: Schema.Number } } })
-const tally = Actor.implement(Tally)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
+const tally = Actor.implement(Tally)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const Many = Actor.define("many84", { methods: { ping: { result: Schema.Number }, go: { argument: { n: Schema.Number, t: Schema.Number }, result: Schema.Number } } })
 const many = Actor.implement(Many)({
   methods: {
     ping: ({ succeed }) => [succeed(1)],
-    go: Child.callee(Many.methods.go, {
+    go: Method.implement(Many.methods.go)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, done: Schema.Number }),
-      init: ({ n, t }) => ({ n, t, done: 0 }),
-      children: { ties: Child.many(Timer.Sleep) },
+      calls: { ties: Call.many(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) })),
-        done: { ties: ({ state, request, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: [request(Actor.idFor(Tally)()).bump().trigger(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
+        start: ({ argument, request }) => { const state = (({ n, t }) => ({ n, t, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        response: { ties: ({ state, request, succeed, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger(Actor.idFor(Tally)()).bump(), ...(state.done + 1 === state.n ? [succeed(state.n)] : [])] }) }
       }
     })
   }

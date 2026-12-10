@@ -3,8 +3,8 @@
 // that once compiled; each line marked "rejects a correct program" once
 // failed to compile. Type-only: every check is inside a function never
 // called.
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 import type { Out } from "../src/shem/index.js"
 
 // 1. A signature holds its whole spec invariantly (decision 187), so two
@@ -77,17 +77,17 @@ const PriceSku = Fn.define("price6", { argument: { sku: Schema.Number }, result:
 const Root5 = Actor.define("root6e", { methods: { go: { result: Schema.Number } } })
 export const routedByNameOnly = () => Actor.implement(Root5)({
   methods: {
-    go: Child.callee(Root5.methods.go, {
-      children: { m: Child.one(B1.methods.m), p: Child.one(Price1) },
+    go: Method.implement(Root5.methods.go)({
+      calls: { m: Call.one(B1.methods.m), p: Call.one(Price1) },
       on: {
         start: ({ request }) => {
           // @ts-expect-error child m requests B1's m (argument { n: number }); B2's m is another method
-          const toActor: Out = request(Actor.idFor(B2)()).m({ s: "not a number" })
-          // @ts-expect-error child p requests Price1 (argument { item }); PriceSku is another function
-          const toFunction: Out = request(PriceSku)({ sku: 1 })
+          const toActor: Out = request.m({ s: "not a number" }, Actor.idFor(B2)())
+          // @ts-expect-error call p requests Price1 (argument { item }), not PriceSku's { sku }
+          const toFunction: Out = request.p({ sku: 1 })
           return [toActor, toFunction]
         },
-        done: { m: ({ input, succeed }) => [succeed(input.ok ? input.result : 0)] }
+        response: { m: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : 0)] }
       }
     })
   }
@@ -104,7 +104,7 @@ const Approver = Actor.define("approver6", { methods: {
   decide: { argument: { yes: Schema.Boolean } } } })
 export const widenedHandle = () => Actor.implement(Approver)({
   methods: {
-    approve: Child.callee(Approver.methods.approve, {}),
+    approve: Method.implement(Approver.methods.approve)({}),
     decide: ({ serving, succeedFor, failFor }) => {
       // (decision 189: a handle holds its signature invariantly, so widening it is refused too)
       // @ts-expect-error approve's handles are not handles of every signature

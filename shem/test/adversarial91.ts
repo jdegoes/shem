@@ -11,7 +11,7 @@ import { Effect, Exit, Layer, Schema } from "effect"
 import * as McpClient from "effect/ai/McpClient"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
-import { Actor, Child, Mcp, ShemProvider, Workspace } from "../src/shem/index.js"
+import { Actor, Mcp, ShemProvider, Workspace, Method } from "../src/shem/index.js"
 import * as Core from "../src/shem/core.js"
 import { fromJson, toJson } from "../src/shem/internal/json.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
@@ -126,12 +126,12 @@ const adv4 = Effect.sync(() => {
   let garbled: unknown = "refused"
   try { garbled = fromJson(Bad, JSON.parse(JSON.stringify(toJson(Bad, { $undefined: true })))) } catch (e) { assert.match(String(e), /cannot cross JSON exactly/) }
   assert.ok(garbled === undefined || garbled === "refused", `read back as ${String(garbled)}`)
-  assert.throws(() => Child.callee(Holder.methods.hold, { state: Bad, init: () => null, on: {} } as never), /the state/, "control: Child.callee refuses it")
+  assert.throws(() => Method.implement(Holder.methods.hold)({ state: Bad, on: { start: () => ({ state: null }),} } as never), /the state/, "control: Method.implement refuses it")
   const built: Array<string> = []
   const attempt = (name: string, f: () => unknown) => { try { f(); built.push(name) } catch { /* refused */ } }
   attempt("Core.callee", () => Core.callee(Holder.methods.hold, { state: Bad, init: () => null } as never))
   attempt("Core.caller", () => Core.caller(Holder.methods.hold, { state: Bad, init: () => null } as never))
-  attempt("Child.modes", () => Child.modes({ data: Bad }))
+  attempt("modes", () => (Actor.implement(Holder) as any)({ modes: { data: Bad }, methods: { hold: ({ succeed }: any) => [succeed(1)] } }))
   assert.deepEqual(built, [], `these took a state that cannot cross JSON: ${built.join(", ")}`)
 })
 
@@ -141,6 +141,6 @@ Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV91-2 (control) WorkspaceMemory: a read concurrent with writes sees the old text or the new", adv2(onMemory))
   yield* check("ADV91-2 WorkspaceLocal: a read concurrent with writes sees the old text or the new, never a torn file", adv2(onLocal("ws2")))
   yield* check("ADV91-2 WorkspaceLocal: an atomic write replaces a link's target, keeps a file's mode, and lists or leaves no temporary file", adv2b)
-  yield* check("ADV91-4 Core.callee, Core.caller and Child.modes refuse a state that cannot cross JSON (decision 257)", adv4)
+  yield* check("ADV91-4 Core.callee, Core.caller and a mode refuse a state that cannot cross JSON (decision 257)", adv4)
   yield* check("ADV91-3 Mcp.tools imports the tools of Effect AI's McpClient (as its ToolSource says it fits)", adv3)
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
 import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, Fn, ShemProvider } from "shem"
+import { Actor, Fn, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -30,15 +30,14 @@ const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++
 const Tick = Actor.define("adv65tick", { methods: { count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
 const tick = Actor.implement(Tick)({
   methods: {
-    count: Child.callee(Tick.methods.count, {
+    count: Method.implement(Tick.methods.count)({
       state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
-      init: ({ to, gap }) => ({ to, gap, n: 0 }),
-      children: { t: Child.one(Nap) },
+      calls: { t: Call.one(Nap) },
       on: {
-        start: ({ state, emit, request }) => ({ state: { ...state, n: 1 }, do: [emit(1), request(Nap)({ millis: state.gap })] }),
-        done: {
+        start: ({ argument, emit, request }) => { const state = (({ to, gap }) => ({ to, gap, n: 0 }))(argument); return ({ state: { ...state, n: 1 }, do: [emit(1), request.t({ millis: state.gap })] }) },
+        response: {
           t: ({ state, emit, request, succeed }) => state.n >= state.to ? [succeed("done")]
-            : { state: { ...state, n: state.n + 1 }, do: [emit(state.n + 1), request(Nap)({ millis: state.gap })] }
+            : { state: { ...state, n: state.n + 1 }, do: [emit(state.n + 1), request.t({ millis: state.gap })] }
         }
       }
     })

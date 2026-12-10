@@ -19,7 +19,7 @@ import * as Ch from "effect/Channel"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "../../src/shem/index.js"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
@@ -41,14 +41,14 @@ const R = Actor.define("prrec", {
   }
 })
 const r = Actor.implement(R)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     one: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }),
-    later: Child.callee(R.methods.later, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ call }) => [call("t", { millis: 30 })], done: { t: ({ succeed }) => [succeed(7)] } } }),
-    timed: Child.callee(R.methods.timed, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ call, emit }) => [emit(1), call("t", { millis: 400 })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
-    burst: Child.callee(R.methods.burst, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] } }),
+    later: Method.implement(R.methods.later)({ calls: { t: Call.one(Timer.Sleep) }, on: { start: ({ request }) => [request.t({ millis: 30 })], response: { t: ({ succeed }) => [succeed(7)] } } }),
+    timed: Method.implement(R.methods.timed)({ calls: { t: Call.one(Timer.Sleep) }, on: { start: ({ request, emit }) => [emit(1), request.t({ millis: 400 })], response: { t: ({ emit, succeed }) => [emit(2), succeed()] } } }),
+    burst: Method.implement(R.methods.burst)({ on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] } }),
     total: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 interface Case { readonly method: string; readonly save: string; readonly after: string; readonly store: string; readonly where: string; readonly between: string }
 type StoreService = ShemProvider.Store["Service"]

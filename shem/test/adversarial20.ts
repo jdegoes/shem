@@ -54,7 +54,8 @@ const adv201 = check("ADV20-1 a registry call of a function that defects is not 
 // one starting with "~") as "~" and base64url, and every router reads both:
 // here Http.handler, for keys of each kind.
 const Named = Actor.define("named202", { make: { name: Schema.String }, methods: { name: { result: Schema.String } } })
-const named = Actor.implement(Named)({ state: Schema.String, init: ({ name }) => name, methods: { name: ({ state, succeed }) => [succeed(state)] } })
+const named = Actor.implement(Named)({ state: Schema.String, methods: { name: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { name } }) => ({ state: name }) } })
 const adv202 = check("ADV20-2 keys holding / \\ a newline or a leading ~ reach their actors through Http.provider and Http.handler", Effect.gen(function* () {
   const handle = yield* Effect.provide(Http.handler(Named), yield* Layer.build(ShemProvider.host(named).pipe(Layer.provideMerge(ShemProvider.memory))))
   const paths: Array<string> = []

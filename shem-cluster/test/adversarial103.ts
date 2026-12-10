@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -25,13 +25,12 @@ const on = <X, E, R>(hosted: Layer.Layer<X, E, R>) => Effect.provide(hosted.pipe
 const Pair = Actor.define("adv103pair", { make: { i: Schema.Number }, methods: { go: { argument: Schema.Array(Schema.Number), result: Schema.String } } })
 const pair = Actor.implement(Pair)({
   methods: {
-    go: Child.callee(Pair.methods.go, {
+    go: Method.implement(Pair.methods.go)({
       state: Schema.Struct({ ds: Schema.Array(Schema.Number), got: Schema.Array(Schema.String) }),
-      init: (ds) => ({ ds, got: [] }),
-      children: { s: Child.many(Timer.Sleep) },
+      calls: { s: Call.many(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => state.ds.map((d, i) => call("s", { millis: d }, { key: `k${i}` })),
-        done: { s: ({ state, input, succeed }) => { const got = [...state.got, input.key]; return { state: { ...state, got }, do: got.length === state.ds.length ? [succeed(got.join(" "))] : [] } } }
+        start: ({ argument, request }) => { const state = ((ds) => ({ ds, got: [] }))(argument); const r = (state.ds.map((d, i) => request.s({ millis: d }, { key: `k${i}` }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        response: { s: ({ state, response, key, succeed }) => { const got = [...state.got, key]; return { state: { ...state, got }, do: got.length === state.ds.length ? [succeed(got.join(" "))] : [] } } }
       }
     })
   }

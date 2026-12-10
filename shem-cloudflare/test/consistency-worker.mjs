@@ -14,10 +14,10 @@ export const buildWorker = async (prefix) => {
   const workerOut = join(dir, "worker.mjs")
   await build({
     stdin: { contents: `import { Effect, Schema } from "effect"
-  import { Actor, Child, Fn, Timer } from "shem"
+  import { Actor, Call, Fn, Method, Mode, Timer } from "shem"
   import { makeConsistency } from "shem/test-properties/consistency"
   import { host } from "./shem-cloudflare.js"
-  const { cons, src, relay, Echo } = makeConsistency(Schema, Actor, Child, Timer, Fn)
+  const { cons, src, relay, Echo } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
   const hosted = host({ actors: [cons, src, relay], functions: Fn.implement(Echo)(({ id }) => Effect.as(Effect.sleep(Math.floor(Math.random() * 3)), id)) })
   // (a refused commit: the first put of cnsact whose snapshot's log holds an id in REFUSE, once each; an eviction:
   // once, at cnsact's first commit applying another object's wire, when EVICT is set)

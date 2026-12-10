@@ -8,7 +8,7 @@
  */
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -30,34 +30,33 @@ const Q2 = Actor.define("adv120cq", { methods: {
 const q2 = Actor.implement(Q2)({
   methods: {
     m: ({ succeed }) => [succeed("not a number")],
-    s: Child.callee(Q2.methods.s, { on: { start: ({ emit, succeed }) => [emit("x"), succeed(1)] } }),
-    r: Child.callee(Q2.methods.r, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call }) => [call("t", { millis: 300 })], received: ({ succeed }) => [succeed(1)], done: { t: ({ succeed }) => [succeed(2)] } }
+    s: Method.implement(Q2.methods.s)({ on: { start: ({ emit, succeed }) => [emit("x"), succeed(1)] } }),
+    r: Method.implement(Q2.methods.r)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request }) => [request.t({ millis: 300 })], received: ({ succeed }) => [succeed(1)], response: { t: ({ succeed }) => [succeed(2)] } }
     })
   }
 })
 const A = Actor.define("adv120ca", { methods: { m: { result: Schema.String }, s: { result: Schema.String }, r: { result: Schema.String } } })
-const outcome = (input: { readonly ok: boolean; readonly result?: unknown; readonly interrupted?: boolean }) =>
-  input.ok ? `ok ${JSON.stringify(input.result)}` : input.interrupted ? "interrupted" : "failed"
+const outcome = (response: Exit.Exit<unknown, unknown>) =>
+  Exit.isSuccess(response) ? `ok ${JSON.stringify(response.value)}` : Exit.hasInterrupts(response) ? "interrupted" : "failed"
 const a = Actor.implement(A)({
   methods: {
-    m: Child.callee(A.methods.m, {
-      children: { c: Child.one(Q.methods.m) },
-      on: { start: ({ call }) => [call("c", undefined, Actor.idFor(Q)())], done: { c: ({ input, succeed }) => [succeed(outcome(input))] } }
+    m: Method.implement(A.methods.m)({
+      calls: { c: Call.one(Q.methods.m) },
+      on: { start: ({ request }) => [request.c(undefined, Actor.idFor(Q)())], response: { c: ({ response, succeed }) => [succeed(outcome(response))] } }
     }),
-    s: Child.callee(A.methods.s, {
-      state: Schema.Number, init: () => 0,
-      children: { c: Child.one(Q.methods.s) },
+    s: Method.implement(A.methods.s)({
+      state: Schema.Number, calls: { c: Call.one(Q.methods.s) },
       on: {
-        start: ({ call }) => [call("c", undefined, Actor.idFor(Q)())],
-        yielded: { c: ({ state }) => ({ state: state + 1 }) },
-        done: { c: ({ state, input, succeed }) => [succeed(`${state} elements, ${outcome(input)}`)] }
+        start: ({ argument, request }) => ({ state: 0, do: [request.c(undefined, Actor.idFor(Q)())] }),
+        emitted: { c: ({ state }) => ({ state: state + 1 }) },
+        response: { c: ({ state, response, succeed }) => [succeed(`${state} elements, ${outcome(response)}`)] }
       }
     }),
-    r: Child.callee(A.methods.r, {
-      children: { c: Child.one(Child.caller(Q.methods.r, { on: { start: ({ callee, send }) => [send(callee, 5)] } })) },
-      on: { start: ({ call }) => [call("c", undefined, Actor.idFor(Q)())], done: { c: ({ input, succeed }) => [succeed(outcome(input))] } }
+    r: Method.implement(A.methods.r)({
+      calls: { c: Call.one(Call.handled(Q.methods.r, { on: { start: ({ callee, send }) => [send(callee, 5)] } })) },
+      on: { start: ({ request }) => [request.c(undefined, Actor.idFor(Q)())], response: { c: ({ response, succeed }) => [succeed(outcome(response))] } }
     })
   }
 })

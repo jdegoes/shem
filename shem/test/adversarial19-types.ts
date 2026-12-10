@@ -3,7 +3,7 @@
 // that once compiled.
 // Type-only: every check is inside a function never called.
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Harness, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, ShemProvider, Call } from "../src/shem/index.js"
 
 // 1. Provided evidence is read from every element a list may hold, not from the
 //    elements it surely holds: `ProvidedImpls` and `ProvidedActors`/`ProvidedFns`
@@ -16,7 +16,7 @@ const A = Actor.define("a19", { methods: { go: { result: Schema.Number } } })
 const B = Actor.define("b19", { methods: { go: { result: Schema.Number } } })
 const F = Fn.define("f19", { result: Schema.Number })
 const a = Actor.implement(A)({ methods: { go: ({ succeed }) => [succeed(1)] } })
-const b = Actor.implement(B)({ children: { c: Child.many(Actor.create(A)) }, methods: { go: ({ call, succeed }) => [call("c"), succeed(1)] } })
+const b = Actor.implement(B)({ calls: { c: Call.many(Actor.create(A)) }, methods: { go: ({ request, succeed }) => [request.c(), succeed(1)] } })
 export const hostMaybeRequires = (withA: boolean) => {
   // @ts-expect-error b creates a19, which may not be hosted
   const env: Layer.Layer<never, never, never> = ShemProvider.host(b, ...(withA ? [a] : [])).pipe(Layer.provide(ShemProvider.memory))
@@ -52,7 +52,7 @@ export const hostRequiresControl = () => {
 
 // 2. A linked child the children may hold needs no `startWith`, and the engine
 //    then calls `d.startWith![name]!` on an undefined `startWith` when the actor
-//    starts. (a) An optional slot (`{ ...(cond ? { g: Child.linked(G) } : {}) }`):
+//    starts. (a) An optional slot (`{ ...(cond ? { g: Call.linked(G) } : {}) }`):
 //    `LinkedChildren` tests `S[K] extends One<any, true>`, which `One | undefined`
 //    fails. (b) A ternary of records whose keys differ (`cond ? { g: … } : {}`)
 //    infers no `S`, which falls back to its constraint `Slots`; `string extends
@@ -63,11 +63,11 @@ const G = Fn.define("g19", { argument: { n: Schema.Number }, result: Schema.Numb
 const C = Actor.define("c19", { methods: { go: { result: Schema.Number } } })
 export const optionalLinked = (withG: boolean) => {
   // @ts-expect-error a linked child that may be there needs a startWith
-  return Actor.implement(C)({ children: { ...(withG ? { g: Child.linked(G) } : {}) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  return Actor.implement(C)({ calls: { ...(withG ? { g: Call.linked(G) } : {}) }, methods: { go: ({ succeed }) => [succeed(1)] } })
 }
 export const ternaryLinked = (withG: boolean) =>
   // @ts-expect-error children: the key `string` is not a string literal (decision 313)
-  Actor.implement(C)({ children: withG ? { g: Child.linked(G) } : {}, methods: { go: ({ succeed }) => [succeed(1)] } })
+  Actor.implement(C)({ calls: withG ? { g: Call.linked(G) } : {}, methods: { go: ({ succeed }) => [succeed(1)] } })
 
 // 3. `Fn.toolkit`'s toolkit has a tool for every member of a union-typed tool
 //    (`ToolsOf` keys each `ToolName<T>`), though the toolkit holds the one it was

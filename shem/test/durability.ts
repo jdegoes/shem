@@ -15,15 +15,15 @@ const ok = (name: string) => console.log(`ok - ${name}`)
 const Counter = Actor.define("counter", { make: { start: Schema.Number }, methods: { add: { argument: { by: Schema.Number }, result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
-  methods: { add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }) }
+  methods: { add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] }) },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 // A non-JSON constructor and state (Dates) survive the wire, the store and a restart.
 const Stamp = Actor.define("stamp", { make: { at: Schema.Date }, methods: { bump: { result: Schema.Date } } })
 const stamp = Actor.implement(Stamp)({
   state: Schema.Date,
-  init: ({ at }) => at,
-  methods: { bump: ({ state, succeed }) => { const next = new Date(state.getTime() + 1000); return { state: next, do: [succeed(next)] } } }
+  methods: { bump: ({ state, succeed }) => { const next = new Date(state.getTime() + 1000); return { state: next, do: [succeed(next)] } } },
+  on: { start: ({ argument: { at } }) => ({ state: at }) }
 })
 const model = Model.scripted((a) => ({ text: `seen ${a.messages.length}` }))
 const app = Layer.mergeAll(

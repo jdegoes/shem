@@ -425,11 +425,11 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
   const fnLayer = Fn.implement(F)(((x: unknown) => Effect.sync(() => { received.set(label, x); return x })) as never)
   const impl = Actor.implement(D)({
     state: Schema.Array(s as never),
-    init: () => [],
     methods: {
       put: (({ argument, succeed }: { argument: unknown; succeed: (r: unknown) => unknown }) => { received.set(label, argument); return { state: [argument], do: [succeed(argument)] } }) as never,
       get: (({ state, succeed }: { state: ReadonlyArray<unknown>; succeed: (r: unknown) => unknown }) => [succeed(state[0])]) as never
-    }
+    },
+  on: { start: () => ({ state: [] }) }
   } as never)
   const out: Record<string, Seen> = {}
   const path = (name: string, make: Effect.Effect<unknown, unknown> | (() => Effect.Effect<unknown, unknown>)) => Effect.gen(function* () {

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Http, Mcp, Model, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Mcp, Model, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -28,21 +28,20 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // through an id passed in an argument.
 const Day1 = Actor.define("day91", { make: { day: Schema.Date }, methods: { add: {}, value: { result: Schema.Number } } })
 const day1 = Actor.implement(Day1)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, succeed }) => ({ state: state + 1, do: [succeed()] }),
     value: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const Fwd1 = Actor.define("fwd91", { methods: { poke: { argument: { target: Actor.idSchema(Day1) } } } })
 const fwd1 = Actor.implement(Fwd1)({
   methods: {
-    poke: Child.callee(Fwd1.methods.poke, {
-      state: Schema.Struct({ target: Actor.idSchema(Day1) }), init: (a: { target: unknown }) => a,
-      children: { add: Child.one(Day1.methods.add) },
+    poke: Method.implement(Fwd1.methods.poke)({
+      state: Schema.Struct({ target: Actor.idSchema(Day1) }), calls: { add: Call.one(Day1.methods.add) },
       on: {
-        start: ({ state, request }: any) => [request(state.target).add()],
-        done: { add: ({ succeed }: any) => [succeed()] }
+        start: ({ argument, request }: any) => ({ state: argument, do: [request.add(undefined, argument.target)] }),
+        response: { add: ({ succeed }: any) => [succeed()] }
       }
     } as never)
   }
@@ -77,11 +76,11 @@ const Sleeper2 = Actor.define("sleeper92", { methods: { go: { result: Schema.Str
 const pongId2 = Actor.idFor(Pong2)()
 const sleeper2 = Actor.implement(Sleeper2)({
   methods: {
-    go: Child.callee(Sleeper2.methods.go, {
-      children: { t: Child.one(Timer.Sleep), p: Child.one(Pong2.methods.ping) },
+    go: Method.implement(Sleeper2.methods.go)({
+      calls: { t: Call.one(Timer.Sleep), p: Call.one(Pong2.methods.ping) },
       on: {
-        start: ({ request }: any) => [request(Timer.Sleep)({ millis: Number.MAX_SAFE_INTEGER }), request(pongId2).ping()],
-        done: { p: ({ input, succeed }: any) => [succeed(input.ok ? input.result : "not ok")] }
+        start: ({ request }: any) => [request.t({ millis: Number.MAX_SAFE_INTEGER }), request.p(undefined, pongId2)],
+        response: { p: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? response.value : "not ok")] }
       }
     } as never)
   }
@@ -161,12 +160,11 @@ const adv94 = check("ADV9-4 each tool call is answered with its own result when 
 const Fwd5 = Actor.define("fwd95", { methods: { poke: { argument: { target: Actor.idSchema(Day1) }, result: Schema.String } } })
 const fwd5 = Actor.implement(Fwd5)({
   methods: {
-    poke: Child.callee(Fwd5.methods.poke, {
-      state: Schema.Struct({ target: Actor.idSchema(Day1) }), init: (a: { target: unknown }) => a,
-      children: { add: Child.one(Day1.methods.add) },
+    poke: Method.implement(Fwd5.methods.poke)({
+      state: Schema.Struct({ target: Actor.idSchema(Day1) }), calls: { add: Call.one(Day1.methods.add) },
       on: {
-        start: ({ state, request }: any) => [request(state.target).add()],
-        done: { add: ({ input, succeed }: any) => [succeed(input.ok ? "added" : "the add did not happen")] }
+        start: ({ argument, request }: any) => ({ state: argument, do: [request.add(undefined, argument.target)] }),
+        response: { add: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? "added" : "the add did not happen")] }
       }
     } as never)
   }

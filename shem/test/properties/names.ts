@@ -1,6 +1,6 @@
 /**
  * Property suite: names. Every name a program gives (an actor's, a method's,
- * a child slot's, a mode's, a constructor field's, a `Child.many` key, a
+ * a child slot's, a mode's, a constructor field's, a `Call.many` key, a
  * workspace path, a function's, used as a tool and over HTTP) may be one of
  * `Object.prototype`'s members (`constructor`, `toString`, `__proto__`, ...),
  * which a plain object lookup (`table[name]`) or assignment
@@ -21,7 +21,7 @@ import * as Ch from "effect/Channel"
 import { mkdirSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Harness, Http, Model, ShemProvider, TestRuntime, Workspace } from "../../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Model, ShemProvider, TestRuntime, Workspace, Call, Mode } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, oneOf, property, runs, show } from "./common.js"
 import { Coverage, diagonal, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
@@ -59,8 +59,10 @@ const shrinkCase = (c: Case): ReadonlyArray<Case> =>
 let made = 0
 /** One program over the case's names (each type's name made unique per case, as a process keeps the latest). */
 const programOf = (c0: Case) => {
-  // (a child may not share its name with a method, decision 348: a slot named like one takes a suffix)
-  const c = [c0.method, "enter", "log", "mm"].includes(c0.slot) ? { ...c0, slot: `${c0.slot}-slot` } : c0
+  // (a call may not share its name with a method, decision 348: a slot named like one takes a suffix; nor a mode with a
+  // call or a method, decision 373: a mode named like one takes one too)
+  const c1 = [c0.method, "enter", "log"].includes(c0.slot) ? { ...c0, slot: `${c0.slot}-slot` } : c0
+  const c = [c1.method, "enter", "log", c1.slot].includes(c1.mode) ? { ...c1, mode: `${c1.mode}-mode` } : c1
   const n = ++made
   const F = Fn.define(`${c.tool}`, { argument: { x: Schema.String }, result: Schema.String })
   const fLayer = Fn.implement(F)(({ x }) => Effect.succeed(`f(${x})`))
@@ -69,21 +71,19 @@ const programOf = (c0: Case) => {
     methods: { [c.method]: { argument: Schema.String, result: Schema.String }, enter: { result: Schema.String }, log: { result: Schema.String } } as never
   })
   const ms = D.methods as any
-  // the other mode ends with a number: the parent's `done` hears a union of the two
+  // the other mode ends with a number: each mode's end is heard by its own `response` handler
   const impl = Actor.implement(D)({
-    state: Schema.String, init: (k: any) => `init:${k[c.field]}`,
-    children: {
-      [c.slot]: Child.many(F),
-      mm: Child.modes({ idle: Schema.Null, other: Child.mode({ result: Schema.Number, on: { start: ({ succeed }: any) => [succeed(0)] } } as never), [c.mode]: Child.mode({ result: Schema.String, on: { start: ({ succeed }: any) => [succeed("m")] } } as never) } as never)
-    },
+    state: Schema.String, calls: { [c.slot]: Call.many(F) },
+    modes: { idle: Schema.Null, other: Mode.make({ result: Schema.Number, on: { start: ({ succeed }: any) => [succeed(0)] } } as never), [c.mode]: Mode.make({ result: Schema.String, on: { start: ({ succeed }: any) => [succeed("m")] } } as never) } as never,
     methods: {
-      [c.method]: ({ state, argument, call, succeed }: any) => ({ state: `${state};m`, do: [call(c.slot, { x: argument }, { key: c.key }), succeed(c.method)] }),
-      enter: ({ enter, succeed }: any) => [enter("mm", c.mode), succeed("entered")],
+      [c.method]: ({ state, argument, request, succeed }: any) => ({ state: `${state};m`, do: [request[c.slot]({ x: argument }, { key: c.key }), succeed(c.method)] }),
+      enter: ({ enter, succeed }: any) => [enter(c.mode), succeed("entered")],
       log: ({ state, succeed }: any) => [succeed(state)]
     },
-    on: { done: {
-      [c.slot]: ({ state, input }: any) => ({ state: `${state};done:${input.key}=${input.ok ? input.result : "not ok"}` }),
-      mm: ({ state, input }: any) => ({ state: `${state};mode:${input.ok ? input.result : "not ok"}` })
+    on: { start: ({ argument }: any) => ({ state: `init:${argument[c.field]}` }), response: {
+      [c.slot]: ({ state, response, key }: any) => ({ state: `${state};done:${key}=${Exit.isSuccess(response) ? response.value : "not ok"}` }),
+      [c.mode]: ({ state, response }: any) => ({ state: `${state};mode:${Exit.isSuccess(response) ? response.value : "not ok"}` }),
+      other: ({ state, response }: any) => ({ state: `${state};other:${Exit.isSuccess(response) ? response.value : "not ok"}` })
     } }
   } as never)
   return { F, fLayer, D, ms, impl }

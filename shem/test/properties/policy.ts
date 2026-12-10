@@ -40,7 +40,7 @@ import { Cause, Context, Effect, Exit, Fiber, Layer, Logger, Schedule, Schema, S
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Http, Idempotency, Policy, ShemProvider } from "../../src/shem/index.js"
+import { Actor, Call, Fn, Http, Idempotency, Method, Policy, ShemProvider } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed } from "./common.js"
 import { combinations, Coverage, dimension, rng, seedOf, shapePass } from "./shapes.js"
@@ -135,17 +135,16 @@ const calleeLayer = (c: Case) => Fn.implement(F)(() => Effect.gen(function* () {
 } as never)
 
 const A = Actor.define("ppa", { methods: { go: { result: Schema.String }, read: { result: Schema.String } } })
-const outcomeText = (input: { readonly ok: boolean; readonly result?: unknown; readonly interrupted?: boolean }) =>
-  input.ok ? `ok ${String(input.result)}` : input.interrupted ? "interrupted" : "error"
-const actor = (Actor.implement(A) as any)({
-  state: Schema.String, init: () => "",
-  on: { ended: { go: (cx: any) => ({ state: cx.input.ok ? String(cx.input.result) : cx.input.interrupted ? "interrupted" : "error" }) } },
+const outcomeText = (r: Exit.Exit<unknown, unknown>) => Exit.isSuccess(r) ? `ok ${String(r.value)}` : Exit.hasInterrupts(r) ? "interrupted" : "error"
+const actor = Actor.implement(A)({
+  state: Schema.String,
+  on: { start: () => ({ state: "" }), ended: { go: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? outcome.value : Exit.hasInterrupts(outcome) ? "interrupted" : "error" }) } },
   methods: {
-    go: (Child.callee as any)(A.methods.go, {
-      children: { f: Child.one(F) },
-      on: { start: (cx: any) => [cx.call("f", 1)], done: { f: (cx: any) => [cx.succeed(outcomeText(cx.input))] } }
+    go: Method.implement(A.methods.go)({
+      calls: { f: Call.one(F) },
+      on: { start: ({ request }) => [request.f(1)], response: { f: ({ response, succeed }) => [succeed(outcomeText(response))] } }
     }),
-    read: ({ state, succeed }: any) => [succeed(state)]
+    read: ({ state, succeed }) => [succeed(state)]
   }
 })
 

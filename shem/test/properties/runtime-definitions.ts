@@ -38,15 +38,15 @@
  * its argument, result, error, yields or receives differs; a narrower result), where the caller requests it (`one`,
  * `many`, a `modes` case) and how the callee ends (success or failure). 8 x 3 x 2 = 48 cases, each run on memory and on
  * TestRuntime. The oracle: TestRuntime answers what memory answers.
- * Creations (pass 120): `Child.one(Actor.create(B2))` with another definition B1 of the name registered. A creation is a
- * requirement, so on a provider the types refuse it; TestRuntime keeps no actor types, and handed B1's `init` the value B2's
+ * Creations (pass 120): `Call.one(Actor.create(B2))` with another definition B1 of the name registered. A creation is a
+ * requirement, so on a provider the types refuse it; TestRuntime keeps no actor types, and handed B1's `init` (now its `on.start`) the value B2's
  * constructor took (T1). At run time a provider's host decodes the constructor argument through B1's Schema (here the
  * implementations are built loosely, so memory runs it). Dimensions: the creating child's definition beside the registered one (the same object; another of
  * the same meaning; its constructor differs; its constructor is wider, so the value does not fit the registered one; its
  * constructor is narrower) and the site (`one`, `many`, a `modes` case): 5 x 3 = 15 cases on memory and TestRuntime.
  */
-import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Effect, Exit, Layer, Option, Schema } from "effect"
+import { Actor, Call, Fn, Method, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish } from "./common.js"
 import { combinations, Coverage, dimension, shapePass } from "./shapes.js"
@@ -124,17 +124,17 @@ const provided: Record<FnCase["relation"], { readonly f: Fn.Definition<any>; rea
   "a narrower result": { f: Fn.define("prdefsf", { argument: Schema.Number, result: Schema.Int, error: Schema.String }), same: false }
 }
 const Caller = Actor.define("prdefsc", { methods: { go: { result: Schema.Number } } })
-const answer = (input: { readonly ok: boolean; readonly result?: number }) => input.ok && input.result !== undefined ? input.result : -1
+const answer = (response: Exit.Exit<number, string>) => Exit.isSuccess(response) && response.value !== undefined ? response.value : -1
 const callers2: Record<FnCase["site"], Actor.AnyImplementation<typeof Caller>> = {
-  "one": Actor.implement(Caller)({ methods: { go: Child.callee(Caller.methods.go, {
-    children: { f: Child.one(Req) },
-    on: { start: ({ call }) => [call("f", 1)], done: { f: ({ input, succeed }) => [succeed(answer(input))] } } }) } }),
-  "many": Actor.implement(Caller)({ methods: { go: Child.callee(Caller.methods.go, {
-    children: { f: Child.many(Req) },
-    on: { start: ({ call }) => [call("f", 1)], done: { f: ({ input, succeed }) => [succeed(answer(input))] } } }) } }),
-  "modes case": Actor.implement(Caller)({ methods: { go: Child.callee(Caller.methods.go, {
-    children: { m: Child.modes({ f: Req }) },
-    on: { start: ({ enter }) => [enter("m", "f", 1)], done: { m: ({ input, succeed }) => [succeed(answer(input))] } } }) } })
+  "one": Actor.implement(Caller)({ methods: { go: Method.implement(Caller.methods.go)({
+    calls: { f: Call.one(Req) },
+    on: { start: ({ request }) => [request.f(1)], response: { f: ({ response, succeed }) => [succeed(answer(response))] } } }) } }),
+  "many": Actor.implement(Caller)({ methods: { go: Method.implement(Caller.methods.go)({
+    calls: { f: Call.many(Req) },
+    on: { start: ({ request }) => [request.f(1)], response: { f: ({ response, succeed }) => [succeed(answer(response))] } } }) } }),
+  "modes case": Actor.implement(Caller)({ methods: { go: Method.implement(Caller.methods.go)({
+    modes: { f: Req },
+    on: { start: ({ enter }) => [enter("f", 1)], response: { f: ({ response, succeed }) => [succeed(answer(response))] } } }) } })
 }
 const runFnCase = (cs: FnCase): Failure | undefined => {
   const p = provided[cs.relation]
@@ -162,12 +162,12 @@ interface ReqCase { readonly relation: typeof REQ_RELATIONS[number]; readonly si
 const N = Schema.Number, S = Schema.String
 const Callee = Actor.define("prdefsq", { methods: { go: { argument: N, result: N, error: S, yields: N, receives: N } } })
 // (yields its argument, then ends on the element it hears: 0 fails, another succeeds with it + 40; or after 50 ms, -1)
-const callee = Actor.implement(Callee)({ methods: { go: Child.callee(Callee.methods.go, {
-  children: { t: Child.one(Timer.Sleep) },
+const callee = Actor.implement(Callee)({ methods: { go: Method.implement(Callee.methods.go)({
+  calls: { t: Call.one(Timer.Sleep) },
   on: {
-    start: ({ state, emit, call }) => [emit(state), call("t", { millis: 50 })],
-    received: ({ input, succeed, fail }) => [input.value === 0 ? fail("zero") : succeed(input.value + 40)],
-    done: { t: ({ succeed }) => [succeed(-1)] }
+    start: ({ argument: state, emit, request }) => [emit(state), request.t({ millis: 50 })],
+    received: ({ element, succeed, fail }) => [element === 0 ? fail("zero") : succeed(element + 40)],
+    response: { t: ({ succeed }) => [succeed(-1)] }
   }
 }) } })
 const nums = (e: ReqCase["ending"]) => e === "success" ? 2 : 0
@@ -182,21 +182,23 @@ const views: Record<ReqCase["relation"], { readonly d: Actor.Definition<"prdefsq
   "a narrower result": { d: Actor.define("prdefsq", { methods: { go: { argument: N, result: Schema.Int, error: S, yields: N, receives: N } } }), argument: 1, element: nums }
 }
 const Requester = Actor.define("prdefsr", { methods: { go: { result: Schema.String } } })
-const summary = (n: number, input: { readonly ok: boolean; readonly result?: unknown; readonly error?: unknown; readonly interrupted?: boolean }) =>
-  `${n} elements, ${input.ok ? `ok ${JSON.stringify(input.result)}` : input.interrupted ? "interrupted" : `failed ${JSON.stringify(input.error)}`}`
+const summary = (n: number, response: Exit.Exit<unknown, unknown>) =>
+  `${n} elements, ${Exit.isSuccess(response) ? `ok ${JSON.stringify(response.value)}` : Exit.hasInterrupts(response) ? "interrupted" : `failed ${JSON.stringify(Option.getOrUndefined(Exit.findErrorOption(response)))}`}`
 /** The requester for a case (built loosely: each view's types differ by design, and the oracle compares values). */
 const requesterOf = (cs: ReqCase): Actor.AnyImplementation<typeof Requester> => {
   const v = views[cs.relation]
-  const L = Child as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly modes: (x: unknown) => unknown; readonly caller: (m: unknown, o: unknown) => unknown; readonly callee: (m: unknown, o: unknown) => unknown }
-  const req = L.caller((v.d.methods as Record<string, unknown>).go, { on: { start: ({ callee: h, send }: any) => [send(h, v.element(cs.ending))] } })
+  const L = { one: Call.one, many: Call.many, handled: Call.handled, implement: Method.implement } as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly handled: (m: unknown, o: unknown) => unknown; readonly implement: (m: unknown) => (o: unknown) => unknown }
+  const req = L.handled((v.d.methods as Record<string, unknown>).go, { on: { start: ({ callee: h, send }: any) => [send(h, v.element(cs.ending))] } })
   const to = Actor.idFor(Callee)()
-  const children = cs.site === "one" ? { c: L.one(req) } : cs.site === "many" ? { c: L.many(req) } : { c: L.modes({ q: req }) }
-  return (Actor.implement(Requester) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Requester>)({ methods: { go: L.callee(Requester.methods.go, {
-    state: Schema.Number, init: () => 0, children,
+  // (the site: a call, `one` or `many`, named c; or a mode that is the call, named q)
+  const parts = cs.site === "one" ? { calls: { c: L.one(req) } } : cs.site === "many" ? { calls: { c: L.many(req) } } : { modes: { q: req } }
+  const k = cs.site === "modes case" ? "q" : "c"
+  return (Actor.implement(Requester) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Requester>)({ methods: { go: L.implement(Requester.methods.go)({
+    state: Schema.Number, ...parts,
     on: {
-      start: ({ call, enter }: any) => [cs.site === "modes case" ? enter("c", "q", v.argument, to) : call("c", v.argument, to)],
-      yielded: { c: ({ state }: any) => ({ state: state + 1 }) },
-      done: { c: ({ state, input, succeed }: any) => [succeed(summary(state, input))] }
+      start: ({ request, enter }: any) => ({ state: 0, do: [cs.site === "modes case" ? enter("q", v.argument, to) : request.c(v.argument, to)] }),
+      emitted: { [k]: ({ state }: any) => ({ state: state + 1 }) },
+      response: { [k]: ({ state, response, succeed }: any) => [succeed(summary(state, response))] }
     }
   }) } })
 }
@@ -217,7 +219,8 @@ const runReqCase = (cs: ReqCase): Effect.Effect<Failure | undefined> => Effect.g
 const CREATE_RELATIONS = ["the same object", "the same meaning", "constructor differs", "a wider constructor", "a narrower constructor"] as const
 interface CreateCase { readonly relation: typeof CREATE_RELATIONS[number]; readonly site: typeof SITES[number] }
 const Made = Actor.define("prdefsm", { make: { n: Schema.Int }, methods: { get: { result: Schema.String } } })
-const made = Actor.implement(Made)({ state: Schema.String, init: ({ n }) => `${typeof n} ${n}`, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const made = Actor.implement(Made)({ state: Schema.String, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { n } }) => ({ state: `${typeof n} ${n}` }) } })
 const makers: Record<CreateCase["relation"], { readonly d: Actor.Definition<"prdefsm", any, any>; readonly make: unknown }> = {
   "the same object": { d: Made, make: { n: 1 } },
   "the same meaning": { d: Actor.define("prdefsm", { make: { n: Schema.Int }, methods: { get: { result: Schema.String } } }), make: { n: 1 } },
@@ -228,16 +231,19 @@ const makers: Record<CreateCase["relation"], { readonly d: Actor.Definition<"prd
 const Creator = Actor.define("prdefsk", { methods: { go: { result: Schema.String } } })
 const creatorOf = (cs: CreateCase): Actor.AnyImplementation<typeof Creator> => {
   const m = makers[cs.relation]
-  const L = Child as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly modes: (x: unknown) => unknown; readonly callee: (m: unknown, o: unknown) => unknown }
+  const L = { one: Call.one, many: Call.many, implement: Method.implement } as unknown as { readonly one: (x: unknown) => unknown; readonly many: (x: unknown) => unknown; readonly implement: (m: unknown) => (o: unknown) => unknown }
   const create = Actor.create(m.d) as unknown
-  const children = { c: cs.site === "one" ? L.one(create) : cs.site === "many" ? L.many(create) : L.modes({ q: create }), g: L.one(Made.methods.get) }
-  return (Actor.implement(Creator) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Creator>)({ methods: { go: L.callee(Creator.methods.go, {
-    children,
+  // (the site: a call, `one` or `many`, named c; or a mode that is the creation, named q)
+  const parts = cs.site === "modes case" ? { calls: { g: L.one(Made.methods.get) }, modes: { q: create } }
+    : { calls: { c: cs.site === "one" ? L.one(create) : L.many(create), g: L.one(Made.methods.get) } }
+  const k = cs.site === "modes case" ? "q" : "c"
+  return (Actor.implement(Creator) as unknown as (o: unknown) => Actor.AnyImplementation<typeof Creator>)({ methods: { go: L.implement(Creator.methods.go)({
+    ...parts,
     on: {
-      start: ({ call, enter }: any) => [cs.site === "modes case" ? enter("c", "q", m.make) : call("c", m.make)],
-      done: {
-        c: ({ input, call, succeed }: any) => input.ok ? [call("g", undefined, input.result)] : [succeed(`create: ${summary(0, input)}`)],
-        g: ({ input, succeed }: any) => [succeed(`get: ${summary(0, input)}`)]
+      start: ({ request, enter }: any) => [cs.site === "modes case" ? enter("q", m.make) : request.c(m.make)],
+      response: {
+        [k]: ({ response, request, succeed }: any) => Exit.isSuccess(response) ? [request.g(undefined, response.value)] : [succeed(`create: ${summary(0, response)}`)],
+        g: ({ response, succeed }: any) => [succeed(`get: ${summary(0, response)}`)]
       }
     }
   }) } })

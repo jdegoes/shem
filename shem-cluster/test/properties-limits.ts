@@ -21,7 +21,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inspect } from "node:util"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "shem"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import type { Dimension, Row } from "shem/test-properties/shapes"
 import { combinations, Coverage as CoreCoverage, dimension, pick, rng, seedOf } from "shem/test-properties/shapes"
 import * as ShemCluster from "../src/shem-cluster.js"
@@ -40,27 +40,27 @@ class Coverage extends CoreCoverage {
 // ---------------------------------------------------------------- the actors
 
 const Made = Actor.define("cllmade", { make: { tag: Schema.String }, methods: { tag: { result: Schema.String } } })
-const made = Actor.implement(Made)({ state: Schema.String, init: ({ tag }) => tag, methods: { tag: ({ state, succeed }) => [succeed(state)] } })
+const made = Actor.implement(Made)({ state: Schema.String, methods: { tag: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { tag } }) => ({ state: tag }) } })
 const Recv = Actor.define("cllrecv", {
   make: { r: Schema.String },
   methods: { add: { argument: { s: Schema.String }, result: Schema.Number }, later: { argument: { s: Schema.String }, result: Schema.Number }, log: { result: Schema.Array(Schema.String) } }
 })
 const recv = (Actor.implement(Recv) as any)({
-  state: Schema.Array(Schema.String), init: () => [],
+  state: Schema.Array(Schema.String),
   methods: {
     add: ({ state, argument, succeed }: any) => ({ state: [...state, argument.s], do: [succeed(state.length + 1)] }),
-    later: Child.callee(Recv.methods.later, {
-      state: Schema.String, init: ({ s }: { s: string }) => s,
-      children: { z: Child.one(Timer.Sleep) },
-      on: { start: ({ call }: any) => [call("z", { millis: 120 })], done: { z: ({ state, succeed }: any) => [succeed(state.length)] } }
+    later: Method.implement(Recv.methods.later)({
+      calls: { z: Call.one(Timer.Sleep) },
+      on: { start: ({ request }: any) => [request.z({ millis: 120 })], response: { z: ({ argument, succeed }: any) => [succeed(argument.s.length)] } }
     } as never) as never,
     log: ({ state, succeed }: any) => [succeed(state)]
   },
   // (a `later` that ends adds its argument: the timer's turn is the one that changes the state)
-  on: { ended: { later: ({ state, input }: any) => input.ok ? { state: [...state, `later:${input.result}`] } : undefined } }
+  on: { start: () => ({ state: [] }), ended: { later: ({ state, outcome }: any) => Exit.isSuccess(outcome) ? { state: [...state, `later:${outcome.value}`] } : undefined } }
 } as never)
 const Fwd = Actor.define("cllfwd", { make: { r: Schema.String }, methods: { go: { argument: { s: Schema.String } } } })
-const fwd = Actor.implement(Fwd)({ methods: { go: ({ self, argument, request }) => [request(Actor.idFor(Recv)({ r: JSON.parse(self.key.slice("arg:".length)).r as string })).add({ s: argument.s }).trigger()] } })
+const fwd = Actor.implement(Fwd)({ methods: { go: ({ self, argument, request, trigger }) => [trigger(Actor.idFor(Recv)({ r: JSON.parse(self.key.slice("arg:".length)).r as string })).add({ s: argument.s })] } })
 
 // ---------------------------------------------------------------- the store that refuses
 

@@ -10,7 +10,7 @@
 import { Cause, Effect, Exit, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, Fn, ShemProvider } from "shem"
+import { Actor, Fn, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -31,21 +31,20 @@ const heard = Fn.implement(Heard)((a) => Ch.concatWith(Ch.fromIterable([a]), () 
 const Caller = Actor.define("adv128ccaller", { methods: { go: { result: Schema.String } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    go: Child.callee(Caller.methods.go, {
-      state: Schema.String, init: () => "",
-      children: {
-        h: Child.one(Child.caller(Sent, {
+    go: Method.implement(Caller.methods.go)({
+      state: Schema.String, calls: {
+        h: Call.one(Call.handled(Sent, {
           emit: Schema.String,
           on: {
             start: ({ callee, send }) => [send(callee, 1), send(callee, 0)],
-            received: ({ input, emit }) => [emit(`${typeof input.value} ${JSON.stringify(input.value)}`)]
+            received: ({ element, emit }) => [emit(`${typeof element} ${JSON.stringify(element)}`)]
           }
         }))
       },
       on: {
-        start: ({ request }) => [request(Sent)(9)],
-        yielded: { h: ({ state, input }) => ({ state: `${state}y:${input.value};` }) },
-        done: { h: ({ state, input, succeed }) => [succeed(input.ok ? `${state}r:${input.result}` : `${state}failed`)] }
+        start: ({ argument, request }) => ({ state: "", do: [request.h(9)] }),
+        emitted: { h: ({ state, element }) => ({ state: `${state}y:${element};` }) },
+        response: { h: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}r:${response.value}` : `${state}failed`)] }
       }
     })
   }
@@ -56,22 +55,22 @@ const Made = Actor.define("adv128cmade", { make: Schema.String, methods: { what:
 // the caller's: the same JSON, read as numbers
 const Asked = Actor.define("adv128cmade", { make: Schema.NumberFromString, methods: { what: { argument: Schema.NumberFromString, result: Schema.NumberFromString } } })
 // (answers 12 when it saw two strings, plus its state times 100, plus its argument)
-const made = Actor.implement(Made)({ state: Schema.String, init: (s) => s,
-  methods: { what: ({ state, argument, succeed }) => [succeed(String(`${typeof state}${typeof argument}`.length + Number(state) * 100 + Number(argument)))] } })
+const made = Actor.implement(Made)({ state: Schema.String, methods: { what: ({ state, argument, succeed }) => [succeed(String(`${typeof state}${typeof argument}`.length + Number(state) * 100 + Number(argument)))] },
+  on: { start: ({ argument: s }) => ({ state: s }) } })
 const Maker = Actor.define("adv128cmaker", { methods: { up: { result: Schema.String }, cr: { result: Schema.String } } })
 const maker = Actor.implement(Maker)({
   methods: {
-    up: Child.callee(Maker.methods.up, {
-      children: { w: Child.one(Asked.methods.what) },
-      on: { start: ({ call }) => [call("w", 3, Actor.idFor(Asked)(4))], done: { w: ({ input, succeed }) => [succeed(input.ok ? `${typeof input.result} ${input.result}` : "failed")] } }
+    up: Method.implement(Maker.methods.up)({
+      calls: { w: Call.one(Asked.methods.what) },
+      on: { start: ({ request }) => [request.w(3, Actor.idFor(Asked)(4))], response: { w: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `${typeof response.value} ${response.value}` : "failed")] } }
     }),
-    cr: Child.callee(Maker.methods.cr, {
-      children: { c: Child.one(Actor.create(Asked)), w: Child.one(Asked.methods.what) },
+    cr: Method.implement(Maker.methods.cr)({
+      calls: { c: Call.one(Actor.create(Asked)), w: Call.one(Asked.methods.what) },
       on: {
-        start: ({ call }) => [call("c", 5)],
-        done: {
-          c: ({ input, call, succeed }) => input.ok ? [call("w", 3, input.result)] : [succeed("create failed")],
-          w: ({ input, succeed }) => [succeed(input.ok ? `${typeof input.result} ${input.result}` : "failed")]
+        start: ({ request }) => [request.c(5)],
+        response: {
+          c: ({ response, request, succeed }) => Exit.isSuccess(response) ? [request.w(3, response.value)] : [succeed("create failed")],
+          w: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `${typeof response.value} ${response.value}` : "failed")]
         }
       }
     })

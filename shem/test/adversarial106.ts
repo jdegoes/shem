@@ -11,7 +11,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider, TestRuntime, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Http, ShemProvider, TestRuntime, Workspace, Call } from "../src/shem/index.js"
 import { derive } from "../src/shem/Idempotency.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
@@ -50,16 +50,16 @@ const dirOf = (name: string) => join(root, name, readdirSync(join(root, name))[0
 const Rcv = Actor.define("adv106rcv", { make: { r: Schema.String }, methods: {
   mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const rcv = Actor.implement(Rcv)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const Snd = Actor.define("adv106snd", { make: { r: Schema.String }, methods: { go: {} } })
 const snd = Actor.implement(Snd)({
-  children: { req: Child.many(Rcv.methods.mark) },
+  calls: { req: Call.many(Rcv.methods.mark) },
   methods: {
-    go: ({ self, call, request }) => {
+    go: ({ self, request, trigger }) => {
       const to = Actor.idFor(Rcv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r as string })
-      return [call("req", { label: "first: a request" }, to), request(to).mark({ label: "second: triggered" }).trigger()]
+      return [request.req({ label: "first: a request" }, to), trigger(to).mark({ label: "second: triggered" })]
     }
   }
 })

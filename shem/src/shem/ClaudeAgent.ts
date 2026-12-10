@@ -36,7 +36,7 @@
  * `query` this adapter uses, so the real one is passed in, and tests pass a
  * fake.
  */
-import { Cause, Context, Effect, Layer, Option, Schema, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import * as Harness from "./Harness.js"
@@ -44,13 +44,13 @@ import * as Model from "./Model.js"
 import { Workspace } from "./Workspace.js"
 import { idSchema, respelled } from "./internal/actor.js"
 import { define as defineFn } from "./internal/function.js"
-import { implement as implementActor, callee } from "./internal/implement.js"
+import { implement as implementActor, method } from "./internal/implement.js"
 import type { ActorImpl } from "./internal/implement.js"
 import { implement as implementFn, Store } from "./internal/launch.js"
 import { one } from "./internal/node.js"
 import type { Norm, One } from "./internal/node.js"
-import { interruptedAll, bookkeepingFields, endedCompact, endedPrompt, steered, steeringStart } from "./internal/bookkeeping.js"
-import type { Outcome, Serving } from "./internal/bookkeeping.js"
+import { interruptedAll, bookkeepingFields, endedCompact, endedPrompt, outcomeOf, steered, steeringStart } from "./internal/bookkeeping.js"
+import type { Serving } from "./internal/bookkeeping.js"
 import type { Token } from "./internal/function.js"
 import { refuseNonObject, shown } from "./internal/options.js"
 
@@ -316,12 +316,12 @@ const fromOf = (s: PromptState, steers: ReadonlyArray<string>): number => {
 
 type Ctx = {
   state: PromptState; provided: { harness: Provided }; self: { actor: string; key: string }
-  call: (...a: Array<unknown>) => unknown; send: (to: unknown, value: unknown) => unknown; emit: (e: Harness.Event) => unknown
+  request: { run: (...a: Array<unknown>) => unknown }; send: (to: unknown, value: unknown) => unknown; emit: (e: Harness.Event) => unknown
   succeed: (r: unknown) => unknown; fail: (e: Harness.Failure) => unknown
-  children: { run: unknown }
+  calls: { run: unknown }
 }
 const conversationOf = (self: { actor: string; key: string }) => `${self.actor}/${self.key}`
-type Done = { input: { ok: boolean; result?: RunResult; error?: Harness.Failure } }
+type Done = { response: Exit.Exit<RunResult, Harness.Failure> }
 
 /** The harness over the SDK. Needs `ClaudeAgent.Run` available. `as`
  *  names the harness definition it implements (default `Harness.Harness`). */
@@ -336,49 +336,48 @@ export function harness(options: { readonly as?: Harness.HarnessDefinition<any> 
   /** New steering since this prompt last looked: sent to the running session. */
   const steer = (c: Ctx) => {
     const fresh = c.provided.harness.steers.slice(c.state.seen)
-    if (fresh.length === 0 || !c.children.run) return { state: c.state, do: [] as Array<unknown> }
-    return { state: { ...c.state, seen: c.provided.harness.steers.length }, do: fresh.map((t) => c.send(c.children.run, `[steering] ${t}`)) }
+    if (fresh.length === 0 || !c.calls.run) return { state: c.state, do: [] as Array<unknown> }
+    return { state: { ...c.state, seen: c.provided.harness.steers.length }, do: fresh.map((t) => c.send(c.calls.run, `[steering] ${t}`)) }
   }
-  const prompt = callee(definition.methods.prompt as never, {
+  const prompt = method(definition.methods.prompt as never)({
     state: PromptState as never,
-    init: ({ text, result }: { text: string; result?: Schema.Json }) => ({ text, seen: 0, result: result ?? null, sent: text, started: 0 }),
     uses,
-    children: { run: one(Run) },
+    calls: { run: one(Run) },
     on: {
-      start: (c: Ctx) => {
+      start: (c: Ctx & { argument: { text: string; result?: Schema.Json } }) => {
         // steering some prompt already took is not given again
         const steers = c.provided.harness.steers, from = steeringStart(c.provided.harness)
-        const text = [c.state.text, ...steers.slice(from).map((s) => `[steering] ${s}`)].join("\n\n")
-        const run = { conversation: conversationOf(c.self), system: c.provided.harness.instructions, prompt: text, ...(c.state.result === null ? {} : { result: c.state.result }) }
-        return { state: { ...c.state, seen: steers.length, sent: text, started: steers.length, from }, do: [c.call("run", run)] }
+        const { text: asked, result } = c.argument
+        const text = [asked, ...steers.slice(from).map((s) => `[steering] ${s}`)].join("\n\n")
+        const run = { conversation: conversationOf(c.self), system: c.provided.harness.instructions, prompt: text, ...(result === undefined ? {} : { result }) }
+        return { state: { text: asked, result: result ?? null, seen: steers.length, sent: text, started: steers.length, from }, do: [c.request.run(run)] }
       },
-      yielded: {
-        run: (c: Ctx & { input: { value: Harness.Event } }) => {
+      emitted: {
+        run: (c: Ctx & { element: Harness.Event }) => {
           const s = steer(c)
-          return { state: s.state, do: [c.emit(c.input.value), ...s.do] }
+          return { state: s.state, do: [c.emit(c.element), ...s.do] }
         }
       },
-      done: {
-        run: (c: Ctx & Done) => c.input.ok
+      response: {
+        run: (c: Ctx & Done) => Exit.isSuccess(c.response)
           // (the transcript records what the session was given; `steered` counts what reached it, so steering
           // that came too late stays for the next prompt)
-          ? [c.succeed({ text: c.input.result!.text, steps: c.input.result!.steps, transcript: [{ role: "user", text: c.state.sent }, ...c.input.result!.transcript], ...(c.input.result!.data === undefined ? {} : { data: c.input.result!.data }), steered: c.state.started + (c.input.result!.steered ?? 0), from: fromOf(c.state, c.provided.harness.steers) })]
-          : [c.fail(c.input.error ?? "model failed")]
+          ? [c.succeed({ text: c.response.value.text, steps: c.response.value.steps, transcript: [{ role: "user", text: c.state.sent }, ...c.response.value.transcript], ...(c.response.value.data === undefined ? {} : { data: c.response.value.data }), steered: c.state.started + (c.response.value.steered ?? 0), from: fromOf(c.state, c.provided.harness.steers) })]
+          : [c.fail(Option.getOrUndefined(Exit.findErrorOption(c.response)) ?? "model failed")]
       }
     }
   } as never)
-  const compact = callee(definition.methods.compact as never, {
+  const compact = method(definition.methods.compact as never)({
     uses,
-    children: { run: one(Run) },
+    calls: { run: one(Run) },
     on: {
-      start: (c: Ctx) => [c.call("run", { conversation: conversationOf(c.self), system: c.provided.harness.instructions, prompt: "/compact" })],
-      done: { run: (c: Ctx & Done) => [c.input.ok ? c.succeed(c.input.result!.text) : c.fail("model failed")] }
+      start: (c: Ctx) => [c.request.run({ conversation: conversationOf(c.self), system: c.provided.harness.instructions, prompt: "/compact" })],
+      response: { run: (c: Ctx & Done) => [Exit.isSuccess(c.response) ? c.succeed(c.response.value.text) : c.fail("model failed")] }
     }
   } as never)
 
   return implementActor(definition)({
     state: RootState,
-    init: ({ instructions, workspace }: { instructions: string; workspace: RootState["workspace"] }) => ({ instructions, workspace: workspace === null ? null : { actor: workspace.actor, key: respelled(undefined, workspace.key) }, history: [], steers: [] }),
     // what prompts read: the state, and how many prompts are open (a prompt that starts while others
     // run starts after the steering given so far: theirs, which they may have taken)
     provides: ({ state, serving }: { state: RootState; serving: { prompt: Record<string, unknown> } }) => ({ harness: { ...state, open: Object.keys(serving.prompt).length } }),
@@ -391,13 +390,15 @@ export function harness(options: { readonly as?: Harness.HarnessDefinition<any> 
       history: ({ state, succeed }: { state: RootState; succeed: (r: unknown) => unknown }) => [succeed(state.history)]
     },
     on: {
+      start: ({ argument: { instructions, workspace } }: { argument: { instructions: string; workspace: RootState["workspace"] } }) =>
+        ({ state: { instructions, workspace: workspace === null ? null : { actor: workspace.actor, key: respelled(undefined, workspace.key) }, history: [], steers: [] } }),
       ended: {
         // as the loop harness: steering is dropped up to where prompts read it once none is open,
         // and what a compaction did not see is kept after its summary
-        prompt: ({ state, input, serving }: { state: RootState; input: Outcome<Harness.Reply>; serving: Serving }) =>
-          ({ state: endedPrompt(state, input, serving) }),
-        compact: ({ state, input, serving }: { state: RootState; input: Outcome<string>; serving: Serving }) =>
-          ({ state: endedCompact(state, input, serving) })
+        prompt: ({ state, key, outcome, serving }: { state: RootState; key: string; outcome: Exit.Exit<Harness.Reply, unknown>; serving: Serving }) =>
+          ({ state: endedPrompt(state, outcomeOf(key, outcome), serving) }),
+        compact: ({ state, key, outcome, serving }: { state: RootState; key: string; outcome: Exit.Exit<string, unknown>; serving: Serving }) =>
+          ({ state: endedCompact(state, outcomeOf(key, outcome), serving) })
       }
     }
   } as never) as never

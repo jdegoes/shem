@@ -4,7 +4,7 @@
 // providers derive permissions.
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Option, Schedule, Schema } from "effect"
-import { Actor, Budget, Child, Fn, Idempotency, Policy, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Budget, Fn, Idempotency, Policy, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -14,14 +14,13 @@ const approve = Fn.implement(Approve)(() => Effect.never)
 const Desk = Actor.define("desk", { methods: { escalate: { argument: { amount: Schema.Number }, result: Schema.String } } })
 const desk = Actor.implement(Desk)({
   methods: {
-    escalate: Child.callee(Desk.methods.escalate, {
+    escalate: Method.implement(Desk.methods.escalate)({
       state: Schema.Number,
-      init: ({ amount }) => amount,
-      children: { approval: Child.one(Approve), timeout: Child.one(Timer.Sleep) },
+      calls: { approval: Call.one(Approve), timeout: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, request }) => [request(Approve)({ amount: state }), request(Timer.Sleep)({ millis: 20 })],
-        done: {
-          approval: ({ input, succeed }) => [succeed(input.ok ? (input.result ? "approved" : "denied") : "no answer")],
+        start: ({ argument, request }) => { const state = (({ amount }) => amount)(argument); return { state, do: [request.approval({ amount: state }), request.timeout({ millis: 20 })] } },
+        response: {
+          approval: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? (response.value ? "approved" : "denied") : "no answer")],
           timeout: ({ succeed }) => [succeed("timed out")]
         }
       }

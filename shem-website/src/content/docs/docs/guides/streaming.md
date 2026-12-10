@@ -83,8 +83,9 @@ yield* Ch.runForEach(Actor.client(Counter)({ start: 0 }).watch(),
 ## Streaming methods
 
 Actor methods stream the same way. A method with `yields` is called as a
-Channel, and its implementation is usually an invocation child actor that
-emits elements with `emit` and ends with `succeed`:
+Channel, and its implementation is usually a method's machine,
+`Method.implement`, that emits elements with `emit` and ends with
+`succeed`:
 
 ```ts
 const Counter = Actor.define("counter", {
@@ -94,17 +95,19 @@ const Counter = Actor.define("counter", {
 
 const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
   methods: {
-    watch: Child.callee(Counter.methods.watch, {
+    watch: Method.implement(Counter.methods.watch)({
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }
 })
 ```
 
-An invocation child that receives elements handles each one in its
-`received` handler. See [Child actors](/docs/concepts/child-actors/) for
+A method's machine that receives elements handles each one in its
+`received` handler, as `element`. Inside an actor, a call's elements
+arrive at `on.emitted.<call>`; a `Call.handled` call can transform them
+on the way. See [Calls and modes](/docs/concepts/calls-and-modes/) for
 the handlers and operations.
 
 ## Streams in a harness

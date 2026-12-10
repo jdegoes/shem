@@ -19,7 +19,7 @@ import * as Ch from "effect/Channel"
 import { rmSync, mkdtempSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Actor, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer, Call, Method } from "../../src/shem/index.js"
 import { elementOf, fail, finish, inContext, int, oneOf, property, runs, same, show } from "./common.js"
 
 // ---------------------------------------------------------------- the actors
@@ -42,39 +42,40 @@ const Counter = Actor.define("pcounter", {
 const State = Schema.Struct({ value: Schema.Number, ops: Schema.Number })
 const counter = Actor.implement(Counter)({
   state: State,
-  init: () => ({ value: 0, ops: 0 }),
+  on: { start: () => ({ state: { value: 0, ops: 0 } }) },
   methods: {
     add: ({ state, argument, succeed }) => ({ state: { value: state.value + argument.by, ops: state.ops + 1 }, do: [succeed(state.value + argument.by)] }),
     bump: ({ state, argument }) => ({ state: { value: state.value + argument.by, ops: state.ops + 1 } }),
     get: ({ state, succeed }) => [succeed(state)],
-    hang: Child.callee(Counter.methods.hang, {}),
+    hang: Method.implement(Counter.methods.hang)({}),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)],
-    ticks: Child.callee(Counter.methods.ticks, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.n }, (_, i) => emit(i + 1)), succeed("done")] } }),
-    nap: Child.callee(Counter.methods.nap, {
-      children: { wait: Child.one(Timer.Sleep) },
-      on: { start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.ms })], done: { wait: ({ state, succeed }) => [succeed(state.ms)] } }
+    ticks: Method.implement(Counter.methods.ticks)({ on: { start: ({ argument: state, emit, succeed }) => [...Array.from({ length: state.n }, (_, i) => emit(i + 1)), succeed("done")] } }),
+    nap: Method.implement(Counter.methods.nap)({
+      calls: { wait: Call.one(Timer.Sleep) },
+      on: { start: ({ argument: state, request }) => [request.wait({ millis: state.ms })], response: { wait: ({ argument: state, succeed }) => [succeed(state.ms)] } }
     }),
-    pick: Child.callee(Counter.methods.pick, {
-      children: { m: Child.modes({ dbl: Double, neg: Negate }) },
+    pick: Method.implement(Counter.methods.pick)({
+      modes: { dbl: Double, neg: Negate },
       on: {
-        start: ({ state, enter }) => [state.which === "dbl" ? enter("m", "dbl", { n: state.n }) : enter("m", "neg", { n: state.n })],
-        done: { m: ({ input, succeed }) => [succeed(input.ok ? input.result : Number.NaN)] }
+        start: ({ argument: state, enter }) => [state.which === "dbl" ? enter("dbl", { n: state.n }) : enter("neg", { n: state.n })],
+        response: { dbl: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : Number.NaN)],
+      neg: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : Number.NaN)] }
       }
     })
   }
 })
 const Kid = Actor.define("pkid", { make: { start: Schema.Number }, methods: { value: { result: Schema.Number } } })
-const kid = Actor.implement(Kid)({ state: Schema.Number, init: ({ start }) => start, methods: { value: ({ state, succeed }) => [succeed(state * 10)] } })
+const kid = Actor.implement(Kid)({ state: Schema.Number, on: { start: ({ argument: { start } }) => ({ state: start }) }, methods: { value: ({ state, succeed }) => [succeed(state * 10)] } })
 const Parent = Actor.define("pparent", { make: { k: Schema.String }, methods: { spawn: { argument: { start: Schema.Number }, result: Schema.Number } } })
 const parent = Actor.implement(Parent)({
   methods: {
-    spawn: Child.callee(Parent.methods.spawn, {
-      children: { mk: Child.one(Actor.create(Kid)), val: Child.one(Kid.methods.value) },
+    spawn: Method.implement(Parent.methods.spawn)({
+      calls: { mk: Call.one(Actor.create(Kid)), val: Call.one(Kid.methods.value) },
       on: {
-        start: ({ state, call }) => [call("mk", { start: state.start })],
-        done: {
-          mk: ({ input, request, succeed }) => input.ok ? [request(input.result).value()] : [succeed(-1)],
-          val: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
+        start: ({ argument: state, request }) => [request.mk({ start: state.start })],
+        response: {
+          mk: ({ response, request, succeed }) => Exit.isSuccess(response) ? [request.val(undefined, response.value)] : [succeed(-1)],
+          val: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)]
         }
       }
     })

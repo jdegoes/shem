@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV86-CF1: decision 268 sets an alarm's next alarm only after its sends, so a run cut off mid-send is retried by the
 // runtime. But a wire the alarm delivers meanwhile (here, to the object itself: the first moved sleep's end) may set a
@@ -19,20 +19,19 @@ import { host } from "./shem-cloudflare.js"
 // 40 s sleep; the object is cut off while its alarm delivers the ties, and after a restart the tally stays where it
 // was until the 40 s sleep ends.
 const Tally = Actor.define("tally86", { methods: { bump: {}, count: { result: Schema.Number } } })
-const tally = Actor.implement(Tally)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
+const tally = Actor.implement(Tally)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const Many = Actor.define("many86", { methods: { go: { argument: { n: Schema.Number, t: Schema.Number, late: Schema.Number }, result: Schema.Number } } })
 const many = Actor.implement(Many)({
   methods: {
-    go: Child.callee(Many.methods.go, {
+    go: Method.implement(Many.methods.go)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, late: Schema.Number, done: Schema.Number }),
-      init: ({ n, t, late }) => ({ n, t, late, done: 0 }),
-      children: { ties: Child.many(Timer.Sleep), late: Child.one(Timer.Sleep) },
+      calls: { ties: Call.many(Timer.Sleep), late: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) })),
-        done: {
+        start: ({ argument, request }) => { const state = (({ n, t, late }) => ({ n, t, late, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        response: {
           late: ({ state, succeed }) => [succeed(state.done)],
           // (the first tie to end sets a later sleep: set while the alarm still sends the other ties)
-          ties: ({ state, request, call }) => ({ state: { ...state, done: state.done + 1 }, do: [request(Actor.idFor(Tally)()).bump().trigger(), ...(state.done === 0 ? [call("late", { millis: state.late })] : [])] })
+          ties: ({ state, request, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger(Actor.idFor(Tally)()).bump(), ...(state.done === 0 ? [request.late({ millis: state.late })] : [])] })
         }
       }
     })

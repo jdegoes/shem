@@ -8,7 +8,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, ClaudeAgent, Harness, ShemProvider } from "../src/shem/index.js"
+import { Actor, ClaudeAgent, Harness, ShemProvider, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -34,8 +34,8 @@ const adv1 = check("ADV74-1 an actor's state Schema that define would refuse as 
   let st: any
   try {
     st = Actor.implement(St)({
-      state: Schema.Struct({ v: V }), init: () => ({ v: null }),
-      methods: { set: ({ argument }) => ({ state: { v: argument } }), get: ({ state, succeed }) => [succeed(show(state.v))] }
+      state: Schema.Struct({ v: V }), methods: { set: ({ argument }) => ({ state: { v: argument } }), get: ({ state, succeed }) => [succeed(show(state.v))] },
+  on: { start: () => ({ state: { v: null } }) }
     })
   } catch { return }   // refused at implement, as define refuses it: fixed
   const file = join(mkdtempSync(join(tmpdir(), "shem-adv74-")), "s.db")
@@ -49,11 +49,11 @@ const adv1 = check("ADV74-1 an actor's state Schema that define would refuse as 
   assert.deepEqual({ before, after }, { before: '{"$undefined":true}', after: '{"$undefined":true}' })
 }) as never)
 
-// (and an invocation's state: Child.callee takes the Schema too)
+// (and an invocation's state: Method.implement takes the Schema too)
 const adv1b = check("ADV74-1b an invocation's state Schema that define would refuse as a part is refused at implement", Effect.sync(() => {
   const D = Actor.define("st74r-inv", { methods: { m: { argument: Schema.String } } })
-  assert.throws(() => Actor.implement(D)({ methods: { m: Child.callee(D.methods.m, { state: Schema.Struct({ v: V }), init: () => ({ v: null }), on: {} } as never) } }),
-    "Child.callee took a state Schema define refuses as a part")
+  assert.throws(() => Actor.implement(D)({ methods: { m: Method.implement(D.methods.m)({ state: Schema.Struct({ v: V }), on: { start: () => ({ state: { v: null } }),} } as never) } }),
+    "Method.implement took a state Schema define refuses as a part")
 }))
 
 // ---------------------------------------------------------------- ADV74-2

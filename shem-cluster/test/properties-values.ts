@@ -11,7 +11,7 @@ import { Context, Effect, Exit, Layer, Logger, Option, Schema, Scope } from "eff
 import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
 import { inspect } from "node:util"
-import { Actor, Child, Invocation, ShemProvider } from "shem"
+import { Actor, Call, Invocation, Method, Mode, ShemProvider } from "shem"
 import { toJson } from "shem/provider"
 import type { Position, Probe, Shape } from "shem/test-properties/values"
 import { agrees, makeValueActors, POSITIONS, probe, shapeOf, SHAPES } from "shem/test-properties/values"
@@ -29,7 +29,7 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.s
 let runs = 0
 const check = (shape: Shape, position: Position, path: string): Effect.Effect<string | undefined> => quiet(Effect.gen(function* (): Generator<any, string | undefined, any> {
   const { schema, values, refused } = shapeOf(Schema, Option, shape)
-  const defs = makeValueActors(Schema, Actor, Child, shape, schema)
+  const defs = makeValueActors(Schema, Actor, Call, Method, Mode, shape, schema)
   const eq = (a: unknown, b: unknown) => agrees(toJson as never, schema, a, b)
   for (const value of [...values, ...(refused ?? [])]) {
     const mustRefuse = (refused ?? []).includes(value)

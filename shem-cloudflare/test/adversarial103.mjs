@@ -15,20 +15,20 @@ import { Miniflare } from "miniflare"
 // the wire is lost, and here the caller's call never answers (the crashes property, `outbox-send-dropped`). A send
 // is kept until it has gone (decision 263's outbox); one that failed has not gone.
 const source = `
-import { Effect, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Effect, Schema, Exit } from "effect"
+import { Actor, Fn, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Sink = Actor.define("sink103cf", { methods: { take: { argument: Schema.Number, result: Schema.Number } } })
-const sink = Actor.implement(Sink)({ state: Schema.Number, init: () => 0, methods: { take: ({ state, argument, succeed }) => ({ state: state + argument, do: [succeed(state + argument)] }) } })
+const sink = Actor.implement(Sink)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { take: ({ state, argument, succeed }) => ({ state: state + argument, do: [succeed(state + argument)] }) } })
 const Sender = Actor.define("sender103cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const sender = Actor.implement(Sender)({
   methods: {
-    go: Child.callee(Sender.methods.go, {
-      state: Schema.Number, init: (n) => n,
-      children: { take: Child.one(Sink.methods.take) },
+    go: Method.implement(Sender.methods.go)({
+      state: Schema.Number,
+      calls: { take: Call.one(Sink.methods.take) },
       on: {
-        start: ({ state, call }) => [call("take", state, Actor.idFor(Sink)())],
-        done: { take: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.take(state, Actor.idFor(Sink)())] } },
+        response: { take: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }
@@ -39,20 +39,20 @@ const slow = Fn.implement(Slow)((n) => Effect.map(Effect.sleep("100 millis"), ()
 const Worker = Actor.define("worker103cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const worker = Actor.implement(Worker)({
   methods: {
-    go: Child.callee(Worker.methods.go, {
-      state: Schema.Number, init: (n) => n,
-      children: { f: Child.one(Slow) },
-      on: { start: ({ state, call }) => [call("f", state)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    go: Method.implement(Worker.methods.go)({
+      state: Schema.Number,
+      calls: { f: Call.one(Slow) },
+      on: { start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.f(state)] } }, response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })
 const Front = Actor.define("front103cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const front = Actor.implement(Front)({
   methods: {
-    go: Child.callee(Front.methods.go, {
-      state: Schema.Number, init: (n) => n,
-      children: { w: Child.one(Worker.methods.go) },
-      on: { start: ({ state, call }) => [call("w", state, Actor.idFor(Worker)())], done: { w: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    go: Method.implement(Front.methods.go)({
+      state: Schema.Number,
+      calls: { w: Call.one(Worker.methods.go) },
+      on: { start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.w(state, Actor.idFor(Worker)())] } }, response: { w: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })

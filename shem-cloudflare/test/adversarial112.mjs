@@ -15,22 +15,22 @@ import { Miniflare } from "miniflare"
 // README documents no such limit (G1, G6). The object now stores each element it sends a function call with the turn
 // that sent it, until the call ends, and a restored object sends them again after the re-run call.
 const source = `
-import { Cause, Effect, Schema } from "effect"
-import { Actor, Child, Fn, Timer } from "shem"
+import { Cause, Effect, Schema, Exit } from "effect"
+import { Actor, Fn, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Sum = Fn.define("sum112cf", { receives: Schema.Number, result: Schema.Number })
 const sum = Fn.implement(Sum)(() => Fn.fold(0, (total, n) => { globalThis.__seen = (globalThis.__seen ?? 0) + 1; return n === 0 ? Cause.Done(total) : total + n }))
 const Adder = Actor.define("adder112cf", { methods: { go: { result: Schema.Number } } })
 const adder = Actor.implement(Adder)({
   methods: {
-    go: Child.callee(Adder.methods.go, {
-      children: { s: Child.one(Sum), t1: Child.one(Timer.Sleep), t2: Child.one(Timer.Sleep) },
+    go: Method.implement(Adder.methods.go)({
+      calls: { s: Call.one(Sum), t1: Call.one(Timer.Sleep), t2: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined), call("t1", { millis: 50 })],
-        done: {
-          t1: ({ children, send, call }) => children.s ? [send(children.s, 5), send(children.s, 2), call("t2", { millis: 300 })] : [],
-          t2: ({ children, send }) => children.s ? [send(children.s, 0)] : [],
-          s: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
+        start: ({ request }) => [request.s(undefined), request.t1({ millis: 50 })],
+        response: {
+          t1: ({ calls, send, request }) => calls.s ? [send(calls.s, 5), send(calls.s, 2), request.t2({ millis: 300 })] : [],
+          t2: ({ calls, send }) => calls.s ? [send(calls.s, 0)] : [],
+          s: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)]
         }
       }
     })
@@ -40,9 +40,9 @@ const adder = Actor.implement(Adder)({
 const Front = Actor.define("front112cf", { methods: { go: { result: Schema.Number } } })
 const front = Actor.implement(Front)({
   methods: {
-    go: Child.callee(Front.methods.go, {
-      children: { a: Child.one(Adder.methods.go) },
-      on: { start: ({ call }) => [call("a", undefined, Actor.idFor(Adder)())], done: { a: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    go: Method.implement(Front.methods.go)({
+      calls: { a: Call.one(Adder.methods.go) },
+      on: { start: ({ request }) => [request.a(undefined, Actor.idFor(Adder)())], response: { a: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })

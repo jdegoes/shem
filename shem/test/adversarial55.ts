@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -24,15 +24,16 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // routes an `Ended` by path): here `done.f` sees f1's result, not f2's. (f2 answers later than f1.)
 const Ping = Fn.define("adv55.ping", { argument: { who: Schema.String }, result: Schema.String })
 const Made = Actor.define("adv55made", { make: { n: Schema.Number }, methods: {} })
-const made = Actor.implement(Made)({ state: Schema.Number, init: ({ n }: any) => n, methods: {} } as never)
+const made = Actor.implement(Made)({ state: Schema.Number, methods: {},
+  on: { start: ({ argument }: any) => ({ state: argument.n }) } } as never)
 const Maker = Actor.define("adv55maker", { methods: { go: { result: Schema.String } } })
 const maker = Actor.implement(Maker)({
   methods: {
-    go: Child.callee(Maker.methods.go, {
-      children: { mk: Child.one(Actor.create(Made)), f: Child.one(Ping) },
+    go: Method.implement(Maker.methods.go)({
+      calls: { mk: Call.one(Actor.create(Made)), f: Call.one(Ping) },
       on: {
-        start: ({ call }: any) => [call("mk", { n: 1 }), call("f", { who: "f1" })],
-        done: { mk: ({ call }: any) => [call("f", { who: "f2" })], f: ({ input, succeed }: any) => [succeed(input.ok ? input.result : "failed")] }
+        start: ({ request }: any) => [request.mk({ n: 1 }), request.f({ who: "f1" })],
+        response: { mk: ({ request }: any) => [request.f({ who: "f2" })], f: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
       }
     } as never)
   }
@@ -58,11 +59,11 @@ const Ping2 = Fn.define("adv55.ping2", { argument: { who: Schema.String } })
 const Maker2 = Actor.define("adv55maker2", { methods: { go: {} } })
 const maker2 = Actor.implement(Maker2)({
   methods: {
-    go: Child.callee(Maker2.methods.go, {
-      children: { mk: Child.one(Actor.create(Made)), f: Child.one(Ping2) },
+    go: Method.implement(Maker2.methods.go)({
+      calls: { mk: Call.one(Actor.create(Made)), f: Call.one(Ping2) },
       on: {
-        start: ({ call }: any) => [call("mk", { n: 1 }), call("f", { who: "f" })],
-        done: { mk: ({ succeed }: any) => [succeed()], f: ({ succeed }: any) => [succeed()] }
+        start: ({ request }: any) => [request.mk({ n: 1 }), request.f({ who: "f" })],
+        response: { mk: ({ succeed }: any) => [succeed()], f: ({ succeed }: any) => [succeed()] }
       }
     } as never)
   }

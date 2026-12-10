@@ -7,7 +7,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, ShemProvider } from "../src/shem/index.js"
+import { Actor, ShemProvider, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -19,20 +19,18 @@ const Sum = Actor.define("sum", {
 })
 const sum = Actor.implement(Sum)({
   methods: {
-    feed: Child.callee(Sum.methods.feed, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
+    feed: Method.implement(Sum.methods.feed)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }) => element === 0 ? [succeed(state)] : { state: state + element } }
     }),
-    echo: Child.callee(Sum.methods.echo, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, emit, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + 1, do: [emit(input.value * 10)] } }
+    echo: Method.implement(Sum.methods.echo)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, emit, succeed }) => element === 0 ? [succeed(state)] : { state: state + 1, do: [emit(element * 10)] } }
     })
   }
 })
 const Counter = Actor.define("counter", { make: { start: Schema.Number }, methods: { next: { result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: ({ start }) => start,
-  methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }
+  state: Schema.Number, methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 
 const parity = (label: string) => Effect.gen(function* () {

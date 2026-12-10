@@ -2,39 +2,33 @@
 // Type-only: every check is inside a function never called. Each `@ts-expect-error` names a wrong program that once
 // compiled; each line marked "a correct program" must keep compiling.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method, Mode } from "../src/shem/index.js"
 
-// 1. `Child.one` and `Child.many` took any node (a mode, an invocation node, or a bare Schema, which is a mode), yet
+// 1. `Call.one` and `Call.many` took any node (a mode, an invocation node, or a bare Schema, which is a mode), yet
 //    only a request in them can ever start: `call` takes only request slots, `enter` only `Child.modes` slots, and
 //    `startWith` only linked ones. A mode or an invocation node held there never ran, and its `done`/`yielded`
-//    handlers were dead. Now they take a request only, as `Child.linked` does (and refuse the others when built).
+//    handlers were dead. Now they take a request only, as `Call.linked` does (and refuse the others when built).
 const Host77 = Actor.define("host77", { methods: { go: { argument: { q: Schema.String }, result: Schema.Number }, poke: { result: Schema.Number } } })
 const Price77 = Fn.define("price77", { argument: { item: Schema.String }, result: Schema.Number })
 export const deadSlots77 = () => [
-  // @ts-expect-error an invocation node in a `Child.many` is never started (no `call` takes it): it serves no caller
-  Child.many(Child.callee(Host77.methods.go, { on: { start: ({ succeed }) => [succeed(1)] } })),
-  // @ts-expect-error a mode in a `Child.one` is never started (no `call` or `enter` takes it)
-  Child.one(Child.mode({ result: Schema.Number, on: { start: ({ succeed }) => [succeed(2)] } })),
-  // @ts-expect-error a Schema (a mode that holds data) belongs in `Child.modes`: in a `Child.one` it never starts
-  Child.one(Schema.String),
-  // @ts-expect-error nor in a `Child.many`
-  Child.many(Schema.Number)
+  // @ts-expect-error an invocation node in a `Call.many` is never started (no `call` takes it): it serves no caller
+  Call.many(Method.implement(Host77.methods.go)({ on: { start: ({ succeed }) => [succeed(1)] } })),
+  // @ts-expect-error a mode in a `Call.one` is never started (no `call` or `enter` takes it)
+  Call.one(Mode.make({ result: Schema.Number, on: { start: ({ succeed }) => [succeed(2)] } })),
+  // @ts-expect-error a Schema (a mode that holds data) belongs in `Child.modes`: in a `Call.one` it never starts
+  Call.one(Schema.String),
+  // @ts-expect-error nor in a `Call.many`
+  Call.many(Schema.Number)
 ]
 // (a correct program: a function, a method, a creation and a request node are requests, in `one` and `many` alike;
 // a mode or a Schema still goes in `Child.modes`, and invocation children in `methods`)
 export const requestSlots77 = () =>
   Actor.implement(Host77)({
-    children: {
-      f: Child.one(Price77),
-      fs: Child.many(Price77),
-      m: Child.many(Host77.methods.poke),
-      mk: Child.one(Actor.create(Host77)),
-      r: Child.one(Child.caller(Price77, { on: { start: () => [] } })),
-      md: Child.modes({ idle: Schema.Null, busy: Child.mode({ result: Schema.Number }) })
-    },
+    calls: { f: Call.one(Price77), fs: Call.many(Price77), m: Call.many(Host77.methods.poke), mk: Call.one(Actor.create(Host77)), r: Call.one(Call.handled(Price77, { on: { start: () => [] } })) },
+  modes: { idle: Schema.Null, busy: Mode.make({ result: Schema.Number }) },
     methods: {
-      go: Child.callee(Host77.methods.go, { on: { start: ({ succeed }) => [succeed(0)] } }),
-      poke: ({ succeed, call }) => [succeed(0), call("f", { item: "tea" }), call("fs", { item: "tea" }, { key: "k" })]
+      go: Method.implement(Host77.methods.go)({ on: { start: ({ succeed }) => [succeed(0)] } }),
+      poke: ({ succeed, request }) => [succeed(0), request.f({ item: "tea" }), request.fs({ item: "tea" }, { key: "k" })]
     }
   })
 
@@ -48,7 +42,7 @@ export const rootStopping77 = (log: Array<string>) =>
     on: {
       start: () => { log.push("started"); return [] },
       // @ts-expect-error the actor itself is never removed: its stopping handler never runs
-      stopping: () => { log.push("stopped"); return [] }
+      stop: () => { log.push("stopped"); return [] }
     }
   })
 export const rootReceived77 = (log: Array<string>) =>
@@ -64,10 +58,10 @@ const Chat77 = Actor.define("chat77", { methods: { talk: { receives: Schema.Stri
 export const childStopping77 = () =>
   Actor.implement(Chat77)({
     methods: {
-      talk: Child.callee(Chat77.methods.talk, {
+      talk: Method.implement(Chat77.methods.talk)({
         on: {
-          received: ({ input, emit }) => [emit(input.value)],
-          stopping: ({ emit }) => [emit("bye")]
+          received: ({ element, emit }) => [emit(element)],
+          stop: ({ emit }) => [emit("bye")]
         }
       })
     },

@@ -3,9 +3,9 @@
 // once failed to compile; each expected error names a wrong program that
 // once compiled.
 // Type-only: every check is inside a function never called.
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Exit } from "effect"
 import type * as McpServer from "effect/ai/McpServer"
-import { Actor, Child, Fn, Harness, Mcp, Model, ShemProvider, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Mcp, Model, ShemProvider, Workspace, Call, Method } from "../src/shem/index.js"
 
 const model = Model.scripted(() => ({ text: "done" }))
 const Other = Fn.define("other12", { argument: { x: Schema.Number }, result: Schema.Number })
@@ -24,11 +24,11 @@ export const hostCallerOfStringName = <const N extends string>(name: N) => {
   const Price = Fn.define(name, { argument: { item: Schema.String }, result: Schema.Number })
   const shop = Actor.implement(Shop)({
     methods: {
-      buy: Child.callee(Shop.methods.buy, {
-        children: { price: Child.one(Price) },
+      buy: Method.implement(Shop.methods.buy)({
+        calls: { price: Call.one(Price) },
         on: {
-          start: ({ state, call }) => [call("price", { item: state.item })],
-          done: { price: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ argument: state, request }) => [request.price({ item: state.item })],
+          response: { price: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }
@@ -53,11 +53,11 @@ export const hostCallerOfStringActor = <const N extends string>(name: N) => {
   const Caller = Actor.define("caller12", { methods: { run: { argument: { id: Actor.idSchema(Svc) }, result: Schema.Number } } })
   const caller = Actor.implement(Caller)({
     methods: {
-      run: Child.callee(Caller.methods.run, {
-        children: { get: Child.one(Svc.methods.get) },
+      run: Method.implement(Caller.methods.run)({
+        calls: { get: Call.one(Svc.methods.get) },
         on: {
-          start: ({ state, request }) => [request(state.id).get()],
-          done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ argument: state, request }) => [request.get(undefined, state.id)],
+          response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }
@@ -125,12 +125,12 @@ const A12 = Actor.define("a12", { methods: { get: { result: Schema.Number } } })
 const Runner = Actor.define("runner12", { methods: { run: { result: Schema.Number } } })
 export const clientOfEitherId = (id: Actor.Id<"a12"> | Actor.Id<"b12">) => Actor.implement(Runner)({
   methods: {
-    run: Child.callee(Runner.methods.run, {
-      children: { get: Child.one(A12.methods.get) },
+    run: Method.implement(Runner.methods.run)({
+      calls: { get: Call.one(A12.methods.get) },
       on: {
         // @ts-expect-error no child awaits b12.get: only `.trigger()` is allowed
-        start: ({ request }) => [request(id).get()],
-        done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+        start: ({ request }) => [request.get(undefined, id)],
+        response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
       }
     })
   }

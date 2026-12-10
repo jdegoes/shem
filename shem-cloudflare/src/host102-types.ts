@@ -5,16 +5,16 @@
 // requirement of its own type is unmet. But that need exists only where the actor is in the list, so it is always hosted:
 // the program is right.)
 import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 
 const Self102 = Actor.define("self102cf", { methods: { go: { result: Schema.Number }, ping: { result: Schema.Number } } })
 const self102 = Actor.implement(Self102)({
   methods: {
     ping: ({ succeed }) => [succeed(1)],
-    go: Child.callee(Self102.methods.go, {
-      children: { p: Child.one(Self102.methods.ping), c: Child.one(Actor.create(Self102)) },
-      on: { start: ({ request }) => [request(Actor.idFor(Self102)()).ping()], done: { p: ({ succeed }) => [succeed(1)] } }
+    go: Method.implement(Self102.methods.go)({
+      calls: { p: Call.one(Self102.methods.ping), c: Call.one(Actor.create(Self102)) },
+      on: { start: ({ request }) => [request.p(undefined, Actor.idFor(Self102)())], response: { p: ({ succeed }) => [succeed(1)] } }
     })
   }
 })

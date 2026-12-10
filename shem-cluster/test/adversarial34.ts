@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Option, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
 import * as ShemCluster from "../src/shem-cluster.js"
-import { Actor, Child, Fn, Http, ShemProvider } from "shem"
+import { Actor, Fn, Http, ShemProvider } from "shem"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -19,7 +19,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 const built = (f: () => unknown): string => { try { f(); return "built" } catch (e) { return `threw: ${String(e).slice(0, 90)}` } }
 
 // ---------------------------------------------------------------- ADV34-4
-// An actor for an argument that cannot start (its `init` throws, or its initial state does not encode: decision 212,
+// An actor for an argument that cannot start (its `on.start` throws, or its first state does not encode: decision 212,
 // "the actor does not start, and its callers hear interruption, on every provider"). On Effect Cluster the
 // call is answered interrupted (ClusterProvider `start` returns the argument id; the entity's `absent` answers
 // the invocation `Interrupt`), Cloudflare's Worker answers 409 (shem-cloudflare/test/adversarial30.mjs CF1,
@@ -29,7 +29,8 @@ const built = (f: () => unknown): string => { try { f(); return "built" } catch 
 // `spawn` dies before any invocation), and `Http.handler`, reading the failed start as an unknown actor,
 // answers 404 `{"error":"no such actor"}`, not 409.
 const Thr4 = Actor.define("thr344", { methods: { get: { result: Schema.Number } } })
-const thr4 = Actor.implement(Thr4)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const thr4 = Actor.implement(Thr4)({ state: Schema.Number, methods: { get: ({ succeed }) => [succeed(1)] },
+  on: { start: () => ({ state: ((): number => { throw new Error("no") })() }) } })
 const kind4 = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded" : Exit.hasInterrupts(e) ? "interrupted" : Exit.hasDies(e) ? "died" : "failed"
 const call4 = Effect.map(Effect.exit(Effect.timeout(Actor.client(Thr4)().get(), "2 seconds")), kind4)
 const adv344 = check("ADV34-4 memory: an actor for an argument that cannot start is answered interrupted (409 over Http.handler), as on Cluster, Cloudflare and TestRuntime, not a die or a 404", Effect.gen(function* () {

@@ -3,8 +3,8 @@
 // that once compiled; each plain line marked "rejected" is a correct program
 // the types once refused.
 // Type-only: every check is inside a function never called.
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Harness, ShemProvider } from "../src/shem/index.js"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Harness, ShemProvider, Call } from "../src/shem/index.js"
 
 const G = Fn.define("g21", { argument: { n: Schema.Number }, result: Schema.Number })
 const H = Fn.define("h21", { argument: { s: Schema.String }, result: Schema.String })
@@ -13,33 +13,33 @@ const C = Actor.define("c21", { methods: { go: { result: Schema.Number } } })
 // 1. `call` and `enter` on a slot typed as a union take any member's argument
 //    (decision 202 made `startWith` fit every linked member, not these).
 export const callUnionSlot = (useG: boolean) => Actor.implement(C)({
-  children: { g: useG ? Child.one(G) : Child.one(H) },
-  methods: { go: ({ call, succeed }) => [
+  calls: { g: useG ? Call.one(G) : Call.one(H) },
+  methods: { go: ({ request, succeed }) => [
     // @ts-expect-error the slot may hold h21, whose argument is { s: string }
-    call("g", { n: 1 }),
+    request.g({ n: 1 }),
     succeed(1)] }
 })
 export const enterUnionSlot = (num: boolean) => Actor.implement(C)({
-  children: { m: num ? Child.modes({ a: Schema.Number }) : Child.modes({ a: Schema.String }) },
+  modes: num ? { a: Schema.Number } : { a: Schema.String },
   methods: { go: ({ enter, succeed }) => [
     // @ts-expect-error the mode a may hold a string
-    enter("m", "a", 1),
+    enter("a", 1),
     succeed(1)] }
 })
 
-// 2. A slot whose one child is typed as a union (`Child.linked(c ? G : H)`, as
+// 2. A slot whose one child is typed as a union (`Call.linked(c ? G : H)`, as
 //    `Norm` distributes) takes either member's argument in `startWith` and `call`.
 export const linkedOfUnion = (useG: boolean) => Actor.implement(C)({
-  children: { g: Child.linked(useG ? G : H) },
+  calls: { g: Call.linked(useG ? G : H) },
   // @ts-expect-error the linked child may be h21, whose argument is { s: string }
   startWith: { g: () => ({ n: 1 }) },
   methods: { go: ({ succeed }) => [succeed(1)] }
 })
 export const oneOfUnion = (useG: boolean) => Actor.implement(C)({
-  children: { g: Child.one(useG ? G : H) },
-  methods: { go: ({ call, succeed }) => [
+  calls: { g: Call.one(useG ? G : H) },
+  methods: { go: ({ request, succeed }) => [
     // @ts-expect-error the child may be h21, whose argument is { s: string }
-    call("g", { n: 1 }),
+    request.g({ n: 1 }),
     succeed(1)] }
 })
 
@@ -47,30 +47,30 @@ export const oneOfUnion = (useG: boolean) => Actor.implement(C)({
 //    (absent) or a slot that may be linked (`requestFor` skips linked slots) gives
 //    `{ trigger }` at runtime, not an output, and the engine drops the request.
 export const clientOptional = (withG: boolean) => Actor.implement(C)({
-  children: { ...(withG ? { g: Child.one(G) } : {}) },
-  // (decision 203: the request is no output, so the handler's result is refused here)
-  // @ts-expect-error the slot may be absent: the request is then not an output
+  calls: { ...(withG ? { g: Call.one(G) } : {}) },
+  // (decision 203: the request is no output; now a slot that may be absent or linked offers no request)
   methods: { go: ({ request, succeed }) => [
-    request(G)({ n: 1 }),
+    // @ts-expect-error the slot may be absent: the request is then not an output
+    request.g({ n: 1 }),
     succeed(1)] }
 })
 export const clientMaybeLinked = (linked: boolean) => Actor.implement(C)({
-  children: { g: linked ? Child.linked(G) : Child.one(G) },
+  calls: { g: linked ? Call.linked(G) : Call.one(G) },
   startWith: { g: () => ({ n: 1 }) },
-  // (decision 203: the request is no output, so the handler's result is refused here)
-  // @ts-expect-error when linked, no child awaits a request of g21: it is then not an output
+  // (decision 203: the request is no output; now a slot that may be absent or linked offers no request)
   methods: { go: ({ request, succeed }) => [
-    request(G)({ n: 2 }),
+    // @ts-expect-error when linked, no child awaits a request of g21: it is then not an output
+    request.g({ n: 2 }),
     succeed(1)] }
 })
 
 // 4. A slot that may be linked is not among `UnlinkedChildren`, so its `done`
 //    handler reads `never`, though its unlinked member ends with Done.
 export const doneMaybeLinked = (linked: boolean) => Actor.implement(C)({
-  children: { g: linked ? Child.linked(G) : Child.one(G) },
+  calls: { g: linked ? Call.linked(G) : Call.one(G) },
   startWith: { g: () => ({ n: 1 }) },
   // rejected: when the slot is unlinked, its child ends with Done
-  on: { done: { g: ({ input }) => input.ok ? [] : [] } },
+  on: { response: { g: ({ response }) => Exit.isSuccess(response) ? [] : [] } },
   methods: { go: ({ succeed }) => [succeed(1)] }
 })
 

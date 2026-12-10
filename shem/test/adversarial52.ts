@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "30 seconds") => Effect.gen(function* () {
@@ -28,12 +28,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const Pair = Actor.define("adv52pair", { methods: { order: { result: Schema.String } } })
 const pair = Actor.implement(Pair)({
   methods: {
-    order: Child.callee(Pair.methods.order, {
-      children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep) },
+    order: Method.implement(Pair.methods.order)({
+      calls: { a: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep) },
       on: {
         // "a" is scheduled first: it ends first, and the invocation succeeds "a"
-        start: ({ call }: any) => [call("a", { millis: 30 }), call("b", { millis: 30 })],
-        done: { a: ({ succeed }: any) => [succeed("a")], b: ({ succeed }: any) => [succeed("b")] }
+        start: ({ request }: any) => [request.a({ millis: 30 }), request.b({ millis: 30 })],
+        response: { a: ({ succeed }: any) => [succeed("a")], b: ({ succeed }: any) => [succeed("b")] }
       }
     } as never)
   }

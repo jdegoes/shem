@@ -2,8 +2,8 @@
 // read found (decision 213). Each `@ts-expect-error` names a wrong program that compiles;
 // each plain line marked "correct" is a correct program rejected.
 // Type-only: every check is inside a function never called.
-import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Schema, Exit } from "effect"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 
 // 1. A helper generic in its actor's name (as `Harness.named(name)` is)
 //    cannot end, fail or yield on the invocations it serves: `serving.<m>`'s
@@ -19,7 +19,7 @@ export const approverNamed = <const N extends `approver31.${string}`>(name: N) =
   const A = Actor.define(name, approvalSpec31)
   return Actor.implement(A)({
     methods: {
-      approve: Child.callee(A.methods.approve, {}),
+      approve: Method.implement(A.methods.approve)({}),
       decide: ({ serving, argument, succeedFor, emitFor, failFor }) => [
         // correct: ending a waiting approve invocation with its boolean result
         ...Object.values(serving.approve).map((h) => succeedFor(h,
@@ -43,21 +43,21 @@ export const approverNamed = <const N extends `approver31.${string}`>(name: N) =
 export const senderNamed = <const N extends `sum31.${string}`>(name: N) => {
   const Sum = Fn.define(name, { receives: Schema.Number, result: Schema.Number })
   const Go = Actor.define("go31", { methods: { go: { receives: Schema.Number, result: Schema.Number } } })
-  const asChild = Child.caller(Sum, { on: { start: ({ callee, send }) => [
+  const asChild = Call.handled(Sum, { on: { start: ({ callee, send }) => [
     // correct: a request sending its callee a number (Sum receives numbers)
     send(callee,
       1)
   ] } })
-  const asParent = Child.callee(Go.methods.go, {
-    children: { s: Child.one(Sum) },
+  const asParent = Method.implement(Go.methods.go)({
+    calls: { s: Call.one(Sum) },
     on: {
-      start: ({ call }) => [call("s")],
-      received: ({ children, send, input }) => children.s === undefined ? [] : [
+      start: ({ request }) => [request.s()],
+      received: ({ calls, send, element }) => calls.s === undefined ? [] : [
         // correct: forwarding a received number to the Sum request it made
-        send(children.s,
-          input.value)
+        send(calls.s,
+          element)
       ],
-      done: { s: ({ input, succeed }) => [succeed(input.ok ? input.result : 0)] }
+      response: { s: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : 0)] }
     }
   })
   return [asChild, asParent]
@@ -71,7 +71,7 @@ export const senderNamed = <const N extends `sum31.${string}`>(name: N) => {
 const Clock31 = Actor.define("clock31", { methods: { wait: { result: Schema.String } } })
 const Waiter31 = Actor.define("waiter31", { methods: { go: {} } })
 export const startWithVoidMethod = () => Actor.implement(Waiter31)({
-  children: { w: Child.linked(Clock31.methods.wait) },
+  calls: { w: Call.linked(Clock31.methods.wait) },
   startWith: {
     // correct: the method takes nothing, so only its actor is named
     w: () => ({ to: Actor.idFor(Clock31)() })

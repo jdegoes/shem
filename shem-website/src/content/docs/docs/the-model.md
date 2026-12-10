@@ -64,8 +64,8 @@ the caller is one it **receives**.
 
 An actor processes one **input** per **turn**. The input is either a
 **message** (one of its methods invoked) or a **signal**, a fact the
-runtime reports about the actor and its children: it started, an element
-arrived, a child ended.
+runtime reports about the actor and its calls: it started, an element
+arrived, a call ended.
 
 In each turn the actor decides, then evolves its state, then produces
 outputs. Implementations are pure: the invocations they request happen
@@ -79,8 +79,8 @@ create a fresh one, and you call it through a **client**. Callers do not
 know where the actor runs.
 
 Inside an actor there are no functions, only methods. An actor reaches
-the world by making **requests**, each handled by a **child actor** that
-receives the outcome.
+the world through its **calls**: each is declared under a name, started
+with a **request**, and ends with a **response**, an `Exit`.
 
 ## Providers
 
@@ -104,8 +104,10 @@ do not name it.
 | turn | One input processed: decide, evolve, outputs |
 | message, signal | The two kinds of input a turn processes |
 | request | What an actor outputs in a turn to invoke something outside it |
-| child actor | Part of an actor's state that is itself an actor |
-| mode | One state of an actor's state machine; one is active at a time |
+| machine | An actor, a method lasting many turns, or a mode with behavior |
+| call | What an actor (or a method's machine) declares it calls, under a name |
+| response | How a call ended, as an `Exit`: success, failure or interruption |
+| mode | What a machine is now; at most one is active at a time |
 | actor id | The name of one concrete actor, local or remote |
 | client | A value you call, typed from a definition; clients compose |
 | composite | A function client built from function clients |

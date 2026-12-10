@@ -1,9 +1,9 @@
 // On Effect Cluster, as on Shem's own providers: a one-turn method's `park()` (decision 348), and server-side actor
 // interception built on it (decision 349): code/shem/test/park.ts and intercept-server.ts.
 import assert from "node:assert/strict"
-import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Schema, Option } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, Fn, ShemProvider } from "shem"
+import { Actor, Fn, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -19,24 +19,23 @@ const Desk = Actor.define("desk-pc", {
   }
 })
 const desk = Actor.implement(Desk)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: {
+  state: Schema.Array(Schema.String), methods: {
     quote: ({ argument, succeed, fail }) => argument.item === "tea" ? [succeed(3)] : [fail("unknown item")],
     wait: ({ park }) => [park()],
     open: ({ serving, succeedFor, succeed }) => [...Object.values(serving.wait).map((h) => succeedFor(h, "opened")), succeed(Object.keys(serving.wait).length)],
     waiting: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)],
     heard: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { wait: ({ state, input }) => ({ state: [...state, input.ok ? "ok" : input.interrupted ? "interrupted" : "failed"] }) } }
+  on: { start: () => ({ state: [] }), ended: { wait: ({ state, outcome }) => ({ state: [...state, Exit.isSuccess(outcome) ? "ok" : Exit.hasInterrupts(outcome) ? "interrupted" : "failed"] }) } }
 })
 const Caller = Actor.define("desk-pc-caller", { methods: { ask: { argument: { item: Schema.String }, result: Schema.String } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    ask: Child.callee(Caller.methods.ask, {
-      children: { q: Child.one(Desk.methods.quote) },
+    ask: Method.implement(Caller.methods.ask)({
+      calls: { q: Call.one(Desk.methods.quote) },
       on: {
-        start: ({ state, call }) => [call("q", state, Actor.idFor(Desk)())],
-        done: { q: ({ input, succeed }) => [succeed(input.ok ? `price ${input.result}` : `refused ${String(input.error)}`)] }
+        start: ({ argument: state, request }) => [request.q(state, Actor.idFor(Desk)())],
+        response: { q: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `price ${response.value}` : `refused ${String(Option.getOrThrow(Exit.findErrorOption(response)))}`)] }
       }
     })
   }

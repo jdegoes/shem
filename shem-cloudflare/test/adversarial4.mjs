@@ -16,7 +16,7 @@ import { Actor } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Halver = Actor.define("halver", { methods: { half: { result: Schema.Number }, get: { result: Schema.Number } } })
 const halver = Actor.implement(Halver)({
-  state: Schema.Int, init: () => 3,
+  state: Schema.Int, on: { start: () => ({ state: 3 }) },
   methods: {
     half: ({ state, succeed }) => ({ state: state / 2, do: [succeed(state / 2)] }),
     get: ({ state, succeed }) => [succeed(state)]

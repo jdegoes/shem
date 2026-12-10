@@ -13,12 +13,12 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Layer, Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV9-CF1: an id passed in an argument whose argument key's Schema encoding differs from its JSON
 const Day = Actor.define("day91", { make: { day: Schema.Date }, methods: { add: {}, value: { result: Schema.Number } } })
 const day = Actor.implement(Day)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
   methods: {
     add: ({ state, succeed }) => ({ state: state + 1, do: [succeed()] }),
     value: ({ state, succeed }) => [succeed(state)]
@@ -27,12 +27,12 @@ const day = Actor.implement(Day)({
 const Fwd = Actor.define("fwd91", { methods: { poke: { argument: { target: Actor.idSchema(Day) } } } })
 const fwd = Actor.implement(Fwd)({
   methods: {
-    poke: Child.callee(Fwd.methods.poke, {
-      state: Schema.Struct({ target: Actor.idSchema(Day) }), init: (a) => a,
-      children: { add: Child.one(Day.methods.add) },
+    poke: Method.implement(Fwd.methods.poke)({
+      state: Schema.Struct({ target: Actor.idSchema(Day) }),
+      calls: { add: Call.one(Day.methods.add) },
       on: {
-        start: ({ state, request }) => [request(state.target).add()],
-        done: { add: ({ succeed }) => [succeed()] }
+        start: ({ argument, request }) => { const state = ((a) => a)(argument); return { state, do: [request.add(undefined, state.target)] } },
+        response: { add: ({ succeed }) => [succeed()] }
       }
     })
   }
@@ -41,11 +41,11 @@ const fwd = Actor.implement(Fwd)({
 const Sleeper = Actor.define("sleeper92", { methods: { go: { result: Schema.String } } })
 const sleeper = Actor.implement(Sleeper)({
   methods: {
-    go: Child.callee(Sleeper.methods.go, {
-      children: { long: Child.one(Timer.Sleep), short: Child.one(Timer.Sleep) },
+    go: Method.implement(Sleeper.methods.go)({
+      calls: { long: Call.one(Timer.Sleep), short: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("long", { millis: Number.MAX_SAFE_INTEGER }), call("short", { millis: 50 })],
-        done: { short: ({ succeed }) => [succeed("woke")] }
+        start: ({ request }) => [request.long({ millis: Number.MAX_SAFE_INTEGER }), request.short({ millis: 50 })],
+        response: { short: ({ succeed }) => [succeed("woke")] }
       }
     })
   }

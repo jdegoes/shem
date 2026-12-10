@@ -12,7 +12,7 @@
  */
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -24,12 +24,11 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const S = Actor.define("adv116cs", { methods: { go: { argument: Schema.Number } } })
 const s = Actor.implement(S)({
   methods: {
-    go: Child.callee(S.methods.go, {
-      state: Schema.Number, init: (long: number) => long,
-      children: { z: Child.one(Timer.Sleep), t: Child.one(Timer.Sleep) },
+    go: Method.implement(S.methods.go)({
+      state: Schema.Number, calls: { z: Call.one(Timer.Sleep), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("z", { millis: state }), call("t", { millis: 300 })],
-        done: { t: ({ children, interrupt, succeed }) => [...(children.z ? [interrupt(children.z)] : []), succeed()], z: ({ succeed }) => [succeed()] }
+        start: ({ argument, request }) => { const state = ((long: number) => long)(argument); return { state, do: [request.z({ millis: state }), request.t({ millis: 300 })] } },
+        response: { t: ({ calls, interrupt, succeed }) => [...(calls.z ? [interrupt(calls.z)] : []), succeed()], z: ({ succeed }) => [succeed()] }
       }
     })
   }

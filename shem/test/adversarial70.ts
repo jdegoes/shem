@@ -61,14 +61,14 @@ const V70 = Actor.define("v70r", { methods: {
   d: { argument: { n: Schema.Number }, result: Schema.suspend(() => Schema.Void) },
   total: { result: Schema.Number } } })
 const v70 = Actor.implement(V70)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     a: ({ state, argument }) => ({ state: state + argument.n }),
     b: ({ state, argument }) => ({ state: state + argument.n }),
     c: ({ state, argument }) => ({ state: state + argument.n }),
     d: ({ state, argument }) => ({ state: state + argument.n }),
     total: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const adv2 = check("ADV70-2 a method whose result is void as the types read it ends by itself, as a Schema.Void one", Effect.gen(function* () {
   const total = yield* Effect.gen(function* () {

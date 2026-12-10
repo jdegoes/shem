@@ -2,7 +2,7 @@
 // read found (decision 215). Each `@ts-expect-error` names a wrong program that compiles.
 // Type-only: every check is inside a function never called.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method, Mode } from "../src/shem/index.js"
 
 const Host33 = Actor.define("host33", { methods: { go: {}, wait: { argument: Schema.Number, result: Schema.String } } })
 const F33 = Fn.define("f33", { argument: Schema.Number, result: Schema.String })
@@ -14,44 +14,44 @@ const F33 = Fn.define("f33", { argument: Schema.Number, result: Schema.String })
 //    child, whose end is no `Done`) compiles and never runs. With one
 //    matching child present the same key is refused (see `withSibling`).
 export const doneNoChildren = () => Actor.implement(Host33)({
-  on: { done: {
+  on: { response: {
     // @ts-expect-error `price` is no child: the handler would never run
     price: () => [] } },
   methods: { go: () => [], wait: () => [] }
 })
 export const yieldedNoChildren = () => Actor.implement(Host33)({
-  on: { yielded: {
+  on: { emitted: {
     // @ts-expect-error `price` is no child: the handler would never run
     price: () => [] } },
   methods: { go: () => [], wait: () => [] }
 })
 export const doneOnlyLinked = () => Actor.implement(Host33)({
-  children: { c: Child.linked(Child.caller(F33, {})) },
-  on: { done: {
+  calls: { c: Call.linked(Call.handled(F33, {})) },
+  on: { response: {
     // @ts-expect-error a linked child's end ends its parent: it is never a `Done`
     c: () => [] } },
   startWith: { c: () => 1 },
   methods: { go: () => [], wait: () => [] }
 })
-export const doneInRequest = () => Child.caller(F33, {
-  on: { done: {
+export const doneInRequest = () => Call.handled(F33, {
+  on: { response: {
     // @ts-expect-error `price` is no child: the handler would never run
     price: () => [] } }
 })
-export const yieldedInInvocation = () => Child.callee(Host33.methods.wait, {
-  on: { yielded: {
+export const yieldedInInvocation = () => Method.implement(Host33.methods.wait)({
+  on: { emitted: {
     // @ts-expect-error `price` is no child: the handler would never run
     price: () => [] } }
 })
-export const doneInMode = () => Child.mode({
-  on: { done: {
+export const doneInMode = () => Mode.make({
+  on: { response: {
     // @ts-expect-error `price` is no child: the handler would never run
     price: () => [] } }
 })
 // (already refused, for contrast: one unlinked sibling makes the key set non-empty)
 export const withSibling = () => Actor.implement(Host33)({
-  children: { c: Child.linked(Child.caller(F33, {})), p: Child.one(F33) },
-  on: { done: {
+  calls: { c: Call.linked(Call.handled(F33, {})), p: Call.one(F33) },
+  on: { response: {
     // @ts-expect-error (already refused) a linked child has no `done`
     c: () => [] } },
   startWith: { c: () => 1 },

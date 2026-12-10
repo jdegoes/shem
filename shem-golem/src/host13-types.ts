@@ -1,8 +1,8 @@
 // Adversarial compile-time checks, pass 13 (type-only; never run, and not
 // bundled): holes an adversarial read found (decision 195). Each line marked
 // "rejects a correct program" once failed to compile.
-import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Schema, Exit } from "effect"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-golem.js"
 
 // G-13a. `HostOptions` tests `[FunctionsRequired<As>] extends [never]`, and
@@ -17,11 +17,11 @@ const makerOf = <const N extends string>(name: N) => {
   const Maker = Actor.define("maker13", { methods: { run: { result: Schema.Number } } })
   const maker = Actor.implement(Maker)({
     methods: {
-      run: Child.callee(Maker.methods.run, {
-        children: { make: Child.one(Actor.create(Svc)) },
+      run: Method.implement(Maker.methods.run)({
+        calls: { make: Call.one(Actor.create(Svc)) },
         on: {
-          start: ({ call }) => [call("make")],
-          done: { make: ({ input, succeed }) => input.ok ? [succeed(1)] : [] }
+          start: ({ request }) => [request.make()],
+          response: { make: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(1)] : [] }
         }
       })
     }

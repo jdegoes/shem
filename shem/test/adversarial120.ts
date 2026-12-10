@@ -2,8 +2,8 @@
  * Adversarial checks, pass 120 (runtime). Prints `ok - <name>` or `not ok - <name>` per check; any failure exits
  * non-zero. Public API only (decision 297).
  */
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void> | void) => Promise.resolve().then(body).then(
@@ -31,35 +31,34 @@ const Q2 = Actor.define("adv120q", { methods: {
 const q2 = Actor.implement(Q2)({
   methods: {
     m: ({ succeed }) => [succeed("not a number")],
-    s: Child.callee(Q2.methods.s, { on: { start: ({ emit, succeed }) => [emit("x"), succeed(1)] } }),
+    s: Method.implement(Q2.methods.s)({ on: { start: ({ emit, succeed }) => [emit("x"), succeed(1)] } }),
     // (ends at once on an element it hears, or after 50 ms on its own)
-    r: Child.callee(Q2.methods.r, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call }) => [call("t", { millis: 50 })], received: ({ succeed }) => [succeed(1)], done: { t: ({ succeed }) => [succeed(2)] } }
+    r: Method.implement(Q2.methods.r)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request }) => [request.t({ millis: 50 })], received: ({ succeed }) => [succeed(1)], response: { t: ({ succeed }) => [succeed(2)] } }
     })
   }
 })
 const A = Actor.define("adv120a", { methods: { m: { result: Schema.String }, s: { result: Schema.String }, r: { result: Schema.String } } })
-const outcome = (input: { readonly ok: boolean; readonly result?: unknown; readonly interrupted?: boolean }) =>
-  input.ok ? `ok ${JSON.stringify(input.result)}` : input.interrupted ? "interrupted" : "failed"
+const outcome = (response: Exit.Exit<unknown, unknown>) =>
+  Exit.isSuccess(response) ? `ok ${JSON.stringify(response.value)}` : Exit.hasInterrupts(response) ? "interrupted" : "failed"
 const a = Actor.implement(A)({
   methods: {
-    m: Child.callee(A.methods.m, {
-      children: { c: Child.one(Q.methods.m) },
-      on: { start: ({ call }) => [call("c", undefined, Actor.idFor(Q)())], done: { c: ({ input, succeed }) => [succeed(outcome(input))] } }
+    m: Method.implement(A.methods.m)({
+      calls: { c: Call.one(Q.methods.m) },
+      on: { start: ({ request }) => [request.c(undefined, Actor.idFor(Q)())], response: { c: ({ response, succeed }) => [succeed(outcome(response))] } }
     }),
-    s: Child.callee(A.methods.s, {
-      state: Schema.Number, init: () => 0,
-      children: { c: Child.one(Q.methods.s) },
+    s: Method.implement(A.methods.s)({
+      state: Schema.Number, calls: { c: Call.one(Q.methods.s) },
       on: {
-        start: ({ call }) => [call("c", undefined, Actor.idFor(Q)())],
-        yielded: { c: ({ state }) => ({ state: state + 1 }) },
-        done: { c: ({ state, input, succeed }) => [succeed(`${state} elements, ${outcome(input)}`)] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.c(undefined, Actor.idFor(Q)())] } },
+        emitted: { c: ({ state }) => ({ state: state + 1 }) },
+        response: { c: ({ state, response, succeed }) => [succeed(`${state} elements, ${outcome(response)}`)] }
       }
     }),
-    r: Child.callee(A.methods.r, {
-      children: { c: Child.one(Child.caller(Q.methods.r, { on: { start: ({ callee, send }) => [send(callee, 5)] } })) },
-      on: { start: ({ call }) => [call("c", undefined, Actor.idFor(Q)())], done: { c: ({ input, succeed }) => [succeed(outcome(input))] } }
+    r: Method.implement(A.methods.r)({
+      calls: { c: Call.one(Call.handled(Q.methods.r, { on: { start: ({ callee, send }) => [send(callee, 5)] } })) },
+      on: { start: ({ request }) => [request.c(undefined, Actor.idFor(Q)())], response: { c: ({ response, succeed }) => [succeed(outcome(response))] } }
     })
   }
 })
@@ -81,7 +80,7 @@ for (const which of ["m", "s", "r"] as const) {
 }
 
 // ---------------------------------------------------------------- ADV120-2 (T1)
-// An actor creating an actor through another definition of a registered name (`Child.one(Actor.create(B2))`, B1
+// An actor creating an actor through another definition of a registered name (`Call.one(Actor.create(B2))`, B1
 // registered). On a provider the program does not compile (a creation is a requirement, and "a different definition of the
 // same name does not count"); TestRuntime keeps no actor types, so it compiles there, and TestRuntime handed B1's `init`,
 // typed to take `{ n: number }`, B2's `{ n: "abc" }`: the actor started with `typeof n` "string". A provider's host
@@ -90,17 +89,18 @@ for (const which of ["m", "s", "r"] as const) {
 // TestRuntime now does the same.
 const B1 = Actor.define("adv120b", { make: { n: Schema.Number }, methods: { get: { result: Schema.String } } })
 const B2 = Actor.define("adv120b", { make: { n: Schema.String }, methods: { get: { result: Schema.String } } })
-const b1 = Actor.implement(B1)({ state: Schema.String, init: ({ n }) => typeof n, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const b1 = Actor.implement(B1)({ state: Schema.String, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { n } }) => ({ state: typeof n }) } })
 const M = Actor.define("adv120m", { methods: { go: { result: Schema.String } } })
 const mk = Actor.implement(M)({
   methods: {
-    go: Child.callee(M.methods.go, {
-      children: { c: Child.one(Actor.create(B2)), g: Child.one(B2.methods.get) },
+    go: Method.implement(M.methods.go)({
+      calls: { c: Call.one(Actor.create(B2)), g: Call.one(B2.methods.get) },
       on: {
-        start: ({ call }) => [call("c", { n: "abc" })],
-        done: {
-          c: ({ input, call, succeed }) => input.ok ? [call("g", undefined, input.result)] : [succeed(`create: ${outcome(input)}`)],
-          g: ({ input, succeed }) => [succeed(`get: ${outcome(input)}`)]
+        start: ({ request }) => [request.c({ n: "abc" })],
+        response: {
+          c: ({ response, request, succeed }) => Exit.isSuccess(response) ? [request.g(undefined, response.value)] : [succeed(`create: ${outcome(response)}`)],
+          g: ({ response, succeed }) => [succeed(`get: ${outcome(response)}`)]
         }
       }
     })

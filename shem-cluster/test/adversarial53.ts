@@ -7,7 +7,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, ShemProvider, TestRuntime, Timer } from "shem"
+import { Actor, ShemProvider, TestRuntime, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -27,12 +27,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const Trio = Actor.define("adv53trio", { methods: { order: { result: Schema.String } } })
 const trio = Actor.implement(Trio)({
   methods: {
-    order: Child.callee(Trio.methods.order, {
-      children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep), c: Child.one(Timer.Sleep) },
+    order: Method.implement(Trio.methods.order)({
+      calls: { a: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep), c: Call.one(Timer.Sleep) },
       on: {
         // "c" (due later) first, then "a" and "b", due at one time: "a" ends first, the invocation succeeds "a"
-        start: ({ call }: any) => [call("c", { millis: 300 }), call("a", { millis: 30 }), call("b", { millis: 30 })],
-        done: { a: ({ succeed }: any) => [succeed("a")], b: ({ succeed }: any) => [succeed("b")], c: ({ succeed }: any) => [succeed("c")] }
+        start: ({ request }: any) => [request.c({ millis: 300 }), request.a({ millis: 30 }), request.b({ millis: 30 })],
+        response: { a: ({ succeed }: any) => [succeed("a")], b: ({ succeed }: any) => [succeed("b")], c: ({ succeed }: any) => [succeed("c")] }
       }
     } as never)
   }

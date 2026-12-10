@@ -5,7 +5,7 @@
 // called.
 import { Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method, Mode } from "../src/shem/index.js"
 import * as Core from "../src/shem/core.js"
 
 const Price = Fn.define("price", { argument: { item: Schema.String }, result: Schema.Number })
@@ -43,9 +43,9 @@ export const emitNothing = () => [
     methods: { buy: ({ emit, succeed }) => [emit(), succeed(1)] }
   }),
   // @ts-expect-error ... nor can its invocation child
-  Child.callee(Shop2.methods.buy, { on: { start: ({ emit, succeed }) => [emit(), succeed(1)] } }),
+  Method.implement(Shop2.methods.buy)({ on: { start: ({ emit, succeed }) => [emit(), succeed(1)] } }),
   // @ts-expect-error ... nor a request that declares no emit Schema
-  Child.caller(Price, { on: { start: ({ emit }) => [emit()] } })
+  Call.handled(Price, { on: { start: ({ emit }) => [emit()] } })
 ]
 
 // 3. A child named like a method handled by an invocation child: the types
@@ -56,11 +56,11 @@ export const emitNothing = () => [
 const Watcher = Actor.define("watcher", { methods: { watch: { result: Schema.Number }, go: { result: Schema.Number } } })
 export const childShadowedByMethod = () =>
   // @ts-expect-error the child "watch" collides with the method watch's invocation slot
-  Actor.implement(Watcher)({ children: { watch: Child.one(Price) },
-    on: { done: { watch: () => [] } },
+  Actor.implement(Watcher)({ calls: { watch: Call.one(Price) },
+    on: { response: { watch: () => [] } },
     methods: {
-      go: ({ call, succeed }) => [call("watch", { item: "tea" }), succeed(0)],
-      watch: Child.callee(Watcher.methods.watch, { on: { start: ({ succeed }) => [succeed(42)] } })
+      go: ({ request, succeed }) => [request.watch({ item: "tea" }), succeed(0)],
+      watch: Method.implement(Watcher.methods.watch)({ on: { start: ({ succeed }) => [succeed(42)] } })
     }
   })
 
@@ -70,11 +70,11 @@ export const childShadowedByMethod = () =>
 //    created actor has no other id for itself (rejects a correct program).
 const Self4 = Actor.define("self4", { make: { n: Schema.Number }, methods: { kick: {}, add: { argument: { by: Schema.Number } } } })
 export const selfSend = () => Actor.implement(Self4)({
-  state: Schema.Number, init: () => 0,
-  methods: {
-    kick: ({ request, self }) => [request(self).add({ by: 5 }).trigger()],
+  state: Schema.Number, methods: {
+    kick: ({ request, self, trigger }) => [trigger(self).add({ by: 5 })],
     add: ({ state, argument }) => ({ state: state + argument.by })
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 
 // 5. Pass 2 required `init` with a `state` Schema in the handler API only:
@@ -107,6 +107,6 @@ export const unionMessage = (client: Actor.MessageClient<Actor.MessageOf<typeof 
 //    where every other void argument may be omitted (rejects a correct program).
 const Machine7 = Actor.define("machine7", { methods: { go: {} } })
 export const enterArgumentless = () => Actor.implement(Machine7)({
-  children: { m: Child.modes({ idle: Child.mode({}), busy: Schema.Number }) },
-  methods: { go: ({ enter }) => [enter("m", "idle")] }
+  modes: { idle: Mode.make({}), busy: Schema.Number },
+  methods: { go: ({ enter }) => [enter("idle")] }
 })

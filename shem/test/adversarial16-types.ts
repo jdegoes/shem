@@ -2,9 +2,9 @@
 // read found (decision 198). Each expected error names a wrong program that
 // once compiled.
 // Type-only: every check is inside a function never called.
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Exit } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 // 1. (Incomplete, decision 196: "an `any` signature stands for `Signature`
 //    wherever requirements are computed".) `Fn.client`, `Fn.implement` and
@@ -32,9 +32,9 @@ export const anyImplementationForEveryFunction = () => {
 const User = Actor.define("user16", { methods: { go: { result: Schema.Number } } })
 const user = Actor.implement(User)({
   methods: {
-    go: Child.callee(User.methods.go, {
-      children: { p: Child.one(P16) },
-      on: { start: ({ request }) => [request(P16)()], done: { p: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } }
+    go: Method.implement(User.methods.go)({
+      calls: { p: Call.one(P16) },
+      on: { start: ({ request }) => [request.p()], response: { p: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] } }
     })
   }
 })

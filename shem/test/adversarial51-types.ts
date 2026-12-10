@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 51: type-safety holes an adversarial read found (decision 233).
 // Type-only: every check is inside a function never called.
 import { Schema } from "effect"
-import { Actor, Child, Fn, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, TestRuntime, Timer, Call } from "../src/shem/index.js"
 
 // 1. Decision 232's `ArgsAll` reached messages, method and message clients, triggers, `submit` and function
 //    clients, but not an implementation's `request(id)` (node.ts `Build`, still `VoidArgs` per member through
@@ -14,9 +14,9 @@ const Self51 = Actor.define("self51", { methods: { run: { result: Schema.Number 
 export const clientOfUnionIdLeavesOut = (c: boolean, both: { a: number } & { b: string }) => {
   const id = Actor.idFor(c ? Dv51 : Dn51)(both)
   return Actor.implement(Self51)({
-    methods: { run: ({ request, succeed }) => [
+    methods: { run: ({ request, succeed, trigger }) => [
       // @ts-expect-error the actor may be dn51, whose go takes { s }
-      request(id).go().trigger(),
+      trigger(id).go(),
       succeed(1)] }
   })
 }
@@ -26,9 +26,9 @@ export const clientOfUnionIdLeavesOut = (c: boolean, both: { a: number } & { b: 
 export const clientOfUnionIdGivesArgument = (c: boolean, both: { a: number } & { b: string }) => {
   const id = Actor.idFor(c ? Dv51 : Dn51)(both)
   return Actor.implement(Self51)({
-    methods: { run: ({ request, succeed }) => [
+    methods: { run: ({ request, succeed, trigger }) => [
       // rejects a correct program: { s } fits both members' go
-      request(id).go({ s: "x" }).trigger(),
+      trigger(id).go({ s: "x" }),
       succeed(1)] }
   })
 }
@@ -56,13 +56,13 @@ const Fv51 = Fn.define("fv51", { result: Schema.Number })
 const Fs51 = Fn.define("fs51", { argument: { s: Schema.String }, result: Schema.Number })
 const Fu51: Fn.Fn<Fn.SignatureOf<typeof Fv51> | Fn.SignatureOf<typeof Fs51>> = Fv51
 export const startUnionLinkedSignature = Actor.implement(Self51)({
-  children: { f: Child.linked(Fu51) },
+  calls: { f: Call.linked(Fu51) },
   // rejects a correct program: { s } fits both members
   startWith: { f: () => ({ s: "x" }) },
   methods: { run: ({ succeed }) => [succeed(1)] }
 })
 export const startUnionLinkedSlot = (c: boolean) => Actor.implement(Self51)({
-  children: { f: c ? Child.linked(Fv51) : Child.linked(Fs51) },
+  calls: { f: c ? Call.linked(Fv51) : Call.linked(Fs51) },
   // rejects a correct program: { s } fits both members
   startWith: { f: () => ({ s: "x" }) },
   methods: { run: ({ succeed }) => [succeed(1)] }

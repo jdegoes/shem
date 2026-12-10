@@ -2,8 +2,8 @@
 // implementations (IdempotencyKey), and derived deterministically for the
 // requests an actor makes while handling an invocation.
 import assert from "node:assert/strict"
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Idempotency, ShemProvider } from "../src/shem/index.js"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Idempotency, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -14,15 +14,14 @@ const charge = Fn.implement(Charge)(() => Effect.map(Effect.service(Idempotency.
 const Shop = Actor.define("shop", { make: { id: Schema.String }, methods: { pay: { result: Schema.Array(Schema.String) } } })
 const shop = Actor.implement(Shop)({
   methods: {
-    pay: Child.callee(Shop.methods.pay, {
+    pay: Method.implement(Shop.methods.pay)({
       state: Schema.Array(Schema.String),
-      init: () => [],
-      children: { first: Child.one(Charge), second: Child.one(Charge) },
+      calls: { first: Call.one(Charge), second: Call.one(Charge) },
       on: {
-        start: ({ call }) => [call("first", { cents: 100 }), call("second", { cents: 200 })],
-        done: {
-          first: ({ state, input, succeed }) => (input.ok ? (state.length === 1 ? [succeed([...state, input.result])] : { state: [...state, input.result] }) : undefined),
-          second: ({ state, input, succeed }) => (input.ok ? (state.length === 1 ? [succeed([...state, input.result])] : { state: [...state, input.result] }) : undefined)
+        start: ({ argument, request }) => { const state = (() => [])(); return { state, do: [request.first({ cents: 100 }), request.second({ cents: 200 })] } },
+        response: {
+          first: ({ state, response, succeed }) => (Exit.isSuccess(response) ? (state.length === 1 ? [succeed([...state, response.value])] : { state: [...state, response.value] }) : undefined),
+          second: ({ state, response, succeed }) => (Exit.isSuccess(response) ? (state.length === 1 ? [succeed([...state, response.value])] : { state: [...state, response.value] }) : undefined)
         }
       }
     })

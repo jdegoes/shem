@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV52-CF1: since decision 233 each durable timer is stored under \`timer:<padded at>:<random UUID>\`
 // (shem-cloudflare.ts \`timerKey\`), and \`alarm\` fires the due ones in the order \`storage.list\` returns their keys.
@@ -22,12 +22,12 @@ import { host } from "./shem-cloudflare.js"
 const Pair = Actor.define("pair52cf", { methods: { order: { result: Schema.String } } })
 const pair = Actor.implement(Pair)({
   methods: {
-    order: Child.callee(Pair.methods.order, {
-      children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep) },
+    order: Method.implement(Pair.methods.order)({
+      calls: { a: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep) },
       on: {
         // two sleeps of one length, "a" scheduled first: "a" ends first, the invocation succeeds "a"
-        start: ({ call }) => [call("a", { millis: 30 }), call("b", { millis: 30 })],
-        done: { a: ({ succeed }) => [succeed("a")], b: ({ succeed }) => [succeed("b")] }
+        start: ({ request }) => [request.a({ millis: 30 }), request.b({ millis: 30 })],
+        response: { a: ({ succeed }) => [succeed("a")], b: ({ succeed }) => [succeed("b")] }
       }
     })
   }

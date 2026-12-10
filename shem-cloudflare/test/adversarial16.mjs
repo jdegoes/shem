@@ -13,7 +13,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Effect, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Actor, Fn, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV16-CF1: a root child keyed "constructor" whose done handler crashes (host.ts crashed reads
 // this.incoming[p[1]]?.path[0], and this.incoming["constructor"] is Object)
@@ -21,12 +21,12 @@ const Up = Fn.define("up16cf", { argument: Schema.String, result: Schema.String 
 const up = Fn.implement(Up)((s) => Effect.succeed(s.toUpperCase()))
 const Crashy = Actor.define("crashy16cf", { make: { run: Schema.String }, methods: { go: { argument: Schema.String }, count: { result: Schema.Number } } })
 const crashy = Actor.implement(Crashy)({
-  children: { up: Child.many(Up) },
+  calls: { up: Call.many(Up) },
   methods: {
-    go: ({ argument, call }) => [call("up", argument, { key: argument })],
-    count: ({ children, succeed }) => [succeed(Object.keys(children.up).length)]
+    go: ({ argument, request }) => [request.up(argument, { key: argument })],
+    count: ({ calls, succeed }) => [succeed(Object.keys(calls.up).length)]
   },
-  on: { done: { up: () => { throw new Error("the done handler crashes") } } }
+  on: { response: { up: () => { throw new Error("the done handler crashes") } } }
 })
 const { ShemActor, worker } = host({ actors: [crashy], functions: up })
 export { ShemActor }

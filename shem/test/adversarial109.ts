@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict"
 import { Context, Effect, Exit, Layer, Logger, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 import { SYSTEM } from "../src/shem/internal/launch.js"
 
 let failed = false
@@ -33,11 +33,11 @@ const systemOf = Effect.map(Effect.service(ShemProvider.ShemProvider), (p) => (p
 const F1 = Fn.define("adv109f1", { argument: { how: Schema.String }, result: Schema.Number, error: Schema.String })
 const A1 = Actor.define("adv109a1", { methods: { go: { argument: { how: Schema.String }, result: Schema.String } } })
 const a1 = (Actor.implement(A1) as any)({
-  children: { f: Child.many(F1) },
+  calls: { f: Call.many(F1) },
   methods: {
-    go: (Child.callee as any)(A1.methods.go, {
-      state: Schema.String, init: ({ how }: { how: string }) => how, children: { f: Child.one(F1) },
-      on: { start: ({ state, call }: any) => [call("f", { how: state })], done: { f: ({ input, succeed }: any) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")] } }
+    go: (Method.implement as any)(A1.methods.go)({
+      state: Schema.String, calls: { f: Call.one(F1) },
+      on: { start: ({ argument, request }: any) => ({ state: argument.how, do: [request.f({ how: argument.how })] }), response: { f: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] } }
     })
   }
 })
@@ -64,13 +64,13 @@ void systemOf
 const B2 = Actor.define("adv109b2", { methods: { note: { argument: { s: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const A2 = Actor.define("adv109a2", { methods: { go: { argument: { what: Schema.String } } } })
 const b2 = Actor.implement(B2)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { note: ({ state, argument }) => ({ state: [...state, argument.s] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const a2 = (Actor.implement(A2) as any)({
-  children: { z: Child.many(Timer.Sleep) },
-  methods: { go: ({ argument, request, call }: any) => argument.what === "trigger" ? [request(Actor.idFor(B2)()).note({ s: "from a refused turn" }).trigger()] : [call("z", { millis: 30 })] },
-  on: { done: { z: ({ request }: any) => [request(Actor.idFor(B2)()).note({ s: "from a refused turn's timer" }).trigger()] } }
+  calls: { z: Call.many(Timer.Sleep) },
+  methods: { go: ({ argument, request, trigger }: any) => argument.what === "trigger" ? [trigger(Actor.idFor(B2)()).note({ s: "from a refused turn" })] : [request.z({ millis: 30 })] },
+  on: { response: { z: ({ trigger }: any) => [trigger(Actor.idFor(B2)()).note({ s: "from a refused turn's timer" })] } }
 })
 /** A store that cannot list its ids, refusing (once) the snapshot of adv109a2 whose turn wrote `~triggered` or `~timers`
  *  just before it (the turn's held writes come right before its snapshot). */

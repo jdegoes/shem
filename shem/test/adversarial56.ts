@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -25,18 +25,18 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // its timer sequence, Golem by its placement), so s1 ends first; on TestRuntime s2 is set first and ends first.
 // (Any request order is observable the same way: calls to another actor arrive in the other order.)
 const Made = Actor.define("adv56made", { make: { n: Schema.Number }, methods: {} })
-const made = Actor.implement(Made)({ state: Schema.Number, init: ({ n }: any) => n, methods: {} } as never)
+const made = Actor.implement(Made)({ state: Schema.Number, methods: {},
+  on: { start: ({ argument }: any) => ({ state: argument.n }) } } as never)
 const Timed = Actor.define("adv56timed", { methods: { go: { result: Schema.String } } })
 const fin = (state: ReadonlyArray<string>, succeed: (s: string) => unknown) => state.length === 2 ? { state, do: [succeed(state.join(","))] } : { state }
 const timed = Actor.implement(Timed)({
   methods: {
-    go: Child.callee(Timed.methods.go, {
-      state: Schema.Array(Schema.String), init: () => [],
-      children: { mk: Child.one(Actor.create(Made)), s1: Child.one(Timer.Sleep), s2: Child.one(Timer.Sleep) },
+    go: Method.implement(Timed.methods.go)({
+      state: Schema.Array(Schema.String), calls: { mk: Call.one(Actor.create(Made)), s1: Call.one(Timer.Sleep), s2: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }: any) => [call("mk", { n: 1 }), call("s1", { millis: 30 })],
-        done: {
-          mk: ({ call }: any) => [call("s2", { millis: 30 })],
+        start: ({ request }: any) => ({ state: [], do: [request.mk({ n: 1 }), request.s1({ millis: 30 })] }),
+        response: {
+          mk: ({ request }: any) => [request.s2({ millis: 30 })],
           s1: ({ state, succeed }: any) => fin([...state, "s1"], succeed),
           s2: ({ state, succeed }: any) => fin([...state, "s2"], succeed)
         }
@@ -66,22 +66,21 @@ const adv1 = check("ADV56-1 TestRuntime: what a creation's done turn requests is
 // opening turn) opens its own sleep t. On memory s1 is set before t (s1 ends first); on TestRuntime t is set
 // first, ahead of s1, and ends first.
 const Waiter = Actor.define("adv56waiter", { methods: { wait: {} } })
-const waiter = Actor.implement(Waiter)({ methods: { wait: Child.callee(Waiter.methods.wait, {} as never) } } as never)
+const waiter = Actor.implement(Waiter)({ methods: { wait: Method.implement(Waiter.methods.wait)({} as never) } } as never)
 const Nested = Actor.define("adv56nested", { methods: { go: { result: Schema.String } } })
-const r = Child.caller(Waiter.methods.wait, {
+const r = Call.handled(Waiter.methods.wait, {
   emit: Schema.String,
-  children: { t: Child.one(Timer.Sleep) },
-  on: { start: ({ call }: any) => [call("t", { millis: 30 })], done: { t: ({ emit }: any) => [emit("t")] } }
+  calls: { t: Call.one(Timer.Sleep) },
+  on: { start: ({ request }: any) => [request.t({ millis: 30 })], response: { t: ({ emit }: any) => [emit("t")] } }
 } as never)
 const nested = Actor.implement(Nested)({
   methods: {
-    go: Child.callee(Nested.methods.go, {
-      state: Schema.Array(Schema.String), init: () => [],
-      children: { r: Child.one(r as never), s1: Child.one(Timer.Sleep) },
+    go: Method.implement(Nested.methods.go)({
+      state: Schema.Array(Schema.String), calls: { r: Call.one(r as never), s1: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }: any) => [call("r", undefined, Actor.idFor(Waiter)()), call("s1", { millis: 30 })],
-        yielded: { r: ({ state, succeed, input }: any) => fin([...state, input.value], succeed) },
-        done: { s1: ({ state, succeed }: any) => fin([...state, "s1"], succeed) }
+        start: ({ request }: any) => ({ state: [], do: [request.r(undefined, Actor.idFor(Waiter)()), request.s1({ millis: 30 })] }),
+        emitted: { r: ({ state, succeed, element }: any) => fin([...state, element], succeed) },
+        response: { s1: ({ state, succeed }: any) => fin([...state, "s1"], succeed) }
       }
     } as never)
   }

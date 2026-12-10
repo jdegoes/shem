@@ -17,7 +17,7 @@
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "shem"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -31,32 +31,30 @@ const src = Actor.implement(Src)({
 })
 const Par = Actor.define("drop307cpar", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
 const par = Actor.implement(Par)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { w: Child.one(Src.methods.feed) },
-  on: {
-    yielded: { w: ({ state, input }) => ({ state: [...state, `yielded ${input.value}`] }) },
-    done: { w: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] }) }
+  state: Schema.Array(Schema.String), calls: { w: Call.one(Src.methods.feed) },
+  on: { start: () => ({ state: [] }),
+    emitted: { w: ({ state, element }) => ({ state: [...state, `yielded ${element}`] }) },
+    response: { w: ({ state, response }) => ({ state: [...state, `done ${Exit.isSuccess(response) ? response.value : "not ok"}`] }) }
   },
-  methods: { go: ({ call }) => [call("w", 2, Actor.idFor(Src)())], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ request }) => [request.w(2, Actor.idFor(Src)())], report: ({ state, succeed }) => [succeed(state)] }
 })
 const Sink = Actor.define("drop307csink", { methods: { take: { receives: Schema.Number, result: Schema.Number }, poke: {} } })
 const sink = Actor.implement(Sink)({
   methods: {
-    take: Child.callee(Sink.methods.take, { on: { received: ({ input, succeed }) => { RECEIVED.add(input.value); return [succeed(input.value)] } } }),
+    take: Method.implement(Sink.methods.take)({ on: { received: ({ element, succeed }) => { RECEIVED.add(element); return [succeed(element)] } } }),
     poke: ({ succeed }) => [succeed()]
   }
 })
 const Snd = Actor.define("drop307csnd", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
 const snd = Actor.implement(Snd)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { s: Child.one(Sink.methods.take), t: Child.one(Timer.Sleep) },
-  on: {
-    done: {
-      t: ({ children, send }) => children.s ? [send(children.s, 1), send(children.s, 2)] : [],
-      s: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] })
+  state: Schema.Array(Schema.String), calls: { s: Call.one(Sink.methods.take), t: Call.one(Timer.Sleep) },
+  on: { start: () => ({ state: [] }),
+    response: {
+      t: ({ calls, send }) => calls.s ? [send(calls.s, 1), send(calls.s, 2)] : [],
+      s: ({ state, response }) => ({ state: [...state, `done ${Exit.isSuccess(response) ? response.value : "not ok"}`] })
     }
   },
-  methods: { go: ({ call }) => [call("s", undefined, Actor.idFor(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ request }) => [request.s(undefined, Actor.idFor(Sink)()), request.t({ millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
 })
 
 // ---------------------------------------------------------------- the shapes

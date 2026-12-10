@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "shem"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -22,12 +22,11 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const W = Actor.define("adv114cw", { methods: { watch: { yields: Schema.Number, result: Schema.String } } })
 const w = Actor.implement(W)({
   methods: {
-    watch: Child.callee(W.methods.watch, {
-      state: Schema.Number, init: () => 0,
-      children: { t: Child.one(Timer.Sleep) },
+    watch: Method.implement(W.methods.watch)({
+      state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("t", { millis: 100 })],
-        done: { t: ({ state, emit, call, succeed }) => state < 2 ? { state: state + 1, do: [emit(state + 1), call("t", { millis: 100 })] } : [succeed("done")] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.t({ millis: 100 })] } },
+        response: { t: ({ state, emit, request, succeed }) => state < 2 ? { state: state + 1, do: [emit(state + 1), request.t({ millis: 100 })] } : [succeed("done")] }
       }
     })
   }

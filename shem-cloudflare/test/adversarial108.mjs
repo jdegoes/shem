@@ -20,20 +20,20 @@ import { Miniflare } from "miniflare"
 // send, sent once; when the caller's own storage refused that answer too, it was lost, and the caller waited for ever.
 // Now an unnumbered send its receiver refuses is sent again, backing off.
 const source = `
-import { Effect, Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Effect, Schema, Exit } from "effect"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Nap = Actor.define("nap108cf", { make: { r: Schema.String }, methods: { nap: { argument: Schema.Number, result: Schema.String } } })
 const nap = Actor.implement(Nap)({
-  methods: { nap: Child.callee(Nap.methods.nap, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ state, call }) => [call("z", { millis: state })], done: { z: ({ succeed }) => [succeed("woke")] } } }) }
+  methods: { nap: Method.implement(Nap.methods.nap)({ calls: { z: Call.one(Timer.Sleep) }, on: { start: ({ argument: state, request }) => [request.z({ millis: state })], response: { z: ({ succeed }) => [succeed("woke")] } } }) }
 })
 const Callee = Actor.define("callee108cf", { make: { r: Schema.String }, methods: { ping: { result: Schema.String } } })
 const callee = Actor.implement(Callee)({ methods: { ping: ({ succeed }) => [succeed("pong")] } })
 const Caller = Actor.define("caller108cf", { make: { r: Schema.String }, methods: { go: { result: Schema.String } } })
 const caller = Actor.implement(Caller)({
-  methods: { go: Child.callee(Caller.methods.go, { children: { p: Child.one(Callee.methods.ping) }, on: {
-    start: ({ self, call }) => [call("p", undefined, Actor.idFor(Callee)({ r: JSON.parse(self.key.slice("arg:".length)).r }))],
-    done: { p: ({ input, succeed }) => [succeed(input.ok ? input.result : "interrupted")] } } }) }
+  methods: { go: Method.implement(Caller.methods.go)({ calls: { p: Call.one(Callee.methods.ping) }, on: {
+    start: ({ self, request }) => [request.p(undefined, Actor.idFor(Callee)({ r: JSON.parse(self.key.slice("arg:".length)).r }))],
+    response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "interrupted")] } } }) }
 })
 const hosted = host({ actors: [nap, callee, caller] })
 // (what to refuse: the next \`kind\` write whose keys match \`match\`, or every one until lifted)

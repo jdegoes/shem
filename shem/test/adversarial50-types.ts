@@ -66,9 +66,9 @@ export const unionKeyVoidMember = (k: "none" | "num", id: Actor.Id<"e50", typeof
   // (the limit) `k` may be "num", which takes a number
   yield* cl[k].trigger()
   const ok = Actor.implement(Dv50)({
-    methods: { go: ({ request, succeed }) => [
+    methods: { go: ({ trigger, succeed }) => [
       // (the limit) `k` may be "num", which takes a number
-      request(id)[k]().trigger(),
+      trigger(id)[k](),
       succeed(1)] }
   })
   return ok

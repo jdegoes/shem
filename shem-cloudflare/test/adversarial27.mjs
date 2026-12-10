@@ -9,8 +9,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Schema, Exit } from "effect"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV27-CF1: a self-call made at the actor's root (a one-turn method's call into a root slot) puts two
 // root children under one handle: the request node [p, ""] and the callee's invocation [approve, h].
@@ -23,12 +23,12 @@ const Appr = Actor.define("appr27cf", { methods: {
   get: { result: Schema.Struct({ got: Schema.Number, open: Schema.Number }) }
 } })
 const appr = Actor.implement(Appr)({
-  state: Schema.Number, init: () => 0,
-  children: { p: Child.one(Appr.methods.approve) },
-  on: { done: { p: ({ input }) => ({ state: input.ok ? input.result : -1, do: [] }) } },
+  state: Schema.Number,
+  calls: { p: Call.one(Appr.methods.approve) },
+  on: { start: () => ({ state: 0 }), response: { p: ({ response }) => ({ state: Exit.isSuccess(response) ? response.value : -1, do: [] }) } },
   methods: {
-    approve: Child.callee(Appr.methods.approve, {}),
-    go: ({ call, self }) => [call("p", undefined, self)],
+    approve: Method.implement(Appr.methods.approve)({}),
+    go: ({ request, self }) => [request.p(undefined, self)],
     decide: ({ serving, argument, succeedFor }) => Object.values(serving.approve).map((h) => succeedFor(h, argument)),
     get: ({ state, serving, succeed }) => [succeed({ got: state, open: Object.keys(serving.approve).length })]
   }

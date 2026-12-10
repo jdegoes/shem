@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Mcp, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Mcp, Model, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -29,16 +29,15 @@ const upper = Fn.implement(Upper)((s) => Effect.succeed(s.toUpperCase()))
 const Fan = Actor.define("fan15", { methods: { go: { argument: { topics: Schema.Array(Schema.String) }, result: Schema.Record(Schema.String, Schema.String) } } })
 const fan = Actor.implement(Fan)({
   methods: {
-    go: Child.callee(Fan.methods.go, {
+    go: Method.implement(Fan.methods.go)({
       state: Schema.Struct({ topics: Schema.Array(Schema.String), answers: Schema.Record(Schema.String, Schema.String) }),
-      init: ({ topics }) => ({ topics, answers: {} }),
-      children: { up: Child.many(Upper) },
+      calls: { up: Call.many(Upper) },
       on: {
-        start: ({ state, call }) => state.topics.map((t) => call("up", t, { key: t })),
-        done: {
-          up: ({ state, input, succeed }) => {
+        start: ({ argument, request }) => ({ state: { topics: argument.topics, answers: {} }, do: argument.topics.map((t) => request.up(t, { key: t })) }),
+        response: {
+          up: ({ state, response, key, succeed }) => {
             const answers = { ...state.answers }
-            Object.defineProperty(answers, input.key, { value: input.ok ? input.result : "failed", enumerable: true, writable: true, configurable: true })
+            Object.defineProperty(answers, key, { value: Exit.isSuccess(response) ? response.value : "failed", enumerable: true, writable: true, configurable: true })
             const s = { ...state, answers }
             return Object.keys(answers).length === state.topics.length ? { state: s, do: [succeed(answers)] } : { state: s }
           }

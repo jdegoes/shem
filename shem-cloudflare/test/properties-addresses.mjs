@@ -29,11 +29,11 @@ const NAMES = ["a", "constructor", "toString", "hasOwnProperty", "valueOf", "she
 // (one function, called here and stringified into the Worker's source, so both hold the same definitions)
 const makeDefinitions = (Schema, Actor, NAMES) => {
   const Echo = Actor.define("cecho", { make: { k: Schema.String }, methods: { bump: { result: Schema.Number }, echo: { argument: { x: Schema.Number }, result: Schema.Number } } })
-  const echo = Actor.implement(Echo)({ state: Schema.Number, init: () => 0, methods: {
+  const echo = Actor.implement(Echo)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: {
     bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     echo: ({ argument, succeed }) => [succeed(argument.x)] } })
   const Keyed = Actor.define("ckeyed", { make: { s: Schema.String, n: Schema.Number, d: Schema.optionalKey(Schema.Date) }, methods: { bump: { result: Schema.Number } } })
-  const keyed = Actor.implement(Keyed)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
+  const keyed = Actor.implement(Keyed)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
   // one actor per name (its method named by the next name in the pool), each answering who it is
   const tryDefine = (n, m) => { try { return Actor.define(n, { methods: { [m]: { result: Schema.String } } }) } catch { return undefined } }
   const named = NAMES.map((n, i) => ({ n, m: NAMES[(i + 1) % NAMES.length] })).map(({ n, m }) => ({ n, m, d: tryDefine(n, m) })).filter((x) => x.d !== undefined)

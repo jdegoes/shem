@@ -7,7 +7,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, Fn, ShemProvider, Timer, Workspace } from "shem"
+import { Actor, Fn, ShemProvider, Timer, Workspace, Call } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -31,7 +31,7 @@ const slow = Fn.implement(Slow)(() => Effect.sleep("300 millis").pipe(
   Effect.andThen(Effect.sync(() => { slowLog.push("done") })),
   Effect.onInterrupt(() => Effect.sync(() => { slowLog.push("interrupted") }))))
 const Boss = Actor.define("adv48boss", { methods: { go: {} } })
-const boss = Actor.implement(Boss)({ children: { s: Child.one(Slow) }, methods: { go: ({ call }) => [call("s", undefined)] } })
+const boss = Actor.implement(Boss)({ calls: { s: Call.one(Slow) }, methods: { go: ({ request }) => [request.s(undefined)] } })
 const adv2 = check("ADV48-2 Cluster: a function call still running when the provider's scope ends is interrupted, as on memory", Effect.gen(function* () {
   const run = (env: Layer.Layer<any, never, never>) => Effect.gen(function* () {
     slowLog.length = 0

@@ -7,7 +7,7 @@ import { Effect, Exit, Fiber, Schema } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
-import { Actor, Child, TestRuntime } from "../src/shem/index.js"
+import { Actor, TestRuntime, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
@@ -24,11 +24,11 @@ const Approver = Actor.define("approver", {
 })
 const approver = Actor.implement(Approver)({
   methods: {
-    approve: Child.callee(Approver.methods.approve, {}),
+    approve: Method.implement(Approver.methods.approve)({}),
     rule: ({ argument, serving, succeedFor, failFor, interrupt }) => Object.values(serving.approve).map((h) =>
       argument === "grant" ? succeedFor(h, "granted") : argument === "deny" ? failFor(h, "denied") : interrupt(h)),
     pending: ({ serving, succeed }) => [succeed(Object.keys(serving.approve).length)],
-    watch: Child.callee(Approver.methods.watch, {})
+    watch: Method.implement(Approver.methods.watch)({})
   }
 })
 
@@ -124,11 +124,10 @@ const Transcriber = Actor.define("transcriber", {
 })
 const transcriber = Actor.implement(Transcriber)({
   methods: {
-    transcribe: Child.callee(Transcriber.methods.transcribe, {
+    transcribe: Method.implement(Transcriber.methods.transcribe)({
       state: Schema.Struct({ words: Schema.Number }),
-      init: () => ({ words: 0 }),
-      on: {
-        received: ({ state, input: { value: c }, emit, succeed, fail }) =>
+      on: { start: () => ({ state: { words: 0 } }),
+        received: ({ state, element: c, emit, succeed, fail }) =>
           c.op === "close" ? [succeed(state.words)]
             : c.chunk === "%%%" ? [fail("bad-audio")]
             : { state: { words: state.words + 1 }, do: [emit(c.chunk.toUpperCase())] }

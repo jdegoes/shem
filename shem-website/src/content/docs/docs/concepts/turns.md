@@ -10,7 +10,7 @@ are atomic, handlers are pure, and an actor runs one turn at a time.
 ```ts
 const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
   methods: {
     // one turn: sees the state before it, returns the state after it
     next: ({ state, succeed }) =>
@@ -34,19 +34,22 @@ ran on which input, and that record is the decision.
 ## Inputs: messages and signals
 
 A turn processes one **input**. It is either a **message**, one of the
-actor's methods invoked, or a **signal**, a fact the runtime tells a node
-about itself and its children (the name is Akka Typed's, whose signals
-these follow):
+actor's methods invoked, or a **signal**, a fact the runtime tells a
+machine about itself and its calls (the name is Akka Typed's, whose
+signals these follow):
 
-- it started (`start`);
-- an element arrived on its own invocation (`received`);
-- a child yielded an element (`yielded`);
-- a child ended (`done`), or an invocation it
+- it started (`start`, with its `argument`);
+- an element arrived on its own invocation (`received`, with the
+  `element`);
+- a call, or its mode, emitted an element (`emitted`, with the `element`);
+- a call, or its mode, ended (`response`, with the `response`, an
+  `Exit`), or an invocation it
   [serves](/docs/concepts/invocations/#handles-and-serving) ended in a
-  way it did not make (`ended`);
-- it is stopping (`stopping`).
+  way it did not make (`ended`, with the `outcome`);
+- it is stopping (`stop`, with the `reason`).
 
-The handler context's `input` field holds it.
+Each handler hears its input in named context fields, not one generic
+field.
 
 ## Atomicity
 

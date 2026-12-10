@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpTest from "effect/ai/McpTest"
-import { Actor, Child, Fn, Mcp, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, Mcp, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -20,13 +20,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // (each method's `ended` turn appends its letter).
 const B = Actor.define("adv58b", { methods: { waitA: {}, waitB: {}, log: { result: Schema.Array(Schema.String) } } })
 const b = Actor.implement(B)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: {
-    waitA: Child.callee(B.methods.waitA, {} as never),
-    waitB: Child.callee(B.methods.waitB, {} as never),
+  state: Schema.Array(Schema.String), methods: {
+    waitA: Method.implement(B.methods.waitA)({} as never),
+    waitB: Method.implement(B.methods.waitB)({} as never),
     log: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { ended: { waitA: ({ state }: any) => ({ state: [...state, "A"] }), waitB: ({ state }: any) => ({ state: [...state, "B"] }) } }
+  on: { start: () => ({ state: [] }), ended: { waitA: ({ state }: any) => ({ state: [...state, "A"] }), waitB: ({ state }: any) => ({ state: [...state, "B"] }) } }
 } as never)
 /** The callee's log after one `go` of `a` (whose invocation crashes), on TestRuntime and on memory. */
 const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(function* () {
@@ -61,11 +60,11 @@ const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(fu
 const A1 = Actor.define("adv58a1", { methods: { go: {} } })
 const a1 = Actor.implement(A1)({
   methods: {
-    go: Child.callee(A1.methods.go, {
-      children: { b1: Child.one(B.methods.waitA), b2: Child.one(B.methods.waitB), s: Child.one(Timer.Sleep) },
+    go: Method.implement(A1.methods.go)({
+      calls: { b1: Call.one(B.methods.waitA), b2: Call.one(B.methods.waitB), s: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }: any) => [call("b1", undefined, Actor.idFor(B)()), call("b2", undefined, Actor.idFor(B)()), call("s", { millis: 10 })],
-        done: { s: () => { throw new Error("boom") } }
+        start: ({ request }: any) => [request.b1(undefined, Actor.idFor(B)()), request.b2(undefined, Actor.idFor(B)()), request.s({ millis: 10 })],
+        response: { s: () => { throw new Error("boom") } }
       }
     } as never)
   }
@@ -80,12 +79,12 @@ const adv1 = check("ADV58-1 TestRuntime: a crash interrupts the invocation's req
 // [b (B.waitB), c (a request node to B.waitA whose start throws)]: memory interrupts waitB then waitA (["B","A"]);
 // TestRuntime waitA then waitB (["A","B"]).
 const A2 = Actor.define("adv58a2", { methods: { go: {} } })
-const crashy = Child.caller(B.methods.waitA, { on: { start: () => { throw new Error("boom") } } } as never)
+const crashy = Call.handled(B.methods.waitA, { on: { start: () => { throw new Error("boom") } } } as never)
 const a2 = Actor.implement(A2)({
   methods: {
-    go: Child.callee(A2.methods.go, {
-      children: { b: Child.one(B.methods.waitB), c: Child.one(crashy as never) },
-      on: { start: ({ call }: any) => [call("b", undefined, Actor.idFor(B)()), call("c", undefined, Actor.idFor(B)())] }
+    go: Method.implement(A2.methods.go)({
+      calls: { b: Call.one(B.methods.waitB), c: Call.one(crashy as never) },
+      on: { start: ({ request }: any) => [request.b(undefined, Actor.idFor(B)()), request.c(undefined, Actor.idFor(B)())] }
     } as never)
   }
 } as never)

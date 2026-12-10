@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, Http, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
 
 let failed = false
@@ -54,9 +54,9 @@ const adv1 = check("ADV61-1 Http.handler and shem run: a method whose argument i
 const Nap = Actor.define("adv61nap", { methods: { go: { argument: Schema.Number, result: Schema.String } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    go: Child.callee(Nap.methods.go, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("fired")] } }
+    go: Method.implement(Nap.methods.go)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument: state, request }) => [request.t({ millis: state })], response: { t: ({ succeed }) => [succeed("fired")] } }
     })
   }
 })

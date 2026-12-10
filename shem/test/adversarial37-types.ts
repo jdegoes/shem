@@ -1,17 +1,17 @@
 // Adversarial compile-time checks, pass 37: type-safety holes an adversarial
 // read found (decision 219). Each `@ts-expect-error` names a wrong program that compiles.
 // Type-only: every check is inside a function never called.
-import { Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Layer, Schema, Exit } from "effect"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const Price37 = Fn.define("price37", { argument: Schema.Number, result: Schema.String })
 const Host37 = Actor.define("host37", { methods: { go: {}, wait: { argument: Schema.Number, result: Schema.String } } })
 /** A Layer hosting Host37 that needs only the provider (no function). */
 type Hosted37 = Layer.Layer<Actor.AvailableOf<typeof Host37>, never, ShemProvider.ShemProvider>
 /** `wait` handled by an invocation child that calls price37. */
-const waitByPrice37 = Child.callee(Host37.methods.wait, { children: { p: Child.many(Price37) }, on: {
-  start: ({ state, call }) => [call("p", state)],
-  done: { p: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } })
+const waitByPrice37 = Method.implement(Host37.methods.wait)({ calls: { p: Call.many(Price37) }, on: {
+  start: ({ argument: state, request }) => [request.p(state)],
+  response: { p: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] } } })
 
 // 1. `ActorImpl<D, ST, S, MI = unknown>`: what an actor requests is computed from its children `S` and
 //    from its methods' implementations `MI` (`_methods?: MI`, covariant). `Actor.Implementation<D, ST, S>`,

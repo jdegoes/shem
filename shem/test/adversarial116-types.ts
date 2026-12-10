@@ -5,7 +5,7 @@
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
 // `string` is refused where it is given, whatever else it holds; these regressions now check that refusal.)
 import { Schema } from "effect"
-import { Actor, Child } from "../src/shem/index.js"
+import { Actor, Call } from "../src/shem/index.js"
 
 // (1: T1. "The compiler rejects: … a linked child under a pattern key" (the guide, Checked at compile time; decision
 // 306). The guide joins a pattern-keyed record with other children by `Object.assign`, which TypeScript types as the
@@ -25,38 +25,38 @@ const patS = <S,>(s: S): Record<string, S> => ({ sx: s })
 const patN = <S,>(s: S): Record<number, S> => ({ 1: s })
 const patN2 = <S,>(s: S): Record<number, S> => ({ 2: s })
 // @ts-expect-error refused (decision 313): beside an unlinked record of the same pattern, the linked child's slot is never
-export const samePattern116 = () => Actor.implement(D116)({ children: Object.assign(patC(Child.one(Y116.methods.s)), patC(Child.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const samePattern116 = () => Actor.implement(D116)({ calls: Object.assign(patC(Call.one(Y116.methods.s)), patC(Call.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313): under a pattern an unlinked record's broader pattern covers
-export const narrowerPattern116 = () => Actor.implement(D116)({ children: Object.assign(patC(Child.one(Y116.methods.s)), patCA(Child.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const narrowerPattern116 = () => Actor.implement(D116)({ calls: Object.assign(patC(Call.one(Y116.methods.s)), patCA(Call.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313): the same, the linked record given first
-export const narrowerFirst116 = () => Actor.implement(D116)({ children: Object.assign(patCA(Child.linked(Y116.methods.s)), patC(Child.one(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const narrowerFirst116 = () => Actor.implement(D116)({ calls: Object.assign(patCA(Call.linked(Y116.methods.s)), patC(Call.one(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313): beside an unlinked `string` record
-export const besideString116 = () => Actor.implement(D116)({ children: Object.assign(patS(Child.one(Y116.methods.s)), patC(Child.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const besideString116 = () => Actor.implement(D116)({ calls: Object.assign(patS(Call.one(Y116.methods.s)), patC(Call.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313): a number index beside an unlinked number index
-export const besideNumber116 = () => Actor.implement(D116)({ children: Object.assign(patN(Child.one(Y116.methods.s)), patN2(Child.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const besideNumber116 = () => Actor.implement(D116)({ calls: Object.assign(patN(Call.one(Y116.methods.s)), patN2(Call.linked(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused (decision 313), at a node too
-export const atRequest116 = () => Child.caller(Y116.methods.s, { children: Object.assign(patC(Child.one(Y116.methods.s)), patCA(Child.linked(Y116.methods.s))) })
+export const atRequest116 = () => Call.handled(Y116.methods.s, { calls: Object.assign(patC(Call.one(Y116.methods.s)), patCA(Call.linked(Y116.methods.s))) })
 
 // (2: noted, not a bug under 297: TypeScript's own typing of `Object.assign`, whose intersection claims the overwritten
 // key holds both children. Two records joined that both hold `k`, an unlinked and a linked child: `k` read as never,
 // so no `startWith` was asked for, and `Actor.implement` threw when it built the program. Refused now, cheaply, as a
 // key holding two children of slots that differ in kind (`NeverSlots`); the guide asks for a key of each child's own.)
 // @ts-expect-error refused: the key k holds two children
-export const overwritten116 = () => Actor.implement(D116)({ children: Object.assign({ k: Child.one(Y116.methods.s) }, { k: Child.linked(Y116.methods.s) }), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const overwritten116 = () => Actor.implement(D116)({ calls: Object.assign({ k: Call.one(Y116.methods.s) }, { k: Call.linked(Y116.methods.s) }), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error refused: the key k holds two children, a `one` and a `many`
-export const overwrittenMany116 = () => Actor.implement(D116)({ children: Object.assign({ k: Child.one(Y116.methods.s) }, { k: Child.many(Y116.methods.s) }), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const overwrittenMany116 = () => Actor.implement(D116)({ calls: Object.assign({ k: Call.one(Y116.methods.s) }, { k: Call.many(Y116.methods.s) }), methods: { go: ({ succeed }) => [succeed("x")] } })
 
 // (controls: unlinked records under overlapping patterns; a linked literal beside a pattern; disjoint literal keys)
 // @ts-expect-error children: the key `ca${string}` is not a string literal (decision 313)
-export const unlinkedPatterns116 = () => Actor.implement(D116)({ children: Object.assign(patC(Child.one(Y116.methods.s)), patCA(Child.one(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
+export const unlinkedPatterns116 = () => Actor.implement(D116)({ calls: Object.assign(patC(Call.one(Y116.methods.s)), patCA(Call.one(Y116.methods.s))), methods: { go: ({ succeed }) => [succeed("x")] } })
 // @ts-expect-error children: the key `c${string}` is not a string literal (decision 313)
 export const linkedBesidePattern116 = () => Actor.implement(D116)({
-  children: Object.assign({ k: Child.linked(Y116.methods.s) }, patC(Child.one(Y116.methods.s))),
+  calls: Object.assign({ k: Call.linked(Y116.methods.s) }, patC(Call.one(Y116.methods.s))),
   startWith: { k: () => ({ to: Actor.idFor(Y116)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("x")] }
 })
 export const disjointKeys116 = () => Actor.implement(D116)({
-  children: Object.assign({ k: Child.one(Y116.methods.s) }, { j: Child.linked(Y116.methods.s) }),
+  calls: Object.assign({ k: Call.one(Y116.methods.s) }, { j: Call.linked(Y116.methods.s) }),
   startWith: { j: () => ({ to: Actor.idFor(Y116)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("x")] }
 })

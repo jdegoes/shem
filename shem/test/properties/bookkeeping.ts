@@ -19,7 +19,7 @@ import { Context, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import { SYSTEM } from "../../src/shem/internal/launch.js"
 import { LocalSystem } from "../../src/shem/internal/local.js"
 import type { Failure } from "./common.js"
@@ -29,7 +29,7 @@ import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } f
 import { ENDS, KINDS, makeBookkeeping } from "./bookkeeping-model.js"
 const STORES = ["lists its ids", "cannot list its ids"] as const
 
-const { F, C, c, K, k } = makeBookkeeping(Schema, Actor, Child, Timer, Fn)
+const { F, C, c, K, k } = makeBookkeeping(Schema, Actor, Call, Method, Mode, Timer, Fn)
 interface Case { readonly kind: string; readonly end: string; readonly store: string }
 type Maps = Record<string, Map<unknown, unknown> | Set<unknown> | Array<unknown>>
 const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.promise(async () => {

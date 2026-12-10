@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 import { isDeepStrictEqual } from "node:util"
 
 let failed = false
@@ -28,12 +28,11 @@ const Echo1 = Fn.define("echo251", { argument: Schema.Number, result: Schema.Num
 const Crash1 = Actor.define("crash251", { methods: { go: { result: Schema.Number }, ok: { result: Schema.Number } } })
 const crash1 = Actor.implement(Crash1)({
   methods: {
-    go: Child.callee(Crash1.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { p: Child.one(Echo1) },
+    go: Method.implement(Crash1.methods.go)({
+      state: Schema.Number, calls: { p: Call.one(Echo1) },
       on: {
-        start: ({ call }) => [call("p", 1)],
-        done: { p: () => { throw new Error("bang") } }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(1)] } },
+        response: { p: () => { throw new Error("bang") } }
       }
     }),
     ok: ({ succeed }) => [succeed(1)]
@@ -64,12 +63,11 @@ const ghost = { actor: "tgt252", key: "create:never" } as Tgt2Id
 const Caller2 = Actor.define("caller252", { methods: { go: { result: Schema.String } } })
 const caller2 = Actor.implement(Caller2)({
   methods: {
-    go: Child.callee(Caller2.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { p: Child.one(Tgt2.methods.ping) },
+    go: Method.implement(Caller2.methods.go)({
+      state: Schema.Number, calls: { p: Call.one(Tgt2.methods.ping) },
       on: {
-        start: ({ request }) => [request(ghost).ping()],
-        done: { p: ({ input, succeed }) => [succeed(input.ok ? "ok" : "interrupted" in input && input.interrupted ? "interrupted" : "failed")] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(undefined, ghost)] } },
+        response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
       }
     })
   }
@@ -93,23 +91,22 @@ const adv252 = check("ADV25-2 TestRuntime: an actor's request to a never-created
 // Memory (LocalSystem.host) makes it a defect and the request ends interrupted.
 const Bad3 = Actor.define("bad253", { make: { n: Schema.Number }, methods: { ping: { result: Schema.Number } } })
 const bad3 = Actor.implement(Bad3)({
-  state: Schema.Number, init: ({ n }) => { if (n < 0) throw new Error("negative"); return n },
-  methods: { ping: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { ping: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument }) => ({ state: (({ n }) => { if (n < 0) throw new Error("negative"); return n })(argument) }) }
 })
 const Caller3 = Actor.define("caller253", { methods: { go: { result: Schema.String } } })
 const caller3 = Actor.implement(Caller3)({
   methods: {
-    go: Child.callee(Caller3.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { p: Child.one(Bad3.methods.ping) },
+    go: Method.implement(Caller3.methods.go)({
+      state: Schema.Number, calls: { p: Call.one(Bad3.methods.ping) },
       on: {
-        start: ({ request }) => [request(Actor.idFor(Bad3)({ n: -1 })).ping()],
-        done: { p: ({ input, succeed }) => [succeed(input.ok ? "ok" : "interrupted" in input && input.interrupted ? "interrupted" : "failed")] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(undefined, Actor.idFor(Bad3)({ n: -1 }))] } },
+        response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
       }
     })
   }
 })
-const adv253 = check("ADV25-3 TestRuntime: a request to an actor whose init throws ends interrupted and is a defect, as on memory (not an exception out of run())", Effect.gen(function* () {
+const adv253 = check("ADV25-3 TestRuntime: a request to an actor whose start throws ends interrupted and is a defect, as on memory (not an exception out of run())", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const c = Actor.client(Caller3)()
     return yield* Effect.timeout(c.go(), "1 second")
@@ -129,12 +126,11 @@ const Thrower4 = Fn.define("thrower254", { argument: Schema.Number, result: Sche
 const Caller4 = Actor.define("caller254", { methods: { go: { result: Schema.String } } })
 const caller4 = Actor.implement(Caller4)({
   methods: {
-    go: Child.callee(Caller4.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { p: Child.one(Thrower4) },
+    go: Method.implement(Caller4.methods.go)({
+      state: Schema.Number, calls: { p: Call.one(Thrower4) },
       on: {
-        start: ({ call }) => [call("p", 1)],
-        done: { p: ({ input, succeed }) => [succeed(input.ok ? "ok" : "interrupted" in input && input.interrupted ? "interrupted" : "failed")] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(1)] } },
+        response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
       }
     })
   }
@@ -160,7 +156,7 @@ const adv254 = check("ADV25-4 TestRuntime: a function stand-in that throws (a de
 // reaches the client and the invocation succeeds.
 const Strm5 = Actor.define("strm255", { methods: { go: { yields: Schema.Int, result: Schema.Number } } })
 const strm5 = Actor.implement(Strm5)({
-  methods: { go: Child.callee(Strm5.methods.go, { state: Schema.Number, init: () => 0, on: { start: ({ emit, succeed }) => [emit(1.5), succeed(2)] } }) }
+  methods: { go: Method.implement(Strm5.methods.go)({ state: Schema.Number, on: { start: ({ argument, emit, succeed }) => { const state = (() => 0)(); return { state, do: [emit(1.5), succeed(2)] } } } }) }
 })
 const adv255 = check("ADV25-5 TestRuntime: an element that does not encode (emit(1.5) on yields Schema.Int) is a defect and its invocation ends interrupted, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
@@ -181,10 +177,9 @@ const Int6 = Fn.define("int256", { argument: Schema.Int, result: Schema.Number }
 const Caller6 = Actor.define("caller256", { methods: { go: { result: Schema.String } } })
 const caller6 = Actor.implement(Caller6)({
   methods: {
-    go: Child.callee(Caller6.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { p: Child.one(Int6) },
-      on: { start: ({ call }) => [call("p", 1.5)], done: { p: ({ input, succeed }) => [succeed(input.ok ? `got ${input.result}` : "not ok")] } }
+    go: Method.implement(Caller6.methods.go)({
+      state: Schema.Number, calls: { p: Call.one(Int6) },
+      on: { start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p(1.5)] } }, response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `got ${response.value}` : "not ok")] } }
     })
   }
 })
@@ -206,9 +201,9 @@ const adv256 = check("ADV25-6 TestRuntime: a request argument that does not enco
 const Nap7 = Actor.define("nap257", { methods: { go: { argument: Schema.Number, result: Schema.String } } })
 const nap7 = Actor.implement(Nap7)({
   methods: {
-    go: Child.callee(Nap7.methods.go, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("fired")] } }
+    go: Method.implement(Nap7.methods.go)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument: state, request }) => [request.t({ millis: state })], response: { t: ({ succeed }) => [succeed("fired")] } }
     })
   }
 })
@@ -229,7 +224,8 @@ const adv257 = check("ADV25-7 TestRuntime: a sleep of NaN millis fires (as the h
 // `showId(id)` as given: for the id spelled `{"b":2,"a":1}`, which `invoke`
 // reached, they throw a TypeError (`this.running.get(...)!` is undefined).
 const Pair8 = Actor.define("pair258", { make: { a: Schema.Number, b: Schema.Number }, methods: { bump: { result: Schema.Number } } })
-const pair8 = Actor.implement(Pair8)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
+const pair8 = Actor.implement(Pair8)({ state: Schema.Number, methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) },
+  on: { start: () => ({ state: 0 }) } })
 const adv258 = check("ADV25-8 TestRuntime.state/paths/replay respell an argument key as invoke does (one actor however spelled)", Effect.sync(() => {
   const spelled = { actor: "pair258", key: 'arg:{"b":2,"a":1}' } as ReturnType<ReturnType<typeof Actor.idFor<typeof Pair8>>>
   const rt = new TestRuntime().register(pair8)
@@ -244,16 +240,20 @@ const adv258 = check("ADV25-8 TestRuntime.state/paths/replay respell an argument
 // (runtime.ts `process`) but logs nothing, so `replay(id)` (the log from
 // `initial`) has `started: false` and no longer equals `state(id)`: the
 // round-trip check TestRuntime exists for (test/shem.ts) fails. A provider's
-// snapshot is the state itself.
-const Bad9 = Actor.define("bad259", { methods: { ok: { result: Schema.Number } } })
+// snapshot is the state itself. Since decision 373 an actor's start that throws refuses its creation (decision
+// 212), leaving no actor to replay, so the start that throws is a method's machine's, inside an actor that runs.
+const Bad9 = Actor.define("bad259", { methods: { ok: { result: Schema.Number }, boom: {} } })
 const bad9 = Actor.implement(Bad9)({
-  state: Schema.Number, init: () => 0,
-  on: { start: () => { throw new Error("bang") } },
-  methods: { ok: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
+  methods: {
+    ok: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
+    boom: Method.implement(Bad9.methods.boom)({ on: { start: () => { throw new Error("bang") } } })
+  }
 })
 const adv259 = check("ADV25-9 TestRuntime: after a start that throws, replay(id) still equals state(id)", Effect.sync(() => {
   const rt = new TestRuntime().register(bad9)
   const id = Actor.idFor(Bad9)()
+  rt.invoke(id, Bad9.methods.boom, undefined); rt.run()
   rt.invoke(id, Bad9.methods.ok, undefined); rt.run()
   assert.ok(isDeepStrictEqual(rt.replay(id), rt.state(id)), `state ${JSON.stringify(rt.state(id))}, replay ${JSON.stringify(rt.replay(id))}`)
 }) as never)

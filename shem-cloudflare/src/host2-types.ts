@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 2 (type-only; never run, and not
 // bundled): holes an adversarial read found (decision 184). Each expected
 // error below names a wrong program that once compiled.
-import { Actor, Child } from "shem"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 import { Counter, counter } from "./app.js"
 
@@ -11,11 +11,11 @@ import { Counter, counter } from "./app.js"
 const Bumper = Actor.define("bumper", { methods: { bump: {} } })
 const bumper = Actor.implement(Bumper)({
   methods: {
-    bump: Child.callee(Bumper.methods.bump, {
-      children: { next: Child.one(Counter.methods.next) },
+    bump: Method.implement(Bumper.methods.bump)({
+      calls: { next: Call.one(Counter.methods.next) },
       on: {
-        start: ({ request }) => [request(Actor.idFor(Counter)({ start: 0 })).next()],
-        done: { next: ({ succeed }) => [succeed()] }
+        start: ({ request }) => [request.next(undefined, Actor.idFor(Counter)({ start: 0 }))],
+        response: { next: ({ succeed }) => [succeed()] }
       }
     })
   }

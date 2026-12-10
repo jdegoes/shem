@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 const log: string[] = []
 const Hang = Fn.define("hang", { argument: { tag: Schema.String } })
@@ -15,7 +15,7 @@ const hang = Fn.implement(Hang)(({ tag }) => Effect.andThen(Effect.sync(() => lo
 const Park = Actor.define("park", { methods: { wait: {}, open: { result: Schema.Number } } })
 const park = Actor.implement(Park)({
   methods: {
-    wait: Child.callee(Park.methods.wait, {}),
+    wait: Method.implement(Park.methods.wait)({}),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.wait).length)]
   }
 })
@@ -33,36 +33,36 @@ const A = Actor.define("a", {
 })
 const a = Actor.implement(A)({
   methods: {
-    openedCrash: Child.callee(A.methods.openedCrash, {
-      children: { h: Child.one(Child.caller(Hang, { on: { start: () => { throw new Error("opened bug") } } })) },
-      on: { start: ({ call }) => [call("h", { tag: "opened" })] }
+    openedCrash: Method.implement(A.methods.openedCrash)({
+      calls: { h: Call.one(Call.handled(Hang, { on: { start: () => { throw new Error("opened bug") } } })) },
+      on: { start: ({ request }) => [request.h({ tag: "opened" })] }
     }),
-    openedCrashActor: Child.callee(A.methods.openedCrashActor, {
-      children: { w: Child.one(Child.caller(Park.methods.wait, { on: { start: () => { throw new Error("opened bug 2") } } })) },
-      on: { start: ({ call }) => [call("w", undefined, Actor.idFor(Park)())] }
+    openedCrashActor: Method.implement(A.methods.openedCrashActor)({
+      calls: { w: Call.one(Call.handled(Park.methods.wait, { on: { start: () => { throw new Error("opened bug 2") } } })) },
+      on: { start: ({ request }) => [request.w(undefined, Actor.idFor(Park)())] }
     }),
-    doneThenStopCrash: Child.callee(A.methods.doneThenStopCrash, {
-      children: { h: Child.one(Hang), t: Child.one(Timer.Sleep) },
+    doneThenStopCrash: Method.implement(A.methods.doneThenStopCrash)({
+      calls: { h: Call.one(Hang), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("h", { tag: "dts" }), call("t", { millis: 5 })],
-        done: { t: () => { throw new Error("done bug") } },
-        stopping: () => { throw new Error("stopping bug") }
+        start: ({ request }) => [request.h({ tag: "dts" }), request.t({ millis: 5 })],
+        response: { t: () => { throw new Error("done bug") } },
+        stop: () => { throw new Error("stopping bug") }
       }
     }),
-    doneCrash: Child.callee(A.methods.doneCrash, {
-      children: { h: Child.one(Hang), t: Child.one(Timer.Sleep) },
+    doneCrash: Method.implement(A.methods.doneCrash)({
+      calls: { h: Call.one(Hang), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("h", { tag: "dc" }), call("t", { millis: 5 })],
-        done: { t: () => { throw new Error("done bug") } }
+        start: ({ request }) => [request.h({ tag: "dc" }), request.t({ millis: 5 })],
+        response: { t: () => { throw new Error("done bug") } }
       }
     }),
-    stopCrash: Child.callee(A.methods.stopCrash, {
-      children: { h: Child.one(Hang) },
-      on: { start: ({ call }) => [call("h", { tag: "sc" })], stopping: () => { throw new Error("stopping bug") } }
+    stopCrash: Method.implement(A.methods.stopCrash)({
+      calls: { h: Call.one(Hang) },
+      on: { start: ({ request }) => [request.h({ tag: "sc" })], stop: () => { throw new Error("stopping bug") } }
     }),
-    succeedStopCrash: Child.callee(A.methods.succeedStopCrash, {
-      children: { h: Child.one(Hang) },
-      on: { start: ({ call, succeed }) => [call("h", { tag: "ssc" }), succeed(1)], stopping: () => { throw new Error("stopping bug") } }
+    succeedStopCrash: Method.implement(A.methods.succeedStopCrash)({
+      calls: { h: Call.one(Hang) },
+      on: { start: ({ request, succeed }) => [request.h({ tag: "ssc" }), succeed(1)], stop: () => { throw new Error("stopping bug") } }
     }),
     count: ({ serving, succeed }: any) => [succeed(Object.values(serving as Record<string, Record<string, unknown>>).reduce((n, r) => n + Object.keys(r).length, 0))]
   } as never

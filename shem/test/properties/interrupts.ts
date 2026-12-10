@@ -37,7 +37,7 @@ import * as Ch from "effect/Channel"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Budget, Child, Fn, Harness, Http, Model, ShemProvider, Timer, Workspace } from "../../src/shem/index.js"
+import { Actor, Budget, Fn, Harness, Http, Model, ShemProvider, Timer, Workspace, Call, Method } from "../../src/shem/index.js"
 import { IdempotencyKey, withIdempotencyKey } from "../../src/shem/Idempotency.js"
 import * as WorkspaceLocal from "../../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../../src/shem/WorkspaceMemory.js"
@@ -264,51 +264,51 @@ const Recv = Actor.define("intrecv", {
   }
 })
 const St = Schema.Struct({ applied: Schema.Array(Schema.String), endLog: Schema.Array(Schema.String) })
-const tick = Child.many(Timer.Sleep)
+const tick = Call.many(Timer.Sleep)
+const endOf = (outcome: Exit.Exit<unknown, unknown>) => Exit.isSuccess(outcome) ? "ok" : Exit.hasInterrupts(outcome) ? "interrupted" : "error"
 /** `slow`: n timers of 5 ms, then applied once (one turn): an interrupted call applies nothing, or all. */
-const slow = Child.callee(Recv.methods.slow, {
+const slow = Method.implement(Recv.methods.slow)({
   state: Schema.Struct({ n: Schema.Number, left: Schema.Number }),
-  init: (a: any) => ({ n: a.n, left: a.n }),
-  children: { t: tick },
+  calls: { t: tick },
   on: {
-    start: ({ state, call }: any) => ({ state, do: [call("t", { millis: 5 })] }),
-    done: { t: ({ state, call, succeed }: any) => state.left > 1 ? { state: { ...state, left: state.left - 1 }, do: [call("t", { millis: 5 })] } : { state: { ...state, left: 0 }, do: [succeed(state.n)] } }
+    start: ({ argument, request }: any) => ({ state: { n: argument.n, left: argument.n }, do: [request.t({ millis: 5 })] }),
+    response: { t: ({ state, request, succeed }: any) => state.left > 1 ? { state: { ...state, left: state.left - 1 }, do: [request.t({ millis: 5 })] } : { state: { ...state, left: 0 }, do: [succeed(state.n)] } }
   }
 } as never)
 /** `feed`: n elements, each after a 5 ms timer, then its end. */
-const feed = Child.callee(Recv.methods.feed, {
+const feed = Method.implement(Recv.methods.feed)({
   state: Schema.Struct({ n: Schema.Number, i: Schema.Number }),
-  init: (a: any) => ({ n: a.n, i: 0 }),
-  children: { t: tick },
+  calls: { t: tick },
   on: {
-    start: ({ state, call }: any) => ({ state, do: [call("t", { millis: 5 })] }),
-    done: { t: ({ state, call, emit, succeed }: any) => state.i + 1 < state.n ? { state: { ...state, i: state.i + 1 }, do: [emit(state.i), call("t", { millis: 5 })] } : { state: { ...state, i: state.n }, do: [emit(state.i), succeed(state.n)] } }
+    start: ({ argument, request }: any) => ({ state: { n: argument.n, i: 0 }, do: [request.t({ millis: 5 })] }),
+    response: { t: ({ state, request, emit, succeed }: any) => state.i + 1 < state.n ? { state: { ...state, i: state.i + 1 }, do: [emit(state.i), request.t({ millis: 5 })] } : { state: { ...state, i: state.n }, do: [emit(state.i), succeed(state.n)] } }
   }
 } as never)
 const recv = Actor.implement(Recv)({
-  state: St, init: () => ({ applied: [], endLog: [] }),
-  methods: {
+  state: St, methods: {
     slow, feed,
     bump: ({ state, argument }: any) => ({ state: { ...state, applied: [...state.applied, argument.label] } }),
     report: ({ state, succeed }: any) => [succeed(state)]
   } as never,
-  on: { ended: {
-    slow: ({ state, input }: any) => ({ state: { ...state, endLog: [...state.endLog, `slow:${input.ok ? "ok" : input.interrupted ? "interrupted" : "error"}`], applied: input.ok ? [...state.applied, "slow"] : state.applied } }),
-    feed: ({ state, input }: any) => ({ state: { ...state, endLog: [...state.endLog, `feed:${input.ok ? "ok" : input.interrupted ? "interrupted" : "error"}`] } })
-  } } as never
+  on: {
+    start: () => ({ state: { applied: [], endLog: [] } }),
+    ended: {
+      slow: ({ state, outcome }: any) => ({ state: { ...state, endLog: [...state.endLog, `slow:${endOf(outcome)}`], applied: Exit.isSuccess(outcome) ? [...state.applied, "slow"] : state.applied } }),
+      feed: ({ state, outcome }: any) => ({ state: { ...state, endLog: [...state.endLog, `feed:${endOf(outcome)}`] } })
+    }
+  } as never
 } as never)
 /** A handler that triggers a request: `go` sends `bump` triggered after a timer (so an interruption can come first). */
 const Fwd = Actor.define("intfwd", { make: { r: Schema.String }, methods: { go: { argument: { steps: Schema.Number } } } })
 const fwd = Actor.implement(Fwd)({
   methods: {
-    go: Child.callee(Fwd.methods.go, {
+    go: Method.implement(Fwd.methods.go)({
       state: Schema.Struct({ left: Schema.Number, r: Schema.String }),
-      init: (a: any) => ({ left: a.steps, r: "" }),
-      children: { t: tick },
+      calls: { t: tick },
       on: {
-        start: ({ state, call, self }: any) => ({ state: { ...state, r: JSON.parse(self.key.replace(/^arg:/, "")).r }, do: [call("t", { millis: 5 })] }),
-        done: { t: ({ state, call, request, succeed }: any) => state.left > 1 ? { state: { ...state, left: state.left - 1 }, do: [call("t", { millis: 5 })] }
-          : { state: { ...state, left: 0 }, do: [request(Actor.idFor(Recv)({ r: state.r })).bump({ label: "triggered" }).trigger(), succeed()] } }
+        start: ({ argument, request, self }: any) => ({ state: { left: argument.steps, r: JSON.parse(self.key.replace(/^arg:/, "")).r }, do: [request.t({ millis: 5 })] }),
+        response: { t: ({ state, request, succeed, trigger }: any) => state.left > 1 ? { state: { ...state, left: state.left - 1 }, do: [request.t({ millis: 5 })] }
+          : { state: { ...state, left: 0 }, do: [trigger(Actor.idFor(Recv)({ r: state.r })).bump({ label: "triggered" }), succeed()] } }
       }
     } as never)
   } as never

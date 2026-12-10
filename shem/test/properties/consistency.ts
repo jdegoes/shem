@@ -25,14 +25,14 @@ import { Context, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Case, Concurrency, Kind, Msg, Observed, Turn } from "./consistency-model.js"
 import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, INDIRECT, judge, KINDS, makeConsistency, parseRelay, refusing, relaySends, TURNS } from "./consistency-model.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed, show } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
 
-const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Child, Timer, Fn)
+const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
 
 const WHERE = ["TestRuntime", "memory", "memory-durable", "SQLite", "SQLite restarted", "Http", "Http jitter 0-20 ms"] as const
 type Where = (typeof WHERE)[number]

@@ -68,13 +68,13 @@ number and `add` returns nothing.
 ## Implement them
 
 An **implementation** gives a definition its behavior. An actor's
-implementation has a `state` Schema, an `init` that builds the first state
-from the constructor argument, and one handler per method:
+implementation has a `state` Schema, an `on.start` handler that builds the
+first state from the constructor argument, and one handler per method:
 
 ```ts title="first.ts"
 const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
   methods: {
     next: ({ state, succeed }) =>
       ({ state: state + 1, do: [succeed(state + 1)] }),

@@ -13,7 +13,7 @@ import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
 import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, Fn, Invocation, ShemProvider } from "shem"
+import { Actor, Fn, Invocation, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -36,7 +36,8 @@ const base = 20000 + Math.floor(Math.random() * 20000)
 const uncaught: Array<string> = []
 process.on("uncaughtException", (e) => { uncaught.push(String(e)) })
 const Box = Actor.define("adv66box", { methods: { get: { result: Schema.Number } } })
-const box = Actor.implement(Box)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }: any) => [succeed(state)] } } as never)
+const box = Actor.implement(Box)({ state: Schema.Number, methods: { get: ({ state, succeed }: any) => [succeed(state)] },
+  on: { start: () => ({ state: 7 }) } } as never)
 /** A raw request: its status line, or what happened instead. */
 const raw = (port: number, text: string) => Effect.promise(() => new Promise<string>((resolve) => {
   const s = connect(port, "127.0.0.1", () => s.write(text))
@@ -66,18 +67,19 @@ const adv1 = check("ADV66-1 a request target the Node adapter cannot parse is an
 // gets the id first is refused by `start`'s check (`Actor.fromId` dies "no actor ..."), though the creation
 // succeeded. On memory (and with one runner) the id always works.
 const Made = Actor.define("adv66made", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
-const made = Actor.implement(Made)({ state: Schema.Number, init: ({ n }: any) => n, methods: { get: ({ state, succeed }: any) => [succeed(state)] } } as never)
+const made = Actor.implement(Made)({ state: Schema.Number, methods: { get: ({ state, succeed }: any) => [succeed(state)] },
+  on: { start: ({ argument }: any) => ({ state: argument.n }) } } as never)
 const MadeId = Actor.idSchema(Made)
 const Maker = Actor.define("adv66maker", { make: { k: Schema.Number }, methods: { go: { argument: { n: Schema.Number }, result: MadeId } } })
 const maker = Actor.implement(Maker)({
   state: Schema.Number,
-  init: ({ k }: any) => k,
   methods: {
-    go: Child.callee(Maker.methods.go, {
-      children: { mk: Child.one(Actor.create(Made)) },
-      on: { start: ({ state, call }: any) => [call("mk", { n: state.n })], done: { mk: ({ input, succeed }: any) => [succeed(input.result)] } }
+    go: Method.implement(Maker.methods.go)({
+      calls: { mk: Call.one(Actor.create(Made)) },
+      on: { start: ({ argument: state, request }: any) => [request.mk({ n: state.n })], response: { mk: ({ response, succeed }: any) => [succeed(response.value)] } }
     } as never)
-  }
+  },
+  on: { start: ({ argument }: any) => ({ state: argument.k }) }
 } as never)
 const adv2 = check("ADV66-2 an id an actor created and answered is usable at once from another runner, as on memory", Effect.scoped(Effect.gen(function* () {
   const sqlite = join(dir, "adv2.db")
@@ -111,15 +113,14 @@ const nap = Fn.implement(Nap)(({ millis }) => Effect.as(Effect.sleep(millis), ++
 const Tick = Actor.define("adv66tick", { methods: {
   count: { argument: { to: Schema.Number, gap: Schema.Number }, yields: Schema.Number, result: Schema.String },
   wait: { argument: { to: Schema.Number, gap: Schema.Number }, result: Schema.String } } })
-const stepping = (m: any, emits: boolean) => Child.callee(m, {
+const stepping = (m: any, emits: boolean) => Method.implement(m)({
   state: Schema.Struct({ to: Schema.Number, gap: Schema.Number, n: Schema.Number }),
-  init: ({ to, gap }: any) => ({ to, gap, n: 0 }),
-  children: { t: Child.one(Nap) },
+  calls: { t: Call.one(Nap) },
   on: {
-    start: ({ state, emit, request }: any) => ({ state: { ...state, n: 1 }, do: [...(emits ? [emit(1)] : []), request(Nap)({ millis: state.gap })] }),
-    done: {
+    start: ({ argument, emit, request }: any) => ({ state: { to: argument.to, gap: argument.gap, n: 1 }, do: [...(emits ? [emit(1)] : []), request.t({ millis: argument.gap })] }),
+    response: {
       t: ({ state, emit, request, succeed }: any) => state.n >= state.to ? [succeed("done")]
-        : { state: { ...state, n: state.n + 1 }, do: [...(emits ? [emit(state.n + 1)] : []), request(Nap)({ millis: state.gap })] }
+        : { state: { ...state, n: state.n + 1 }, do: [...(emits ? [emit(state.n + 1)] : []), request.t({ millis: state.gap })] }
     }
   }
 } as never)

@@ -2,8 +2,8 @@
 // (test/properties/types-grammar.ts) found, each minimised by hand. Type-only: every check is inside a
 // function never called. A plain line that errors is a correct program the types reject; an unused
 // `@ts-expect-error` marks a wrong program that compiles.
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Effect, Exit, Layer, Schema } from "effect"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const Host = Actor.define("genHost", { methods: { z: {} } })
 const Price = Fn.define("genPrice", { argument: Schema.Number, result: Schema.Number })
@@ -16,11 +16,11 @@ const Price = Fn.define("genPrice", { argument: Schema.Number, result: Schema.Nu
 // guide, "Checked at compile time"); `request(F)` with a generic signature is routed by slots TypeScript cannot
 // decide, as `request(id)` is, and `call` is the way.)
 export const genericCall = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>, ...args: Fn.CallArgs<Sg>) => [
-  Actor.implement(Host)({ children: { s: Child.one(f) }, on: { start: (cx) => [cx.call("s", ...args)] }, methods: { z: () => [] } }),
-  Actor.implement(Host)({ children: { m: Child.modes({ x: f }) }, on: { start: (cx) => [cx.enter("m", "x", ...args)] }, methods: { z: () => [] } })
+  Actor.implement(Host)({ calls: { s: Call.one(f) }, on: { start: (cx) => [cx.request.s(...args)] }, methods: { z: () => [] } }),
+  Actor.implement(Host)({ modes: { x: f }, on: { start: (cx) => [cx.enter("x", ...args)] }, methods: { z: () => [] } })
 ]
 export const genericStartWith = <Sg extends Fn.Signature>(f: Fn.Fn<Sg>, start: Fn.StartOf<Sg>) =>
-  Actor.implement(Host)({ children: { s: Child.linked(f) }, startWith: { s: () => start }, methods: { z: () => [] } })
+  Actor.implement(Host)({ calls: { s: Call.linked(f) }, startWith: { s: () => start }, methods: { z: () => [] } })
 const Tick = Fn.define("genTick", { result: Schema.Number })
 export const genericUsed = () => [
   genericCall(Price, 1), genericCall(Tick), genericStartWith(Price, 2),
@@ -58,15 +58,18 @@ export const hostCopied = () =>
 
 // (6, A3: a handler's `request(id)` typed the request by the id's phantom definition and never compared it with the
 // id's `actor` (now `IdOfItsDefinition`, internal/node.ts): `{ ...Actor.idFor(A)(), actor: B.name }` is called as A's, though the request goes to B (whose `o`
-// answers a string). On TestRuntime the routed request below is lost: no B starts, `done.r` never runs, and the
+// answers a string). On TestRuntime the routed request below is lost: no B starts, `response.r` never runs, and the
 // invocation stays open. `Actor.fromId(A)` and `TestRuntime.invoke` refuse the same id (`actor` "genB" is not "genA").)
 const Caller = Actor.define("genCaller", { methods: { go: { result: Schema.Number } } })
 export const forgedId = () => Actor.implement(Caller)({
   methods: {
-    go: Child.callee(Caller.methods.go, {
-      children: { r: Child.one(A.methods.o) },
-      // @ts-expect-error the id names genB's actor, not genA's
-      on: { start: (cx) => [cx.request({ ...Actor.idFor(A)(), actor: B.name }).o(1)], done: { r: (cx) => cx.input.ok ? [cx.succeed(cx.input.result + 1)] : [] } }
+    go: Method.implement(Caller.methods.go)({
+      calls: { r: Call.one(A.methods.o) },
+      on: {
+        // @ts-expect-error the id names genB's actor, not genA's
+        start: (cx) => [cx.request.r(1, { ...Actor.idFor(A)(), actor: B.name })],
+        response: { r: (cx) => Exit.isSuccess(cx.response) ? [cx.succeed(cx.response.value + 1)] : [] }
+      }
     })
   }
 })

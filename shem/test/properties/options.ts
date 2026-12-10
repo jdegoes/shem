@@ -31,7 +31,7 @@
  */
 import { Arbitrary, Cause, Effect, Exit, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Budget, Child, Fn, Harness, Http, Model, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Actor, Budget, Fn, Harness, Http, Model, ShemProvider, TestRuntime, Timer, Call, Method } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, oneOf, property, runs, show } from "./common.js"
 import { Coverage, dimension, shapePass } from "./shapes.js"
@@ -160,9 +160,9 @@ const budgetProbe = (c: Case) => Effect.gen(function* () {
 
 /** Timer.Sleep's millis, inside an actor, on memory and TestRuntime. */
 const Napper = Actor.define("hnapper", { methods: { nap: { argument: { ms: Schema.Number }, result: Schema.String } } })
-const napper = Actor.implement(Napper)({ methods: { nap: Child.callee(Napper.methods.nap, {
-  children: { wait: Child.one(Timer.Sleep) },
-  on: { start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.ms })], done: { wait: ({ succeed }) => [succeed("woke")] } }
+const napper = Actor.implement(Napper)({ methods: { nap: Method.implement(Napper.methods.nap)({
+  calls: { wait: Call.one(Timer.Sleep) },
+  on: { start: ({ argument: state, request }) => [request.wait({ millis: state.ms })], response: { wait: ({ succeed }) => [succeed("woke")] } }
 }) } })
 const sleepProbe = (c: Case) => Effect.gen(function* () {
   const ms = c.value as number
@@ -184,7 +184,8 @@ const sleepProbe = (c: Case) => Effect.gen(function* () {
 
 /** A client's triggerAt(at): an actor's method and a function, each counting its calls. */
 const Ticks = Actor.define("hoticks", { methods: { tick: {}, count: { result: Schema.Number } } })
-const ticks = Actor.implement(Ticks)({ state: Schema.Number, init: () => 0, methods: { tick: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
+const ticks = Actor.implement(Ticks)({ state: Schema.Number, methods: { tick: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) } })
 const Tock = Fn.define("hotock", {})
 let tocks = 0
 const tock = Fn.implement(Tock)(() => Effect.sync(() => { tocks++ }))

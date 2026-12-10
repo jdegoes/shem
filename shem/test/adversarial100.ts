@@ -92,7 +92,8 @@ const adv3 = Effect.gen(function* () {
 const adv4 = Effect.gen(function* () {
   let Ledger: ReturnType<typeof defineLedger>
   try { Ledger = defineLedger() } catch { return }   // refused at define: fixed
-  const impl = Actor.implement(Ledger)({ state: Schema.Number, init: () => 0, methods: { put: ({ argument, succeed }) => [succeed(String(argument.entry.id))] } })
+  const impl = Actor.implement(Ledger)({ state: Schema.Number, methods: { put: ({ argument, succeed }) => [succeed(String(argument.entry.id))] },
+  on: { start: () => ({ state: 0 }) } })
   const exit = yield* Effect.exit(Effect.gen(function* () {
     const c = Actor.client(Ledger)()
     return yield* c.put({ entry: { id: 5n } })

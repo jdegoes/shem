@@ -3,9 +3,9 @@
 // once failed to compile; each expected error names a wrong program that
 // once compiled.
 // Type-only: every check is inside a function never called.
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Exit } from "effect"
 import type * as McpServer from "effect/ai/McpServer"
-import { Actor, Child, Fn, Harness, Mcp, Model, ShemProvider, TestRuntime, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Mcp, Model, ShemProvider, TestRuntime, Workspace, Call, Method } from "../src/shem/index.js"
 import type { AnyActorImpl } from "../src/shem/Provider.js"
 
 const model = Model.scripted(() => ({ text: "done" }))
@@ -37,11 +37,11 @@ export const hostCallerOfDefined = <const N extends `price.${string}`>(name: N) 
   const Price = Fn.define(name, { argument: { item: Schema.String }, result: Schema.Number })
   const shop = Actor.implement(Shop)({
     methods: {
-      buy: Child.callee(Shop.methods.buy, {
-        children: { price: Child.one(Price) },
+      buy: Method.implement(Shop.methods.buy)({
+        calls: { price: Call.one(Price) },
         on: {
-          start: ({ state, call }) => [call("price", { item: state.item })],
-          done: { price: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ argument: state, request }) => [request.price({ item: state.item })],
+          response: { price: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }
@@ -125,12 +125,12 @@ export const clientOfDefined = <const N extends `price.${string}`>(name: N) => {
   const Price = Fn.define(name, { argument: { item: Schema.String }, result: Schema.Number })
   return Actor.implement(Shop)({
     methods: {
-      buy: Child.callee(Shop.methods.buy, {
-        children: { price: Child.one(Price) },
+      buy: Method.implement(Shop.methods.buy)({
+        calls: { price: Call.one(Price) },
         on: {
           // rejects a correct program: a request to the function the child declares
-          start: ({ state, request }) => [request(Price)({ item: state.item })],
-          done: { price: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ argument: state, request }) => [request.price({ item: state.item })],
+          response: { price: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }

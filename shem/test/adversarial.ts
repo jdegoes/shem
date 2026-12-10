@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Http, Idempotency, Invocation, Model, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Idempotency, Invocation, Model, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 import { Sandbox } from "../src/shem/Workspace.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 
@@ -21,7 +21,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 })
 
 // ---------------------------------------------------------------- ADV1
-// `Child.one`: at most one child. A second `call` on an occupied slot
+// `Call.one`: at most one child. A second `call` on an occupied slot
 // replaces the node without interrupting the first request, which then
 // runs for ever (and its end is delivered to the second node).
 const log: Array<string> = []
@@ -31,16 +31,16 @@ const hang = Fn.implement(Hang)(({ tag }) => Effect.andThen(Effect.sync(() => { 
 const Twice = Actor.define("twice", { methods: { run: { result: Schema.Number } } })
 const twice = Actor.implement(Twice)({
   methods: {
-    run: Child.callee(Twice.methods.run, {
-      children: { h: Child.one(Hang), t: Child.one(Timer.Sleep) },
+    run: Method.implement(Twice.methods.run)({
+      calls: { h: Call.one(Hang), t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("h", { tag: "a" }), call("h", { tag: "b" }), call("t", { millis: 20 })],
-        done: { t: ({ succeed }) => [succeed(1)] }
+        start: ({ request }) => [request.h({ tag: "a" }), request.h({ tag: "b" }), request.t({ millis: 20 })],
+        response: { t: ({ succeed }) => [succeed(1)] }
       }
     })
   }
 })
-const adv1 = check("ADV1 a second call on a Child.one slot leaves no request running once the invocation ends", Effect.gen(function* () {
+const adv1 = check("ADV1 a second call on a Call.one slot leaves no request running once the invocation ends", Effect.gen(function* () {
   const c = Actor.client(Twice)()
   assert.equal(yield* c.run(), 1)
   yield* Effect.sleep("50 millis")
@@ -104,9 +104,9 @@ const adv3 = check("ADV3 WorkspaceLocal: writing through a dangling link does no
 const Job = Actor.define("job", { methods: { slow: { result: Schema.Number } } })
 const job = Actor.implement(Job)({
   methods: {
-    slow: Child.callee(Job.methods.slow, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 50 })], done: { t: ({ succeed }) => [succeed(7)] } }
+    slow: Method.implement(Job.methods.slow)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request }) => [request.t({ millis: 50 })], response: { t: ({ succeed }) => [succeed(7)] } }
     })
   }
 })
@@ -128,19 +128,19 @@ const adv4 = check("ADV4 two attachments of one receipt both receive its end", E
 // recovery resends requests, not creations.
 const Box = Actor.define("box", { make: { start: Schema.Number }, methods: { next: { result: Schema.Number } } })
 const box = Actor.implement(Box)({
-  state: Schema.Number, init: ({ start }) => start,
+  state: Schema.Number, on: { start: ({ argument: { start } }) => ({ state: start }) },
   methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }
 })
 const Maker = Actor.define("maker", { methods: { make: { result: Schema.Number } } })
 const maker = Actor.implement(Maker)({
   methods: {
-    make: Child.callee(Maker.methods.make, {
-      children: { c: Child.one(Actor.create(Box)), n: Child.one(Box.methods.next) },
+    make: Method.implement(Maker.methods.make)({
+      calls: { c: Call.one(Actor.create(Box)), n: Call.one(Box.methods.next) },
       on: {
-        start: ({ call }) => [call("c", { start: 41 })],
-        done: {
-          c: ({ input, request }) => input.ok ? [request(input.result).next()] : [],
-          n: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)]
+        start: ({ request }) => [request.c({ start: 41 })],
+        response: {
+          c: ({ response, request }) => Exit.isSuccess(response) ? [request.n(undefined, response.value)] : [],
+          n: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)]
         }
       }
     })

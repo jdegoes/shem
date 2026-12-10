@@ -15,8 +15,8 @@
  * | a one-turn handler that throws, an output or a state its Schema refuses | interrupted, the state kept | | 409 |
  * | a function that fails | its error | `error` | 422 |
  * | a function that dies, throws when called, or answers a result its Schema refuses | a defect | interrupted | 500 |
- * | an actor for an argument whose init throws | interrupted | interrupted | 409 |
- * | a created actor whose init throws | interrupted on use | the creation's id, then interrupted on use | |
+ * | an actor for an argument whose start throws | interrupted | interrupted | 409 |
+ * | a created actor whose start throws | interrupted on use | the creation's id, then interrupted on use | |
  * | a created id never created | a defect at `fromId` | interrupted | 404 |
  * | a call interrupted by its caller | interrupted, the actor's invocation ended | | |
  *
@@ -29,11 +29,11 @@
  * `SHEM_PROPERTY_SCRATCH` (SQLite's folder); `SHEM_PROPERTY_DEBUG` prints
  * each run on stderr.
  */
-import { Arbitrary, Cause, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
+import { Arbitrary, Cause, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Http, ShemProvider, TestRuntime } from "../../src/shem/index.js"
+import { Actor, Fn, Http, ShemProvider, TestRuntime, Call, Method } from "../../src/shem/index.js"
 import type { Known } from "./common.js"
 import { elementOf, fail, finish, oneOf, property, runs, show, inContext } from "./common.js"
 
@@ -51,7 +51,7 @@ const fails = Fn.implement(Fails)(({ how }) => {
 const Bad = Actor.define("ubad", { make: { bad: Schema.Boolean }, methods: { hi: { result: Schema.String } } })
 const bad = Actor.implement(Bad)({
   state: Schema.Boolean,
-  init: ({ bad }) => { if (bad) throw new Error("init threw"); return bad },
+  on: { start: ({ argument: { bad } }) => { if (bad) throw new Error("start threw"); return { state: bad } } },
   methods: { hi: ({ succeed }) => [succeed("hi")] }
 })
 const Box = Actor.define("ubox", {
@@ -68,37 +68,41 @@ const Box = Actor.define("ubox", {
     orphan: { result: Schema.String }
   }
 })
-type Outcome0 = { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: unknown } | { readonly ok: false; readonly interrupted: true }
-const said = (i: Outcome0) => i.ok ? `ok ${JSON.stringify(i.result)}` : "interrupted" in i ? "interrupted" : `error ${JSON.stringify(i.error)}`
+/** A response, as the table says it: a success, a typed error, or (anything else) interrupted. */
+const said = (r: Exit.Exit<unknown, unknown>) => {
+  if (Exit.isSuccess(r)) return `ok ${JSON.stringify(r.value)}`
+  const error = Exit.findErrorOption(r)
+  return Option.isSome(error) ? `error ${JSON.stringify(error.value)}` : "interrupted"
+}
 const NEVER_MADE = { actor: "ubad", key: "create:never-made" }
 const box = Actor.implement(Box)({
   state: Schema.Int,
-  init: () => 0,
+  on: { start: () => ({ state: 0 }) },
   methods: {
     // (each get counts: the state shows how many turns changed it)
     get: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state)] }),
     boom: () => { throw new Error("handler threw") },
     badOut: ({ state, succeed }) => ({ state: state + 100, do: [succeed(0.5)] }),
     badState: ({ state }) => ({ state: state + 0.5 }),
-    hang: Child.callee(Box.methods.hang, {}),
+    hang: Method.implement(Box.methods.hang)({}),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)],
-    callFn: Child.callee(Box.methods.callFn, {
-      children: { f: Child.one(Fails) },
-      on: { start: ({ state, request }) => [request(Fails)({ how: state.how })], done: { f: ({ input, succeed }) => [succeed(said(input as Outcome0))] } }
+    callFn: Method.implement(Box.methods.callFn)({
+      calls: { f: Call.one(Fails) },
+      on: { start: ({ argument: state, request }) => [request.f({ how: state.how })], response: { f: ({ response, succeed }) => [succeed(said(response))] } }
     }),
-    spawn: Child.callee(Box.methods.spawn, {
-      children: { mk: Child.one(Actor.create(Bad)), hi: Child.one(Bad.methods.hi) },
+    spawn: Method.implement(Box.methods.spawn)({
+      calls: { mk: Call.one(Actor.create(Bad)), hi: Call.one(Bad.methods.hi) },
       on: {
-        start: ({ state, call }) => [call("mk", { bad: state.bad })],
-        done: {
-          mk: ({ input, request, succeed }) => input.ok ? [request(input.result).hi()] : [succeed(`created: ${said(input as Outcome0)}`)],
-          hi: ({ input, succeed }) => [succeed(`hi: ${said(input as Outcome0)}`)]
+        start: ({ argument: state, request }) => [request.mk({ bad: state.bad })],
+        response: {
+          mk: ({ response, request, succeed }) => Exit.isSuccess(response) ? [request.hi(undefined, response.value)] : [succeed(`created: ${said(response)}`)],
+          hi: ({ response, succeed }) => [succeed(`hi: ${said(response)}`)]
         }
       }
     }),
-    orphan: Child.callee(Box.methods.orphan, {
-      children: { hi: Child.one(Bad.methods.hi) },
-      on: { start: ({ request }) => [request(NEVER_MADE as never as Actor.Id<"ubad", typeof Bad>).hi()], done: { hi: ({ input, succeed }) => [succeed(`hi: ${said(input as Outcome0)}`)] } }
+    orphan: Method.implement(Box.methods.orphan)({
+      calls: { hi: Call.one(Bad.methods.hi) },
+      on: { start: ({ request }) => [request.hi(undefined, NEVER_MADE as never as Actor.Id<"ubad", typeof Bad>)], response: { hi: ({ response, succeed }) => [succeed(`hi: ${said(response)}`)] } }
     })
   }
 })

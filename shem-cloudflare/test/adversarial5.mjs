@@ -13,32 +13,31 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Actor, Fn, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV5-CF1: two request modes; the one entered last must be the mode
 const Hang = Fn.define("hang51", { argument: { tag: Schema.String } })
 const hang = Fn.implement(Hang)(() => Effect.never)
 const Machine = Actor.define("machine51", { methods: { go: {}, which: { result: Schema.String } } })
 const machine = Actor.implement(Machine)({
-  children: {
-    c: Child.one(Child.caller(Hang, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
-    m: Child.modes({ a: Hang, b: Hang })
-  },
-  on: { yielded: { c: ({ enter }) => [enter("m", "b", { tag: "b" })] } },
+  calls: { c: Call.one(Call.handled(Hang, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })) },
+  modes: { a: Hang, b: Hang },
+  on: { emitted: { c: ({ enter }) => [enter("b", { tag: "b" })] } },
   methods: {
-    go: ({ request, enter }) => [request(Hang)({ tag: "c" }), enter("m", "a", { tag: "a" })],
-    which: ({ children, succeed }) => [succeed(children.m?.mode ?? "none")]
+    go: ({ request, enter }) => [request.c({ tag: "c" }), enter("a", { tag: "a" })],
+    which: ({ mode, succeed }) => [succeed(mode?.mode ?? "none")]
   }
 })
-// ADV5-CF2: an actor with a linked child whose start crashed begins without it
+// ADV5-CF2: an actor with a linked child whose first state does not encode is refused, as one without is
 const Never = Fn.define("never52", {})
 const never = Fn.implement(Never)(() => Effect.never)
 const Linked = Actor.define("linked52", { methods: { get: { result: Schema.Number }, bump: {} } })
 const linked = Actor.implement(Linked)({
-  state: Schema.Int, init: () => 1,
-  children: { h: Child.linked(Never) },
+  state: Schema.Int,
+  calls: { h: Call.linked(Never) },
   startWith: { h: () => undefined },
-  on: { start: ({ state }) => ({ state: state + 0.5 }) },
+  // 1.5 is not an Int: the first state does not encode, so the actor is refused at creation (decision 212)
+  on: { start: () => ({ state: 1.5 }) },
   methods: { get: ({ state, succeed }) => [succeed(state)], bump: ({ state }) => ({ state: state + 10 }) }
 })
 const { ShemActor, worker } = host({ actors: [machine, linked], functions: Layer.mergeAll(hang, never) })
@@ -77,10 +76,10 @@ try {
   // A crashed start lets the actor begin without it (host.ts crashed, Began), but an actor with a
   // linked child starts in that child's Opened turn, whose crash leaves the root never started:
   // its one-turn methods run no handler.
-  await check("ADV5-CF2 an actor with a linked child whose start crashed begins without it", async () => {
+  await check("ADV5-CF2 an actor with a linked child whose first state does not encode is refused, as one without is", async () => {
     const bump = (await within(3000, call("linked52", "arg:", "bump", undefined))).trim()
     const get = (await within(3000, call("linked52", "arg:", "get", undefined))).trim()
-    assert.equal(get, '{"_tag":"Success","value":11}', `bump answered ${bump}, then get answered ${get}`)
+    assert.ok(!bump.includes('"Success"') && !get.includes('"Success"'), `bump answered ${bump}, then get answered ${get}`)
   })
 } finally { await mf.dispose() }
 process.exit(failed ? 1 : 0)

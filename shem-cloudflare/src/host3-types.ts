@@ -12,7 +12,7 @@ import { Counter, counter } from "./app.js"
 //       the actor's types, so it is not checked: the README says so.)
 const Poker = Actor.define("poker", { methods: { poke: {} } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ request }) => [request(Actor.idFor(Counter)({ start: 0 })).next().trigger()] }
+  methods: { poke: ({ request, trigger }) => [trigger(Actor.idFor(Counter)({ start: 0 })).next()] }
 })
 const Approver = Actor.define("approver", { methods: { approve: { result: Schema.Boolean } } })
 const model = Model.scripted(() => ({ text: "done" }))

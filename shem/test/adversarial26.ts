@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -24,23 +24,25 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // for an `Opened` at the root it returns, the root stays `started: false`,
 // and every one-turn method is ignored by `react` (defect "did not end its
 // invocation", interrupted).
+// Since decision 373 an actor's first state is worked out from its `on.start` when it is created, so a start that
+// throws refuses the creation (decision 212), linked child or not; the check is that memory and TestRuntime agree.
 const Echo1 = Fn.define("echo261", { argument: Schema.Number, result: Schema.Number })
 const Linked1 = Actor.define("linked261", { methods: { ok: { result: Schema.Number } } })
 const linked1 = Actor.implement(Linked1)({
-  state: Schema.Number, init: () => 7,
-  children: { e: Child.linked(Echo1) },
+  state: Schema.Number, calls: { e: Call.linked(Echo1) },
   startWith: { e: () => 1 },
   on: { start: () => { throw new Error("bang") } },
   methods: { ok: ({ state, succeed }) => [succeed(state)] }
 })
-const adv261 = check("ADV26-1 TestRuntime: a start that throws in a linked child's opening turn still starts the actor (its one-turn methods answer), as on memory", Effect.gen(function* () {
+const adv261 = check("ADV26-1 TestRuntime: an actor with a linked child whose start throws is refused (its one-turn methods are not answered), as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
     const c = Actor.client(Linked1)()
     return yield* Effect.exit(Effect.timeout(c.ok(), "1 second"))
   }).pipe(Effect.provide(ShemProvider.host(linked1).pipe(Layer.provide(Fn.implement(Echo1)((n) => Effect.succeed(n))), Layer.provideMerge(ShemProvider.memory))))
   const rt = new TestRuntime().register(linked1).provide(Echo1, (n) => ({ ok: true, result: n }))
   const h = rt.invoke(Actor.idFor(Linked1)(), Linked1.methods.ok, undefined); rt.run()
-  assert.deepEqual({ memory: Exit.isSuccess(onMemory) ? onMemory.value : String(onMemory), inbox: rt.inbox }, { memory: 7, inbox: [`${h.id} = 7`] })
+  assert.ok(Exit.isFailure(onMemory) && Exit.hasInterrupts(onMemory), `memory: ${String(onMemory)}`)
+  assert.deepEqual(rt.inbox, [`${h.id} interrupted`])
 }) as never)
 
 // ---------------------------------------------------------------- ADV26-2
@@ -53,14 +55,14 @@ const adv261 = check("ADV26-1 TestRuntime: a start that throws in a linked child
 const Svc2 = Actor.define("svc262", { methods: { hold: { result: Schema.Number }, count: { result: Schema.Number } } })
 const svc2 = Actor.implement(Svc2)({
   methods: {
-    hold: Child.callee(Svc2.methods.hold, {}),
+    hold: Method.implement(Svc2.methods.hold)({}),
     count: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)]
   }
 })
 const Caller2 = Actor.define("caller262", { methods: { go: {} } })
 const caller2 = Actor.implement(Caller2)({
-  children: { p: Child.one(Child.caller(Svc2.methods.hold, { on: { start: () => { throw new Error("bang") } } })) },
-  methods: { go: ({ call }) => [call("p", undefined, Actor.idFor(Svc2)())] }
+  calls: { p: Call.one(Call.handled(Svc2.methods.hold, { on: { start: () => { throw new Error("bang") } } })) },
+  methods: { go: ({ request }) => [request.p(undefined, Actor.idFor(Svc2)())] }
 })
 const adv262 = check("ADV26-2 TestRuntime: a request whose opening turn crashes at the actor's root is ended at its callee, as on memory", Effect.gen(function* () {
   const onMemory = yield* Effect.gen(function* () {
@@ -91,11 +93,11 @@ const adv262 = check("ADV26-2 TestRuntime: a request whose opening turn crashes 
 const Self3 = Actor.define("self263", { methods: { go: {}, hold: {}, count: { result: Schema.Number } } })
 const self3 = Actor.implement(Self3)({
   methods: {
-    go: Child.callee(Self3.methods.go, {
-      children: { p: Child.one(Self3.methods.hold) },
-      on: { start: ({ call, self }) => [call("p", undefined, self as never)] }
+    go: Method.implement(Self3.methods.go)({
+      calls: { p: Call.one(Self3.methods.hold) },
+      on: { start: ({ request, self }) => [request.p(undefined, self as never)] }
     }),
-    hold: Child.callee(Self3.methods.hold, {}),
+    hold: Method.implement(Self3.methods.hold)({}),
     count: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)]
   }
 })
@@ -144,7 +146,7 @@ const adv264 = check("ADV26-4 TestRuntime: a method's result reaches its caller 
 // (`ActorHost.receive`: `decodeWith(method.schemas.receives, ...)`).
 const Sink5 = Actor.define("sink265", { methods: { put: { receives: Schema.Struct({ n: Schema.Number }), result: Schema.String } } })
 const sink5 = Actor.implement(Sink5)({
-  methods: { put: Child.callee(Sink5.methods.put, { on: { received: ({ input, succeed }) => [succeed(Object.keys(input.value).join(","))] } }) }
+  methods: { put: Method.implement(Sink5.methods.put)({ on: { received: ({ element, succeed }) => [succeed(Object.keys(element).join(","))] } }) }
 })
 const adv265 = check("ADV26-5 TestRuntime: an element a client sends reaches the method through its Schema (an undeclared key is dropped), as on memory", Effect.gen(function* () {
   const el = { n: 1, extra: true }
@@ -170,14 +172,13 @@ const adv265 = check("ADV26-5 TestRuntime: an element a client sends reaches the
 const Self6 = Actor.define("self266", { methods: { nums: { yields: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
 const self6 = Actor.implement(Self6)({
   methods: {
-    nums: Child.callee(Self6.methods.nums, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
-    go: Child.callee(Self6.methods.go, {
-      state: Schema.Array(Schema.Number), init: () => [],
-      children: { p: Child.one(Self6.methods.nums) },
+    nums: Method.implement(Self6.methods.nums)({ on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
+    go: Method.implement(Self6.methods.go)({
+      state: Schema.Array(Schema.Number), calls: { p: Call.one(Self6.methods.nums) },
       on: {
-        start: ({ call, self }) => [call("p", undefined, self as never)],
-        yielded: { p: ({ state, input }) => ({ state: [...state, input.value], do: [] }) },
-        done: { p: ({ state, input, succeed }) => [succeed([...state, input.ok ? input.result : -1])] }
+        start: ({ argument, request, self }) => { const state = (() => [])(); return { state, do: [request.p(undefined, self as never)] } },
+        emitted: { p: ({ state, element }) => ({ state: [...state, element], do: [] }) },
+        response: { p: ({ state, response, succeed }) => [succeed([...state, Exit.isSuccess(response) ? response.value : -1])] }
       }
     })
   }
@@ -203,12 +204,12 @@ const adv266 = check("ADV26-6 memory (ActorHost): a method an actor calls on its
 const Self7 = Actor.define("self267", { methods: { echo: { receives: Schema.Number, result: Schema.Number }, go: { result: Schema.Number } } })
 const self7 = Actor.implement(Self7)({
   methods: {
-    echo: Child.callee(Self7.methods.echo, { on: { received: ({ input, succeed }) => [succeed(input.value * 10)] } }),
-    go: Child.callee(Self7.methods.go, {
-      children: { p: Child.one(Child.caller(Self7.methods.echo, { on: { start: ({ callee, send }) => [send(callee, 4)] } })) },
+    echo: Method.implement(Self7.methods.echo)({ on: { received: ({ element, succeed }) => [succeed(element * 10)] } }),
+    go: Method.implement(Self7.methods.go)({
+      calls: { p: Call.one(Call.handled(Self7.methods.echo, { on: { start: ({ callee, send }) => [send(callee, 4)] } })) },
       on: {
-        start: ({ call, self }) => [call("p", undefined, self as never)],
-        done: { p: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ request, self }) => [request.p(undefined, self as never)],
+        response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }

@@ -9,8 +9,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV80-CF1: a numbered wire the object already applied (a restored sender's outbox sends it again) is dropped
 // before the object is loaded (shem-cloudflare.ts deliver: the \`from:\` check returns [] ahead of \`load\`), so a
@@ -22,15 +22,15 @@ const Warm = Fn.define("warm80cf", { argument: Schema.Number, result: Schema.Num
 const warm = Layer.unwrap(Effect.as(Effect.sleep("1500 millis"), Fn.implement(Warm)((n) => Effect.succeed(n))))
 const Tally = Actor.define("tally80cf", { methods: { bump: { result: Schema.Number }, count: { result: Schema.Number } } })
 const tally = Actor.implement(Tally)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
   methods: { bump: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }), count: ({ state, succeed }) => [succeed(state)] }
 })
 const Bumper = Actor.define("bumper80cf", { methods: { go: { result: Schema.Number }, peek: { result: Schema.Number } } })
 const bumper = Actor.implement(Bumper)({
   methods: {
-    go: Child.callee(Bumper.methods.go, {
-      children: { f: Child.one(Warm), b: Child.one(Tally.methods.bump) },
-      on: { start: ({ call }) => [call("f", 1), call("b", undefined, Actor.idFor(Tally)())], done: { f: () => [], b: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    go: Method.implement(Bumper.methods.go)({
+      calls: { f: Call.one(Warm), b: Call.one(Tally.methods.bump) },
+      on: { start: ({ request }) => [request.f(1), request.b(undefined, Actor.idFor(Tally)())], response: { f: () => [], b: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     }),
     peek: ({ succeed }) => [succeed(0)]
   }

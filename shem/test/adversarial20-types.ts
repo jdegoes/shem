@@ -4,7 +4,7 @@
 // types once refused.
 // Type-only: every check is inside a function never called.
 import { Layer, Schema } from "effect"
-import { Actor, Child, ClaudeAgent, Fn, Harness, ShemProvider } from "../src/shem/index.js"
+import { Actor, ClaudeAgent, Fn, Harness, ShemProvider, Call } from "../src/shem/index.js"
 
 // 1. `Sure` reads a tuple's fixed elements from its head only (`Leading`), so a
 //    fixed element after a spread (`[...bs, a]`: `[...B[], A]`) is not surely
@@ -16,7 +16,7 @@ const B = Actor.define("b20", { methods: { go: { result: Schema.Number } } })
 const F = Fn.define("f20", { result: Schema.Number })
 const E = Fn.define("e20", { result: Schema.String })
 const a = Actor.implement(A)({ methods: { go: ({ succeed }) => [succeed(1)] } })
-const b = Actor.implement(B)({ children: { c: Child.many(Actor.create(A)) }, methods: { go: ({ call, succeed }) => [call("c"), succeed(1)] } })
+const b = Actor.implement(B)({ calls: { c: Call.many(Actor.create(A)) }, methods: { go: ({ request, succeed }) => [request.c(), succeed(1)] } })
 export const hostTail = (bs: ReadonlyArray<typeof b>) => {
   // rejected: a20 is surely hosted (the tuple's last element), so b20's creation of it is met
   const env: Layer.Layer<never, never, never> = ShemProvider.host(...bs, a).pipe(Layer.provide(ShemProvider.memory))
@@ -28,7 +28,7 @@ export const remoteTail = (es: ReadonlyArray<typeof E>) => {
   return l
 }
 
-// 2. A slot typed as a union (`cond ? Child.linked(G) : …`, which decision 200
+// 2. A slot typed as a union (`cond ? Call.linked(G) : …`, which decision 200
 //    reads member by member for requirements) is linked only when every member is
 //    (`NonNullable<S[K]> extends One<any, true>` does not distribute), and its
 //    `startWith` may return any member's argument (`StartOf` of a union of
@@ -41,20 +41,20 @@ const H = Fn.define("h20", { argument: { s: Schema.String }, result: Schema.Stri
 const C = Actor.define("c20", { methods: { go: { result: Schema.Number } } })
 export const maybeLinked = (linked: boolean) => {
   // @ts-expect-error a slot that may hold a linked child needs a startWith
-  return Actor.implement(C)({ children: { g: linked ? Child.linked(G) : Child.one(G) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  return Actor.implement(C)({ calls: { g: linked ? Call.linked(G) : Call.one(G) }, methods: { go: ({ succeed }) => [succeed(1)] } })
 }
 export const maybeLinkedStarted = (linked: boolean) => {
   // rejected: the startWith such a slot needs is "not a known property"
-  return Actor.implement(C)({ children: { g: linked ? Child.linked(G) : Child.one(G) }, startWith: { g: () => ({ n: 1 }) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  return Actor.implement(C)({ calls: { g: linked ? Call.linked(G) : Call.one(G) }, startWith: { g: () => ({ n: 1 }) }, methods: { go: ({ succeed }) => [succeed(1)] } })
 }
 // (control, not a hole: a linked slot needs a startWith)
 export const linkedControl = () => {
   // @ts-expect-error a linked child needs a startWith
-  return Actor.implement(C)({ children: { g: Child.linked(G) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  return Actor.implement(C)({ calls: { g: Call.linked(G) }, methods: { go: ({ succeed }) => [succeed(1)] } })
 }
 export const eitherLinked = (useG: boolean) => {
   return Actor.implement(C)({
-    children: { g: useG ? Child.linked(G) : Child.linked(H) },
+    calls: { g: useG ? Call.linked(G) : Call.linked(H) },
     // @ts-expect-error the linked child may be h20, whose argument is { s: string }
     startWith: { g: () => ({ n: 1 }) },
     methods: { go: ({ succeed }) => [succeed(1)] }
@@ -68,11 +68,11 @@ export const eitherLinked = (useG: boolean) => {
 //    reads as `undefined` alone, `never` once checked.
 export const unionHandle = (one: boolean) => {
   return Actor.implement(C)({
-    children: { g: one ? Child.one(G) : Child.many(G) },
+    calls: { g: one ? Call.one(G) : Call.many(G) },
     methods: {
-      go: ({ children, succeed }) => {
+      go: ({ calls, succeed }) => {
         // @ts-expect-error the handle is an Outgoing, undefined, or a record of them; not this
-        const h: { readonly zz: 1 } = children.g
+        const h: { readonly zz: 1 } = calls.g
         return [succeed(h.zz)]
       }
     }
@@ -81,11 +81,11 @@ export const unionHandle = (one: boolean) => {
 // (control, not a hole: a one slot's handle is an Outgoing or undefined)
 export const oneHandleControl = () => {
   return Actor.implement(C)({
-    children: { g: Child.one(G) },
+    calls: { g: Call.one(G) },
     methods: {
-      go: ({ children, succeed }) => {
+      go: ({ calls, succeed }) => {
         // @ts-expect-error the handle is an Outgoing or undefined; not this
-        const h: { readonly zz: 1 } = children.g
+        const h: { readonly zz: 1 } = calls.g
         return [succeed(h.zz)]
       }
     }
@@ -93,10 +93,10 @@ export const oneHandleControl = () => {
 }
 export const optionalHandle = (withG: boolean) => {
   return Actor.implement(C)({
-    children: { ...(withG ? { g: Child.one(G) } : {}) },
+    calls: { ...(withG ? { g: Call.one(G) } : {}) },
     methods: {
-      go: ({ children, succeed }) => {
-        const g = children.g
+      go: ({ calls, succeed }) => {
+        const g = calls.g
         if (g === undefined) return [succeed(0)]
         // @ts-expect-error the handle is an Outgoing; not this
         const h: { readonly zz: 1 } = g

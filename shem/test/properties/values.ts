@@ -17,7 +17,7 @@ import * as Ch from "effect/Channel"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Http, Invocation, ShemProvider } from "../../src/shem/index.js"
+import { Actor, Call, Http, Invocation, Method, Mode, ShemProvider } from "../../src/shem/index.js"
 import { toJson } from "../../src/shem/internal/json.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed, show } from "./common.js"
@@ -40,7 +40,7 @@ const actors = new Map<Shape, ReturnType<typeof makeValueActors> | string>()
 const actorsOf = (shape: Shape) => {
   if (!actors.has(shape)) {
     const { schema } = shapeOf(Schema, Option, shape)
-    try { actors.set(shape, makeValueActors(Schema, Actor, Child, shape, schema)) } catch (e) { actors.set(shape, e instanceof Error ? e.message : String(e)) }
+    try { actors.set(shape, makeValueActors(Schema, Actor, Call, Method, Mode, shape, schema)) } catch (e) { actors.set(shape, e instanceof Error ? e.message : String(e)) }
   }
   return actors.get(shape)!
 }

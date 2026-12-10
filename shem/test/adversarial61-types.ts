@@ -1,7 +1,7 @@
 // Adversarial compile-time checks, pass 61: type-safety holes an adversarial read found (decision 243).
 // Type-only: every check is inside a function never called.
 import { Effect, Schema } from "effect"
-import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, TestRuntime, Call } from "../src/shem/index.js"
 
 // 1. An argument (or constructor) declared `Schema.Never` takes no value, yet every "may it be left out?" test
 //    (`ArgsAll`, `ArgsOf`, `ConstructorArgs`, node.ts's `OneCallArgs`/`AcrossArgs`) reads `[never] extends [void]`
@@ -44,11 +44,11 @@ export const neverTestRuntime61 = (rt: TestRuntime) => {
 }
 const Self61 = Actor.define("self61", { methods: { run: { result: Schema.Number } } })
 export const neverInActor61 = (): void => { Actor.implement(Self61)({
-  children: { n: Child.one(Never61) },
-  methods: { run: ({ call, request, succeed }) => [
+  calls: { n: Call.one(Never61) },
+  methods: { run: ({ request, succeed }) => [
     // @ts-expect-error the argument is never: no request can be made
-    call("n"),
+    request.n(),
     // @ts-expect-error the argument is never: no request can be made
-    request(Never61)(),
+    request.n(),
     succeed(1)] }
 }) }

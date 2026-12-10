@@ -11,8 +11,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Schedule, Schema } from "effect"
-import { Actor, Child, Fn, Idempotency } from "shem"
+import { Effect, Schedule, Schema, Exit } from "effect"
+import { Actor, Fn, Idempotency, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const Inner = Fn.define("adv129finner", { result: Schema.String })
 const inner = Fn.implement(Inner)(() => Effect.map(Effect.service(Idempotency.IdempotencyKey), (k) => String(k)))
@@ -32,13 +32,13 @@ const flaky = Fn.implement(Flaky)(() => Effect.flatMap(Effect.service(Idempotenc
 const Asker = Actor.define("adv129fasker", { methods: { go: { result: Schema.String }, flaky: { result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    go: Child.callee(Asker.methods.go, {
-      children: { f: Child.one(Outer) },
-      on: { start: ({ request }) => [request(Outer)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+    go: Method.implement(Asker.methods.go)({
+      calls: { f: Call.one(Outer) },
+      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
     }),
-    flaky: Child.callee(Asker.methods.flaky, {
-      children: { f: Child.one(Flaky) },
-      on: { start: ({ request }) => [request(Flaky)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+    flaky: Method.implement(Asker.methods.flaky)({
+      calls: { f: Call.one(Flaky) },
+      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
     })
   }
 })
@@ -49,7 +49,7 @@ export default { fetch: (request, env) => hosted.worker.fetch(request, env) }
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv129-"))
 const out = join(dir, "worker.mjs")
 await build({
-  stdin: { contents: source.replace('import { Effect, Schedule, Schema } from "effect"', 'import { Effect, Layer, Schedule, Schema } from "effect"'), resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
+  stdin: { contents: source.replace('import { Effect, Schedule, Schema, Exit } from "effect"', 'import { Effect, Layer, Schedule, Schema, Exit } from "effect"'), resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
   outfile: out, external: ["cloudflare:*"], logLevel: "error"
 })

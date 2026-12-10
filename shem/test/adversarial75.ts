@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -27,11 +27,11 @@ const q = Actor.implement(Q)({ methods: { work: ({ argument, succeed }) => [succ
 const P = Actor.define("p75r", { methods: { go: { argument: { n: Schema.Number }, result: Schema.Number, yields: Schema.String } } })
 const p = Actor.implement(P)({
   methods: {
-    go: Child.callee(P.methods.go, {
-      children: { w: Child.linked(Q.methods.work) },
+    go: Method.implement(P.methods.go)({
+      calls: { w: Call.linked(Q.methods.work) },
       startWith: { w: (s) => ({ argument: { n: s.n }, to: Actor.idFor(Q)() }) },
       // the linked child ended, so I end too: my last turn answers my caller
-      on: { stopping: ({ input, succeed, emit }) => input.reason.kind === "child" ? [emit("stopping"), succeed(-1)] : [] }
+      on: { stop: ({ reason, succeed, emit }) => reason.kind === "child" ? [emit("stopping"), succeed(-1)] : [] }
     })
   }
 })

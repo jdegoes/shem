@@ -9,9 +9,9 @@
 // runner's `Sharding` and the `ShemProvider` too (`Layer.provide(functions)` under `provideMerge(provider)` and
 // `provideMerge(runner(options))`), so a function calling an Effect Cluster entity, or reading the provider's
 // registry, is refused though it runs.)
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Exit } from "effect"
 import type { Sharding } from "effect/cluster"
-import { Actor, Child, Fn, ShemProvider } from "shem"
+import { Actor, Fn, ShemProvider, Call, Method } from "shem"
 import { host } from "./shem-cluster.js"
 import { desk, price } from "./app.js"
 
@@ -34,13 +34,13 @@ declare const greet86: (name: string) => Effect.Effect<string, never, Sharding.S
 const Greet86 = Fn.define("greet86", { argument: { name: Schema.String }, result: Schema.String })
 const greet86Fn = Fn.implement(Greet86)(({ name }) => greet86(name))
 const Hello86 = Actor.define("hello86", { methods: { hi: { result: Schema.String } } })
-const hello86 = Actor.implement(Hello86)({ methods: { hi: Child.callee(Hello86.methods.hi, { children: { g: Child.one(Greet86) },
-  on: { start: ({ request }) => [request(Greet86)({ name: "a" })], done: { g: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } }) } })
+const hello86 = Actor.implement(Hello86)({ methods: { hi: Method.implement(Hello86.methods.hi)({ calls: { g: Call.one(Greet86) },
+  on: { start: ({ request }) => [request.g({ name: "a" })], response: { g: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] } } }) } })
 const Count86 = Fn.define("count86", { result: Schema.Number })
 const count86Fn = Fn.implement(Count86)(() => Effect.map(ShemProvider.registry, (r) => r.actors.length))
 const Tally86 = Actor.define("tally86", { methods: { n: { result: Schema.Number } } })
-const tally86 = Actor.implement(Tally86)({ methods: { n: Child.callee(Tally86.methods.n, { children: { g: Child.one(Count86) },
-  on: { start: ({ request }) => [request(Count86)()], done: { g: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] } } }) } })
+const tally86 = Actor.implement(Tally86)({ methods: { n: Method.implement(Tally86.methods.n)({ calls: { g: Call.one(Count86) },
+  on: { start: ({ request }) => [request.g()], response: { g: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] } } }) } })
 
 export const runnerServices86 = () => [
   // rejects a correct program: the function needs Sharding, which host's runner provides it

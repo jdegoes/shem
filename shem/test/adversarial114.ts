@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { setFlagsFromString } from "node:v8"
 import { runInNewContext } from "node:vm"
 import { Duration, Effect, Exit, Layer, Logger, Schema } from "effect"
-import { Actor, Child, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit: Duration.Input = "60 seconds") => Effect.gen(function* () {
@@ -32,23 +32,21 @@ const gc = runInNewContext("gc") as () => void
 const Src = Actor.define("adv114src", { methods: { watch: { yields: Schema.String } } })
 const src = Actor.implement(Src)({
   methods: {
-    watch: Child.callee(Src.methods.watch, {
-      state: Schema.Number, init: () => 0,
-      children: { t: Child.one(Timer.Sleep) },
+    watch: Method.implement(Src.methods.watch)({
+      state: Schema.Number, calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("t", { millis: 0 })],
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.t({ millis: 0 })] } },
         // (each element a flat string of its own, about 5 KB)
-        done: { t: ({ state, emit, call }) => ({ state: state + 1, do: [emit(Array.from({ length: 1000 }, (_, i) => state + i).join(",")), call("t", { millis: 0 })] }) }
+        response: { t: ({ state, emit, request }) => ({ state: state + 1, do: [emit(Array.from({ length: 1000 }, (_, i) => state + i).join(",")), request.t({ millis: 0 })] }) }
       }
     })
   }
 })
 const Sink = Actor.define("adv114sink", { methods: { go: {}, n: { result: Schema.Number } } })
 const sink = Actor.implement(Sink)({
-  state: Schema.Number, init: () => 0,
-  children: { w: Child.one(Src.methods.watch) },
-  on: { yielded: { w: ({ state }) => ({ state: state + 1 }) } },
-  methods: { go: ({ call }) => [call("w", undefined, Actor.idFor(Src)())], n: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, calls: { w: Call.one(Src.methods.watch) },
+  on: { start: () => ({ state: 0 }), emitted: { w: ({ state }) => ({ state: state + 1 }) } },
+  methods: { go: ({ request }) => [request.w(undefined, Actor.idFor(Src)())], n: ({ state, succeed }) => [succeed(state)] }
 })
 const adv1 = Effect.scoped(Effect.gen(function* () {
   const ctx = yield* Layer.build(ShemProvider.host(src, sink).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)))
@@ -75,17 +73,17 @@ const Q2 = Actor.define("adv114q", { methods: { m: { result: Schema.String }, s:
 const q2 = Actor.implement(Q2)({
   methods: {
     m: ({ succeed }) => [succeed("not a number")],
-    s: Child.callee(Q2.methods.s, { on: { start: ({ emit, succeed }) => [emit("x"), succeed("y")] } })
+    s: Method.implement(Q2.methods.s)({ on: { start: ({ emit, succeed }) => [emit("x"), succeed("y")] } })
   }
 })
 const A = Actor.define("adv114a", { methods: { go: { argument: Schema.String, result: Schema.String } } })
 const a = Actor.implement(A)({
   methods: {
-    go: Child.callee(A.methods.go, {
-      children: { c: Child.one(Q.methods.m), d: Child.one(Q.methods.s) },
+    go: Method.implement(A.methods.go)({
+      calls: { c: Call.one(Q.methods.m), d: Call.one(Q.methods.s) },
       on: {
-        start: ({ state, call }) => [state === "m" ? call("c", undefined, Actor.idFor(Q)()) : call("d", undefined, Actor.idFor(Q)())],
-        done: { c: ({ input, succeed }) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")], d: ({ input, succeed }) => [succeed(input.ok ? "ok" : input.interrupted ? "interrupted" : "failed")] }
+        start: ({ argument: state, request }) => [state === "m" ? request.c(undefined, Actor.idFor(Q)()) : request.d(undefined, Actor.idFor(Q)())],
+        response: { c: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")], d: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
       }
     })
   }

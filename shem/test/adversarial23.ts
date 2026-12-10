@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, Http, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -23,7 +23,8 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // `new URL(prefix).pathname` read and matched it) can never match: every
 // request is answered 404 "not under ...".
 const Echo = Actor.define("echo231", { make: { name: Schema.String }, methods: { name: { result: Schema.String } } })
-const echo = Actor.implement(Echo)({ state: Schema.String, init: ({ name }) => name, methods: { name: ({ state, succeed }) => [succeed(state)] } })
+const echo = Actor.implement(Echo)({ state: Schema.String, methods: { name: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { name } }) => ({ state: name }) } })
 const adv231 = check("ADV23-1 Http.mounted under a prefix spelled with a dot segment or percent-encoded (./api, /v1/../api, /my%20api) reaches its handler", Effect.gen(function* () {
   const handle = yield* Effect.provide(Http.handler(Echo), yield* Layer.build(ShemProvider.host(echo).pipe(Layer.provideMerge(ShemProvider.memory))))
   const tail = "/echo231/arg%3A%7B%22name%22%3A%22x%22%7D/name?q=1"
@@ -78,9 +79,9 @@ const adv232 = check("ADV23-2 a function or method named \"\" is refused where d
 const Waiter = Actor.define("waiter233", { methods: { wait: { result: Schema.String } } })
 const waiter = Actor.implement(Waiter)({
   methods: {
-    wait: Child.callee(Waiter.methods.wait, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call }) => [call("t", { millis: 10 })], done: { t: ({ input, succeed }) => [succeed(input.ok ? "woke" : "failed")] } }
+    wait: Method.implement(Waiter.methods.wait)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request }) => [request.t({ millis: 10 })], response: { t: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "woke" : "failed")] } }
     })
   }
 })
@@ -88,9 +89,9 @@ const MySleep = Fn.define("sleep", { argument: Schema.Struct({ after: Schema.Num
 const Napper = Actor.define("napper233", { methods: { nap: { result: Schema.String } } })
 const napper = Actor.implement(Napper)({
   methods: {
-    nap: Child.callee(Napper.methods.nap, {
-      children: { s: Child.one(MySleep) },
-      on: { start: ({ call }) => [call("s", { after: 1000 })], done: { s: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+    nap: Method.implement(Napper.methods.nap)({
+      calls: { s: Call.one(MySleep) },
+      on: { start: ({ request }) => [request.s({ after: 1000 })], response: { s: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
     })
   }
 })
@@ -111,9 +112,8 @@ const adv233 = check("ADV23-3 TestRuntime fires Timer.Sleep (shem.sleep, { milli
 const Starter = Actor.define("starter234", { methods: { starts: { result: Schema.Number } } })
 const Ping = Fn.define("ping234", { result: Schema.Number })
 const starter = Actor.implement(Starter)({
-  state: Schema.Number, init: () => 0,
-  children: { p: Child.one(Ping) },
-  on: { start: ({ call }) => [call("p")], done: { p: ({ state, input }) => ({ state: state + (input.ok ? input.result : 100) }) } },
+  state: Schema.Number, calls: { p: Call.one(Ping) },
+  on: { start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.p()] } }, response: { p: ({ state, response }) => ({ state: state + (Exit.isSuccess(response) ? response.value : 100) }) } },
   methods: { starts: ({ state, succeed }) => [succeed(state)] }
 })
 const adv234 = check("ADV23-4 TestRuntime runs an actor's on.start, as every provider does", Effect.gen(function* () {

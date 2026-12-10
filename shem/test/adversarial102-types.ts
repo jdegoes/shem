@@ -2,9 +2,9 @@
 // Type-only: every check is inside a function never called. A plain line that errors is a correct
 // program the types reject.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 
-// (1: a linked child keyed by a number (`{ 0: Child.linked(F) }`) needs no `startWith`: `LinkedChildren` maps
+// (1: a linked child keyed by a number (`{ 0: Call.linked(F) }`) needs no `startWith`: `LinkedChildren` maps
 // `keyof S & string`, which drops the number key 0, so `StartWithKey` is never and `startWith` is not required.
 // At runtime the slot is "0" (`Object.entries`), and the engine's `begin` calls `d.startWith!["0"]!(state)`: a
 // TypeError when the actor starts. And the right program, with its `startWith`, is refused as an excess key.
@@ -13,11 +13,11 @@ export const numericLinked102 = () => {
   const F = Fn.define("f102a", { argument: { n: Schema.Number }, result: Schema.Number })
   const A = Actor.define("a102a", { methods: { go: { result: Schema.Number } } })
   // @ts-expect-error children: the key 0 is not a string literal (decision 313)
-  const refused = Actor.implement(A)({ children: { 0: Child.linked(F) }, startWith: { 0: () => ({ n: 1 }) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  const refused = Actor.implement(A)({ calls: { 0: Call.linked(F) }, startWith: { 0: () => ({ n: 1 }) }, methods: { go: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error the linked child "0" has no startWith
-  const wrong = Actor.implement(A)({ children: { "0": Child.linked(F) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  const wrong = Actor.implement(A)({ calls: { "0": Call.linked(F) }, methods: { go: ({ succeed }) => [succeed(1)] } })
   const right = Actor.implement(A)({
-    children: { "0": Child.linked(F) },
+    calls: { "0": Call.linked(F) },
     startWith: { 0: () => ({ n: 1 }) },
     methods: { go: ({ succeed }) => [succeed(1)] }
   })
@@ -35,24 +35,26 @@ export const slotKeys102 = () => {
   const F = Fn.define("f102b", { argument: Schema.Number, result: Schema.String })
   const A = Actor.define("a102b", { methods: { go: { result: Schema.Number } } })
   const numeric = Actor.implement(A)({
-    children: { "0": Child.one(F), m: Child.modes({ "1": Schema.Number }) },
+    calls: { "0": Call.one(F) },
+    modes: { "1": Schema.Number },
     on: {
-      start: ({ call, enter }) => [
-        call("0", 1),
-        enter("m", "1", 3)
+      start: ({ request, enter }) => [
+        request["0"](1),
+        enter("1", 3)
       ],
-      done: {
+      response: {
         0: () => []
       }
     },
     methods: { go: ({ succeed }) => [succeed(1)] }
   })
   const enumKeyed = Actor.implement(A)({
-    children: { [Slot102.Price]: Child.one(F), [Slot102.Mode]: Child.modes({ [Slot102.Idle]: Schema.Number }) },
+    calls: { [Slot102.Price]: Call.one(F) },
+    modes: { [Slot102.Idle]: Schema.Number },
     on: {
-      start: ({ call, enter }) => [
-        call("price", 1),
-        enter(Slot102.Mode, "idle", 1)
+      start: ({ request, enter }) => [
+        request.price(1),
+        enter("idle", 1)
       ]
     },
     methods: { go: ({ succeed }) => [succeed(1)] }
@@ -69,13 +71,13 @@ export const sharedNumericName102 = () => {
   const A = Actor.define("a102c", { methods: { 1: { result: Schema.Number } } })
   // @ts-expect-error the child "1" shares its name with the method 1, handled by an invocation child
   const a = Actor.implement(A)({
-    children: { "1": Child.one(F) },
-    methods: { "1": Child.callee(A.methods[1], { on: { start: ({ succeed }) => [succeed(1)] } }) }
+    calls: { "1": Call.one(F) },
+    methods: { "1": Method.implement(A.methods[1])({ on: { start: ({ succeed }) => [succeed(1)] } }) }
   })
   // @ts-expect-error the same, spelled the other way
   const b = Actor.implement(A)({
-    children: { "1": Child.one(F) },
-    methods: { 1: Child.callee(A.methods[1], { on: { start: ({ succeed }) => [succeed(1)] } }) }
+    calls: { "1": Call.one(F) },
+    methods: { 1: Method.implement(A.methods[1])({ on: { start: ({ succeed }) => [succeed(1)] } }) }
   })
   return [a, b]
 }

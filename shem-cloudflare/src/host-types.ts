@@ -3,7 +3,7 @@
 // error below must fail to compile for the reason given; `npm run typecheck`
 // checks them.
 import { Layer } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 import { Counter, counter, desk, price } from "./app.js"
 
@@ -23,9 +23,9 @@ export const typeOnly = () => {
 const Maker = Actor.define("maker", { methods: { make: {} } })
 const maker = Actor.implement(Maker)({
   methods: {
-    make: Child.callee(Maker.methods.make, {
-      children: { counter: Child.one(Actor.create(Counter)) },
-      on: { start: ({ call }) => [call("counter", { start: 0 })], done: { counter: ({ succeed }) => [succeed()] } }
+    make: Method.implement(Maker.methods.make)({
+      calls: { counter: Call.one(Actor.create(Counter)) },
+      on: { start: ({ request }) => [request.counter({ start: 0 })], response: { counter: ({ succeed }) => [succeed()] } }
     })
   }
 })

@@ -19,11 +19,12 @@ const Counter = Actor.define("counter", {
 TypeScript prints the whole type it was checking, so an error can run to
 hundreds of characters. Its last lines say what is wrong:
 
-- `"sell" is not assignable to type "buy"`: a `Child.callee` built for
-  another method.
-- `NotInChildren<"price">`: declare the function in `children`.
-- `Unrouted` is not assignable to `Out`: no child awaits this actor request;
-  `.trigger()` it, or declare a child.
+- `"sell" is not assignable to type "buy"`: a `Method.implement` built
+  for another method.
+- `NotInCalls<"price">`: declare the function in `calls` (to trigger it).
+- `Property 'price' does not exist on type 'Requests<…>'`: declare the
+  call in `calls`, or `trigger` the request.
+- `modes: x is also a call's name`: give the mode another name.
 - `FnAvailable<"price", ...>` (or `ActorAvailable`) is not assignable to
   `never`: provide that implementation where the program runs.
 - `"reslt" is not a key here (a misspelling?)`: a key a definition does not
@@ -42,35 +43,42 @@ hundreds of characters. Its last lines say what is wrong:
 ## Implementations
 
 - An implementation's method key that names no method.
-- A `state` that is not a Schema, a `state` Schema without `init` (unless
-  null is one of its values), and an `init` without a `state`.
+- A `state` that is not a Schema, and a `state` Schema without an
+  `on.start` that gives the first state (unless null is one of its
+  values: the state is null until a handler sets one).
+- A state answered by a machine that declares none: it holds its
+  argument, and answers outputs only.
+- A response treated as a success before it is narrowed to one:
+  `response.value` reads only after `Exit.isSuccess(response)`.
 - An output not built by an operation.
 - `fail` on an invocation that declares no error.
 - `succeed` at the actor itself, which has no invocation to end, and a
   handle (`caller`, `callee`) a node does not have.
 - An `Actor.Implementation<D, ST, S>` annotation on an implementation whose
-  invocation children make requests, since it would erase them. Bound a
+  methods' machines make requests, since it would erase them. Bound a
   helper's argument by `Actor.AnyImplementation<D>` instead.
 
-## Children and requests
+## Calls, modes and requests
 
+- A request to a call that is not declared: `request.<call>` names a key
+  of `calls`. A function triggered that no call declares.
 - A request to an actor's method without an actor id, or with the id of
   another actor; a function request with an id.
-- `request(id)` with an id whose actor type is unknown: it offers no
+- `trigger(id)` with an id whose actor type is unknown: it offers no
   methods.
-- A request through `request` to a child built for another definition of
-  that name.
-- A missing or wrong `startWith` for a linked child.
-- A children record, or `Child.modes` cases, whose keys are not all string
-  literals: a pattern such as `` `c${string}` ``, a number, or `string`.
-  Use `Child.many` under one key for any number of children.
-- A key `__proto__` in a children record, `Child.modes` cases, a `uses`
-  record or an actor's methods: an object literal takes it as the record's
-  prototype, not an entry.
-- A linked child that is not a request, or a `Child.modes` case that is an
-  invocation node.
-- A `uses` that a child's ancestors do not provide, and a `uses` the actor
-  does not provide.
+- A missing or wrong `startWith` for a linked call.
+- A `calls` record, or `modes`, whose keys are not all string literals: a
+  pattern such as `` `c${string}` ``, a number, or `string`. Use
+  `Call.many` under one key for any number of calls.
+- A mode and a call of one name (both key `on.response` and
+  `on.emitted`).
+- A key `__proto__` in a `calls` record, `modes`, a `uses` record or an
+  actor's methods: an object literal takes it as the record's prototype,
+  not an entry.
+- A linked call that is not a request (`Call.linked` of a mode or a
+  method's machine), or a mode that is a method's machine.
+- A `uses` that a call's or mode's ancestors do not provide, and a `uses`
+  the actor does not provide.
 
 ## Running and hosting
 
@@ -104,7 +112,7 @@ hundreds of characters. Its last lines say what is wrong:
 - A client tool (`Fn.tool`) given to `Harness.loop`, which calls
   functions by address: implement a definition with the client and list
   the definition instead.
-- A child that shares its name with a method (refused when built too).
+- A call that shares its name with a method (refused when built too).
 - An `around` given an actor's implementation, which is intercepted by
   `before` and `after` functions instead (refused when built too).
 
@@ -114,10 +122,13 @@ Some mistakes are visible only to the run time, and Shem refuses them when
 the implementation, Layer or node is built. Among them:
 
 - a different definition hosted under a name already hosted;
-- two children awaiting one name with different signatures;
-- a handler that could never run;
-- a method handled by an invocation child, intercepted on the
-  implementation (its turn is the child's).
+- two calls awaiting one name with different signatures;
+- a handler that could never run, such as a `response` for a mode written
+  as a Schema;
+- a record key that is no part of a machine (`init`, a misspelling), or
+  an `on` key that is no handler;
+- a method handled by a method's machine, intercepted on the
+  implementation (its turns are the machine's).
 
 ## Limits of the checks
 
@@ -135,7 +146,7 @@ a pattern of its own, such as `` `reviewer.${string}` ``.
   clients offer only the methods every member has, and
   `Actor.fromId`, `Invocation.attach` and `Actor.tools` give nothing for
   it.
-- The types read children twelve levels deep.
+- The types read a machine's calls twelve levels deep.
 
 ## See also
 

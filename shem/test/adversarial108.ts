@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
-import { Actor, Child, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 import { LocalSystem } from "../src/shem/internal/local.js"
 
 let failed = false
@@ -38,17 +38,15 @@ const mapStore = (onSave: (id: string, v: string) => "refuse" | "drop" | undefin
 const A1 = Actor.define("adv108a1", { make: { r: Schema.String }, methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
 const B1 = Actor.define("adv108b1", { make: { r: Schema.String }, methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
 const a1 = Actor.implement(A1)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { b: Child.many(B1.methods.feed) },
-  methods: { start: ({ call }) => [call("b", undefined as never, Actor.idFor(B1)({ r: "x" }))], log: ({ state, succeed }) => [succeed(state)] },
-  on: { yielded: { b: ({ state }) => ({ state: [...state, "an element"] }) }, done: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
+  state: Schema.Array(Schema.String), calls: { b: Call.many(B1.methods.feed) },
+  methods: { start: ({ request }) => [request.b(undefined as never, Actor.idFor(B1)({ r: "x" }))], log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }), emitted: { b: ({ state }) => ({ state: [...state, "an element"] }) }, response: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
 })
 const b1 = Actor.implement(B1)({
   methods: {
-    feed: Child.callee(B1.methods.feed, {
-      state: Schema.Number, init: () => 0,
-      children: { t: Child.many(Timer.Sleep) },
-      on: { start: ({ call }: any) => [call("t", { millis: 30 })], done: { t: ({ state, emit, call, succeed }: any) => state === 0 ? { state: 1, do: [emit(1), call("t", { millis: 30 })] } : [succeed(1)] } }
+    feed: Method.implement(B1.methods.feed)({
+      state: Schema.Number, calls: { t: Call.many(Timer.Sleep) },
+      on: { start: ({ request }: any) => ({ state: 0, do: [request.t({ millis: 30 })] }), response: { t: ({ state, emit, request, succeed }: any) => state === 0 ? { state: 1, do: [emit(1), request.t({ millis: 30 })] } : [succeed(1)] } }
     } as never)
   } as never
 })
@@ -74,11 +72,11 @@ const adv1 = Effect.gen(function* () {
 // leaked store entry once quiescent" (the `cancel` step, and `hold` once A's root interrupts it).
 const N = Actor.define("adv108nap", { methods: { nap: {}, stop: {}, open: { result: Schema.Number } } })
 const nap = Actor.implement(N)({
-  children: { z: Child.one(Timer.Sleep) },
+  calls: { z: Call.one(Timer.Sleep) },
   methods: {
-    nap: ({ call }) => [call("z", { millis: 1e9 })],
-    stop: ({ children, interrupt }) => children.z ? [interrupt(children.z)] : [],
-    open: ({ children, succeed }) => [succeed(children.z ? 1 : 0)]
+    nap: ({ request }) => [request.z({ millis: 1e9 })],
+    stop: ({ calls, interrupt }) => calls.z ? [interrupt(calls.z)] : [],
+    open: ({ calls, succeed }) => [succeed(calls.z ? 1 : 0)]
   }
 })
 const timerEntries = (m: Map<string, string>) => [...m.keys()].filter((k) => k.startsWith("~timer/")).length
@@ -132,14 +130,13 @@ const adv3 = Effect.gen(function* () {
 const A4 = Actor.define("adv108a4", { methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
 const B4 = Actor.define("adv108b4", { methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
 const a4 = Actor.implement(A4)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { b: Child.one(B4.methods.feed) },
-  methods: { start: ({ call }) => [call("b", undefined as never, Actor.idFor(B4)())], log: ({ state, succeed }) => [succeed(state)] },
+  state: Schema.Array(Schema.String), calls: { b: Call.one(B4.methods.feed) },
+  methods: { start: ({ request }) => [request.b(undefined as never, Actor.idFor(B4)())], log: ({ state, succeed }) => [succeed(state)] },
   // (the first element ends the request: the second, already sent, is never held by the caller)
-  on: { yielded: { b: ({ state, children, interrupt }) => ({ state: [...state, "an element"], do: state.length === 0 && children.b ? [interrupt(children.b)] : [] }) } }
+  on: { start: () => ({ state: [] }), emitted: { b: ({ state, calls, interrupt }) => ({ state: [...state, "an element"], do: state.length === 0 && calls.b ? [interrupt(calls.b)] : [] }) } }
 })
 const b4 = Actor.implement(B4)({
-  methods: { feed: Child.callee(B4.methods.feed, { children: { t: Child.one(Timer.Sleep) }, on: { start: ({ emit, call }: any) => [emit(1), emit(2), call("t", { millis: 1e9 })], done: { t: ({ succeed }: any) => [succeed(1)] } } } as never) } as never
+  methods: { feed: Method.implement(B4.methods.feed)({ calls: { t: Call.one(Timer.Sleep) }, on: { start: ({ emit, request }: any) => [emit(1), emit(2), request.t({ millis: 1e9 })], response: { t: ({ succeed }: any) => [succeed(1)] } } } as never) } as never
 })
 const adv4 = Effect.gen(function* () {
   const { map, store } = mapStore()
@@ -165,14 +162,14 @@ const Q = Actor.define("adv108q", { methods: { go: { argument: Schema.Number, re
 const p5 = Actor.implement(P)({ methods: { ping: ({ succeed }) => [succeed(1)] } })
 const q5 = Actor.implement(Q)({
   methods: {
-    go: Child.callee(Q.methods.go, {
-      state: Schema.Number, init: (n: number) => n, children: { p: Child.one(P.methods.ping) },
-      on: { start: ({ call }: any) => [call("p", undefined, Actor.idFor(P)())], done: { p: ({ state, call, succeed }: any) => state > 1 ? { state: state - 1, do: [call("p", undefined, Actor.idFor(P)())] } : [succeed(0)] } }
+    go: Method.implement(Q.methods.go)({
+      state: Schema.Number, calls: { p: Call.one(P.methods.ping) },
+      on: { start: ({ argument, request }: any) => ({ state: argument, do: [request.p(undefined, Actor.idFor(P)())] }), response: { p: ({ state, request, succeed }: any) => state > 1 ? { state: state - 1, do: [request.p(undefined, Actor.idFor(P)())] } : [succeed(0)] } }
     } as never),
     // (a request the caller ends itself: a sleep's, interrupted in the turn after)
-    cut: Child.callee(Q.methods.cut, {
-      state: Schema.Number, init: () => 0, children: { p: Child.one(P.methods.ping), z: Child.one(Timer.Sleep) },
-      on: { start: ({ call }: any) => [call("p", undefined, Actor.idFor(P)()), call("z", { millis: 1e9 })], done: { p: ({ children, interrupt, succeed }: any) => [interrupt(children.z), succeed(1)] } }
+    cut: Method.implement(Q.methods.cut)({
+      state: Schema.Number, calls: { p: Call.one(P.methods.ping), z: Call.one(Timer.Sleep) },
+      on: { start: ({ request }: any) => ({ state: 0, do: [request.p(undefined, Actor.idFor(P)()), request.z({ millis: 1e9 })] }), response: { p: ({ calls, interrupt, succeed }: any) => [interrupt(calls.z), succeed(1)] } }
     } as never)
   } as never
 })
@@ -198,19 +195,18 @@ const adv5 = Effect.gen(function* () {
 const A6 = Actor.define("adv108a6", { methods: { start: {}, log: { result: Schema.Array(Schema.String) } } })
 const B6 = Actor.define("adv108b6", { methods: { feed: { yields: Schema.Number, result: Schema.Number } } })
 const a6 = Actor.implement(A6)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { b: Child.many(B6.methods.feed) },
-  methods: { start: ({ call }) => [call("b", undefined as never, Actor.idFor(B6)())], log: ({ state, succeed }) => [succeed(state)] },
-  on: { yielded: { b: ({ state, input }: any) => ({ state: [...state, `element ${String(input.value)}`] }) }, done: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
+  state: Schema.Array(Schema.String), calls: { b: Call.many(B6.methods.feed) },
+  methods: { start: ({ request }) => [request.b(undefined as never, Actor.idFor(B6)())], log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }), emitted: { b: ({ state, element }: any) => ({ state: [...state, `element ${String(element)}`] }) }, response: { b: ({ state }) => ({ state: [...state, "the end"] }) } }
 })
 // (an element, a turn that sends none, then a second element and the end)
 const b6 = Actor.implement(B6)({
   methods: {
-    feed: Child.callee(B6.methods.feed, {
-      state: Schema.Number, init: () => 0, children: { t: Child.many(Timer.Sleep) },
+    feed: Method.implement(B6.methods.feed)({
+      state: Schema.Number, calls: { t: Call.many(Timer.Sleep) },
       on: {
-        start: ({ emit, call }: any) => ({ state: 0, do: [emit(1), call("t", { millis: 20 })] }),
-        done: { t: ({ state, emit, call, succeed }: any) => state === 0 ? { state: 1, do: [call("t", { millis: 20 })] } : { state: 2, do: [emit(2), succeed(2)] } }
+        start: ({ emit, request }: any) => ({ state: 0, do: [emit(1), request.t({ millis: 20 })] }),
+        response: { t: ({ state, emit, request, succeed }: any) => state === 0 ? { state: 1, do: [request.t({ millis: 20 })] } : { state: 2, do: [emit(2), succeed(2)] } }
       }
     } as never)
   } as never

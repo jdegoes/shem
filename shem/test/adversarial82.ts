@@ -16,7 +16,7 @@ import * as Ch from "effect/Channel"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Harness, Http, Mcp, Model, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Mcp, Model, ShemProvider, TestRuntime, Method, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -62,14 +62,14 @@ const adv1 = check("ADV82-1 a method named __proto__ is a method of its definiti
 // ops on every provider, that turn is a crash: the invocation that entered it is interrupted. (With only Schema
 // modes besides it, `Actor.implement` refuses the `done` handler: "every mode of m is a Schema".) A mode named
 // "constructor" works.
-const adv2 = check("ADV82-2 a mode named __proto__ is a mode: its parent's done hears its end", Effect.gen(function* () {
+const adv2 = check("ADV82-2 a mode named __proto__ is a mode: its parent's on.response hears its end", Effect.gen(function* () {
   for (const mode of ["run", "constructor", P]) {
     const D = Actor.define(`adv82mode-${mode === P ? "proto" : mode}`, { methods: { go: { result: Schema.String } } })
     let impl: any
     try {
-      impl = Actor.implement(D)({ methods: { go: Child.callee(D.methods.go, {
-        children: { m: Child.modes({ other: Child.mode({ result: Schema.Number, on: { start: ({ succeed }: any) => [succeed(1)] } } as never), [mode]: Child.mode({ result: Schema.String, on: { start: ({ succeed }: any) => [succeed("m")] } } as never) } as never) },
-        on: { start: ({ enter }: any) => [enter("m", mode)], done: { m: ({ input, succeed }: any) => [succeed(input.ok ? String(input.result) : "not ok")] } }
+      impl = Actor.implement(D)({ methods: { go: Method.implement(D.methods.go)({
+        modes: { other: Mode.make({ result: Schema.Number, on: { start: ({ succeed }: any) => [succeed(1)] } } as never), [mode]: Mode.make({ result: Schema.String, on: { start: ({ succeed }: any) => [succeed("m")] } } as never) } as never,
+        on: { start: ({ enter }: any) => [enter(mode)], response: { [mode]: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? String(response.value) : "not ok")] } }
       } as never) } } as never)
     } catch (e) { assert.fail(`mode ${mode}: refused when built: ${e instanceof Error ? e.message : String(e)}`) }
     const exit = yield* Effect.exit(Effect.gen(function* () { const c = Actor.client(D)(); return yield* c.go() })

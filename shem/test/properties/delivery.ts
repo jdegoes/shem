@@ -49,7 +49,7 @@ import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Http, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Actor, Call, Http, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, inContext, markFailed, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
@@ -57,7 +57,11 @@ import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from 
 // ---------------------------------------------------------------- the actors (plain, so the providers' files copy them)
 
 /** The receiver and the handler sender, given Shem's modules (copied by shem-cloudflare's properties-delivery.mjs). */
-export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any) => {
+export const makeDefinitions = (Schema: any, Actor: any, Call: any, Method: any, Mode: any, Timer: any) => {
+  // (a response or outcome, an Effect Exit, read by its tags: the factory is given no Effect module)
+  const succeeded = (e: any): boolean => e._tag === "Success"
+  const interrupted = (e: any): boolean => e._tag === "Failure" && e.cause.reasons.some((r: any) => r._tag === "Interrupt")
+  const errorOf = (e: any): unknown => e.cause.reasons.find((r: any) => r._tag === "Fail")?.error
   const Entry = Schema.Struct({ from: Schema.String, seq: Schema.Number })
   const Recv = Actor.define("ordrecv", {
     make: { r: Schema.String },
@@ -69,8 +73,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     }
   })
   const recv = Actor.implement(Recv)({
-    state: Schema.Array(Schema.String), init: () => [],
-    methods: {
+    state: Schema.Array(Schema.String), methods: {
       mark: ({ state, argument }: any) => ({ state: [...state, `${argument.from}:${argument.seq}`] }),
       echo: ({ state, argument, succeed }: any) => ({ state: [...state, `${argument.from}:${argument.seq}`], do: [succeed(argument.seq)] }),
       feed: ({ state, argument, emit, succeed }: any) => ({
@@ -78,7 +81,8 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
         do: [...Array.from({ length: argument.count }, (_, i) => emit(argument.seq * 100 + i)), succeed(argument.count)]
       }),
       log: ({ state, succeed }: any) => [succeed(state)]
-    }
+    },
+  on: { start: () => ({ state: [] }) }
   })
   const Plan = Schema.Array(Schema.Array(Schema.String))
   // (the callee of the callee-to-caller kinds: its own type, so the receiver above stays as the providers' files copy it)
@@ -103,13 +107,13 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     const out: Array<unknown> = []
     for (const k of st.plan[st.seg] ?? []) {
       const seq = st.seq
-      if (k === "trigger") { out.push(ctx.request(recvId(st)).mark({ from: "snd", seq }).trigger()); st = { ...st, seq: seq + 1 } }
-      else if (k === "request") { out.push(ctx.call("req", { from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
-      else if (k === "reply") { out.push(ctx.call("echo", { from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1, echoSent: [...st.echoSent, seq] } }
-      else if (k === "emit") { out.push(ctx.call("feed", { from: "snd", seq, count: 3 }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
-      else if (k === "timer") { out.push(ctx.call("t", { millis: 0 })); st = { ...st, open: st.open + 1 } }
+      if (k === "trigger") { out.push(ctx.trigger(recvId(st)).mark({ from: "snd", seq })); st = { ...st, seq: seq + 1 } }
+      else if (k === "request") { out.push(ctx.request.req({ from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
+      else if (k === "reply") { out.push(ctx.request.echo({ from: "snd", seq }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1, echoSent: [...st.echoSent, seq] } }
+      else if (k === "emit") { out.push(ctx.request.feed({ from: "snd", seq, count: 3 }, recvId(st))); st = { ...st, seq: seq + 1, open: st.open + 1 } }
+      else if (k === "timer") { out.push(ctx.request.t({ millis: 0 })); st = { ...st, open: st.open + 1 } }
     }
-    if (st.seg + 1 < st.plan.length) { out.push(ctx.call("next", { millis: 0 })); st = { ...st, open: st.open + 1 } }
+    if (st.seg + 1 < st.plan.length) { out.push(ctx.request.next({ millis: 0 })); st = { ...st, open: st.open + 1 } }
     return { state: st, do: out }
   }
   const report = (st: St) => JSON.stringify({ sent: st.seq, echoSent: st.echoSent, replies: st.replies, elements: st.elements })
@@ -118,27 +122,26 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     const next = { ...st, open: st.open - 1 }
     return { state: next, do: next.open === 0 && next.seg + 1 >= next.plan.length ? [...more, ctx.succeed(report(next))] : more }
   }
-  const go = Child.callee(Send.methods.go, {
+  const go = Method.implement(Send.methods.go)({
     state: GoState,
-    init: (a: any) => ({ r: "", plan: a.plan, seg: 0, seq: 0, open: 0, echoSent: [], replies: [], elements: [] }),
-    children: {
-      req: Child.many(Recv.methods.mark), echo: Child.many(Recv.methods.echo), feed: Child.many(Recv.methods.feed),
-      t: Child.many(Timer.Sleep), next: Child.many(Timer.Sleep)
+    calls: {
+      req: Call.many(Recv.methods.mark), echo: Call.many(Recv.methods.echo), feed: Call.many(Recv.methods.feed),
+      t: Call.many(Timer.Sleep), next: Call.many(Timer.Sleep)
     },
     on: {
       start: (ctx: any) => {
-        const st = { ...(ctx.state as St), r: JSON.parse(ctx.self.key.replace(/^arg:/, "")).r as string }
+        const st: St = { r: JSON.parse(ctx.self.key.replace(/^arg:/, "")).r as string, plan: ctx.argument.plan, seg: 0, seq: 0, open: 0, echoSent: [], replies: [], elements: [] }
         const s = segment(ctx, st)
         return s.state.open === 0 ? { state: s.state, do: [...s.do, ctx.succeed(report(s.state))] } : s
       },
-      done: {
+      response: {
         req: (ctx: any) => ended(ctx, ctx.state),
-        echo: (ctx: any) => ended(ctx, { ...ctx.state, replies: [...ctx.state.replies, ctx.input.ok ? ctx.input.result : -1] }),
-        feed: (ctx: any) => ended(ctx, { ...ctx.state, elements: [...ctx.state.elements, `end:${ctx.input.ok ? ctx.input.result : "x"}`] }),
+        echo: (ctx: any) => ended(ctx, { ...ctx.state, replies: [...ctx.state.replies, succeeded(ctx.response) ? ctx.response.value : -1] }),
+        feed: (ctx: any) => ended(ctx, { ...ctx.state, elements: [...ctx.state.elements, `end:${succeeded(ctx.response) ? ctx.response.value : "x"}`] }),
         t: (ctx: any) => {
           const st = ctx.state as St
           const seq = st.seq
-          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.request(recvId(st)).mark({ from: "snd", seq }).trigger()])
+          return ended(ctx, { ...st, seq: seq + 1 }, [ctx.trigger(recvId(st)).mark({ from: "snd", seq })])
         },
         next: (ctx: any) => {
           const st = ctx.state as St
@@ -147,7 +150,7 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
           return { state: after.state, do: [...s.do, ...after.do] }
         }
       },
-      yielded: { feed: (ctx: any) => ({ state: { ...ctx.state, elements: [...ctx.state.elements, `el:${String(ctx.input?.value ?? ctx.input)}`] } }) }
+      emitted: { feed: (ctx: any) => ({ state: { ...ctx.state, elements: [...ctx.state.elements, `el:${String(ctx.element)}`] } }) }
     }
   })
   // the callee to its caller (pass 107): `ordrecv`'s `back` sends its caller (`ordback`) triggered requests, requests
@@ -166,48 +169,45 @@ export const makeDefinitions = (Schema: any, Actor: any, Child: any, Timer: any)
     const out: Array<unknown> = []
     let seq = st.seq
     for (const k of st.plan[st.seg] ?? []) {
-      if (k === "trigger") out.push(ctx.request(to).note({ from: "rcv", seq }).trigger())
-      else if (k === "request") out.push(ctx.call("ask", { from: "rcv", seq }, to))
+      if (k === "trigger") out.push(ctx.trigger(to).note({ from: "rcv", seq }))
+      else if (k === "request") out.push(ctx.request.ask({ from: "rcv", seq }, to))
       else if (k === "element") out.push(ctx.emit(seq))
       seq++
     }
     const last = st.seg + 1 >= st.plan.length
     if (last) out.push(st.end === "failure" ? ctx.fail(`failed after ${seq}`) : ctx.succeed(seq))
-    else out.push(ctx.call("t", { millis: 0 }))
+    else out.push(ctx.request.t({ millis: 0 }))
     return { state: { ...st, seq }, do: out }
   }
-  const back = Child.callee(Recv2Method, {
+  const back = Method.implement(Recv2Method)({
     state: Schema.Struct({ r: Schema.String, plan: Plan, end: Schema.String, seg: Schema.Number, seq: Schema.Number }),
-    init: (a: any) => ({ r: a.r, plan: a.plan, end: a.end, seg: 0, seq: 0 }),
-    children: { ask: Child.many(Back.methods.note), t: Child.many(Timer.Sleep) },
+    calls: { ask: Call.many(Back.methods.note), t: Call.many(Timer.Sleep) },
     on: {
-      start: (ctx: any) => backOf(ctx, ctx.state),
-      done: { ask: (ctx: any) => ({ state: ctx.state }), t: (ctx: any) => backOf(ctx, { ...ctx.state, seg: ctx.state.seg + 1 }) }
+      start: (ctx: any) => backOf(ctx, { r: ctx.argument.r, plan: ctx.argument.plan, end: ctx.argument.end, seg: 0, seq: 0 }),
+      response: { ask: (ctx: any) => ({ state: ctx.state }), t: (ctx: any) => backOf(ctx, { ...ctx.state, seg: ctx.state.seg + 1 }) }
     }
   })
   const backRecv = Actor.implement(Recv2)({ methods: { back } })
   const backer = Actor.implement(Back)({
-    state: Schema.Array(Schema.String), init: () => [],
-    children: { back: Child.many(Recv2.methods.back) },
+    state: Schema.Array(Schema.String), calls: { back: Call.many(Recv2.methods.back) },
     methods: {
-      ask: ({ self, argument, call }: any) => { const r = JSON.parse(self.key.replace(/^arg:/, "")).r as string; return [call("back", { r, plan: argument.plan, end: argument.end }, Actor.idFor(Recv2)({ r }))] },
+      ask: ({ self, argument, request }: any) => { const r = JSON.parse(self.key.replace(/^arg:/, "")).r as string; return [request.back({ r, plan: argument.plan, end: argument.end }, Actor.idFor(Recv2)({ r }))] },
       note: ({ state, argument, succeed }: any) => ({ state: [...state, `note:${argument.seq}`], do: [succeed(argument.seq)] }),
       log: ({ state, succeed }: any) => [succeed(state)]
     },
-    on: {
-      yielded: { back: ({ state, input }: any) => ({ state: [...state, `el:${String(input?.value ?? input)}`] }) },
-      done: { back: ({ state, input }: any) => ({ state: [...state, `end:${input.ok ? "reply" : input.interrupted ? "interrupted" : "failure"}`] }) }
+    on: { start: () => ({ state: [] }),
+      emitted: { back: ({ state, element }: any) => ({ state: [...state, `el:${String(element)}`] }) },
+      response: { back: ({ state, response }: any) => ({ state: [...state, `end:${succeeded(response) ? "reply" : interrupted(response) ? "interrupted" : "failure"}`] }) }
     }
   })
   const send = Actor.implement(Send)({
-    state: Schema.Array(Schema.String), init: () => [],
-    methods: { go, report: ({ state, succeed }: any) => [succeed(state)] },
-    on: { ended: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] }) } }
+    state: Schema.Array(Schema.String), methods: { go, report: ({ state, succeed }: any) => [succeed(state)] },
+    on: { start: () => ({ state: [] }), ended: { go: ({ state, outcome }: any) => ({ state: [...state, succeeded(outcome) ? String(outcome.value) : interrupted(outcome) ? "interrupted" : `error ${String(errorOf(outcome))}`] }) } }
   })
   return { Recv, recv, Send, send, Recv2, backRecv, Back, backer }
 }
 // (one call: the providers' files read the factory up to the next line's start)
-const definitions = makeDefinitions(Schema, Actor, Child, Timer)
+const definitions = makeDefinitions(Schema, Actor, Call, Method, Mode, Timer)
 const { Recv, recv, Send, send } = definitions
 const { Recv2, backRecv, Back, backer } = definitions
 

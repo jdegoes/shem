@@ -27,7 +27,7 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, ShemProvider, Timer, Workspace } from "../../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Timer, Workspace, Call, Method } from "../../src/shem/index.js"
 import * as WorkspaceLocal from "../../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../../src/shem/WorkspaceMemory.js"
 import * as WorkspaceRemote from "../../src/shem/WorkspaceRemote.js"
@@ -169,25 +169,24 @@ const Recv = Actor.define("limrecv", {
   methods: { add: { argument: { s: Schema.String }, result: Schema.Number }, later: { argument: { s: Schema.String }, result: Schema.String }, log: { result: Schema.Array(Schema.String) } }
 })
 /** `later`: a durable timer of the handler's own (20 ms), then its text, which the actor keeps once served. */
-const later = Child.callee(Recv.methods.later, {
-  state: Schema.String, init: (a: any) => a.s,
-  children: { t: Child.many(Timer.Sleep) },
-  on: { start: ({ state, call }: any) => ({ state, do: [call("t", { millis: 20 })] }), done: { t: ({ state, succeed }: any) => [succeed(state)] } }
+const later = Method.implement(Recv.methods.later)({
+  calls: { t: Call.many(Timer.Sleep) },
+  on: { start: ({ request }: any) => [request.t({ millis: 20 })], response: { t: ({ argument, succeed }: any) => [succeed(argument.s)] } }
 } as never)
 const recv = Actor.implement(Recv)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: {
+  state: Schema.Array(Schema.String), methods: {
     add: ({ state, argument, succeed }: any) => ({ state: [...state, argument.s], do: [succeed(state.length + 1)] }),
     later,
     log: ({ state, succeed }: any) => [succeed(state)]
   },
-  on: { ended: { later: ({ state, input }: any) => ({ state: input.ok ? [...state, input.result] : state }) } }
+  on: { start: () => ({ state: [] }), ended: { later: ({ state, outcome }: any) => ({ state: Exit.isSuccess(outcome) ? [...state, outcome.value] : state }) } }
 } as never)
 const Made = Actor.define("limmade", { make: { tag: Schema.String }, methods: { tag: { result: Schema.String } } })
-const made = Actor.implement(Made)({ state: Schema.String, init: (a: any) => a.tag, methods: { tag: ({ state, succeed }: any) => [succeed(state)] } } as never)
+const made = Actor.implement(Made)({ state: Schema.String, methods: { tag: ({ state, succeed }: any) => [succeed(state)] },
+  on: { start: ({ argument }: any) => ({ state: argument.tag }) } } as never)
 const Fwd = Actor.define("limfwd", { make: { r: Schema.String }, methods: { go: { argument: { s: Schema.String } } } })
 const fwd = Actor.implement(Fwd)({
-  methods: { go: ({ self, argument, request }: any) => [request(Actor.idFor(Recv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r })).add({ s: argument.s }).trigger()] }
+  methods: { go: ({ self, argument, trigger }: any) => [trigger(Actor.idFor(Recv)({ r: JSON.parse(self.key.replace(/^arg:/, "")).r })).add({ s: argument.s })] }
 } as never)
 
 const storeDims = [

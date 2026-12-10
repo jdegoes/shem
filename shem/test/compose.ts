@@ -5,9 +5,9 @@
 // comparing outcomes over inputs that cover each part's success, error and
 // interruption.
 import assert from "node:assert/strict"
-import { Cause, Effect, Layer, Schema } from "effect"
+import { Cause, Effect, Layer, Schema, Exit, Option } from "effect"
 import { pipe } from "effect/Function"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -74,11 +74,11 @@ const quoteFn = Fn.implement(Quote)(quote)
 const Desk = Actor.define("desk", { methods: { quote: { argument: { text: Schema.String }, result: Schema.String } } })
 const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.callee(Desk.methods.quote, {
-      children: { quote: Child.one(Quote) },
+    quote: Method.implement(Desk.methods.quote)({
+      calls: { quote: Call.one(Quote) },
       on: {
-        start: ({ state, request }) => [request(Quote)({ text: state.text })],
-        done: { quote: ({ input, succeed }) => [succeed(input.ok ? `${input.result}` : input.interrupted ? "interrupted" : input.error)] }
+        start: ({ argument: state, request }) => [request.quote({ text: state.text })],
+        response: { quote: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `${response.value}` : Exit.hasInterrupts(response) ? "interrupted" : Option.getOrThrow(Exit.findErrorOption(response)))] }
       }
     })
   }

@@ -43,11 +43,11 @@
  * on stderr, `SHEM_FAULTS_ONLY=local|http`, `SHEM_FAULTS_CASE=<case JSON>` runs one case (`SHEM_FAULTS_LOUD`: with the
  * providers' log).
  */
-import { Cause, Context, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Http, Invocation, ShemProvider, Timer } from "../../src/shem/index.js"
+import { Actor, Call, Fn, Http, Invocation, Method, ShemProvider, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed, show, inContext } from "./common.js"
 import type { Row } from "./shapes.js"
@@ -102,8 +102,8 @@ const A = Actor.define("fla", {
 })
 
 const fOf = (x: number): string => x % 5 === 4 ? `ef${x}` : x % 7 === 6 ? "i" : `${2 * x + 1}`
-const outcome = (input: { readonly ok: boolean; readonly result?: unknown; readonly error?: unknown; readonly interrupted?: boolean }): string =>
-  input.ok ? (input.result === undefined ? "u" : String(input.result)) : input.interrupted ? "i" : `e${String(input.error)}`
+const outcome = (exit: Exit.Exit<unknown, unknown>): string =>
+  Exit.isSuccess(exit) ? (exit.value === undefined ? "u" : String(exit.value)) : Exit.hasInterrupts(exit) ? "i" : `e${String(Option.getOrUndefined(Exit.findErrorOption(exit)))}`
 /** How many elements `feed x` emits, and the log entry its call makes. */
 const feedCount = (x: number) => 1 + (x % 3)
 const feedEntry = (x: number) => `d:${Array.from({ length: feedCount(x) }, (_, i) => x * 10 + i).join(",")}:${feedCount(x)}`
@@ -113,69 +113,63 @@ const Logged = Schema.Struct({ seen: Schema.Array(Schema.String), log: Schema.Ar
 // each run a new caller, pass 109)
 const noted = ({ state, argument, caller }: any) => state.seen.includes(caller.id) || (/:[hg]\d/.test(argument.s) && state.log.includes(argument.s)) ? [] : { state: { seen: [...state.seen, caller.id], log: [...state.log, argument.s] } }
 const sink = (Actor.implement(Sink) as any)({
-  state: Logged, init: () => ({ seen: [], log: [] }),
+  state: Logged, on: { start: () => ({ state: { seen: [], log: [] } }) },
   methods: { note: noted, log: ({ state, succeed }: any) => [succeed(state.log)] }
 })
-const kid = (Actor.implement(Kid) as any)({ state: Schema.Number, init: ({ start }: { start: number }) => start, methods: { value: ({ state, succeed }: any) => [succeed(state * 10)] } })
+const kid = (Actor.implement(Kid) as any)({ state: Schema.Number, on: { start: ({ argument }: any) => ({ state: argument.start }) }, methods: { value: ({ state, succeed }: any) => [succeed(state * 10)] } })
 const b = (Actor.implement(B) as any)({
-  state: Logged, init: () => ({ seen: [], log: [] }),
+  state: Logged, on: { start: () => ({ state: { seen: [], log: [] } }) },
   methods: {
     note: noted,
     read: ({ state, succeed }: any) => [succeed(state.log.join(","))],
-    work: (Child.callee as any)(B.methods.work, {
+    work: (Method.implement(B.methods.work) as any)({
       state: Schema.Struct({ x: Schema.Number, r: Schema.Number }),
-      init: ({ x }: { x: number }) => ({ x, r: 0 }),
-      children: { f: Child.one(F), z: Child.one(Timer.Sleep) },
+      calls: { f: Call.one(F), z: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }: any) => [call("f", { x: state.x })],
-        done: {
-          f: ({ state, input, call, fail }: any) => input.ok ? { state: { x: state.x, r: input.result }, do: [call("z", { millis: state.x % 4 })] } : [fail(`bw${state.x}`)],
+        start: ({ argument, request }: any) => ({ state: { x: argument.x, r: 0 }, do: [request.f({ x: argument.x })] }),
+        response: {
+          f: ({ state, response, request, fail }: any) => Exit.isSuccess(response) ? { state: { x: state.x, r: response.value }, do: [request.z({ millis: state.x % 4 })] } : [fail(`bw${state.x}`)],
           z: ({ state, succeed }: any) => [succeed(state.r)]
         }
       }
     }),
     // (two elements in its first turn, then a sleep that never ends: its caller ends it on the first element)
-    burst: (Child.callee as any)(B.methods.burst, {
-      state: Schema.Struct({ x: Schema.Number }), init: ({ x }: { x: number }) => ({ x }),
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, emit, call }: any) => [emit(state.x * 10), emit(state.x * 10 + 1), call("t", { millis: NEVER })], done: { t: ({ succeed }: any) => [succeed(0)] } }
+    burst: (Method.implement(B.methods.burst) as any)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument, emit, request }: any) => [emit(argument.x * 10), emit(argument.x * 10 + 1), request.t({ millis: NEVER })], response: { t: ({ succeed }: any) => [succeed(0)] } }
     }),
     // (pass 109) a linked sleep that never ends, removed with the invocation once its function answers
-    lnk: (Child.callee as any)(B.methods.lnk, {
-      state: Schema.Struct({ x: Schema.Number }), init: ({ x }: { x: number }) => ({ x }),
-      children: { w: Child.linked(Timer.Sleep), f: Child.one(F) },
+    lnk: (Method.implement(B.methods.lnk) as any)({
+      calls: { w: Call.linked(Timer.Sleep), f: Call.one(F) },
       startWith: { w: () => ({ millis: NEVER }) },
-      on: { start: ({ state, call }: any) => [call("f", { x: state.x })], done: { f: ({ input, succeed }: any) => [succeed(input.ok ? input.result : -1)] } }
+      on: { start: ({ argument, request }: any) => [request.f({ x: argument.x })], response: { f: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     }),
     // (the element its caller's request node sends, received: the answer)
-    recv: (Child.callee as any)(B.methods.recv, { on: { received: ({ input, succeed }: any) => [succeed(Number(input?.value ?? input) * 10 + 1)] } }),
+    recv: (Method.implement(B.methods.recv) as any)({ on: { received: ({ element, succeed }: any) => [succeed(Number(element) * 10 + 1)] } }),
     // (a linked sleep of 1 to 3 ms: once it ends, the invocation's stopping turn emits and answers)
-    stp: (Child.callee as any)(B.methods.stp, {
-      state: Schema.Struct({ x: Schema.Number }), init: ({ x }: { x: number }) => ({ x }),
-      children: { w: Child.linked(Timer.Sleep) },
-      startWith: { w: (s: { x: number }) => ({ millis: 1 + (s.x % 3) }) },
-      on: { stopping: ({ state, input, emit, succeed }: any) => input.reason.kind === "child" ? [emit(state.x), succeed(state.x + 100)] : [] }
+    stp: (Method.implement(B.methods.stp) as any)({
+      calls: { w: Call.linked(Timer.Sleep) },
+      startWith: { w: (a: { x: number }) => ({ millis: 1 + (a.x % 3) }) },
+      on: { stop: ({ argument, reason, emit, succeed }: any) => reason.kind === "child" ? [emit(argument.x), succeed(argument.x + 100)] : [] }
     }),
     // (an invocation with nothing of its own to do: it pokes its own actor, whose `poke` ends it)
-    wait: (Child.callee as any)(B.methods.wait, {
-      state: Schema.Struct({ x: Schema.Number, how: Schema.String }), init: (a: { x: number; how: string }) => a,
-      on: { start: ({ state, self, request }: any) => [request(self).poke({ x: state.x, how: state.how }).trigger()] }
+    wait: (Method.implement(B.methods.wait) as any)({
+      on: { start: ({ argument, self, trigger }: any) => [trigger(self).poke({ x: argument.x, how: argument.how })] }
     }),
     poke: ({ serving, argument, emitFor, succeedFor, failFor }: any) => Object.values(serving.wait).flatMap((h) =>
       argument.how === "emitFor" ? [emitFor(h, argument.x), succeedFor(h, argument.x + 7)] : argument.how === "succeedFor" ? [succeedFor(h, argument.x + 7)] : [failFor(h, `pf${argument.x}`)]),
     // (one element per turn, each after a 1 ms timer, then the end after one more)
     // (for an odd x, a quiet turn, sending nothing, after each element: the callee saves once its caller holds them all)
-    feed: (Child.callee as any)(B.methods.feed, {
+    feed: (Method.implement(B.methods.feed) as any)({
       state: Schema.Struct({ x: Schema.Number, i: Schema.Number, q: Schema.Boolean }),
-      init: ({ x }: { x: number }) => ({ x, i: 0, q: false }),
-      children: { t: Child.one(Timer.Sleep) },
+      calls: { t: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }: any) => [call("t", { millis: 1 })],
-        done: {
-          t: ({ state, emit, call, succeed }: any) => state.x % 2 === 1 && state.i > 0 && !state.q
-            ? { state: { ...state, q: true }, do: [call("t", { millis: 1 })] }
+        start: ({ argument, request }: any) => ({ state: { x: argument.x, i: 0, q: false }, do: [request.t({ millis: 1 })] }),
+        response: {
+          t: ({ state, emit, request, succeed }: any) => state.x % 2 === 1 && state.i > 0 && !state.q
+            ? { state: { ...state, q: true }, do: [request.t({ millis: 1 })] }
             : state.i < feedCount(state.x)
-            ? { state: { x: state.x, i: state.i + 1, q: false }, do: [emit(state.x * 10 + state.i), call("t", { millis: 1 })] }
+            ? { state: { x: state.x, i: state.i + 1, q: false }, do: [emit(state.x * 10 + state.i), request.t({ millis: 1 })] }
             : [succeed(feedCount(state.x))]
         }
       }
@@ -190,76 +184,77 @@ const proceed = (ctx: any, st0: GoSt, entries: ReadonlyArray<string>, first: Rea
   const st: GoSt = { ...st0, log: [...st0.log, ...entries] }
   const out: Array<unknown> = [...first]
   const bId = Actor.idFor(B)({ k: String(st.n) })
-  const tell = (s: string) => ctx.request(Actor.idFor(Sink)()).note({ s }).trigger()
+  const tell = (s: string) => ctx.trigger(Actor.idFor(Sink)()).note({ s })
   while (st.pc < st.steps.length) {
     const s = st.steps[st.pc]!
     st.pc++
     switch (s.t) {
-      case "fn": out.push(ctx.call("f", { x: s.x })); return { state: st, do: out }
-      case "sleep": out.push(ctx.call("z", { millis: s.x })); return { state: st, do: out }
-      case "work": out.push(ctx.call("w", { x: s.x }, bId)); return { state: st, do: out }
-      case "note": out.push(ctx.call("nt", { s: `s${s.x}` }, bId)); return { state: st, do: out }
-      case "read": out.push(ctx.call("r", undefined, bId)); return { state: st, do: out }
-      case "mode": out.push(s.x % 2 === 0 ? ctx.enter("m", "dbl", { x: s.x }) : ctx.enter("m", "neg", { x: s.x })); return { state: st, do: out }
+      case "fn": out.push(ctx.request.f({ x: s.x })); return { state: st, do: out }
+      case "sleep": out.push(ctx.request.z({ millis: s.x })); return { state: st, do: out }
+      case "work": out.push(ctx.request.w({ x: s.x }, bId)); return { state: st, do: out }
+      case "note": out.push(ctx.request.nt({ s: `s${s.x}` }, bId)); return { state: st, do: out }
+      case "read": out.push(ctx.request.r(undefined, bId)); return { state: st, do: out }
+      case "mode": out.push(s.x % 2 === 0 ? ctx.enter("dbl", { x: s.x }) : ctx.enter("neg", { x: s.x })); return { state: st, do: out }
       case "many": {
         if (s.xs.length === 0) { st.log = [...st.log, "M:"]; continue }
-        for (const x of s.xs) out.push(ctx.call("many", { x }))
+        for (const x of s.xs) out.push(ctx.request.many({ x }))
         st.pending = s.xs.length; st.got = []
         return { state: st, do: out }
       }
-      case "spawn": out.push(ctx.call("mk", { start: s.x })); return { state: st, do: out }
-      case "cancel": out.push(ctx.call("l", { millis: NEVER }), ctx.call("cf", { x: s.x })); return { state: st, do: out }
+      case "spawn": out.push(ctx.request.mk({ start: s.x })); return { state: st, do: out }
+      case "cancel": out.push(ctx.request.l({ millis: NEVER }), ctx.request.cf({ x: s.x })); return { state: st, do: out }
       case "tell": out.push(tell(`${st.n}:t${s.x}`)); continue
-      case "feed": st.got = []; out.push(ctx.call("fd", { x: s.x }, bId)); return { state: st, do: out }
-      case "cut": out.push(ctx.call("u", { x: s.x }, bId)); return { state: st, do: out }
+      case "feed": st.got = []; out.push(ctx.request.fd({ x: s.x }, bId)); return { state: st, do: out }
+      case "cut": out.push(ctx.request.u({ x: s.x }, bId)); return { state: st, do: out }
       case "crash": throw new Error("planned crash")
       case "fail": out.push(ctx.fail(`${st.n}|${st.log.join(" ")}`)); return { state: st, do: out }
-      case "hold": out.push(tell(`${st.n}:held:${st.log.join(" ")}`), ctx.call("z", { millis: NEVER })); return { state: st, do: out }
-      case "linked": out.push(ctx.call("lk", { x: s.x }, bId)); return { state: st, do: out }
-      case "request": out.push(ctx.call("rq", { x: s.x }, bId)); return { state: st, do: out }
-      case "frecv": out.push(ctx.call("fq", { x: s.x })); return { state: st, do: out }
-      case "stopping": out.push(ctx.call("sp", { x: s.x }, bId)); return { state: st, do: out }
-      case "emitFor": case "succeedFor": case "failFor": out.push(ctx.call("wt", { x: s.x, how: s.t }, bId)); return { state: st, do: out }
-      case "hsched": out.push(ctx.call("hs", { s: `${st.n}:h${s.x}` })); return { state: st, do: out }
-      case "htrig": out.push(ctx.call("hg", { s: `${st.n}:g${s.x}` })); return { state: st, do: out }
+      case "hold": out.push(tell(`${st.n}:held:${st.log.join(" ")}`), ctx.request.z({ millis: NEVER })); return { state: st, do: out }
+      case "linked": out.push(ctx.request.lk({ x: s.x }, bId)); return { state: st, do: out }
+      case "request": out.push(ctx.request.rq({ x: s.x }, bId)); return { state: st, do: out }
+      case "frecv": out.push(ctx.request.fq({ x: s.x })); return { state: st, do: out }
+      case "stopping": out.push(ctx.request.sp({ x: s.x }, bId)); return { state: st, do: out }
+      case "emitFor": case "succeedFor": case "failFor": out.push(ctx.request.wt({ x: s.x, how: s.t }, bId)); return { state: st, do: out }
+      case "hsched": out.push(ctx.request.hs({ s: `${st.n}:h${s.x}` })); return { state: st, do: out }
+      case "htrig": out.push(ctx.request.hg({ s: `${st.n}:g${s.x}` })); return { state: st, do: out }
       // (pass 110) two sleeps set in one turn (a store that cannot list its ids kept only the last)
-      case "twins": out.push(ctx.call("zz", { millis: 1 + (s.x % 5) }), ctx.call("zz", { millis: 2 + (s.x % 7) })); st.pending = 2; return { state: st, do: out }
+      case "twins": out.push(ctx.request.zz({ millis: 1 + (s.x % 5) }), ctx.request.zz({ millis: 2 + (s.x % 7) })); st.pending = 2; return { state: st, do: out }
     }
   }
   out.push(ctx.succeed(`${st.n}|${st.log.join(" ")}`))
   return { state: st, do: out }
 }
-const go = (Child.callee as any)(A.methods.go, {
+const go = (Method.implement(A.methods.go) as any)({
   state: GoState,
-  init: (p: Prog) => ({ n: p.n, steps: p.steps, pc: 0, log: [], got: [], pending: 0 }),
-  children: {
-    f: Child.one(F), z: Child.one(Timer.Sleep), w: Child.one(B.methods.work), nt: Child.one(B.methods.note), r: Child.one(B.methods.read),
-    m: Child.modes({ dbl: Double, neg: Negate }), many: Child.many(F), mk: Child.one(Actor.create(Kid)), kv: Child.one(Kid.methods.value),
-    l: Child.one(Timer.Sleep), cf: Child.one(F), fd: Child.one(B.methods.feed), u: Child.one(B.methods.burst),
-    lk: Child.one(B.methods.lnk), sp: Child.one(B.methods.stp), wt: Child.one(B.methods.wait), hs: Child.one(HSched), hg: Child.one(HTrig),
-    zz: Child.many(Timer.Sleep),
+  modes: { dbl: Double, neg: Negate },
+  calls: {
+    f: Call.one(F), z: Call.one(Timer.Sleep), w: Call.one(B.methods.work), nt: Call.one(B.methods.note), r: Call.one(B.methods.read),
+    many: Call.many(F), mk: Call.one(Actor.create(Kid)), kv: Call.one(Kid.methods.value),
+    l: Call.one(Timer.Sleep), cf: Call.one(F), fd: Call.one(B.methods.feed), u: Call.one(B.methods.burst),
+    lk: Call.one(B.methods.lnk), sp: Call.one(B.methods.stp), wt: Call.one(B.methods.wait), hs: Call.one(HSched), hg: Call.one(HTrig),
+    zz: Call.many(Timer.Sleep),
     // (a request node: its opening turn sends the callee one element, 4)
-    rq: Child.one((Child.caller as any)(B.methods.recv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } })),
+    rq: Call.one((Call.handled as any)(B.methods.recv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } })),
     // (pass 111: the same, to a function that receives)
-    fq: Child.one((Child.caller as any)(FRecv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } }))
+    fq: Call.one((Call.handled as any)(FRecv, { on: { start: ({ callee, send }: any) => [send(callee, 4)] } }))
   },
   on: {
-    start: (ctx: any) => proceed(ctx, ctx.state, []),
-    yielded: {
-      fd: (ctx: any) => ({ state: { ...ctx.state, got: [...ctx.state.got, String(ctx.input?.value ?? ctx.input)] } }),
+    start: (ctx: any) => proceed(ctx, { n: ctx.argument.n, steps: ctx.argument.steps, pc: 0, log: [], got: [], pending: 0 }, []),
+    emitted: {
+      fd: (ctx: any) => ({ state: { ...ctx.state, got: [...ctx.state.got, String(ctx.element)] } }),
       // (the first element ends the request: the caller interrupts it, the callee's second element and its sleep with it)
-      u: (ctx: any) => ctx.children.u ? proceed(ctx, ctx.state, [`u:${String(ctx.input?.value ?? ctx.input)}`], [ctx.interrupt(ctx.children.u)]) : undefined
+      u: (ctx: any) => ctx.calls.u ? proceed(ctx, ctx.state, [`u:${String(ctx.element)}`], [ctx.interrupt(ctx.calls.u)]) : undefined
     },
-    done: {
-      f: (ctx: any) => proceed(ctx, ctx.state, [`f:${outcome(ctx.input)}`]),
+    response: {
+      f: (ctx: any) => proceed(ctx, ctx.state, [`f:${outcome(ctx.response)}`]),
       z: (ctx: any) => proceed(ctx, ctx.state, ["z"]),
-      w: (ctx: any) => proceed(ctx, ctx.state, [`w:${outcome(ctx.input)}`]),
-      nt: (ctx: any) => proceed(ctx, ctx.state, [`n:${outcome(ctx.input)}`]),
-      r: (ctx: any) => proceed(ctx, ctx.state, [`r:${outcome(ctx.input)}`]),
-      m: (ctx: any) => proceed(ctx, ctx.state, [`m:${outcome(ctx.input)}`]),
+      w: (ctx: any) => proceed(ctx, ctx.state, [`w:${outcome(ctx.response)}`]),
+      nt: (ctx: any) => proceed(ctx, ctx.state, [`n:${outcome(ctx.response)}`]),
+      r: (ctx: any) => proceed(ctx, ctx.state, [`r:${outcome(ctx.response)}`]),
+      dbl: (ctx: any) => proceed(ctx, ctx.state, [`m:${outcome(ctx.response)}`]),
+      neg: (ctx: any) => proceed(ctx, ctx.state, [`m:${outcome(ctx.response)}`]),
       many: (ctx: any) => {
         const st = ctx.state as GoSt
-        const got = [...st.got, outcome(ctx.input)]
+        const got = [...st.got, outcome(ctx.response)]
         if (st.pending > 1) return { state: { ...st, got, pending: st.pending - 1 } }
         return proceed(ctx, { ...st, got: [], pending: 0 }, [`M:${[...got].sort().join(",")}`])
       },
@@ -268,33 +263,33 @@ const go = (Child.callee as any)(A.methods.go, {
         if (st.pending > 1) return { state: { ...st, pending: st.pending - 1 } }
         return proceed(ctx, { ...st, pending: 0 }, ["Z"])
       },
-      mk: (ctx: any) => ctx.input.ok ? [ctx.call("kv", undefined, ctx.input.result)] : proceed(ctx, ctx.state, [`k:${outcome(ctx.input)}`]),
-      kv: (ctx: any) => proceed(ctx, ctx.state, [`k:${outcome(ctx.input)}`]),
-      l: (ctx: any) => ({ state: { ...ctx.state, log: [...ctx.state.log, `L:${outcome(ctx.input)}`] } }),
-      cf: (ctx: any) => proceed(ctx, ctx.state, [`c:${outcome(ctx.input)}`], ctx.children.l ? [ctx.interrupt(ctx.children.l)] : []),
-      fd: (ctx: any) => proceed(ctx, { ...ctx.state, got: [] }, [`d:${ctx.state.got.join(",")}:${outcome(ctx.input)}`]),
+      mk: (ctx: any) => Exit.isSuccess(ctx.response) ? [ctx.request.kv(undefined, ctx.response.value)] : proceed(ctx, ctx.state, [`k:${outcome(ctx.response)}`]),
+      kv: (ctx: any) => proceed(ctx, ctx.state, [`k:${outcome(ctx.response)}`]),
+      l: (ctx: any) => ({ state: { ...ctx.state, log: [...ctx.state.log, `L:${outcome(ctx.response)}`] } }),
+      cf: (ctx: any) => proceed(ctx, ctx.state, [`c:${outcome(ctx.response)}`], ctx.calls.l ? [ctx.interrupt(ctx.calls.l)] : []),
+      fd: (ctx: any) => proceed(ctx, { ...ctx.state, got: [] }, [`d:${ctx.state.got.join(",")}:${outcome(ctx.response)}`]),
       // (heard only if it ended before an element: refused, say)
-      u: (ctx: any) => proceed(ctx, ctx.state, [`u:${outcome(ctx.input)}`]),
-      lk: (ctx: any) => proceed(ctx, ctx.state, [`l:${outcome(ctx.input)}`]),
-      rq: (ctx: any) => proceed(ctx, ctx.state, [`q:${outcome(ctx.input)}`]),
-      fq: (ctx: any) => proceed(ctx, ctx.state, [`fq:${outcome(ctx.input)}`]),
+      u: (ctx: any) => proceed(ctx, ctx.state, [`u:${outcome(ctx.response)}`]),
+      lk: (ctx: any) => proceed(ctx, ctx.state, [`l:${outcome(ctx.response)}`]),
+      rq: (ctx: any) => proceed(ctx, ctx.state, [`q:${outcome(ctx.response)}`]),
+      fq: (ctx: any) => proceed(ctx, ctx.state, [`fq:${outcome(ctx.response)}`]),
       // (a stream's elements are not checked here: whether one arriving after its end is delivered is not decided yet)
-      sp: (ctx: any) => proceed(ctx, ctx.state, [`p:${outcome(ctx.input)}`]),
-      wt: (ctx: any) => proceed(ctx, ctx.state, [`w:${outcome(ctx.input)}`]),
-      hs: (ctx: any) => proceed(ctx, ctx.state, [`h:${outcome(ctx.input)}`]),
-      hg: (ctx: any) => proceed(ctx, ctx.state, [`g:${outcome(ctx.input)}`])
+      sp: (ctx: any) => proceed(ctx, ctx.state, [`p:${outcome(ctx.response)}`]),
+      wt: (ctx: any) => proceed(ctx, ctx.state, [`w:${outcome(ctx.response)}`]),
+      hs: (ctx: any) => proceed(ctx, ctx.state, [`h:${outcome(ctx.response)}`]),
+      hg: (ctx: any) => proceed(ctx, ctx.state, [`g:${outcome(ctx.response)}`])
     }
   }
 })
 const a = (Actor.implement(A) as any)({
-  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }), init: () => ({ endLog: [] }),
+  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }),
   methods: {
     go,
     status: ({ state, serving, succeed }: any) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
     stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
     log: ({ state, succeed }: any) => [succeed(state.endLog)]
   },
-  on: { ended: { go: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, outcome(input)] } }) } }
+  on: { start: () => ({ state: { endLog: [] } }), ended: { go: ({ state, outcome: o }: any) => ({ state: { endLog: [...state.endLog, outcome(o)] } }) } }
 })
 
 /** The network's delay on function answers (the `delay` fault): how many answers still wait, and how long at most. */

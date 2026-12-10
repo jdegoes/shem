@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV78-CF2: a stopping turn's \`succeed\` whose value its method's Schema refuses (1.5 for a Schema.Int result) is
 // encoded by the host for the whole turn that removes the node (host.ts \`plan\` → \`endOn\`), outside what the
@@ -20,7 +20,7 @@ import { host } from "./shem-cloudflare.js"
 const Stuck = Actor.define("stuck78cf", { methods: { go: { result: Schema.Int }, kill: { result: Schema.Number } } })
 const stuck = Actor.implement(Stuck)({
   methods: {
-    go: Child.callee(Stuck.methods.go, { on: { stopping: ({ succeed }) => [succeed(1.5)] } }),
+    go: Method.implement(Stuck.methods.go)({ on: { stop: ({ succeed }) => [succeed(1.5)] } }),
     kill: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
 })

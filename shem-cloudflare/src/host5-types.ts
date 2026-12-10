@@ -1,8 +1,8 @@
 // Adversarial compile-time checks, pass 5 (type-only; never run, and not
 // bundled): holes an adversarial read found (decision 187). Each expected
 // error below names a wrong program that once compiled.
-import { Actor, Child } from "shem"
-import { Schema } from "effect"
+import { Actor, Call, Method } from "shem"
+import { Schema, Exit } from "effect"
 import { host } from "./shem-cloudflare.js"
 
 // CF-E. Decision 186 compares called methods by signature "as
@@ -20,11 +20,11 @@ const b3 = Actor.implement(B3)({ methods: { m: ({ fail }) => [fail("boom")] } })
 const Caller = Actor.define("caller5", { methods: { go: { result: Schema.String } } })
 const caller = Actor.implement(Caller)({
   methods: {
-    go: Child.callee(Caller.methods.go, {
-      children: { m: Child.one(B1.methods.m) },
+    go: Method.implement(Caller.methods.go)({
+      calls: { m: Call.one(B1.methods.m) },
       on: {
-        start: ({ request }) => [request(Actor.idFor(B1)()).m()],
-        done: { m: ({ input, succeed }) => [succeed(input.ok ? input.result : "z")] }
+        start: ({ request }) => [request.m(undefined, Actor.idFor(B1)())],
+        response: { m: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "z")] }
       }
     })
   }

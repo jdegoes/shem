@@ -2,22 +2,22 @@
 // Type-only: every check is inside a function never called. A plain line that errors is a correct
 // program the types reject.
 import { Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const Price106 = Fn.define("price106", { argument: Schema.String, result: Schema.Number })
 const Name106 = Fn.define("name106", { argument: Schema.String, result: Schema.String })
 const Self106 = Actor.define("self106", { methods: { go: { result: Schema.Number } } })
-type OneOf106<F extends Parameters<typeof Child.one>[0]> = ReturnType<typeof Child.one<F>>
-type ManyOf106<F extends Parameters<typeof Child.many>[0]> = ReturnType<typeof Child.many<F>>
+type OneOf106<F extends Parameters<typeof Call.one>[0]> = ReturnType<typeof Call.one<F>>
+type ManyOf106<F extends Parameters<typeof Call.many>[0]> = ReturnType<typeof Call.many<F>>
 
 // (1: children typed as a union of records (decision 201: read member by member) request nothing: `Actor.implement`
 // returns its children as `NoInfer<S>` (internal/implement.ts), TypeScript keeps `NoInfer` around an object type, and
 // `ChildDefs` (internal/requirements.ts), `S extends unknown ? { [K in keyof S]: … }[keyof S] : never`, does not distribute
 // over `NoInfer<A | B>`: it reads `keyof (A | B)`, the keys every member shares, here none. So `host` needs no
 // `Fn.implement` for Price or Name, which either member's child calls, and the program fails when the child is
-// called. A single record `{ a: Child.one(Price106) }` is refused as it should be.)
+// called. A single record `{ a: Call.one(Price106) }` is refused as it should be.)
 export const unionChildrenRequirements106 = (kids: { a: OneOf106<typeof Price106> } | { b: OneOf106<typeof Name106> }) => {
-  const self = Actor.implement(Self106)({ children: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
+  const self = Actor.implement(Self106)({ calls: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error a child calls Price106 or Name106, and no Layer implements them
   const l: Layer.Layer<Actor.AvailableOf<typeof Self106>, never, ShemProvider.ShemProvider> = ShemProvider.host(self)
   return l
@@ -32,7 +32,7 @@ export const unionChildrenRequirements106 = (kids: { a: OneOf106<typeof Price106
 export const conditionalInvocationChildren106 = (c: boolean) =>
   Actor.implement(Self106)({
     // @ts-expect-error children: the key `string` is not a string literal
-    methods: { go: Child.callee(Self106.methods.go, { children: c ? { a: Child.one(Price106) } : { b: Child.one(Name106) } }) }
+    methods: { go: Method.implement(Self106.methods.go)({ calls: c ? { a: Call.one(Price106) } : { b: Call.one(Name106) } }) }
   })
 
 // (3: children in two families keyed by pattern (`search.${string}` and `review.${string}`, in one record or an
@@ -46,12 +46,12 @@ const Review106 = Fn.define("review106", { argument: Schema.String, result: Sche
 export const twoFamilies106 = (kids: { [k: `search.${string}`]: ManyOf106<typeof Search106>; [k: `review.${string}`]: ManyOf106<typeof Review106> }) =>
   Actor.implement(Self106)({
     // @ts-expect-error children: the key `search.${string}` is not a string literal
-    methods: { go: Child.callee(Self106.methods.go, { children: kids }) }
+    methods: { go: Method.implement(Self106.methods.go)({ calls: kids }) }
   })
 export const twoFamiliesIntersection106 = (kids: Record<`search.${string}`, ManyOf106<typeof Search106>> & Record<`review.${string}`, ManyOf106<typeof Review106>>) =>
   Actor.implement(Self106)({
     // @ts-expect-error children: the key `search.${string}` is not a string literal
-    methods: { go: Child.callee(Self106.methods.go, { children: kids }) }
+    methods: { go: Method.implement(Self106.methods.go)({ calls: kids }) }
   })
 
 // (4: children typed as a union of records keyed by a pattern and a narrower one (`job.${string}` | `job.review.
@@ -64,5 +64,5 @@ export const twoFamiliesIntersection106 = (kids: Record<`search.${string}`, Many
 export const nestedPatterns106 = (kids: Record<`job.${string}`, ManyOf106<typeof Search106>> | Record<`job.review.${string}`, ManyOf106<typeof Review106>>) =>
   Actor.implement(Self106)({
     // @ts-expect-error children: the key `job.${string}` is not a string literal
-    methods: { go: Child.callee(Self106.methods.go, { children: kids }) }
+    methods: { go: Method.implement(Self106.methods.go)({ calls: kids }) }
   })

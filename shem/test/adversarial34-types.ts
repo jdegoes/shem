@@ -2,7 +2,7 @@
 // read found (decision 216). Each `@ts-expect-error` names a wrong program that compiles.
 // Type-only: every check is inside a function never called.
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "../src/shem/index.js"
+import { Actor, Timer, Call } from "../src/shem/index.js"
 
 // 1. `on.ended` is a mapped type over the actor's methods
 //    (`keyof C["serving"]`, implement.ts `ActorHandlers`). An actor with no
@@ -14,7 +14,7 @@ import { Actor, Child, Timer } from "../src/shem/index.js"
 //    third handler table.
 const Quiet34 = Actor.define("quiet34", { methods: {} })
 export const servedNoMethods = () => Actor.implement(Quiet34)({
-  children: { t: Child.one(Timer.Sleep) },
+  calls: { t: Call.one(Timer.Sleep) },
   on: { ended: {
     // @ts-expect-error `tick` is no method: the handler would never run
     tick: () => [] } },

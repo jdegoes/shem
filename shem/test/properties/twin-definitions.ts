@@ -24,7 +24,7 @@ import * as Ch from "effect/Channel"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, ShemProvider } from "../../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Method } from "../../src/shem/index.js"
 import { fingerprint } from "../../src/shem/internal/launch.js"
 import type { Failure } from "./common.js"
 import { fail, finish, same } from "./common.js"
@@ -94,10 +94,10 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     const DK = Actor.define(name, { ...(make ? { make: caller } : {}), methods: { m: signatureOf(cs.position, caller) } } as never) as never
     const DC = Actor.define(name, { ...(make ? { make: callee } : {}), methods: { m: signatureOf(cs.position, callee) } } as never) as any
     const impl = (Actor.implement as any)(DC)({
-      ...(make ? { state: callee, init: (a: unknown) => a } : {}),
+      ...(make ? { state: callee, on: { start: ({ argument }: any) => ({ state: argument }) } } : {}),
       methods: {
-        m: cs.position === "yields" ? Child.callee(DC.methods.m, { on: { start: ({ emit, succeed }: any) => [emit(calleeValue), succeed()] } })
-          : cs.position === "receives" ? Child.callee(DC.methods.m, { on: { received: ({ input, succeed }: any) => [succeed(saw(input.value))] } })
+        m: cs.position === "yields" ? Method.implement(DC.methods.m)({ on: { start: ({ emit, succeed }: any) => [emit(calleeValue), succeed()] } })
+          : cs.position === "receives" ? Method.implement(DC.methods.m)({ on: { received: ({ element, succeed }: any) => [succeed(saw(element))] } })
           : ({ argument, state, succeed, fail: failWith }: any) =>
             cs.position === "argument" ? [succeed(saw(argument))]
             : cs.position === "result" ? [succeed(calleeValue)]

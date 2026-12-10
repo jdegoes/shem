@@ -1,11 +1,11 @@
 ---
 title: Patterns
-description: Worked actor patterns - a self-starting schedule, an approval that waits for a decision, a shop that buys through children, and handles kept in state.
+description: Worked actor patterns - a self-starting schedule, an approval that waits for a decision, a shop that buys through its calls, and handles kept in state.
 ---
 
 Most actors are built from a few recurring shapes. This page collects
 them: a schedule that runs on durable timers, an invocation that waits for
-another method to end it, a multi-turn method built from child requests,
+another method to end it, a multi-turn method built from calls,
 and invocation handles kept in state.
 
 ## A schedule that starts itself
@@ -19,26 +19,28 @@ const Ticker = Actor.define("ticker", { make: { every: Schema.Number },
   methods: { ticks: { result: Schema.Number } } })
 
 const ticker = Actor.implement(Ticker)({
-  state: Schema.Struct({ every: Schema.Number, ticks: Schema.Number }),
-  init: ({ every }) => ({ every, ticks: 0 }),
-  children: { wait: Child.one(Timer.Sleep) },
+  state: Schema.Number,
+  calls: { wait: Call.one(Timer.Sleep) },
   on: {
-    start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
-    done: { wait: ({ state, request }) => ({
-      state: { ...state, ticks: state.ticks + 1 },
-      do: [request(Timer.Sleep)({ millis: state.every })] }) }
+    start: ({ argument, request }) =>
+      ({ state: 0, do: [request.wait({ millis: argument.every })] }),
+    response: { wait: ({ state, argument, request }) =>
+      ({ state: state + 1, do: [request.wait({ millis: argument.every })] }) }
   },
-  methods: { ticks: ({ state, succeed }) => [succeed(state.ticks)] }
+  methods: { ticks: ({ state, succeed }) => [succeed(state)] }
 })
 ```
 
-Each time the sleep ends, `done.wait` counts a tick and starts the next
-sleep. The `ticks` method reads the count in one turn.
+`on.start` builds the first state, a count of 0, and starts the first
+sleep. Each time the sleep ends, `response.wait` counts a tick and starts
+the next. The interval stays in `argument`, the constructor argument,
+which a machine with a `state` still sees. The `ticks` method reads the
+count in one turn.
 
 ## An approval
 
-An invocation can wait for something outside it. Here `approve` is an
-invocation child with no handlers, so it stays open. The `decide` method
+An invocation can wait for something outside it. Here `approve` is a
+method's machine with no handlers, so it stays open. The `decide` method
 ends every open `approve` invocation with `succeedFor`:
 
 ```ts
@@ -47,7 +49,7 @@ const Approver = Actor.define("approver", { methods: {
   decide: { argument: { yes: Schema.Boolean } } } })
 
 const approver = Actor.implement(Approver)({ methods: {
-  approve: Child.callee(Approver.methods.approve, {}),
+  approve: Method.implement(Approver.methods.approve)({}),
   decide: ({ serving, argument, succeedFor }) =>
     Object.values(serving.approve).map((h) => succeedFor(h, argument.yes)) } })
 ```
@@ -56,7 +58,7 @@ const approver = Actor.implement(Approver)({ methods: {
 keyed by invocation id.
 
 A one-turn method can wait the same way with `park()`. Its invocation
-goes on exactly as the empty invocation child would hold it, and the turn
+goes on exactly as `Method.implement(m)({})` would hold it, and the turn
 that parks it may also change state, for example to remember what each
 caller asked:
 
@@ -80,10 +82,10 @@ a person calls `decide`:
 const tool = Actor.tool(Approver.methods.approve, { to: approverId })
 ```
 
-## A shop that buys through children
+## A shop that buys through its calls
 
-A method that takes several turns is an invocation child actor: one per
-call, which makes requests and ends when it decides. Here `buy` prices the
+A method that takes several turns is a method's machine: one per
+invocation, which makes requests and ends when it decides. Here `buy` prices the
 item, adds the price to a counter, then succeeds:
 
 ```ts
@@ -94,15 +96,18 @@ const Shop = Actor.define("shop", {
 
 const shop = Actor.implement(Shop)({
   methods: {
-    buy: Child.callee(Shop.methods.buy, {
-      children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+    buy: Method.implement(Shop.methods.buy)({
+      calls: { price: Call.one(Price), add: Call.one(Counter.methods.add) },
       on: {
-        start: ({ state, request }) => [request(Price)({ item: state.item })],
-        done: {
-          price: ({ input, request, fail }) => {
-            const counter = request(Actor.idFor(Counter)({ start: 0 }))
-            return input.ok ? [counter.add({ by: input.result })]
-              : input.interrupted ? [] : [fail(input.error)]
+        start: ({ argument, request }) => [request.price({ item: argument.item })],
+        response: {
+          price: ({ response, request, fail }) => {
+            if (Exit.isSuccess(response)) {
+              const counter = Actor.idFor(Counter)({ start: 0 })
+              return [request.add({ by: response.value }, counter)]
+            }
+            const error = Exit.findErrorOption(response)
+            return Option.isSome(error) ? [fail(error.value)] : []
           },
           add: ({ succeed }) => [succeed(1)]
         }
@@ -114,14 +119,16 @@ const shop = Actor.implement(Shop)({
 
 Points to notice:
 
-- Without a `state` of its own, the invocation holds its argument as its
-  state, so `state.item` is the item.
-- Each request's outcome arrives at the child slot that awaits it:
-  `done.price`, then `done.add`.
-- An outcome is `{ ok: true, result }`, `{ ok: false, error }` or
-  `{ ok: false, interrupted: true }`. Test `ok`, then `interrupted`.
-- `Actor.idFor(Counter)({ start: 0 })` gives the counter's id without
-  calling it, so `request(id)` is typed from its definition.
+- Without a `state` of its own, the machine holds its argument, so
+  `argument.item` is the item.
+- Each call's response arrives at the handler named for it:
+  `response.price`, then `response.add`.
+- A response is an `Exit`: narrow it with `Exit.isSuccess` before reading
+  `response.value`; `Exit.findErrorOption` gives the error, and an
+  interruption has neither.
+- `request.add` names a method, so it takes the actor's id as `to`.
+  `Actor.idFor(Counter)({ start: 0 })` gives the counter's id without
+  calling it.
 
 ## Handles kept in state
 
@@ -153,6 +160,6 @@ making the next, as `buy` does.
 
 ## See also
 
-- [Child actors](/docs/concepts/child-actors/)
+- [Calls and modes](/docs/concepts/calls-and-modes/)
 - [Handlers](/docs/reference/handlers/)
 - [Durability](/docs/guides/durability/)

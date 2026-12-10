@@ -22,23 +22,22 @@ import { serializedSize } from "./limits-shim.mjs"
 // 200 actors, exceed it, so in production the alarm's write is refused (and retried, refused again: the sleeps never
 // end) and the processing's write is refused (the wire dropped, its caller interrupted).
 const source = `
-import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Schema, Exit } from "effect"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 import { limited } from "../test/limits-shim.mjs"
 const Many = Actor.define("many94cf", { methods: { go: { argument: { n: Schema.Number, t: Schema.Number }, result: Schema.Number }, count: { result: Schema.Number }, bump: {} } })
 const many = Actor.implement(Many)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
   methods: {
     bump: ({ state }) => ({ state: state + 1 }),
     count: ({ state, succeed }) => [succeed(state)],
-    go: Child.callee(Many.methods.go, {
+    go: Method.implement(Many.methods.go)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, done: Schema.Number }),
-      init: ({ n, t }) => ({ n, t, done: 0 }),
-      children: { ties: Child.many(Timer.Sleep) },
+      calls: { ties: Call.many(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) })),
-        done: { ties: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
+        start: ({ argument, request }) => { const state = (({ n, t }) => ({ n, t, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        response: { ties: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
       }
     })
   }
@@ -48,13 +47,12 @@ const leaf = Actor.implement(Leaf)({ methods: { ping: ({ succeed }) => [succeed(
 const Fan = Actor.define("fan94cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const fan = Actor.implement(Fan)({
   methods: {
-    go: Child.callee(Fan.methods.go, {
+    go: Method.implement(Fan.methods.go)({
       state: Schema.Struct({ n: Schema.Number, done: Schema.Number }),
-      init: (n) => ({ n, done: 0 }),
-      children: { pings: Child.many(Leaf.methods.ping) },
+      calls: { pings: Call.many(Leaf.methods.ping) },
       on: {
-        start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("pings", undefined, Actor.idFor(Leaf)(), { key: String(i) })),
-        done: { pings: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
+        start: ({ argument, request }) => { const state = ((n) => ({ n, done: 0 }))(argument); const r = (Array.from({ length: state.n }, (_, i) => request.pings(undefined, Actor.idFor(Leaf)(), { key: String(i) }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        response: { pings: ({ state, succeed }) => ({ state: { ...state, done: state.done + 1 }, do: state.done + 1 === state.n ? [succeed(state.n)] : [] }) }
       }
     })
   }
@@ -62,11 +60,11 @@ const fan = Actor.implement(Fan)({
 const Named = Actor.define("named94cf", { make: { pad: Schema.String }, methods: { go: { result: Schema.Number } } })
 const named = Actor.implement(Named)({
   methods: {
-    go: Child.callee(Named.methods.go, {
-      children: { ping: Child.one(Leaf.methods.ping) },
+    go: Method.implement(Named.methods.go)({
+      calls: { ping: Call.one(Leaf.methods.ping) },
       on: {
-        start: ({ call }) => [call("ping", undefined, Actor.idFor(Leaf)())],
-        done: { ping: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ request }) => [request.ping(undefined, Actor.idFor(Leaf)())],
+        response: { ping: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }
@@ -76,12 +74,12 @@ const sink = Actor.implement(Sink)({ methods: { take: ({ argument, succeed }) =>
 const Sender = Actor.define("sender94cf", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const sender = Actor.implement(Sender)({
   methods: {
-    go: Child.callee(Sender.methods.go, {
-      state: Schema.Number, init: (n) => n,
-      children: { take: Child.one(Sink.methods.take) },
+    go: Method.implement(Sender.methods.go)({
+      state: Schema.Number,
+      calls: { take: Call.one(Sink.methods.take) },
       on: {
-        start: ({ state, call }) => [call("take", Array.from({ length: state }, () => 0.1), Actor.idFor(Sink)())],
-        done: { take: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ argument, request }) => { const state = ((n) => n)(argument); return { state, do: [request.take(Array.from({ length: state }, () => 0.1), Actor.idFor(Sink)())] } },
+        response: { take: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }

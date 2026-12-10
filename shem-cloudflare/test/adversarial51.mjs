@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV51-CF1: every pending timer of an object is kept in ONE stored value ("timers", shem-cloudflare.ts
 // \`schedule\`), read and rewritten whole on each new timer, and a timer whose sleep was abandoned (a timeout
@@ -24,17 +24,17 @@ const Racer = Actor.define("racer51cf", { make: { pad: Schema.String }, methods:
 const racer = Actor.implement(Racer)({
   methods: {
     // a request raced against a long timeout: the short wait wins, the hour-long timeout is abandoned
-    quick: Child.callee(Racer.methods.quick, {
-      children: { timeout: Child.one(Timer.Sleep), work: Child.one(Timer.Sleep) },
+    quick: Method.implement(Racer.methods.quick)({
+      calls: { timeout: Call.one(Timer.Sleep), work: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("timeout", { millis: 3600000 }), call("work", { millis: 1 })],
-        done: { timeout: ({ succeed }) => [succeed("timed out")], work: ({ succeed }) => [succeed("quick")] }
+        start: ({ request }) => [request.timeout({ millis: 3600000 }), request.work({ millis: 1 })],
+        response: { timeout: ({ succeed }) => [succeed("timed out")], work: ({ succeed }) => [succeed("quick")] }
       }
     }),
-    nap: Child.callee(Racer.methods.nap, {
-      state: Schema.Number, init: ({ ms }) => ms,
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, request }) => [request(Timer.Sleep)({ millis: state })], done: { t: ({ succeed }) => [succeed("rested")] } }
+    nap: Method.implement(Racer.methods.nap)({
+      state: Schema.Number,
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument, request }) => { const state = (({ ms }) => ms)(argument); return { state, do: [request.t({ millis: state })] } }, response: { t: ({ succeed }) => [succeed("rested")] } }
     })
   }
 })

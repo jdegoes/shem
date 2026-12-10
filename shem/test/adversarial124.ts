@@ -18,8 +18,8 @@ const check = (name: string, body: () => Promise<void>) => body().then(
 
 const Note = Actor.define("adv124note", { make: { r: Schema.String }, methods: { note: { argument: { n: Schema.Number } }, get: { result: Schema.Number } } })
 const note = Actor.implement(Note)({
-  state: Schema.Number, init: () => 0,
-  methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 })
 
 type Op = "create" | "trigger" | "triggerAt" | "submit"

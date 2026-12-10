@@ -3,8 +3,8 @@
 // once failed to compile; each expected error names a wrong program that
 // once compiled.
 // Type-only: every check is inside a function never called.
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Harness, ShemProvider } from "../src/shem/index.js"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Harness, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 // 1. A request's target is told by `Sg["owner"] extends ""` (node.ts: `Target`,
 //    `CallArgs`, `Route`, `StartOf`), not by the signature's kind or by overlap:
@@ -20,12 +20,12 @@ export const callHelperActor = <const N extends `svc.${string}`>(name: N) => {
   const Caller = Actor.define("caller13a", { methods: { run: { argument: { id: Actor.idSchema(Svc) } } } })
   return Actor.implement(Caller)({
     methods: {
-      run: Child.callee(Caller.methods.run, {
-        children: { put: Child.one(Svc.methods.put) },
+      run: Method.implement(Caller.methods.run)({
+        calls: { put: Call.one(Svc.methods.put) },
         on: {
           // rejects a correct program: a request to the helper's actor, with its id
-          start: ({ state, call }) => [call("put", { v: 1 }, state.id)],
-          done: { put: ({ succeed }) => [succeed()] }
+          start: ({ argument: state, request }) => [request.put({ v: 1 }, state.id)],
+          response: { put: ({ succeed }) => [succeed()] }
         }
       })
     }
@@ -37,10 +37,10 @@ export const triggerHelperActor = <const N extends `svc.${string}`>(name: N) => 
   const Caller = Actor.define("caller13b", { methods: { run: { argument: { id: Actor.idSchema(Svc) } } } })
   return Actor.implement(Caller)({
     methods: {
-      run: Child.callee(Caller.methods.run, {
+      run: Method.implement(Caller.methods.run)({
         on: {
           // rejects a correct program: fire and forget to the helper's actor
-          start: ({ state, request, succeed }) => [request(state.id).put({ v: 1 }).trigger(), succeed()]
+          start: ({ argument: state, request, succeed, trigger }) => [trigger(state.id).put({ v: 1 }), succeed()]
         }
       })
     }
@@ -52,11 +52,11 @@ export const linkHelperActor = <const N extends `svc.${string}`>(name: N) => {
   const Caller = Actor.define("caller13c", { make: { id: Actor.idSchema(Svc) }, methods: { run: { result: Schema.Number } } })
   return Actor.implement(Caller)({
     state: Schema.Struct({ id: Actor.idSchema(Svc) }),
-    init: (a) => a,
-    children: { get: Child.linked(Svc.methods.get) },
+    calls: { get: Call.linked(Svc.methods.get) },
     // rejects a correct program: the linked request names the helper's actor
-    startWith: { get: (s) => ({ to: s.id, argument: undefined }) },
-    methods: { run: ({ succeed }) => [succeed(1)] }
+    startWith: { get: (argument) => ({ to: argument.id, argument: undefined }) },
+    methods: { run: ({ succeed }) => [succeed(1)] },
+  on: { start: ({ argument: a }) => ({ state: a }) }
   })
 }
 
@@ -88,11 +88,11 @@ export const hostCallerOfIdFunction = () => {
   const Caller = Actor.define("caller13d", { methods: { run: { result: Schema.Number } } })
   const caller = Actor.implement(Caller)({
     methods: {
-      run: Child.callee(Caller.methods.run, {
-        children: { find: Child.one(Find) },
+      run: Method.implement(Caller.methods.run)({
+        calls: { find: Call.one(Find) },
         on: {
-          start: ({ call }) => [call("find")],
-          done: { find: ({ input, succeed }) => input.ok ? [succeed(1)] : [] }
+          start: ({ request }) => [request.find()],
+          response: { find: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(1)] : [] }
         }
       })
     }
@@ -112,12 +112,12 @@ const AX = Actor.define("a13.x", { methods: { get: { result: Schema.Number } } }
 const Runner = Actor.define("runner13", { methods: { run: { result: Schema.Number } } })
 export const clientOfPatternId = (id: Actor.Id<`a13.${string}`>) => Actor.implement(Runner)({
   methods: {
-    run: Child.callee(Runner.methods.run, {
-      children: { get: Child.one(AX.methods.get) },
+    run: Method.implement(Runner.methods.run)({
+      calls: { get: Call.one(AX.methods.get) },
       on: {
         // @ts-expect-error the id may name another a13.… type, whose get no child awaits: only `.trigger()`
-        start: ({ request }) => [request(id).get()],
-        done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+        start: ({ request }) => [request.get(undefined, id)],
+        response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
       }
     })
   }

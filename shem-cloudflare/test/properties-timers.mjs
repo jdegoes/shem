@@ -25,7 +25,7 @@ const LAST = Date.UTC(2189, 0, 1);
 const DAY = 864e5;
 const millisOf = (d, scale, t0) => d === "nan" ? NaN : d === "neg" ? -7 : d === "inf" ? Infinity : d === "big" ? 2 ** 31 + 7 : d === "far" ? 4e12 : d === "past" ? 1e13 : d === "edge-" ? LAST - t0 - DAY : d === "edge+" ? LAST - t0 + DAY : Number(d) * scale;
 /** The actor: copied from timers.ts (keep in step); stringified into the Worker's source. */
-const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
+const makeDefinitions = (Schema, Actor, Call, Method, Timer, Exit, Option, LAST, DAY, millisOf) => {
   const SpecS = Schema.Struct({ k: Schema.String, d: Schema.String, slow: Schema.Number, cancel: Schema.optionalKey(Schema.String), then: Schema.Array(Schema.suspend(() => SpecS)) });
   const GoArg = Schema.Struct({ n: Schema.Number, timers: Schema.Array(SpecS), expect: Schema.Number, scale: Schema.Number, t0: Schema.Number, run: Schema.String });
   const firstSeen = /* @__PURE__ */ new Map();
@@ -58,7 +58,7 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
     for (const s of specs) {
       seenAt(`${st.run}:set:${s.k}`, now);
       pending[s.k] = { spec: s, set: now };
-      out.push(ctx.call("s", { millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k }));
+      out.push(ctx.request.s({ millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k }));
     }
     return { pending, out };
   };
@@ -67,23 +67,23 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
     while (Date.now() < until) {
     }
   };
-  const go = Child.callee(T.methods.go, {
+  const go = Method.implement(T.methods.go)({
     state: GoState,
-    init: (a) => ({ n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }),
-    children: { s: Child.many(Timer.Sleep) },
+    calls: { s: Call.many(Timer.Sleep) },
     on: {
       start: (ctx) => {
         const now = Date.now();
-        const st = ctx.state;
+        const a = ctx.argument;
+        const st = { n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers };
         const { pending, out } = setAll(ctx, st, st.first, now);
         if (st.expect === 0) out.push(ctx.succeed(JSON.stringify({ n: st.n, heard: [] })));
         return { state: { ...st, pending, first: [] }, do: out };
       },
-      done: {
+      response: {
         s: (ctx) => {
           const now = Date.now();
           const st = ctx.state;
-          const k = String(ctx.input.key);
+          const k = String(ctx.key);
           const p = st.pending[k];
           if (p === void 0) return { state: { ...st, heard: [...st.heard, { k: `?${k}`, set: 0, end: now }] } };
           seenAt(`${st.run}:end:${k}`, now);
@@ -93,7 +93,7 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
           const out = [];
           let pending = rest;
           if (p.spec.cancel !== void 0 && pending[p.spec.cancel] !== void 0) {
-            const h = ctx.children.s?.[p.spec.cancel];
+            const h = ctx.calls.s?.[p.spec.cancel];
             if (h !== void 0) out.push(ctx.interrupt(h));
             const { [p.spec.cancel]: _c, ...left } = pending;
             pending = left;
@@ -108,30 +108,29 @@ const makeDefinitions = (Schema, Actor, Child, Timer, LAST, DAY, millisOf) => {
   });
   const tmrs = Actor.implement(T)({
     state: Schema.Struct({ endLog: Schema.Array(Schema.String) }),
-    init: () => ({ endLog: [] }),
     methods: {
       go,
       status: ({ state, serving, succeed }) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
       stopAll: ({ serving, interrupt, succeed }) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
       log: ({ state, succeed }) => [succeed(state.endLog)]
     },
-    on: { ended: { go: ({ state, input }) => ({ state: { endLog: [...state.endLog, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] } }) } }
+    on: { start: () => ({ state: { endLog: [] } }), ended: { go: ({ state, outcome }) => ({ state: { endLog: [...state.endLog, Exit.isSuccess(outcome) ? String(outcome.value) : Exit.hasInterrupts(outcome) ? "interrupted" : `error ${String(Option.getOrUndefined(Exit.findErrorOption(outcome)))}`] } }) } }
   });
   // (a program starts by a triggered request from Starter, kept in its outbox once its call answers: a restart after
   // that loses nothing)
   const Starter = Actor.define("tmrsstart", { methods: { kick: { argument: GoArg } } })
-  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, request }) => [request(Actor.idFor(T)()).go(argument).trigger()] } })
+  const starter = Actor.implement(Starter)({ methods: { kick: ({ argument, trigger }) => [trigger(Actor.idFor(T)()).go(argument)] } })
   return { tmrs, starter }
 }
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-timers-"))
 const workerOut = join(dir, "worker.mjs")
 await build({
-  stdin: { contents: `import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+  stdin: { contents: `import { Schema, Exit, Option } from "effect"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const LAST = Date.UTC(2189, 0, 1), DAY = 864e5
 const millisOf = ${millisOf.toString()}
-const { tmrs, starter } = (${makeDefinitions.toString()})(Schema, Actor, Child, Timer, LAST, DAY, millisOf)
+const { tmrs, starter } = (${makeDefinitions.toString()})(Schema, Actor, Call, Method, Timer, Exit, Option, LAST, DAY, millisOf)
 const hosted = host({ actors: [tmrs, starter] })
 export class ShemActor extends hosted.ShemActor {}
 export default hosted.worker

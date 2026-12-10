@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Http, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -15,7 +15,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 
 // ---------------------------------------------------------------- ADV72-1
-// A `Child.many` request named by its caller (`call(child, argument, { key })`, "so its outcome can be matched",
+// A `Call.many` request named by its caller (`call(child, argument, { key })`, "so its outcome can be matched",
 // node.ts `CallOptions`) keeps that key: `children.c[key]` holds it and `done.c` hears `input.key`. Every string is
 // a key (a model's tool-call id, a user's name), but the empty one is dropped as if none were given: node.ts `ops.call`
 // keeps `options.key` only when truthy, and engine.ts `outputs` keeps a `Call`'s key only when truthy, so the host
@@ -26,16 +26,16 @@ const echo72 = Fn.implement(Echo72)(({ n }) => Effect.succeed(n))
 const Keyed = Actor.define("keyed72r", { methods: { go: { argument: { key: Schema.String }, result: Schema.String } } })
 const keyed = Actor.implement(Keyed)({
   methods: {
-    go: Child.callee(Keyed.methods.go, {
-      children: { c: Child.many(Echo72) },
+    go: Method.implement(Keyed.methods.go)({
+      calls: { c: Call.many(Echo72) },
       on: {
-        start: ({ state, call }) => [call("c", { n: 1 }, { key: state.key })],
-        done: { c: ({ input, succeed }) => [succeed(input.key)] }
+        start: ({ argument: state, request }) => [request.c({ n: 1 }, { key: state.key })],
+        response: { c: ({ response, key, succeed }) => [succeed(key)] }
       }
     })
   }
 })
-const adv1 = check("ADV72-1 a Child.many request keeps the key its caller named, the empty one included", Effect.gen(function* () {
+const adv1 = check("ADV72-1 a Call.many request keeps the key its caller named, the empty one included", Effect.gen(function* () {
   const got = yield* Effect.gen(function* () {
     const c = Actor.client(Keyed)()
     return { x: yield* c.go({ key: "x" }), empty: yield* c.go({ key: "" }) }
@@ -51,10 +51,11 @@ const M72 = Actor.define("m72r", { methods: {
   vnum: { argument: { n: Schema.Number }, result: Schema.Union([Schema.Number, Schema.Void]) },
   vnull: { argument: { n: Schema.Number }, result: Schema.Union([Schema.Null, Schema.Void]) },
   total: { result: Schema.Number } } })
-const m72 = Actor.implement(M72)({ state: Schema.Number, init: () => 0, methods: {
+const m72 = Actor.implement(M72)({ state: Schema.Number, methods: {
   vnum: ({ state, argument }) => ({ state: state + argument.n }),
   vnull: ({ state, argument }) => ({ state: state + argument.n }),
-  total: ({ state, succeed }) => [succeed(state)] } })
+  total: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) } })
 const adv2 = check("ADV72-2 a method whose result has a void member ends by itself, as succeed() may be called with none", Effect.gen(function* () {
   const total = yield* Effect.gen(function* () {
     const c = Actor.client(M72)()

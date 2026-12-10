@@ -1,20 +1,20 @@
 // Adversarial compile-time checks, pass 41: type-safety holes an adversarial read found.
 // Type-only: every check is inside a function never called.
 import { Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const Price41 = Fn.define("price41", { argument: Schema.Number, result: Schema.String })
 const Host41 = Actor.define("host41", { methods: { go: {}, wait: { argument: Schema.Number, result: Schema.String } } })
 /** A Layer hosting Host41 that needs only the provider: what a host of an actor calling price41 must not be. */
 type HostedAlone41 = Layer.Layer<Actor.AvailableOf<typeof Host41>, never, ShemProvider.ShemProvider>
 /** `wait` handled by an invocation child that calls price41. */
-const waitByPrice41 = Child.callee(Host41.methods.wait, { children: { p: Child.many(Price41) }, on: { start: ({ state, call }) => [call("p", state)] } })
+const waitByPrice41 = Method.implement(Host41.methods.wait)({ calls: { p: Call.many(Price41) }, on: { start: ({ argument: state, request }) => [request.p(state)] } })
 /** An implementation whose method's invocation child calls price41. */
 const byMethod41 = Actor.implement(Host41)({ methods: { go: () => [], wait: waitByPrice41 } })
 /** An implementation whose own child calls price41 (no invocation children at all). */
 const byChild41 = Actor.implement(Host41)({
-  children: { p: Child.many(Price41) },
-  methods: { go: ({ call }) => [call("p", 1)], wait: ({ succeed }) => [succeed("x")] }
+  calls: { p: Call.many(Price41) },
+  methods: { go: ({ request }) => [request.p(1)], wait: ({ succeed }) => [succeed("x")] }
 })
 
 // 1. `Actor.AnyImplementation<D>` as an annotation or a non-generic parameter erases every request: `AllRequests`

@@ -13,24 +13,24 @@ const Till = Actor.define("till", {
   methods: { pay: { argument: { amount: Schema.Number }, result: Schema.Number, error: Schema.Literal("refused") }, total: { result: Schema.Number } }
 })
 const till = Actor.implement(Till)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     pay: ({ state, argument, succeed, fail }) => argument.amount > 100 ? [fail("refused")] : { state: state + argument.amount, do: [succeed(state + argument.amount)] },
     total: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const Stock = Actor.define("stock", {
   make: { name: Schema.String },
   methods: { take: { argument: Schema.String, result: Schema.Number, error: Schema.Literal("none") } }
 })
 const stock = Actor.implement(Stock)({
-  state: Schema.Number, init: () => 2,
-  methods: { take: ({ state, succeed, fail }) => state === 0 ? [fail("none")] : { state: state - 1, do: [succeed(state - 1)] } }
+  state: Schema.Number, methods: { take: ({ state, succeed, fail }) => state === 0 ? [fail("none")] : { state: state - 1, do: [succeed(state - 1)] } },
+  on: { start: () => ({ state: 2 }) }
 })
 const Log = Actor.define("log", { make: { name: Schema.String }, methods: { note: { argument: Schema.String, result: Schema.Number } } })
 const log = Actor.implement(Log)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { note: ({ state, argument, succeed }) => ({ state: [...state, argument], do: [succeed(state.length + 1)] }) }
+  state: Schema.Array(Schema.String), methods: { note: ({ state, argument, succeed }) => ({ state: [...state, argument], do: [succeed(state.length + 1)] }) },
+  on: { start: () => ({ state: [] }) }
 })
 
 const parts = (n: string) => ({ till: Actor.client(Till)({ name: n }), stock: Actor.client(Stock)({ name: n }) })

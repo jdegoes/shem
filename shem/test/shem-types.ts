@@ -1,7 +1,7 @@
 // Compile-time checks for the actor / function API. Each @ts-expect-error
 // must fail to compile for the reason given; `npm test` builds this file.
-import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Schema, Exit, Option } from "effect"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 import type { Out } from "../src/shem/index.js"
 
 const Clock = Actor.define("clock", { make: Schema.Null, methods: { wait: { argument: Schema.Null, result: Schema.Literal("tock") } } })
@@ -18,34 +18,32 @@ const Shop = Actor.define("shop", {
 
 export const shop = Actor.implement(Shop)({
   state: Schema.Number,
-  // @ts-expect-error the constructor input is a number
-  init: (n: string) => n.length,
   methods: {
-    quote: Child.callee(Shop.methods.quote, {
+    quote: Method.implement(Shop.methods.quote)({
       state: Schema.String,
-      init: (item) => item,
-      children: { price: Child.one(Price), wait: Child.one(Clock.methods.wait), mode: Child.modes({ idle: Schema.Struct({ since: Schema.Number }), waiting: Clock.methods.wait }) },
+      calls: { price: Call.one(Price), wait: Call.one(Clock.methods.wait) },
+      modes: { idle: Schema.Struct({ since: Schema.Number }), waiting: Clock.methods.wait },
       on: {
-        start: ({ state, call, enter }) => [
-          call("price", state),
+        start: ({ argument, request, enter }) => ({ state: argument, do: [
+          request.price(argument),
           // @ts-expect-error a function request names no actor
-          call("price", state, Actor.idFor(Clock)(null)),
-          call("wait", null, Actor.idFor(Clock)(null)),
+          request.price(argument, Actor.idFor(Clock)(null)),
+          request.wait(null, Actor.idFor(Clock)(null)),
           // @ts-expect-error a request to an actor's method names the actor
-          call("wait", null),
+          request.wait(null),
           // @ts-expect-error the actor id must be a clock's
-          call("wait", null, Actor.idFor(Other)(null)),
-          enter("mode", "idle", { since: 0 }),
-          enter("mode", "waiting", null, Actor.idFor(Clock)(null)),
+          request.wait(null, Actor.idFor(Other)(null)),
+          enter("idle", { since: 0 }),
+          enter("waiting", null, Actor.idFor(Clock)(null)),
           // @ts-expect-error a mode's argument is typed
-          enter("mode", "idle", { since: "now" })
-        ],
-        received: ({ input, emit, succeed, fail }) => [
+          enter("idle", { since: "now" })
+        ] }),
+        received: ({ element, emit, succeed, fail }) => [
           emit("an element"),
           // @ts-expect-error quote yields strings
           emit(1),
           // @ts-expect-error quote receives "more"
-          ...(input.value === "less" ? [] : []),
+          ...(element === "less" ? [] : []),
           succeed(3),
           // @ts-expect-error quote's result is a number
           succeed("three"),
@@ -53,14 +51,14 @@ export const shop = Actor.implement(Shop)({
           // @ts-expect-error quote's error is "sold out"
           fail("closed")
         ],
-        done: {
-          price: ({ input }) => (input.ok ? (input.result > 0 ? [] : []) : "error" in input ? (input.error === "unknown" ? [] : []) : []),
-          wait: ({ input }) => {
-            if (!input.ok) {
-              // the wait declares no error, so a failed outcome's error is nothing
-              const none: undefined = input.error
+        response: {
+          price: ({ response }) => (Exit.isSuccess(response) ? (response.value > 0 ? [] : []) : Exit.hasFails(response) ? (Option.getOrThrow(Exit.findErrorOption(response)) === "unknown" ? [] : []) : []),
+          wait: ({ response }) => {
+            if (!Exit.isSuccess(response)) {
+              // the wait declares no error, so a failed outcome has no error
+              const none: Option.Option<never> = Exit.findErrorOption(response)
               // @ts-expect-error ... and never a value
-              const some: string = input.error
+              const some: Option.Option<string> extends typeof none ? true : false = true
               void none, some
             }
             return []
@@ -71,22 +69,24 @@ export const shop = Actor.implement(Shop)({
     count: ({ state, succeed }) => [succeed(state)],
     // @ts-expect-error note cannot fail: it declares no error
     note: ({ fail }) => [fail("x")]
-  }
+  },
+  // @ts-expect-error the constructor input is a number
+  on: { start: ({ argument }) => ({ state: ((n: string) => n.length)(argument) }) }
 })
 
 // @ts-expect-error outputs are opaque: only the operations build them
 export const forged: Out = { _tag: "End" }
 
-const relay = Child.caller(Price, {
+const relay = Call.handled(Price, {
   uses: { caller: Fn.incoming(Shop.methods.quote) },
-  on: { done: {} }
+  on: { response: {} }
 })
 // @ts-expect-error a linked child needs `startWith`
-export const noStart = Child.callee(Shop.methods.quote, { children: { price: Child.linked(Price) } })
+export const noStart = Method.implement(Shop.methods.quote)({ calls: { price: Call.linked(Price) } })
 // @ts-expect-error property 'provides' is missing: relay uses { caller }
-export const unprovided = Child.callee(Shop.methods.quote, { children: { r: Child.linked(relay) }, startWith: { r: () => "tea" } })
-export const linkedActor = Child.callee(Shop.methods.quote, {
-  children: { w: Child.linked(Clock.methods.wait) },
+export const unprovided = Method.implement(Shop.methods.quote)({ calls: { r: Call.linked(relay) }, startWith: { r: () => "tea" } })
+export const linkedActor = Method.implement(Shop.methods.quote)({
+  calls: { w: Call.linked(Clock.methods.wait) },
   // @ts-expect-error a linked request to an actor's method starts with { to, argument }
   startWith: { w: () => null }
 })
@@ -96,16 +96,16 @@ const Counter = Actor.define("counter", { make: Schema.Struct({ start: Schema.Nu
 export const u = Actor.idFor(Counter)({ start: 1 })
 // @ts-expect-error the constructor input is { start: number }
 export const badIdFor = Actor.idFor(Counter)({ begin: 1 })
-export const maker = Child.callee(Shop.methods.count, {
-  children: { make: Child.one(Actor.create(Counter)), next: Child.one(Counter.methods.next) },
+export const maker = Method.implement(Shop.methods.count)({
+  calls: { make: Call.one(Actor.create(Counter)), next: Call.one(Counter.methods.next) },
   on: {
-    start: ({ call }) => [
-      call("make", { start: 0 }),
+    start: ({ request }) => [
+      request.make({ start: 0 }),
       // @ts-expect-error creating takes the constructor input
-      call("make", { start: "0" })
+      request.make({ start: "0" })
     ],
-    done: {
-      make: ({ input, call }) => (input.ok ? [call("next", null, input.result)] : []),
+    response: {
+      make: ({ response, request }) => (Exit.isSuccess(response) ? [request.next(null, response.value)] : []),
       next: () => []
     }
   }

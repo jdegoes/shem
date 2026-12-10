@@ -3,9 +3,9 @@
 // harness inside a function, process-wide events, HTTP ingress, workspace
 // context (AGENTS.md), and orchestrating many runs with receipts.
 import assert from "node:assert/strict"
-import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Schema, Stream, Exit } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Http, Invocation, Model, ShemProvider, Timer, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Invocation, Model, ShemProvider, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -20,7 +20,7 @@ const Approver = Actor.define("approver", {
 })
 const approver = Actor.implement(Approver)({
   methods: {
-    approve: Child.callee(Approver.methods.approve, {}),
+    approve: Method.implement(Approver.methods.approve)({}),
     rule: ({ argument, serving, succeedFor }) => Object.values(serving.approve).map((h) => succeedFor(h, argument.decision)),
     pending: ({ serving, succeed }) => [succeed(Object.keys(serving.approve).length)]
   }
@@ -43,16 +43,15 @@ const model = Model.scripted((a) => {
 const Orchestrator = Actor.define("orchestrator", { methods: { research: { argument: { topics: Schema.Array(Schema.String) }, result: Schema.Array(Schema.String) } } })
 const orchestrator = Actor.implement(Orchestrator)({
   methods: {
-    research: Child.callee(Orchestrator.methods.research, {
+    research: Method.implement(Orchestrator.methods.research)({
       state: Schema.Struct({ topics: Schema.Array(Schema.String), answers: Schema.Record(Schema.String, Schema.String) }),
-      init: ({ topics }) => ({ topics, answers: {} }),
-      children: { make: Child.many(Actor.create(Harness.Harness)), ask: Child.many(Harness.Harness.methods.prompt) },
+      calls: { make: Call.many(Actor.create(Harness.Harness)), ask: Call.many(Harness.Harness.methods.prompt) },
       on: {
-        start: ({ state, call }) => state.topics.map((t) => call("make", { instructions: "Research.", workspace: null }, { key: t })),
-        done: {
-          make: ({ input, call }) => (input.ok ? [call("ask", { text: input.key }, input.result, { key: input.key })] : []),
-          ask: ({ state, input, succeed }) => {
-            const answers = { ...state.answers, [input.key]: input.ok ? input.result.text : "failed" }
+        start: ({ argument, request }) => { const state = (({ topics }) => ({ topics, answers: {} }))(argument); const r = (state.topics.map((t) => request.make({ instructions: "Research.", workspace: null }, { key: t }))) as any; return r === undefined ? { state } : Array.isArray(r) ? { state, do: r } : r },
+        response: {
+          make: ({ response, key, request }) => (Exit.isSuccess(response) ? [request.ask({ text: key }, response.value, { key: key })] : []),
+          ask: ({ state, response, key, succeed }) => {
+            const answers = { ...state.answers, [key]: Exit.isSuccess(response) ? response.value.text : "failed" }
             const s = { ...state, answers }
             return Object.keys(answers).length === state.topics.length ? { state: s, do: [succeed(state.topics.map((t) => answers[t]!))] } : { state: s }
           }
@@ -183,16 +182,15 @@ const sideBySide = Effect.gen(function* () {
 const Cron = Actor.define("cron", { methods: { run: { argument: { every: Schema.Number, times: Schema.Number }, result: Schema.Number } } })
 const cron = Actor.implement(Cron)({
   methods: {
-    run: Child.callee(Cron.methods.run, {
+    run: Method.implement(Cron.methods.run)({
       state: Schema.Struct({ every: Schema.Number, left: Schema.Number, ran: Schema.Number }),
-      init: ({ every, times }) => ({ every, left: times, ran: 0 }),
-      children: { wait: Child.one(Timer.Sleep) },
+      calls: { wait: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, request }) => [request(Timer.Sleep)({ millis: state.every })],
-        done: {
+        start: ({ argument, request }) => { const state = (({ every, times }) => ({ every, left: times, ran: 0 }))(argument); return { state, do: [request.wait({ millis: state.every })] } },
+        response: {
           // the job runs here (a request, a trigger); then the next wait
           wait: ({ state, request, succeed }) => state.left > 1
-            ? { state: { ...state, left: state.left - 1, ran: state.ran + 1 }, do: [request(Timer.Sleep)({ millis: state.every })] }
+            ? { state: { ...state, left: state.left - 1, ran: state.ran + 1 }, do: [request.wait({ millis: state.every })] }
             : [succeed(state.ran + 1)]
         }
       }

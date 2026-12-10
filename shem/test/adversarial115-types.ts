@@ -4,7 +4,7 @@
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
 // `string` is refused where it is given, whatever else it holds; these regressions now check that refusal.)
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, ShemProvider } from "../src/shem/index.js"
+import { Actor, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 // (1: noted, not a bug under 297; decision 303's cheap fix. A method handled by an invocation child is one of the
 // actor's slots, so a pattern key of the children that covers its name is refused as decision 301 refuses a covered
@@ -18,34 +18,34 @@ const patN = <S,>(s: S): Record<number, S> => ({ 1: s })
 const either = <A, B>(a: A, b: B): A | B => [a, b][0]!
 // @ts-expect-error the method wait, handled by an invocation child, is covered by a pattern key beside it in children
 export const patternBesideMethod115 = () => Actor.implement(P115)({
-  children: patW(Child.one(F115.methods.m)),
-  methods: { go: ({ call }) => [call("wait", 1, Actor.idFor(F115)())], wait: Child.callee(P115.methods.wait, {}), 0: () => [] }
+  calls: patW(Call.one(F115.methods.m)),
+  methods: { go: ({ request }) => [request.wait(1, Actor.idFor(F115)())], wait: Method.implement(P115.methods.wait)({}), 0: () => [] }
 })
 // @ts-expect-error the method wait is covered by `string`
 export const stringBesideMethod115 = () => Actor.implement(P115)({
-  children: patS(Child.one(F115.methods.m)),
-  methods: { go: () => [], wait: Child.callee(P115.methods.wait, {}), 0: () => [] }
+  calls: patS(Call.one(F115.methods.m)),
+  methods: { go: () => [], wait: Method.implement(P115.methods.wait)({}), 0: () => [] }
 })
 // @ts-expect-error the method 0 is covered by a number index
 export const numberBesideMethod115 = () => Actor.implement(P115)({
-  children: patN(Child.one(F115.methods.m)),
-  methods: { go: () => [], wait: () => [], 0: Child.callee(P115.methods[0], {}) }
+  calls: patN(Call.one(F115.methods.m)),
+  methods: { go: () => [], wait: () => [], 0: Method.implement(P115.methods[0])({}) }
 })
 // @ts-expect-error one member of the children's union covers wait
 export const unionBesideMethod115 = () => Actor.implement(P115)({
-  children: either({ k: Child.one(F115.methods.m) }, patW(Child.one(F115.methods.m))),
-  methods: { go: () => [], wait: Child.callee(P115.methods.wait, {}), 0: () => [] }
+  calls: either({ k: Call.one(F115.methods.m) }, patW(Call.one(F115.methods.m))),
+  methods: { go: () => [], wait: Method.implement(P115.methods.wait)({}), 0: () => [] }
 })
 // (controls before decision 313, which refuses them too: a pattern that does not cover the name)
 // @ts-expect-error children: the key `w${string}` is not a string literal (decision 313)
 export const oneTurnBesidePattern115 = () => Actor.implement(P115)({
-  children: patW(Child.one(F115.methods.m)),
-  methods: { go: ({ call }) => [call("wait", 1, Actor.idFor(F115)())], wait: ({ succeed }) => [succeed("w")], 0: () => [] }
+  calls: patW(Call.one(F115.methods.m)),
+  methods: { go: ({ request }) => [request.wait(1, Actor.idFor(F115)())], wait: ({ succeed }) => [succeed("w")], 0: () => [] }
 })
 // @ts-expect-error children: the key `w${string}` is not a string literal (decision 313)
 export const uncoveredBesidePattern115 = () => Actor.implement(P115)({
-  children: patW(Child.one(F115.methods.m)),
-  methods: { go: () => [], wait: () => [], 0: Child.callee(P115.methods[0], {}) }
+  calls: patW(Call.one(F115.methods.m)),
+  methods: { go: () => [], wait: () => [], 0: Method.implement(P115.methods[0])({}) }
 })
 
 // (2: T1. "The compiler rejects: a missing `startWith` for a linked child" (the guide, Checked at compile time). Under a
@@ -62,30 +62,30 @@ const patC = <S,>(s: S): Record<`c${string}`, S> => ({ ca: s })
 const D115 = Actor.define("d115", { methods: { go: { result: Schema.String } } })
 export const linkedUnderPattern115 = () => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   // @ts-expect-error refused (decision 313): the linked child under the pattern key `c${string}` cannot have its startWith checked
-  const d115 = Actor.implement(D115)({ children: patC(Child.linked(Y115.methods.s)), startWith: {}, methods: { go: ({ succeed }) => [succeed("went")] } })
+  const d115 = Actor.implement(D115)({ calls: patC(Call.linked(Y115.methods.s)), startWith: {}, methods: { go: ({ succeed }) => [succeed("went")] } })
   return yield* Actor.client(D115)().go().pipe(Effect.provide(ShemProvider.host(d115, y115).pipe(Layer.provideMerge(ShemProvider.memory))))
 })))
 // (with the held key's entry too: the types cannot tell it is the key the record holds)
 // @ts-expect-error refused (decision 313): the linked child under the pattern key `c${string}` cannot have its startWith checked
 export const linkedUnderPatternStarted115 = () => Actor.implement(D115)({
-  children: patC(Child.linked(Y115.methods.s)),
+  calls: patC(Call.linked(Y115.methods.s)),
   startWith: { ca: () => ({ to: Actor.idFor(Y115)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("went")] }
 })
 // (a number index, `string`, and one member of a union of records)
 // @ts-expect-error refused (decision 313): the linked child under the pattern key `number`
-export const linkedUnderNumber115 = () => Actor.implement(D115)({ children: patN(Child.linked(Y115.methods.s)), methods: { go: ({ succeed }) => [succeed("went")] } })
+export const linkedUnderNumber115 = () => Actor.implement(D115)({ calls: patN(Call.linked(Y115.methods.s)), methods: { go: ({ succeed }) => [succeed("went")] } })
 // @ts-expect-error refused (decision 313): the linked child under the pattern key `string`
-export const linkedUnderString115 = () => Actor.implement(D115)({ children: patS(Child.linked(Y115.methods.s)), methods: { go: ({ succeed }) => [succeed("went")] } })
+export const linkedUnderString115 = () => Actor.implement(D115)({ calls: patS(Call.linked(Y115.methods.s)), methods: { go: ({ succeed }) => [succeed("went")] } })
 // @ts-expect-error refused (decision 313): one member of the union holds a linked child under `c${string}`
-export const linkedUnderUnion115 = () => Actor.implement(D115)({ children: either({ k: Child.one(Y115.methods.s) }, patC(Child.linked(Y115.methods.s))), methods: { go: ({ succeed }) => [succeed("went")] } })
+export const linkedUnderUnion115 = () => Actor.implement(D115)({ calls: either({ k: Call.one(Y115.methods.s) }, patC(Call.linked(Y115.methods.s))), methods: { go: ({ succeed }) => [succeed("went")] } })
 // (controls before decision 313, which refuses them too: a linked child at a literal key beside a pattern of another
 // kind; a pattern of a non-linked child)
 // @ts-expect-error children: the key `c${string}` is not a string literal (decision 313)
 export const linkedBesidePattern115 = () => Actor.implement(D115)({
-  children: Object.assign({ k: Child.linked(Y115.methods.s) }, patC(Child.one(Y115.methods.s))),
+  calls: Object.assign({ k: Call.linked(Y115.methods.s) }, patC(Call.one(Y115.methods.s))),
   startWith: { k: () => ({ to: Actor.idFor(Y115)(), argument: 1 }) },
   methods: { go: ({ succeed }) => [succeed("went")] }
 })
 // @ts-expect-error children: the key `c${string}` is not a string literal (decision 313)
-export const oneUnderPattern115 = () => Actor.implement(D115)({ children: patC(Child.one(Y115.methods.s)), methods: { go: ({ succeed }) => [succeed("went")] } })
+export const oneUnderPattern115 = () => Actor.implement(D115)({ calls: patC(Call.one(Y115.methods.s)), methods: { go: ({ succeed }) => [succeed("went")] } })

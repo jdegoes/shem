@@ -5,15 +5,15 @@
 // member shares. An actor whose child calls B's method, in either member, is hosted without B on this runner, though
 // every runner of a cluster must host the actor types its actors call; a single record is refused.)
 import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call } from "shem"
 import { host } from "./shem-cluster.js"
 
 const B106 = Actor.define("b106cluster", { methods: { o: { result: Schema.Number }, p: { result: Schema.String } } })
 const A106 = Actor.define("a106cluster", { methods: { go: { result: Schema.Number } } })
-type OneOf106<F extends Parameters<typeof Child.one>[0]> = ReturnType<typeof Child.one<F>>
+type OneOf106<F extends Parameters<typeof Call.one>[0]> = ReturnType<typeof Call.one<F>>
 
 export const unionChildrenCalled106 = (kids: { o: OneOf106<typeof B106.methods.o> } | { p: OneOf106<typeof B106.methods.p> }) => {
-  const a = Actor.implement(A106)({ children: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
+  const a = Actor.implement(A106)({ calls: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error a child calls B106, which is not hosted here
   return host({ actors: [a], sqlite: "shem106.db", runner: { port: 34106 } })
 }

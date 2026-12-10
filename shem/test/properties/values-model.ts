@@ -49,7 +49,7 @@ let Tree: any
 const tree = (Schema: any) => (Tree ??= Schema.Struct({ v: Schema.Number, kids: Schema.Array(Schema.suspend((): any => Tree)) }))
 
 /** The actor of a shape (`vl<i>`, its constructor `{ r, m }`), and the relay that triggers to it (`vlr<i>`). */
-export const makeValueActors = (Schema: any, Actor: any, Child: any, shape: Shape, schema: any) => {
+export const makeValueActors = (Schema: any, Actor: any, Call: any, Method: any, Mode: any, shape: Shape, schema: any) => {
   const i = SHAPES.indexOf(shape)
   const V = Actor.define(`vl${i}`, {
     make: { r: Schema.String, m: schema },
@@ -63,19 +63,19 @@ export const makeValueActors = (Schema: any, Actor: any, Child: any, shape: Shap
     }
   })
   const v = Actor.implement(V)({
-    state: schema, init: ({ m }: any) => m,
-    methods: {
+    state: schema, methods: {
       echo: ({ argument, succeed }: any) => [succeed(argument.v)],
       fails: ({ argument, fail }: any) => [fail(argument.v)],
       stream: ({ argument, emit, succeed }: any) => [emit(argument.v), succeed(1)],
-      take: Child.callee(V.methods.take, { on: { received: ({ input, succeed }: any) => [succeed(input?.value !== undefined || "value" in (input ?? {}) ? input.value : input)] } }),
+      take: Method.implement(V.methods.take)({ on: { received: ({ element, succeed }: any) => [succeed(element)] } }),
       keep: ({ argument }: any) => ({ state: argument.v }),
       read: ({ state, succeed }: any) => [succeed(state)]
-    }
+    },
+    on: { start: ({ argument }: any) => ({ state: argument.m }) }
   })
   const R = Actor.define(`vlr${i}`, { make: { r: Schema.String }, methods: { pass: { argument: { v: schema, m: schema } } } })
   const rel = Actor.implement(R)({
-    methods: { pass: ({ self, argument, request }: any) => [request(Actor.idFor(V)({ r: JSON.parse(String(self.key).replace(/^arg:/, "")).r, m: argument.m })).keep({ v: argument.v }).trigger()] }
+    methods: { pass: ({ self, argument, trigger }: any) => [trigger(Actor.idFor(V)({ r: JSON.parse(String(self.key).replace(/^arg:/, "")).r, m: argument.m })).keep({ v: argument.v })] }
   })
   return { V, v, R, rel }
 }

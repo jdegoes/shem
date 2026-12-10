@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -29,12 +29,10 @@ const hang1 = Fn.implement(Hang1)(({ tag }) => Effect.andThen(Effect.sync(() => 
   .pipe(Effect.onInterrupt(() => Effect.sync(() => { log1.push(`interrupted ${tag}`) }))))
 const Machine1 = Actor.define("machine61", { methods: { go: {} } })
 const machine1 = Actor.implement(Machine1)({
-  children: {
-    c: Child.one(Child.caller(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
-    m: Child.modes({ a: Hang1 })
-  },
-  on: { yielded: { c: ({ enter }) => [enter("m", "a", { tag: "a2" })] } },
-  methods: { go: ({ request, enter }) => [request(Hang1)({ tag: "c" }), enter("m", "a", { tag: "a1" })] }
+  calls: { c: Call.one(Call.handled(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })) },
+  modes: { a: Hang1 },
+  on: { emitted: { c: ({ enter }) => [enter("a", { tag: "a2" })] } },
+  methods: { go: ({ request, enter }) => [request.c({ tag: "c" }), enter("a", { tag: "a1" })] }
 })
 const adv61 = check("ADV6-1 re-entering a request mode before its request opened runs the latest Enter's request", Effect.gen(function* () {
   const c = Actor.client(Machine1)()
@@ -58,12 +56,11 @@ const Approver2 = Actor.define("approver62", { methods: {
   decide: {}, which: { result: Schema.String } } })
 const HandleArg2 = Schema.Struct({ h: Fn.incomingSchema(Approver2.methods.approve) })
 const approver2 = Actor.implement(Approver2)({
-  children: { m: Child.modes({ deciding: Child.mode({ argument: HandleArg2, state: HandleArg2, init: (a: { h: unknown }) => a,
-    on: { start: ({ state, succeedFor }: any) => [succeedFor(state.h, true)] } } as never) }) },
+  modes: { deciding: Mode.make({ argument: HandleArg2, state: HandleArg2, on: { start: ({ argument, succeedFor }: any) => ({ state: argument, do: [succeedFor(argument.h, true)] }) } } as never) },
   methods: {
-    approve: Child.callee(Approver2.methods.approve, {}),
-    decide: (({ serving, enter }: any) => Object.values(serving.approve).map((h) => enter("m", "deciding", { h }))) as never,
-    which: (({ children, succeed }: any) => [succeed(children.m?.mode ?? "none")]) as never
+    approve: Method.implement(Approver2.methods.approve)({}),
+    decide: (({ serving, enter }: any) => Object.values(serving.approve).map((h) => enter("deciding", { h }))) as never,
+    which: (({ mode, succeed }: any) => [succeed(mode?.mode ?? "none")]) as never
   }
 } as never)
 const adv62 = check("ADV6-2 succeedFor from a mode ends the invocation the actor serves", Effect.gen(function* () {
@@ -88,14 +85,11 @@ const hang3 = Fn.implement(Hang3)(() => Effect.andThen(Effect.sync(() => { log3.
 const Stopper3 = Actor.define("stopper63", { methods: { go: {}, stop: {} } })
 const HArg3 = Schema.Struct({ h: Fn.outgoingSchema(Hang3) })
 const stopper3 = Actor.implement(Stopper3)({
-  children: {
-    c: Child.one(Hang3),
-    m: Child.modes({ stopping: Child.mode({ argument: HArg3, state: HArg3, init: (a: unknown) => a,
-      on: { start: ({ state, interrupt }: any) => [interrupt(state.h)] } } as never) })
-  },
+  calls: { c: Call.one(Hang3) },
+  modes: { stopping: Mode.make({ argument: HArg3, state: HArg3, on: { start: ({ argument, interrupt }: any) => ({ state: argument, do: [interrupt(argument.h)] }) } } as never) },
   methods: {
-    go: (({ request }: any) => [request(Hang3)()]) as never,
-    stop: (({ children, enter }: any) => children.c ? [enter("m", "stopping", { h: children.c })] : []) as never
+    go: (({ request }: any) => [request.c()]) as never,
+    stop: (({ calls, enter }: any) => calls.c ? [enter("stopping", { h: calls.c })] : []) as never
   }
 } as never)
 const adv63 = check("ADV6-3 interrupt from a mode stops a request the actor made", Effect.gen(function* () {

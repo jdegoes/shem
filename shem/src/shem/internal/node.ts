@@ -68,6 +68,10 @@ export interface Def<Sp extends Spec, S extends Slots> {
   // (each a method, bivariant as `init` is: a node whose state is never, an invocation of a method taking never that
   // keeps its argument, is still a node, adversarial pass 108)
   readonly startWith?: Partial<Record<string, StartFrom<Sp["state"]>>>
+  /** (the machine layer, decision 373) the Schema of the argument a node that declares a state remembers beside it */
+  readonly remembers?: Schema.Top
+  /** (the machine layer) `startWith` reads the node's argument, not its state */
+  readonly startsFromArgument?: true
   provides?(ctx: Ctx<Sp, S>): Sp["provides"]
   decide(ctx: Ctx<Sp, S> & { readonly input: In<Sp, S> }): Sp["decision"] | undefined
   evolve?(state: Sp["state"], decision: Sp["decision"], ctx: Ctx<Sp, S>): Sp["state"]
@@ -123,7 +127,7 @@ export const isInlineMode = (d: AnyDef): boolean => inlineModes.has(d)
 type RequestInput = Definition<any> | (AnyDef & { readonly role: "request" })
 const requestOnly = (what: string, c: ChildInput): AnyDef => {
   const def = norm(c)
-  if (def.role !== "request") throw new Error(`Child.${what}: its child is a request (a function's or a method's), started with call; this is a ${def.role}, which would never start`)
+  if (def.role !== "request") throw new Error(`Call.${what}: its call is a request (a function's or a method's), started with call; this is a ${def.role}, which would never start`)
   return def
 }
 /** At most one child actor, started with `call`. */
@@ -133,7 +137,7 @@ export const one = <C extends RequestInput>(c: C): One<Norm<C>, false> => ({ kin
 // (a request only: a linked child is opened, as a request, with its parent; a mode or an invocation node is not)
 export const linked = <C extends Definition<any> | (AnyDef & { readonly role: "request" })>(c: C): One<Norm<C>, true> => {
   const def = norm(c as ChildInput)
-  if (def.role !== "request") throw new Error(`Child.linked: a linked child is a request (a function's or a method's); this is a ${def.role}`)
+  if (def.role !== "request") throw new Error(`Call.linked: a linked call is a request (a function's or a method's); this is a ${def.role}`)
   return { kind: "one", def, required: true } as never
 }
 /** Any number of child actors, keyed by invocation id. */
@@ -144,11 +148,11 @@ export const servedSlot = (def: AnyDef): Many<AnyDef> => ({ kind: "many", def })
 // (each case a mode or a request: an invocation node, entered, would serve no caller)
 // (each case under a string literal key, decision 313; not inferred from the check: cases typed as a union of records are
 // inferred whole, and checked member by member, which `NoInfer<A | B>` is not)
-export const modes = <Cs extends Record<string, Definition<any> | PureSchema | (AnyDef & { readonly role: "mode" | "request" })>>(cases: Cs & LiteralKeysOnly<NoInferU<Cs>, "Child.modes: the case", "give each mode its own key">): Modes<{ [K in keyof Cs]: Norm<Cs[K]> }> => {
-  refusePrototypeKey("Child.modes", cases)
+export const modes = <Cs extends Record<string, Definition<any> | PureSchema | (AnyDef & { readonly role: "mode" | "request" })>>(cases: Cs & LiteralKeysOnly<NoInferU<Cs>, "modes: the case", "give each mode its own key">): Modes<{ [K in keyof Cs]: Norm<Cs[K]> }> => {
+  refusePrototypeKey("modes", cases)
   for (const [k, c] of Object.entries(cases)) if (norm(c as ChildInput).role === "invocation") throw new Error(`Child.modes: the case ${k} is an invocation node; a mode is a mode or a request`)
   // (a case written as its data's Schema is that mode's state, kept as JSON: refused as a handler-written state is, decision 257)
-  for (const [k, c] of Object.entries(cases)) if (Schema.isSchema(c)) checkJson(`Child.modes: the case ${k}`, c as Schema.Top)
+  for (const [k, c] of Object.entries(cases)) if (Schema.isSchema(c)) checkJson(`modes: the case ${k}`, c as Schema.Top)
   const out: Record<string, AnyDef> = {}
   // (as own entries, `__proto__` too: an assignment would set the prototype, decision 265)
   for (const [k, c] of Object.entries(cases)) Object.defineProperty(out, k, { value: norm(c), enumerable: true, writable: true, configurable: true })
@@ -166,7 +170,7 @@ export type KeyString<K> = K extends string | number ? `${K}` : never
 export type Keyed<S> = { [K in keyof S as KeyString<K>]: S[K] }
 /** The keys of children (or modes' cases) that are not string literals: a pattern (`` `c${string}` ``,
  *  `` `${number}` ``), `string`, `string & {}`, a number (decision 313). Such keys exist only at run time, so no
- *  check can see what they hold: dynamic fan-out is `Child.many` under one literal key. */
+ *  check can see what they hold: dynamic fan-out is `Call.many` under one literal key. */
 // (each member of children typed as a union of records; records joined by `Object.assign` keep each record's keys,
 // a `string` absorbing the literals beside it)
 type NonLiteralKeys<S> = S extends unknown ? keyof { [K in keyof S as K extends string ? ({} extends Record<K, 1> ? K : never) : K]: 0 } : never
@@ -195,12 +199,12 @@ type ShowTemplate<K extends string, Acc extends string = ""> = string extends K 
 export type UsesKeys<U> = [Extract<keyof U, "__proto__">] extends [never] ? unknown
   : { readonly "uses: the key __proto__ names the record's prototype, not an entry (an object literal holds nothing under it): give it another key": never }
 /** The refusal at every site that takes children. */
-export type ChildrenKeys<S> = LiteralKeysOnly<S, "children: the key", "give each child its own key, or use Child.many for any number">
-/** A modes slot's cases, member by member: cases typed as a union of records, `Child.modes(c ? { x } : { y })`, hold
+export type ChildrenKeys<S> = LiteralKeysOnly<S, "children: the key", "give each child its own key, or use Core.many for any number">
+/** A modes slot's cases, member by member: cases typed as a union of records, `modes: c ? { x } : { y }`, hold
  *  either record's (`Cs[keyof Cs]` read only the keys every member shares, so they requested nothing, decision 291). */
 export type CaseOf<Cs> = Cs extends unknown ? Cs[keyof Cs] : never
 type SlotChild<Sl> = Sl extends One<infer C, any> ? C : Sl extends Many<infer C> ? C : Sl extends Modes<infer Cs> ? CaseOf<Cs> : never
-type ChildSpec<S, K extends keyof S> = SpecOf<SlotChild<S[K]>>
+export type ChildSpec<S, K extends keyof S> = SpecOf<SlotChild<S[K]>>
 // (a slot the children may hold, `{ ...(cond ? { g: Child.linked(G) } : {}) }`, is linked too)
 // (and each member of children typed as a union of records)
 // (and a slot typed as a union is linked if any member is: that member may be the one)
@@ -216,7 +220,7 @@ type StartsOfMembers<Sl, All = MemberArguments<Sl>> = (Sl extends One<infer C, t
 type MemberArguments<Sl> = Sl extends One<infer C, true> ? (C extends unknown ? ArgumentsOfSigs<SpecOf<C>["sig"]> : never) : never
 // (each member of a child typed as a union too, `Child.linked(c ? G : H)`)
 type StartOfMember<C, All> = C extends unknown ? (x: StartOf<SpecOf<C>["sig"], All>) => void : never
-/** Whether a slot's members, and their children, are one child (`cond ? Child.one(G) : Child.many(G)` is):
+/** Whether a slot's members, and their children, are one child (`cond ? Call.one(G) : Call.many(G)` is):
  *  one whose members differ may be either, so neither's argument is sure to fit. */
 // (a modes slot: one slot, each of its cases one child, `Child.modes({ a: c ? G : H })` not)
 type OneChild<Sl> = [Sl] extends [Modes<infer Cs>] ? ([Sl] extends [UnionToIntersection<Sl>] ? ([{ [c in keyof Cs]-?: [NonNullable<Cs[c]>] extends [UnionToIntersection<NonNullable<Cs[c]>>] ? never : c }[keyof Cs]] extends [never] ? true : false) : false)
@@ -231,12 +235,12 @@ type IsUnlinked<Sl> = Sl extends One<any, true> ? false : true
 // (over `keyof S & string`, which a union of records does not split: a key's slot is then every member's, and a
 // key whose slot differs between members, or that one member lacks, is no one child)
 // (keyed by the strings the keys name: `call("0", …)` calls the child keyed 0, as at run time)
-type CallableChildren<S> = CallableOf<Keyed<S>>
+export type CallableChildren<S> = CallableOf<Keyed<S>>
 type CallableOf<S> = { [K in keyof S & string]: S[K] extends One<infer C, false> | Many<infer C> ? (OneChild<S[K]> extends true ? (SpecOf<C>["role"] extends "request" ? K : never) : never) : never }[keyof S & string]
 type ModeChildren<S> = ModesOf<Keyed<S>>
 type ModesOf<S> = { [K in keyof S & string]: S[K] extends Modes<any> ? (OneChild<S[K]> extends true ? K : never) : never }[keyof S & string]
-type CasesOf<Sl> = Sl extends Modes<infer Cs> ? Keyed<Cs> : never
-type SureCases<Cs> = { [c in keyof Cs]-?: {} extends Pick<Cs, c> ? never : c }[keyof Cs]
+export type CasesOf<Sl> = Sl extends Modes<infer Cs> ? Keyed<Cs> : never
+export type SureCases<Cs> = { [c in keyof Cs]-?: {} extends Pick<Cs, c> ? never : c }[keyof Cs]
 
 // ---------------------------------------------------------------- what a node sees
 
@@ -352,6 +356,41 @@ type IdOfItsDefinition<N extends string, D> = unknown extends D ? unknown
 /** A request to an actor's method names its actor: `request(id).method(...)`, not `request(method)`. */
 export interface RequestedThroughId<N extends string> { readonly "a method is requested through an actor id: request(id)": N }
 
+// ---------------------------------------------------------------- the machine layer: requests by call, triggers
+
+/** The slot a machine's `modes` become (one per node; its cases are the modes). */
+export const MODES = "~modes"
+/** A machine's calls: its slots but the modes'. */
+// (member by member: calls typed as a union of records)
+export type CallsOf<S> = S extends unknown ? { readonly [K in keyof S as K extends typeof MODES ? never : K]: S[K] } : never
+/** `request.<call>(argument, to?, options?)`: start the call declared under that name; its response arrives at
+ *  `on.response.<call>`. A method's call names its actor (`to`); a `Call.many`'s takes `{ key }`. */
+export type Requests<S> = { readonly [K in CallableChildren<CallsOf<S>>]: (...args: CallArgs<ChildSpec<Keyed<CallsOf<S>>, K & keyof Keyed<CallsOf<S>>>["sig"], CallOptionsOf<Keyed<CallsOf<S>>[K & keyof Keyed<CallsOf<S>>]>>) => Out }
+// (a trigger's argument, as a request's: one fitting every member of a union signature)
+type TriggerBuild<Sg extends Signature, All = ArgumentsOfSigs<Sg>> = (...argument: [Sg] extends [UnionToIntersection<Sg>] ? ArgsAll<Sg["argument"], All> : ArgsAll<AcrossInput<Sg>, All>) => Out
+type TriggerFromDef<D> = { readonly [K in keyof MethodsOfDef<D>]: MethodsOfDef<D>[K] extends Definition<infer Sg> ? TriggerBuild<Sg, ArgumentsOf<MethodsOfDef<D>[K]>> : never }
+type TriggerFromSlots<S, N> = { readonly [Sg in DeclaredSigs<S> as Sg extends { readonly owner: infer O; readonly name: infer M extends string } ? ([N] extends [O] ? ([O] extends [N] ? M : never) : never) : never]: TriggerBuild<Sg & Signature> }
+/** A function triggered is declared under `calls` (so the actor's requirements are known); an actor's method is not. */
+type TriggerOfFunction<S, Sg extends Signature> = string extends keyof S ? NotInCalls<Sg["name"]> : Declares<S, Sg> extends true ? TriggerBuild<Sg> : NotInCalls<Sg["name"]>
+/** A function triggered that no call declares: the error names it. */
+export interface NotInCalls<N extends string> { readonly "declare this function in calls, e.g. Call.one(F)": N }
+/** `trigger(F)(argument)`, `trigger(id).method(argument)`: send without awaiting; no response comes back. */
+export interface Triggers<S> {
+  <N extends string, D>(id: ActorId<N, D> & IdOfItsDefinition<N, D>): unknown extends D ? TriggerFromSlots<S, N> : TriggerFromDef<D>
+  <Sg extends Signature>(f: Definition<Sg>): AnyMethod<Sg> extends true ? RequestedThroughId<Sg["owner"]> : TriggerOfFunction<S, Sg>
+}
+/** The `request` of a machine with these slots (runtime): a call by its name. */
+export const requestsFor = (children: Slots): Requests<any> => new Proxy({}, {
+  get: (_, k) => (typeof k === "string" && k !== MODES && Object.hasOwn(children, k) ? (argument: unknown, ...rest: unknown[]) => (ops.call as (c: string, a: unknown, ...r: unknown[]) => Out)(k, argument, ...rest) : undefined)
+}) as never
+/** The `trigger` of a machine with these slots (runtime). */
+export const triggersFor = (children: Slots): Triggers<any> => ((target: Record<string, unknown>) => {
+  const req = (requestFor(children) as unknown as (t: unknown) => unknown)(target)
+  const fire = (b: unknown) => (...a: unknown[]) => ((b as (...x: unknown[]) => { trigger: () => Out })(...a)).trigger()
+  if ("actor" in target && "key" in target) return new Proxy({}, { get: (_, m) => (typeof m === "string" ? fire((req as Record<string, unknown>)[m]) : undefined) })
+  return fire(req)
+}) as never
+
 /** The `request` of a node with these children (runtime). */
 export const requestFor = (children: Slots): RequestIn<any> => ((target: Record<string, unknown>) => {
   const find = (owner: unknown, name: string) => Object.entries(children).find(([, sl]) =>
@@ -437,7 +476,7 @@ export interface CallOptions { readonly key?: string; readonly actor?: never }
 // keyed "" and a mode by its name, so neither takes them)
 export type CallArgs<Sg extends Signature, O extends ReadonlyArray<unknown> = []> = [Sg] extends [UnionToIntersection<Sg>] ? OneCallArgs<Sg, O> : AcrossArgs<Sg, O>
 /** The options a slot's `call` takes: a key, for a `Child.many` only. */
-type CallOptionsOf<Sl> = [Sl] extends [Many<any>] ? [options?: CallOptions] : []
+export type CallOptionsOf<Sl> = [Sl] extends [Many<any>] ? [options?: CallOptions] : []
 type Intersect<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never
 type MemberInput<Sg extends Signature, All> = Voidish<All> extends true ? Sg["argument"] : TakesAny<Sg["argument"]> extends true ? unknown : Sg["argument"]
 // (each member's input boxed, `[A] & [B]`, then read: an input typed as a union, `number | undefined`, was split into
@@ -453,7 +492,7 @@ type OneCallArgs<Sg extends Signature, O extends ReadonlyArray<unknown> = []> = 
   ? (IsMethod<Sg> extends true ? [input: Sg["argument"], ...to: Target<Sg>, ...options: O] : [input?: Sg["argument"], ...options: O])   // a function taking nothing is called without it
   : [input: Sg["argument"], ...to: Target<Sg>, ...options: O]
 // (no options: `enter` takes `(child, mode, argument, to)`, and a mode's request is keyed by the mode)
-type EnterArgs<C> = [C] extends [UnionToIntersection<C>]
+export type EnterArgs<C> = [C] extends [UnionToIntersection<C>]
   ? (SpecOf<C>["role"] extends "request" ? CallArgs<SpecOf<C>["sig"]> : ModeArgs<SpecOf<C>["sig"]["argument"]>)
   : AcrossArgs<SpecOf<C>["sig"]>
 /** A mode's argument; one that takes nothing may be left out. */

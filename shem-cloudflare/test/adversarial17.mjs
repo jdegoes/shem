@@ -12,8 +12,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV17-CF1: two definitions of one function name, both implemented and merged into the functions'
 // Layer (the types see both; the merge keeps the last): an actor requesting the first is answered by
@@ -26,9 +26,9 @@ const impl2 = Fn.implement(T2)((s) => Effect.succeed("twin2 answered " + s))
 const Asker = Actor.define("asker17cf", { make: { run: Schema.String }, methods: { ask: { argument: Schema.String, result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    ask: Child.callee(Asker.methods.ask, {
-      children: { f: Child.one(T1) },
-      on: { start: ({ state, call }) => [call("f", state)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "not ok")] } }
+    ask: Method.implement(Asker.methods.ask)({
+      calls: { f: Call.one(T1) },
+      on: { start: ({ argument: state, request }) => [request.f(state)], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "not ok")] } }
     })
   }
 })

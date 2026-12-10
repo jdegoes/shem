@@ -57,7 +57,7 @@ among `actors`, since every actor type lives in this Worker's one
 namespace.
 
 :::caution[Calls the types cannot see]
-A call an actor triggers (`.trigger()`) leaves no trace in its types, and
+A call an actor triggers (`trigger(id).m(…)`) leaves no trace in its types, and
 neither does a harness's workspace. Host the actor types such calls reach
 yourself: `Workspace.files` beside a harness whose instances have a
 workspace.

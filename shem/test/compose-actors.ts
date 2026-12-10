@@ -6,7 +6,7 @@
 // error and on interruption, and by the state each leaves behind.
 import assert from "node:assert/strict"
 import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -19,12 +19,12 @@ const Counter = Actor.define("counter", {
   }
 })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     add: ({ state, argument, succeed, fail }) => argument.n > 100 ? [fail("too big")] : { state: state + argument.n, do: [succeed(state + argument.n)] },
     get: ({ state, succeed }) => [succeed(state)],
-    hang: Child.callee(Counter.methods.hang, { on: { start: () => [] } })
-  }
+    hang: Method.implement(Counter.methods.hang)({ on: { start: () => [] } })
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const a = Actor.idFor(Counter)({ name: "a" })
 const b = Actor.idFor(Counter)({ name: "b" })

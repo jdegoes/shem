@@ -2,7 +2,7 @@
 // Type-only: every check is inside a function never called. A line marked "rejects a correct program" must
 // compile once the hole is closed; each `@ts-expect-error` must be used once it is.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method, Mode } from "../src/shem/index.js"
 
 // 1. A `stopping` turn of a request or mode node is offered `emit`, `succeed` and `fail` (`StoppingHandler` omits only
 //    `call`, `enter`, `interrupt` and `request`), but the engine drops them there silently: `remove` runs only the
@@ -15,24 +15,23 @@ const Host76 = Actor.define("host76", { methods: { go: { argument: { q: Schema.S
 export const stoppingEmitDropped76 = () =>
   Actor.implement(Host76)({
     methods: {
-      go: Child.callee(Host76.methods.go, {
-        children: {
-          w: Child.one(Child.caller(Watch76, {
+      go: Method.implement(Host76.methods.go)({
+        calls: { w: Call.one(Call.handled(Watch76, {
             emit: Schema.String,
             on: {
-              stopping: (ctx) => [
+              stop: (ctx) => [
                 // @ts-expect-error a request's stopping turn cannot yield to its parent: the element is dropped
                 ctx.emit("last words")
               ]
             }
-          })),
-          m: Child.modes({
+          })) },
+  modes: {
             idle: Schema.Null,
-            busy: Child.mode({
+            busy: Mode.make({
               result: Schema.Number,
               emit: Schema.String,
               on: {
-                stopping: (ctx) => [
+                stop: (ctx) => [
                   // @ts-expect-error a mode's stopping turn cannot yield to its parent: the element is dropped
                   ctx.emit("bye"),
                   // (it may end itself with a result: its parent hears it in `done`, decision 259)
@@ -40,9 +39,8 @@ export const stoppingEmitDropped76 = () =>
                 ]
               }
             })
-          })
-        },
-        on: { start: ({ call, state }) => [call("w", state)] }
+          },
+        on: { start: ({ request, argument: state }) => [request.w(state)] }
       })
     }
   })

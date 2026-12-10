@@ -2,7 +2,7 @@
 // Type-only: every check is inside a function never called. A plain line that errors is a correct
 // program the types reject.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 
 // (1: children typed by a template-literal pattern (`Record<`p${number}`, …>`, its names partly known, and not
 // refused as `Record<string, Slot>` is) end as their own key at run time: child "p1" ending runs `done.p1` with its
@@ -13,9 +13,9 @@ import { Actor, Child, Fn } from "../src/shem/index.js"
 export const patternKeys104 = () => {
   const Ticks = Fn.define("ticks104a", { argument: Schema.Number, yields: Schema.String, result: Schema.Number })
   const A = Actor.define("a104a", { methods: { go: { result: Schema.Number } } })
-  const kids: Record<`p${number}`, ReturnType<typeof Child.many<typeof Ticks>>> = { p1: Child.many(Ticks) }
+  const kids: Record<`p${number}`, ReturnType<typeof Call.many<typeof Ticks>>> = { p1: Call.many(Ticks) }
   // @ts-expect-error children: the key `p${number}` is not a string literal (decision 313)
-  return Actor.implement(A)({ children: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
+  return Actor.implement(A)({ calls: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
 }
 
 // (2: a child keyed by a numeric constant or a numeric enum's member (`[k]`, `[N.P]`) is the slot "0" at run time,
@@ -31,13 +31,13 @@ export const numericKeys104 = () => {
   const A = Actor.define("a104b", { methods: { go: { result: Schema.Number } } })
   const k = 0
   // @ts-expect-error children: the key 0 is not a string literal
-  const byConstant = Actor.implement(A)({ children: { [k]: Child.one(Price) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  const byConstant = Actor.implement(A)({ calls: { [k]: Call.one(Price) }, methods: { go: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error children: the key 0 is not a string literal
-  const byEnum = Actor.implement(A)({ children: { [N104.Price]: Child.one(Price), [N104.Ticks]: Child.one(Ticks) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  const byEnum = Actor.implement(A)({ calls: { [N104.Price]: Call.one(Price), [N104.Ticks]: Call.one(Ticks) }, methods: { go: ({ succeed }) => [succeed(1)] } })
   const inInvocation = Actor.implement(A)({
     methods: {
       // @ts-expect-error children: the key 0 is not a string literal
-      go: Child.callee(A.methods.go, { children: { [N104.Price]: Child.one(Price) } })
+      go: Method.implement(A.methods.go)({ calls: { [N104.Price]: Call.one(Price) } })
     }
   })
   return [byConstant, byEnum, inInvocation]

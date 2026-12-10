@@ -7,7 +7,7 @@
 import assert from "node:assert/strict"
 import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, Fn, ShemProvider, Timer } from "shem"
+import { Actor, Fn, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -19,29 +19,30 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 
 const Note = Actor.define("adv126cnote", { make: { r: Schema.String }, methods: { note: { argument: { n: Schema.Number } }, get: { result: Schema.Number }, count: { result: Schema.Number } } })
 const note = Actor.implement(Note)({
-  state: Schema.Struct({ sum: Schema.Number, count: Schema.Number }), init: () => ({ sum: 0, count: 0 }),
+  state: Schema.Struct({ sum: Schema.Number, count: Schema.Number }), 
   methods: {
     note: ({ state, argument }) => ({ state: { sum: state.sum + argument.n, count: state.count + 1 } }),
     get: ({ state, succeed }) => [succeed(state.sum)],
     count: ({ state, succeed }) => [succeed(state.count)]
-  }
+  },
+  on: { start: () => ({ state: { sum: 0, count: 0 } }) }
 })
 const Quick = Fn.define("adv126c.quick", { result: Schema.Number })
 const quick = Fn.implement(Quick)(() => Effect.succeed(5))
 const Poker = Actor.define("adv126cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } }, nap: { argument: { n: Schema.Number } }, fn: {} } })
 const poker = Actor.implement(Poker)({
   methods: {
-    poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()],
+    poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })],
     // (a timer to itself, then the note: the timer's persisted copy is the refused send)
-    nap: Child.callee(Poker.methods.nap, {
-      state: Schema.Number, init: ({ n }) => n,
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call }) => [call("t", { millis: 200 })], done: { t: ({ state, request, succeed }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: state }).trigger(), succeed()] } }
+    nap: Method.implement(Poker.methods.nap)({
+      state: Schema.Number, 
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument, request }) => { const state = (({ n }) => n)(argument); return { state, do: [request.t({ millis: 200 })] } }, response: { t: ({ state, request, succeed, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: state }), succeed()] } }
     }),
     // (a function call, then the note: the call's `Run` is the refused send)
-    fn: Child.callee(Poker.methods.fn, {
-      children: { q: Child.one(Quick) },
-      on: { start: ({ call }) => [call("q", undefined)], done: { q: ({ input, request, succeed }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: input.ok ? input.result + 2 : -100 }).trigger(), succeed()] } }
+    fn: Method.implement(Poker.methods.fn)({
+      calls: { q: Call.one(Quick) },
+      on: { start: ({ request }) => [request.q(undefined)], response: { q: ({ response, request, succeed, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: Exit.isSuccess(response) ? response.value + 2 : -100 }), succeed()] } }
     })
   }
 })

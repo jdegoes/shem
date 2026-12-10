@@ -4,7 +4,7 @@
 // unused); each line marked "rejects a correct program" once failed to
 // compile. Type-only: every check is inside a function never called.
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Harness, Http, Invocation, Mcp, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Invocation, Mcp, ShemProvider, Call, Method } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
 
 const Price = Fn.define("price", { argument: { item: Schema.String }, result: Schema.Number })
@@ -36,9 +36,9 @@ export const unionOfActors = () => {
 const Tree = Actor.define("tree", { methods: { grow: {} } })
 const tree = Actor.implement(Tree)({
   methods: {
-    grow: Child.callee(Tree.methods.grow, {
-      children: { self: Child.one(Actor.create(Tree)), leaf: Child.one(Actor.create(A)) },
-      on: { start: ({ call }) => [call("self", undefined), call("leaf", undefined)], done: { self: () => [], leaf: ({ succeed }) => [succeed()] } }
+    grow: Method.implement(Tree.methods.grow)({
+      calls: { self: Call.one(Actor.create(Tree)), leaf: Call.one(Actor.create(A)) },
+      on: { start: ({ request }) => [request.self(undefined), request.leaf(undefined)], response: { self: () => [], leaf: ({ succeed }) => [succeed()] } }
     })
   }
 })
@@ -51,10 +51,10 @@ export const selfCreating = () => {
 // 3. Requests by name through a method's definition name no actor.
 const Waiter = Actor.define("waiter", { methods: { go: {} } })
 export const unaddressed = () => Actor.implement(Waiter)({
-  children: { w: Child.one(Clock.methods.wait) },
+  calls: { w: Call.one(Clock.methods.wait) },
   methods: {
     // @ts-expect-error a request to an actor's method names the actor (request(Clock.methods.wait) has no id)
-    go: ({ request }) => [request(Clock.methods.wait)()]
+    go: ({ request }) => [request.w()]
   }
 })
 

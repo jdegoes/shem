@@ -12,7 +12,7 @@ import { join } from "node:path"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, Http, Invocation, ShemProvider } from "shem"
+import { Actor, Http, Invocation, ShemProvider, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -44,7 +44,8 @@ const post = (port: number, target: string) => raw(port, `POST ${target} HTTP/1.
 // the fix (`http://<host><path>`), and behind any other server (`Http.handler` over a full URL), the same target
 // reaches the method.
 const Box = Actor.define("adv67box", { methods: { get: { result: Schema.Number } } })
-const box = Actor.implement(Box)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }: any) => [succeed(state)] } } as never)
+const box = Actor.implement(Box)({ state: Schema.Number, methods: { get: ({ state, succeed }: any) => [succeed(state)] },
+  on: { start: () => ({ state: 7 }) } } as never)
 const adv1 = check("ADV67-1 a path with an empty first segment is routed as Http.handler routes it", Effect.scoped(Effect.gen(function* () {
   const http = base + 1
   yield* Layer.build(ShemCluster.host({ actors: [box as never], sqlite: join(dir, "adv1.db"), runner: { port: base }, http: { port: http } }) as never)
@@ -67,9 +68,8 @@ const adv1 = check("ADV67-1 a path with an empty first segment is routed as Http
 const Sum = Actor.define("adv67sum", { methods: { feed: { receives: Schema.Number, result: Schema.Number } } })
 const sum = Actor.implement(Sum)({
   methods: {
-    feed: Child.callee(Sum.methods.feed, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, succeed }: any) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
+    feed: Method.implement(Sum.methods.feed)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }: any) => element === 0 ? [succeed(state)] : { state: state + element } }
     } as never)
   }
 } as never)

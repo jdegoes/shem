@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Http, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Model, ShemProvider, Call, Method } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
 
 let failed = false
@@ -27,7 +27,8 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // `provider.start` fails: 404 "no such actor". The Cloudflare Worker and the
 // Golem router (no such condition) reach the actor.
 const FnActor = Actor.define("fn", { make: { name: Schema.String }, methods: { name: { result: Schema.String } } })
-const fnActor = Actor.implement(FnActor)({ state: Schema.String, init: ({ name }) => name, methods: { name: ({ state, succeed }) => [succeed(state)] } })
+const fnActor = Actor.implement(FnActor)({ state: Schema.String, methods: { name: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { name } }) => ({ state: name }) } })
 const adv211 = check("ADV21-1 an actor named fn whose key holds / is reached through Http.provider and Cli (Http.handler reads the ~ form)", Effect.gen(function* () {
   const env = ShemProvider.host(fnActor).pipe(Layer.provideMerge(ShemProvider.memory))
   const handle = yield* Effect.provide(Http.handler(FnActor), yield* Layer.build(env))
@@ -60,7 +61,7 @@ const adv212 = check("ADV21-2 two children awaiting one name with different sign
   const refused = (id: string) => {
     const A = Fn.define("same212", { argument: argOf(id, "n"), result: Schema.Number })
     const B = Fn.define("same212", { argument: argOf(id, "s"), result: Schema.Number })
-    try { Actor.implement(Root2)({ methods: { go: Child.callee(Root2.methods.go, { children: { a: Child.one(A), b: Child.many(B) } }), again: () => [] } }); return false }
+    try { Actor.implement(Root2)({ methods: { go: Method.implement(Root2.methods.go)({ calls: { a: Call.one(A), b: Call.many(B) } }), again: () => [] } }); return false }
     catch { return true }
   }
   assert.ok(refused("Arg212"), "(control) not refused with identifier Arg212")

@@ -2,8 +2,8 @@
  * Adversarial checks, pass 119 (runtime). Prints `ok - <name>` or `not ok - <name>` per check; any failure exits
  * non-zero. Public API only (decision 297).
  */
-import { Effect, Schema } from "effect"
-import { Actor, Child, Fn, TestRuntime } from "../src/shem/index.js"
+import { Effect, Schema, Exit } from "effect"
+import { Actor, Fn, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void> | void) => Promise.resolve().then(body).then(
@@ -37,9 +37,9 @@ const F3 = Fn.define("adv119f", { argument: Schema.Number, result: Schema.String
 const S = Actor.define("adv119s", { methods: { go: { result: Schema.String } } })
 const s = Actor.implement(S)({
   methods: {
-    go: Child.callee(S.methods.go, {
-      children: { f: Child.one(F1) },
-      on: { start: ({ call }) => [call("f", 1)], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+    go: Method.implement(S.methods.go)({
+      calls: { f: Call.one(F1) },
+      on: { start: ({ request }) => [request.f(1)], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
     })
   }
 })

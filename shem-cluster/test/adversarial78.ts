@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, ShemProvider } from "shem"
+import { Actor, ShemProvider, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -24,7 +24,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const Stuck = Actor.define("adv78cstuck", { methods: { go: { result: Schema.Int }, kill: { result: Schema.Number } } })
 const stuck = Actor.implement(Stuck)({
   methods: {
-    go: Child.callee(Stuck.methods.go, { on: { stopping: ({ succeed }: any) => [succeed(1.5)] } } as never),
+    go: Method.implement(Stuck.methods.go)({ on: { stop: ({ succeed }: any) => [succeed(1.5)] } } as never),
     kill: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h: any) => interrupt(h)), succeed(Object.keys(serving.go).length)]
   }
 } as never)

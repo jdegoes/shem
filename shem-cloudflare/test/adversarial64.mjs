@@ -20,9 +20,9 @@ import { host } from "./shem-cloudflare.js"
 const Spin = Actor.define("spin64cf", { make: { cap: Schema.Number }, methods: { kick: {}, stop: {}, count: { result: Schema.Number } } })
 const spin = Actor.implement(Spin)({
   state: Schema.Struct({ n: Schema.Number, cap: Schema.Number, stopped: Schema.Boolean }),
-  init: ({ cap }) => ({ n: 0, cap, stopped: false }),
+  on: { start: ({ argument: { cap } }) => ({ state: { n: 0, cap, stopped: false } }) },
   methods: {
-    kick: ({ state, request, self, succeed }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), request(self).kick().trigger()] }),
+    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger(self).kick()] }),
     stop: ({ state, succeed }) => ({ state: { ...state, stopped: true }, do: [succeed()] }),
     count: ({ state, succeed }) => [succeed(state.n)]
   }

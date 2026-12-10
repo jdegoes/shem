@@ -27,8 +27,8 @@ An invocation has:
 - exactly one end: a **result**, an **error**, or an **interruption**.
 
 The two sides are the **caller** and the **callee**. In a handler, the
-`caller` field is the handle on the caller (an invocation's) and `callee`
-the handle on the callee (a request's). The signature in the
+`caller` field is the handle on the caller (a method's machine's) and
+`callee` the handle on the callee (a handled call's). The signature in the
 definition gives the Schema of each part. **Call** and **invoke** name the
 act; the invocation is the thing from start to end.
 
@@ -39,13 +39,17 @@ gives the error, and interruption means it was stopped before either. A
 signature without `error` cannot fail, so its only ends are a result and an
 interruption.
 
-Inside an actor, the end of a request arrives as an **outcome**:
+Inside an actor, the end of a call arrives at `on.response.<call>` as a
+**response**, Effect's `Exit`:
 
-| Outcome | Meaning |
+| Response | Test |
 | --- | --- |
-| `{ ok: true, result }` | It succeeded |
-| `{ ok: false, error }` | It failed with its declared error |
-| `{ ok: false, interrupted: true }` | It was interrupted |
+| success | `Exit.isSuccess(response)`, then `response.value` |
+| failure, with its declared error | `Exit.findErrorOption(response)` |
+| interruption | `Exit.hasInterrupts(response)` |
+
+An invocation the actor serves that ends in a way it did not make
+arrives at `on.ended.<method>` as an `outcome`, an `Exit` too.
 
 A crashed implementation is reported as a defect, and its call ends as
 interrupted. So does a handler that throws.
@@ -67,7 +71,7 @@ yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]),
   Fn.client(Sum)()))                                // 3
 ```
 
-Actor methods stream the same way. An invocation child yields with `emit`,
+Actor methods stream the same way. A method's machine yields with `emit`,
 which sends what its signature `yields`, and hears its caller's elements
 in its `received` handler.
 
@@ -80,11 +84,12 @@ keyed by invocation id. With a handle, a later turn, or another method,
 can stream to the invocation or end it: `emitFor(h, v)`,
 `succeedFor(h, v)`, `failFor(h, e)` or `interrupt(h)`. When one ends
 in a way the actor did not make (not by its own `succeedFor`, `failFor`
-or `interrupt`), because its invocation child ended it or its caller
-interrupted it, the actor hears `ended`.
+or `interrupt`), because its method's machine ended it or its caller
+interrupted it, the actor hears `ended`, with the `outcome`, an `Exit`.
 
-An invocation stays open past its first turn when an invocation child
-handles it, or when a one-turn method parks it with `park()`; see
+An invocation stays open past its first turn when a method's machine
+(`Method.implement`) handles it, or when a one-turn method parks it with
+`park()`; see
 [Implementations](/docs/concepts/implementations/#parking). A handle kept
 in state takes its Schema from its method, `Fn.incomingSchema(D.methods.m)`,
 so `succeedFor` checks the result against that method.

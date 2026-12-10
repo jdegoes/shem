@@ -7,7 +7,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Budget, Child, Fn, Harness, Http, Mcp, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Budget, Fn, Harness, Http, Mcp, Model, ShemProvider, Mode } from "../src/shem/index.js"
 import { checkJson } from "../src/shem/internal/json.js"
 
 let failed = false
@@ -41,15 +41,15 @@ const adv1 = Effect.gen(function* () {
 }) as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV102-2
-// `Child.mode({ argument })` takes the Schema of what `enter` passes the mode, but node.ts `make` checks only a node's
+// `Mode.make({ argument })` takes the Schema of what `enter` passes the mode, but node.ts `make` checks only a node's
 // inline result, error and emit with checkJson (decisions 257, 276); the argument falls into the rest unchecked, where
 // every other part a Schema is given at is refused when checkJson refuses it (the checkjson-sites property). (No value
 // is garbled today: the argument is read nowhere at run time; refusing it keeps the rule whole.)
 const adv2 = Effect.sync(() => {
   const refused = Schema.Union([Schema.Null, Schema.Undefined, Schema.Unknown])
   assert.ok(refusal(() => checkJson("control", refused)) !== undefined, "the control: checkJson refuses it")
-  assert.ok(refusal(() => Child.mode({ result: refused as never })) !== undefined, "the control: a mode's result is refused")
-  assert.ok(refusal(() => Child.mode({ argument: refused as never })) !== undefined, "Child.mode accepted an argument Schema checkJson refuses")
+  assert.ok(refusal(() => Mode.make({ result: refused as never })) !== undefined, "the control: a mode's result is refused")
+  assert.ok(refusal(() => Mode.make({ argument: refused as never })) !== undefined, "Mode.make accepted an argument Schema checkJson refuses")
 })
 
 // ---------------------------------------------------------------- ADV102-3
@@ -151,7 +151,8 @@ const adv7 = Effect.gen(function* () {
 // so no delay). A time that is no time should be refused, as a sleep of NaN is defined (decision 191) and a date past
 // 2189 never fires (the guide); here the call triggered at a time happened (the options property).
 const Ticks = Actor.define("adv102ticks", { methods: { tick: {}, count: { result: Schema.Number } } })
-const ticks = Actor.implement(Ticks)({ state: Schema.Number, init: () => 0, methods: { tick: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
+const ticks = Actor.implement(Ticks)({ state: Schema.Number, methods: { tick: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) } })
 const adv8 = Effect.gen(function* () {
   const t = Actor.client(Ticks)()
   const sent = yield* Effect.exit(t.tick.triggerAt(new Date(Number.NaN)))
@@ -162,7 +163,7 @@ const adv8 = Effect.gen(function* () {
 
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV102-1 checkJson accepts a union of structs holding Schema.Json (and Mcp.tools' import of an anyOf of object shapes), whose values are plain JSON", adv1)
-  yield* check("ADV102-2 Child.mode refuses an argument Schema checkJson refuses, as every other site does", adv2)
+  yield* check("ADV102-2 Mode.make refuses an argument Schema checkJson refuses, as every other site does", adv2)
   yield* check("ADV102-3 Fn.client of a local implementation makes a result its Schema refuses a defect, as every other path does", adv3)
   yield* check("ADV102-4 a name holding a lone surrogate (no URL spelling) is refused by define, or reached through Http.provider", adv4)
   yield* check("ADV102-5 Http.mounted refuses a prefix with an encoded dot segment, or can be reached under it", adv5)

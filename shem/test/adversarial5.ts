@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Option, Schema } from "effect"
-import { Actor, Budget, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Budget, Fn, ShemProvider, Call } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -30,15 +30,13 @@ const hang1 = Fn.implement(Hang1)(({ tag }) => Effect.andThen(Effect.sync(() => 
   .pipe(Effect.onInterrupt(() => Effect.sync(() => { log1.push(`interrupted ${tag}`) }))))
 const Machine1 = Actor.define("machine51", { methods: { go: {}, which: { result: Schema.String } } })
 const machine1 = Actor.implement(Machine1)({
-  children: {
-    c: Child.one(Child.caller(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })),
-    m: Child.modes({ a: Hang1, b: Hang1 })
-  },
-  on: { yielded: { c: ({ enter }) => [enter("m", "b", { tag: "b" })] } },
+  calls: { c: Call.one(Call.handled(Hang1, { emit: Schema.String, on: { start: ({ emit }) => [emit("ready")] } })) },
+  modes: { a: Hang1, b: Hang1 },
+  on: { emitted: { c: ({ enter }) => [enter("b", { tag: "b" })] } },
   methods: {
     // c is opened first; its start emits, and the actor enters b (after a)
-    go: ({ request, enter }) => [request(Hang1)({ tag: "c" }), enter("m", "a", { tag: "a" })],
-    which: ({ children, succeed }) => [succeed(children.m?.mode ?? "none")]
+    go: ({ request, enter }) => [request.c({ tag: "c" }), enter("a", { tag: "a" })],
+    which: ({ calls, mode, succeed }) => [succeed(mode?.mode ?? "none")]
   }
 })
 const adv51 = check("ADV5-1 of two request modes, the one entered last is the mode", Effect.gen(function* () {
@@ -59,6 +57,9 @@ const adv51 = check("ADV5-1 of two request modes, the one entered last is the mo
 // opening: the root never starts. Its one-turn methods then run no handler:
 // `get` ends interrupted ("did not end its invocation") and `bump` (no
 // result) answers success without changing anything.
+// Since decision 373 an actor's first state is worked out from its `on.start` when it is created, so a first state
+// that does not encode refuses the creation (decision 212); the check is that a linked child changes nothing: refused
+// alike, with it or without it.
 const Hang2 = Fn.define("hang52", {})
 const hang2 = Fn.implement(Hang2)(() => Effect.never)
 const methods2 = {
@@ -67,26 +68,25 @@ const methods2 = {
 }
 const Plain2 = Actor.define("plain52", { methods: { get: { result: Schema.Number }, bump: {} } })
 const plain2 = Actor.implement(Plain2)({
-  state: Schema.Int, init: () => 1,
-  on: { start: ({ state }) => ({ state: state + 0.5 }) },      // 1.5 is not an Int: the start crashes
+  state: Schema.Int, on: { start: () => ({ state: 1.5 }) },      // 1.5 is not an Int: the start crashes
   methods: methods2 as never
 })
 const Linked2 = Actor.define("linked52", { methods: { get: { result: Schema.Number }, bump: {} } })
 const linked2 = Actor.implement(Linked2)({
-  state: Schema.Int, init: () => 1,
-  children: { h: Child.linked(Hang2) },
+  state: Schema.Int, calls: { h: Call.linked(Hang2) },
   startWith: { h: () => undefined },
-  on: { start: ({ state }) => ({ state: state + 0.5 }) },      // the same crash, with a linked child
+  on: { start: () => ({ state: 1.5 }) },      // the same crash, with a linked child
   methods: methods2 as never
 })
-const adv52 = check("ADV5-2 an actor with a linked child whose start crashed begins without it", Effect.gen(function* () {
+const adv52 = check("ADV5-2 an actor whose first state does not encode is refused alike with a linked child and without one", Effect.gen(function* () {
   const p = Actor.client(Plain2)()
-  yield* p.bump()
-  assert.equal(yield* p.get(), 11, "without a linked child, the actor begins without its start")
+  const pBumped = yield* Effect.exit(p.bump())
+  const pGot = yield* Effect.exit(p.get())
+  assert.ok(Exit.isFailure(pBumped) && Exit.isFailure(pGot), `without a linked child: bump answered ${String(pBumped)}, then get answered ${String(pGot)}`)
   const l = Actor.client(Linked2)()
   const bumped = yield* Effect.exit(l.bump())
   const got = yield* Effect.exit(l.get())
-  assert.ok(Exit.isSuccess(got) && got.value === 11, `with a linked child: bump answered ${String(bumped)}, then get answered ${String(got)}`)
+  assert.ok(Exit.isFailure(bumped) && Exit.isFailure(got), `with a linked child: bump answered ${String(bumped)}, then get answered ${String(got)}`)
 }).pipe(Effect.provide(Layer.mergeAll(ShemProvider.host(plain2), ShemProvider.host(linked2)).pipe(Layer.provideMerge(hang2), Layer.provideMerge(ShemProvider.memory)))))
 
 // ---------------------------------------------------------------- ADV5-3
@@ -112,10 +112,10 @@ const adv53 = check("ADV5-3 a memory budget stays a limit after a spend of NaN o
 // the state Schema does not admit: the first turn crashed.
 const Maybe = Actor.define("maybe5", { methods: { get: { result: Schema.String } } })
 const maybe = Actor.implement(Maybe)({
-  state: Schema.UndefinedOr(Schema.Number), init: () => undefined,
-  methods: { get: ({ state, succeed }) => [succeed(state === undefined ? "undefined" : String(state))] }
+  state: Schema.UndefinedOr(Schema.Number), methods: { get: ({ state, succeed }) => [succeed(state === undefined ? "undefined" : String(state))] },
+  on: { start: () => ({ state: undefined }) }
 })
-const adv54 = check("ADV5-4 an init's undefined is the state, not null", Effect.gen(function* () {
+const adv54 = check("ADV5-4 a start's undefined is the state, not null", Effect.gen(function* () {
   const exit = yield* Effect.exit(Actor.client(Maybe)().get())
   assert.ok(Exit.isSuccess(exit) && exit.value === "undefined", `get: ${String(exit)}`)
 }).pipe(Effect.provide(ShemProvider.host(maybe).pipe(Layer.provideMerge(ShemProvider.memory)))))

@@ -4,7 +4,7 @@
 // (1: `Actor.tool`'s one signature, decision 265, infers its options from one member of a union; 2: `UsesOf` drops a
 // child's need when the node's `uses` is keyed by an index signature)
 import { Layer, Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 
 const Approver83 = Actor.define("approver83", { methods: { approve: { argument: { what: Schema.String }, result: Schema.Boolean } } })
 type Approver83Id = Actor.Id<"approver83", typeof Approver83>
@@ -74,9 +74,9 @@ export const noOptions83 = () => {
 const F83 = Fn.define("f83", { argument: { n: Schema.Number }, result: Schema.Number })
 const Go83 = Actor.define("go83", { methods: { go: { result: Schema.Number } } })
 declare const exact83: Fn.Token<"a">
-const requiresExact83 = Child.caller(F83, { uses: { cfg: exact83 }, on: { start: () => [] } })
+const requiresExact83 = Call.handled(F83, { uses: { cfg: exact83 }, on: { start: () => [] } })
 export const recordUses83 = (uses: Record<string, Fn.Token<string>>) => {
-  const go = Child.callee(Go83.methods.go, { uses, children: { m: Child.one(requiresExact83) }, on: { start: ({ succeed }) => [succeed(1)] } })
+  const go = Method.implement(Go83.methods.go)({ uses, calls: { m: Call.one(requiresExact83) }, on: { start: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error the child needs cfg to be "a": the string "x" provided reaches it
   Actor.implement(Go83)({ provides: () => ({ cfg: "x" }), methods: { go } })
   // (what fits both builds)
@@ -84,8 +84,8 @@ export const recordUses83 = (uses: Record<string, Fn.Token<string>>) => {
 }
 // the same through a node in between: its parent must give the child's "a"
 export const recordUsesBetween83 = (uses: Record<string, Fn.Token<string>>) => {
-  const mid = Child.caller(F83, { uses, children: { r: Child.one(requiresExact83) }, on: { start: () => [] } })
+  const mid = Call.handled(F83, { uses, calls: { r: Call.one(requiresExact83) }, on: { start: () => [] } })
   // @ts-expect-error the grandchild needs cfg to be "a"
-  Child.callee(Go83.methods.go, { children: { m: Child.one(mid) }, provides: () => ({ cfg: "x" }), on: { start: ({ succeed }) => [succeed(1)] } })
-  return Child.callee(Go83.methods.go, { children: { m: Child.one(mid) }, provides: () => ({ cfg: "a" as const }), on: { start: ({ succeed }) => [succeed(1)] } })
+  Method.implement(Go83.methods.go)({ calls: { m: Call.one(mid) }, provides: () => ({ cfg: "x" }), on: { start: ({ succeed }) => [succeed(1)] } })
+  return Method.implement(Go83.methods.go)({ calls: { m: Call.one(mid) }, provides: () => ({ cfg: "a" as const }), on: { start: ({ succeed }) => [succeed(1)] } })
 }

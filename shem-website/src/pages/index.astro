@@ -30,18 +30,18 @@ export const Counter = Actor.define("counter", {
 })`
 
 const implement = `import { Effect, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Actor, Fn, Method } from "shem"
 import { Counter, Price } from "./define.js"
 
 // pure: a turn returns the next state and what to do
 export const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
+  on: { start: ({ argument }) => ({ state: argument.start }) },
   methods: {
     next: ({ state, succeed }) =>
       ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
-    watch: Child.callee(Counter.methods.watch, {
+    watch: Method.implement(Counter.methods.watch)({
       on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
     })
   }

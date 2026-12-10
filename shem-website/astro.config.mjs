@@ -78,7 +78,7 @@ export default defineConfig({
             { label: "Turns and consistency", slug: "docs/concepts/turns" },
             { label: "Implementations", slug: "docs/concepts/implementations" },
             { label: "How the pieces fit", slug: "docs/concepts/pieces" },
-            { label: "Child actors", slug: "docs/concepts/child-actors" },
+            { label: "Calls and modes", slug: "docs/concepts/calls-and-modes" },
             { label: "Values and Schemas", slug: "docs/concepts/values" }
           ])
         },

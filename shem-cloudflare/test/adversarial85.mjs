@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV85-CF1: decision 267 has an alarm cut off mid-send (evicted, killed) send its stored outbox when the runtime
 // runs it again. But before it writes and sends anything, the alarm sets the object's alarm for the next timer still
@@ -23,19 +23,18 @@ import { host } from "./shem-cloudflare.js"
 // after the restart took 14-15 s, all of them arriving, so the check failed for the test's budget, not for Shem. The
 // later sleep is now 600 s and the tally is given 60 s: still far apart, so the old bug still fails it.)
 const Tally = Actor.define("tally85", { methods: { bump: {}, count: { result: Schema.Number } } })
-const tally = Actor.implement(Tally)({ state: Schema.Number, init: () => 0, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
+const tally = Actor.implement(Tally)({ state: Schema.Number, on: { start: () => ({ state: 0 }) }, methods: { bump: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
 const Many = Actor.define("many85", { methods: { go: { argument: { n: Schema.Number, t: Schema.Number, late: Schema.Number }, result: Schema.Number } } })
 const many = Actor.implement(Many)({
   methods: {
-    go: Child.callee(Many.methods.go, {
+    go: Method.implement(Many.methods.go)({
       state: Schema.Struct({ n: Schema.Number, t: Schema.Number, late: Schema.Number, done: Schema.Number }),
-      init: ({ n, t, late }) => ({ n, t, late, done: 0 }),
-      children: { ties: Child.many(Timer.Sleep), late: Child.one(Timer.Sleep) },
+      calls: { ties: Call.many(Timer.Sleep), late: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => [call("late", { millis: state.late }), ...Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) }))],
-        done: {
+        start: ({ argument, request }) => { const state = (({ n, t, late }) => ({ n, t, late, done: 0 }))(argument); return { state, do: [request.late({ millis: state.late }), ...Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) }))] } },
+        response: {
           late: ({ state, succeed }) => [succeed(state.done)],
-          ties: ({ state, request }) => ({ state: { ...state, done: state.done + 1 }, do: [request(Actor.idFor(Tally)()).bump().trigger()] })
+          ties: ({ state, request, trigger }) => ({ state: { ...state, done: state.done + 1 }, do: [trigger(Actor.idFor(Tally)()).bump()] })
         }
       }
     })

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Model, ShemProvider, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Model, ShemProvider, Workspace, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -29,11 +29,10 @@ const slow = Fn.implement(Slow)(() => {
 })
 const Acc = Actor.define("acc", { methods: { go: {}, add: { argument: { by: Schema.Number } }, get: { result: Schema.Number } } })
 const acc = Actor.implement(Acc)({
-  state: Schema.Number, init: () => 0,
-  children: { slow: Child.one(Slow) },
-  on: { done: { slow: ({ state, input }) => ({ state: state + (input.ok ? input.result : 0) }) } },
+  state: Schema.Number, calls: { slow: Call.one(Slow) },
+  on: { start: () => ({ state: 0 }), response: { slow: ({ state, response }) => ({ state: state + (Exit.isSuccess(response) ? response.value : 0) }) } },
   methods: {
-    go: ({ request }) => [request(Slow)()],
+    go: ({ request }) => [request.slow()],
     add: ({ state, argument }) => ({ state: state + argument.by }),
     get: ({ state, succeed }) => [succeed(state)]
   }
@@ -75,9 +74,8 @@ const Link = Actor.define("link", { make: { n: Schema.Number }, methods: { n: { 
 const LinkC: any = Actor.create(Link)
 const link = Actor.implement(Link)({
   state: Schema.Number,
-  init: ({ n }: { n: number }) => { if (n === 0) reached = true; return n },
-  children: { next: Child.one(LinkC) } as any,
-  on: { start: ({ state, call }: any) => state > 0 ? [call("next", { n: state - 1 })] : [] } as any,
+  calls: { next: Call.one(LinkC) } as any,
+  on: { start: ({ argument, request }: any) => { if (argument.n === 0) reached = true; return { state: argument.n, do: argument.n > 0 ? [request.next({ n: argument.n - 1 })] : [] } } } as any,
   methods: { n: ({ state, succeed }: any) => [succeed(state)] }
 } as any)
 const adv22 = check("ADV2-2 a chain of 2000 actors, each created by the one before, is created", Effect.gen(function* () {
@@ -97,9 +95,9 @@ const hang = Fn.implement(Hang)(({ tag }) => Effect.andThen(Effect.sync(() => { 
 const Moody = Actor.define("moody", { methods: { run: { result: Schema.Number } } })
 const moody = Actor.implement(Moody)({
   methods: {
-    run: Child.callee(Moody.methods.run, {
-      children: { m: Child.modes({ a: Hang, b: Hang }) },
-      on: { start: ({ enter }) => [enter("m", "a", { tag: "a" }), enter("m", "b", { tag: "b" })] }
+    run: Method.implement(Moody.methods.run)({
+      modes: { a: Hang, b: Hang },
+      on: { start: ({ enter }) => [enter("a", { tag: "a" }), enter("b", { tag: "b" })] }
     })
   }
 })
@@ -133,8 +131,8 @@ const Note = Fn.define("note5", {})
 const note = Fn.implement(Note)(() => Effect.sync(() => { noted++ }))
 const Starter = Actor.define("starter5", { make: { x: Schema.Number }, methods: { ping: {} } })
 const starter = Actor.implement(Starter)({
-  children: { n: Child.one(Note) },
-  on: { start: ({ request }) => [request(Note)()] },
+  calls: { n: Call.one(Note) },
+  on: { start: ({ request }) => [request.n()] },
   methods: { ping: () => [] }
 })
 const adv25 = check("ADV2-5 a created actor's Start requests go out without another call", Effect.gen(function* () {
@@ -175,22 +173,22 @@ const adv26 = check("ADV2-6 steering no step took joins the next prompt's first 
 const Fragile = Actor.define("fragile7", { make: { start: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const fragile = Actor.implement(Fragile)({
   state: Schema.Number,
-  init: ({ start }) => { if (start < 0) throw new Error("negative start"); return start },
-  methods: { get: ({ state, succeed }) => [succeed(state)] }
+  methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument }) => ({ state: (({ start }) => { if (start < 0) throw new Error("negative start"); return start })(argument) }) }
 })
 const Maker7 = Actor.define("maker7", { methods: { make: { result: Schema.String } } })
 const maker7 = Actor.implement(Maker7)({
   methods: {
-    make: Child.callee(Maker7.methods.make, {
-      children: { c: Child.one(Actor.create(Fragile)) },
+    make: Method.implement(Maker7.methods.make)({
+      calls: { c: Call.one(Actor.create(Fragile)) },
       on: {
-        start: ({ call }) => [call("c", { start: -1 })],
-        done: { c: ({ input, succeed }) => [succeed(input.ok ? "created" : "not created")] }
+        start: ({ request }) => [request.c({ start: -1 })],
+        response: { c: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "created" : "not created")] }
       }
     })
   }
 })
-const adv27 = check("ADV2-7 a created actor whose init throws does not stop its creator's invocation", Effect.gen(function* () {
+const adv27 = check("ADV2-7 a created actor whose start throws does not stop its creator's invocation", Effect.gen(function* () {
   const exit = yield* Effect.exit(Effect.timeout(Actor.client(Maker7)().make(), "500 millis"))
   assert.ok(Exit.isSuccess(exit) || Exit.hasInterrupts(exit) && !String(exit).includes("Timeout"), `the creator's invocation: ${String(exit).slice(0, 300)}`)
 }).pipe(Effect.provide(ShemProvider.host(maker7, fragile).pipe(Layer.provideMerge(ShemProvider.memory)))))

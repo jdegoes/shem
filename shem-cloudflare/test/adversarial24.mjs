@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV24-CF1: a triggered creation never creates the actor. ActorHost.plan (shem host.ts) sends a
 // triggered request straight to its address, the function "create:leaf24cf", bypassing begin (which
@@ -18,19 +18,19 @@ import { host } from "./shem-cloudflare.js"
 // implementation of create:leaf24cf") and the actor never starts, so its start never reports to seen24cf.
 const Seen = Actor.define("seen24cf", { methods: { saw: { argument: Schema.Number }, seen: { result: Schema.Array(Schema.Number) } } })
 const seen = Actor.implement(Seen)({
-  state: Schema.Array(Schema.Number), init: () => [],
+  state: Schema.Array(Schema.Number), on: { start: () => ({ state: [] }) },
   methods: { saw: ({ state, argument }) => ({ state: [...state, argument] }), seen: ({ state, succeed }) => [succeed(state)] }
 })
 const Leaf = Actor.define("leaf24cf", { make: { n: Schema.Number }, methods: { n: { result: Schema.Number } } })
 const leaf = Actor.implement(Leaf)({
-  state: Schema.Number, init: ({ n }) => n,
-  on: { start: ({ state, request }) => [request(Actor.idFor(Seen)()).saw(state).trigger()] },
+  state: Schema.Number,
+  on: { start: ({ argument, request, trigger }) => { const state = (({ n }) => n)(argument); return { state, do: [trigger(Actor.idFor(Seen)()).saw(state)] } } },
   methods: { n: ({ state, succeed }) => [succeed(state)] }
 })
 const Maker = Actor.define("maker24cf", { methods: { make: { argument: Schema.Number } } })
 const maker = Actor.implement(Maker)({
-  children: { c: Child.one(Actor.create(Leaf)) },
-  methods: { make: ({ argument, request }) => [request(Actor.create(Leaf))({ n: argument }).trigger()] }
+  calls: { c: Call.one(Actor.create(Leaf)) },
+  methods: { make: ({ argument, request, trigger }) => [trigger(Actor.create(Leaf))({ n: argument })] }
 })
 const { ShemActor, worker } = host({ actors: [maker, leaf, seen] })
 export { ShemActor }

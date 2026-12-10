@@ -7,10 +7,12 @@
  * crashes, the caller's invocation ends with it open); `bkc` is the callee, `bkf` the function (its implementation is
  * the provider's: `fnImplementation` gives one).
  */
+// (a response or outcome, an Effect Exit, read by its tag: the model is given no Effect module)
+const succeeded = (e: any): boolean => e._tag === "Success"
 export const KINDS = ["actor call", "stream", "function call", "triggered request", "sleep"] as const
 export const ENDS = ["answered", "the caller interrupts it", "the callee fails", "the callee crashes", "the caller's invocation ends"] as const
 
-export const makeBookkeeping = (Schema: any, Actor: any, Child: any, Timer: any, Fn: any) => {
+export const makeBookkeeping = (Schema: any, Actor: any, Call: any, Method: any, Mode: any, Timer: any, Fn: any) => {
   const F = Fn.define("bkf", { argument: { how: Schema.String }, result: Schema.Number, error: Schema.String })
   const C = Actor.define("bkc", {
     methods: {
@@ -21,48 +23,47 @@ export const makeBookkeeping = (Schema: any, Actor: any, Child: any, Timer: any,
   })
   /** What a callee does for `how`: answers after a while (so a caller can interrupt it first), fails, or crashes. */
   const c = Actor.implement(C)({
-    state: Schema.Array(Schema.String), init: () => [],
-    methods: {
-      ping: Child.callee(C.methods.ping, {
-        state: Schema.String, init: ({ how }: { how: string }) => how, children: { z: Child.one(Timer.Sleep) },
+    state: Schema.Array(Schema.String), methods: {
+      ping: Method.implement(C.methods.ping)({
+        calls: { z: Call.one(Timer.Sleep) },
         on: {
-          start: ({ state, call, fail }: any) => { if (state === "crash") throw new Error("planned crash"); return state === "fail" ? [fail("planned")] : [call("z", { millis: 20 })] },
-          done: { z: ({ succeed }: any) => [succeed(1)] }
+          start: ({ argument: { how }, request, fail }: any) => { if (how === "crash") throw new Error("planned crash"); return how === "fail" ? [fail("planned")] : [request.z({ millis: 20 })] },
+          response: { z: ({ succeed }: any) => [succeed(1)] }
         }
       }),
-      feed: Child.callee(C.methods.feed, {
-        state: Schema.String, init: ({ how }: { how: string }) => how, children: { z: Child.one(Timer.Sleep) },
+      feed: Method.implement(C.methods.feed)({
+        calls: { z: Call.one(Timer.Sleep) },
         on: {
-          start: ({ state, emit, call, fail }: any) => { if (state === "crash") throw new Error("planned crash"); return state === "fail" ? [emit(1), fail("planned")] : [emit(1), emit(2), call("z", { millis: 20 })] },
-          done: { z: ({ emit, succeed }: any) => [emit(3), succeed(3)] }
+          start: ({ argument: { how }, emit, request, fail }: any) => { if (how === "crash") throw new Error("planned crash"); return how === "fail" ? [emit(1), fail("planned")] : [emit(1), emit(2), request.z({ millis: 20 })] },
+          response: { z: ({ emit, succeed }: any) => [emit(3), succeed(3)] }
         }
       }),
       log: ({ state, succeed }: any) => [succeed(state)]
-    }
+    },
+    on: { start: () => ({ state: [] }) }
   })
   const K = Actor.define("bkk", { methods: { go: { argument: { kind: Schema.String, end: Schema.String }, result: Schema.String } } })
   const k = Actor.implement(K)({
     methods: {
-      go: Child.callee(K.methods.go, {
-        state: Schema.Struct({ kind: Schema.String, end: Schema.String }), init: (x: { kind: string; end: string }) => x,
-        children: { r: Child.one(C.methods.ping), s: Child.one(C.methods.feed), f: Child.one(F), z: Child.one(Timer.Sleep), t: Child.one(Timer.Sleep) },
+      go: Method.implement(K.methods.go)({
+        calls: { r: Call.one(C.methods.ping), s: Call.one(C.methods.feed), f: Call.one(F), z: Call.one(Timer.Sleep), t: Call.one(Timer.Sleep) },
         on: {
-          start: ({ state, call, request, succeed }: any) => {
+          start: ({ argument: state, request, succeed, trigger }: any) => {
             const how = state.end === "the callee fails" ? "fail" : state.end === "the callee crashes" ? "crash" : "ok"
-            const req = state.kind === "actor call" ? [call("r", { how }, Actor.idFor(C)())]
-              : state.kind === "stream" ? [call("s", { how }, Actor.idFor(C)())]
-              : state.kind === "function call" ? [call("f", { how })]
-              : state.kind === "sleep" ? [call("z", { millis: state.end === "answered" ? 5 : 1e9 })]
-              : [request(Actor.idFor(C)()).ping({ how }).trigger()]
+            const req = state.kind === "actor call" ? [request.r({ how }, Actor.idFor(C)())]
+              : state.kind === "stream" ? [request.s({ how }, Actor.idFor(C)())]
+              : state.kind === "function call" ? [request.f({ how })]
+              : state.kind === "sleep" ? [request.z({ millis: state.end === "answered" ? 5 : 1e9 })]
+              : [trigger(Actor.idFor(C)()).ping({ how })]
             if (state.kind === "triggered request" || state.end === "the caller's invocation ends") return [...req, succeed("ended with it open")]
             // (the caller interrupts it in a turn of its own, after a 2 ms timer; a sleep it ends so too, as a long one)
-            return state.end === "the caller interrupts it" || (state.kind === "sleep" && state.end !== "answered") ? [...req, call("t", { millis: 2 })] : req
+            return state.end === "the caller interrupts it" || (state.kind === "sleep" && state.end !== "answered") ? [...req, request.t({ millis: 2 })] : req
           },
-          done: {
-            t: ({ children, interrupt, succeed }: any) => [...[children.r, children.s, children.f, children.z].filter(Boolean).map((h: unknown) => interrupt(h)), succeed("interrupted it")],
-            r: ({ succeed, input }: any) => [succeed(input.ok ? "answered" : "failed")],
-            s: ({ succeed, input }: any) => [succeed(input.ok ? "answered" : "failed")],
-            f: ({ succeed, input }: any) => [succeed(input.ok ? "answered" : "failed")],
+          response: {
+            t: ({ calls, interrupt, succeed }: any) => [...[calls.r, calls.s, calls.f, calls.z].filter(Boolean).map((h: unknown) => interrupt(h)), succeed("interrupted it")],
+            r: ({ succeed, response }: any) => [succeed(succeeded(response) ? "answered" : "failed")],
+            s: ({ succeed, response }: any) => [succeed(succeeded(response) ? "answered" : "failed")],
+            f: ({ succeed, response }: any) => [succeed(succeeded(response) ? "answered" : "failed")],
             z: ({ succeed }: any) => [succeed("slept")]
           }
         }

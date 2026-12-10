@@ -4,7 +4,7 @@
  * `Infinity`, NaN, past 2189, fractional milliseconds, ties, one clock
  * reading per input processed, the clock after slow work, zero-length loops).
  *
- * A program is a tree of durable sleeps (`Timer.Sleep`, one `Child.many`
+ * A program is a tree of durable sleeps (`Timer.Sleep`, one `Call.many`
  * slot keyed by timer): the invocation's opening turn sets the top-level
  * timers, and each timer's end sets its own children (`then`), after
  * optionally busy-waiting (`slow`, real time spent inside the turn) and
@@ -44,11 +44,11 @@
  * each run on stderr; `SHEM_TIMERS_CASE=<case JSON>` runs one case;
  * `SHEM_TIMERS_RERUNS` prints why each ×10 re-run was made.
  */
-import { Arbitrary, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import { Arbitrary, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Http, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Actor, Call, Http, Method, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
 import { Coverage, dimension, product, shapePass } from "./shapes.js"
@@ -108,28 +108,28 @@ const T = Actor.define("tmrs", {
 const setAll = (ctx: any, st: GoSt, specs: ReadonlyArray<TSpec>, now: number): { pending: GoSt["pending"]; out: Array<unknown> } => {
   const pending = { ...st.pending }
   const out: Array<unknown> = []
-  for (const s of specs) { seenAt(`${st.run}:set:${s.k}`, now); pending[s.k] = { spec: s, set: now }; out.push(ctx.call("s", { millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k })) }
+  for (const s of specs) { seenAt(`${st.run}:set:${s.k}`, now); pending[s.k] = { spec: s, set: now }; out.push(ctx.request.s({ millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k })) }
   return { pending, out }
 }
 const busy = (ms: number) => { const until = Date.now() + ms; while (Date.now() < until) { /* real time inside the turn */ } }
-const go = (Child.callee as any)(T.methods.go, {
+const go = (Method.implement(T.methods.go) as any)({
   state: GoState,
-  init: (a: GoArgT) => ({ n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }),
-  children: { s: Child.many(Timer.Sleep) },
+  calls: { s: Call.many(Timer.Sleep) },
   on: {
     start: (ctx: any) => {
       const now = Date.now()
-      const st = ctx.state as GoSt
+      const a = ctx.argument as GoArgT
+      const st: GoSt = { n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }
       const { pending, out } = setAll(ctx, st, st.first, now)
       // (nothing to wait for: no timer that ends)
       if (st.expect === 0) out.push(ctx.succeed(JSON.stringify({ n: st.n, heard: [] })))
       return { state: { ...st, pending, first: [] }, do: out }
     },
-    done: {
+    response: {
       s: (ctx: any) => {
         const now = Date.now()
         const st = ctx.state as GoSt
-        const k = String(ctx.input.key)
+        const k = String(ctx.key)
         const p = st.pending[k]
         if (p === undefined) return { state: { ...st, heard: [...st.heard, { k: `?${k}`, set: 0, end: now }] } }
         seenAt(`${st.run}:end:${k}`, now)
@@ -139,7 +139,7 @@ const go = (Child.callee as any)(T.methods.go, {
         const out: Array<unknown> = []
         let pending: GoSt["pending"] = rest
         if (p.spec.cancel !== undefined && pending[p.spec.cancel] !== undefined) {
-          const h = (ctx.children.s as Record<string, unknown> | undefined)?.[p.spec.cancel]
+          const h = (ctx.calls.s as Record<string, unknown> | undefined)?.[p.spec.cancel]
           if (h !== undefined) out.push(ctx.interrupt(h))
           const { [p.spec.cancel]: _c, ...left } = pending
           pending = left
@@ -153,20 +153,23 @@ const go = (Child.callee as any)(T.methods.go, {
   }
 })
 const tmrs = (Actor.implement(T) as any)({
-  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }), init: () => ({ endLog: [] }),
+  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }),
   methods: {
     go,
     status: ({ state, serving, succeed }: any) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
     stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
     log: ({ state, succeed }: any) => [succeed(state.endLog)]
   },
-  on: { ended: { go: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] } }) } }
+  on: {
+    start: () => ({ state: { endLog: [] } }),
+    ended: { go: ({ state, outcome }: any) => ({ state: { endLog: [...state.endLog, Exit.isSuccess(outcome) ? String(outcome.value) : Exit.hasInterrupts(outcome) ? "interrupted" : `error ${String(Option.getOrUndefined(Exit.findErrorOption(outcome)))}`] } }) }
+  }
 })
 
 /** The target of calls triggered at a time: it notes each label, with when it landed. */
 const M = Actor.define("tmrsmark", { methods: { mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })) } } })
 const mark = (Actor.implement(M) as any)({
-  state: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })), init: () => [],
+  state: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })), on: { start: () => ({ state: [] }) },
   methods: { mark: ({ state, argument }: any) => ({ state: [...state, { label: argument.label, at: Date.now() }] }), log: ({ state, succeed }: any) => [succeed(state)] }
 })
 

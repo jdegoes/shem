@@ -1,11 +1,11 @@
 /** A sample Shem application, hosted on Golem: a counter, a desk that
  *  prices an item while racing a timer, and a front actor that calls the
  *  counter (actor to actor). */
-import { Cause, Duration, Effect, Schema } from "effect"
+import { Cause, Duration, Effect, Schema, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import { Retry } from "@golemcloud/effect-golem"
-import { Actor, Budget, Child, Fn, Timer } from "shem"
+import { Actor, Budget, Fn, Timer, Call, Method } from "shem"
 import type {} from "./shem-golem.js" // its `meta.golem` declarations
 
 /** Golem retries the price's transient failures as its definition says. */
@@ -24,24 +24,23 @@ export const Counter = Actor.define("counter", {
 })
 export const counter = Actor.implement(Counter)({
   state: Schema.Number,
-  init: ({ start }) => start,
   methods: {
     next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument, succeed }) => ({ state: state + argument.by, do: [succeed(state + argument.by)] })
-  }
+  },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 
 export const Desk = Actor.define("desk", { methods: { quote: { argument: { item: Schema.String, waitMillis: Schema.Number }, result: Schema.String } } })
 export const desk = Actor.implement(Desk)({
   methods: {
-    quote: Child.callee(Desk.methods.quote, {
+    quote: Method.implement(Desk.methods.quote)({
       state: Schema.String,
-      init: ({ item }) => item,
-      children: { price: Child.one(Price), timer: Child.one(Timer.Sleep) },
+      calls: { price: Call.one(Price), timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, request, input }) => [request(Price)({ item: state }), request(Timer.Sleep)({ millis: 50 })],
-        done: {
-          price: ({ state, input, succeed }) => [succeed(input.ok ? `${state}: ${input.result}` : "no price")],
+        start: ({ argument, request }) => ({ state: argument.item, do: [request.price({ item: argument.item }), request.timer({ millis: 50 })] }),
+        response: {
+          price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : "no price")],
           timer: ({ succeed }) => [succeed("timed out")]
         }
       }
@@ -52,11 +51,11 @@ export const desk = Actor.implement(Desk)({
 export const Front = Actor.define("front", { methods: { bump: { result: Schema.Number } } })
 export const front = Actor.implement(Front)({
   methods: {
-    bump: Child.callee(Front.methods.bump, {
-      children: { next: Child.one(Counter.methods.next) },
+    bump: Method.implement(Front.methods.bump)({
+      calls: { next: Call.one(Counter.methods.next) },
       on: {
-        start: ({ request }) => [request(Actor.idFor(Counter)({ start: 10 })).next()],
-        done: { next: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] }
+        start: ({ request }) => [request.next(undefined, Actor.idFor(Counter)({ start: 10 }))],
+        response: { next: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
       }
     })
   }
@@ -67,11 +66,11 @@ export const front = Actor.implement(Front)({
 export const Racer = Actor.define("racer", { make: { run: Schema.Number }, methods: { race: { result: Schema.String } } })
 export const racer = Actor.implement(Racer)({
   methods: {
-    race: Child.callee(Racer.methods.race, {
-      children: { long: Child.one(Timer.Sleep), short: Child.one(Timer.Sleep) },
+    race: Method.implement(Racer.methods.race)({
+      calls: { long: Call.one(Timer.Sleep), short: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("long", { millis: 60000 }), call("short", { millis: 10 })],
-        done: { short: ({ succeed }) => [succeed("won")], long: ({ succeed }) => [succeed("lost")] }
+        start: ({ request }) => [request.long({ millis: 60000 }), request.short({ millis: 10 })],
+        response: { short: ({ succeed }) => [succeed("won")], long: ({ succeed }) => [succeed("lost")] }
       }
     })
   }
@@ -80,13 +79,12 @@ export const racer = Actor.implement(Racer)({
 export const Pairtwo = Actor.define("pairtwo", { make: { run: Schema.Number }, methods: { order: { result: Schema.String } } })
 export const pairtwo = Actor.implement(Pairtwo)({
   methods: {
-    order: Child.callee(Pairtwo.methods.order, {
+    order: Method.implement(Pairtwo.methods.order)({
       state: Schema.String,
-      init: () => "",
-      children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep) },
+      calls: { a: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("a", { millis: 300 }), call("b", { millis: 300 })],
-        done: {
+        start: ({ argument, request }) => { const state = (() => "")(); return { state, do: [request.a({ millis: 300 }), request.b({ millis: 300 })] } },
+        response: {
           a: ({ state, succeed }) => state.length === 1 ? [succeed(`${state}a`)] : { state: `${state}a` },
           b: ({ state, succeed }) => state.length === 1 ? [succeed(`${state}b`)] : { state: `${state}b` }
         }
@@ -98,13 +96,12 @@ export const pairtwo = Actor.implement(Pairtwo)({
 export const Alarm = Actor.define("alarm", { methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String } } })
 export const alarm = Actor.implement(Alarm)({
   methods: {
-    ring: Child.callee(Alarm.methods.ring, {
+    ring: Method.implement(Alarm.methods.ring)({
       state: Schema.Number,
-      init: ({ millis }) => millis,
-      children: { timer: Child.one(Timer.Sleep) },
+      calls: { timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, request }) => [request(Timer.Sleep)({ millis: state })],
-        done: { timer: ({ succeed }) => [succeed("rang")] }
+        start: ({ argument, request }) => { const state = (({ millis }) => millis)(argument); return { state, do: [request.timer({ millis: state })] } },
+        response: { timer: ({ succeed }) => [succeed("rang")] }
       }
     })
   }
@@ -114,8 +111,8 @@ export const alarm = Actor.implement(Alarm)({
 export const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String } } })
 export const ticker = Actor.implement(Ticker)({
   methods: {
-    count: Child.callee(Ticker.methods.count, {
-      on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] }
+    count: Method.implement(Ticker.methods.count)({
+      on: { start: ({ argument: state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] }
     })
   }
 })
@@ -131,11 +128,11 @@ export const charge = Fn.implement(Charge)(({ amount }) => Effect.gen(function* 
 export const Meter = Actor.define("meter", { methods: { charge: { argument: { amount: Schema.Number }, result: Schema.String } } })
 export const meter = Actor.implement(Meter)({
   methods: {
-    charge: Child.callee(Meter.methods.charge, {
-      children: { charge: Child.one(Charge) },
+    charge: Method.implement(Meter.methods.charge)({
+      calls: { charge: Call.one(Charge) },
       on: {
-        start: ({ state, request }) => [request(Charge)({ amount: state.amount })],
-        done: { charge: ({ input, succeed }) => [succeed(input.ok ? input.result : input.interrupted ? "interrupted" : input.error)] }
+        start: ({ argument: state, request }) => [request.charge({ amount: state.amount })],
+        response: { charge: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : Exit.hasInterrupts(response) ? "interrupted" : Option.getOrThrow(Exit.findErrorOption(response)))] }
       }
     })
   }
@@ -154,24 +151,23 @@ export const Shouter = Actor.define("shouter", { methods: { shout: { argument: {
 const words = {} as Fn.Token<ReadonlyArray<string>>
 export const shouter = Actor.implement(Shouter)({
   methods: {
-    shout: Child.callee(Shouter.methods.shout, {
+    shout: Method.implement(Shouter.methods.shout)({
       state: Schema.Struct({ words: Schema.Array(Schema.String), heard: Schema.Array(Schema.String) }),
-      init: ({ words }) => ({ words, heard: [] }),
       provides: ({ state }) => ({ words: state.words }),
-      children: {
-        up: Child.one(Child.caller(Upper, {
+      calls: {
+        up: Call.one(Call.handled(Upper, {
           uses: { words },
           emit: Schema.String,
           on: {
             start: ({ provided, callee, send }) => [...provided.words.map((w) => send(callee, w)), send(callee, ".")],
-            received: ({ input, emit }) => [emit(input.value)]
+            received: ({ element, emit }) => [emit(element)]
           }
         }))
       },
       on: {
-        start: ({ request }) => [request(Upper)()],
-        yielded: { up: ({ state, input }) => ({ state: { ...state, heard: [...state.heard, input.value] } }) },
-        done: { up: ({ state, succeed }) => [succeed(state.heard.join(" "))] }
+        start: ({ argument, request }) => { const state = (({ words }) => ({ words, heard: [] }))(argument); return { state, do: [request.up()] } },
+        emitted: { up: ({ state, element }) => ({ state: { ...state, heard: [...state.heard, element] } }) },
+        response: { up: ({ state, succeed }) => [succeed(state.heard.join(" "))] }
       }
     })
   }
@@ -180,32 +176,32 @@ export const shouter = Actor.implement(Shouter)({
 // Decision 236: Shem's own requests (a creation) removed or crashed send nothing; tied timers keep due order.
 /** A worker some actor creates. */
 export const PWorker = Actor.define("pworker", { make: { n: Schema.Number }, methods: { ping: { result: Schema.Number } } })
-export const pworker = Actor.implement(PWorker)({ state: Schema.Number, init: ({ n }) => n, methods: { ping: ({ state, succeed }) => [succeed(state)] } })
+export const pworker = Actor.implement(PWorker)({ state: Schema.Number, methods: { ping: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { n } }) => ({ state: n }) } })
 /** An invocation whose linked creation is removed in its opening turn (the invocation ends at its start). */
 export const PMaker = Actor.define("pmaker", { make: { run: Schema.Number }, methods: { go: { result: Schema.String }, count: { result: Schema.Number } } })
 export const pmaker = Actor.implement(PMaker)({
   state: Schema.Number,
-  init: () => 0,
   methods: {
-    go: Child.callee(PMaker.methods.go, {
-      children: { w: Child.linked(Actor.create(PWorker)) },
+    go: Method.implement(PMaker.methods.go)({
+      calls: { w: Call.linked(Actor.create(PWorker)) },
       startWith: { w: () => ({ n: 1 }) },
       on: { start: ({ succeed }) => [succeed("done")] }
     }),
     count: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] })
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 /** Three sleeps: the longer one set first, then two tied: they end b, c, then long (by due time, then order set). */
 export const PTrio = Actor.define("ptrio", { make: { run: Schema.Number }, methods: { order: { result: Schema.String } } })
 export const ptrio = Actor.implement(PTrio)({
   methods: {
-    order: Child.callee(PTrio.methods.order, {
+    order: Method.implement(PTrio.methods.order)({
       state: Schema.String,
-      init: () => "",
-      children: { long: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep), c: Child.one(Timer.Sleep) },
+      calls: { long: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep), c: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("long", { millis: 1001 }), call("b", { millis: 1000 }), call("c", { millis: 1000 })],
-        done: {
+        start: ({ argument, request }) => { const state = (() => "")(); return { state, do: [request.long({ millis: 1001 }), request.b({ millis: 1000 }), request.c({ millis: 1000 })] } },
+        response: {
           long: ({ state, succeed }) => state.length === 2 ? [succeed(`${state}L`)] : { state: `${state}L` },
           b: ({ state, succeed }) => state.length === 2 ? [succeed(`${state}b`)] : { state: `${state}b` },
           c: ({ state, succeed }) => state.length === 2 ? [succeed(`${state}c`)] : { state: `${state}c` }
@@ -218,28 +214,27 @@ export const ptrio = Actor.implement(PTrio)({
 export const PCrash = Actor.define("pcrash", { make: { run: Schema.Number }, methods: { go: { result: Schema.String }, count: { result: Schema.Number } } })
 export const pcrash = Actor.implement(PCrash)({
   state: Schema.Number,
-  init: () => 0,
   methods: {
-    go: Child.callee(PCrash.methods.go, {
-      children: { w: Child.linked(Actor.create(PWorker)) },
+    go: Method.implement(PCrash.methods.go)({
+      calls: { w: Call.linked(Actor.create(PWorker)) },
       startWith: { w: () => ({ n: 2 }) },
       on: { start: (): never => { throw new Error("a handler bug") } }
     }),
     count: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] })
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 
 /** An alarm keyed per run (decision 243): a fractional sleep ends, and the agent goes on. */
 export const AlarmRun = Actor.define("alarmrun", { make: { run: Schema.Number }, methods: { ring: { argument: { millis: Schema.Number }, result: Schema.String } } })
 export const alarmrun = Actor.implement(AlarmRun)({
   methods: {
-    ring: Child.callee(AlarmRun.methods.ring, {
+    ring: Method.implement(AlarmRun.methods.ring)({
       state: Schema.Number,
-      init: ({ millis }) => millis,
-      children: { timer: Child.one(Timer.Sleep) },
+      calls: { timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ state, request }) => [request(Timer.Sleep)({ millis: state })],
-        done: { timer: ({ succeed }) => [succeed("rang")] }
+        start: ({ argument, request }) => { const state = (({ millis }) => millis)(argument); return { state, do: [request.timer({ millis: state })] } },
+        response: { timer: ({ succeed }) => [succeed("rang")] }
       }
     })
   }
@@ -249,15 +244,14 @@ export const alarmrun = Actor.implement(AlarmRun)({
 export const Xorder = Actor.define("xorder", { make: { run: Schema.Number }, methods: { order: { argument: { n: Schema.Number, x: Schema.Number, t: Schema.Number }, result: Schema.String }, pong: {} } })
 export const xorder = Actor.implement(Xorder)({
   methods: {
-    pong: ({ state }) => ({ state }),
-    order: Child.callee(Xorder.methods.order, {
+    pong: () => [],
+    order: Method.implement(Xorder.methods.order)({
       state: Schema.Struct({ n: Schema.Number, x: Schema.Number, t: Schema.Number, done: Schema.Number, xdone: Schema.Boolean }),
-      init: ({ n, x, t }) => ({ n, x, t, done: 0, xdone: false }),
-      children: { x: Child.one(Timer.Sleep), kick: Child.one(Xorder.methods.pong), ties: Child.many(Timer.Sleep) },
+      calls: { x: Call.one(Timer.Sleep), kick: Call.one(Xorder.methods.pong), ties: Call.many(Timer.Sleep) },
       on: {
-        start: ({ state, call, self }) => [call("x", { millis: state.x }), call("kick", undefined, Actor.idFor(Xorder)({ run: -Math.abs(Number(JSON.parse(self.key.slice("arg:".length)).run)) }))],
-        done: {
-          kick: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("ties", { millis: state.t }, { key: String(i) })),
+        start: ({ argument, request, self }) => { const state = (({ n, x, t }) => ({ n, x, t, done: 0, xdone: false }))(argument); return { state, do: [request.x({ millis: state.x }), request.kick(undefined, Actor.idFor(Xorder)({ run: -Math.abs(Number(JSON.parse(self.key.slice("arg:".length)).run)) }))] } },
+        response: {
+          kick: ({ state, request }) => Array.from({ length: state.n }, (_, i) => request.ties({ millis: state.t }, { key: String(i) })),
           ties: ({ state, succeed }) => state.done + 1 === state.n && state.xdone
             ? [succeed(`x and ${state.n} ties ended`)]
             : { state: { ...state, done: state.done + 1 } },
@@ -274,9 +268,9 @@ export const Selfy = Actor.define("selfy", { make: { run: Schema.Number }, metho
 export const selfy = Actor.implement(Selfy)({
   methods: {
     inner: ({ succeed }) => [succeed(7)],
-    go: Child.callee(Selfy.methods.go, {
-      children: { in: Child.one(Selfy.methods.inner) },
-      on: { start: ({ call, self }) => [call("in", undefined, self)], done: { in: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    go: Method.implement(Selfy.methods.go)({
+      calls: { in: Call.one(Selfy.methods.inner) },
+      on: { start: ({ request, self }) => [request.in(undefined, self)], response: { in: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })
@@ -285,12 +279,12 @@ export const selfy = Actor.implement(Selfy)({
 export const Spin = Actor.define("spin", { make: { run: Schema.Number, cap: Schema.Number }, methods: { kick: {}, stop: {}, count: { result: Schema.Number } } })
 export const spin = Actor.implement(Spin)({
   state: Schema.Struct({ n: Schema.Number, cap: Schema.Number, stopped: Schema.Boolean }),
-  init: ({ cap }) => ({ n: 0, cap, stopped: false }),
   methods: {
-    kick: ({ state, request, self, succeed }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), request(self).kick().trigger()] }),
+    kick: ({ state, request, self, succeed, trigger }) => state.stopped || state.n >= state.cap ? [succeed()] : ({ state: { ...state, n: state.n + 1 }, do: [succeed(), trigger(self).kick()] }),
     stop: ({ state, succeed }) => ({ state: { ...state, stopped: true }, do: [succeed()] }),
     count: ({ state, succeed }) => [succeed(state.n)]
-  }
+  },
+  on: { start: ({ argument: { cap } }) => ({ state: { n: 0, cap, stopped: false } }) }
 })
 /** An argument whose values include null and void: left out (no body), it arrives as undefined, not null
  *  (decision 257). */
@@ -304,12 +298,11 @@ export const Caller83 = Actor.define("caller83", { make: { run: Schema.Number },
 export const caller83 = Actor.implement(Caller83)({
   methods: {
     alive: ({ succeed }) => [succeed("alive")],
-    go: Child.callee(Caller83.methods.go, {
-      state: Schema.Number, init: ({ len }) => len,
-      children: { t: Child.one(Target83.methods.ping) },
+    go: Method.implement(Caller83.methods.go)({
+      state: Schema.Number, calls: { t: Call.one(Target83.methods.ping) },
       on: {
-        start: ({ state, call }) => [call("t", undefined, Actor.idFor(Target83)({ name: "n".repeat(state) }))],
-        done: { t: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] }
+        start: ({ argument, request }) => { const state = (({ len }) => len)(argument); return { state, do: [request.t(undefined, Actor.idFor(Target83)({ name: "n".repeat(state) }))] } },
+        response: { t: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
       }
     })
   }
@@ -337,11 +330,11 @@ const gateInner = Actor.implement(Gate)({
     quote: ({ argument, succeed, fail }) => [argument.item === "tea" ? succeed(3) : fail("unknown item")],
     wait: ({ park }) => [park()],
     open: ({ serving, succeedFor, succeed }) => [...Object.values(serving.wait).map((h) => succeedFor(h, "opened")), succeed(Object.keys(serving.wait).length)],
-    go: Child.callee(Gate.methods.go, {
-      children: { w: Child.one(Gate.methods.wait), o: Child.one(Gate.methods.open) },
+    go: Method.implement(Gate.methods.go)({
+      calls: { w: Call.one(Gate.methods.wait), o: Call.one(Gate.methods.open) },
       on: {
-        start: ({ call, self }) => [call("w", undefined, self), call("o", undefined, self)],
-        done: { w: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")], o: () => [] }
+        start: ({ request, self }) => [request.w(undefined, self), request.o(undefined, self)],
+        response: { w: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")], o: () => [] }
       }
     })
   }

@@ -2,13 +2,13 @@
 // bundled): holes an adversarial read found (decision 201). Each
 // `@ts-expect-error` names a wrong program that once compiled.
 import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 
 const A = Actor.define("a19cf", { methods: { go: { result: Schema.Number } } })
 const B = Actor.define("b19cf", { methods: { go: { result: Schema.Number } } })
 const a = Actor.implement(A)({ methods: { go: ({ succeed }) => [succeed(1)] } })
-const b = Actor.implement(B)({ children: { c: Child.many(Actor.create(A)) }, methods: { go: ({ call, succeed }) => [call("c"), succeed(1)] } })
+const b = Actor.implement(B)({ calls: { c: Call.many(Actor.create(A)) }, methods: { go: ({ request, succeed }) => [request.c(), succeed(1)] } })
 
 // CF-19a. `ActorsRequired` (and `ActorTypesCalled`) take the hosted definitions from
 //         every element the actors list may hold (`DefinitionsOf` over a union of

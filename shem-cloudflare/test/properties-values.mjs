@@ -14,7 +14,7 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 import { Effect, Exit, Layer, Logger, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Http, ShemProvider } from "shem"
+import { Actor, Call, Http, Method, Mode, ShemProvider } from "shem"
 import { toJson } from "shem/provider"
 import { agrees, makeValueActors, POSITIONS, probe, shapeOf, SHAPES } from "shem/test-properties/values"
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
@@ -25,10 +25,10 @@ const dir = mkdtempSync(join(tmpdir(), "shem-cf-values-"))
 const workerOut = join(dir, "worker.mjs")
 await build({
   stdin: { contents: `import { Option, Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call, Method, Mode } from "shem"
 import { makeValueActors, shapeOf, SHAPES } from "shem/test-properties/values"
 import { host } from "./shem-cloudflare.js"
-const all = SHAPES.flatMap((s) => { const { v, rel } = makeValueActors(Schema, Actor, Child, s, shapeOf(Schema, Option, s).schema); return [v, rel] })
+const all = SHAPES.flatMap((s) => { const { v, rel } = makeValueActors(Schema, Actor, Call, Method, Mode, s, shapeOf(Schema, Option, s).schema); return [v, rel] })
 const hosted = host({ actors: all })
 export const ShemActor = hosted.ShemActor
 export default hosted.worker
@@ -46,7 +46,7 @@ const quiet = async (f) => {
 let runs = 0
 const check = (shape, position, path) => quiet(async () => {
   const { schema, values, refused } = shapeOf(Schema, Option, shape)
-  const defs = makeValueActors(Schema, Actor, Child, shape, schema)
+  const defs = makeValueActors(Schema, Actor, Call, Method, Mode, shape, schema)
   const eq = (a, b) => agrees(toJson, schema, a, b)
   const persist = mkdtempSync(join(dir, "persist-"))
   let mf = make(persist)

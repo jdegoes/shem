@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
-import { Actor, Child, Http, ShemProvider, Timer, Workspace } from "../src/shem/index.js"
+import { Actor, Http, ShemProvider, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 
 let failed = false
@@ -82,15 +82,15 @@ const adv2 = Effect.gen(function* () {
 // later call triggered at a time for ever. On the memory provider a call triggered at a time is fire and forget: it lands at its time.
 const Lane = Actor.define("adv104lane", { make: { i: Schema.Number }, methods: { slow: {}, mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const lane = Actor.implement(Lane)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: {
-    slow: Child.callee(Lane.methods.slow, {
-      children: { z: Child.one(Timer.Sleep) },
-      on: { start: ({ request }) => [request(Timer.Sleep)({ millis: 1500 })], done: { z: ({ succeed }) => [succeed(undefined)] } }
+  state: Schema.Array(Schema.String), methods: {
+    slow: Method.implement(Lane.methods.slow)({
+      calls: { z: Call.one(Timer.Sleep) },
+      on: { start: ({ request }) => [request.z({ millis: 1500 })], response: { z: ({ succeed }) => [succeed(undefined)] } }
     }),
     mark: ({ state, argument }) => ({ state: [...state, argument.label] }),
     log: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: [] }) }
 })
 const adv3 = Effect.scoped(Effect.gen(function* () {
   const server = ShemProvider.host(lane).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))
@@ -121,9 +121,10 @@ const adv3 = Effect.scoped(Effect.gen(function* () {
 // for 2,000 triggers, per request: a request's JSON is about 200 bytes, so a few kilobytes each is linear.
 type StoreService = ShemProvider.Store["Service"]
 const Tally = Actor.define("adv104tally", { methods: { note: { argument: { s: Schema.Number } }, count: { result: Schema.Number } } })
-const tally = Actor.implement(Tally)({ state: Schema.Number, init: () => 0, methods: { note: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] } })
+const tally = Actor.implement(Tally)({ state: Schema.Number, methods: { note: ({ state }) => ({ state: state + 1 }), count: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) } })
 const Fan = Actor.define("adv104fan", { methods: { go: { argument: Schema.Number } } })
-const fan = Actor.implement(Fan)({ methods: { go: ({ argument, request }) => Array.from({ length: argument }, (_, i) => request(Actor.idFor(Tally)()).note({ s: i }).trigger()) } })
+const fan = Actor.implement(Fan)({ methods: { go: ({ argument, request, trigger }) => Array.from({ length: argument }, (_, i) => trigger(Actor.idFor(Tally)()).note({ s: i })) } })
 const adv4 = Effect.gen(function* () {
   const n = 2000
   const m = new Map<string, string>()
@@ -168,12 +169,11 @@ const adv5 = Effect.gen(function* () {
 const Naps = Actor.define("adv104naps", { methods: { go: { argument: Schema.Number, result: Schema.Number } } })
 const naps = Actor.implement(Naps)({
   methods: {
-    go: Child.callee(Naps.methods.go, {
-      state: Schema.Struct({ n: Schema.Number, done: Schema.Number }), init: (n) => ({ n, done: 0 }),
-      children: { z: Child.many(Timer.Sleep) },
+    go: Method.implement(Naps.methods.go)({
+      state: Schema.Struct({ n: Schema.Number, done: Schema.Number }), calls: { z: Call.many(Timer.Sleep) },
       on: {
-        start: ({ state, call }) => Array.from({ length: state.n }, (_, i) => call("z", { millis: 30 }, { key: `k${i}` })),
-        done: { z: ({ state, succeed }) => { const done = state.done + 1; return { state: { ...state, done }, do: done === state.n ? [succeed(done)] : [] } } }
+        start: ({ argument, request }) => ({ state: { n: argument, done: 0 }, do: Array.from({ length: argument }, (_, i) => request.z({ millis: 30 }, { key: `k${i}` })) }),
+        response: { z: ({ state, succeed }) => { const done = state.done + 1; return { state: { ...state, done }, do: done === state.n ? [succeed(done)] : [] } } }
       }
     })
   }

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, ShemProvider } from "../src/shem/index.js"
+import { Actor, ShemProvider, Method, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -22,10 +22,10 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 const Tally80 = Actor.define("adv80tally", { methods: { bump: { result: Schema.Number }, slow: { result: Schema.Number }, value: { result: Schema.Number } } })
 const tally80 = Actor.implement(Tally80)({
   state: Schema.Number,
-  init: () => 0,
+  on: { start: () => ({ state: 0 }) },
   methods: {
     bump: ({ state, succeed }) => ({ state: state + 1, does: [succeed(state + 1)] }),
-    slow: Child.callee(Tally80.methods.slow, { on: { start: ({ succeed }) => ({ state: undefined, does: [succeed(1)] }) } }),
+    slow: Method.implement(Tally80.methods.slow)({ state: Schema.Number, on: { start: ({ succeed }) => ({ state: 0, does: [succeed(1)] }) as never } }),
     value: ({ state, succeed }) => [succeed(state)]
   }
 })
@@ -40,24 +40,25 @@ const adv1 = check("ADV80-1 memory: a reaction with a key other than state and d
 
 // ---------------------------------------------------------------- ADV80-2
 // (Found by the type pass.) An inline Schema mode only holds data: it never ends (`enter` and its parent's removal
-// report no end), so `done` for a modes slot whose every case is one never runs. Refused when built, as decision 262
+// report no end), so `on.response` for such a mode never runs. Refused when built, as decision 262
 // refuses `yielded` for a child that emits nothing; a slot with a mode that can end, and a mode with no handlers of
 // its own, are accepted.
 const Lamp80 = Actor.define("adv80lamp", { methods: { toggle: {} } })
-const adv2 = check("ADV80-2 done for a modes slot of only Schema modes is refused when built", Effect.sync(() => {
+const adv2 = check("ADV80-2 on.response for a Schema mode is refused when built", Effect.sync(() => {
   assert.throws(() => Actor.implement(Lamp80)({
-    children: { m: Child.modes({ off: Schema.Null, on: Schema.Number }) },
-    on: { done: { m: () => [] } } as never,
+    modes: { off: Schema.Null, on: Schema.Number },
+    on: { response: { on: () => [] } } as never,
     methods: { toggle: () => [] }
-  }), /on\.done\.m would never run/)
-  assert.throws(() => Child.callee(Lamp80.methods.toggle, {
-    children: { m: Child.modes({ off: Schema.Null }) },
-    on: { done: { m: () => [] } } as never
-  }), /on\.done\.m would never run/)
+  }), /on\.response\.on would never run/)
+  assert.throws(() => Method.implement(Lamp80.methods.toggle)({
+    modes: { off: Schema.Null },
+    on: { response: { off: () => [] } } as never
+  }), /on\.response\.off would never run/)
   // (those that can run are accepted, and a mode with only state is legitimate)
   Actor.implement(Lamp80)({
-    children: { m: Child.modes({ off: Schema.Null, timed: Child.mode({ on: { start: ({ succeed }) => [succeed()] } }), held: Child.mode({ state: Schema.Number, init: () => 0 }) }) },
-    on: { done: { m: () => [] } },
+    modes: { off: Schema.Null, timed: Mode.make({ on: { start: ({ succeed }) => [succeed()] } }), held: Mode.make({ state: Schema.Number, on: { start: () => ({ state: 0 }) } }) },
+    on: { response: { timed: () => [],
+      held: () => [] } },
     methods: { toggle: () => [] }
   })
 }))

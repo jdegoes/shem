@@ -156,15 +156,17 @@ const agent = Harness.loop({ tools: [
 // ── Slide 14 ──────────────────────────────────────────────────────────────
 // ── Slide 18: the Shop's handler (code/shem/test/guide.ts) ────────────────
 const shop = `
-const buy = Child.invocation(Shop.methods.buy, {
-  children: { price: Child.one(Price), add: Child.one(Counter.methods.add) },
+const buy = Method.implement(Shop.methods.buy)({
+  calls: { price: Call.one(Price), add: Call.one(Counter.methods.add) },
   on: {
-    start: ({ state, request }) => [request(Price)({ item: state.item })],
-    done: {
-      price: ({ input, request, fail }) => {
-        const counter = request(Actor.idFor(Counter)({ start: 0 }))
-        return input.ok ? [counter.add({ by: input.result })]
-          : input.interrupted ? [] : [fail(input.error)]
+    start: ({ argument, request }) => [request.price({ item: argument.item })],
+    response: {
+      price: ({ response, request, fail }) => {
+        const counter = Actor.idFor(Counter)({ start: 0 })
+        if (Exit.isSuccess(response))
+          return [request.add({ by: response.value }, counter)]
+        const error = Exit.findErrorOption(response)
+        return Option.isSome(error) ? [fail(error.value)] : []
       },
       add: ({ succeed }) => [succeed(1)]
     }
@@ -181,19 +183,19 @@ async function checkout(order) {
   await ship(order)
 }`
 const insideShem = `
-const checkout = Child.callee(Shop.methods.checkout, {
+const checkout = Method.implement(Shop.methods.checkout)({
   state: Schema.Struct({ order: Order, tries: Schema.Number }),
-  init: ({ order }) => ({ order, tries: 1 }),
-  children: { charge: Child.one(Charge), ship: Child.one(Ship) },
+  calls: { charge: Call.one(Charge), ship: Call.one(Ship) },
   on: {
-    start: ({ state, request }) =>
-      [request(Charge)({ order: state.order })],
-    done: {
-      charge: ({ state, input, request }) =>
-        input.ok && input.result
-          ? [request(Ship)({ order: state.order })]
+    start: ({ argument, request }) =>
+      ({ state: { order: argument.order, tries: 1 },
+         do: [request.charge({ order: argument.order })] }),
+    response: {
+      charge: ({ state, response, request }) =>
+        Exit.isSuccess(response) && response.value
+          ? [request.ship({ order: state.order })]
           : { state: { ...state, tries: state.tries + 1 },
-              do: [request(Charge)({ order: state.order })] },
+              do: [request.charge({ order: state.order })] },
       ship: ({ succeed }) => [succeed()]
     }
   }

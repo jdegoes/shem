@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -27,11 +27,11 @@ const slotted = (slot: string) => {
   const D = Actor.define(`adv81slot-${slot}`, { methods: { go: { result: Schema.String } } })
   const impl = Actor.implement(D)({
     methods: {
-      go: Child.callee(D.methods.go, {
-        children: { [slot]: Child.one(Up81), other: Child.one(Slow81) } as never,
+      go: Method.implement(D.methods.go)({
+        calls: { [slot]: Call.one(Up81), other: Call.one(Slow81) } as never,
         on: {
-          start: ({ call }: any) => [call(slot, "x"), call("other", "y")],
-          done: { other: ({ input, succeed }: any) => [succeed(input.ok ? input.result : "failed")] }
+          start: ({ request }: any) => [request[slot]("x"), request.other("y")],
+          response: { other: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
         } as never
       })
     }
@@ -58,7 +58,7 @@ const adv2 = check("ADV81-2 a method named like an Object.prototype member can b
     const D = Actor.define(`adv81m-${m}`, { methods: { [m]: { result: Schema.Number } } as never })
     let impl: any
     try {
-      impl = Actor.implement(D)({ methods: { [m]: Child.callee((D.methods as any)[m], { on: { start: ({ succeed }: any) => [succeed(7)] } } as never) } } as never)
+      impl = Actor.implement(D)({ methods: { [m]: Method.implement((D.methods as any)[m])({ on: { start: ({ succeed }: any) => [succeed(7)] } } as never) } } as never)
     } catch (e) { assert.fail(`method ${m}: refused when built: ${e instanceof Error ? e.message : String(e)}`) }
     const r = yield* Effect.gen(function* () {
       const c: any = Actor.client(D)()
@@ -77,13 +77,12 @@ const adv2 = check("ADV81-2 a method named like an Object.prototype member can b
 // and SQLite the parent's `done` hears the value its Schema refuses, and the method succeeds.
 const Enc81 = Actor.define("adv81enc", { methods: { go: { result: Schema.Number }, log: { result: Schema.String } } })
 const enc81 = Actor.implement(Enc81)({
-  state: Schema.String, init: () => "",
-  children: { m: Child.modes({ idle: Schema.Null, run: Child.mode({ result: Schema.Int, on: { start: ({ succeed }) => [succeed(1.5)] } }) }) },
+  state: Schema.String, modes: { idle: Schema.Null, run: Mode.make({ result: Schema.Int, on: { start: ({ succeed }) => [succeed(1.5)] } }) },
   methods: {
-    go: ({ enter, succeed }) => [enter("m", "run"), succeed(1)],
+    go: ({ enter, succeed }) => [enter("run"), succeed(1)],
     log: ({ state, succeed }) => [succeed(state)]
   },
-  on: { done: { m: ({ state, input }) => ({ state: state + `done:${input.ok ? String(input.result) : "not ok"};` }) } }
+  on: { start: () => ({ state: "" }), response: { run: ({ state, response }) => ({ state: state + `done:${Exit.isSuccess(response) ? String(response.value) : "not ok"};` }) } }
 })
 const adv3 = check("ADV81-3 a mode's end its Schema refuses: memory and TestRuntime agree", Effect.gen(function* () {
   const rt = new TestRuntime().register(enc81)

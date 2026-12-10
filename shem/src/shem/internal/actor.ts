@@ -238,7 +238,7 @@ export const idSchema = <D extends ActorDefinitionBase<any, any, any>>(d: D): Sc
  * The function definition of creating an actor of `d`: its argument is
  * `d`'s constructor argument and its result the new actor's id. Creating is
  * asynchronous on some platforms (Golem), so inside an actor it is a request
- * like any other: `children: { c: Child.one(Actor.create(Counter)) }`, then
+ * like any other: `calls: { c: Call.one(Actor.create(Counter)) }`, then
  * `call("c", { start: 0 })`. `Actor.create(d)` (launch.ts) is this
  * definition, callable from Effect code.
  */

@@ -13,12 +13,12 @@
  *   an actor whose client a harness uses, and whose methods become
  *   tools (`Actor.tools(Workspace)(id)`, for `Fn.toolkit` or a harness).
  */
-import { Schema } from "effect"
+import { Exit, Option, Schema } from "effect"
 import { define as defineActor } from "./internal/actor.js"
 import type { Method } from "./internal/actor.js"
 import { define as defineFn } from "./internal/function.js"
 import type { Definition, Signature } from "./internal/function.js"
-import { implement as implementActor, callee } from "./internal/implement.js"
+import { implement as implementActor, method } from "./internal/implement.js"
 import { one } from "./internal/node.js"
 import type { Def, MkSpec, Norm, One } from "./internal/node.js"
 import type { HandlerRun } from "./internal/implement.js"
@@ -61,13 +61,16 @@ type Relay<Sg extends Signature, Fg extends Signature> =
 /** A method handled by requesting its sandbox function for this workspace, relaying
  *  the outcome. (The casts only move values through; the result type is exact.) */
 const relay = <Sg extends Signature, Fg extends Signature>(m: Method<Sg>, f: Definition<Fg>): Relay<Sg, Fg> =>
-  callee(m as never, {
-    state: m.schemas.argument as never,
-    init: (argument: unknown) => argument,
-    children: { op: one(f) },
+  method(m as never)({
+    calls: { op: one(f) },
     on: {
-      start: ({ state, call, self }: any) => [call("op", { workspace: self.key, ...state })],
-      done: { op: ({ input, succeed, fail, interrupt, caller }: any) => [input.ok ? succeed(input.result) : "error" in input ? fail(input.error) : interrupt(caller)] }
+      start: ({ argument, request, self }: any) => [request.op({ workspace: self.key, ...argument })],
+      response: {
+        op: ({ response, succeed, fail, interrupt, caller }: any) => {
+          const error = Exit.findErrorOption(response)
+          return [Exit.isSuccess(response) ? succeed(response.value) : Option.isSome(error) ? fail(error.value) : interrupt(caller)]
+        }
+      }
     }
   } as never) as never
 
@@ -123,7 +126,7 @@ const placed = (files: Readonly<Record<string, string>>, keys: ReadonlyArray<str
 const fileAt = (files: Readonly<Record<string, string>>, path: string): string | undefined => Object.hasOwn(files, path) ? files[path] : undefined
 export const files = implementActor(Workspace)({
   state: Schema.Struct({ files: Files }),
-  init: () => ({ files: {} }),
+  on: { start: () => ({ state: { files: {} } }) },
   methods: {
     upload: ({ state, argument }) => {
       const entries = Object.entries(argument.files).map(([p, c]) => [fileKey(p), c] as const)

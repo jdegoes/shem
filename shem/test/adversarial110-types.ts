@@ -4,8 +4,8 @@
 // correct one they reject at a documented limit.
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
 // `string` is refused where it is given, whatever else it holds; these regressions now check that refusal.)
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, Timer } from "../src/shem/index.js"
+import { Effect, Exit, Layer, Schema } from "effect"
+import { Actor, Fn, ShemProvider, Timer, Call, Method, Mode } from "../src/shem/index.js"
 
 const F110 = Fn.define("f110", { argument: Schema.Number, result: Schema.Number, yields: Schema.Number })
 const K110 = Fn.define("k110", { argument: Schema.String, result: Schema.String, yields: Schema.String })
@@ -19,44 +19,46 @@ const pat110 = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })
 // members, so `Route` gave `NotInChildren`, which has no `trigger`. Each is a requirement (`RequestsOf` reads every member and
 // case, and `host` asks for its Layer), and the run time sends the triggered request.)
 export const linkedDeclaredTrigger110 = () => Actor.implement(P110)({
-  children: { f: Child.linked(F110) }, startWith: { f: () => 1 },
-  on: { start: (cx) => [cx.request(F110)(1).trigger()] }, methods: { go: () => [] }
+  calls: { f: Call.linked(F110) }, startWith: { f: () => 1 },
+  on: { start: (cx) => [cx.trigger(F110)(1)] }, methods: { go: () => [] }
 })
+// (since decision 373 a triggered function is declared under `calls`: a mode that is F110 is no call, decision 373)
 export const modesDeclaredTrigger110 = () => Actor.implement(P110)({
-  children: { m: Child.modes({ x: F110 }) },
-  on: { start: (cx) => [cx.request(F110)(1).trigger()] }, methods: { go: () => [] }
+  modes: { x: F110 },
+  // @ts-expect-error f110 is a mode here, not a call: declare it under calls (Call.one(F110)) to trigger it
+  on: { start: (cx) => [cx.trigger(F110)(1)] }, methods: { go: () => [] }
 })
 export const memberDeclaredTrigger110 = (c: boolean) => Actor.implement(P110)({
-  children: { f: Child.one(c ? F110 : G110) },
-  on: { start: (cx) => [cx.request(F110)(1).trigger()] }, methods: { go: () => [] }
+  calls: { f: Call.one(c ? F110 : G110) },
+  on: { start: (cx) => [cx.trigger(F110)(1)] }, methods: { go: () => [] }
 })
-// (awaiting it is still refused there: no child surely awaits it)
+// (awaiting it is still refused there: a call whose slot is typed as a union of functions is not requested; trigger it)
 export const memberDeclaredAwaited110 = (c: boolean) => Actor.implement(P110)({
-  children: { f: Child.one(c ? F110 : G110) },
-  // @ts-expect-error the slot may hold g110's request: no child surely awaits f110 (trigger it, or call("f", ...))
-  on: { start: (cx) => [cx.request(F110)(1)] }, methods: { go: () => [] }
+  calls: { f: Call.one(c ? F110 : G110) },
+  // @ts-expect-error the slot may hold g110's request or f110's: request.f is not offered (trigger it)
+  on: { start: (cx) => [cx.request.f(1)] }, methods: { go: () => [] }
 })
 // (and a function declared nowhere is still refused, triggered or not)
 export const undeclaredTrigger110 = () => Actor.implement(P110)({
-  children: { f: Child.linked(F110) }, startWith: { f: () => 1 },
+  calls: { f: Call.linked(F110) }, startWith: { f: () => 1 },
   // @ts-expect-error g110 is in no child: declare it so it is a requirement
-  on: { start: (cx) => [cx.request(G110)(1).trigger()] }, methods: { go: () => [] }
+  on: { start: (cx) => [cx.trigger(G110)(1)] }, methods: { go: () => [] }
 })
 // (the same for an id typed without its definition: `RefFromSlots` offered only the methods a slot surely awaits, so a
 // method only an optional or linked slot declares was no property of `request(id)`, not even to trigger)
 declare const bare110: Actor.Id<"q110">
 export const bareOptionalTrigger110 = (c: boolean) => Actor.implement(P110)({
-  children: { ...(c ? { m: Child.one(Q110.methods.m) } : {}), g: Child.one(G110) },
-  on: { start: (cx) => [cx.request(bare110).m(1).trigger()] }, methods: { go: () => [] }
+  calls: { ...(c ? { m: Call.one(Q110.methods.m) } : {}), g: Call.one(G110) },
+  on: { start: (cx) => [cx.trigger(bare110).m(1)] }, methods: { go: () => [] }
 })
 export const bareLinkedTrigger110 = () => Actor.implement(P110)({
-  children: { m: Child.linked(Q110.methods.m) }, startWith: { m: () => ({ to: Actor.idFor(Q110)(), argument: 1 }) },
-  on: { start: (cx) => [cx.request(bare110).m(1).trigger()] }, methods: { go: () => [] }
+  calls: { m: Call.linked(Q110.methods.m) }, startWith: { m: () => ({ to: Actor.idFor(Q110)(), argument: 1 }) },
+  on: { start: (cx) => [cx.trigger(bare110).m(1)] }, methods: { go: () => [] }
 })
 export const bareOptionalAwaited110 = (c: boolean) => Actor.implement(P110)({
-  children: { ...(c ? { m: Child.one(Q110.methods.m) } : {}), g: Child.one(G110) },
+  calls: { ...(c ? { m: Call.one(Q110.methods.m) } : {}), g: Call.one(G110) },
   // @ts-expect-error the optional slot may be absent: only trigger
-  on: { start: (cx) => [cx.request(bare110).m(1)] }, methods: { go: () => [] }
+  on: { start: (cx) => [cx.request.m(1, bare110)] }, methods: { go: () => [] }
 })
 
 // (2: a literal key that a pattern beside it covers, `c0` beside `` `c${string}` ``, holding another child than the
@@ -69,79 +71,54 @@ const kL110 = Fn.implement(K110)((s) => Effect.succeed(s) as never)
 // (2a) its function was no requirement: `host` built without f110's Layer, and the call was a defect, "no implementation of f110"
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 const requiresImpl110 = Actor.implement(P110)({
-  children: litBeside110(Child.one(F110), Child.one(K110)),
-  on: { start: (cx) => [cx.call("c0", 1)] }, methods: { go: () => [] }
+  calls: litBeside110(Call.one(F110), Call.one(K110)),
+  on: { start: (cx) => [cx.request.c0(1 as never)] }, methods: { go: () => [] }
 })
 export const literalRequired110 = () =>
   Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P110)().go(1), ShemProvider.host(requiresImpl110).pipe(Layer.provide(kL110), Layer.provideMerge(ShemProvider.memory)))))
-// (2b) its `done` and `yielded` handlers saw the pattern's child: a string result and elements, where c0 ends with and
+// (2b) its `response` and `emitted` handlers (were `done`, `yielded`) saw the pattern's child: a string result and elements, where c0 ends with and
 // yields numbers.
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const literalDone110 = () => Actor.implement(P110)({
-  children: litBeside110(Child.one(F110), Child.one(K110)),
+  calls: litBeside110(Call.one(F110), Call.one(K110)),
   on: {
-    start: (cx) => [cx.call("c0", 1)],
-    done: { c0: (cx) => {
-      const r: string = cx.input.ok ? cx.input.result : ""
+    start: (cx) => [cx.request.c0(1 as never)],
+    response: { c0: (cx) => {
+      const r: string = Exit.isSuccess(cx.response) ? cx.response.value : ""
       return r === "" ? [] : []
     } },
-    yielded: { c0: (cx) => {
-      const v: string = cx.input.value
+    emitted: { c0: (cx) => {
+      const v: string = cx.element
       return v === "" ? [] : []
     } }
   },
   methods: { go: () => [] }
 })
-// (2c) `call` took a literal modes slot (or linked child) as the callable pattern's: the handler crashed at run time
-// @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-export const literalModesCalled110 = () => Actor.implement(P110)({
-  children: litBeside110(Child.modes({ a: Schema.Number }), Child.one(K110)),
-  on: { start: (cx) => [cx.call("c0", 1)] }, methods: { go: () => [] }
-})
-// (2d, a guard: `enter` on a literal `one` beside a modes pattern was already refused, its cases read from c0's own slot)
-// @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-export const literalOneEntered110 = () => Actor.implement(P110)({
-  children: litBeside110(Child.one(F110), Child.modes({ a: Schema.Number })),
-  // @ts-expect-error c0 is a one: called, not entered
-  on: { start: (cx) => [cx.enter("c0", "a", 1)] }, methods: { go: () => [] }
-})
-// (2e) the other way, a correct call or enter was refused: the literal one beside a modes pattern was not callable, the
-// literal modes slot beside a callable pattern no mode
-// @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-export const literalOneCalled110 = () => Actor.implement(P110)({
-  children: litBeside110(Child.one(F110), Child.modes({ a: Schema.Number })),
-  // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-  on: { start: (cx) => [cx.call("c0", 1)] }, methods: { go: () => [] }
-})
-// @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-export const literalModesEntered110 = () => Actor.implement(P110)({
-  children: litBeside110(Child.modes({ a: Schema.Number }), Child.one(K110)),
-  // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-  on: { start: (cx) => [cx.enter("c0", "a", 1)] }, methods: { go: () => [] }
-})
+// (2c-2e, a modes slot beside a call under one children record, called or entered, are gone: since decision 373 modes
+// are no call, but the machine's own `modes` table; a literal case beside a pattern there is refused below, 2i)
 // (2f) what its child uses was not asked of the actor: `provided.cfg` was undefined when c0's node ran
 declare const cfg110: Fn.Token<{ readonly k: number }>
-const usesF110 = Child.one(Child.caller(F110, { uses: { cfg: cfg110 }, on: { start: ({ provided }) => { provided.cfg.k.toFixed(); return [] } } }))
+const usesF110 = Call.one(Call.handled(F110, { uses: { cfg: cfg110 }, on: { start: ({ provided }) => { provided.cfg.k.toFixed(); return [] } } }))
 export const literalUses110 = () =>
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-  Actor.implement(P110)({ children: litBeside110(usesF110, Child.one(K110)), methods: { go: () => [] } })
+  Actor.implement(P110)({ calls: litBeside110(usesF110, Call.one(K110)), methods: { go: () => [] } })
 export const literalUsesProvided110 = () =>
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
-  Actor.implement(P110)({ children: litBeside110(usesF110, Child.one(K110)), provides: () => ({ cfg: { k: 1 } }), methods: { go: () => [] } })
+  Actor.implement(P110)({ calls: litBeside110(usesF110, Call.one(K110)), provides: () => ({ cfg: { k: 1 } }), methods: { go: () => [] } })
 // (2g) the pattern's own keys keep the pattern's child
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const patternKeyCalled110 = () => Actor.implement(P110)({
-  children: litBeside110(Child.one(F110), Child.one(K110)),
-  on: { start: (cx) => [cx.call("c1", "x"), cx.call("c0", 1)] }, methods: { go: () => [] }
+  calls: litBeside110(Call.one(F110), Call.one(K110)),
+  on: { start: (cx) => [cx.request.c1("x"), cx.request.c0(1 as never)] }, methods: { go: () => [] }
 })
 // (2h, formerly a documented limit: a `done` or `yielded` handler under a literal key its pattern covers saw either
 // child's outcome)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const literalDoneLimit110 = () => Actor.implement(P110)({
-  children: litBeside110(Child.one(F110), Child.one(K110)),
-  on: { done: { c0: (cx) => {
+  calls: litBeside110(Call.one(F110), Call.one(K110)),
+  on: { response: { c0: (cx) => {
     // @ts-expect-error a documented limit: c0's result is typed as f110's or k110's
-    const r: number = cx.input.ok ? cx.input.result : 0
+    const r: number = Exit.isSuccess(cx.response) ? cx.response.value : 0
     return r === 0 ? [] : []
   } } },
   methods: { go: () => [] }
@@ -152,29 +129,29 @@ const str110 = <S,>(s: S): Record<string, S> => ({ d1: s })
 const num110 = <S,>(s: S): Record<number, S> => ({ 1: s })
 export const refusedString110 = () =>
   // @ts-expect-error refused (decision 313): any literal beside `string`
-  Actor.implement(P110)({ children: Object.assign({ c0: Child.one(F110) }, str110(Child.one(F110))), methods: { go: () => [] } })
+  Actor.implement(P110)({ calls: Object.assign({ c0: Call.one(F110) }, str110(Call.one(F110))), methods: { go: () => [] } })
 export const refusedNumber110 = () =>
   // @ts-expect-error refused (decision 313): the literal 0 beside a number index, read as `${number}`
-  Actor.implement(P110)({ children: Object.assign({ 0: Child.one(F110) }, num110(Child.one(F110))), methods: { go: () => [] } })
+  Actor.implement(P110)({ calls: Object.assign({ 0: Call.one(F110) }, num110(Call.one(F110))), methods: { go: () => [] } })
 export const refusedRequestNode110 = () =>
   // @ts-expect-error refused (decision 313): in a request node's children too
-  Child.caller(F110, { children: litBeside110(Child.one(G110), Child.one(G110)) })
+  Call.handled(F110, { calls: litBeside110(Call.one(G110), Call.one(G110)) })
 export const refusedInvocation110 = () => Actor.implement(P110)({
   // @ts-expect-error refused (decision 313): in an invocation's children too
-  methods: { go: Child.callee(P110.methods.go, {
-    children: litBeside110(Child.one(G110), Child.one(G110))
+  methods: { go: Method.implement(P110.methods.go)({
+    calls: litBeside110(Call.one(G110), Call.one(G110))
   }) }
 })
 export const refusedMode110 = () =>
   // @ts-expect-error refused (decision 313): in a mode's children too
-  Child.mode({ children: litBeside110(Child.one(G110), Child.one(G110)) })
+  Mode.make({ calls: litBeside110(Call.one(G110), Call.one(G110)) })
 export const refusedCases110 = () =>
   // @ts-expect-error refused (decision 313): modes' cases too
-  Child.modes(litBeside110(Schema.Number, Schema.String))
+  Actor.implement(P110)({ modes: litBeside110(Schema.Number, Schema.String), methods: { go: () => [] } })
 // (and, since decision 313, a pattern no literal is covered by too)
 export const uncovered110 = () =>
   // @ts-expect-error children: the key `c${string}` is not a string literal
-  Actor.implement(P110)({ children: Object.assign({ k: Child.one(G110) }, pat110(Child.one(K110))), methods: { go: () => [] } })
+  Actor.implement(P110)({ calls: Object.assign({ k: Call.one(G110) }, pat110(Call.one(K110))), methods: { go: () => [] } })
 
 // (3: `ShemProvider.remote` gave evidence for Shem's own functions, which no other process implements: `Timer.Sleep`'s
 // made `Fn.client(Timer.Sleep)` compile to a Layer that always failed (Unavailable, "not registered"), and a creation's

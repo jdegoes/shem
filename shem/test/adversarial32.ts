@@ -23,10 +23,10 @@ const outcome = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? e.value 
 // dropped, and a value the Schema refuses is refused. So `init` sees another value under TestRuntime.
 const Made1 = Actor.define("made321", { make: { n: Schema.Number }, methods: { keys: { result: Schema.Array(Schema.String) } } })
 const made1 = Actor.implement(Made1)({
-  state: Schema.Array(Schema.String), init: (a) => Object.keys(a).sort(),
-  methods: { keys: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { keys: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: a }) => ({ state: Object.keys(a).sort() }) }
 })
-const adv321 = check("ADV32-1 TestRuntime.create: init sees the constructor argument through its Schema, as on memory (undeclared keys dropped)", Effect.gen(function* () {
+const adv321 = check("ADV32-1 TestRuntime.create: on.start sees the constructor argument through its Schema, as on memory (undeclared keys dropped)", Effect.gen(function* () {
   const arg = { n: 1, extra: 2 }
   const onMemory = yield* Effect.gen(function* () {
     const c = yield* Actor.create(Made1)(arg)

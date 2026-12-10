@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Mcp, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Mcp, Model, ShemProvider, Call } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -30,12 +30,12 @@ const Crashy = Actor.define("crashy16", { methods: {
   count: { result: Schema.Number }
 } })
 const crashy = Actor.implement(Crashy)({
-  children: { up: Child.many(Up16) },
+  calls: { up: Call.many(Up16) },
   methods: {
-    go: ({ argument, call }) => [call("up", argument, { key: argument })],
-    count: ({ children, succeed }) => [succeed(Object.keys(children.up).length)]
+    go: ({ argument, request }) => [request.up(argument, { key: argument })],
+    count: ({ calls, succeed }) => [succeed(Object.keys(calls.up).length)]
   },
-  on: { done: { up: () => { throw new Error("the done handler crashes") } } }
+  on: { response: { up: () => { throw new Error("the done handler crashes") } } }
 })
 const leftAfterCrash = (key: string) => Effect.gen(function* () {
   const c = yield* Actor.create(Crashy)()

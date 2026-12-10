@@ -5,8 +5,8 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Cause, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
-import { Actor, Child, Fn, Invocation, ShemProvider } from "../src/shem/index.js"
+import { Cause, Effect, Exit, Fiber, Layer, Schema, Scope, Option } from "effect"
+import { Actor, Fn, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const log: Array<string> = []
@@ -22,8 +22,7 @@ const Desk = Actor.define("desk-x", {
   }
 })
 const desk = Actor.implement(Desk)({
-  state: Schema.Struct({ served: Schema.Number }), init: () => ({ served: 0 }),
-  methods: {
+  state: Schema.Struct({ served: Schema.Number }), methods: {
     quote: ({ state, argument, succeed, fail }) => argument.item === "tea"
       ? { state: { served: state.served + 1 }, do: [succeed(3)] }
       : { state: { served: state.served + 1 }, do: [fail("unknown item")] },
@@ -32,19 +31,20 @@ const desk = Actor.implement(Desk)({
     release: ({ argument, serving, succeedFor, succeed }) => [...Object.values(serving.hold).map((h) => succeedFor(h, argument.price)), succeed(Object.keys(serving.hold).length)],
     held: ({ serving, succeed }) => [succeed(Object.keys(serving.hold).length)],
     slow: ({ succeed }) => [succeed("ran")]
-  }
+  },
+  on: { start: () => ({ state: { served: 0 } }) }
 })
 
 // A caller, whose turn requests Desk.quote: a message sent from inside a turn.
 const Caller = Actor.define("desk-caller-x", { methods: { ask: { argument: { item: Schema.String }, result: Schema.String } } })
 const caller = Actor.implement(Caller)({
-  children: { q: Child.one(Desk.methods.quote) },
+  calls: { q: Call.one(Desk.methods.quote) },
   methods: {
-    ask: Child.callee(Caller.methods.ask, {
-      children: { q: Child.one(Desk.methods.quote) },
+    ask: Method.implement(Caller.methods.ask)({
+      calls: { q: Call.one(Desk.methods.quote) },
       on: {
-        start: ({ state, call }) => [call("q", state, Actor.idFor(Desk)())],
-        done: { q: ({ input, succeed }) => [succeed(input.ok ? `price ${input.result}` : `refused ${String(input.error)}`)] }
+        start: ({ argument: state, request }) => [request.q(state, Actor.idFor(Desk)())],
+        response: { q: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? `price ${response.value}` : `refused ${String(Option.getOrThrow(Exit.findErrorOption(response)))}`)] }
       }
     })
   }
@@ -195,7 +195,7 @@ Effect.runPromise(Effect.gen(function* () {
   yield* onProvider("SQLite", () => ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, `x${++n}.db`)))), true)
   // X9. What cannot be intercepted server-side is refused, naming why.
   const Inv = Actor.define("desk-inv-x", { methods: { m: { result: Schema.Number } } })
-  const inv = Actor.implement(Inv)({ methods: { m: Child.callee(Inv.methods.m, { on: { start: ({ succeed }) => [succeed(1)] } }) } })
+  const inv = Actor.implement(Inv)({ methods: { m: Method.implement(Inv.methods.m)({ on: { start: ({ succeed }) => [succeed(1)] } }) } })
   const Before = Actor.before(Inv, "m", "desk-inv-x.m.before")
   assert.throws(() => Actor.intercept(Inv, { m: { before: Before } })(inv), /handled by an invocation child; server-side interception wraps a method's turn/)
   assert.throws(() => (Actor.intercept as any)(Desk, { quote: { before: 1 } }), /quote.before is not a function's definition/)

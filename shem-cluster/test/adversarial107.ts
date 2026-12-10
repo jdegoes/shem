@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -32,16 +32,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // on-time send, so this durability check still holds.)
 const Waiter = Actor.define("adv107cwaiter", { make: { r: Schema.String }, methods: { go: {}, log: { result: Schema.Array(Schema.String) } } })
 const waiter = Actor.implement(Waiter)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: {
-    go: Child.callee(Waiter.methods.go, {
-      children: { t: Child.many(Timer.Sleep) },
-      state: Schema.Number, init: () => 0,
-      on: { start: ({ call }: any) => ({ state: 0, do: [call("t", { millis: 20 }), call("t", { millis: 20 })] }), done: { t: ({ state, succeed }: any) => state === 1 ? { state: 2, do: [succeed()] } : { state: state + 1 } } }
+  state: Schema.Array(Schema.String), methods: {
+    go: Method.implement(Waiter.methods.go)({
+      calls: { t: Call.many(Timer.Sleep) },
+      state: Schema.Number, on: { start: ({ request }: any) => ({ state: 0, do: [request.t({ millis: 20 }), request.t({ millis: 20 })] }), response: { t: ({ state, succeed }: any) => state === 1 ? { state: 2, do: [succeed()] } : { state: state + 1 } } }
     } as never),
     log: ({ state, succeed }: any) => [succeed(state)]
   } as never,
-  on: { ended: { go: ({ state, input }: any) => ({ state: [...state, input.ok ? "the timer fired" : "interrupted"] }) } } as never
+  on: { start: () => ({ state: [] }), ended: { go: ({ state, outcome }: any) => ({ state: [...state, Exit.isSuccess(outcome) ? "the timer fired" : "interrupted"] }) } } as never
 } as never)
 const advC1 = Effect.gen(function* () {
   const storeScope = yield* Scope.make()

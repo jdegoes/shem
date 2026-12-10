@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Http, Idempotency, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Http, Idempotency, ShemProvider, Method } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -15,20 +15,20 @@ const Counter = Actor.define("counter", {
   methods: { next: { result: Schema.Number }, add: { argument: { by: Schema.Number } }, fail: { error: Schema.Literal("nope") }, at: { argument: { when: Schema.Date }, result: Schema.Date } }
 })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: ({ start }) => start,
-  methods: {
+  state: Schema.Number, methods: {
     next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }),
     add: ({ state, argument }) => ({ state: state + argument.by }),
     fail: ({ fail }) => [fail("nope")],
     at: ({ argument, succeed }) => [succeed(new Date(argument.when.getTime() + 1))]
-  }
+  },
+  on: { start: ({ argument: { start } }) => ({ state: start }) }
 })
 const Ticker = Actor.define("ticker", { methods: { count: { argument: { to: Schema.Number }, yields: Schema.Number, result: Schema.String }, hang: { result: Schema.Number }, drip: { yields: Schema.Number }, open: { result: Schema.Number } } })
 const ticker = Actor.implement(Ticker)({
   methods: {
-    count: Child.callee(Ticker.methods.count, { on: { start: ({ state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }),
-    hang: Child.callee(Ticker.methods.hang, {}),
-    drip: Child.callee(Ticker.methods.drip, { on: { start: ({ emit }) => [emit(1)] } }),   // never ends
+    count: Method.implement(Ticker.methods.count)({ on: { start: ({ argument: state, emit, succeed }) => [...Array.from({ length: state.to }, (_, i) => emit(i + 1)), succeed("done")] } }),
+    hang: Method.implement(Ticker.methods.hang)({}),
+    drip: Method.implement(Ticker.methods.drip)({ on: { start: ({ emit }) => [emit(1)] } }),   // never ends
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length + Object.keys(serving.drip).length)]
   }
 })

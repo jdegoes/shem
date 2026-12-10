@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV53-CF1: \`Timer.Sleep\` takes any number of millis, so a timer's \`at\` (host.ts \`begin\`: now + millis) may
 // be fractional. shem-cloudflare.ts \`schedule\` calls \`storage.setAlarm(at)\`, which keeps whole milliseconds
@@ -26,21 +26,21 @@ import { host } from "./shem-cloudflare.js"
 const One = Actor.define("one53cf", { methods: { rest: { result: Schema.String } } })
 const one = Actor.implement(One)({
   methods: {
-    rest: Child.callee(One.methods.rest, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call }) => [call("t", { millis: 30.5 })], done: { t: ({ succeed }) => [succeed("rested")] } }
+    rest: Method.implement(One.methods.rest)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request }) => [request.t({ millis: 30.5 })], response: { t: ({ succeed }) => [succeed("rested")] } }
     })
   }
 })
 const Frac = Actor.define("frac53cf", { methods: { order: { result: Schema.String } } })
 const frac = Actor.implement(Frac)({
   methods: {
-    order: Child.callee(Frac.methods.order, {
-      children: { a: Child.one(Timer.Sleep), b: Child.one(Timer.Sleep) },
+    order: Method.implement(Frac.methods.order)({
+      calls: { a: Call.one(Timer.Sleep), b: Call.one(Timer.Sleep) },
       on: {
         // "b" is due 0.8 ms before "a": "b" ends first, the invocation succeeds "b"
-        start: ({ call }) => [call("a", { millis: 30.9 }), call("b", { millis: 30.1 })],
-        done: { a: ({ succeed }) => [succeed("a")], b: ({ succeed }) => [succeed("b")] }
+        start: ({ request }) => [request.a({ millis: 30.9 }), request.b({ millis: 30.1 })],
+        response: { a: ({ succeed }) => [succeed("a")], b: ({ succeed }) => [succeed("b")] }
       }
     })
   }

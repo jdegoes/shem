@@ -29,7 +29,8 @@ const diskOf = () => {
 // ---------------------------------------------------------------- ADV37-1
 let inits1 = 0
 const C1 = Actor.define("c371", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
-const c1 = Actor.implement(C1)({ state: Schema.Number, init: ({ n }): number => { inits1++; return n }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const c1 = Actor.implement(C1)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument }) => ({ state: (({ n }): number => { inits1++; return n })(argument) }) } })
 const adv371 = check("ADV37-1 persistent: a creation through a provider whose scope has ended writes nothing to the store (a later provider does not bring that actor to life)", Effect.gen(function* () {
   const disk = diskOf()
   const boot = () => ShemProvider.host(c1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(disk.layer))

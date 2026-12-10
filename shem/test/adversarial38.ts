@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
-import { Actor, Child, Harness, Invocation, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Harness, Invocation, Model, ShemProvider, Method } from "../src/shem/index.js"
 import * as Ch from "effect/Channel"
 import * as LanguageModel from "effect/ai/LanguageModel"
 import { Stream } from "effect"
@@ -22,7 +22,7 @@ const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded"
 
 // ---------------------------------------------------------------- ADV38-2, ADV38-3
 const W2 = Actor.define("w382", { methods: { wait: { result: Schema.Number } } })
-const w2 = Actor.implement(W2)({ methods: { wait: Child.callee(W2.methods.wait, {}) } })
+const w2 = Actor.implement(W2)({ methods: { wait: Method.implement(W2.methods.wait)({}) } })
 /** A call running when its provider's scope ends: what its caller hears (within 2 seconds). */
 const pendingAtStop = (layer: Layer.Layer<any>) => Effect.gen(function* () {
   const fiber = yield* (Effect.gen(function* () {

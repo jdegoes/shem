@@ -84,8 +84,8 @@ const adv2 = Effect.gen(function* () {
 // each trigger is applied, once, none lost. Here the transport is slower for the first request, as a network may be.
 const Log = Actor.define("adv105log", { make: { i: Schema.Number }, methods: { mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const log = Actor.implement(Log)({
-  state: Schema.Array(Schema.String), init: () => [],
-  methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Array(Schema.String), methods: { mark: ({ state, argument }) => ({ state: [...state, argument.label] }), log: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 })
 const adv3 = Effect.scoped(Effect.gen(function* () {
   const sctx = yield* Layer.build(ShemProvider.host(log).pipe(Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet)) as unknown as Layer.Layer<never>)

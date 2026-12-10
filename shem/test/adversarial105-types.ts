@@ -2,7 +2,7 @@
 // Type-only: every check is inside a function never called. A plain line that errors is a correct
 // program the types reject.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "../src/shem/index.js"
+import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 
 // (1: a child keyed by a numeric-looking string that is not a number's own spelling ("01", "1.0", "1e3") opens the
 // `done` / `yielded` tables to every numeric key: `WithNumbers` (internal/implement.ts) adds each numeric key's
@@ -15,29 +15,29 @@ export const nonCanonicalNumericKey105 = () => {
   const Ticks = Fn.define("ticks105a", { argument: Schema.Number, yields: Schema.String, result: Schema.Number })
   const A = Actor.define("a105a", { methods: { go: { result: Schema.Number } } })
   const done = Actor.implement(A)({
-    children: { "01": Child.one(Name) },
+    calls: { "01": Call.one(Name) },
     // @ts-expect-error no child is keyed 7: the handler never runs
-    on: { done: { 7: () => [] } },
+    on: { response: { 7: () => [] } },
     methods: { go: ({ succeed }) => [succeed(1)] }
   })
   const doneString = Actor.implement(A)({
-    children: { "01": Child.one(Name) },
+    calls: { "01": Call.one(Name) },
     // @ts-expect-error no child is keyed "7": the handler never runs
-    on: { done: { "7": () => [] } },
+    on: { response: { "7": () => [] } },
     methods: { go: ({ succeed }) => [succeed(1)] }
   })
   const yielded = Actor.implement(A)({
-    children: { "01": Child.many(Ticks) },
+    calls: { "01": Call.many(Ticks) },
     // @ts-expect-error no child is keyed 7: the handler never runs
-    on: { yielded: { 7: () => [] } },
+    on: { emitted: { 7: () => [] } },
     methods: { go: ({ succeed }) => [succeed(1)] }
   })
   const inInvocation = Actor.implement(A)({
     methods: {
-      go: Child.callee(A.methods.go, {
-        children: { "01": Child.one(Name) },
+      go: Method.implement(A.methods.go)({
+        calls: { "01": Call.one(Name) },
         // @ts-expect-error no child is keyed 7: the handler never runs
-        on: { start: ({ call }) => [call("01", 1)], done: { 7: () => [] } }
+        on: { start: ({ request }) => [request["01"](1)], response: { 7: () => [] } }
       })
     }
   })
@@ -55,8 +55,8 @@ export const patternBesideLiteral105 = (c: boolean) => {
   const Price = Fn.define("price105b", { argument: Schema.Number, result: Schema.Number })
   const Name = Fn.define("name105b", { argument: Schema.Number, result: Schema.String })
   const A = Actor.define("a105b", { methods: { go: { result: Schema.Number } } })
-  type OneOf<F extends Parameters<typeof Child.one>[0]> = ReturnType<typeof Child.one<F>>
-  const kids: { p1: OneOf<typeof Name> } | Record<`p${number}`, OneOf<typeof Price>> = c ? { p1: Child.one(Name) } : { p2: Child.one(Price) }
+  type OneOf<F extends Parameters<typeof Call.one>[0]> = ReturnType<typeof Call.one<F>>
+  const kids: { p1: OneOf<typeof Name> } | Record<`p${number}`, OneOf<typeof Price>> = c ? { p1: Call.one(Name) } : { p2: Call.one(Price) }
   // @ts-expect-error children: the key `p${number}` is not a string literal (decision 313)
-  return Actor.implement(A)({ children: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
+  return Actor.implement(A)({ calls: kids, methods: { go: ({ succeed }) => [succeed(1)] } })
 }

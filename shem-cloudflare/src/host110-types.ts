@@ -7,7 +7,7 @@
 // since refuses every key that is not a string literal there, so the program is refused, and its `host` asks for
 // what its other children request.)
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Actor, Fn, Call } from "shem"
 import { host } from "./shem-cloudflare.js"
 
 const F110 = Fn.define("f110cloudflare", { argument: Schema.Number, result: Schema.Number })
@@ -17,8 +17,8 @@ const pat110 = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })
 const lit110 = <A, B>(a: A, b: B): { c0: A } & Record<`c${string}`, B> => Object.assign({ c0: a }, pat110(b)) as never
 // @ts-expect-error children: the key `c${string}` is not a string literal (decision 313)
 const a110 = Actor.implement(A110)({
-  children: lit110(Child.one(F110), Child.one(G110)),
-  on: { start: (cx) => [cx.call("c0", 1)] }, methods: { go: ({ succeed }) => [succeed(1)] }
+  calls: lit110(Call.one(F110), Call.one(G110)),
+  on: { start: (cx) => [cx.request.c0!(1)] }, methods: { go: ({ succeed }) => [succeed(1)] }
 })
 const fL110 = Fn.implement(F110)((n) => Effect.succeed(n))
 const gL110 = Fn.implement(G110)((n) => Effect.succeed(n))

@@ -8,7 +8,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer, Workspace } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 
@@ -31,9 +31,10 @@ const onMemory = (app: Layer.Layer<any, any, any>, store: Layer.Layer<any>) =>
 // (`~created/...`) while its `init` never arrives, so after a restart every call to it ends interrupted
 // ("no actor ...: never created").
 const Made = Actor.define("adv49made", { make: { start: Schema.Number }, methods: { get: { result: Schema.Number }, inc: {} } })
-const made = Actor.implement(Made)({ state: Schema.Number, init: ({ start }) => start, methods: {
+const made = Actor.implement(Made)({ state: Schema.Number, methods: {
   get: ({ state, succeed }) => [succeed(state)],
-  inc: ({ state }) => ({ state: state + 1 }) } })
+  inc: ({ state }) => ({ state: state + 1 }) },
+  on: { start: ({ argument: { start } }) => ({ state: start }) } })
 const adv1 = check("ADV49-1 Cluster: a creation and a trigger made just before the provider's scope ends are delivered, as on memory (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   const run = (env: (store: Layer.Layer<any>) => Layer.Layer<any>) => Effect.scoped(Effect.gen(function* () {
     const sctx = yield* Layer.build(ShemProvider.memoryStore)
@@ -62,9 +63,9 @@ const adv1 = check("ADV49-1 Cluster: a creation and a trigger made just before t
 const Slow = Fn.define("adv49.slow", { result: Schema.Number })
 const slow = Fn.implement(Slow)(() => Effect.as(Effect.sleep("2 seconds"), 1))
 const Boss = Actor.define("adv49boss", { methods: { go: { result: Schema.Number } } })
-const boss = Actor.implement(Boss)({ methods: { go: Child.callee(Boss.methods.go, {
-  children: { s: Child.one(Slow) },
-  on: { start: ({ call }) => [call("s", undefined)], done: { s: ({ input, succeed, interrupt, caller }) => [input.ok ? succeed(input.result) : interrupt(caller)] } }
+const boss = Actor.implement(Boss)({ methods: { go: Method.implement(Boss.methods.go)({
+  calls: { s: Call.one(Slow) },
+  on: { start: ({ request }) => [request.s(undefined)], response: { s: ({ response, succeed, interrupt, caller }) => [Exit.isSuccess(response) ? succeed(response.value) : interrupt(caller)] } }
 }) } })
 const adv2 = check("ADV49-2 Cluster: ending the provider's scope with a call in flight interrupts the call at once (not after 15 seconds), as on memory (memory half; the Cluster half is in code/shem-cluster)", Effect.gen(function* () {
   const run = (env: Layer.Layer<any>) => Effect.gen(function* () {

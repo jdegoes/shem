@@ -9,8 +9,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Schema } from "effect"
-import { Actor, Child, Workspace } from "shem"
+import { Schema, Exit } from "effect"
+import { Actor, Workspace, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV92-CF1: an actor's whole host snapshot is one storage value (\`entries.host\` in ShemActor.deliver), and a
 // Durable Object's storage refuses a value over its limit (2 MB on SQLite-backed objects, as Miniflare runs them:
@@ -25,11 +25,11 @@ import { host } from "./shem-cloudflare.js"
 const Copier = Actor.define("copier", { methods: { copy: { argument: { name: Schema.String, content: Schema.String }, result: Schema.String } } })
 const copier = Actor.implement(Copier)({
   methods: {
-    copy: Child.callee(Copier.methods.copy, {
-      children: { write: Child.one(Workspace.Workspace.methods.write) },
+    copy: Method.implement(Copier.methods.copy)({
+      calls: { write: Call.one(Workspace.Workspace.methods.write) },
       on: {
-        start: ({ state, request }) => [request(Actor.idFor(Workspace.Workspace)({ name: state.name })).write({ path: "copy", content: state.content })],
-        done: { write: ({ input, succeed }) => [succeed(input.ok ? "copied" : "failed")] }
+        start: ({ argument: state, request }) => [request.write({ path: "copy", content: state.content }, Actor.idFor(Workspace.Workspace)({ name: state.name }))],
+        response: { write: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "copied" : "failed")] }
       }
     })
   }

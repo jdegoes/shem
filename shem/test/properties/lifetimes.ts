@@ -8,7 +8,7 @@
  *
  * - actor A's `go` (streaming) and `bg` (one value, triggered) methods, both
  *   handled by one generated invocation program: a tree of slots
- *   (`Child.one`, `many`, `linked`, `modes`) whose children are requests to
+ *   (`Call.one`, `many`, `linked`, `modes`) whose children are requests to
  *   a function (F answers, fails or dies by its argument; S streams; W waits
  *   on a timer of its own), to actor B's `work`, or to `Timer.Sleep`, either
  *   plain (relays) or as request and mode nodes with behaviour and slots of
@@ -21,14 +21,15 @@
  *   or starts a request node of A's root, below the root in no invocation),
  *   and wait.
  *
- * Every handler (`start`, `done`, `yielded`, `stopping`) runs generated
+ * Every handler (`start`, `response`, `emitted`, `stop`; `done`, `yielded`
+ * and `stopping` in a case's data) runs generated
  * actions: `call`, `enter`, `succeed`/`fail`, `succeedFor`/`failFor` of the
  * invocation the node belongs to (`provided.caller`), `interrupt` (a child, or
  * that invocation), `emit`, or nothing; some handlers throw (crashes). A
  * node runs generated actions on its first three turns only, so programs end.
  * Besides, every node records what it heard as elements flowing to the
  * client (`H<handle>` an invocation starting, `C<handle>` a request node
- * starting, `D:slot/<key>:outcome` a `done`, `Y:slot/<key>:` a `yielded`
+ * starting, `D:slot/<key>:outcome` a `response`, `Y:slot/<key>:` an `emitted`
  * passed up; B's records start with "b", as a relay passes B's elements up
  * unchanged), and each actor's root records what `ended` heard in its
  * state. Values say who made them: B's results are negative and its errors
@@ -77,12 +78,12 @@
  * Environment: `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` (common.ts);
  * `SHEM_PROPERTY_DEBUG` prints each run's trace on stderr.
  */
-import { Arbitrary, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import { Arbitrary, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import { Actor, Call, Fn, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, property, runs, show } from "./common.js"
 
@@ -281,7 +282,8 @@ const State = Schema.Struct({ arg: Schema.Number, n: Schema.Number })
 type St = { readonly arg: number; readonly n: number }
 const EndLog = Schema.Struct({ endLog: Schema.Array(Schema.String) })
 const Hold = Schema.Struct({ h: Schema.Struct({ id: Schema.String }), f: Schema.Boolean })
-const outcome = (i: { ok: boolean; result?: unknown; error?: unknown; interrupted?: boolean }) => i.ok ? `r${String(i.result)}` : i.interrupted ? "i" : `f${String(i.error)}`
+/** A response or outcome (an Exit), as the records spell it: `r<value>`, `i` (interrupted), `f<error>`. */
+const said = (x: Exit.Exit<unknown, unknown>) => Exit.isSuccess(x) ? `r${String(x.value)}` : Exit.hasInterrupts(x) ? "i" : `f${String(Option.getOrUndefined(Exit.findErrorOption(x)))}`
 
 /** The definition a relay requests, and how a request to it is called. */
 const defOf = (t: Target): any => t === "F" ? F : t === "S" ? S : t === "W" ? W : t === "B" ? B.methods.work : Timer.Sleep
@@ -296,22 +298,32 @@ interface Env { readonly side: "A" | "B"; readonly streams: boolean }
 const build = (nd: Node, env: Env, method?: any): any => {
   const names = nd.slots.map((_, i) => `s${i}`)
   const childDef = (c: ChildP): any => isNode(c) ? build(c, env) : defOf(c.relay)
-  const children: Record<string, unknown> = {}
+  // (a node has one modes table: the cases of all its `modes` slots, numbered across them, `m<g>`, each slot's from
+  // `first[i]`; entering a case of one slot leaves the mode another slot's case put the node in)
+  const calls: Record<string, unknown> = {}
+  const modes: Record<string, unknown> = {}
+  const first: Array<number> = []
+  const modeSlot: Record<string, string> = {}
   nd.slots.forEach((s, i) => {
-    children[names[i]!] = s.op === "one" ? Child.one(childDef(s.children[0]!)) : s.op === "many" ? Child.many(childDef(s.children[0]!))
-      : s.op === "linked" ? Child.linked(childDef(s.children[0]!)) : Child.modes(Object.fromEntries(s.children.map((c, j) => [`m${j}`, childDef(c)])) as never)
+    if (s.op === "modes") {
+      first[i] = Object.keys(modes).length
+      s.children.forEach((c) => { const m = `m${Object.keys(modes).length}`; modes[m] = childDef(c); modeSlot[m] = names[i]! })
+    } else calls[names[i]!] = s.op === "one" ? Call.one(childDef(s.children[0]!)) : s.op === "many" ? Call.many(childDef(s.children[0]!)) : Call.linked(childDef(s.children[0]!))
   })
+  const callNames = names.filter((k) => k in calls)
   // (whether a slot's child can emit: any of its cases' emit Schemas has values; and whether a request's callee yields)
-  const emits = (slot: unknown): boolean => {
-    const sl = slot as { kind: string; cases?: Record<string, { schemas: { emit: { ast: { _tag: string } } } }>; def?: { schemas: { emit: { ast: { _tag: string } } } } }
-    return (sl.kind === "modes" ? Object.values(sl.cases ?? {}) : [sl.def!]).some((d) => d.schemas.emit.ast._tag !== "Never")
-  }
-  const yieldsOf = (t: Target | undefined): boolean => t !== undefined && emits(Child.one(childDef({ relay: t })))
-  const startWith: Record<string, (st: St) => unknown> = {}
+  // (a node type's elements are its `emit`; a definition's, as a mode that is a call, its `yields`)
+  const emitsDef = (d: unknown): boolean => { const sc = (d as { schemas: Record<string, { ast: { _tag: string } } | undefined> }).schemas; return (sc["emit"] ?? sc["yields"])!.ast._tag !== "Never" }
+  const emits = (slot: unknown): boolean => emitsDef((slot as { def: unknown }).def)
+  const yieldsOf = (t: Target | undefined): boolean => t !== undefined && emits(Call.one(childDef({ relay: t })))
+  // (a node's own number: its argument, a request node's to a timer 0)
+  const argNum = (argument: unknown): number => typeof argument === "number" ? argument : 0
+  // (`startWith` takes the node's argument, decision 373: the number its state's `arg` is built from)
+  const startWith: Record<string, (argument: unknown) => unknown> = {}
   nd.slots.forEach((s, i) => {
     if (s.op !== "linked") return
     const t = targetOf(s.children[0]!)!
-    startWith[names[i]!] = (st: St) => t === "B" ? { argument: argOf(t, s.x, 0, st.arg), to: Actor.idFor(B)() } : argOf(t, s.x, 0, st.arg)
+    startWith[names[i]!] = (argument: unknown) => t === "B" ? { argument: argOf(t, s.x, 0, argNum(argument)), to: Actor.idFor(B)() } : argOf(t, s.x, 0, argNum(argument))
   })
   const canEmit = nd.kind !== "inv" || env.streams
   const neg = env.side === "B"
@@ -319,7 +331,7 @@ const build = (nd: Node, env: Env, method?: any): any => {
   const error = (st: St, v: number) => `${neg ? "b" : ""}${nd.kind === "inv" ? "e" : "n"}${st.arg}.${v}`
   const firstChild = (ctx: any): unknown => {
     for (const k of names) {
-      const v = ctx.children[k]
+      const v = k in calls ? ctx.calls[k] : ctx.mode
       if (!v) continue
       if ("id" in v) return v
       if ("handle" in v && v.handle) return v.handle
@@ -338,7 +350,7 @@ const build = (nd: Node, env: Env, method?: any): any => {
         const callable = nd.slots.map((s, i) => [s, i] as const).filter(([s]) => s.op === "one" || s.op === "many")
         if (callable.length === 0) return []
         const [s, i] = callable[a.s % callable.length]!
-        return [ctx.call(names[i], ...callArgs(targetOf(s.children[0]!)!, a.x, st.n, baseOf(ctx, st)))]
+        return [ctx.request[names[i]!](...callArgs(targetOf(s.children[0]!)!, a.x, st.n, baseOf(ctx, st)))]
       }
       case "enter": {
         if (stopping) return []
@@ -347,7 +359,7 @@ const build = (nd: Node, env: Env, method?: any): any => {
         const [s, i] = modes[a.s % modes.length]!
         const m = a.m % s.children.length
         const t = targetOf(s.children[m]!)
-        return [ctx.enter(names[i], `m${m}`, ...(t === undefined ? [a.x] : callArgs(t, a.x, st.n, baseOf(ctx, st))))]
+        return [ctx.enter(`m${first[i]! + m}`, ...(t === undefined ? [a.x] : callArgs(t, a.x, st.n, baseOf(ctx, st))))]
       }
       // (a mode declares no error: its `fail` is a `succeed`)
       case "succeed": return [ctx.succeed(value(st, a.v))]
@@ -362,8 +374,10 @@ const build = (nd: Node, env: Env, method?: any): any => {
       case "emit": return canEmit && !(stopping && nd.kind !== "inv") ? [ctx.emit(`${env.side === "B" ? "b" : ""}E${a.v}`)] : []
     }
   }
-  const react = (ev: Ev | "received") => (ctx: any) => {
-    const st = ctx.state as St
+  // (`label`: the slot a response or element came from, as the records name it: a mode's, the slot it was written in)
+  const react = (ev: Ev | "received", label = "") => (ctx: any) => {
+    // (on.start builds the first state from the argument: the foundation's `init` and `start` in one)
+    const st: St = ev === "start" ? { arg: argNum(ctx.argument), n: 0 } : ctx.state
     if (ev !== "received" && nd.throwOn === ev && st.n < LIMIT) throw new Error(`planned crash on ${ev}`)
     const auto: Array<unknown> = []
     // (B's records start with "b": a relay passes B's elements up as they are)
@@ -371,72 +385,73 @@ const build = (nd: Node, env: Env, method?: any): any => {
     if (canEmit) {
       if (ev === "start" && nd.kind === "inv") auto.push(ctx.emit(`${b}H<${ctx.caller.id}>`))
       if (ev === "start" && nd.kind === "req") auto.push(ctx.emit(`${b}C<${ctx.callee.id}>`))
-      if (ev === "done") auto.push(ctx.emit(`${b}D:${ctx.input.child}/<${ctx.input.key}>:${outcome(ctx.input)}`))
-      if (ev === "yielded") auto.push(ctx.emit(`${b}Y:${ctx.input.child}/<${ctx.input.key}>:${String(ctx.input.value)}`))
-      if (ev === "received") auto.push(ctx.emit(`${b}R:${String(ctx.input.value)}`))
+      if (ev === "done") auto.push(ctx.emit(`${b}D:${label}/<${ctx.key}>:${said(ctx.response)}`))
+      if (ev === "yielded") auto.push(ctx.emit(`${b}Y:${label}/<${ctx.key}>:${String(ctx.element)}`))
+      if (ev === "received") auto.push(ctx.emit(`${b}R:${String(ctx.element)}`))
     }
     const generated = ev !== "received" && st.n < LIMIT ? nd.on[ev].flatMap((a) => interp(a, ctx, ev, st)) : []
     return { state: { arg: st.arg, n: st.n + 1 }, do: [...auto, ...generated] }
   }
-  const unlinked = names.filter((_, i) => nd.slots[i]!.op !== "linked")
+  const unlinked = callNames.filter((k) => nd.slots[names.indexOf(k)]!.op !== "linked")
   const on: Record<string, unknown> = {
-    start: react("start"), stopping: react("stopping"),
-    done: Object.fromEntries(unlinked.map((k) => [k, react("done")])),
-    // (only where the child can emit, and a request's received only where its callee yields: a handler that would
-    // never run is refused when built, decision 262)
-    yielded: Object.fromEntries(names.filter((k) => emits(children[k])).map((k) => [k, react("yielded")])),
+    start: react("start"), stop: react("stopping"),
+    // (a call's end, and each mode's: every mode here can end, none is a Schema)
+    response: Object.fromEntries([...unlinked.map((k) => [k, react("done", k)]), ...Object.keys(modes).map((m) => [m, react("done", modeSlot[m])])]),
+    // (only where the call or mode can emit, and a request's received only where its callee yields: a handler that
+    // would never run is refused when built, decision 262)
+    emitted: Object.fromEntries([...callNames.filter((k) => emits(calls[k])).map((k) => [k, react("yielded", k)]),
+      ...Object.keys(modes).filter((m) => emitsDef(modes[m])).map((m) => [m, react("yielded", modeSlot[m])])]),
     ...(nd.kind === "req" && yieldsOf(nd.target) ? { received: react("received") } : {})
   }
   const common = {
-    state: State, children, on,
+    state: State, calls, ...(Object.keys(modes).length > 0 ? { modes } : {}), on,
     ...(Object.keys(startWith).length > 0 ? { startWith } : {}),
     // (the invocation a node belongs to: what its `succeedFor`, `failFor` and `interrupt` of "caller" name)
-    ...(nd.kind === "inv" ? { provides: ({ caller, state }: any) => ({ caller, base: state.arg }) } : { uses: { caller: Fn.incoming(A.methods.go), base: Fn.incoming(A.methods.go) } })
+    ...(nd.kind === "inv" ? { provides: ({ caller, argument }: any) => ({ caller, base: argument }) } : { uses: { caller: Fn.incoming(A.methods.go), base: Fn.incoming(A.methods.go) } })
   }
-  if (nd.kind === "inv") return (Child.callee as any)(method, { ...common, init: (a: number) => ({ arg: a, n: 0 }) })
-  if (nd.kind === "req") return (Child.caller as any)(defOf(nd.target!), { ...common, emit: Schema.String, init: (a: unknown) => ({ arg: typeof a === "number" ? a : 0, n: 0 }) })
-  return (Child.mode as any)({ ...common, argument: Schema.Number, result: Schema.Number, emit: Schema.String, init: (a: number) => ({ arg: a, n: 0 }) })
+  if (nd.kind === "inv") return (Method.implement as any)(method)(common)
+  if (nd.kind === "req") return (Call.handled as any)(defOf(nd.target!), { ...common, emit: Schema.String })
+  return (Mode.make as any)({ ...common, argument: Schema.Number, result: Schema.Number, emit: Schema.String })
 }
 
-const logEnd = (method: string) => ({ state, input }: any) => ({ state: { endLog: [...state.endLog, `${method}<${input.key}>:${outcome(input)}`] } })
+const logEnd = (method: string) => ({ state, key, outcome }: any) => ({ state: { endLog: [...state.endLog, `${method}<${key}>:${said(outcome)}`] } })
 const implementations = (c: Case) => {
   const a = (Actor.implement(A) as any)({
-    state: EndLog, init: () => ({ endLog: [] }),
-    children: {
-      rm: Child.modes({
-        idle: Schema.Null,
-        // A's root holds one invocation it serves; leaving this mode, its stopping turn ends that invocation
-        hold: (Child.mode as any)({ argument: Hold, state: Hold, init: (x: unknown) => x,
-          on: { stopping: ({ state, succeedFor, failFor }: any) => [state.f ? failFor(state.h, "q") : succeedFor(state.h, 98)] } })
-      } as never),
-      ...(c.r ? { rr: Child.one(build(c.r, { side: "A", streams: false })) } : {})
+    state: EndLog,
+    modes: {
+      idle: Schema.Null,
+      // A's root holds one invocation it serves; leaving this mode, its stopping turn ends that invocation
+      hold: (Mode.make as any)({ argument: Hold,
+        on: { stop: ({ argument, succeedFor, failFor }: any) => [argument.f ? failFor(argument.h, "q") : succeedFor(argument.h, 98)] } })
     },
+    calls: { ...(c.r ? { rr: Call.one(build(c.r, { side: "A", streams: false })) } : {}) },
     methods: {
       go: build(c.a, { side: "A", streams: true }, A.methods.go),
       bg: build(c.a, { side: "A", streams: false }, A.methods.bg),
-      poke: ({ argument: k, serving, children, succeed, succeedFor, failFor, interrupt, emitFor, enter, call }: any) => {
+      poke: ({ argument: k, serving, calls, succeed, succeedFor, failFor, interrupt, emitFor, enter, request }: any) => {
         const all = [...Object.values(serving.go), ...Object.values(serving.bg)] as Array<{ id: string }>
         const first = all[0]
         // (7: A's root starts its request node, `r`; 2 interrupts it too)
-        if (k === 7) return c.r ? [call("rr", ...callArgs(c.r.target!, 1, 0, 0)), succeed(k)] : [succeed(k)]
-        const acts = k === 0 ? all.map((h) => succeedFor(h, 99)) : k === 1 ? all.map((h) => failFor(h, "p")) : k === 2 ? [...all, ...(children.rr ? [children.rr] : [])].map((h) => interrupt(h))
-          : k === 3 ? Object.values(serving.go).map((h) => emitFor(h, "P")) : k === 4 || k === 5 ? (first ? [enter("rm", "hold", { h: first, f: k === 5 })] : [])
-          : [enter("rm", "idle", null)]
+        if (k === 7) return c.r ? [request.rr(...callArgs(c.r.target!, 1, 0, 0)), succeed(k)] : [succeed(k)]
+        const acts = k === 0 ? all.map((h) => succeedFor(h, 99)) : k === 1 ? all.map((h) => failFor(h, "p")) : k === 2 ? [...all, ...(calls.rr ? [calls.rr] : [])].map((h) => interrupt(h))
+          : k === 3 ? Object.values(serving.go).map((h) => emitFor(h, "P")) : k === 4 || k === 5 ? (first ? [enter("hold", { h: first, f: k === 5 })] : [])
+          : [enter("idle", null)]
         return [...acts, succeed(k)]
       },
-      peek: ({ serving, children, succeed }: any) => [succeed(JSON.stringify({ go: Object.keys(serving.go).map((h) => `<${h}>`), bg: Object.keys(serving.bg).map((h) => `<${h}>`), rm: children.rm?.mode ?? null }))],
+      peek: ({ serving, mode, succeed }: any) => [succeed(JSON.stringify({ go: Object.keys(serving.go).map((h) => `<${h}>`), bg: Object.keys(serving.bg).map((h) => `<${h}>`), rm: mode?.mode ?? null }))],
       log: ({ state, succeed }: any) => [succeed(JSON.stringify(state.endLog))]
     },
-    on: { ended: { go: logEnd("go"), bg: logEnd("bg") }, ...(c.r ? { done: { rr: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, `rr:${outcome(input)}`] } }) } } : {}) }
+    on: { start: () => ({ state: { endLog: [] } }), ended: { go: logEnd("go"), bg: logEnd("bg") },
+      ...(c.r ? { response: { rr: ({ state, response }: any) => ({ state: { endLog: [...state.endLog, `rr:${said(response)}`] } }) } } : {}) }
   })
   const b = (Actor.implement(B) as any)({
-    state: EndLog, init: () => ({ endLog: [] }),
+    state: EndLog,
     methods: {
       work: build(c.b, { side: "B", streams: true }, B.methods.work),
       peek: ({ serving, succeed }: any) => [succeed(JSON.stringify({ work: Object.keys(serving.work).map((h) => `<${h}>`) }))],
       log: ({ state, succeed }: any) => [succeed(JSON.stringify(state.endLog))]
     },
-    on: { ended: { work: logEnd("work") } }
+    on: { start: () => ({ state: { endLog: [] } }), ended: { work: logEnd("work") } }
   })
   return { a, b }
 }
@@ -773,7 +788,7 @@ const nothingOpenIn = (t: Trace, p: ProviderName): Failure | undefined => {
   if (v.peek.work.length > 0) return fail(`${p}: after A's root interrupted everything, B still serves ${v.peek.work.join(", ")}`, bucket("b-stays"))
   for (const [who, h] of [["A", v.a], ["B", v.b]] as const) {
     if (!h) continue
-    const left = allNodes(h.tree).filter(({ path }) => path.length > 0 && path[0] !== "rm")
+    const left = allNodes(h.tree).filter(({ path }) => path.length > 0 && path[0] !== "~modes")
     if (left.length > 0) return fail(`${p}: after A's root interrupted everything, ${who} still holds ${left.map(({ path }) => "/" + path.join("/")).join(", ")}`, bucket("node-stays"))
     if (Object.keys(h.out).length + Object.keys(h.inc).length > 0) return fail(`${p}: after A's root interrupted everything, ${who} still has routes ${show({ out: h.out, inc: h.inc })}`, bucket("route-stays"))
   }

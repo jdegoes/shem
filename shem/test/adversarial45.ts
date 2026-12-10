@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, ShemProvider, TestRuntime, Call, Mode } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -24,18 +24,17 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 const Hits = Actor.define("adv45hits", { methods: { hit: { argument: { n: Schema.Number } }, log: { result: Schema.Array(Schema.Number) } } })
 const hits = Actor.implement(Hits)({
   state: Schema.Array(Schema.Number),
-  init: () => [],
-  methods: { hit: ({ state, argument }: any) => ({ state: [...state, argument.n] }), log: ({ state, succeed }: any) => [succeed(state)] }
+  methods: { hit: ({ state, argument }: any) => ({ state: [...state, argument.n] }), log: ({ state, succeed }: any) => [succeed(state)] },
+  on: { start: () => ({ state: [] }) }
 } as never)
-const X = Child.mode({
-  argument: Schema.Number, state: Schema.Number, init: (n: number) => n,
-  children: { r: Child.many(Hits.methods.hit) },
-  on: { start: ({ state, call }: any) => [call("r", { n: state }, Actor.idFor(Hits)())] }
+const X = Mode.make({
+  argument: Schema.Number, state: Schema.Number, calls: { r: Call.many(Hits.methods.hit) },
+  on: { start: ({ argument, request }: any) => ({ state: argument, do: [request.r({ n: argument }, Actor.idFor(Hits)())] }) }
 } as never)
 const Twice = Actor.define("adv45twice", { methods: { go: {} } })
 const twice = Actor.implement(Twice)({
-  children: { m: Child.modes({ x: X } as never) },
-  methods: { go: ({ enter }: any) => [enter("m", "x", 1), enter("m", "x", 2)] }
+  modes: { x: X } as never,
+  methods: { go: ({ enter }: any) => [enter("x", 1), enter("x", 2)] }
 } as never)
 const adv1 = check("ADV45-1 a request made by a mode replaced in the same turn is not sent (TestRuntime and memory)", Effect.gen(function* () {
   const rt = new TestRuntime().register(hits as never).register(twice as never)
@@ -62,18 +61,18 @@ const Notes = Actor.define("adv45notes", {
 })
 const notes = Actor.implement(Notes)({
   state: Schema.Array(Schema.String),
-  init: () => [],
   methods: {
     opt: ({ state, argument }: any) => ({ state: [...state, `opt ${argument.a}`] }),
     big: ({ state, argument }: any) => ({ state: [...state, `big ${argument.n}`] }),
     seen: ({ state, succeed }: any) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: [] }) }
 } as never)
 const Sender = Actor.define("adv45sender", { methods: { opt: {}, big: {} } })
 const sender = Actor.implement(Sender)({
   methods: {
-    opt: ({ request }: any) => [request(Actor.idFor(Notes)()).opt({ a: undefined }).trigger()],
-    big: ({ request }: any) => [request(Actor.idFor(Notes)()).big({ n: 5n }).trigger()]
+    opt: ({ request, trigger }: any) => [trigger(Actor.idFor(Notes)()).opt({ a: undefined })],
+    big: ({ request, trigger }: any) => [trigger(Actor.idFor(Notes)()).big({ n: 5n })]
   }
 } as never)
 const triggered = (method: "opt" | "big") => Effect.gen(function* () {

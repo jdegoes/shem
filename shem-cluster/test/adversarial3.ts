@@ -9,7 +9,7 @@ import { Effect, Exit, Fiber, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
 import * as ShemCluster from "../src/shem-cluster.js"
-import { Actor, Child, Fn, Harness, Http, Idempotency, Model, ShemProvider, Workspace } from "shem"
+import { Actor, Fn, Harness, Http, Idempotency, Model, ShemProvider, Workspace } from "shem"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -25,7 +25,8 @@ void Schema
 // that key with no constructor argument, so the call succeeds.
 const onCluster = <A, E, R>(l: Layer.Layer<A, E, R>) => l.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore))
 const Plain = Actor.define("plain3", { methods: { get: { result: Schema.Number } } })
-const plain = Actor.implement(Plain)({ state: Schema.Number, init: () => 7, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const plain = Actor.implement(Plain)({ state: Schema.Number, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 7 }) } })
 const ghost = Effect.gen(function* () {
   const exit = yield* Effect.exit(Effect.timeout(Actor.fromId(Plain)({ actor: "plain3", key: "bogus" }).get(), "1 second"))
   return exit
@@ -38,17 +39,17 @@ const adv33 = check("ADV3-3 Cluster: an id that names no actor fails, as on memo
 }))
 
 // ---------------------------------------------------------------- ADV3-4
-// An actor for an argument whose `init` throws: on memory it does not exist and its
+// An actor for an argument whose `on.start` throws: on memory it does not exist and its
 // call fails; on Cluster the throw escapes the entity's
 // handler and the caller waits for ever.
 const Frag = Actor.define("frag4", { make: { start: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const frag = Actor.implement(Frag)({
   state: Schema.Number,
-  init: ({ start }) => { if (start < 0) throw new Error("negative start"); return start },
-  methods: { get: ({ state, succeed }) => [succeed(state)] }
+  methods: { get: ({ succeed }) => [succeed(1)] },
+  on: { start: ({ argument: { start } }) => { if (start < 0) throw new Error("negative start"); return { state: start } } }
 })
 const fragCall = Effect.exit(Effect.timeout(Actor.client(Frag)({ start: -1 }).get(), "1 second"))
-const adv34 = check("ADV3-4 Cluster: a call to an actor whose init throws fails, as on memory", Effect.gen(function* () {
+const adv34 = check("ADV3-4 Cluster: a call to an actor whose on.start throws fails, as on memory", Effect.gen(function* () {
   const onMemory = yield* (fragCall.pipe(Effect.provide(ShemProvider.host(frag).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<Exit.Exit<number, unknown>>)
   assert.ok(Exit.isFailure(onMemory) && !String(onMemory).includes("Timeout"), `memory: ${String(onMemory)}`)
   const onC = yield* (fragCall.pipe(Effect.provide(onCluster(ShemProvider.host(frag)))) as Effect.Effect<Exit.Exit<number, unknown>>)

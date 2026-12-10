@@ -18,14 +18,14 @@
  */
 import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, Fn, Invocation, ShemProvider, Timer } from "shem"
+import { Actor, Call, Fn, Invocation, Method, Mode, ShemProvider, Timer } from "shem"
 import { ENDS, KINDS, makeBookkeeping } from "shem/test-properties/bookkeeping"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf } from "shem/test-properties/shapes"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failures = 0
 const seed = process.env.SHEM_PROPERTY_SEED ?? "shem"
-const { K, c, k, fnImplementation } = makeBookkeeping(Schema, Actor, Child, Timer, Fn)
+const { K, c, k, fnImplementation } = makeBookkeeping(Schema, Actor, Call, Method, Mode, Timer, Fn)
 const functions = fnImplementation(Effect) as Layer.Layer<never>
 const WHERE = ["Effect Cluster", "Effect Cluster restarted mid-way"] as const
 const FORMS = ["call", "trigger", "triggerAt", "submit and attach"] as const

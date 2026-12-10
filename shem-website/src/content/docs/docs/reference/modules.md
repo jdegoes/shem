@@ -8,7 +8,7 @@ adapters and lower layers. This page lists the entry points you import and
 the source files behind them.
 
 ```ts
-import { Actor, Child, Fn, ShemProvider } from "shem"
+import { Actor, Call, Fn, Method, Mode, ShemProvider } from "shem"
 import * as Core from "shem/core"
 import * as WorkspaceMemory from "shem/workspace-memory"
 import * as Cli from "shem/cli"
@@ -28,8 +28,8 @@ import * as Cli from "shem/cli"
 | `shem/cli` | `Cli.app`, for the `shem` command |
 | `shem/internal/*` | Exported only so declarations can name types; not API |
 
-The main entry point exports the namespaces `Fn`, `Actor`, `Child`,
-`ShemProvider`, `Workspace`, `Model`, `Harness`, `Idempotency`,
+The main entry point exports the namespaces `Fn`, `Actor`, `Call`,
+`Method`, `Mode`, `ShemProvider`, `Workspace`, `Model`, `Harness`, `Idempotency`,
 `Invocation`, `Timer`, `Policy`, `Budget`, `Http`, `Mcp` and `ClaudeAgent`,
 and `TestRuntime`, the deterministic runtime for tests. `shem/core` builds
 actors from decide, evolve and outputs directly.
@@ -48,7 +48,9 @@ The package is not published to npm. Build it from `shem` as the
 | --- | --- |
 | `Fn.ts` | functions: define, implement, call, compose, intercept |
 | `Actor.ts` | actors: define, implement, call, compose, intercept |
-| `Child.ts` | `one`, `linked`, `many`, `modes`; `callee`, `caller`, `mode` |
+| `Call.ts` | `one`, `linked`, `many`, `handled`: what a machine calls |
+| `Method.ts` | `implement`: a method's machine, lasting many turns |
+| `Mode.ts` | `make`: a mode with behavior of its own |
 | `ShemProvider.ts` | `memory`, `persistent`, stores, `host`, `remote`, ... |
 | `Meta.ts` | provider metadata, extended by declaration merging |
 | `Provider.ts` | the provider SPI (`shem/provider`) |
@@ -89,7 +91,7 @@ API and may change at any time.
 | --- | --- |
 | `internal/function.ts` | signatures, handles, outcomes |
 | `internal/actor.ts` | actor definitions, methods, actor ids |
-| `internal/node.ts` | child actors, inputs, operations, checks |
+| `internal/node.ts` | machine nodes, inputs, operations, checks |
 | `internal/implement.ts` | the handler API |
 | `internal/engine.ts` | the pure engine and the log's Schema codecs |
 | `internal/forms.ts` | message and method forms, calls |

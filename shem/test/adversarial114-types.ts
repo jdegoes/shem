@@ -5,7 +5,7 @@
 // (Since decision 313 a children record's keys are string literals: each record below keyed by a pattern, a number or
 // `string` is refused where it is given, whatever else it holds; these regressions now check that refusal.)
 import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Invocation, ShemProvider } from "../src/shem/index.js"
+import { Actor, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 // (1: T1. A receipt is data, rebuilt from its parts (decision 271: "a receipt rebuilt from its parts (stored columns, a
 // decoded Struct)"), and `Invocation.attach(D)` types its call by the receipt's own `method`. On memory and SQLite the
@@ -36,6 +36,6 @@ const F114 = Actor.define("f114", { methods: { m: { argument: Schema.Number, res
 const pat114 = <S,>(s: S): Record<`w${string}`, S> => ({ wx: s })
 // @ts-expect-error the method wait, handled by an invocation child, is covered by a pattern key beside it in children
 export const patternBesideMethod114 = () => Actor.implement(P114)({
-  children: pat114(Child.one(F114.methods.m)),
-  methods: { go: ({ call }) => [call("wait", 1, Actor.idFor(F114)())], wait: Child.callee(P114.methods.wait, {}) }
+  calls: pat114(Call.one(F114.methods.m)),
+  methods: { go: ({ request }) => [request.wait(1, Actor.idFor(F114)())], wait: Method.implement(P114.methods.wait)({}) }
 })

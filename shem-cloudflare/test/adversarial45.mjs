@@ -17,11 +17,11 @@ import { host } from "./shem-cloudflare.js"
 // decode reports a missing key, and the call never runs. TestRuntime runs it.
 const Notes = Actor.define("notes45cf", { methods: { opt: { argument: { a: Schema.UndefinedOr(Schema.Number) } }, seen: { result: Schema.Array(Schema.String) } } })
 const notes = Actor.implement(Notes)({
-  state: Schema.Array(Schema.String), init: () => [],
+  state: Schema.Array(Schema.String), on: { start: () => ({ state: [] }) },
   methods: { opt: ({ state, argument }) => ({ state: [...state, "opt " + argument.a] }), seen: ({ state, succeed }) => [succeed(state)] }
 })
 const Sender = Actor.define("sender45cf", { methods: { go: {} } })
-const sender = Actor.implement(Sender)({ methods: { go: ({ request }) => [request(Actor.idFor(Notes)()).opt({ a: undefined }).trigger()] } })
+const sender = Actor.implement(Sender)({ methods: { go: ({ request, trigger }) => [trigger(Actor.idFor(Notes)()).opt({ a: undefined })] } })
 const { ShemActor, worker } = host({ actors: [notes, sender] })
 export { ShemActor }
 export default worker

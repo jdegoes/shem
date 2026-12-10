@@ -17,6 +17,8 @@
  *   prefix of the final log ending with its own id; the answers, sorted by length, are then one serialization of the
  *   turns (a lost update or two turns at once leaves an answer that is no prefix, or a log missing an entry).
  */
+// (a response or outcome, an Effect Exit, read by its tag: the model is given no Effect module)
+const succeeded = (e: any): boolean => e._tag === "Success"
 
 /** How a message reaches the actor (decision 289's message-kind dimension). */
 export const KINDS = ["call", "trigger", "triggerAt past", "triggerAt now", "triggerAt future", "submit", "handler request", "handler trigger", "timer", "element", "function answer"] as const
@@ -164,7 +166,7 @@ export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.
 
 /** The actors, given Shem's modules: `cnsact` (the log), `cnssrc` (a stream of ids), `cnsrelay` (a handler sender), and
  *  `cnsecho` (a function answering its argument). */
-export const makeConsistency = (Schema: any, Actor: any, Child: any, Timer: any, Fn: any) => {
+export const makeConsistency = (Schema: any, Actor: any, Call: any, Method: any, Mode: any, Timer: any, Fn: any) => {
   const Id = Schema.Struct({ id: Schema.String })
   const Flagged = Schema.Struct({ id: Schema.String, boom: Schema.Boolean })
   const Echo = Fn.define("cnsecho", { argument: { id: Schema.String }, result: Schema.String })
@@ -191,39 +193,37 @@ export const makeConsistency = (Schema: any, Actor: any, Child: any, Timer: any,
   const consOf = (r: string) => Actor.idFor(Cons)({ r })
   const State = Schema.Struct({ log: Schema.Array(Schema.String), pending: Schema.Array(Schema.String), replies: Schema.Array(Schema.String) })
   const append = (st: any, id: string) => ({ ...st, log: [...st.log, id] })
-  const slow = Child.callee(Cons.methods.slow, {
-    state: Schema.Struct({ id: Schema.String }), init: (a: any) => ({ id: a.id }),
-    children: { z: Child.one(Timer.Sleep) },
-    on: { start: ({ call }: any) => [call("z", { millis: 1 })], done: { z: ({ state, succeed }: any) => [succeed(state.id)] } }
+  const slow = Method.implement(Cons.methods.slow)({
+    calls: { z: Call.one(Timer.Sleep) },
+    on: { start: ({ request }: any) => [request.z({ millis: 1 })], response: { z: ({ argument, succeed }: any) => [succeed(argument.id)] } }
   })
   const cons = Actor.implement(Cons)({
-    state: State, init: () => ({ log: [], pending: [], replies: [] }),
-    children: { z: Child.many(Timer.Sleep), f: Child.many(Echo), feed: Child.many(Src.methods.feed), me: Child.many(Cons.methods.add), meSlow: Child.many(Cons.methods.slow), meBoom: Child.many(Cons.methods.boom) },
+    state: State, calls: { z: Call.many(Timer.Sleep), f: Call.many(Echo), feed: Call.many(Src.methods.feed), me: Call.many(Cons.methods.add), meSlow: Call.many(Cons.methods.slow), meBoom: Call.many(Cons.methods.boom) },
     methods: {
       add: ({ state, argument, succeed }: any) => { const st = append(state, argument.id); return { state: st, do: [succeed(st.log)] } },
       boom: () => { throw new Error("planned: a turn that throws") },
       slow,
-      later: ({ state, argument, call }: any) => { if (argument.boom) throw new Error("planned"); return { state: { ...state, pending: [...state.pending, argument.id] }, do: [call("z", { millis: 1 })] } },
-      viaFn: ({ argument, call }: any) => { if (argument.boom) throw new Error("planned"); return [call("f", { id: argument.id })] },
-      pull: ({ self, argument, call }: any) => { if (argument.boom) throw new Error("planned"); return [call("feed", { ids: [argument.id] }, Actor.idFor(Src)({ r: rOf(self) }))] },
-      selfDo: ({ self, argument, call, request }: any) => {
+      later: ({ state, argument, request }: any) => { if (argument.boom) throw new Error("planned"); return { state: { ...state, pending: [...state.pending, argument.id] }, do: [request.z({ millis: 1 })] } },
+      viaFn: ({ argument, request }: any) => { if (argument.boom) throw new Error("planned"); return [request.f({ id: argument.id })] },
+      pull: ({ self, argument, request }: any) => { if (argument.boom) throw new Error("planned"); return [request.feed({ ids: [argument.id] }, Actor.idFor(Src)({ r: rOf(self) }))] },
+      selfDo: ({ self, argument, request, trigger }: any) => {
         const me = consOf(rOf(self))
-        if (argument.kind === "handler request") return [call(argument.method === "slow" ? "meSlow" : argument.method === "boom" ? "meBoom" : "me", { id: argument.id }, me)]
-        return [(request(me) as any)[argument.method]({ id: argument.id }).trigger()]
+        if (argument.kind === "handler request") return [request[argument.method === "slow" ? "meSlow" : argument.method === "boom" ? "meBoom" : "me"]({ id: argument.id }, me)]
+        return [trigger(me)[argument.method]({ id: argument.id })]
       },
       log: ({ state, succeed }: any) => [succeed({ log: state.log, replies: state.replies })]
     },
-    on: {
-      ended: { slow: ({ state, input }: any) => input.ok ? { state: append(state, input.result) } : undefined },
-      done: {
+    on: { start: () => ({ state: { log: [], pending: [], replies: [] } }),
+      ended: { slow: ({ state, outcome }: any) => succeeded(outcome) ? { state: append(state, outcome.value as string) } : undefined },
+      response: {
         z: ({ state }: any) => state.pending.length === 0 ? undefined : { state: { ...append(state, state.pending[0]), pending: state.pending.slice(1) } },
-        f: ({ state, input }: any) => input.ok ? { state: append(state, input.result) } : undefined,
+        f: ({ state, response }: any) => succeeded(response) ? { state: append(state, response.value as string) } : undefined,
         feed: () => undefined,
-        me: ({ state, input }: any) => input.ok ? { state: { ...state, replies: [...state.replies, JSON.stringify(input.result)] } } : undefined,
+        me: ({ state, response }: any) => succeeded(response) ? { state: { ...state, replies: [...state.replies, JSON.stringify(response.value)] } } : undefined,
         meSlow: () => undefined,
         meBoom: () => undefined
       },
-      yielded: { feed: ({ state, input }: any) => ({ state: append(state, String(input?.value ?? input)) }) }
+      emitted: { feed: ({ state, element }: any) => ({ state: append(state, String(element)) }) }
     }
   })
   const src = Actor.implement(Src)({
@@ -234,26 +234,26 @@ export const makeConsistency = (Schema: any, Actor: any, Child: any, Timer: any,
     const st = { ...ctx.state, open: ctx.state.open - 1, replies: reply ? [...ctx.state.replies, reply] : ctx.state.replies, failed: ctx.state.failed + (reply === undefined ? 1 : 0) }
     return { state: st, do: st.open === 0 ? [ctx.succeed(JSON.stringify({ replies: st.replies, failed: st.failed }))] : [] }
   }
-  const relayGo = Child.callee(Relay.methods.go, {
+  const relayGo = Method.implement(Relay.methods.go)({
     state: Schema.Struct({ sends: Sends, open: Schema.Number, replies: Schema.Array(Schema.String), failed: Schema.Number }),
-    init: (a: any) => ({ sends: a.sends, open: 0, replies: [], failed: 0 }),
-    children: { add: Child.many(Cons.methods.add), slow: Child.many(Cons.methods.slow), boom: Child.many(Cons.methods.boom) },
+    calls: { add: Call.many(Cons.methods.add), slow: Call.many(Cons.methods.slow), boom: Call.many(Cons.methods.boom) },
     on: {
-      start: ({ state, self, call, request, succeed }: any) => {
+      start: ({ argument, self, request, trigger, succeed }: any) => {
+        const state = { sends: argument.sends, open: 0, replies: [], failed: 0 }
         const to = consOf(rOf(self))
         const out: Array<unknown> = []
         let open = 0
         for (const s of state.sends) {
-          if (s.kind === "handler request") { out.push(call(s.method, { id: s.id }, to)); open++ }
-          else out.push((request(to) as any)[s.method]({ id: s.id }).trigger())
+          if (s.kind === "handler request") { out.push(request[s.method]({ id: s.id }, to)); open++ }
+          else out.push(trigger(to)[s.method]({ id: s.id }))
         }
         const st = { ...state, open }
         return { state: st, do: open === 0 ? [...out, succeed(JSON.stringify({ replies: [], failed: 0 }))] : out }
       },
-      done: {
-        add: (ctx: any) => ended(ctx, ctx.input.ok ? JSON.stringify(ctx.input.result) : undefined),
+      response: {
+        add: (ctx: any) => ended(ctx, succeeded(ctx.response) ? JSON.stringify(ctx.response.value) : undefined),
         // (a `slow` answers its id, not a log: no answer to check; a `boom` ends interrupted, as planned)
-        slow: (ctx: any) => ended(ctx, ctx.input.ok ? "" : undefined),
+        slow: (ctx: any) => ended(ctx, succeeded(ctx.response) ? "" : undefined),
         boom: (ctx: any) => ended(ctx, "")
       }
     }

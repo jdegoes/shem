@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
 import * as ShemCluster from "../src/shem-cluster.js"
-import { Actor, Child, Http, ShemProvider } from "shem"
+import { Actor, Http, ShemProvider, Call, Method } from "shem"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -20,15 +20,16 @@ const kind = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? "succeeded"
 
 // ---------------------------------------------------------------- ADV36-1
 const Thr1 = Actor.define("thr361", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
-const thr1 = Actor.implement(Thr1)({ state: Schema.Number, init: (): number => { throw new Error("no") }, methods: { get: ({ state, succeed }) => [succeed(state)] } })
+const thr1 = Actor.implement(Thr1)({ state: Schema.Number, methods: { get: ({ succeed }) => [succeed(1)] },
+  on: { start: () => ({ state: ((): number => { throw new Error("no") })() }) } })
 const Maker1 = Actor.define("maker361", { methods: { make: { result: Schema.String } } })
 const maker1 = Actor.implement(Maker1)({
   methods: {
-    make: Child.callee(Maker1.methods.make, {
-      children: { c: Child.one(Actor.create(Thr1)) },
+    make: Method.implement(Maker1.methods.make)({
+      calls: { c: Call.one(Actor.create(Thr1)) },
       on: {
-        start: ({ call }) => [call("c", { n: 1 })],
-        done: { c: ({ input, succeed }) => [succeed(input.ok ? input.result.key : "not created")] }
+        start: ({ request }) => [request.c({ n: 1 })],
+        response: { c: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value.key : "not created")] }
       }
     })
   }

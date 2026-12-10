@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, Fn, Invocation, ShemProvider } from "shem"
+import { Actor, Fn, Invocation, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -17,12 +17,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 
 const Note = Actor.define("adv124cnote", { make: { r: Schema.String }, methods: { note: { argument: { n: Schema.Number } }, get: { result: Schema.Number } } })
 const note = Actor.implement(Note)({
-  state: Schema.Number, init: () => 0,
-  methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Number, methods: { note: ({ state, argument }) => ({ state: state + argument.n }), get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 })
 const Poker = Actor.define("adv124cpoker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } } } })
 const poker = Actor.implement(Poker)({
-  methods: { poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()] }
+  methods: { poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })] }
 })
 // runners over one memory store and one message storage whose `saveRequest` takes 300 ms (as in ADV123)
 const slowRunner = Effect.gen(function* () {
@@ -132,9 +132,9 @@ const quick = Fn.implement(Quick)(() => Effect.succeed(5))
 const Asker = Actor.define("adv124casker", { make: { r: Schema.String }, methods: { ask: { result: Schema.Number } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    ask: Child.callee(Asker.methods.ask, {
-      children: { q: Child.one(Quick) },
-      on: { start: ({ call }) => [call("q", undefined)], done: { q: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    ask: Method.implement(Asker.methods.ask)({
+      calls: { q: Call.one(Quick) },
+      on: { start: ({ request }) => [request.q(undefined)], response: { q: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })

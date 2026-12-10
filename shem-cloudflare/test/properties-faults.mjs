@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { inspect } from "node:util"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider, Timer } from "shem"
+import { Actor, Call, Fn, Http, Method, Mode, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, judge, KINDS, makeConsistency } from "shem/test-properties/consistency"
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
 import { buildWorker } from "./consistency-worker.mjs"
@@ -26,7 +26,7 @@ import { buildWorker } from "./consistency-worker.mjs"
 let failures = 0
 const show = (v) => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
 const { dir, make } = await buildWorker("shem-cf-faults-")
-const { Cons, Relay } = makeConsistency(Schema, Actor, Child, Timer, Fn)
+const { Cons, Relay } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
 const delivery = { notDurable: HTTP_NOT_DURABLE }
 const FAULTS = ["restart", "refuse", "eviction", "interrupt", "failed send", "delay"]
 const POINTS = ["early", "mid", "during recovery"]

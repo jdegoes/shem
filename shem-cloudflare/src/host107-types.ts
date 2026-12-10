@@ -5,7 +5,7 @@
 // member shares, here none. So `host` asks no `functions` for the function the mode entered calls; children typed
 // as a union are refused since decision 290.)
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Actor, Fn } from "shem"
 import { host } from "./shem-cloudflare.js"
 
 const F107 = Fn.define("f107cloudflare", { argument: Schema.String, result: Schema.Number })
@@ -13,7 +13,7 @@ const G107 = Fn.define("g107cloudflare", { argument: Schema.String, result: Sche
 const A107 = Actor.define("a107cloudflare", { methods: { go: { result: Schema.Number } } })
 
 export const unionModesCases107 = (cases: { x: typeof F107 } | { y: typeof G107 }) => {
-  const a = Actor.implement(A107)({ children: { m: Child.modes(cases) }, methods: { go: ({ succeed }) => [succeed(1)] } })
+  const a = Actor.implement(A107)({ modes: cases, methods: { go: ({ succeed }) => [succeed(1)] } })
   // @ts-expect-error the mode entered calls F107 or G107, and no `functions` implements them
   return host({ actors: [a] })
 }

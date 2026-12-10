@@ -2,15 +2,15 @@
 // bundled): holes an adversarial read found (decision 223). Each `@ts-expect-error` names a
 // wrong program that compiles.
 import { Schema } from "effect"
-import { Actor, Child, Fn } from "shem"
+import { Actor, Fn, Call } from "shem"
 import { host } from "./shem-golem.js"
 
 const Price41 = Fn.define("price41golem", { argument: Schema.Number, result: Schema.String })
 const Front41 = Actor.define("front41golem", { methods: { wait: { argument: Schema.Number, result: Schema.String } } })
 /** An implementation whose own child calls price41golem. */
 const callsPrice41 = Actor.implement(Front41)({
-  children: { p: Child.many(Price41) },
-  methods: { wait: ({ argument, call }) => [call("p", argument)] }
+  calls: { p: Call.many(Price41) },
+  methods: { wait: ({ argument, request }) => [request.p(argument)] }
 })
 
 // G-41. (The same as CF-41.) `Actor.AnyImplementation<D>` erases the requests `host` reads: `functions` may be

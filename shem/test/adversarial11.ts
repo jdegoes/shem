@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
 import * as LanguageModel from "effect/ai/LanguageModel"
 import * as Ch from "effect/Channel"
-import { Actor, Child, ClaudeAgent, Fn, Harness, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, ClaudeAgent, Fn, Harness, Model, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -161,7 +161,7 @@ const Split1 = Fn.define("split115", { argument: { a: Schema.String }, result: S
 const Split2 = Fn.define("split115", { argument: { b: Schema.Number }, result: Schema.Number })
 const SplitRoot = Actor.define("splitroot115", { methods: { go: {} } })
 const adv115 = check("ADV11-5 two children awaiting one name with different signatures are refused when built", Effect.sync(() => {
-  assert.throws(() => Actor.implement(SplitRoot)({ methods: { go: Child.callee(SplitRoot.methods.go, { children: { a: Child.one(Split1), b: Child.one(Split2) } }) } }), /another signature/)
+  assert.throws(() => Actor.implement(SplitRoot)({ methods: { go: Method.implement(SplitRoot.methods.go)({ calls: { a: Call.one(Split1), b: Call.one(Split2) } }) } }), /another signature/)
 }))
 
 Effect.runPromise(Effect.gen(function* () {

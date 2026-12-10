@@ -84,7 +84,7 @@ requests, creates or is requested by, invoke the function worker only if
 it calls functions, and push to inboxes only if it streams. `npm run
 cards` prints the cards for `golem.yaml`.
 
-A triggered call (`.trigger()`) is not among an actor's permissions, so a
+A triggered call (`trigger(id).m(…)`) is not among an actor's permissions, so a
 component lists the types such calls reach, or Golem denies them.
 
 ## Policies and budgets

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Logger } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import { Schema } from "effect"
 import * as ShemCluster from "../src/shem-cluster.js"
 
@@ -26,7 +26,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // ("a timer's turn", refused once and until the restart).
 const Nap = Actor.define("adv108cnap", { methods: { nap: { result: Schema.String } } })
 const nap = Actor.implement(Nap)({
-  methods: { nap: Child.callee(Nap.methods.nap, { children: { z: Child.one(Timer.Sleep) }, on: { start: ({ call }: any) => [call("z", { millis: 300 })], done: { z: ({ succeed }: any) => [succeed("woke")] } } } as never) } as never
+  methods: { nap: Method.implement(Nap.methods.nap)({ calls: { z: Call.one(Timer.Sleep) }, on: { start: ({ request }: any) => [request.z({ millis: 300 })], response: { z: ({ succeed }: any) => [succeed("woke")] } } } as never) } as never
 })
 const c1 = Effect.gen(function* () {
   const m = new Map<string, string>()

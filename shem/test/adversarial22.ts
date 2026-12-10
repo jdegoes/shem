@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Http, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Http, Model, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -29,7 +29,7 @@ const adv221 = check("ADV22-1 two children awaiting one name with different sign
   const refused = (id: string) => {
     const A = Fn.define("same221", { argument: argOf(id, "n"), result: Schema.Number })
     const B = Fn.define("same221", { argument: argOf(id, "s"), result: Schema.Number })
-    try { Actor.implement(Root1)({ methods: { go: Child.callee(Root1.methods.go, { children: { a: Child.one(A), b: Child.many(B) } }), again: () => [] } }); return false }
+    try { Actor.implement(Root1)({ methods: { go: Method.implement(Root1.methods.go)({ calls: { a: Call.one(A), b: Call.many(B) } }), again: () => [] } }); return false }
     catch { return true }
   }
   const accepted = ["Arg221", "app/Arg221", "Arg 221", "Argé221", "Arg#221", "Arg%221"].filter((id) => !refused(id))
@@ -74,7 +74,8 @@ const adv222 = check("ADV22-2 a tool whose object argument's identifier is perce
 // spells it (`/c%23/...`, as Http.provider and any URL encoder send it) are
 // answered 404 "not under /c", and requests under "/c/" reach the handler.
 const Echo = Actor.define("echo223", { make: { name: Schema.String }, methods: { name: { result: Schema.String } } })
-const echo = Actor.implement(Echo)({ state: Schema.String, init: ({ name }) => name, methods: { name: ({ state, succeed }) => [succeed(state)] } })
+const echo = Actor.implement(Echo)({ state: Schema.String, methods: { name: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { name } }) => ({ state: name }) } })
 const adv223 = check("ADV22-3 Http.mounted under a prefix holding ? or # reaches its handler at that prefix (not at the part before it)", Effect.gen(function* () {
   const handle = yield* Effect.provide(Http.handler(Echo), yield* Layer.build(ShemProvider.host(echo).pipe(Layer.provideMerge(ShemProvider.memory))))
   const wrong: Array<string> = []

@@ -9,8 +9,8 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Schema, Exit } from "effect"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV26-CF1: a streaming method an actor calls on itself (request(self) is supported, decision 185).
 // The request's outgoing handle and the invocation's incoming handle are the same id, and
@@ -20,14 +20,14 @@ import { host } from "./shem-cloudflare.js"
 const Self = Actor.define("self26cf", { methods: { nums: { yields: Schema.Number, result: Schema.Number }, go: { result: Schema.Array(Schema.Number) } } })
 const self = Actor.implement(Self)({
   methods: {
-    nums: Child.callee(Self.methods.nums, { on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
-    go: Child.callee(Self.methods.go, {
-      state: Schema.Array(Schema.Number), init: () => [],
-      children: { p: Child.one(Self.methods.nums) },
+    nums: Method.implement(Self.methods.nums)({ on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed(3)] } }),
+    go: Method.implement(Self.methods.go)({
+      state: Schema.Array(Schema.Number),
+      calls: { p: Call.one(Self.methods.nums) },
       on: {
-        start: ({ call, self }) => [call("p", undefined, self)],
-        yielded: { p: ({ state, input }) => ({ state: [...state, input.value], do: [] }) },
-        done: { p: ({ state, input, succeed }) => [succeed([...state, input.ok ? input.result : -1])] }
+        start: ({ argument, request, self }) => { const state = (() => [])(argument); return { state, do: [request.p(undefined, self)] } },
+        emitted: { p: ({ state, element }) => ({ state: [...state, element], do: [] }) },
+        response: { p: ({ state, response, succeed }) => [succeed([...state, Exit.isSuccess(response) ? response.value : -1])] }
       }
     })
   }

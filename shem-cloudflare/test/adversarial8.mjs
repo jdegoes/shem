@@ -13,12 +13,12 @@ import { Miniflare } from "miniflare"
 
 const source = `
 import { Layer, Schema } from "effect"
-import { Actor, Child } from "shem"
+import { Actor, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 // ADV8-CF1: an id passed in an argument (Actor.idSchema), its argument key spelled another way
 const Counter = Actor.define("counter81", { make: { start: Schema.Number, tag: Schema.String }, methods: { add: {}, value: { result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
-  state: Schema.Number, init: ({ start }) => start,
+  state: Schema.Number, on: { start: ({ argument: { start } }) => ({ state: start }) },
   methods: {
     add: ({ state, succeed }) => ({ state: state + 1, do: [succeed()] }),
     value: ({ state, succeed }) => [succeed(state)]
@@ -27,12 +27,12 @@ const counter = Actor.implement(Counter)({
 const Fwd = Actor.define("fwd81", { methods: { poke: { argument: { target: Actor.idSchema(Counter) } } } })
 const fwd = Actor.implement(Fwd)({
   methods: {
-    poke: Child.callee(Fwd.methods.poke, {
-      state: Schema.Struct({ target: Actor.idSchema(Counter) }), init: (a) => a,
-      children: { add: Child.one(Counter.methods.add) },
+    poke: Method.implement(Fwd.methods.poke)({
+      state: Schema.Struct({ target: Actor.idSchema(Counter) }),
+      calls: { add: Call.one(Counter.methods.add) },
       on: {
-        start: ({ state, request }) => [request(state.target).add()],
-        done: { add: ({ succeed }) => [succeed()] }
+        start: ({ argument, request }) => { const state = ((a) => a)(argument); return { state, do: [request.add(undefined, state.target)] } },
+        response: { add: ({ succeed }) => [succeed()] }
       }
     })
   }

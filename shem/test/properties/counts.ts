@@ -22,7 +22,7 @@ import * as Ch from "effect/Channel"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Fn, Invocation, ShemProvider, Timer } from "../../src/shem/index.js"
+import { Actor, Fn, Invocation, ShemProvider, Timer, Call, Method } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
@@ -39,9 +39,9 @@ const LATER = 400
 const E = Actor.define("pcnte", { methods: { watch: { yields: Schema.Number }, poke: { result: Schema.Number } } })
 const e = Actor.implement(E)({
   methods: {
-    watch: Child.callee(E.methods.watch, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call, emit }) => [emit(1), call("t", { millis: LATER })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
+    watch: Method.implement(E.methods.watch)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request, emit }) => [emit(1), request.t({ millis: LATER })], response: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
     }),
     poke: ({ succeed }) => [succeed(0)]
   }
@@ -49,28 +49,25 @@ const e = Actor.implement(E)({
 // an actor caller of the stream, summing what it hears
 const R = Actor.define("pcntr", { methods: { go: { result: Schema.Number }, result: { result: Schema.Number } } })
 const r = Actor.implement(R)({
-  state: Schema.Number, init: () => -1,
-  methods: {
-    go: Child.callee(R.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { s: Child.one(E.methods.watch) },
+  state: Schema.Number, methods: {
+    go: Method.implement(R.methods.go)({
+      state: Schema.Number, calls: { s: Call.one(E.methods.watch) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.idFor(E)())],
-        yielded: { s: ({ state, input }) => ({ state: state + input.value }) },
-        done: { s: ({ state, input, succeed }) => input.ok ? [succeed(state)] : [] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.s(undefined, Actor.idFor(E)())] } },
+        emitted: { s: ({ state, element }) => ({ state: state + element }) },
+        response: { s: ({ state, response, succeed }) => Exit.isSuccess(response) ? [succeed(state)] : [] }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { start: () => ({ state: -1 }), ended: { go: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? outcome.value : 0 }) } }
 })
 // a receiving actor method and function, summing what they receive until 0
 const K = Actor.define("pcntk", { methods: { sum: { receives: Schema.Number, result: Schema.Number } } })
 const k = Actor.implement(K)({
   methods: {
-    sum: Child.callee(K.methods.sum, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
+    sum: Method.implement(K.methods.sum)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }) => element === 0 ? [succeed(state)] : { state: state + element } }
     })
   }
 })
@@ -79,34 +76,33 @@ const sum = Fn.implement(Sum)(() => Fn.fold(0, (total, n: number) => n === 0 ? C
 // a caller sending its request one element at once, then the second and the end after a sleep
 const P = Actor.define("pcntp", { methods: { actor: { result: Schema.Number }, fn: { result: Schema.Number }, poke: { result: Schema.Number }, result: { result: Schema.Number } } })
 const p = Actor.implement(P)({
-  state: Schema.Number, init: () => -1,
-  methods: {
-    actor: Child.callee(P.methods.actor, {
-      children: { s: Child.one(K.methods.sum), t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
+  state: Schema.Number, methods: {
+    actor: Method.implement(P.methods.actor)({
+      calls: { s: Call.one(K.methods.sum), t: Call.one(Timer.Sleep), u: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.idFor(K)()), call("t", { millis: 20 })],
-        done: {
-          t: ({ children, send, call }) => [...(children.s ? [send(children.s, 1)] : []), call("u", { millis: LATER })],
-          u: ({ children, send }) => children.s ? [send(children.s, 2), send(children.s, 0)] : [],
-          s: ({ input, succeed }) => input.ok ? [succeed(input.result)] : []
+        start: ({ request }) => [request.s(undefined, Actor.idFor(K)()), request.t({ millis: 20 })],
+        response: {
+          t: ({ calls, send, request }) => [...(calls.s ? [send(calls.s, 1)] : []), request.u({ millis: LATER })],
+          u: ({ calls, send }) => calls.s ? [send(calls.s, 2), send(calls.s, 0)] : [],
+          s: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : []
         }
       }
     }),
-    fn: Child.callee(P.methods.fn, {
-      children: { s: Child.one(Sum), t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
+    fn: Method.implement(P.methods.fn)({
+      calls: { s: Call.one(Sum), t: Call.one(Timer.Sleep), u: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined), call("t", { millis: 20 })],
-        done: {
-          t: ({ children, send, call }) => [...(children.s ? [send(children.s, 1)] : []), call("u", { millis: LATER })],
-          u: ({ children, send }) => children.s ? [send(children.s, 2), send(children.s, 0)] : [],
-          s: ({ input, succeed }) => input.ok ? [succeed(input.result)] : []
+        start: ({ request }) => [request.s(undefined), request.t({ millis: 20 })],
+        response: {
+          t: ({ calls, send, request }) => [...(calls.s ? [send(calls.s, 1)] : []), request.u({ millis: LATER })],
+          u: ({ calls, send }) => calls.s ? [send(calls.s, 2), send(calls.s, 0)] : [],
+          s: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : []
         }
       }
     }),
     poke: ({ succeed }) => [succeed(0)],
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { actor: ({ input }) => ({ state: input.ok ? input.result : 0 }), fn: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { start: () => ({ state: -1 }), ended: { actor: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? outcome.value : 0 }), fn: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? outcome.value : 0 }) } }
 })
 
 interface Case { readonly direction: string; readonly reload: string; readonly between: string; readonly store: string; readonly where: string }

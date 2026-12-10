@@ -20,7 +20,7 @@ import { join } from "node:path"
 import { inspect } from "node:util"
 import { buildWorker } from "./consistency-worker.mjs"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
-import { Actor, Child, Fn, Http, ShemProvider, Timer } from "shem"
+import { Actor, Call, Fn, Http, Method, Mode, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, judge, KINDS, makeConsistency, TURNS } from "shem/test-properties/consistency"
 // (Effect code reaches the Worker through Http.provider: its triggers and calls triggered at a time are sent from this process, not
 // durably, its guide says, so a restart may lose one)
@@ -30,7 +30,7 @@ import { combinations, Coverage, diagonal, dimension, rng, seedOf } from "shem/t
 let failures = 0
 const show = (v) => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
 const { dir, make } = await buildWorker("shem-cf-consistency-")
-const { Cons, Relay } = makeConsistency(Schema, Actor, Child, Timer, Fn)
+const { Cons, Relay } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
 
 const WHERE = ["Cloudflare", "Cloudflare restarted", "Cloudflare evicted"]
 let runs = 0

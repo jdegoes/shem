@@ -16,7 +16,7 @@
 import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
 import { inspect } from "node:util"
-import { Actor, Child, Fn, Invocation, ShemProvider, Timer } from "shem"
+import { Actor, Call, Fn, Invocation, Method, Mode, ShemProvider, Timer } from "shem"
 import type { Case, Concurrency, Kind, Observed, Turn } from "shem/test-properties/consistency"
 import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency, refusing, TURNS } from "shem/test-properties/consistency"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf } from "shem/test-properties/shapes"
@@ -25,7 +25,7 @@ import * as ShemCluster from "../src/shem-cluster.js"
 let failures = 0
 const show = (v: unknown): string => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
 const seed = process.env.SHEM_PROPERTY_SEED ?? "shem"
-const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Child, Timer, Fn)
+const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
 const functions = (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.sleep(`${Math.floor(Math.random() * 3)} millis`), id)) as Layer.Layer<never>
 
 const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => process.env.SHEM_CONSISTENCY_LOUD ? body : Effect.suspend(() => {

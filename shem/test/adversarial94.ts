@@ -74,7 +74,8 @@ const adv2 = Effect.gen(function* () {
 // carrying "a", the other a fresh key, neither the fixed one.
 const Echo = Fn.define("adv94echo", { argument: { n: Schema.Number }, result: Schema.String })
 const Counted = Actor.define("adv94counted", { methods: { next: { result: Schema.Number } } })
-const counted = Actor.implement(Counted)({ state: Schema.Number, init: () => 0, methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) } })
+const counted = Actor.implement(Counted)({ state: Schema.Number, methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) },
+  on: { start: () => ({ state: 0 }) } })
 const adv3 = Effect.gen(function* () {
   const ran: Array<string | undefined> = []
   const echo = Fn.implement(Echo)(({ n }) => Effect.map(Effect.service(Idempotency.IdempotencyKey), (k) => { ran.push(k); return `${n}:${k}` }))

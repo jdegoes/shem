@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Model, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Model, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -55,9 +55,9 @@ const adv1 = check("ADV62-1 Harness.loop: a tool whose argument is void | undefi
 const Nap = Actor.define("adv62nap", { methods: { go: { argument: Schema.Number, result: Schema.String } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    go: Child.callee(Nap.methods.go, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ state, call }) => [call("t", { millis: state })], done: { t: ({ succeed }) => [succeed("fired")] } }
+    go: Method.implement(Nap.methods.go)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ argument: state, request }) => [request.t({ millis: state })], response: { t: ({ succeed }) => [succeed("fired")] } }
     })
   }
 })

@@ -12,19 +12,19 @@ import { Miniflare } from "miniflare"
 // at its own time, not at the stale timer's; the invocation ends once; the actor goes on answering.
 const source = `
 import { Effect, Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
 const S = Actor.define("sleeper118cf", { methods: { go: { result: Schema.Array(Schema.String) }, poke: { result: Schema.Number } } })
 const sleeper = Actor.implement(S)({
-  state: Schema.Number, init: () => 0,
+  state: Schema.Number, on: { start: () => ({ state: 0 }) },
   methods: {
-    go: Child.callee(S.methods.go, {
-      state: Schema.Array(Schema.String), init: () => [],
-      children: { t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
+    go: Method.implement(S.methods.go)({
+      state: Schema.Array(Schema.String),
+      calls: { t: Call.one(Timer.Sleep), u: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("t", { millis: 1200 }), call("u", { millis: 100 })],
-        done: {
-          u: ({ state, children, interrupt, call }) => ({ state: [...state, "u"], do: [...(children.t ? [interrupt(children.t)] : []), call("t", { millis: 2500 })] }),
+        start: ({ argument, request }) => { const state = (() => [])(argument); return { state, do: [request.t({ millis: 1200 }), request.u({ millis: 100 })] } },
+        response: {
+          u: ({ state, calls, interrupt, request }) => ({ state: [...state, "u"], do: [...(calls.t ? [interrupt(calls.t)] : []), request.t({ millis: 2500 })] }),
           t: ({ state, succeed }) => [succeed([...state, "t"])]
         }
       }

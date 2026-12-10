@@ -50,10 +50,10 @@ const dir = mkdtempSync(join(tmpdir(), "shem-cf-ordering-"))
 const workerOut = join(dir, "worker.mjs")
 await build({
   stdin: { contents: `import { Schema } from "effect"
-import { Actor, Child, Timer } from "shem"
+import { Actor, Call, Method, Mode, Timer } from "shem"
 import { host } from "./shem-cloudflare.js"
 ${makeDefinitionsJs}
-const { recv, send, backRecv, backer } = makeDefinitions(Schema, Actor, Child, Timer)
+const { recv, send, backRecv, backer } = makeDefinitions(Schema, Actor, Call, Method, Mode, Timer)
 const hosted = host({ actors: [recv, send, backRecv, backer] })
 // (pass 107: an eviction at a named restart point, POINT, by the sender's and receiver's names, SENDER and RECEIVER:
 // - before persist: the sender's first commit applying another object's wire (a from: key) is refused, evicted first;
@@ -112,8 +112,8 @@ export default hosted.worker
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022", outfile: workerOut, external: ["cloudflare:*"], logLevel: "error"
 })
 // (the client's definitions: the same factory, here)
-const { Recv, Send, Back } = new Function("Schema", "Actor", "Child", "Timer", `${makeDefinitionsJs}\nreturn makeDefinitions(Schema, Actor, Child, Timer)`)(
-  (await import("effect")).Schema, Actor, (await import("shem")).Child, (await import("shem")).Timer)
+const { Recv, Send, Back } = new Function("Schema", "Actor", "Call", "Method", "Mode", "Timer", `${makeDefinitionsJs}\nreturn makeDefinitions(Schema, Actor, Call, Method, Mode, Timer)`)(
+  (await import("effect")).Schema, Actor, (await import("shem")).Call, (await import("shem")).Method, (await import("shem")).Mode, (await import("shem")).Timer)
 
 // ---------------------------------------------------------------- cases, by shapes
 

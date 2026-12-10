@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -15,26 +15,25 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 })
 
 // ---------------------------------------------------------------- ADV44-1
-// A child given as a definition (`Child.one(D.methods.m)`) is a relay (node.ts `relay`): its decision is the
+// A child given as a definition (`Call.one(D.methods.m)`) is a relay (node.ts `relay`): its decision is the
 // element itself, and `decide` answers undefined for "no decision". So an element that is undefined (every
 // element of a `yields: Schema.Void` stream, the `undefined` of an `UndefinedOr`) is never passed up: the
 // parent's `yielded` handler never runs for it. Decision 225 refuses such a decision Schema in Core, but the
 // relay is built from the callee's `yields` Schema by `make` directly, unchecked.
 const Ticker = Actor.define("adv44ticker", { methods: { tick: { yields: Schema.Void, result: Schema.Number } } })
 const ticker = Actor.implement(Ticker)({
-  methods: { tick: Child.callee(Ticker.methods.tick, { on: { start: ({ emit, succeed }: any) => [emit(undefined), emit(undefined), emit(undefined), succeed(3)] } } as never) }
+  methods: { tick: Method.implement(Ticker.methods.tick)({ on: { start: ({ emit, succeed }: any) => [emit(undefined), emit(undefined), emit(undefined), succeed(3)] } } as never) }
 } as never)
 const Counter = Actor.define("adv44counter", { methods: { count: { result: Schema.Number } } })
 const counter = Actor.implement(Counter)({
   methods: {
-    count: Child.callee(Counter.methods.count, {
+    count: Method.implement(Counter.methods.count)({
       state: Schema.Number,
-      init: () => 0,
-      children: { t: Child.one(Ticker.methods.tick) },
+      calls: { t: Call.one(Ticker.methods.tick) },
       on: {
-        start: ({ request }: any) => [request(Actor.idFor(Ticker)()).tick()],
-        yielded: { t: ({ state }: any) => ({ state: state + 1 }) },
-        done: { t: ({ state, succeed }: any) => [succeed(state)] }
+        start: ({ request }: any) => ({ state: 0, do: [request.t(undefined, Actor.idFor(Ticker)())] }),
+        emitted: { t: ({ state }: any) => ({ state: state + 1 }) },
+        response: { t: ({ state, succeed }: any) => [succeed(state)] }
       }
     } as never)
   }
@@ -58,20 +57,20 @@ const adv1 = check("ADV44-1 a relayed void element reaches the parent's yielded 
 const Hits = Actor.define("adv44hits", { methods: { hit: {}, count: { result: Schema.Number } } })
 const hits = Actor.implement(Hits)({
   state: Schema.Number,
-  init: () => 0,
-  methods: { hit: ({ state }: any) => ({ state: state + 1 }), count: ({ state, succeed }: any) => [succeed(state)] }
+  methods: { hit: ({ state }: any) => ({ state: state + 1 }), count: ({ state, succeed }: any) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 } as never)
 const Stop = Fn.define("adv44.stop", { argument: { who: Schema.String } })
 const Gone = Actor.define("adv44gone", { methods: { go: {} } })
 const gone = Actor.implement(Gone)({
   methods: {
-    go: Child.callee(Gone.methods.go, {
+    go: Method.implement(Gone.methods.go)({
       provides: ({ caller }: any) => ({ inv: caller }),
-      children: {
-        a: Child.one(Child.caller(Stop as never, { uses: { inv: {} }, on: { start: ({ provided, interrupt }: any) => [interrupt(provided.inv)] } } as never)),
-        h: Child.one(Hits.methods.hit)
+      calls: {
+        a: Call.one(Call.handled(Stop as never, { uses: { inv: {} }, on: { start: ({ provided, interrupt }: any) => [interrupt(provided.inv)] } } as never)),
+        h: Call.one(Hits.methods.hit)
       },
-      on: { start: ({ call, request }: any) => [call("a", { who: "a" }), request(Actor.idFor(Hits)()).hit()] }
+      on: { start: ({ request }: any) => [request.a({ who: "a" }), request.h(undefined, Actor.idFor(Hits)())] }
     } as never)
   }
 } as never)
@@ -98,12 +97,12 @@ const adv2 = check("ADV44-2 a call whose requester is gone before it opens is no
 const Notes = Actor.define("adv44notes", { methods: { note: { argument: { at: Schema.Date } }, seen: { result: Schema.Number } } })
 const notes = Actor.implement(Notes)({
   state: Schema.Number,
-  init: () => 0,
-  methods: { note: ({ state, argument }: any) => ({ state: state + argument.at.getTime() }), seen: ({ state, succeed }: any) => [succeed(state)] }
+  methods: { note: ({ state, argument }: any) => ({ state: state + argument.at.getTime() }), seen: ({ state, succeed }: any) => [succeed(state)] },
+  on: { start: () => ({ state: 0 }) }
 } as never)
 const Sender = Actor.define("adv44sender", { methods: { go: {} } })
 const sender = Actor.implement(Sender)({
-  methods: { go: ({ request }: any) => [request(Actor.idFor(Notes)()).note({ at: new Date(7) }).trigger()] }
+  methods: { go: ({ request, trigger }: any) => [trigger(Actor.idFor(Notes)()).note({ at: new Date(7) })] }
 } as never)
 const adv3 = check("ADV44-3 a triggered call whose argument's JSON differs from its value runs (memory as TestRuntime)", Effect.gen(function* () {
   const rt = new TestRuntime().register(notes as never).register(sender as never)

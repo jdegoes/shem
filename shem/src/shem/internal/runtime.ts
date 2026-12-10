@@ -22,7 +22,7 @@ import type { Definition, Exit, Fn, Incoming, Outgoing, ReservedName, Signature 
 import type { AnyActorImpl } from "./implement.js"
 import { isImplementation } from "./implement.js"
 import type { ActorIn, Engine, NodeState, Op, Path, Request } from "./engine.js"
-import { childOf, engine, get, nodePaths } from "./engine.js"
+import { childOf, engine, freshNode, get, nodePaths } from "./engine.js"
 import { fromJson, toJson } from "./json.js"
 import { derive, fresh } from "../Idempotency.js"
 /** The idempotency key of the nearest invocation node on `path` (deepest first). */
@@ -147,9 +147,8 @@ export class Runtime {
     if (!impl) throw new Error(`no implementation registered for ${id.actor}`)
     // not yet started: its first delivery is `Began` (its `on.start`, its linked children), as a provider's host processes it
     // an `init` that throws starts nothing: a defect (the caller hears interruption, as on a provider)
-    let state: unknown
-    try { state = impl.init ? impl.init(input as never) : null } catch (e) { this.defects.push(`${showId(id)}: its init crashed: ${String(e)}`); return false }
-    const initial: NodeState = { state, started: false, children: {} }
+    let initial: NodeState
+    try { initial = freshNode(impl, input) } catch (e) { this.defects.push(`${showId(id)}: its init crashed: ${String(e)}`); return false }
     // (an initial state that does not encode is refused, as a provider's host refuses it: a defect, not started)
     const eng = engine(impl, id)
     try { eng.snapshot(initial) } catch (e) { this.defects.push(`${showId(id)}: its initial state does not encode: ${String(e)}`); return false }

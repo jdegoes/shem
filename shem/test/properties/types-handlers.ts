@@ -1,40 +1,42 @@
 /**
  * Property suite: what each handler sees. Generated TypeScript programs over Shem's API, in the style of
  * `types-requirements.ts`: the compiler is the type oracle, a run on `TestRuntime` the run-time oracle. The subject:
- * the `input` (and a one-turn method's `argument`) the types give each handler, against what the run time delivers
- * there. The input type must hold every value the run time can deliver and nothing it cannot, so each program is
- * probed both ways:
+ * the context field the types give each handler for its message (`on.start`'s `argument`, `on.received`'s and
+ * `on.emitted`'s `element`, `on.response`'s `response` and `on.ended`'s `outcome`, both Effect Exits, `on.stop`'s
+ * `reason`, and a one-turn method's `argument`, decision 373), against what the run time delivers there. The field's
+ * type must hold every value the run time can deliver and nothing it cannot, so each program is probed both ways:
  *
  * - every value a run delivered to the handler (over every scenario of the callee and every way the program's
- *   choices go) is written back as a literal and assigned to the handler's input type: tsc must accept it;
- * - values the signature makes impossible (a value of no part's type, another child's or method's name, another
- *   message's tag, an outcome no invocation ends with) are assigned too: tsc must refuse them;
- * - the program without probes (the scaffolding: the node, its children, its `call` or `enter`, the callee) is a
- *   correct program: tsc must accept it, and the run time must build and run it without a defect of its own.
+ *   choices go) is written back as a literal (an Exit as `Exit.succeed`, `Exit.fail` or `Exit.interrupt`) and
+ *   assigned to the field's type: tsc must accept it;
+ * - values the signature makes impossible (a value of no part's type, an outcome no invocation ends with) are
+ *   assigned too: tsc must refuse them;
+ * - the program without probes (the scaffolding: the node, its calls or modes, its `request` or `enter`, the callee)
+ *   is a correct program: tsc must accept it, and the run time must build and run it without a defect of its own.
  *
- * A two-phase run: the programs are first run (Node strips the types) and every handler input recorded; then the
+ * A two-phase run: the programs are first run (Node strips the types) and every handler's field recorded; then the
  * probes are written from those records and the whole set compiled. Dimensions, each declared with its shapes
  * (`shapes.ts`, decision 289: every shape, not random samples):
  *
- * - the site: the handler and the node role it is placed at (`start`, `received`, `yielded`, `done`, `ended`,
- *   `stopping`, a one-turn method), each valid pair (an actor: start, yielded, done, ended, method; an invocation
- *   and a request: start, received, yielded, done, stopping; a mode: start, yielded, done, stopping);
- * - the signature's shape, of the child the node requests, of the method its invocation (or one-turn handler)
- *   serves and of the request node's callee: argument void / optional / union / never, result void / union / never,
- *   error none / union, yields none / one / union, receives or not;
- * - the slot the node's child sits in: `Child.one`, `Child.many`, `Child.modes`, a union slot
- *   (`c ? Child.one(T) : Child.many(T)`), a string enum's member as the key (since decision 313 a children record's
- *   keys are string literals: a pattern or a number key is refused where it is given, `types-slots.ts`);
- * - how the child's definition is reached: directly, as a union definition (`c ? Q.methods.m : Q.methods.m2`,
- *   whose second member has other parts), through a generic helper (the definition and the children record each
+ * - the site: the handler and the machine role it is placed at (`start`, `received`, `emitted`, `response`, `ended`,
+ *   `stop`, a one-turn method), each valid pair (an actor: start, emitted, response, ended, method; a method's
+ *   machine and a handled call: start, received, emitted, response, stop; a mode: start, emitted, response, stop);
+ * - the signature's shape, of the call the node makes, of the method its machine (or one-turn handler) serves and of
+ *   the handled call's callee: argument void / optional / union / never, result void / union / never, error none /
+ *   union, yields none / one / union, receives or not;
+ * - where the node's call sits: `Call.one`, `Call.many`, its `modes` table (a mode that is a call), a union slot
+ *   (`c ? Call.one(T) : Call.many(T)`), a string enum's member as the key (since decision 313 a calls record's keys
+ *   are string literals: a pattern or a number key is refused where it is given, `types-slots.ts`), `Call.linked`;
+ * - how the call's definition is reached: directly, as a union definition (`c ? Q.methods.m : Q.methods.m2`,
+ *   whose second member has other parts), through a generic helper (the definition and the calls record each
  *   passed through one), through an annotation (`const T: Actor.Method<…> = …`).
  *
- * The handler under test also does, one at a time, the operations its slot and role offer: `call` and `enter` with an
- * argument of no part's type, without the actor's id, with another actor's id, with a key on a slot that is not many,
- * on a child or mode the node has not; `request(method)` without an id, `request(id).m(…)` with a wrong argument; its own
- * `emit`, `succeed`, `fail`, `send` and the `...For` forms with values of no part's type, or where it has no caller.
- * tsc must refuse each; the allowed ones beside them (a keyed call on a many slot, a triggered client request, an
- * element emitted or sent where one is carried) must compile and run without a defect.
+ * The handler under test also does, one at a time, the operations its slot and role offer: `request.<call>` and
+ * `enter` with an argument of no part's type, without the actor's id, with another actor's id, with a key on a call
+ * that is not many, on a call or mode the node has not; `trigger(method)` without an id, `trigger(id).m(…)` with a
+ * wrong argument; its own `emit`, `succeed`, `fail`, `send` and the `...For` forms with values of no part's type, or
+ * where it has no caller. tsc must refuse each; the allowed ones beside them (a keyed request on a many call, a
+ * trigger, an element emitted or sent where one is carried) must compile and run without a defect.
  *
  * Rows: site, slot and reach in full (every combination), the signature's dimensions turning with them; then
  * every pair across all of them. Coverage is reported per shape, and a declared shape never generated fails the
@@ -76,13 +78,13 @@ const notOk = (name: string, detail: string) => { failures++; console.log(`not o
 // ---------------------------------------------------------------- the dimensions
 
 const sites = [
-  "actor.start", "actor.yielded", "actor.done", "actor.ended", "actor.method",
-  "invocation.start", "invocation.received", "invocation.yielded", "invocation.done", "invocation.stopping",
-  "request.start", "request.received", "request.yielded", "request.done", "request.stopping",
-  "mode.start", "mode.yielded", "mode.done", "mode.stopping"
+  "actor.start", "actor.emitted", "actor.response", "actor.ended", "actor.method",
+  "invocation.start", "invocation.received", "invocation.emitted", "invocation.response", "invocation.stop",
+  "request.start", "request.received", "request.emitted", "request.response", "request.stop",
+  "mode.start", "mode.emitted", "mode.response", "mode.stop"
 ] as const
 const site = dimension("site", sites)
-const handlerDim = dimension("handler", ["start", "received", "yielded", "done", "ended", "stopping", "method"] as const)
+const handlerDim = dimension("handler", ["start", "received", "emitted", "response", "ended", "stop", "method"] as const)
 const roleDim = dimension("role", ["actor", "invocation", "request", "mode"] as const)
 const argument = dimension("argument", ["void", "optional", "union", "never"] as const)
 const result = dimension("result", ["void", "union", "never"] as const)
@@ -132,7 +134,7 @@ const receiveValues = (r: Rcv): ReadonlyArray<V> => r === "yes" ? [4, "r"] : []
 /** The argument a call or entry passes (never: no call is made). */
 const callArg = (a: Arg): string | undefined => a === "never" ? undefined : a === "void" ? "undefined" : "1"
 
-/** A JavaScript literal of a recorded value (handles, typed opaquely, are taken from the input itself). */
+/** A JavaScript literal of a recorded value (an Exit, recorded by `ex`, as the Exit constructor that makes it). */
 const lit = (v: unknown, path: ReadonlyArray<string> = []): string => {
   if (v === undefined) return "undefined"
   if (v === null) return "null"
@@ -140,7 +142,8 @@ const lit = (v: unknown, path: ReadonlyArray<string> = []): string => {
   if (typeof v === "string") return JSON.stringify(v)
   if (Array.isArray(v)) return `[${v.map((x, i) => lit(x, [...path, String(i)])).join(", ")}]`
   const o = v as Record<string, unknown>
-  if (path.length === 1 && path[0] === "caller") return "cx.input.caller"
+  // (an Exit, as the run's copy records it: `ex` in the preamble)
+  if (path.length === 0 && typeof o["~exit"] === "string") return o["~exit"] === "success" ? `Exit.succeed(${lit(o["value"], ["value"])})` : o["~exit"] === "failure" ? `Exit.fail(${lit(o["error"], ["error"])})` : "Exit.interrupt()"
   return `{ ${Object.keys(o).map((k) => `${JSON.stringify(k)}: ${lit(o[k], [...path, k])}`).join(", ")} }`
 }
 
@@ -161,13 +164,18 @@ const switchOf = (cases: ReadonlyArray<string>): string =>
   `{ switch (SC.i % ${cases.length}) { ${cases.map((s, i) => i === cases.length - 1 ? `default: ${s}` : `case ${i}: ${s}`).join("; ")} } }`
 const scenarioCount = (c: Case): number => Math.max(2, scenarios(c, false, "x").length, scenarios(c, true, "x").length)
 
-/** The child's key in the children record, in a handler table, as `call`'s first argument, and at run time. */
+/** The child's key in the calls (or modes) record, in a handler table, as `request`'s (or `enter`'s) name, and at run
+ *  time. A modes slot is the node's `modes` table, its one mode `a`. */
 const keyOf = (s: SlotShape) => ({
-  record: s === "enumKey" ? "[E.C]" : "c",
-  table: s === "enumKey" ? "[E.C]" : "c",
-  call: s === "enumKey" ? "E.C" : `"c"`,
-  runtime: s === "enumKey" ? "cc" : "c"
+  record: s === "enumKey" ? "[E.C]" : s === "modes" ? "a" : "c",
+  table: s === "enumKey" ? "[E.C]" : s === "modes" ? "a" : "c",
+  request: s === "enumKey" ? "cx.request[E.C]" : "cx.request.c",
+  runtime: s === "enumKey" ? "cc" : s === "modes" ? "a" : "c"
 })
+/** The context field a handler's message gives it (a response and an outcome are Exits). */
+const fieldOf = (h: typeof handlerDim.shapes[number]): string =>
+  ({ start: "argument", received: "element", emitted: "element", response: "response", ended: "outcome", stop: "reason", method: "argument" })[h]
+const isExit = (h: typeof handlerDim.shapes[number]) => h === "response" || h === "ended"
 
 /** A program's text, with the probes given (none: the run's copy, and the scaffolding check). */
 interface Probe { readonly kind: "positive" | "negative"; readonly line: string; readonly what: string }
@@ -177,33 +185,35 @@ interface Op { readonly kind: "allowed" | "forbidden"; readonly expr: string; re
 const programText = (c: Case, key: string, probes: ReadonlyArray<Probe>, ops: ReadonlyArray<Op> = []): { readonly text: string; readonly probeAt: ReadonlyArray<number>; readonly expectedAt: ReadonlyArray<number>; readonly opAt: ReadonlyArray<number> } => {
   const role = roleOf(c.site), h = handlerOf(c.site)
   const k = keyOf(c.slot)
-  const target = c.reach === "unionDefinition" ? "Child.caller(TU, {})" : c.reach === "annotation" ? "TA" : c.reach === "generic" ? "via(Q.methods.m)" : "Q.methods.m"
-  const slotExpr = { one: `Child.one(${target})`, many: `Child.many(${target})`, modes: `Child.modes({ a: ${target} })`, unionSlot: `c2 ? Child.one(${target}) : Child.many(${target})`, enumKey: `Child.one(${target})`, linked: `Child.linked(${target})` }[c.slot]
+  const target = c.reach === "unionDefinition" ? "Call.handled(TU, {})" : c.reach === "annotation" ? "TA" : c.reach === "generic" ? "via(Q.methods.m)" : "Q.methods.m"
+  const slotExpr = { one: `Call.one(${target})`, many: `Call.many(${target})`, modes: target, unionSlot: `c2 ? Call.one(${target}) : Call.many(${target})`, enumKey: `Call.one(${target})`, linked: `Call.linked(${target})` }[c.slot]
   const kidsRaw = `{ ${k.record}: ${slotExpr} }`
-  const kids = c.reach === "generic" ? `mk(${kidsRaw})` : kidsRaw
-  // (a linked child starts with its parent; one taking never cannot, and the program says so with `as never`)
+  const kidsRec = c.reach === "generic" ? `mk(${kidsRaw})` : kidsRaw
+  // (a modes slot is the node's `modes` table; every other, its `calls`)
+  const kids = `${c.slot === "modes" ? "modes" : "calls"}: ${kidsRec}`
+  // (a linked call starts with its machine; one taking never cannot, and the program says so with `as never`)
   const startWith = c.slot !== "linked" ? "" : `startWith: { c: () => ({ to: Actor.idFor(Q)()${{ void: "", optional: ", argument: 1", union: ", argument: 1", never: ", argument: undefined as never" }[c.arg]} }) }, `
   const a = callArg(c.arg)
   const startC = a === undefined || c.slot === "linked" ? "[]"
-    : c.slot === "modes" ? `[cx.enter("c", "a", ${a}, Actor.idFor(Q)())]`
-    : c.slot === "many" ? `[cx.call(${k.call}, ${a}, Actor.idFor(Q)(), { key: "k1" })]`
-    : `[cx.call(${k.call}, ${a}, Actor.idFor(Q)())]`
+    : c.slot === "modes" ? `[cx.enter("a", ${a}, Actor.idFor(Q)())]`
+    : c.slot === "many" ? `[${k.request}(${a}, Actor.idFor(Q)(), { key: "k1" })]`
+    : `[${k.request}(${a}, Actor.idFor(Q)())]`
   // the handler under test: its probes, the record of what it saw, and its outputs
   const lines: Array<string> = []
   const probeAt: Array<number> = []
   const expectedAt: Array<number> = []
   const opAt: Array<number> = []
-  const body = (label: string, outputs: string, argumentToo = false): string => {
+  const body = (label: string, outputs: string): string => {
     const id = `__H${handlerBodies.size}__`
-    handlerBodies.set(id, { label, outputs, argumentToo })
+    handlerBodies.set(id, { label, outputs })
     return id
   }
-  const handlerBodies = new Map<string, { label: string; outputs: string; argumentToo: boolean }>()
-  const tested = (outputs: string, argumentToo = false) => `(cx) => ${body(c.site, outputs, argumentToo)}`
+  const handlerBodies = new Map<string, { label: string; outputs: string }>()
+  const tested = (outputs: string) => `(cx) => ${body(c.site, outputs)}`
   const plain = (outputs: string) => `(cx) => ${outputs}`
   const childTables = (forSite: boolean) => {
-    const y = h === "yielded" && forSite ? `yielded: { ${k.table}: ${tested("[]")} }, ` : ""
-    const d = h === "done" && forSite ? `done: { ${k.table}: ${tested("[]")} }, ` : ""
+    const y = h === "emitted" && forSite ? `emitted: { ${k.table}: ${tested("[]")} }, ` : ""
+    const d = h === "response" && forSite ? `response: { ${k.table}: ${tested("[]")} }, ` : ""
     return y + d
   }
   const subEnd = switchOf(scenarios(c, false, "cx").map((s) => s.startsWith("throw") ? "return []" : s))
@@ -211,15 +221,15 @@ const programText = (c: Case, key: string, probes: ReadonlyArray<Probe>, ops: Re
   const ends = scenarios(c, false, "cx"), turnEnd = switchOf(ends.map((s) => s.startsWith("throw") ? (ends[0]!.startsWith("throw") ? "return []" : ends[0]!) : s))
   const decls: Array<string> = [
     `  const SC = { i: 0 }`,
-    `  const LOG: Array<readonly [string, unknown, unknown]> = []`,
-    `  const rec = (label: string, input: unknown, argument?: unknown) => { LOG.push([label, input, argument]) }`,
+    `  const LOG: Array<readonly [string, unknown]> = []`,
+    `  const rec = (label: string, seen: unknown) => { LOG.push([label, seen]) }`,
     `  enum E { C = "cc" }`,
     `  const Q = Actor.define("q", { methods: { m: ${spec(c)}, m2: ${spec(c, true)} } })`,
     c.arg === "never"
       ? `  const q = Actor.implement(Q)({ methods: { m: (x) => { throw new Error("scenario-interrupt") }, m2: (x) => { throw new Error("scenario-interrupt") } } })`
-      : `  const q = Actor.implement(Q)({ methods: { m: Child.callee(Q.methods.m, { on: { start: (x) => ${switchOf(scenarios(c, false, "x"))} } }), m2: Child.callee(Q.methods.m2, { on: { start: (x) => ${switchOf(scenarios(c, true, "x"))} } }) } })`,
+      : `  const q = Actor.implement(Q)({ methods: { m: Method.implement(Q.methods.m)({ on: { start: (x) => ${switchOf(scenarios(c, false, "x"))} } }), m2: Method.implement(Q.methods.m2)({ on: { start: (x) => ${switchOf(scenarios(c, true, "x"))} } }) } })`,
     `  const R = Actor.define("r", { methods: { x: ${spec(c)}, fin: {} } })`,
-    `  const r = Actor.implement(R)({ methods: { x: Child.callee(R.methods.x, { on: { start: (cx) => [${yieldValues(c.yld).map((v) => `cx.emit(${lit(v)})`).join(", ")}] } }), fin: (cx) => Object.values(cx.serving.x).map((h) => cx.interrupt(h)) } })`,
+    `  const r = Actor.implement(R)({ methods: { x: Method.implement(R.methods.x)({ on: { start: (cx) => [${yieldValues(c.yld).map((v) => `cx.emit(${lit(v)})`).join(", ")}] } }), fin: (cx) => Object.values(cx.serving.x).map((h) => cx.interrupt(h)) } })`,
     `  const TU = c1 ? Q.methods.m : Q.methods.m2`,
     `  const TA: Actor.Method<${sigType(c, "q", "m")}> = Q.methods.m`,
     `  const via = <D,>(d: D): D => d`,
@@ -228,45 +238,45 @@ const programText = (c: Case, key: string, probes: ReadonlyArray<Probe>, ops: Re
     `  void [TU, TA, via, mk, slotC, E]`,
     `  const P = Actor.define("p", { methods: { sub: ${spec(c)}, v: {}, v2: {} } })`
   ]
-  const handlersOf = (r: "invocation" | "request" | "mode"): string => {
+  const handlersOf = (): string => {
     const parts: Array<string> = [`start: ${h === "start" ? tested(startC) : plain(startC)}`]
     if (h === "received") parts.push(`received: ${tested("[]")}`)
-    if (h === "stopping") parts.push(`stopping: ${tested("[]")}`)
-    void r
+    if (h === "stop") parts.push(`stop: ${tested("[]")}`)
     return `{ ${childTables(true)}${parts.join(", ")} }`
   }
   let impl: string
   switch (role) {
     case "actor": {
-      const sub = h === "method" ? tested(turnEnd.replace(/^\{ /, "(() => { ").replace(/ \}$/, " })()"), true) : h === "ended" ? `Child.callee(P.methods.sub, { on: { start: (cx) => ${subEnd} } })` : plain("[]")
+      const sub = h === "method" ? tested(turnEnd.replace(/^\{ /, "(() => { ").replace(/ \}$/, " })()")) : h === "ended" ? `Method.implement(P.methods.sub)({ on: { start: (cx) => ${subEnd} } })` : plain("[]")
       const ended = h === "ended" ? `ended: { sub: ${tested("[]")} }, ` : ""
-      impl = `Actor.implement(P)({ children: ${kids}, ${startWith}on: { ${childTables(true)}${ended}start: ${h === "start" ? tested(startC) : plain(startC)} }, methods: { sub: ${sub}, v: ${plain("[]")}, v2: ${plain("[]")} } })`
+      impl = `Actor.implement(P)({ ${kids}, ${startWith}on: { ${childTables(true)}${ended}start: ${h === "start" ? tested(startC) : plain(startC)} }, methods: { sub: ${sub}, v: ${plain("[]")}, v2: ${plain("[]")} } })`
       break
     }
     case "invocation":
-      impl = `Actor.implement(P)({ methods: { sub: Child.callee(P.methods.sub, { children: ${kids}, ${startWith}on: ${handlersOf("invocation")} }), v: ${plain("[]")}, v2: ${plain("[]")} } })`
+      impl = `Actor.implement(P)({ methods: { sub: Method.implement(P.methods.sub)({ ${kids}, ${startWith}on: ${handlersOf()} }), v: ${plain("[]")}, v2: ${plain("[]")} } })`
       break
     case "request": {
       const ax = callArg(c.arg)
-      impl = `Actor.implement(P)({ children: { rq: Child.one(Child.caller(R.methods.x, { children: ${kids}, ${startWith}on: ${handlersOf("request")} })) }, on: { start: ${plain(ax === undefined ? "[]" : `[cx.call("rq", ${ax}, Actor.idFor(R)())]`)} }, methods: { sub: ${plain("[]")}, v: ${plain("[]")}, v2: ${plain("cx.children.rq ? [cx.interrupt(cx.children.rq)] : []")} } })`
+      impl = `Actor.implement(P)({ calls: { rq: Call.one(Call.handled(R.methods.x, { ${kids}, ${startWith}on: ${handlersOf()} })) }, on: { start: ${plain(ax === undefined ? "[]" : `[cx.request.rq(${ax}, Actor.idFor(R)())]`)} }, methods: { sub: ${plain("[]")}, v: ${plain("[]")}, v2: ${plain("cx.calls.rq ? [cx.interrupt(cx.calls.rq)] : []")} } })`
       break
     }
     case "mode":
-      impl = `Actor.implement(P)({ children: { md: Child.modes({ a: Child.mode({ children: ${kids}, ${startWith}on: ${handlersOf("mode")} }), z: Schema.Number }) }, on: { start: ${plain(`[cx.enter("md", "a")]`)} }, methods: { sub: ${plain("[]")}, v: ${plain("[]")}, v2: ${plain(`[cx.enter("md", "z", 1)]`)} } })`
+      impl = `Actor.implement(P)({ modes: { md: Mode.make({ ${kids}, ${startWith}on: ${handlersOf()} }), z: Schema.Number }, on: { start: ${plain(`[cx.enter("md")]`)} }, methods: { sub: ${plain("[]")}, v: ${plain("[]")}, v2: ${plain(`[cx.enter("z", 1)]`)} } })`
       break
   }
   lines.push(`export const ${key} = (c1: boolean, c2: boolean, W: boolean, OP = -1) => {`, ...decls)
   // the implementation, its tested handler's body spread over lines (one probe a line)
   const [before, ...rest] = impl.split(/(__H\d+__)/)
   let cur = `  const p = ${before}`
+  const field = fieldOf(h)
   for (let i = 0; i < rest.length; i += 2) {
     const b = handlerBodies.get(rest[i]!)!
-    if (h === "done" && c.slot === "linked") expectedAt.push(lines.length)
+    if (h === "response" && c.slot === "linked") expectedAt.push(lines.length)
     lines.push(`${cur}{`)
     for (const p of probes) { probeAt.push(lines.length); lines.push(`    if (W) { ${p.line} }`) }
     lines.push(`    const X: Array<Out> = []`)
     ops.forEach((o, j) => { opAt.push(lines.length); lines.push(`    if (OP === ${j}) X.push(${o.expr})`) })
-    lines.push(`    rec(${JSON.stringify(b.label)}, ${b.argumentToo ? "undefined, cx.argument" : "cx.input"})`)
+    lines.push(`    rec(${JSON.stringify(b.label)}, ${isExit(h) ? `ex(cx.${field})` : `cx.${field}`})`)
     lines.push(`    return [...${b.outputs}, ...X]`)
     cur = `  }${rest[i + 1] ?? ""}`
   }
@@ -314,10 +324,10 @@ const runCase = (mod: Record<string, any>, key: string, c: Case, op = -1, once =
       } catch (e) { defects.push(`threw: ${String(e).slice(0, 200)}`) }
       for (const d of rt.defects as Array<string>) if (!d.includes("scenario-interrupt")) defects.push(d)
     }
-    for (const [label, input, argument] of built.LOG as Array<[string, unknown, unknown]>) {
+    for (const [label, seen] of built.LOG as Array<[string, unknown]>) {
       if (label !== c.site) continue
-      if (h === "method") { args.set(lit(argument), argument); inputs.set("invoked", true); continue }
-      inputs.set(lit(input, []).replace(/"key": "i-[0-9a-f-]+"/g, `"key": "#"`), input)
+      if (h === "method") { args.set(lit(seen), seen); inputs.set("invoked", true); continue }
+      inputs.set(lit(seen), seen)
     }
   }
   return { inputs: [...inputs.values()], args: [...args.values()], defects: [...new Set(defects)] }
@@ -328,105 +338,100 @@ const runCase = (mod: Record<string, any>, key: string, c: Case, op = -1, once =
 const IMP = "{ impossible: 1 }"
 /** Whether a boolean is a value some member of the signature may carry (the union definition's other member). */
 const booleanPossible = (c: Case) => c.reach === "unionDefinition"
-/** The probes of a case: each delivered value accepted; each impossible one refused. */
+/** The probes of a case: each delivered value accepted; each impossible one refused. Each probes the context field
+ *  the handler's message gives it (`argument`, `element`, `response`, `outcome`, `reason`). */
 const probesOf = (c: Case, d: Delivered): ReadonlyArray<Probe> => {
-  const h = handlerOf(c.site), k = keyOf(c.slot)
+  const h = handlerOf(c.site)
+  const field = fieldOf(h)
   const out: Array<Probe> = []
-  const pos = (v: unknown, what: string, path: "input" | "argument" = "input") =>
-    out.push({ kind: "positive", line: `const v: typeof cx.${path} = ${lit(v)}; void v`, what })
-  const neg = (expr: string, what: string, path: "input" | "argument" = "input") =>
-    out.push({ kind: "negative", line: `const v: typeof cx.${path} = ${expr}; void v`, what })
-  if (h !== "method") for (const v of d.inputs) pos(v, `the delivered input ${lit(v)}`)
-  for (const v of d.args) pos(v, `the delivered argument ${lit(v)}`, "argument")
-  const child = JSON.stringify(k.runtime)
-  const valid = (vs: ReadonlyArray<V>) => vs.length > 0 ? lit(vs[0]) : "1"
+  const pos = (v: unknown, what: string) =>
+    out.push({ kind: "positive", line: `const v: typeof cx.${field} = ${lit(v)}; void v`, what })
+  const neg = (expr: string, what: string) =>
+    out.push({ kind: "negative", line: `const v: typeof cx.${field} = ${expr}; void v`, what })
+  if (h !== "method") for (const v of d.inputs) pos(v, `the delivered ${field} ${lit(v)}`)
+  for (const v of d.args) pos(v, `the delivered argument ${lit(v)}`)
+  /** An argument's impossible values (`a`: its shape). */
+  const argumentNegatives = (a: Arg) => {
+    neg(IMP, "an argument of no part's type")
+    neg("true", "a boolean argument (no part has one)")
+    if (a === "never") neg("1", "an argument typed never")
+    if (a === "void") neg("1", "a value for a void argument")
+  }
   switch (h) {
     case "start":
-      neg(`{ _tag: "Stopping", reason: { kind: "ended" } }`, "another message's tag (Stopping)")
-      neg(`{ _tag: "Start", child: "c" }`, "a field Start has not")
+      // (an actor's constructor takes nothing here, nor does the mode; a method's machine and a handled call take the
+      // signature's argument)
+      argumentNegatives(roleOf(c.site) === "actor" || roleOf(c.site) === "mode" ? "void" : c.arg)
       break
     case "received": {
       const vs = roleOf(c.site) === "request" ? yieldValues(c.yld) : receiveValues(c.rcv)
-      neg(`{ _tag: "Received", value: ${IMP} }`, "an element of no part's type")
-      neg(`{ _tag: "Received", value: true }`, "a boolean element (no part has one)")
-      if (vs.length === 0) neg(`{ _tag: "Received", value: 1 }`, "an element where none is carried")
-      neg(`{ _tag: "Start" }`, "another message's tag (Start)")
+      neg(IMP, "an element of no part's type")
+      neg("true", "a boolean element (no part has one)")
+      if (vs.length === 0) neg("1", "an element where none is carried")
       break
     }
-    case "yielded": {
-      neg(`{ _tag: "Yielded", child: ${child}, key: "k", value: ${IMP} }`, "an element of no part's type")
-      if (!booleanPossible(c)) neg(`{ _tag: "Yielded", child: ${child}, key: "k", value: true }`, "a boolean element (no member yields one)")
-      if (c.yld === "none") neg(`{ _tag: "Yielded", child: ${child}, key: "k", value: 1 }`, "an element from a child that yields none")
-      neg(`{ _tag: "Yielded", child: "zz", key: "k", value: ${valid(yieldValues(c.yld))} }`, "another child's name")
-      neg(`{ _tag: "Done", child: ${child}, key: "k", ok: false, interrupted: true }`, "another message's tag (Done)")
+    case "emitted": {
+      neg(IMP, "an element of no part's type")
+      if (!booleanPossible(c)) neg("true", "a boolean element (no member yields one)")
+      if (c.yld === "none") neg("1", "an element from a call that emits none")
       break
     }
-    case "done": case "ended": {
-      const head = h === "done" ? `_tag: "Done", child: ${child}, key: "k"` : `_tag: "Ended", method: "sub", key: "k"`
-      const second = h === "done" && booleanPossible(c)
-      neg(`{ ${head}, ok: true, result: ${IMP} }`, "a result of no part's type")
-      neg(`{ ${head}, ok: false, error: ${IMP} }`, "an error of no part's type")
-      neg(`{ ${head}, ok: false }`, "an outcome neither failed nor interrupted")
-      neg(`{ ${head}, ok: true, result: ${valid(resultValues(c.res))}, interrupted: true }`, "a success marked interrupted")
-      if (c.res === "never") neg(`{ ${head}, ok: true, result: 1 }`, "a success of a result typed never")
-      if (c.res === "union" && !second) neg(`{ ${head}, ok: true, result: true }`, "a boolean result (no member has one)")
-      if (c.err === "none") neg(`{ ${head}, ok: false, error: "e1" }`, "an error where none is declared")
-      if (c.err === "union" && !second) neg(`{ ${head}, ok: false, error: "e3" }`, "an error no member declares")
-      neg(h === "done" ? `{ _tag: "Done", child: "zz", key: "k", ok: false, interrupted: true }` : `{ _tag: "Ended", method: "v", key: "k", ok: false, interrupted: true }`,
-        h === "done" ? "another child's name" : "another method's name")
-      neg(h === "done" ? `{ _tag: "Yielded", child: ${child}, key: "k", value: 1 }` : `{ _tag: "Done", child: ${child}, key: "k", ok: false, interrupted: true }`, "another message's tag")
+    case "response": case "ended": {
+      const second = h === "response" && booleanPossible(c)
+      neg(`Exit.succeed(${IMP})`, "a result of no part's type")
+      neg(`Exit.fail(${IMP})`, "an error of no part's type")
+      if (c.res === "never") neg("Exit.succeed(1)", "a success of a result typed never")
+      if (c.res === "void") neg("Exit.succeed(1)", "a value for a void result")
+      if (c.res === "union" && !second) neg("Exit.succeed(true)", "a boolean result (no member has one)")
+      if (c.err === "none") neg(`Exit.fail("e1")`, "an error where none is declared")
+      if (c.err === "union" && !second) neg(`Exit.fail("e3")`, "an error no member declares")
       break
     }
-    case "stopping":
-      neg(`{ _tag: "Stopping", reason: { kind: "other" } }`, "a reason of no kind")
-      neg(`{ _tag: "Start" }`, "another message's tag (Start)")
+    case "stop":
+      neg(`{ kind: "other" }`, "a reason of no kind")
+      neg(`{ kind: "child" }`, "a linked call's reason without its name")
       break
-    case "method": {
-      const valids = argValues(c.arg)
-      neg(IMP, "an argument of no part's type", "argument")
-      neg("true", "a boolean argument (no part has one)", "argument")
-      if (c.arg === "never") neg("1", "an argument typed never", "argument")
-      if (c.arg === "void") neg("1", "a value for a void argument", "argument")
-      void valids
+    case "method":
+      argumentNegatives(c.arg)
       break
-    }
   }
   return out
 }
 
-/** The operations probed in the handler under test: the child's `call` or `enter` and the client by the slot's
- *  shape; the node's own `emit`, `succeed`, `fail`, and `send` or the `...For` forms by its role. */
+/** The operations probed in the handler under test: the call's `request` or the mode's `enter` and the trigger by the
+ *  slot's shape; the node's own `emit`, `succeed`, `fail`, and `send` or the `...For` forms by its role. */
 const opsOf = (c: Case): ReadonlyArray<Op> => {
   const role = roleOf(c.site), h = handlerOf(c.site), k = keyOf(c.slot)
   const out: Array<Op> = []
   const a = callArg(c.arg), A = a ?? "1"
   const to = "Actor.idFor(Q)()"
-  const starts = h !== "stopping"
+  // (a stopping turn starts nothing: its context has no `request` or `enter`, decision 258)
+  const starts = h !== "stop"
   if (starts) {
     if (c.slot === "modes") {
-      out.push({ kind: "forbidden", expr: `cx.enter("c", "a", ${IMP}, ${to})`, what: "enter with an argument of no part's type" })
-      out.push({ kind: "forbidden", expr: `cx.enter("c", "zz", ${A}, ${to})`, what: "enter a mode the slot has not" })
-      out.push({ kind: "forbidden", expr: `cx.enter("c", "a", ${A}, Actor.idFor(R)())`, what: "enter with another actor's id" })
-      out.push({ kind: "forbidden", expr: `cx.call("c", ${A}, ${to})`, what: "call a modes slot" })
+      out.push({ kind: "forbidden", expr: `cx.enter("a", ${IMP}, ${to})`, what: "enter with an argument of no part's type" })
+      out.push({ kind: "forbidden", expr: `cx.enter("zz", ${A}, ${to})`, what: "enter a mode the node has not" })
+      out.push({ kind: "forbidden", expr: `cx.enter("a", ${A}, Actor.idFor(R)())`, what: "enter with another actor's id" })
+      out.push({ kind: "forbidden", expr: `cx.request.a(${A}, ${to})`, what: "request a mode" })
     } else {
-      out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${IMP}, ${to})`, what: "call with an argument of no part's type" })
-      out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${A})`, what: "call a method without its actor's id" })
-      out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${A}, Actor.idFor(R)())`, what: "call with another actor's id" })
-      if (c.slot !== "many") out.push({ kind: "forbidden", expr: `cx.call(${k.call}, ${A}, ${to}, { key: "k" })`, what: c.slot === "unionSlot" ? "call with a key a slot that may be one" : "call with a key a slot that is not many" })
-      if (c.slot === "many" && a !== undefined) out.push({ kind: "allowed", expr: `cx.call(${k.call}, ${a}, ${to}, { key: "k2" })`, what: "call a many slot with a key" })
-      if (c.slot === "linked") out.push({ kind: "forbidden", expr: `cx.call("c", ${A}, ${to})`, what: "call a linked child" })
+      out.push({ kind: "forbidden", expr: `${k.request}(${IMP}, ${to})`, what: "request with an argument of no part's type" })
+      out.push({ kind: "forbidden", expr: `${k.request}(${A})`, what: "request a method without its actor's id" })
+      out.push({ kind: "forbidden", expr: `${k.request}(${A}, Actor.idFor(R)())`, what: "request with another actor's id" })
+      if (c.slot !== "many") out.push({ kind: "forbidden", expr: `${k.request}(${A}, ${to}, { key: "k" })`, what: c.slot === "unionSlot" ? "request with a key a call that may be one" : "request with a key a call that is not many" })
+      if (c.slot === "many" && a !== undefined) out.push({ kind: "allowed", expr: `${k.request}(${a}, ${to}, { key: "k2" })`, what: "request a many call with a key" })
+      if (c.slot === "linked") out.push({ kind: "forbidden", expr: `cx.request.c(${A}, ${to})`, what: "request a linked call" })
     }
-    out.push({ kind: "forbidden", expr: `cx.call("zz", ${A}, ${to})`, what: "call a child the node has not" })
-    out.push({ kind: "forbidden", expr: `cx.request(Q.methods.m)`, what: "a method requested without an id" })
-    out.push({ kind: "forbidden", expr: `cx.request(${to}).m(${IMP}).trigger()`, what: "a client request with an argument of no part's type" })
-    if (a !== undefined) out.push({ kind: "allowed", expr: `cx.request(${to}).m(${a}).trigger()`, what: "a client request triggered" })
+    out.push({ kind: "forbidden", expr: `cx.request.zz(${A}, ${to})`, what: "request a call the node has not" })
+    out.push({ kind: "forbidden", expr: `cx.trigger(Q.methods.m)`, what: "a method triggered without an id" })
+    out.push({ kind: "forbidden", expr: `cx.trigger(${to}).m(${IMP})`, what: "a trigger with an argument of no part's type" })
+    if (a !== undefined) out.push({ kind: "allowed", expr: `cx.trigger(${to}).m(${a})`, what: "a method triggered" })
   }
   const own = h === "method" ? "turn" : role
   out.push({ kind: "forbidden", expr: `cx.emit(${IMP})`, what: "emit an element of no part's type" })
   out.push({ kind: "forbidden", expr: `cx.succeed(${IMP})`, what: "succeed with a result of no part's type" })
   out.push({ kind: "forbidden", expr: `cx.fail(${IMP})`, what: "fail with an error of no part's type" })
-  if ((own === "invocation" || own === "turn") && c.yld !== "none" && (h !== "stopping" || own === "invocation")) out.push({ kind: "allowed", expr: `cx.emit(${lit(yieldValues(c.yld)[0])})`, what: "emit an element of the method's" })
-  if (role === "request" && h !== "stopping") {
+  if ((own === "invocation" || own === "turn") && c.yld !== "none" && (h !== "stop" || own === "invocation")) out.push({ kind: "allowed", expr: `cx.emit(${lit(yieldValues(c.yld)[0])})`, what: "emit an element of the method's" })
+  if (role === "request" && h !== "stop") {
     out.push({ kind: "forbidden", expr: `cx.send(cx.callee, ${IMP})`, what: "send an element of no part's type" })
     if (c.rcv === "yes") out.push({ kind: "allowed", expr: `cx.send(cx.callee, 4)`, what: "send an element the callee receives" })
   }
@@ -444,10 +449,13 @@ const opsOf = (c: Case): ReadonlyArray<Op> => {
 
 interface Program { readonly key: string; readonly text: string; readonly show: string }
 const preamble = [
-  `import { Schema } from "effect"`,
-  `import { Actor, Child, TestRuntime } from "shem-under-test"`,
+  `import { Exit, Option, Schema } from "effect"`,
+  `import { Actor, Call, Method, Mode, TestRuntime } from "shem-under-test"`,
   `import type { Out } from "shem-under-test"`,
-  `export { TestRuntime }`
+  `export { TestRuntime }`,
+  // (an Exit recorded as a plain value, which a probe writes back as Exit.succeed, Exit.fail or Exit.interrupt)
+  `const ex = (e: Exit.Exit<unknown, unknown>): unknown => Exit.isSuccess(e) ? { "~exit": "success", value: e.value } : Exit.hasInterrupts(e) ? { "~exit": "interrupt" } : { "~exit": "failure", error: Option.getOrUndefined(Exit.findErrorOption(e)) }`,
+  `void [Call, Mode]`
 ]
 const BATCH = Number(process.env.SHEM_TYPES_BATCH) > 0 ? Number(process.env.SHEM_TYPES_BATCH) : 200
 const parallel = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)))
@@ -557,13 +565,13 @@ const offered = (k: ClientCase) => !(k.reach === "unionDefinition" && (k.form ==
 const clientPreamble = [
   `import { Effect, Schema } from "effect"`,
   `import * as Ch from "effect/Channel"`,
-  `import { Actor, Child, Fn, TestRuntime } from "shem-under-test"`,
+  `import { Actor, Fn, Method, TestRuntime } from "shem-under-test"`,
   `export { Actor, TestRuntime }`,
   `type ResultOf<X> = X extends Ch.Channel<any, any, infer D, any, any, any, any> ? D : X extends Effect.Effect<infer A, any, any> ? A : never`,
   `type ErrorOf<X> = X extends Ch.Channel<any, infer E, any, any, any, any, any> ? E : X extends Effect.Effect<any, infer E, any> ? E : never`,
   `type ElementOf<X> = X extends Ch.Channel<infer O, any, any, any, any, any, any> ? O : never`,
   `const RUN = (x: any, streams: boolean) => { const els: Array<unknown> = []; return Effect.map(Effect.exit(streams ? Ch.runForEach(x, (v: unknown) => { els.push(v); return Effect.void }) : x), (exit) => ({ els, exit })) }`,
-  `void [Child]`
+  `void [Method]`
 ]
 const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): { readonly text: string; readonly probeAt: ReadonlyArray<number> } => {
   const c = asCase(k), streams = streamsOf(c)
@@ -571,7 +579,7 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
   const implOf = (D: string, second: boolean) => c.arg === "never"
     ? `Actor.implement(${D})({ methods: { m: (x) => { throw new Error("scenario-interrupt") } } })`
     // (no crash: a durable provider retries a crashed turn, so the call would wait; a call left open is interrupted)
-    : `Actor.implement(${D})({ methods: { m: Child.callee(${D}.methods.m, { on: { start: (x) => ${switchOf(scenarios(c, second, "x").filter((t) => !t.startsWith("throw")))} } }) } })`
+    : `Actor.implement(${D})({ methods: { m: Method.implement(${D}.methods.m)({ on: { start: (x) => ${switchOf(scenarios(c, second, "x").filter((t) => !t.startsWith("throw")))} } }) } })`
   const fnEnd = (second: boolean) => {
     const cases = [...resultValues(c.res, second).map((r) => `return Effect.succeed(${lit(r)})`), ...errorValues(c.err, second).map((e) => `return Effect.fail(${lit(e)})`), `return Effect.interrupt`]
     return switchOf(cases)
@@ -764,7 +772,7 @@ const program = Effect.gen(function* () {
   const delivered = cases.map((c, i) => runCase(modules, `h${i}`, c))
   // each allowed operation run once (first scenario, both choices true): taken, or the defect it made
   const opRuns: Array<ReadonlyArray<string | undefined>> = cases.map((c, i) => {
-    if (delivered[i]!.refused !== undefined || (handlerOf(c.site) === "done" && c.slot === "linked")) return []
+    if (delivered[i]!.refused !== undefined || (handlerOf(c.site) === "response" && c.slot === "linked")) return []
     const base = runCase(modules, `h${i}`, c, -1, true).defects
     return opsOf(c).map((o, j) => o.kind !== "allowed" ? undefined : (() => {
       const r = runCase(modules, `h${i}`, c, j, true)
@@ -775,9 +783,9 @@ const program = Effect.gen(function* () {
   console.log(`# types-handlers: ran ${cases.length} programs in ${Date.now() - t1} ms`)
   // phase 2: the probes, compiled
   const probed = cases.map((c, i) => {
-    // (a done handler for a linked child is refused: its context is then untyped, so nothing is probed)
-    const probes = handlerOf(c.site) === "done" && c.slot === "linked" ? [] : probesOf(c, delivered[i]!)
-    const ops = handlerOf(c.site) === "done" && c.slot === "linked" ? [] : opsOf(c)
+    // (a response handler for a linked call is refused: its context is then untyped, so nothing is probed)
+    const probes = handlerOf(c.site) === "response" && c.slot === "linked" ? [] : probesOf(c, delivered[i]!)
+    const ops = handlerOf(c.site) === "response" && c.slot === "linked" ? [] : opsOf(c)
     const { text, probeAt, expectedAt, opAt } = programText(c, `h${i}`, probes, ops)
     return { program: { key: `h${i}`, text, show: showCase(c) }, probes, probeAt, expectedAt, ops, opAt }
   })
@@ -805,9 +813,9 @@ const program = Effect.gen(function* () {
       if (o.kind === "allowed" && refused.length > 0) { tally.overRefusals++; add(`over-refusal: tsc refuses ${o.what}: ${c.site}, ${c.slot}, ${c.reach}`, `${show}\n    ${o.expr}\n    tsc: ${refused[0]!.message.slice(0, 300)}`) }
       if (o.kind === "allowed" && refused.length === 0 && ran !== undefined && ran !== "taken") { tally.holes++; add(`hole: tsc accepts ${o.what}, which the run time refuses: ${c.site}, ${c.slot}`, `${show}\n    ${o.expr}; run time: ${ran}`) }
     })
-    // (a done handler for a linked child: refused, as its end stops the node and is no Done)
-    for (const at of expectedAt) if (!errs.some((e) => e.line === at)) add(`hole: tsc accepts a done handler for a linked child: ${c.site}`, show)
-    if (expectedAt.length > 0 && d.inputs.length > 0) add(`the generator's model is wrong: a linked child's end reached done: ${c.site}`, show)
+    // (a response handler for a linked call: refused, as its end stops the node and is no response)
+    for (const at of expectedAt) if (!errs.some((e) => e.line === at)) add(`hole: tsc accepts a response handler for a linked call: ${c.site}`, show)
+    if (expectedAt.length > 0 && d.inputs.length > 0) add(`the generator's model is wrong: a linked call's end reached response: ${c.site}`, show)
     if (d.refused !== undefined && documentedRefusal(c, d.refused) !== undefined) tally.limits++
     else if (d.refused !== undefined) {
       if (scaffold.length === 0) add(`hole: tsc accepts a program the run time refuses to build: ${c.site}, ${c.slot}, ${c.reach}`, `${show}\n    ${d.refused}`)
@@ -835,12 +843,12 @@ const program = Effect.gen(function* () {
       const limit = documentedLimit(c, p, refused ? probeErrors[j]![0]!.message : "")
       if (limit !== undefined) { tally.limits++; return }
       tally.holes++
-      add(p.kind === "positive" ? `hole: the input type lacks a value the run time delivers: ${c.site} (${p.what.replace(/ \{.*$/, "")})` : `hole: the input type admits ${p.what}: ${c.site}`,
+      add(p.kind === "positive" ? `hole: the field's type lacks a value the run time delivers: ${c.site} (${p.what.replace(/ \{.*$/, "")})` : `hole: the field's type admits ${p.what}: ${c.site}`,
         `${show}\n    ${p.line}${refused ? `\n    tsc: ${probeErrors[j]![0]!.message.slice(0, 300)}` : ""}`)
     })
   })
   console.log(`# types-handlers: ${cases.length} programs; ${tally.positive} delivered values and ${tally.negative} impossible ones probed, ${tally.ops} operations; ${tally.holes} holes, ${tally.overRefusals} scaffolds refused, ${tally.limits} at a documented limit`)
-  const name = "types-handlers: each handler's input holds what the run time delivers, and nothing it cannot"
+  const name = "types-handlers: each handler's context field holds what the run time delivers, and nothing it cannot"
   if (groups.size === 0) ok(name)
   else notOk(name, [...groups].map(([g, ls]) => `${g} (${ls.length})\n  e.g. ${ls[0]}`).join("\n"))
   console.log(`# types-handlers: values delivered per site: ${sites.map((s) => `${s} ${perSite.get(s) ?? 0}`).join(", ")}`)

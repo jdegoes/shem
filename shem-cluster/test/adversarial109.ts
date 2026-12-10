@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { Context, Effect, Exit, Layer, Logger, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -26,10 +26,10 @@ const internalsOf = (ctx: Context.Context<any>) => (Context.get(ctx, ShemProvide
 const Nap = Actor.define("adv109cnap", { methods: { nap: { argument: { millis: Schema.Number }, result: Schema.String }, race: { result: Schema.String } } })
 const nap = Actor.implement(Nap)({
   methods: {
-    nap: Child.callee(Nap.methods.nap, { state: Schema.Number, init: (a: any) => a.millis, children: { z: Child.one(Timer.Sleep) }, on: { start: ({ state, call }: any) => [call("z", { millis: state })], done: { z: ({ succeed }: any) => [succeed("woke")] } } } as never),
-    race: Child.callee(Nap.methods.race, {
-      children: { long: Child.one(Timer.Sleep), short: Child.one(Timer.Sleep) },
-      on: { start: ({ call }: any) => [call("long", { millis: 1e9 }), call("short", { millis: 5 })], done: { short: ({ children, interrupt, succeed }: any) => [...(children.long ? [interrupt(children.long)] : []), succeed("short won")], long: () => undefined } }
+    nap: Method.implement(Nap.methods.nap)({ calls: { z: Call.one(Timer.Sleep) }, on: { start: ({ argument, request }: any) => [request.z({ millis: argument.millis })], response: { z: ({ succeed }: any) => [succeed("woke")] } } } as never),
+    race: Method.implement(Nap.methods.race)({
+      calls: { long: Call.one(Timer.Sleep), short: Call.one(Timer.Sleep) },
+      on: { start: ({ request }: any) => [request.long({ millis: 1e9 }), request.short({ millis: 5 })], response: { short: ({ calls, interrupt, succeed }: any) => [...(calls.long ? [interrupt(calls.long)] : []), succeed("short won")], long: () => undefined } }
     } as never)
   } as never
 })

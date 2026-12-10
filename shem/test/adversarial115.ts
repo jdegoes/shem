@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
-import { Actor, Child, Invocation, ShemProvider, Timer } from "../src/shem/index.js"
+import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "30 seconds") => Effect.gen(function* () {
@@ -24,22 +24,21 @@ const quiet = Logger.layer([])
 const B = Actor.define("adv115b", { methods: { watch: { yields: Schema.Number, result: Schema.String } } })
 const b = Actor.implement(B)({
   methods: {
-    watch: Child.callee(B.methods.watch, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ emit, call }) => [emit(1), call("t", { millis: 700 })], done: { t: ({ emit, succeed }) => [emit(2), succeed("done")] } }
+    watch: Method.implement(B.methods.watch)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ emit, request }) => [emit(1), request.t({ millis: 700 })], response: { t: ({ emit, succeed }) => [emit(2), succeed("done")] } }
     })
   }
 })
 const A = Actor.define("adv115a", { methods: { go: { result: Schema.String } } })
 const a = Actor.implement(A)({
   methods: {
-    go: Child.callee(A.methods.go, {
-      state: Schema.Array(Schema.Number), init: () => [],
-      children: { w: Child.one(B.methods.watch) },
+    go: Method.implement(A.methods.go)({
+      state: Schema.Array(Schema.Number), calls: { w: Call.one(B.methods.watch) },
       on: {
-        start: ({ call }) => [call("w", undefined, Actor.idFor(B)())],
-        yielded: { w: ({ state, input }) => ({ state: [...state, input.value] }) },
-        done: { w: ({ state, input, succeed }) => [succeed(`${JSON.stringify(state)} ${input.ok ? input.result : input.interrupted ? "interrupted" : "failed"}`)] }
+        start: ({ argument, request }) => { const state = (() => [])(); return { state, do: [request.w(undefined, Actor.idFor(B)())] } },
+        emitted: { w: ({ state, element }) => ({ state: [...state, element] }) },
+        response: { w: ({ state, response, succeed }) => [succeed(`${JSON.stringify(state)} ${Exit.isSuccess(response) ? response.value : Exit.hasInterrupts(response) ? "interrupted" : "failed"}`)] }
       }
     })
   }

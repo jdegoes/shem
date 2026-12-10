@@ -21,7 +21,7 @@
  */
 import { Cause, Effect, Exit, Layer, Logger, Schedule, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Http, Idempotency, Policy, ShemProvider } from "../../src/shem/index.js"
+import { Actor, Fn, Http, Idempotency, Policy, ShemProvider, Call, Method } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish } from "./common.js"
 import { combinations, Coverage, dimension, shapePass } from "./shapes.js"
@@ -53,9 +53,9 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
   let program: Effect.Effect<unknown, unknown, never>
   if (cs.path === "an actor's request") {
     const A = Actor.define(`${name}a`, { methods: { go: {} } }) as any
-    const a = (Actor.implement as any)(A)({ methods: { go: Child.callee(A.methods.go, {
-      children: { f: Child.one(F) },
-      on: { start: ({ request }: any) => [request(F)()], done: { f: ({ succeed }: any) => [succeed()] } } }) } })
+    const a = (Actor.implement as any)(A)({ methods: { go: Method.implement(A.methods.go)({
+      calls: { f: Call.one(F) },
+      on: { start: ({ request }: any) => [request.f()], response: { f: ({ succeed }: any) => [succeed()] } } }) } })
     const env = (ShemProvider.host as any)(a).pipe(Layer.provide(impl), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>
     program = ((Actor.client as any)(A)().go() as Effect.Effect<unknown>).pipe(Idempotency.withIdempotencyKey(CALL_KEY)).pipe(Effect.provide(env)) as Effect.Effect<unknown, unknown, never>
   } else if (cs.path === "Http.handler") {

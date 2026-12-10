@@ -3,7 +3,7 @@
 // correct program the types reject (it errors today).
 // Type-only: every check is inside a function never called.
 import { Layer, Schema } from "effect"
-import { Actor, Child, Fn, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 const Price39 = Fn.define("price39", { argument: Schema.Number, result: Schema.String })
 const Tax39 = Fn.define("tax39", { argument: Schema.Number, result: Schema.String })
@@ -12,8 +12,8 @@ const Host39 = Actor.define("host39", { methods: { go: {}, wait: { argument: Sch
 type Hosted39 = Layer.Layer<Actor.AvailableOf<typeof Host39>, never, ShemProvider.ShemProvider>
 const go39 = () => []
 /** `wait` handled by an invocation child that calls price39 (or tax39). */
-const waitByPrice39 = Child.callee(Host39.methods.wait, { children: { p: Child.many(Price39) }, on: { start: ({ state, call }) => [call("p", state)] } })
-const waitByTax39 = Child.callee(Host39.methods.wait, { children: { p: Child.many(Tax39) }, on: { start: ({ state, call }) => [call("p", state)] } })
+const waitByPrice39 = Method.implement(Host39.methods.wait)({ calls: { p: Call.many(Price39) }, on: { start: ({ argument: state, request }) => [request.p(state)] } })
+const waitByTax39 = Method.implement(Host39.methods.wait)({ calls: { p: Call.many(Tax39) }, on: { start: ({ argument: state, request }) => [request.p(state)] } })
 
 // 1. A generic helper drops the methods' requests. `"~shem/methodRequirements"` is
 //    `(requirements: RequestsOf<MethodDefs<MI>>) => RequestsOf<MethodDefs<MI>>`; with `MI` a helper's type

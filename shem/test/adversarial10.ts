@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Child, Fn, Harness, Model, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Model, ShemProvider, Call } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -88,9 +88,8 @@ const Started3 = Fn.define("started103", {})
 const started3 = Fn.implement(Started3)(() => Effect.sync(() => { starts3++ }))
 const Day3 = Actor.define("day103", { make: { day: Schema.Date }, methods: { add: {}, value: { result: Schema.Number } } })
 const day3 = Actor.implement(Day3)({
-  state: Schema.Number, init: () => 0,
-  children: { s: Child.one(Started3) },
-  on: { start: ({ request }) => [request(Started3)()] },
+  state: Schema.Number, calls: { s: Call.one(Started3) },
+  on: { start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.s()] } } },
   methods: {
     add: ({ state, succeed }) => ({ state: state + 1, do: [succeed()] }),
     value: ({ state, succeed }) => [succeed(state)]

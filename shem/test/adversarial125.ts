@@ -9,7 +9,7 @@ import { Context, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, ShemProvider } from "../src/shem/index.js"
+import { Actor, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void>) => body().then(
@@ -17,20 +17,20 @@ const check = (name: string, body: () => Promise<void>) => body().then(
 
 const Note = Actor.define("adv125note", { make: { r: Schema.String }, methods: { note: { argument: { n: Schema.Number } }, echo: { argument: { n: Schema.Number }, result: Schema.Number }, get: { result: Schema.Number } } })
 const note = Actor.implement(Note)({
-  state: Schema.Number, init: () => 0,
-  methods: {
+  state: Schema.Number, methods: {
     note: ({ state, argument }) => ({ state: state + argument.n }),
     echo: ({ state, argument, succeed }) => ({ state: state + argument.n, do: [succeed(argument.n)] }),
     get: ({ state, succeed }) => [succeed(state)]
-  }
+  },
+  on: { start: () => ({ state: 0 }) }
 })
 const Poker = Actor.define("adv125poker", { make: { r: Schema.String }, methods: { poke: { argument: { n: Schema.Number } }, ask: { result: Schema.Number } } })
 const poker = Actor.implement(Poker)({
   methods: {
-    poke: ({ argument, request }) => [request(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n }).trigger()],
-    ask: Child.callee(Poker.methods.ask, {
-      children: { e: Child.one(Note.methods.echo) },
-      on: { start: ({ request }) => [request(Actor.idFor(Note)({ r: "n" })).echo({ n: 7 })], done: { e: ({ input, succeed }) => [succeed(input.ok ? input.result : -1)] } }
+    poke: ({ argument, request, trigger }) => [trigger(Actor.idFor(Note)({ r: "n" })).note({ n: argument.n })],
+    ask: Method.implement(Poker.methods.ask)({
+      calls: { e: Call.one(Note.methods.echo) },
+      on: { start: ({ request }) => [request.e({ n: 7 }, Actor.idFor(Note)({ r: "n" }))], response: { e: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] } }
     })
   }
 })

@@ -9,7 +9,7 @@
  */
 import { Cause, Effect, Exit, Layer, Logger, Schedule, Schema } from "effect"
 import { TestRunner } from "effect/cluster"
-import { Actor, Child, Fn, Idempotency, Policy, ShemProvider } from "shem"
+import { Actor, Fn, Idempotency, Policy, ShemProvider, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -35,9 +35,9 @@ const flaky = Fn.implement(Flaky)(() => Effect.flatMap(read("flaky"), (k) => ++t
 const Asker = Actor.define("adv129casker", { methods: { go: { result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    go: Child.callee(Asker.methods.go, {
-      children: { f: Child.one(Inner) },
-      on: { start: ({ request }) => [request(Inner)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+    go: Method.implement(Asker.methods.go)({
+      calls: { f: Call.one(Inner) },
+      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
     })
   }
 })

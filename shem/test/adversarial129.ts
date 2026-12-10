@@ -7,8 +7,8 @@
  * an actor's request (derived from its invocation's), and a function calling another (the inner call keeps the outer
  * invocation's key). Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
-import { Effect, Layer, Logger, Schedule, Schema } from "effect"
-import { Actor, Child, Fn, Http, Idempotency, Policy, ShemProvider } from "../src/shem/index.js"
+import { Effect, Layer, Logger, Schedule, Schema, Exit } from "effect"
+import { Actor, Fn, Http, Idempotency, Policy, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void> | void) => Promise.resolve().then(body).then(
@@ -34,9 +34,9 @@ const flaky = Fn.implement(Flaky)(() => Effect.flatMap(read("flaky"), (k) => ++t
 const Asker = Actor.define("adv129asker", { methods: { go: { result: Schema.String } } })
 const asker = Actor.implement(Asker)({
   methods: {
-    go: Child.callee(Asker.methods.go, {
-      children: { f: Child.one(Inner) },
-      on: { start: ({ request }) => [request(Inner)()], done: { f: ({ input, succeed }) => [succeed(input.ok ? input.result : "failed")] } }
+    go: Method.implement(Asker.methods.go)({
+      calls: { f: Call.one(Inner) },
+      on: { start: ({ request }) => [request.f()], response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] } }
     })
   }
 })

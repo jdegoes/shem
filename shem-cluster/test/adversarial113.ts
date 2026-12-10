@@ -7,7 +7,7 @@
 import assert from "node:assert/strict"
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let failed = false
@@ -20,58 +20,54 @@ const LATER = 1500 // well past the poke that arms the refusal, so the sender's 
 const E = Actor.define("adv113ce", { methods: { watch: { yields: Schema.Number }, poke: { result: Schema.Number } } })
 const e = Actor.implement(E)({
   methods: {
-    watch: Child.callee(E.methods.watch, {
-      children: { t: Child.one(Timer.Sleep) },
-      on: { start: ({ call, emit }) => [emit(1), call("t", { millis: LATER })], done: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
+    watch: Method.implement(E.methods.watch)({
+      calls: { t: Call.one(Timer.Sleep) },
+      on: { start: ({ request, emit }) => [emit(1), request.t({ millis: LATER })], response: { t: ({ emit, succeed }) => [emit(2), succeed()] } }
     }),
     poke: ({ succeed }) => [succeed(0)]
   }
 })
 const R = Actor.define("adv113cr", { methods: { go: { result: Schema.Number }, result: { result: Schema.Number } } })
 const r = Actor.implement(R)({
-  state: Schema.Number, init: () => -1,
-  methods: {
-    go: Child.callee(R.methods.go, {
-      state: Schema.Number, init: () => 0,
-      children: { s: Child.one(E.methods.watch) },
+  state: Schema.Number, methods: {
+    go: Method.implement(R.methods.go)({
+      state: Schema.Number, calls: { s: Call.one(E.methods.watch) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.idFor(E)())],
-        yielded: { s: ({ state, input }) => ({ state: state + input.value }) },
-        done: { s: ({ state, input, succeed }) => input.ok ? [succeed(state)] : [] }
+        start: ({ argument, request }) => { const state = (() => 0)(); return { state, do: [request.s(undefined, Actor.idFor(E)())] } },
+        emitted: { s: ({ state, element }) => ({ state: state + element }) },
+        response: { s: ({ state, response, succeed }) => Exit.isSuccess(response) ? [succeed(state)] : [] }
       }
     }),
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { start: () => ({ state: -1 }), ended: { go: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? outcome.value : 0 }) } }
 })
 const K = Actor.define("adv113ck", { methods: { sum: { receives: Schema.Number, result: Schema.Number } } })
 const k = Actor.implement(K)({
   methods: {
-    sum: Child.callee(K.methods.sum, {
-      state: Schema.Number, init: () => 0,
-      on: { received: ({ state, input, succeed }) => input.value === 0 ? [succeed(state)] : { state: state + input.value } }
+    sum: Method.implement(K.methods.sum)({
+      state: Schema.Number, on: { start: () => ({ state: 0 }), received: ({ state, element, succeed }) => element === 0 ? [succeed(state)] : { state: state + element } }
     })
   }
 })
 const P = Actor.define("adv113cp", { methods: { go: { result: Schema.Number }, poke: { result: Schema.Number }, result: { result: Schema.Number } } })
 const p = Actor.implement(P)({
-  state: Schema.Number, init: () => -1,
-  methods: {
-    go: Child.callee(P.methods.go, {
-      children: { s: Child.one(K.methods.sum), t: Child.one(Timer.Sleep), u: Child.one(Timer.Sleep) },
+  state: Schema.Number, methods: {
+    go: Method.implement(P.methods.go)({
+      calls: { s: Call.one(K.methods.sum), t: Call.one(Timer.Sleep), u: Call.one(Timer.Sleep) },
       on: {
-        start: ({ call }) => [call("s", undefined, Actor.idFor(K)()), call("t", { millis: 20 })],
-        done: {
-          t: ({ children, send, call }) => [...(children.s ? [send(children.s, 1)] : []), call("u", { millis: LATER })],
-          u: ({ children, send }) => children.s ? [send(children.s, 2), send(children.s, 0)] : [],
-          s: ({ input, succeed }) => input.ok ? [succeed(input.result)] : []
+        start: ({ request }) => [request.s(undefined, Actor.idFor(K)()), request.t({ millis: 20 })],
+        response: {
+          t: ({ calls, send, request }) => [...(calls.s ? [send(calls.s, 1)] : []), request.u({ millis: LATER })],
+          u: ({ calls, send }) => calls.s ? [send(calls.s, 2), send(calls.s, 0)] : [],
+          s: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : []
         }
       }
     }),
     poke: ({ succeed }) => [succeed(0)],
     result: ({ state, succeed }) => [succeed(state)]
   },
-  on: { ended: { go: ({ input }) => ({ state: input.ok ? input.result : 0 }) } }
+  on: { start: () => ({ state: -1 }), ended: { go: ({ outcome }) => ({ state: Exit.isSuccess(outcome) ? outcome.value : 0 }) } }
 })
 
 type StoreSvc = ShemProvider.Store["Service"]

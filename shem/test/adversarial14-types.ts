@@ -3,9 +3,9 @@
 // once failed to compile; each expected error names a wrong program that
 // once compiled.
 // Type-only: every check is inside a function never called.
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Exit } from "effect"
 import type * as McpServer from "effect/ai/McpServer"
-import { Actor, Child, Fn, Harness, Mcp, ShemProvider } from "../src/shem/index.js"
+import { Actor, Fn, Harness, Mcp, ShemProvider, Call, Method } from "../src/shem/index.js"
 
 // 1. (Incomplete, decision 195.) A function typed `Fn<any>` (an element of a
 //    list typed `Fn.AnyTool` or `Fn<any>`, the very types the APIs take) is a
@@ -62,12 +62,12 @@ export const clientOfHelperId = <const N extends `svc14.${string}`>(name: N, unt
   const Caller = Actor.define("caller14a", { methods: { run: { result: Schema.Number } } })
   return Actor.implement(Caller)({
     methods: {
-      run: Child.callee(Caller.methods.run, {
-        children: { get: Child.one(Svc.methods.get) },
+      run: Method.implement(Caller.methods.run)({
+        calls: { get: Call.one(Svc.methods.get) },
         on: {
           // a request to the helper's actor, awaited by a child (through an id with its definition)
-          start: ({ request }) => [request(id).get()],
-          done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+          start: ({ request }) => [request.get(undefined, id)],
+          response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
         }
       })
     }
@@ -85,12 +85,12 @@ const AP = Actor.define(patternName, { methods: { get: { result: Schema.Number }
 const Runner = Actor.define("runner14", { methods: { run: { result: Schema.Number } } })
 export const clientOfLiteralIdPatternChild = (id: Actor.Id<"a14.y">) => Actor.implement(Runner)({
   methods: {
-    run: Child.callee(Runner.methods.run, {
-      children: { get: Child.one(AP.methods.get) },
+    run: Method.implement(Runner.methods.run)({
+      calls: { get: Call.one(AP.methods.get) },
       on: {
-        // @ts-expect-error the child may await another a14.… type's get: only `.trigger()`
-        start: ({ request }) => [request(id).get()],
-        done: { get: ({ input, succeed }) => input.ok ? [succeed(input.result)] : [] }
+        // (decision 373: a request goes to the call it names, here `get`, whatever type of a14.… the id names)
+        start: ({ request }) => [request.get(undefined, id)],
+        response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
       }
     })
   }

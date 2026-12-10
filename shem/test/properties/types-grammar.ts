@@ -6,14 +6,15 @@
  *
  * - A4, context validity (with argument optionality): a handler placed in
  *   one node kind (the actor, an invocation, a request, a mode) and turn
- *   (a one-turn method, start, done, ended, received, stopping) does one
- *   operation (emit, succeed, fail, call, enter, request, interrupt, send,
- *   the `...For` forms, a self-call), with an argument given, left out or
+ *   (a one-turn method, start, response, ended, emitted, received, stop)
+ *   does one operation (emit, succeed, fail, a request of a call, enter,
+ *   trigger, interrupt, send, the `...For` forms, a self-trigger), with an
+ *   argument given, left out or
  *   undefined, over signatures whose parts are numbers, void, undefined,
  *   never, null, unknown or unions of them. Each program is compiled, then
  *   built and run on `TestRuntime` twice, with the operation and without
- *   it (a stopping turn's handler is also reached the other way: by an
- *   interruption, a linked child's end, a mode replaced). The run time
+ *   it (a stop handler is also reached the other way: by an
+ *   interruption, a linked call's end, a mode replaced). The run time
  *   refuses it (the build throws, or a defect is new), takes it (the trace
  *   changes: the client's inbox, function calls, defects, nodes) or ignores
  *   it. tsc must accept exactly what the run time takes and the guide's
@@ -24,10 +25,10 @@
  *   but ignored, an operation offered where it is meaningless.
  * - A1, union distribution: actor and function definitions differing on
  *   one axis (argument, result, constructor, method set, streaming, error,
- *   name), and slots (`c ? Child.one(G) : Child.many(G)`, linked, optional,
- *   `Child.one(c ? G : H)`), at a position (clients, constructors,
+ *   name), and slots (`c ? Call.one(G) : Call.many(G)`, linked, optional,
+ *   `Call.one(c ? G : H)`), at a position (clients, constructors,
  *   messages, fromId, Invocation.attach, tools, TestRuntime, handlers'
- *   requests, provider evidence, slots' call, request, startWith and
+ *   triggers, provider evidence, slots' requests, triggers, startWith and
  *   handlers). A union is
  *   accepted only if each member is accepted alone (a void member takes
  *   any value, decision 245; a handler table needs one member to have the
@@ -94,13 +95,13 @@ const scratch = () => process.env.SHEM_PROPERTY_SCRATCH
 
 const preamble = [
   `import { Effect, Layer, Schema } from "effect"`,
-  `import { Actor, Child, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer } from "shem-under-test"`,
+  `import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, TestRuntime, Timer } from "shem-under-test"`,
   // (each provider's host, a union position: compiled from its sources, never run)
   `import * as CF from "shem-cloudflare-under-test"`,
   `import * as GO from "shem-golem-under-test"`,
   `import * as CL from "shem-cluster-under-test"`,
-  `void [CF, GO, CL, Http, Timer]`,
-  `export { Actor, Child, Fn, Invocation, ShemProvider, TestRuntime, Schema }`
+  `void [CF, GO, CL, Http, Timer, Mode]`,
+  `export { Actor, Call, Fn, Invocation, Method, Mode, ShemProvider, TestRuntime, Schema }`
 ]
 
 /** Programs per tsc run: a few hundred keep each run's memory and time in bounds. */
@@ -214,14 +215,14 @@ const schemaOf = (p: Part): string => ({
 const valueOf = (p: Part): string => p === "void" || p === "undefined" || p === "absent" ? "undefined" : p === "null" ? "null" : "1"
 
 type Ctx =
-  | "actor.method" | "actor.start" | "actor.done" | "actor.ended" | "actor.yielded" | "actor.stopping"
-  | "inv.start" | "inv.done" | "inv.received" | "inv.yielded" | "inv.stopping.interrupt" | "inv.stopping.linked"
-  | "req.start" | "req.done" | "req.received" | "req.yielded" | "req.stopping.interrupt" | "req.stopping.linked"
-  | "mode.start" | "mode.done" | "mode.yielded" | "mode.stopping.replaced" | "mode.stopping.linked"
+  | "actor.method" | "actor.start" | "actor.response" | "actor.ended" | "actor.emitted" | "actor.stop"
+  | "inv.start" | "inv.response" | "inv.received" | "inv.emitted" | "inv.stop.interrupt" | "inv.stop.linked"
+  | "req.start" | "req.response" | "req.received" | "req.emitted" | "req.stop.interrupt" | "req.stop.linked"
+  | "mode.start" | "mode.response" | "mode.emitted" | "mode.stop.replaced" | "mode.stop.linked"
 const ctxs: ReadonlyArray<Ctx> = [
-  "actor.method", "actor.start", "actor.done", "actor.ended", "actor.yielded", "actor.stopping", "inv.start", "inv.done", "inv.received",
-  "inv.yielded", "inv.stopping.interrupt", "inv.stopping.linked", "req.start", "req.done", "req.received", "req.yielded",
-  "req.stopping.interrupt", "req.stopping.linked", "mode.start", "mode.done", "mode.yielded", "mode.stopping.replaced", "mode.stopping.linked"
+  "actor.method", "actor.start", "actor.response", "actor.ended", "actor.emitted", "actor.stop", "inv.start", "inv.response", "inv.received",
+  "inv.emitted", "inv.stop.interrupt", "inv.stop.linked", "req.start", "req.response", "req.received", "req.emitted",
+  "req.stop.interrupt", "req.stop.linked", "mode.start", "mode.response", "mode.emitted", "mode.stop.replaced", "mode.stop.linked"
 ]
 type Op =
   | "succeed" | "succeedNone" | "succeedUndefined" | "fail" | "emit" | "emitNone"
@@ -233,17 +234,17 @@ const opsList: ReadonlyArray<Op> = [
   "enter", "enterNone", "interruptCaller", "interruptCallee", "emitForCaller", "succeedForCaller", "failForCaller", "send",
   "succeedForServing", "interruptServing", "selfCall", "failNone", "sleep", "sleepNone"
 ]
-/** How the called child's key is spelled: plain, a numeric-looking string, a constant's (computed), and a pattern
- *  record spread among literal keys (decision 289's key shapes; since decision 313 a children record's keys are string
+/** How the called call's key is spelled: plain, a numeric-looking string, a constant's (computed), and a pattern
+ *  record spread among literal keys (decision 289's key shapes; since decision 313 a calls record's keys are string
  *  literals, so a number key or a pattern is refused wherever it is given, `types-slots.ts`, `literal-only`). */
 type ChildKey = "plain" | "01" | "constant" | "pattern spread"
 const childKeys: ReadonlyArray<ChildKey> = ["plain", "01", "constant", "pattern spread"]
-/** The called child's entries in a children record, and the key a call names. */
+/** The called call's entry in a calls record, and the key a request names. */
 const childOf = (k: ChildKey): { readonly entry: string; readonly key: string } => ({
-  plain: { entry: "c: Child.one(F)", key: `"c"` }, "01": { entry: `"01": Child.one(F)`, key: `"01"` },
-  constant: { entry: "[E.C]: Child.one(F)", key: "E.C" },
+  plain: { entry: "c: Call.one(F)", key: `"c"` }, "01": { entry: `"01": Call.one(F)`, key: `"01"` },
+  constant: { entry: "[E.C]: Call.one(F)", key: "E.C" },
   // (a pattern-keyed record spread among other keys: TypeScript drops a spread's index signatures, the guide's limit)
-  "pattern spread": { entry: "...pat(Child.one(F))", key: `"c1"` }
+  "pattern spread": { entry: "...pat(Call.one(F))", key: `"c1"` }
 })[k]
 /** One A4 case: where the handler is, what it does, the node's own signature (its result, error, elements), and the
  *  argument part of what it calls or enters. */
@@ -263,10 +264,15 @@ const a4Case = (r: Row): A4 => ({ ctx: r["context"] as Ctx, op: r["op"] as Op, r
   receives: r["receives"] === "yes", arg: r["argument"] as Part, childKey: r["child key"] as ChildKey })
 const nodeOf = (c: Ctx) => c.slice(0, c.indexOf(".")) as "actor" | "inv" | "req" | "mode"
 
-/** The operation's text (an array of outputs), in a handler whose context is `cx`. */
+/** The operation's text (an array of outputs), in a handler whose context is `cx`. Since decision 373 a request names
+ *  the call it starts (`request.<call>`): `call` spells it by the key as written (`cx.request["01"]`, `cx.request[E.C]`),
+ *  `request` by property where the key allows (`cx.request.c`); a sleep is the request of the `z` call; `trigger`
+ *  sends to a function declared under `calls` and hears nothing back. */
 const opText = (c: A4): string => {
   const own = nodeOf(c.ctx) === "actor" && c.ctx !== "actor.method" ? "1" : valueOf(c.result)
   const arg = valueOf(c.arg)
+  const key = childOf(c.childKey).key
+  const prop = c.childKey === "plain" ? `cx.request.c` : `cx.request[${key}]`
   switch (c.op) {
     case "succeed": return `[cx.succeed(${own})]`
     case "succeedNone": return `[cx.succeed()]`
@@ -274,15 +280,15 @@ const opText = (c: A4): string => {
     case "fail": return `[cx.fail("e")]`
     case "emit": return `[cx.emit(1)]`
     case "emitNone": return `[cx.emit()]`
-    case "call": return `[cx.call(${childOf(c.childKey).key}, ${arg})]`
-    case "callNone": return `[cx.call(${childOf(c.childKey).key})]`
-    case "sleep": return `[cx.request(Timer.Sleep)({ millis: 1 })]`
-    case "sleepNone": return `[cx.request(Timer.Sleep)()]`
-    case "request": return `[cx.request(F)(${arg})]`
-    case "requestNone": return `[cx.request(F)()]`
-    case "trigger": return `[cx.request(F)(${arg}).trigger()]`
-    case "enter": return `[cx.enter("md", "a", ${arg})]`
-    case "enterNone": return `[cx.enter("md", "a")]`
+    case "call": return `[cx.request[${key}](${arg})]`
+    case "callNone": return `[cx.request[${key}]()]`
+    case "sleep": return `[cx.request.z({ millis: 1 })]`
+    case "sleepNone": return `[cx.request.z()]`
+    case "request": return `[${prop}(${arg})]`
+    case "requestNone": return `[${prop}()]`
+    case "trigger": return `[cx.trigger(F)(${arg})]`
+    case "enter": return `[cx.enter("a", ${arg})]`
+    case "enterNone": return `[cx.enter("a")]`
     case "interruptCaller": return `[cx.interrupt(cx.caller)]`
     case "interruptCallee": return `[cx.interrupt(cx.callee)]`
     case "emitForCaller": return `[cx.emitFor(cx.caller, 1)]`
@@ -292,7 +298,7 @@ const opText = (c: A4): string => {
     case "send": return `[cx.send(cx.callee, 1)]`
     case "succeedForServing": return `Object.values(cx.serving.hold).map((h) => cx.succeedFor(h, 7))`
     case "interruptServing": return `Object.values(cx.serving.hold).map((h) => cx.interrupt(h))`
-    case "selfCall": return `[cx.request(cx.self).hold().trigger()]`
+    case "selfCall": return `[cx.trigger(cx.self).hold()]`
   }
 }
 
@@ -319,7 +325,7 @@ const hasValue = (p: Part) => p !== "never"
 /** A rule of the program's skeleton, whatever its operation (its control is refused too): the actor's own stopping turn
  *  (it never runs: refused, by the types or when built). */
 const skeletonRule = (c: A4): string | undefined =>
-  c.ctx === "actor.stopping" ? "an actor has no stopping turn" : undefined
+  c.ctx === "actor.stop" ? "an actor has no stopping turn" : undefined
 const a4Rule = (c: A4): string | undefined => {
   const skeleton = skeletonRule(c)
   if (skeleton !== undefined) return skeleton
@@ -357,10 +363,14 @@ const a4Program = (c: A4, i: number, tag: "" | "c" | "s" = ""): Program => {
   const sig = (base: string) => `{ ${base}${c.result === "absent" ? "" : `result: ${schemaOf(c.result)}, `}${c.error ? `error: Schema.Literal("e"), ` : ""}${c.yields ? "yields: Schema.Number, " : ""}${c.receives ? "receives: Schema.Number, " : ""}}`
   const op = control ? "[]" : opText(c)
   const OP = `...(W ? ${op} : [])`
-  const CH = `${childOf(c.childKey).entry ? `${childOf(c.childKey).entry}, ` : ""}md: Child.modes({ a: ${c.arg === "absent" ? "Schema.Void" : schemaOf(c.arg)} }), k: Child.one(K), z: Child.one(Timer.Sleep)`
-  // (a yielding child, for the yielded contexts: Y's method emits one element, then stays open)
-  const YS = ", ys: Child.one(Y.methods.s)"
-  const callYs = `cx.call("ys", 1, Actor.idFor(Y)())`
+  // (a node's calls: the called one under the case's key, K, and a sleep; and its modes: one, entered with the argument)
+  const CALLS = `${childOf(c.childKey).entry}, k: Call.one(K), z: Call.one(Timer.Sleep)`
+  const MODES = `modes: { a: ${c.arg === "absent" ? "Schema.Void" : schemaOf(c.arg)} }`
+  // (a node's parts: its calls (and more), its startWith if any, its modes, its handlers)
+  const node_ = (calls: string, on: string, startWith = "") => `calls: KIDS({ ${calls} }), ${startWith}${MODES}, on: { ${on} }`
+  // (an emitting call, for the emitted contexts: Y's method emits one element, then stays open)
+  const YS = ", ys: Call.one(Y.methods.s)"
+  const callYs = `cx.request.ys(1, Actor.idFor(Y)())`
   const node = nodeOf(c.ctx)
   const forward = node === "req" || node === "mode"
   const goSig = forward ? `{ argument: Schema.Number, result: Schema.String, yields: Schema.String }` : sig("argument: Schema.Number, ")
@@ -371,60 +381,61 @@ const a4Program = (c: A4, i: number, tag: "" | "c" | "s" = ""): Program => {
     `  const K = Fn.define("${name}k", { argument: Schema.Number, result: Schema.Number })`,
     `  const P = Actor.define("${name}", { methods: { go: ${goSig}, poke: {}, hold: { result: Schema.Number } } })`,
     `  const Y = Actor.define("${name}y", { methods: { s: { argument: Schema.Number, result: Schema.Number, yields: Schema.Number } } })`,
-    `  const y = Actor.implement(Y)({ methods: { s: Child.callee(Y.methods.s, { on: { start: (cx) => [cx.emit(1)] } }) } })`,
+    `  const y = Actor.implement(Y)({ methods: { s: Method.implement(Y.methods.s)({ on: { start: (cx) => [cx.emit(1)] } }) } })`,
     `  const E = { C: "c" } as const`,
     "  const pat = <S,>(s: S): Record<`c${string}`, S> => ({ c1: s })",
     `  const KIDS = <T,>(t: T) => t`,
     `  void [E, pat]`
   ]
   // (the actor's own parts; `go` as the context needs it)
-  let root = "", go = "Child.callee(P.methods.go, {})", extra = "", rootChildren = CH
-  const hold = `hold: Child.callee(P.methods.hold, {})`
-  const poke = `poke: (cx) => [cx.call("k", 3)]`
+  let root = "", go = "Method.implement(P.methods.go)({})", extra = "", rootCalls = CALLS
+  const hold = `hold: Method.implement(P.methods.hold)({})`
+  const poke = `poke: (cx) => [cx.request.k(3)]`
+  const inv = (calls: string, on: string, startWith = "") => `Method.implement(P.methods.go)({ ${node_(calls, on, startWith)} })`
   switch (c.ctx) {
     case "actor.method": go = `(cx) => [${OP}]`; break
     case "actor.start": root = `on: { start: (cx) => [${OP}] }, `; break
-    case "actor.done": root = `on: { start: (cx) => [cx.call("k", 3)], done: { k: (cx) => [${OP}] } }, `; break
+    case "actor.response": root = `on: { start: (cx) => [cx.request.k(3)], response: { k: (cx) => [${OP}] } }, `; break
     case "actor.ended": root = `on: { ended: { go: (cx) => [${OP}] } }, `; break
-    case "actor.yielded": root = `on: { start: (cx) => [${callYs}], yielded: { ys: (cx) => [${OP}] } }, `; rootChildren = `${CH}${YS}`; break
-    case "actor.stopping": root = `on: { stopping: (cx) => [${OP}] }, `; break
-    case "inv.yielded": go = `Child.callee(P.methods.go, { children: KIDS({ ${CH}${YS} }), on: { start: (cx) => [${callYs}], yielded: { ys: (cx) => [${OP}] } } })`; break
-    case "inv.start": go = `Child.callee(P.methods.go, { children: KIDS({ ${CH} }), on: { start: (cx) => [${OP}] } })`; break
-    case "inv.done": go = `Child.callee(P.methods.go, { children: KIDS({ ${CH} }), on: { start: (cx) => [cx.call("k", 3)], done: { k: (cx) => [${OP}] } } })`; break
-    case "inv.received": go = `Child.callee(P.methods.go, { children: KIDS({ ${CH} }), on: { received: (cx) => [${OP}] } })`; break
-    case "inv.stopping.interrupt": go = `Child.callee(P.methods.go, { children: KIDS({ ${CH} }), on: { stopping: (cx) => [${OP}] } })`; break
-    case "inv.stopping.linked": go = `Child.callee(P.methods.go, { children: KIDS({ ${CH}, l: Child.linked(K) }), startWith: { l: () => 3 }, on: { stopping: (cx) => [${OP}] } })`; break
+    case "actor.emitted": root = `on: { start: (cx) => [${callYs}], emitted: { ys: (cx) => [${OP}] } }, `; rootCalls = `${CALLS}${YS}`; break
+    case "actor.stop": root = `on: { stop: (cx) => [${OP}] }, `; break
+    case "inv.emitted": go = inv(`${CALLS}${YS}`, `start: (cx) => [${callYs}], emitted: { ys: (cx) => [${OP}] }`); break
+    case "inv.start": go = inv(CALLS, `start: (cx) => [${OP}]`); break
+    case "inv.response": go = inv(CALLS, `start: (cx) => [cx.request.k(3)], response: { k: (cx) => [${OP}] }`); break
+    case "inv.received": go = inv(CALLS, `received: (cx) => [${OP}]`); break
+    case "inv.stop.interrupt": go = inv(CALLS, `stop: (cx) => [${OP}]`); break
+    case "inv.stop.linked": go = inv(`${CALLS}, l: Call.linked(K)`, `stop: (cx) => [${OP}]`, `startWith: { l: () => 3 }, `); break
     default: {
       // a request (to Q's method, which never ends by itself) or a mode, under an invocation that forwards what it hears
-      // (for a request's received turn, Q's method yields an element when it starts, if it yields)
+      // (for a request's received turn, Q's method emits an element when it starts, if it emits)
       const qEmits = c.ctx === "req.received" && c.yields ? "start: (cx) => [cx.emit(1)], " : ""
-      const qOn = `${qEmits}${c.receives ? `received: (cx) => [cx.call("k", 9)]` : ""}`
-      extra = `  const Q = Actor.define("${name}q", { methods: { m: ${sig("argument: Schema.Number, ")} } })\n  const q = Actor.implement(Q)({ methods: { m: Child.callee(Q.methods.m, ${qOn ? `{ ${c.receives ? "children: { k: Child.one(K) }, " : ""}on: { ${qOn} } }` : "{}"}) } })`
+      const qOn = `${qEmits}${c.receives ? `received: (cx) => [cx.request.k(9)]` : ""}`
+      extra = `  const Q = Actor.define("${name}q", { methods: { m: ${sig("argument: Schema.Number, ")} } })\n  const q = Actor.implement(Q)({ methods: { m: Method.implement(Q.methods.m)(${qOn ? `{ ${c.receives ? "calls: { k: Call.one(K) }, " : ""}on: { ${qOn} } }` : "{}"}) } })`
       const emitOpt = c.yields ? "emit: Schema.Number, " : ""
-      const handlers = (h: string) => `on: { ${h} }`
-      const yielded = c.ctx === "req.yielded" || c.ctx === "mode.yielded"
+      const emitted = c.ctx === "req.emitted" || c.ctx === "mode.emitted"
       const own =
-        c.ctx === "req.start" || c.ctx === "mode.start" ? handlers(`start: (cx) => [${OP}]`)
-        : c.ctx === "req.done" || c.ctx === "mode.done" ? handlers(`start: (cx) => [cx.call("k", 3)], done: { k: (cx) => [${OP}] }`)
-        : yielded ? handlers(`start: (cx) => [${callYs}], yielded: { ys: (cx) => [${OP}] }`)
-        : c.ctx === "req.received" ? handlers(`received: (cx) => [${OP}]`)
-        : handlers(`stopping: (cx) => [${OP}]`)
-      const linked = `${yielded ? YS : ""}${c.ctx.endsWith(".linked") ? `, l: Child.linked(K) }), startWith: { l: () => 3 }` : " })"}`
-      const forward = c.yields ? `, yielded: { ${node === "req" ? "r" : "md"}: (cx) => [cx.emit(JSON.stringify(cx.input.value) ?? "undefined")] }` : ""
+        c.ctx === "req.start" || c.ctx === "mode.start" ? `start: (cx) => [${OP}]`
+        : c.ctx === "req.response" || c.ctx === "mode.response" ? `start: (cx) => [cx.request.k(3)], response: { k: (cx) => [${OP}] }`
+        : emitted ? `start: (cx) => [${callYs}], emitted: { ys: (cx) => [${OP}] }`
+        : c.ctx === "req.received" ? `received: (cx) => [${OP}]`
+        : `stop: (cx) => [${OP}]`
+      const linked = c.ctx.endsWith(".linked")
+      const inner = node_(`${CALLS}${emitted ? YS : ""}${linked ? ", l: Call.linked(K)" : ""}`, own, linked ? `startWith: { l: () => 3 }, ` : "")
+      const fwd = c.yields ? `, emitted: { ${node === "req" ? "r" : "a"}: (cx) => [cx.emit(JSON.stringify(cx.element) ?? "undefined")] }` : ""
       if (node === "req") {
-        go = `Child.callee(P.methods.go, { children: { r: Child.one(Child.caller(Q.methods.m, { ${emitOpt}children: KIDS({ ${CH}${linked}, ${own} })) }, `
-          + `on: { start: (cx) => [cx.call("r", 1, Actor.idFor(Q)())], done: { r: (cx) => [cx.succeed(JSON.stringify(cx.input))] }${forward} } })`
+        go = `Method.implement(P.methods.go)({ calls: { r: Call.one(Call.handled(Q.methods.m, { ${emitOpt}${inner} })) }, `
+          + `on: { start: (cx) => [cx.request.r(1, Actor.idFor(Q)())], response: { r: (cx) => [cx.succeed(JSON.stringify(cx.response))] }${fwd} } })`
       } else {
         const resultOpt = c.result === "absent" ? "" : `result: ${schemaOf(c.result)}, `
-        const replaced = c.ctx === "mode.stopping.replaced"
-        const doneMd = `md: (cx) => [cx.succeed(JSON.stringify(cx.input))]`
-        go = `Child.callee(P.methods.go, { children: { md: Child.modes({ a: Child.mode({ ${resultOpt}${emitOpt}children: KIDS({ ${CH}${linked}, ${own} }), z: Schema.Number }), k: Child.one(K) }, `
-          + `on: { start: (cx) => [cx.enter("md", "a")${replaced ? `, cx.call("k", 3)` : ""}], done: { ${doneMd}${replaced ? `, k: (cx) => [cx.enter("md", "z", 2)]` : ""} }${forward} } })`
+        const replaced = c.ctx === "mode.stop.replaced"
+        const doneA = `a: (cx) => [cx.succeed(JSON.stringify(cx.response))]`
+        go = `Method.implement(P.methods.go)({ calls: { k: Call.one(K) }, modes: { a: Mode.make({ ${resultOpt}${emitOpt}${inner} }), z: Schema.Number }, `
+          + `on: { start: (cx) => [cx.enter("a")${replaced ? `, cx.request.k(3)` : ""}], response: { ${doneA}${replaced ? `, k: (cx) => [cx.enter("z", 2)]` : ""} }${fwd} } })`
       }
     }
   }
   if (extra) lines.push(extra)
-  lines.push(`  const p = Actor.implement(P)({ ${root}children: KIDS({ ${rootChildren} }), methods: { go: ${go}, ${poke}, ${hold} } })`)
+  lines.push(`  const p = Actor.implement(P)({ ${root}calls: KIDS({ ${rootCalls} }), ${MODES}, methods: { go: ${go}, ${poke}, ${hold} } })`)
   lines.push(`  return { P, F, K, p, y${extra ? ", Q, q" : ""} } as const`, `}`)
   return { key: name, text: lines.join("\n"), show: showA4(c) }
 }
@@ -432,9 +443,9 @@ const a4Program = (c: A4, i: number, tag: "" | "c" | "s" = ""): Program => {
 /** The contexts whose handler is the same, reached another way (a stopping turn: by an interruption from outside, by a
  *  linked child's end, by a mode replaced): the run time takes an operation if any of them takes it. */
 const family = (ctx: Ctx): ReadonlyArray<Ctx> =>
-  ctx.startsWith("inv.stopping") ? ["inv.stopping.interrupt", "inv.stopping.linked"]
-  : ctx.startsWith("req.stopping") ? ["req.stopping.interrupt", "req.stopping.linked"]
-  : ctx.startsWith("mode.stopping") ? ["mode.stopping.replaced", "mode.stopping.linked"] : [ctx]
+  ctx.startsWith("inv.stop") ? ["inv.stop.interrupt", "inv.stop.linked"]
+  : ctx.startsWith("req.stop") ? ["req.stop.interrupt", "req.stop.linked"]
+  : ctx.startsWith("mode.stop") ? ["mode.stop.replaced", "mode.stop.linked"] : [ctx]
 
 /** The runs a context gets: each from a fresh runtime, the probe's triggers. */
 const a4Triggers = (c: A4): ReadonlyArray<(rt: any, P: any) => void> => {
@@ -443,10 +454,10 @@ const a4Triggers = (c: A4): ReadonlyArray<(rt: any, P: any) => void> => {
   const hold = (rt: any, P: any) => { rt.invoke(id(P), P.methods.hold, undefined); rt.run() }
   switch (c.ctx) {
     case "actor.method": return [(rt, P) => { hold(rt, P); rt.invoke(id(P), P.methods.go, goArg); rt.run() }]
-    case "actor.start": case "actor.done": case "actor.yielded": case "actor.stopping": return [(rt, P) => { hold(rt, P); rt.invoke(id(P), P.methods.poke, undefined); rt.run() }]
+    case "actor.start": case "actor.response": case "actor.emitted": case "actor.stop": return [(rt, P) => { hold(rt, P); rt.invoke(id(P), P.methods.poke, undefined); rt.run() }]
     case "actor.ended": return [(rt, P) => { hold(rt, P); const h = rt.invoke(id(P), P.methods.go, goArg); rt.run(); rt.interrupt(h); rt.run() }]
     case "inv.received": return [(rt, P) => { const h = rt.invoke(id(P), P.methods.go, goArg); rt.run(); rt.send(h, 5); rt.run() }]
-    case "inv.stopping.interrupt": case "req.stopping.interrupt": return [(rt, P) => { const h = rt.invoke(id(P), P.methods.go, goArg); rt.run(); rt.interrupt(h); rt.run() }]
+    case "inv.stop.interrupt": case "req.stop.interrupt": return [(rt, P) => { const h = rt.invoke(id(P), P.methods.go, goArg); rt.run(); rt.interrupt(h); rt.run() }]
     default: return [(rt, P) => { hold(rt, P); rt.invoke(id(P), P.methods.go, goArg); rt.run() }]
   }
 }
@@ -521,7 +532,7 @@ const resultOf = (s: Shape) => s.res === "Number" ? "1" : `"s"`
 /** Where a union may stand. `all`: a union is accepted only if each member is; `none`: it is never accepted (it
  *  provides no evidence); `runs`: an accepted program is run on each choice. */
 interface Position { readonly name: string; readonly kind: "actor" | "fn"; readonly rule: "all" | "none" | "any"; readonly runs?: boolean
-  /** A slot position: the union is of slots (`c ? Child.one(D1) : Child.many(D1)`), or of a slot's definition. */
+  /** A slot position: the union is of slots (`c ? Call.one(D1) : Call.many(D1)`), or of a slot's definition. */
   readonly slot?: true
   /** The body, given the definition (`D`), its implementation (`I`), and the values (of the member `from`). */
   readonly body: (x: { readonly D: string; readonly I: string; readonly A: string; readonly MK: string; readonly MK1: string; readonly R1: string; readonly S: string; readonly SW: string }) => string }
@@ -534,7 +545,7 @@ const positions: ReadonlyArray<Position> = [
   { name: "TestRuntime.create and invoke", kind: "actor", rule: "all", runs: true,
     body: (x) => `const rt = new TestRuntime().register(${x.I}); const id = rt.create(${x.D})(${x.MK}); rt.invoke(id, ${x.D}.methods.m, ${x.A || "undefined"}); rt.run(); return rt.inbox` },
   { name: "TestRuntime.messageClient", kind: "actor", rule: "all", body: (x) => `const rt = new TestRuntime().register(${x.I}); return rt.messageClient(${x.D}, rt.create(${x.D})(${x.MK}))({ _tag: "m", argument: ${x.A || "undefined"} })` },
-  { name: "a handler's request(id), triggered", kind: "actor", rule: "all", body: (x) => `return Actor.implement(H)({ on: { start: (cx) => [cx.request(Actor.idFor(${x.D})(${x.MK})).m(${x.A}).trigger()] }, methods: { z: () => [] } })` },
+  { name: "a handler's trigger(id)", kind: "actor", rule: "all", body: (x) => `return Actor.implement(H)({ on: { start: (cx) => [cx.trigger(Actor.idFor(${x.D})(${x.MK})).m(${x.A})] }, methods: { z: () => [] } })` },
   { name: "Actor.tools", kind: "actor", rule: "all", body: (x) => `return Actor.tools(${x.D})(Actor.idFor(D1)(${x.MK1}))` },
   { name: "Actor.messageClient", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(D1)(${x.MK1}); return Actor.messageClient(${x.D})(cl) })` },
   { name: "Invocation.attach", kind: "actor", rule: "all", body: (x) => `return Effect.gen(function* () { const cl = Actor.client(D1)(${x.MK1}); const r = yield* cl.o.submit(); return Invocation.attach(${x.D})(r) })` },
@@ -543,18 +554,18 @@ const positions: ReadonlyArray<Position> = [
   { name: "ShemProvider.remote({ actors }) as evidence for the first member", kind: "actor", rule: "none",
     body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(D1)(${x.MK1}).o(), ShemProvider.remote({ actors: [${x.D}] }).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
   { name: "Fn.client, then a call", kind: "fn", rule: "all", body: (x) => `return Effect.gen(function* () { const f = Fn.client(${x.D}); return f(${x.A}) })` },
-  { name: "a handler's request(F), routed to a child of the first member", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ children: { s: Child.one(D1) }, on: { start: (cx) => [cx.request(${x.D})(${x.A})] }, methods: { z: () => [] } })` },
-  { name: "Child.one(F), then call", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ children: { s: Child.one(${x.D}) }, on: { start: (cx) => [cx.call("s", ${x.A})] }, methods: { z: () => [] } })` },
+  { name: "a handler's trigger(F), declared as a call of the first member", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ calls: { s: Call.one(D1) }, on: { start: (cx) => [cx.trigger(${x.D})(${x.A})] }, methods: { z: () => [] } })` },
+  { name: "Call.one(F), then its request", kind: "fn", rule: "all", body: (x) => `return Actor.implement(H)({ calls: { s: Call.one(${x.D}) }, on: { start: (cx) => [cx.request.s(${x.A})] }, methods: { z: () => [] } })` },
   { name: "TestRuntime.provide", kind: "fn", rule: "all", body: (x) => `return new TestRuntime().provide(${x.D}, (_x: unknown) => ({ ok: true as const, result: ${x.R1} }))` },
   { name: "Fn.toolkit", kind: "fn", rule: "all", body: (x) => `return Fn.toolkit(${x.D})` },
   { name: "Fn.implement", kind: "fn", rule: "all", body: (x) => `return Fn.implement(${x.D})((_a: unknown) => Effect.succeed(${x.R1}) as never)` },
-  { name: "a slot, then call", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { start: (cx) => [cx.call("s", ${x.A})] }, methods: { z: () => [] } })` },
-  { name: "a slot, then request(F) routed to it", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { start: (cx) => [cx.request(D1)(${x.A})] }, methods: { z: () => [] } })` },
-  { name: "a slot, its startWith", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}methods: { z: () => [] } })` },
-  { name: "a slot, a done handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { done: { s: (cx) => [] } }, methods: { z: () => [] } })` },
-  { name: "a slot, a yielded handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { yielded: { s: (cx) => [] } }, methods: { z: () => [] } })` },
-  { name: "a slot, its handle's interrupt", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}on: { start: (cx) => Object.values(cx.children).flatMap((h) => h === undefined ? [] : "handle" in h ? [cx.interrupt(h.handle as never)] : [cx.interrupt(h as never)]) }, methods: { z: () => [] } })` },
-  { name: "a slot, hosted beside D1's implementation", kind: "fn", rule: "all", slot: true, body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(H)().z(), ShemProvider.host(Actor.implement(H)({ children: { s: ${x.S} }, ${x.SW}methods: { z: () => [] } })).pipe(Layer.provide(Fn.implement(D1)((_a: unknown) => Effect.die("unused") as never)), Layer.provideMerge(ShemProvider.memory)))))` },
+  { name: "a slot, then its request", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { start: (cx) => [cx.request.s(${x.A})] }, methods: { z: () => [] } })` },
+  { name: "a slot, then trigger(F) declared by it", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { start: (cx) => [cx.trigger(D1)(${x.A})] }, methods: { z: () => [] } })` },
+  { name: "a slot, its startWith", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}methods: { z: () => [] } })` },
+  { name: "a slot, a response handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { response: { s: (cx) => [] } }, methods: { z: () => [] } })` },
+  { name: "a slot, an emitted handler", kind: "fn", rule: "any", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { emitted: { s: (cx) => [] } }, methods: { z: () => [] } })` },
+  { name: "a slot, its handle's interrupt", kind: "fn", rule: "all", slot: true, runs: true, body: (x) => `return Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}on: { start: (cx) => Object.values(cx.calls).flatMap((h) => h === undefined ? [] : "handle" in h ? [cx.interrupt(h.handle as never)] : [cx.interrupt(h as never)]) }, methods: { z: () => [] } })` },
+  { name: "a slot, hosted beside D1's implementation", kind: "fn", rule: "all", slot: true, body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(H)().z(), ShemProvider.host(Actor.implement(H)({ calls: { s: ${x.S} }, ${x.SW}methods: { z: () => [] } })).pipe(Layer.provide(Fn.implement(D1)((_a: unknown) => Effect.die("unused") as never)), Layer.provideMerge(ShemProvider.memory)))))` },
   { name: "ShemProvider.remote({ functions }) as evidence for the first member", kind: "fn", rule: "none",
     body: (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Effect.context<Fn.AvailableOf<Fn.SignatureOf<typeof D1>>>(), ShemProvider.remote({ functions: [${x.D}] }).pipe(Layer.provideMerge(ShemProvider.memory)))))` },
   // (pass 109: the client calls that are one value's, trigger and triggerAt; remote over Http.provider; each provider's host)
@@ -579,14 +590,14 @@ const pairs: ReadonlyArray<Pair> = ["oneMany", "oneLinked", "linkedOne", "manyLi
 const slotOf = (pair: Pair, m: "1" | "2" | "U"): { readonly S: string; readonly linked: boolean } => {
   const two = (a: string, b: string, la: boolean, lb: boolean) => m === "1" ? { S: a, linked: la } : m === "2" ? { S: b, linked: lb } : { S: `(c ? ${a} : ${b})`, linked: la || lb }
   switch (pair) {
-    case "oneMany": return two("Child.one(D1)", "Child.many(D1)", false, false)
-    case "oneLinked": return two("Child.one(D1)", "Child.linked(D1)", false, true)
-    case "linkedOne": return two("Child.linked(D1)", "Child.one(D1)", true, false)
-    case "manyLinked": return two("Child.many(D1)", "Child.linked(D1)", false, true)
-    case "oneOther": return two("Child.one(D1)", "Child.one(D2)", false, false)
-    case "manyOther": return two("Child.many(D1)", "Child.many(D2)", false, false)
-    case "inner": return { S: `Child.one(${m === "1" ? "D1" : m === "2" ? "D2" : "(c ? D1 : D2)"})`, linked: false }
-    case "optional": return two("Child.one(D1)", "undefined", false, false)
+    case "oneMany": return two("Call.one(D1)", "Call.many(D1)", false, false)
+    case "oneLinked": return two("Call.one(D1)", "Call.linked(D1)", false, true)
+    case "linkedOne": return two("Call.linked(D1)", "Call.one(D1)", true, false)
+    case "manyLinked": return two("Call.many(D1)", "Call.linked(D1)", false, true)
+    case "oneOther": return two("Call.one(D1)", "Call.one(D2)", false, false)
+    case "manyOther": return two("Call.many(D1)", "Call.many(D2)", false, false)
+    case "inner": return { S: `Call.one(${m === "1" ? "D1" : m === "2" ? "D2" : "(c ? D1 : D2)"})`, linked: false }
+    case "optional": return two("Call.one(D1)", "undefined", false, false)
   }
 }
 /** A1's dimensions, as declared shapes (decision 289): per kind of position (actor, function, slot), every pair. */
@@ -646,12 +657,12 @@ const a1Program = (c: A1, i: number, m: Member): Program => {
       const base = m === "G1" ? "1" : "U"
       const slot = slotOf(c.pair, base)
       const inner = c.pair === "inner" && p.slot
-      const S = inner ? "Child.one(D)" : slot.S.replace(/\bD1\b/g, "D")
+      const S = inner ? "Call.one(D)" : slot.S.replace(/\bD1\b/g, "D")
       const instance = "D1"
       // (as the guide has a helper generic over a whole signature do: a request's arguments as `Fn.CallArgs<Sg>`, a
       // linked child's start as `Fn.StartOf<Sg>`, any other use of the argument as `Sg["argument"]`)
       const lifted = p.body({ D: "D", I: "", A: "arg_", MK: "", MK1: "", R1: resultOf(s1), S, SW: slot.linked ? `startWith: { s: () => start_ }, ` : "" })
-        .replace(`cx.call("s", arg_)`, `cx.call("s", ...args_)`)
+        .replace(`cx.request.s(arg_)`, `cx.request.s(...args_)`)
       // (each passed only where the program uses it: the concrete program checks it nowhere else)
       const A = argOf(vals)
       const params = [
@@ -674,8 +685,8 @@ const a1Program = (c: A1, i: number, m: Member): Program => {
 /** A2's documented limits (the guide, "Checked at compile time", and decisions 205, 221, 225, 270, 272, 277). */
 // (the positions lifted leave out those the guide names, TestRuntime.provide and hosting)
 const a2Limit = (c: A1, laundered: boolean, _generic: ReadonlyArray<string>): string | undefined =>
-  !laundered && positions[c.position]!.name.includes("request(F)")
-    ? "the guide (Checked at compile time): in a helper, request(F) for a function whose signature is generic is routed by slots TypeScript cannot decide; call(child, ...args) is the way"
+  !laundered && positions[c.position]!.name.includes("trigger(F)")
+    ? "the guide (Checked at compile time): in a helper, trigger(F) for a function whose signature is generic is matched against the calls declared, which TypeScript cannot decide; request.<call>(...args) works either way"
   : !laundered && /then (trigger|triggerAt)$/.test(positions[c.position]!.name)
     ? "the guide (Checked at compile time): a helper generic over a whole signature cannot know it answers one value (it may stream), so its client has no trigger or triggerAt"
     : undefined
@@ -684,6 +695,11 @@ const a2Limit = (c: A1, laundered: boolean, _generic: ReadonlyArray<string>): st
 const a1Limit = (c: A1, why: string, related: boolean): string | undefined => {
   if (c.sameName && related) return "the guide (Checked at compile time): two definitions of one name, one a subtype of the other, are told apart only when it runs; a union of the two reads as the wider"
   // (evidence is keyed by a definition's name: names that are not one literal share it, the guide's limit)
+  // (decision 373: a function triggered is declared under `calls`; a call whose definition is a union of F and another
+  // declares F's requirement too, so the union is accepted where the other member alone is not; the run time takes the
+  // trigger either way)
+  if (why === "distribution" && positions[c.position]!.name.includes("trigger(F)") && ["inner", "oneOther", "manyOther"].includes(c.pair))
+    return "the guide (Calls): trigger(F) needs F declared under calls (so the actor's requirements are known); a call whose definition may be F declares it, so a union of F's call and another's is accepted, though the other's alone is not"
   if (why === "evidence" && c.axis === "name") return "the guide (Checked at compile time): evidence is keyed by a definition's name; definitions whose names are not one literal (a union, `c ? \"a\" : \"b\"`) share it"
   return undefined
 }
@@ -789,15 +805,15 @@ const a3Positions: Record<A3["what"], ReadonlyArray<readonly [string, (x: string
   id: [
     ["TestRuntime.invoke", (x) => `const rt = new TestRuntime().register(i1).register(i2); rt.invoke(${x}, D1.methods.o, undefined); rt.run(); return rt.inbox`],
     ["Actor.fromId, hosted D1", (x) => `return Effect.runPromise(Effect.scoped(Effect.provide(Actor.fromId(D1)(${x}).o(), ShemProvider.host(i1).pipe(Layer.provideMerge(ShemProvider.host(i2)), Layer.provideMerge(ShemProvider.memory)))))`],
-    ["a handler's request(id)", (x) => `const T = Actor.define(D1.name + "t", { methods: { go: {} } }); const rt = new TestRuntime().register(i1).register(i2).register(Actor.implement(T)({ methods: { go: (cx) => [cx.request(${x}).o().trigger()] } })); rt.invoke(Actor.idFor(T)(), T.methods.go, undefined); rt.run(); return rt.ids().map((i) => i.actor).sort().join(",")`]
+    ["a handler's trigger(id)", (x) => `const T = Actor.define(D1.name + "t", { methods: { go: {} } }); const rt = new TestRuntime().register(i1).register(i2).register(Actor.implement(T)({ methods: { go: (cx) => [cx.trigger(${x}).o()] } })); rt.invoke(Actor.idFor(T)(), T.methods.go, undefined); rt.run(); return rt.ids().map((i) => i.actor).sort().join(",")`]
   ],
   handle: [
-    ["succeedFor, from serving", (x) => `const W = Actor.define(D1.name + "w", { methods: { hold: { result: Schema.Number }, end: {} } }); const rt = new TestRuntime().register(Actor.implement(W)({ methods: { hold: Child.callee(W.methods.hold, {}), end: (cx) => Object.values(cx.serving.hold).map((h) => cx.succeedFor(${x}, 7)) } })); rt.invoke(Actor.idFor(W)(), W.methods.hold, undefined); rt.invoke(Actor.idFor(W)(), W.methods.end, undefined); rt.run(); return rt.inbox.map((l) => l.replace(/^\\S+/, "h"))`]
+    ["succeedFor, from serving", (x) => `const W = Actor.define(D1.name + "w", { methods: { hold: { result: Schema.Number }, end: {} } }); const rt = new TestRuntime().register(Actor.implement(W)({ methods: { hold: Method.implement(W.methods.hold)({}), end: (cx) => Object.values(cx.serving.hold).map((h) => cx.succeedFor(${x}, 7)) } })); rt.invoke(Actor.idFor(W)(), W.methods.hold, undefined); rt.invoke(Actor.idFor(W)(), W.methods.end, undefined); rt.run(); return rt.inbox.map((l) => l.replace(/^\\S+/, "h"))`]
   ]
 }
 const a3Cases = (): ReadonlyArray<A3> => (Object.keys(a3Mutations) as Array<A3["what"]>).flatMap((what) =>
   // (the other definition's own id is a valid value where any id goes, as a triggered request's: not a mutant there)
-  a3Mutations[what].filter(([m]) => m !== "itself").flatMap(([mutation]) => a3Positions[what].filter(([position]) => !(mutation === "the other's" && position === "a handler's request(id)")).flatMap(([position]) =>
+  a3Mutations[what].filter(([m]) => m !== "itself").flatMap(([mutation]) => a3Positions[what].filter(([position]) => !(mutation === "the other's" && position === "a handler's trigger(id)")).flatMap(([position]) =>
     (["same", "narrower"] as const).map((shape) => ({ what, mutation, position, shape })))))
 const showA3 = (c: A3) => `A3 ${c.what} ${c.mutation} at ${c.position} (the other definition ${c.shape === "same" ? "of the same shape" : "with a narrower result"})`
 const a3Program = (c: A3, i: number, original: boolean): Program => {
@@ -974,7 +990,7 @@ const a4Limit = (c: A4, o: Outcome, v: Verdict): string | undefined => {
     return "the guide (Handlers): a handler that could never run (received where nothing is received) is refused when the implementation is built"
   if (o === "hole" && c.ctx === "req.received" && !c.yields && v.k === "refused" && /never run/.test(v.how) && a4Rule(c) === undefined)
     return "the guide (Handlers): a handler that could never run (a request's received, its callee yielding nothing) is refused when the implementation is built"
-  if (o === "hole" && c.ctx === "actor.stopping" && v.k === "refused" && v.how.startsWith("build"))
+  if (o === "hole" && c.ctx === "actor.stop" && v.k === "refused" && v.how.startsWith("build"))
     return "the guide (Handlers): a handler that could never run (an actor's own stopping) is refused when the implementation is built"
   if (o === "hole" && c.result === "unknown" && (c.op === "succeedUndefined" || c.op === "succeedForCaller") && v.k === "refused" && /Expected JSON value/.test(v.how))
     return "the guide (Definitions): a value its Schema cannot carry as JSON is refused as a defect (Schema.Unknown carries JSON values; undefined is none)"
@@ -985,7 +1001,7 @@ const a4Limit = (c: A4, o: Outcome, v: Verdict): string | undefined => {
   if (o === "over-refusal" && c.childKey === "pattern spread" && (c.op === "call" || c.op === "callNone" || c.op === "request" || c.op === "requestNone" || c.op === "trigger"))
     return "the guide (Children): a pattern-keyed record spread among other children loses its pattern (TypeScript drops a spread's index signatures), so decision 313 cannot refuse it and its child is not in the types: give each child a literal key"
   if (o === "over-refusal" && c.op === "selfCall" && node !== "actor")
-    return "the guide (Checked at compile time): request(self) below the actor itself offers no methods (an invocation's self names its actor's type, not the definition)"
+    return "the guide (Checked at compile time): trigger(self) below the actor itself offers no methods (a method's machine's self names its actor's type, not the definition)"
   return undefined
 }
 

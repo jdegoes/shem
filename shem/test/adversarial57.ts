@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer } from "effect"
-import { Actor, Child, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -25,16 +25,16 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // does not exist: `process` reads `this.running.get(key)!` as undefined and reports two spurious crashes
 // ("p57b/arg:: a handler crashed: TypeError ..."). Memory reports only the real crash.
 const W = Actor.define("p57w", { methods: { wait: {} } })
-const w = Actor.implement(W)({ methods: { wait: Child.callee(W.methods.wait, {} as never) } } as never)
+const w = Actor.implement(W)({ methods: { wait: Method.implement(W.methods.wait)({} as never) } } as never)
 const B = Actor.define("p57b", { methods: { ping: {} } })
 const b = Actor.implement(B)({ methods: { ping: ({ succeed }: any) => [succeed()] } } as never)
 const A = Actor.define("p57a", { methods: { go: {} } })
-const crashy = Child.caller(W.methods.wait, { on: { start: () => { throw new Error("boom") } } } as never)
+const crashy = Call.handled(W.methods.wait, { on: { start: () => { throw new Error("boom") } } } as never)
 const a = Actor.implement(A)({
   methods: {
-    go: Child.callee(A.methods.go, {
-      children: { c: Child.one(crashy as never), b: Child.one(B.methods.ping) },
-      on: { start: ({ call }: any) => [call("c", undefined, Actor.idFor(W)()), call("b", undefined, Actor.idFor(B)())] }
+    go: Method.implement(A.methods.go)({
+      calls: { c: Call.one(crashy as never), b: Call.one(B.methods.ping) },
+      on: { start: ({ request }: any) => [request.c(undefined, Actor.idFor(W)()), request.b(undefined, Actor.idFor(B)())] }
     } as never)
   }
 } as never)

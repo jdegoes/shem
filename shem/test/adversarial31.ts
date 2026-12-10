@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Child, ShemProvider, TestRuntime } from "../src/shem/index.js"
+import { Actor, ShemProvider, TestRuntime, Call, Method } from "../src/shem/index.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -23,17 +23,17 @@ const outcome = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? e.value 
 // the creation interrupted instead: the creator takes the other branch.
 const Half1 = Actor.define("half311", { make: { n: Schema.Number }, methods: { get: { result: Schema.Number } } })
 const half1 = Actor.implement(Half1)({
-  state: Schema.Int, init: ({ n }) => n,
-  methods: { get: ({ state, succeed }) => [succeed(state)] }
+  state: Schema.Int, methods: { get: ({ state, succeed }) => [succeed(state)] },
+  on: { start: ({ argument: { n } }) => ({ state: n }) }
 })
 const Maker1 = Actor.define("maker311", { methods: { make: { result: Schema.String } } })
 const maker1 = Actor.implement(Maker1)({
   methods: {
-    make: Child.callee(Maker1.methods.make, {
-      children: { c: Child.one(Actor.create(Half1)) },
+    make: Method.implement(Maker1.methods.make)({
+      calls: { c: Call.one(Actor.create(Half1)) },
       on: {
-        start: ({ call }) => [call("c", { n: 0.5 })],
-        done: { c: ({ input, succeed }) => [succeed(input.ok ? "created" : "not created")] }
+        start: ({ request }) => [request.c({ n: 0.5 })],
+        response: { c: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "created" : "not created")] }
       }
     })
   }

@@ -141,9 +141,10 @@ translate losslessly.
 [Turns](/docs/concepts/turns/#two-forms).
 
 :::note
-Inside an actor's handlers, `request(...)` is something else: it builds
-requests, which are outputs of a turn, not client values. See
-[Child actors](/docs/concepts/child-actors/#making-requests).
+Inside an actor's handlers, `request.<call>(…)` and `trigger(…)` are
+something else: they build requests, which are outputs of a turn, not
+client values. See
+[Calls and modes](/docs/concepts/calls-and-modes/#making-requests).
 :::
 
 :::note

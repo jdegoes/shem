@@ -3,8 +3,8 @@
 // that once compiled; each line marked "rejects a correct program" once
 // failed to compile. Type-only: every check is inside a function never
 // called.
-import { Effect, Layer, Schema } from "effect"
-import { Actor, Child, Fn, Harness, Invocation, ShemProvider } from "../src/shem/index.js"
+import { Effect, Layer, Schema, Exit } from "effect"
+import { Actor, Fn, Harness, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
 import type { Out } from "../src/shem/index.js"
 
 // 1. Decision 188 refuses a handle widened to `Signature` (`Known<>` looks at
@@ -22,8 +22,8 @@ type Label = Fn.SignatureOf<typeof Approver.methods.label>
 type LooseApprove = { readonly name: "approve"; readonly owner: "approver7"; readonly argument: unknown; readonly result: unknown; readonly error: unknown; readonly yields: unknown; readonly receives: unknown }
 export const widenedHandles = () => Actor.implement(Approver)({
   methods: {
-    approve: Child.callee(Approver.methods.approve, {}),
-    label: Child.callee(Approver.methods.label, {}),
+    approve: Method.implement(Approver.methods.approve)({}),
+    label: Method.implement(Approver.methods.label)({}),
     decide: ({ serving, succeedFor, failFor }) => {
       // (decision 189: a handle holds its signature invariantly, so neither widening compiles, and a
       // handle typed by several methods at once is refused by the operations)
@@ -69,17 +69,17 @@ const P2 = Fn.define("price7", { argument: { sku: Schema.Number }, result: Schem
 const Root3 = Actor.define("root7c", { methods: { go: { result: Schema.String } } })
 export const routedByNameAtRuntime = () => Actor.implement(Root3)({
   methods: {
-    go: Child.callee(Root3.methods.go, {
-      children: { m1: Child.one(B1.methods.m), m2: Child.one(B2.methods.m), p1: Child.one(P1), p2: Child.one(P2) },
+    go: Method.implement(Root3.methods.go)({
+      calls: { m1: Call.one(B1.methods.m), m2: Call.one(B2.methods.m), p1: Call.one(P1), p2: Call.one(P2) },
       on: {
         start: ({ request }) => {
           // (decision 193: such children are refused when the node is built, a check in the types
           // being undecidable in generic helpers; each request below then goes to its own child)
-          const toActor: Out = request(Actor.idFor(B2)()).m({ s: "x" })
-          const toFunction: Out = request(P2)({ sku: 1 })
+          const toActor: Out = request.m2({ s: "x" }, Actor.idFor(B2)())
+          const toFunction: Out = request.p2({ sku: 1 })
           return [toActor, toFunction]
         },
-        done: { m2: ({ input, succeed }) => [succeed(input.ok ? input.result : "")] }
+        response: { m2: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "")] }
       }
     })
   }

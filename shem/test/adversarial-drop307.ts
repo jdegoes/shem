@@ -22,7 +22,7 @@ import * as Ch from "effect/Channel"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Child, Http, Invocation, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
+import { Actor, Http, Invocation, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 import { SYSTEM } from "../src/shem/internal/launch.js"
 import type { LocalSystem } from "../src/shem/internal/local.js"
 import type { Address, Wire } from "../src/shem/internal/host.js"
@@ -47,33 +47,31 @@ const src = Actor.implement(Src)({
 })
 const Par = Actor.define("drop307par", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
 const par = Actor.implement(Par)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { w: Child.one(Src.methods.feed) },
-  on: {
-    yielded: { w: ({ state, input }) => ({ state: [...state, `yielded ${input.value}`] }) },
-    done: { w: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] }) }
+  state: Schema.Array(Schema.String), calls: { w: Call.one(Src.methods.feed) },
+  on: { start: () => ({ state: [] }),
+    emitted: { w: ({ state, element }) => ({ state: [...state, `yielded ${element}`] }) },
+    response: { w: ({ state, response }) => ({ state: [...state, `done ${Exit.isSuccess(response) ? response.value : "not ok"}`] }) }
   },
-  methods: { go: ({ call }) => [call("w", 2, Actor.idFor(Src)())], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ request }) => [request.w(2, Actor.idFor(Src)())], report: ({ state, succeed }) => [succeed(state)] }
 })
 const Sink = Actor.define("drop307sink", { methods: { take: { receives: Schema.Number, result: Schema.Number } } })
 const sink = Actor.implement(Sink)({
   methods: {
     // (it ends on the first element it receives: the second arrives after the end)
-    take: Child.callee(Sink.methods.take, { on: { received: ({ input, succeed }) => { RECEIVED.add(input.value); return [succeed(input.value)] } } })
+    take: Method.implement(Sink.methods.take)({ on: { received: ({ element, succeed }) => { RECEIVED.add(element); return [succeed(element)] } } })
   }
 })
 const Snd = Actor.define("drop307snd", { methods: { go: {}, report: { result: Schema.Array(Schema.String) } } })
 const snd = Actor.implement(Snd)({
-  state: Schema.Array(Schema.String), init: () => [],
-  children: { s: Child.one(Sink.methods.take), t: Child.one(Timer.Sleep) },
-  on: {
-    done: {
+  state: Schema.Array(Schema.String), calls: { s: Call.one(Sink.methods.take), t: Call.one(Timer.Sleep) },
+  on: { start: () => ({ state: [] }),
+    response: {
       // (once the request is open: both elements in one turn)
-      t: ({ children, send }) => children.s ? [send(children.s, 1), send(children.s, 2)] : [],
-      s: ({ state, input }) => ({ state: [...state, `done ${input.ok ? input.result : "not ok"}`] })
+      t: ({ calls, send }) => calls.s ? [send(calls.s, 1), send(calls.s, 2)] : [],
+      s: ({ state, response }) => ({ state: [...state, `done ${Exit.isSuccess(response) ? response.value : "not ok"}`] })
     }
   },
-  methods: { go: ({ call }) => [call("s", undefined, Actor.idFor(Sink)()), call("t", { millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
+  methods: { go: ({ request }) => [request.s(undefined, Actor.idFor(Sink)()), request.t({ millis: 0 })], report: ({ state, succeed }) => [succeed(state)] }
 })
 
 // ---------------------------------------------------------------- the shapes

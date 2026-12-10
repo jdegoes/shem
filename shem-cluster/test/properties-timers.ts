@@ -20,10 +20,10 @@
  * in step). `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` and
  * `SHEM_PROPERTY_DEBUG` as there; `SHEM_TIMERS_RERUNS` prints why each ×10 re-run was made.
  */
-import { Arbitrary, Cause, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
+import { Arbitrary, Cause, Effect, Exit, Layer, Logger, Option, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
 import { inspect } from "node:util"
-import { Actor, Child, ShemProvider, Timer } from "shem"
+import { Actor, ShemProvider, Timer, Call, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { inContext } from "./in-context.js"
 
@@ -205,28 +205,28 @@ const T = Actor.define("tmrs", {
 const setAll = (ctx: any, st: GoSt, specs: ReadonlyArray<TSpec>, now: number): { pending: GoSt["pending"]; out: Array<unknown> } => {
   const pending = { ...st.pending }
   const out: Array<unknown> = []
-  for (const s of specs) { seenAt(`${st.run}:set:${s.k}`, now); pending[s.k] = { spec: s, set: now }; out.push(ctx.call("s", { millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k })) }
+  for (const s of specs) { seenAt(`${st.run}:set:${s.k}`, now); pending[s.k] = { spec: s, set: now }; out.push(ctx.request.s({ millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k })) }
   return { pending, out }
 }
 const busy = (ms: number) => { const until = Date.now() + ms; while (Date.now() < until) { /* real time inside the turn */ } }
-const go = (Child.callee as any)(T.methods.go, {
+const go = (Method.implement as any)(T.methods.go)({
   state: GoState,
-  init: (a: GoArgT) => ({ n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }),
-  children: { s: Child.many(Timer.Sleep) },
+  calls: { s: Call.many(Timer.Sleep) },
   on: {
     start: (ctx: any) => {
       const now = Date.now()
-      const st = ctx.state as GoSt
+      const a = ctx.argument as GoArgT
+      const st: GoSt = { n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }
       const { pending, out } = setAll(ctx, st, st.first, now)
       // (nothing to wait for: no timer that ends)
       if (st.expect === 0) out.push(ctx.succeed(JSON.stringify({ n: st.n, heard: [] })))
       return { state: { ...st, pending, first: [] }, do: out }
     },
-    done: {
+    response: {
       s: (ctx: any) => {
         const now = Date.now()
         const st = ctx.state as GoSt
-        const k = String(ctx.input.key)
+        const k = String(ctx.key)
         const p = st.pending[k]
         if (p === undefined) return { state: { ...st, heard: [...st.heard, { k: `?${k}`, set: 0, end: now }] } }
         seenAt(`${st.run}:end:${k}`, now)
@@ -236,7 +236,7 @@ const go = (Child.callee as any)(T.methods.go, {
         const out: Array<unknown> = []
         let pending: GoSt["pending"] = rest
         if (p.spec.cancel !== undefined && pending[p.spec.cancel] !== undefined) {
-          const h = (ctx.children.s as Record<string, unknown> | undefined)?.[p.spec.cancel]
+          const h = (ctx.calls.s as Record<string, unknown> | undefined)?.[p.spec.cancel]
           if (h !== undefined) out.push(ctx.interrupt(h))
           const { [p.spec.cancel]: _c, ...left } = pending
           pending = left
@@ -250,20 +250,23 @@ const go = (Child.callee as any)(T.methods.go, {
   }
 })
 const tmrs = (Actor.implement(T) as any)({
-  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }), init: () => ({ endLog: [] }),
+  state: Schema.Struct({ endLog: Schema.Array(Schema.String) }),
   methods: {
     go,
     status: ({ state, serving, succeed }: any) => [succeed({ endLog: state.endLog.length, open: Object.keys(serving.go).length })],
     stopAll: ({ serving, interrupt, succeed }: any) => [...Object.values(serving.go).map((h) => interrupt(h)), succeed(Object.keys(serving.go).length)],
     log: ({ state, succeed }: any) => [succeed(state.endLog)]
   },
-  on: { ended: { go: ({ state, input }: any) => ({ state: { endLog: [...state.endLog, input.ok ? String(input.result) : input.interrupted ? "interrupted" : `error ${String(input.error)}`] } }) } }
+  on: {
+    start: () => ({ state: { endLog: [] } }),
+    ended: { go: ({ state, outcome }: any) => ({ state: { endLog: [...state.endLog, Exit.isSuccess(outcome) ? String(outcome.value) : Exit.hasInterrupts(outcome) ? "interrupted" : `error ${String(Option.getOrUndefined(Exit.findErrorOption(outcome)))}`] } }) }
+  }
 })
 
 /** The target of calls triggered at a time: it notes each label, with when it landed. */
 const M = Actor.define("tmrsmark", { methods: { mark: { argument: { label: Schema.String } }, log: { result: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })) } } })
 const mark = (Actor.implement(M) as any)({
-  state: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })), init: () => [],
+  state: Schema.Array(Schema.Struct({ label: Schema.String, at: Schema.Number })), on: { start: () => ({ state: [] }) },
   methods: { mark: ({ state, argument }: any) => ({ state: [...state, { label: argument.label, at: Date.now() }] }), log: ({ state, succeed }: any) => [succeed(state)] }
 })
 
