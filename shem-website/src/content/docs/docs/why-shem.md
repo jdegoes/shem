@@ -40,8 +40,8 @@ no side effects itself.
 
 Purity is what makes the rest possible. Shem records each turn, so it can
 replay an actor exactly, compute its outputs again, and restore it after a
-restart. Side effects belong in functions, which run outside actors, once
-per call.
+restart. Side effects belong in functions, which run outside actors; a
+request may reach one more than once, so it uses its idempotency key.
 
 ## One invocation model
 

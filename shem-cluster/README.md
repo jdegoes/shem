@@ -4,7 +4,8 @@ The Effect Cluster provider for Shem: actors as cluster entities, on
 socket runners that share one SQLite file. It is a package of its own
 (decision 247), so Shem's core carries no Cluster code and Golem or
 Cloudflare applications never bring it in. Like the other providers, it
-imports only `shem` and `shem/provider`.
+imports `shem`, `shem/provider` and, for its options checks,
+`shem/internal/function` and `shem/internal/options`.
 
 ## How Shem maps onto Effect Cluster
 
@@ -143,6 +144,7 @@ here uses.
 
 ```sh
 npm install && npm test   # type-check and build, then the TestRunner suite
+npm run properties        # the property suites
 npm run e2e               # three runner processes, failover, a restart
 ```
 

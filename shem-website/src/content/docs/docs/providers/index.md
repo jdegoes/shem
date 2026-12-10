@@ -28,8 +28,8 @@ app.pipe(Layer.provideMerge(ShemProvider.persistent),
 
 Effect Cluster, Golem and Cloudflare are packages of their own, so Shem's
 core carries none of their code. Each imports `shem`, `shem/provider`
-and a few of Shem's internal modules (`shem/internal/actor`,
-`function`, `options` and `system`).
+and, for its options checks, `shem/internal/function` (Cluster and
+Cloudflare also `shem/internal/options`).
 
 ## Same code everywhere
 

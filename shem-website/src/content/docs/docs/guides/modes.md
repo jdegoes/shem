@@ -6,7 +6,7 @@ description: Four modal actors built with enter, next, uses and the mode's state
 A [mode](/docs/concepts/calls-and-modes/#modes) is what an actor is right
 now: idle or thinking, open or closed, a bot or a human. This page builds
 four actors with modes. Each is run by Shem's tests
-(`code/shem/test/modes.ts`), and each leans on one rule: **leaving a mode
+(`shem/test/modes.ts`), and each leans on one rule: **leaving a mode
 interrupts its own calls**, so a call made in one mode never answers in
 another. A call that must outlive a mode belongs to the actor.
 

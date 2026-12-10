@@ -27,7 +27,8 @@ provisional and will change. It lives in the
     need only the definition; a missing implementation is a compile error.
   </Card>
   <Card title="Pure actors" icon="puzzle">
-    An actor handles one message per turn: decide, evolve, then produce
+    An actor handles one input per turn (a message or a signal): decide,
+    evolve, then produce
     outputs. Handlers are pure, so turns replay exactly.
   </Card>
   <Card title="Durable turns" icon="random">

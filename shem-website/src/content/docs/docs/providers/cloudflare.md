@@ -107,6 +107,7 @@ sandbox with `WorkspaceRemote`; see [Workspaces](/docs/guides/workspaces/).
 
 ```sh
 npm install && npm test   # type-check, esbuild bundle, then Miniflare
+npm run properties        # the property suites
 ```
 
 ## See also

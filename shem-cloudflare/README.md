@@ -82,6 +82,7 @@ disconnect only with the `enable_request_signal` compatibility flag.
 
 ```sh
 npm install && npm test   # type-check, esbuild bundle, then Miniflare
+npm run properties        # the property suites
 ```
 
 The Miniflare checks cover state, functions, actor-to-actor requests,

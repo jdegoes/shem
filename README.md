@@ -30,11 +30,13 @@ Every package runs the same way: `npm test` runs its tests, and
 and Golem have them):
 
 ```sh
-for p in shem shem-cluster shem-cloudflare shem-golem shem-website; do
+for p in shem shem-cluster shem-cloudflare shem-golem shem-machines \
+  shem-website; do
   (cd "$p" && npm install)
 done
 
-for p in shem shem-cluster shem-cloudflare shem-golem shem-website; do
+for p in shem shem-cluster shem-cloudflare shem-golem shem-machines \
+  shem-website; do
   (cd "$p" && npm test) || break
 done
 for p in shem shem-cluster shem-cloudflare shem-golem; do
