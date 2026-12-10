@@ -157,11 +157,17 @@ const program = Effect.gen(function* () {
   assert.match(yield* post(`/cnt/${encodeURIComponent('arg:{"start":"zero"}')}/get`), /^400/)
   ok("X4 argument ids are canonical: equal arguments, one actor (also over HTTP)")
 
-  // X5. HTTP: a receiving method and a body for a method without an argument are refused.
+  // X5. HTTP: a receiving method takes its elements as NDJSON lines, `{"argument": ...}` first if any (ticket 5: it was refused);
+  // a line that is no element ends it with a defect that says so; a body for a method without an argument is refused.
   const key = encodeURIComponent(Actor.idOf(k).key)
-  assert.match(yield* post(`/cnt/${key}/feed`), /^400/)
+  const lines = (path: string, body: string) => Effect.promise(async () => {
+    const r = await handle(new Request(`http://x${path}`, { method: "POST", body }))
+    return `${r.status} ${await r.text()}`
+  })
+  assert.equal(yield* lines(`/cnt/${key}/feed`, '{"element":"a"}\n{"element":"b"}\n{"element":"."}\n'), '200 {"result":2}\n')
+  assert.equal(yield* lines(`/cnt/${key}/feed`, '\n"a"\n'), '200 {"defect":"line 1 sent is not an element ({\\"element\\": ...})"}\n')
   assert.match(yield* post(`/cnt/${key}/get`, {}), /^400/)
-  ok("X5 HTTP refuses what it cannot carry: elements to send, an argument where none is taken")
+  ok("X5 HTTP carries elements to send, as NDJSON lines; refuses what is no element, and an argument where none is taken")
 
   // X6. HTTP: a client that goes away interrupts its invocation.
   const r = yield* Effect.promise(() => handle(new Request("http://x/t/arg%3A/tick", { method: "POST" })))

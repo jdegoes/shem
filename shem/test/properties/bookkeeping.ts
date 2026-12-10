@@ -163,7 +163,7 @@ const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect
     const go = cs.form === "call" ? kc.go(arg)
       : cs.form === "trigger" ? kc.go.trigger(arg)
       : cs.form === "triggerAt" ? kc.go.triggerAt(new Date(Date.now() + 2), arg)
-      : prov === "Http" ? kc.go(arg) : Effect.flatMap(Effect.tap(kc.go.submit(arg), () => Effect.sync(() => { submits++ })), (receipt: unknown) => inCtx(Effect.flatMap(Invocation.attach(K)(receipt as never) as Effect.Effect<any, unknown, any>, (x: any) => x)))
+      : Effect.flatMap(Effect.tap(kc.go.submit(arg), () => Effect.sync(() => { submits++ })), (receipt: unknown) => inCtx(Effect.flatMap(Invocation.attach(K)(receipt as never) as Effect.Effect<any, unknown, any>, (x: any) => x)))
     const f = yield* Effect.forkDetach(Effect.timeout(inCtx(go), "3 seconds"))
     if (cs.end === "restarted mid-way" && durable) { yield* Effect.sleep(5); yield* restart }
     yield* Effect.exit(Fiber.await(f))

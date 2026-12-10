@@ -9,8 +9,8 @@
  * - what the provider keeps in memory about sends and timers is empty (its per-destination hand-over chain, `tails`,
  *   and the on-time sends of sleeps, `timerFibers`);
  * - the store holds the same keys after `N2` rounds as after `N1`, but for what the provider documents it keeps for
- *   ever (an external call's elements and end, `~call/`, and a submission's callee, `~callee/`, which back receipts;
- *   creation records, `~created/`), and
+ *   ever (a submitted call's callee, `~callee/`, and its elements and end, `~call/`, which back its receipt; a call
+ *   from Effect code's record and creation records, once kept too, are collected, ticket 10), and
  *   about the same bytes: no per-message growth (pass 109: every timer left a `~fired/` mark, decision 292).
  *
  * The actors are Shem's own (`shem/test-properties/bookkeeping`), as are the shapes helpers.
@@ -37,8 +37,11 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.s
   console.log = keep; console.error = keep; console.warn = keep; console.info = keep
   return Effect.ensuring(body, Effect.sync(() => { Object.assign(console, saved) }))
 })
-/** Keys the provider documents it keeps for ever: an external call's record (receipts) and creation records. */
-const kept = (key: string) => key.startsWith("~call/") || key.startsWith("~callee/") || key.startsWith("~created/")
+/** Keys the provider documents it keeps for ever: a submitted call's records, which back its receipt (its callee, and
+ *  its elements and end), as memory and SQLite keep a receipt's. (A call's record from Effect code, and an actor's
+ *  creation record, once kept too, are collected: ticket 10.) */
+const kept = (store: StoreSvc, key: string) => key.startsWith("~callee/")
+  || (key.startsWith("~call/") && store.load(`~callee/${key.slice("~call/".length).split("/")[0]}`) !== undefined)
 
 interface Row { readonly where: string; readonly form: string; readonly kind: string; readonly end: string }
 const onCluster = (row: Row): Effect.Effect<string | undefined> => quiet(Effect.gen(function* (): Generator<any, string | undefined, any> {
@@ -54,7 +57,7 @@ const onCluster = (row: Row): Effect.Effect<string | undefined> => quiet(Effect.
   yield* build()
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
   const restart = Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); yield* build() })
-  const internals = () => (Context.get(ctx as Context.Context<any>, ShemProvider.ShemProvider as any) as unknown as Record<symbol, { tails: Map<unknown, unknown>; timerFibers: Map<unknown, unknown> } | undefined>)[Symbol.for("shem/internal/system")]
+  const internals = () => (Context.get(ctx as Context.Context<any>, ShemProvider.ShemProvider as any) as unknown as Record<symbol, { tails: Map<unknown, unknown>; timerFibers: Map<unknown, unknown>; waitingCalls?: Set<unknown> } | undefined>)[Symbol.for("shem/internal/system")]
   const round = Effect.gen(function* () {
     const arg = { kind: row.kind, end: row.end }
     const kc = (Actor.client as any)(K)() as any
@@ -76,8 +79,9 @@ const onCluster = (row: Row): Effect.Effect<string | undefined> => quiet(Effect.
     else {
       if (mem.tails.size > 0) open.push(`tails holds ${mem.tails.size}`)
       if (mem.timerFibers.size > 0) open.push(`timerFibers holds ${mem.timerFibers.size}`)
+      if ((mem.waitingCalls?.size ?? 0) > 0) open.push(`waitingCalls holds ${mem.waitingCalls!.size}`)
     }
-    const keys = (store.ids?.() ?? []).filter((x) => !kept(x)).sort()
+    const keys = (store.ids?.() ?? []).filter((x) => !kept(store, x)).sort()
     const bytes = keys.reduce((n, x) => n + x.length + (store.load(x) ?? "").length, 0)
     for (const x of keys) if (x.startsWith("~fired/")) open.push(`the store keeps ${x}`)
     return { open, keys, bytes }
@@ -113,7 +117,7 @@ Effect.runPromise(Effect.gen(function* () {
     if (why !== undefined) why = (yield* onCluster(r)) === undefined ? undefined : why
     if (why !== undefined) bad.push(`${Object.values(r).join(" / ")}\n    why: ${why}`)
   }
-  const name = `cluster bookkeeping: every form of call, request and end on the TestRunner (restarted mid-way): once quiet, nothing kept in memory about sends or timers, and the store the same keys (but receipts and creation records) and about the same bytes after ${N2} rounds as after ${N1}`
+  const name = `cluster bookkeeping: every form of call, request and end on the TestRunner (restarted mid-way): once quiet, nothing kept in memory about sends or timers, and the store the same keys (but receipts) and about the same bytes after ${N2} rounds as after ${N1}`
   if (bad.length === 0) console.log(`ok - ${name} (every declared shape: ${rows.length} cases)`)
   else { failures++; console.log(`not ok - ${name}\n  ${bad.length} of ${rows.length} cases fail; the first ${Math.min(3, bad.length)}:\n  ${bad.slice(0, 3).join("\n  ")}`) }
   cov.report()

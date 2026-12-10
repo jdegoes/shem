@@ -14,9 +14,9 @@
  * - concurrency: one sender with every message in flight, k senders, the actor sending to itself, mixed;
  * - turn: a one-turn method, a multi-turn invocation, a turn that throws, a turn whose snapshot the store refuses.
  *
- * Pairs that cannot be (a store refusal on TestRuntime or memory, which keep no store; `submit` over Http.provider,
- * which has no receipts, sent as a call) run as the nearest case and are counted by the `fired` coverage, which says
- * which refusals and restarts really fell.
+ * Pairs that cannot be (a store refusal on TestRuntime or memory, which keep no store) run as the nearest case and are
+ * counted by the `fired` coverage, which says which refusals and restarts really fell. (`submit` over Http.provider,
+ * once sent as a call for want of receipts, is submitted and attached through HTTP, ticket 5.)
  *
  * Environment: `SHEM_PROPERTY_SEED`, `SHEM_PROPERTY_SCRATCH`, `SHEM_PROPERTY_DEBUG`, `SHEM_CONSISTENCY_CASE=<JSON>`
  * (one case), `SHEM_PROPERTY_FAST=1` (one case per shape: the `npm test` variant).
@@ -148,7 +148,7 @@ else finish(Effect.gen(function* () {
     cov, rows,
     (row) => {
       const where = row["where"] as Where
-      const can = (k: Kind) => !(where.startsWith("Http") && k === "submit") && !(where === "TestRuntime" && k.startsWith("triggerAt") && false)
+      const can = (k: Kind) => !(where === "TestRuntime" && k.startsWith("triggerAt") && false)
       return { where, c: caseOf(r, { kind: row["kind"] as Kind, concurrency: row["concurrency"] as Concurrency, turn: row["turn"] as Turn }, can, fast ? 4 : 6) }
     },
     ({ where, c }) => check(where, c),

@@ -52,7 +52,7 @@ export const INDIRECT: ReadonlyArray<Kind> = ["timer", "element", "function answ
 /**
  * A case for one row: `n` messages, the first two of the row's kind (the rest representatives of any kind), sent as
  * the concurrency shape says, with the row's turn on the row's kind. `can` says which kinds the provider sends (a
- * kind it cannot send, say `submit` over `Http.provider`, is sent as a call, and said so by the caller's coverage).
+ * kind it cannot send is sent as a call, and said so by the caller's coverage).
  */
 export const caseOf = (r: () => number, row: { readonly kind: Kind; readonly concurrency: Concurrency; readonly turn: Turn }, can: (k: Kind) => boolean = () => true, n = 6): Case => {
   const pickOf = <X>(xs: ReadonlyArray<X>): X => xs[Math.floor(r() * xs.length)]!

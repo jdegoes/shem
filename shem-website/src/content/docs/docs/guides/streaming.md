@@ -129,10 +129,11 @@ function calls too, so harnesses run on every provider. See
   one value, because retrying a stream would repeat elements its caller
   has already seen. Bound a stream with a timer instead.
 
-:::caution[Receiving over HTTP]
-Methods that receive elements cannot be served over one HTTP request:
-`Http.handler` answers them with 400, and `Http.provider` does not support
-them. Call them from Effect code on a memory or SQLite provider.
+:::note[Receiving over HTTP]
+Over HTTP, a method that receives takes its elements as NDJSON lines of
+the request's body, read while the answer streams back, and
+`Http.provider` sends them so: see
+[Sending elements](/docs/guides/http/#sending-elements).
 :::
 
 ## See also

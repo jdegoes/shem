@@ -274,7 +274,8 @@ export interface Provider {
   /** Start an invocation whose outcome is kept; its receipt's handle. */
   readonly submit: (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, message: { readonly _tag: string; readonly argument: unknown }, key?: string) => Effect.Effect<string>
   /** Re-attach to a submitted invocation, as a call (an Effect, or a Channel if it streams). */
-  readonly attach: (d: ActorDefinitionBase<any, any, any>, method: string, handle: string) => unknown
+  // (`id`: the receipt's actor, for a provider that reaches the invocation through it, as `Http.provider` does)
+  readonly attach: (d: ActorDefinitionBase<any, any, any>, method: string, handle: string, id?: ActorId<string>) => unknown
   /** Every wire delivered to an actor, as it happens (where the provider observes it). */
   readonly events?: Stream.Stream<ProviderEvent>
   /** Fire and forget: deliver a message now or at a time, not awaiting its result. */
@@ -809,7 +810,7 @@ export const attachInvocation = <D extends ActorDefinitionBase<any, any, any>>(d
       const provider = yield* ShemProvider
       sameDefinition((yield* actorKey(d.name)).definition, d)
       yield* provider.start(d.name, { id: receipt.actor as ActorId<string> })
-      return provider.attach(d, receipt.method, receipt.handle) as Call<Sg>
+      return provider.attach(d, receipt.method, receipt.handle, receipt.actor as ActorId<string>) as Call<Sg>
     })) as never
 // (the receipt read member by member: one of several methods' receipts attaches as a union of their calls, as a
 // union of messages gives one, decision 270)

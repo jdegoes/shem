@@ -70,7 +70,10 @@ const program = Effect.gen(function* () {
     assert.equal(yield* t.open(), 0)
     // a method name from Object.prototype is not a method
     assert.equal((yield* Effect.promise(() => handle(new Request("http://x/ticker/arg%3A/constructor", { method: "POST" })))).status, 404)
-    assert.ok(Exit.isFailure(yield* Effect.exit(Actor.create(Counter)({ start: 0 }))), "it cannot create")
+    // it creates actors through the endpoint (ticket 5: it could not), and calls them by the key it answered
+    const made = yield* Actor.create(Counter)({ start: 40 })
+    assert.equal(yield* made.next(), 41)
+    assert.ok(Actor.idOf(made).key.startsWith("create:"), "a created actor's key")
   }).pipe(Effect.provide(client))
   ok("HC1 Http.provider: calls, errors, Dates, streams, keys, triggers and interruption over an Http.handler endpoint")
 

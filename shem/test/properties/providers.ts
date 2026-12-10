@@ -1,18 +1,18 @@
 /**
  * Property suite: providers against each other. Random sequences of
  * operations over a small fixed actor set (a counter with a streaming
- * method, timers, modes, a hanging method; a parent that creates children)
- * run on memory, on SQLite (with restarts), on TestRuntime, and through
- * `Http.provider` in front of `Http.handler`; each provider's observable
- * outcomes and final state must be the reference model's (a few lines of
- * plain code), so they agree with each other. A failing sequence is shrunk
- * (operations removed, values simplified).
+ * method, a method that receives, timers, modes, a hanging method; a parent
+ * that creates children; creation from Effect code; submission and
+ * re-attachment by receipt) run on memory, on SQLite (with restarts), on
+ * TestRuntime, and through `Http.provider` in front of `Http.handler`
+ * (creation, receipts and the method that receives too, ticket 5); each
+ * provider's observable outcomes and final state must be the reference
+ * model's (a few lines of plain code), so they agree with each other. A
+ * failing sequence is shrunk (operations removed, values simplified).
  *
  * Operations a provider documents it does not offer are left out on it, not
- * failed: `Http.provider` cannot create actors or submit (the guide's
- * "Providers": "not `create`, receipts or receiving methods"); TestRuntime
- * has no receipts or triggerAts ("Durability lives in providers, not here");
- * a restart is SQLite's.
+ * failed: TestRuntime has no receipts or triggerAts ("Durability lives in
+ * providers, not here"); a restart is SQLite's.
  */
 import { Arbitrary, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
@@ -35,6 +35,7 @@ const Counter = Actor.define("pcounter", {
     hang: { result: Schema.Number },
     open: { result: Schema.Number },
     ticks: { argument: { n: Schema.Number }, emits: Schema.Number, result: Schema.String },
+    feed: { receives: Schema.Number, emits: Schema.Number, result: Schema.Number },
     nap: { argument: { ms: Schema.Number }, result: Schema.Number },
     pick: { argument: { which: Schema.Literals(["dbl", "neg"]), n: Schema.Number }, result: Schema.Number }
   }
@@ -50,6 +51,11 @@ const counter = Actor.implement(Counter)({
     hang: Method.implement(Counter.methods.hang)({}),
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)],
     ticks: Method.implement(Counter.methods.ticks)({ on: { start: ({ argument: state, emit, succeed }) => [...Array.from({ length: state.n }, (_, i) => emit(i + 1)), succeed("done")] } }),
+    // (each element sent, but 0, emitted times ten and added up; 0 ends it with the sum)
+    feed: Method.implement(Counter.methods.feed)({
+      state: Schema.Number,
+      on: { start: () => ({ state: 0 }), received: ({ state, element, emit, succeed }) => element === 0 ? [succeed(state)] : { state: state + element, do: [emit(element * 10)] } }
+    }),
     nap: Method.implement(Counter.methods.nap)({
       calls: { wait: Call.one(Timer.Sleep) },
       on: { start: ({ argument: state, request }) => [request.wait({ millis: state.ms })], response: { wait: ({ argument: state, succeed }) => [succeed(state.ms)] } }
@@ -95,6 +101,8 @@ type Op =
   | { readonly op: "create"; readonly start: number }
   | { readonly op: "spawn"; readonly k: K; readonly start: number }
   | { readonly op: "ticks"; readonly k: K; readonly n: number; readonly take: number }
+  /** `feed` sent `xs` and then 0, which ends it */
+  | { readonly op: "feed"; readonly k: K; readonly xs: ReadonlyArray<number> }
   | { readonly op: "nap"; readonly k: K; readonly ms: number }
   | { readonly op: "pick"; readonly k: K; readonly which: "dbl" | "neg"; readonly n: number }
   | { readonly op: "hang"; readonly k: K }
@@ -111,6 +119,7 @@ const opArb: Arbitrary.Arbitrary<Op> = oneOf<Op>(
   Arbitrary.map(int(0, 3), (start): Op => ({ op: "create", start })),
   Arbitrary.map(Arbitrary.all({ k: key, start: int(0, 3) }), (x): Op => ({ op: "spawn", ...x })),
   Arbitrary.map(Arbitrary.all({ k: key, n: int(0, 4), take: int(1, 5) }), (x): Op => ({ op: "ticks", ...x })),
+  Arbitrary.map(Arbitrary.all({ k: key, xs: Arbitrary.array(int(1, 4), { maxLength: 3 }) }), (x): Op => ({ op: "feed", ...x })),
   Arbitrary.map(Arbitrary.all({ k: key, ms: int(0, 20) }), (x): Op => ({ op: "nap", ...x })),
   Arbitrary.map(Arbitrary.all({ k: key, which: elementOf(["dbl", "neg"] as const), n: int(-3, 3) }), (x): Op => ({ op: "pick", ...x })),
   Arbitrary.map(key, (k): Op => ({ op: "hang", k })),
@@ -132,6 +141,7 @@ const modelRun = (ops: ReadonlyArray<Op>): { readonly outcomes: ReadonlyArray<Ou
       case "get": return { ...st[o.k] }
       case "create": case "spawn": return o.start * 10
       case "ticks": return o.take > o.n ? { elements: Array.from({ length: o.n }, (_, i) => i + 1), result: "done" } : { elements: Array.from({ length: o.take }, (_, i) => i + 1), result: "stopped" }
+      case "feed": return { elements: o.xs.map((x) => x * 10), result: o.xs.reduce((a, b) => a + b, 0) }
       case "nap": return o.ms
       case "pick": return o.which === "dbl" ? 2 * o.n : -o.n
       case "hang": return { open: 0 }
@@ -161,7 +171,7 @@ type CounterClient = {
   add: ((a: { by: number }) => Effect.Effect<number>) & { submit: (a: { by: number }) => Effect.Effect<unknown> }
   bump: ((a: { by: number }) => Effect.Effect<void>) & { trigger: (a: { by: number }) => Effect.Effect<void> }
   get: () => Effect.Effect<{ value: number; ops: number }>; hang: () => Effect.Effect<number>; open: () => Effect.Effect<number>
-  ticks: (a: { n: number }) => Ch.Channel<number, never, string>; nap: (a: { ms: number }) => Effect.Effect<number>; pick: (a: { which: "dbl" | "neg"; n: number }) => Effect.Effect<number>
+  ticks: (a: { n: number }) => Ch.Channel<number, never, string>; feed: () => Ch.Channel<number, never, number, number>; nap: (a: { ms: number }) => Effect.Effect<number>; pick: (a: { which: "dbl" | "neg"; n: number }) => Effect.Effect<number>
 }
 /** Operations through Effect clients (memory, SQLite, Http.provider), given how to reach each actor. */
 const clientOps = (reach: {
@@ -195,6 +205,11 @@ const clientOps = (reach: {
       const r = yield* Effect.exit(Ch.runForEach((yield* reach.counter(o.k)).ticks({ n: o.n }), (x: number) => { got.push(x); return got.length >= o.take ? Effect.fail(STOP) : Effect.void }))
       if (Exit.isSuccess(r)) return { elements: got, result: "done" }
       return Exit.findErrorOption(r)._tag === "Some" && (Exit.findErrorOption(r) as { value: unknown }).value === STOP ? { elements: got, result: "stopped" } : failure(r.cause)
+    }
+    case "feed": {
+      const got: Array<number> = []
+      const result = yield* Ch.runForEach(Ch.pipeTo(Ch.fromIterable([...o.xs, 0]), (yield* reach.counter(o.k)).feed()), (x: number) => Effect.sync(() => { got.push(x) }))
+      return { elements: got, result }
     }
     case "nap": return yield* (yield* reach.counter(o.k)).nap({ ms: o.ms })
     case "pick": return yield* (yield* reach.counter(o.k)).pick({ which: o.which, n: o.n })
@@ -262,15 +277,17 @@ const sqliteDriver = Effect.suspend(() => {
 const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const server = yield* Layer.buildWithScope(hosted.pipe(Layer.provideMerge(ShemProvider.memory)) as unknown as Layer.Layer<never>, scope)
-  const handle = yield* Effect.provide(Http.handler(Counter, Parent) as Effect.Effect<(r: Request) => Promise<Response>, never, any>, server) as Effect.Effect<(r: Request) => Promise<Response>>
-  const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Counter, Parent] }).pipe(
+  const handle = yield* Effect.provide(Http.handler(Counter, Parent, Kid) as Effect.Effect<(r: Request) => Promise<Response>, never, any>, server) as Effect.Effect<(r: Request) => Promise<Response>>
+  const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Counter, Parent, Kid] }).pipe(
     Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never }))) as unknown as Layer.Layer<never>, scope)
   const inClient = <A>(e: Effect.Effect<A, unknown, any>) => Effect.provide(e, client) as Effect.Effect<A>
   const run = clientOps({
     counter: (k) => Effect.succeed(inContext(Actor.client(Counter)({ k }), inClient)) as never,
     spawn: (k, start) => inClient(Actor.client(Parent)({ k }).spawn({ start })),
-    // (no create, no receipts: Http.provider cannot create actors or submit, as the guide says; its triggerAt
-    // waits in this process)
+    // (creation, receipts and the method that receives through HTTP too, ticket 5; its triggerAt waits in this process)
+    create: (start) => inClient(Effect.flatMap(Actor.create(Kid)({ start }), (c) => c.value())),
+    submit: (k, by) => inClient(Actor.client(Counter)({ k }).add.submit({ by })),
+    attach: (receipt) => inClient(Effect.flatMap(Invocation.attach(Counter)(receipt as never), (call) => call as Effect.Effect<number>)),
     trigger: (k, by) => inClient(Actor.client(Counter)({ k }).bump.trigger({ by })),
     triggerAt: (k, by, at) => inClient(Actor.client(Counter)({ k }).bump.triggerAt(at, { by })),
     sleep: (ms) => Effect.sleep(ms)
@@ -340,6 +357,7 @@ const shrinkOps = (ops: ReadonlyArray<Op>): ReadonlyArray<ReadonlyArray<Op>> => 
     if ("k" in o && o.k !== "a") simpler.push({ ...o, k: "a" } as Op)
     if ("n" in o && o.n !== 1) simpler.push({ ...o, n: 1 } as Op)
     if ("ms" in o && o.ms !== 0) simpler.push({ ...o, ms: 0 })
+    if ("xs" in o && o.xs.length > 0) simpler.push({ ...o, xs: o.xs.slice(1) })
     return simpler.map((s) => [...ops.slice(0, i), s, ...ops.slice(i + 1)])
   })
 ]

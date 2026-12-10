@@ -21,8 +21,8 @@
  * | a call interrupted by its caller | interrupted, the actor's invocation ended | | |
  *
  * Operations a provider documents it does not offer are left out on it, not
- * failed (`Http.provider` cannot create; TestRuntime has no function
- * client); TestRuntime's functions are synchronous stand-ins
+ * failed (TestRuntime has no function client; `Http.provider` creates
+ * through HTTP, ticket 5); TestRuntime's functions are synchronous stand-ins
  * (`TestRuntime.provide`) that throw where the Effect implementation dies.
  *
  * Environment: `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` (./common.ts);
@@ -223,8 +223,8 @@ const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
   const client = yield* Layer.buildWithScope(ShemProvider.remote({ actors: [Box, Bad], functions: [Fails] }).pipe(
     Layer.provideMerge(Http.provider("http://shem.test", { fetch: ((input: string, init: RequestInit) => handle(new Request(input, init))) as never })), Layer.provideMerge(quiet)) as unknown as Layer.Layer<never>, scope)
   const inCtx = <A>(e: Effect.Effect<A, unknown, any>) => Effect.provide(e, client) as Effect.Effect<A, unknown>
-  // (Http.provider cannot create actors, as the guide says)
-  return { name: "Http.provider", offers: (o) => o.op !== "create", run: clientRun(inCtx, { create: false }), close: Scope.close(scope, Exit.void) }
+  // (it creates actors through HTTP, ticket 5)
+  return { name: "Http.provider", offers: () => true, run: clientRun(inCtx, { create: true }), close: Scope.close(scope, Exit.void) }
 })
 /** TestRuntime: its function a synchronous stand-in (throwing where the implementation dies). */
 const testDriver: Effect.Effect<Driver> = Effect.sync(() => {

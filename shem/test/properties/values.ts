@@ -6,7 +6,7 @@
  * elements, the elements it receives, the constructor, the state, a triggered request's argument, a receipt's result)
  * over each path (memory, SQLite with the provider rebuilt before the read, `Http.provider` over `Http.handler`). The
  * value that arrives is the value sent (`toJson` equality), or it is refused cleanly: an unregistered symbol before it
- * is sent, a receiving method and a receipt over `Http.provider` (which offers neither); never a garbled value, and
+ * is sent (`Http.provider` offers receiving methods and receipts too, ticket 5: they must arrive); never a garbled value, and
  * never a refusal of a value its Schema carries. Effect Cluster and Cloudflare run the same in their own files.
  *
  * Generation (decision 289): every pair of (shape, position, path), each shape's every representative.
@@ -28,7 +28,6 @@ import { agrees, makeValueActors, POSITIONS, probe, shapeOf, SHAPES } from "./va
 const PATHS = ["memory", "SQLite rebuilt", "Http"] as const
 type Path = (typeof PATHS)[number]
 /** Positions a path does not offer (refused, saying so). */
-const unoffered = (path: string, position: Position) => path.startsWith("Http") && (position === "receives" || position === "receipt")
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
 const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.suspend(() => {
   const saved = { log: console.log, error: console.error, warn: console.warn }
@@ -83,8 +82,7 @@ const check = (shape: Shape, position: Position, path: Path): Effect.Effect<Fail
     for (const [what, p] of [["", seen], [" (read back after the rebuild)", after]] as const) {
       if (p === undefined) continue
       if (p.t === "garbled") return fail(`${shape} ${show(value)} at ${position} over ${path}${what}: ${p.why}`)
-      if (p.t === "refused" && !unoffered(path, position)) return fail(`${shape} ${show(value)} at ${position} over ${path}${what} was refused, though its Schema carries it: ${p.why}`)
-      if (p.t === "got" && unoffered(path, position)) return fail(`${position} over ${path} is not offered, yet it answered ${show(p.value)}`)
+      if (p.t === "refused") return fail(`${shape} ${show(value)} at ${position} over ${path}${what} was refused, though its Schema carries it: ${p.why}`)
       if (p.t === "got" && !eq(value, p.value)) return fail(`${shape} ${show(value)} at ${position} over ${path}${what} arrived as ${show(p.value)}`)
     }
   }

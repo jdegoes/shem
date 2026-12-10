@@ -22,10 +22,13 @@ requires the provider, and an implementation behind each definition.
 
 ## Routes and keys
 
-| Route | Calls |
+| Route | Does |
 | --- | --- |
-| `POST /<actor>/<key>/<method>` | an actor's method |
-| `POST /fn/<name>` | a function |
+| `POST /<actor>/<key>/<method>` | calls an actor's method |
+| `POST /fn/<name>` | calls a function |
+| `POST /<actor>` | creates an actor, answering its key |
+| `POST /<actor>/<key>/<method>/receipts` | submits a call: its receipt |
+| `POST /<actor>/<key>/<method>/receipts/<handle>` | re-attaches to it |
 
 The body is the argument as JSON, or no body for a method that takes none.
 
@@ -42,13 +45,39 @@ however their JSON is spelled. A key holding `/`, `\` or a control
 character may instead travel as `~` followed by its UTF-8 in base64url;
 `Http.provider` sends it so, and every router reads both forms.
 
+## Creating and receipts
+
+`POST /<actor>` creates an actor, as `Actor.create` does. The body is the
+constructor's argument; the answer is the new actor's key, which the
+other routes take:
+
+```sh
+curl -X POST localhost:8080/counter -d '{"start":0}'
+# {"key":"create:1f0c..."}
+```
+
+`POST /<actor>/<key>/<method>/receipts` submits a call, as `.submit` does:
+the body is the argument, and an `Idempotency-Key` header becomes the
+invocation's key. It answers 202 once the invocation is kept, with the
+receipt, the same data `Invocation.receiptSchema` decodes:
+
+```json
+{ "actor": { "actor": "counter", "key": "create:1f0c..." },
+  "method": "next", "handle": "c-8a2e..." }
+```
+
+`POST /<actor>/<key>/<method>/receipts/<handle>` re-attaches to it, as
+`Invocation.attach` does, from any process: no body, answered as the
+call would have been (JSON, or NDJSON if it streams). Attach as often as
+you like; a handle never submitted answers 409.
+
 ## Statuses
 
 | Status | Meaning |
 | --- | --- |
-| 200 | result (the body is the result as JSON) |
-| 202 | sent, with `Prefer: respond-async` |
-| 400 | a bad body or key, a body for no argument, or a method that receives |
+| 200 | result (the body is the result as JSON), or a creation's key |
+| 202 | sent, with `Prefer: respond-async`; or submitted, with its receipt |
+| 400 | a bad body or key, or a body for no argument |
 | 404 | no such actor, method or function |
 | 405 | not a `POST` |
 | 409 | interrupted |
@@ -56,8 +85,7 @@ character may instead travel as `~` followed by its UTF-8 in base64url;
 | 500 | defect |
 
 A 400 is a body that is not JSON or does not decode, a key that does not
-decode, a body for a method that takes no argument, or a method that
-receives elements.
+decode, or a body for a method that takes no argument.
 
 ## Streaming
 
@@ -66,8 +94,28 @@ yielded, `{ "element": ... }`, then one line for the end, such as
 `{ "result": ... }` or `{ "error": ... }`.
 
 A client that goes away, by cancelling the stream or aborting the request,
-interrupts the invocation. Methods that receive elements are refused with
-400: elements cannot be sent over one request.
+interrupts the invocation.
+
+## Sending elements
+
+A method or function that receives takes its request's body as NDJSON,
+read as it arrives while the answer streams back as NDJSON. The first
+line is the argument, `{ "argument": ... }`, left out for a call with
+none; each further line is one element, `{ "element": ... }`. To a
+receipt's call, send element lines only.
+
+```sh
+printf '{"argument":{"scale":10}}\n{"element":1}\n{"element":0}\n' |
+  curl -X POST --data-binary @- localhost:8080/counter/<key>/feed
+# {"element":10}
+# {"result":1}
+```
+
+A line that is no element ends the call with a `{ "defect": ... }` line
+that says which. When the body ends, the method simply hears nothing
+more: no end of input is sent, as from Effect code. Such a body streams,
+so `Http.verified`, which reads a whole body before answering, cannot
+check one; protect it with a fixed header instead.
 
 ## Keys and fire-and-forget
 
@@ -88,13 +136,26 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
   Layer.provideMerge(Http.provider("https://shem.example.com")))
 ```
 
-It supports calls and streams, keys and interruption, but not `create`,
-receipts or receiving methods. Its `trigger` and `triggerAt` send
-`Prefer: respond-async`. It reaches actors behind `Http.handler`, an
-Effect Cluster runner, the Cloudflare Worker, or the Golem app's router.
+It offers the whole client API, through the routes above:
+
+```ts
+const c = yield* Actor.create(Counter)({ start: 0 })     // POST /counter
+const receipt = yield* c.next.submit()                   // .../receipts
+const n = yield* Effect.flatMap(Invocation.attach(Counter)(receipt), (call) => call)
+const sum = yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), c.sum()))
+```
+
+A call that receives sends each element as the caller pipes it in, while
+the answer streams back, so its `fetch` must send a body as it is made
+(Node's does; a browser's does not over HTTP/1.1). Its `trigger` and
+`triggerAt` send `Prefer: respond-async`. It reaches actors behind
+`Http.handler`, an Effect Cluster runner, the Cloudflare Worker, or the
+Golem app's router; the last two serve calls and streams only, not yet
+creation, receipts or methods that receive
+([#15](https://github.com/jdegoes/shem/blob/main/shem-tickets/0015-cloudflare-and-golem-routers-serve-no-creation-receipts-or-receiving.md)).
 
 Options: `fetch` (the transport) and `headers`, fixed or computed from
-each request's body.
+each request's body (for a body that streams, from its first line).
 
 ## Webhooks
 

@@ -1,15 +1,15 @@
 ---
 id: 6
 title: "A Store without ids resumes pending work late"
-state: in-progress
+state: closed
 kind: bug
 area: [core, provider-sqlite, provider-cluster]
 assignee: main-18
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391]
-resolution: null
-closed_by: null
+decisions: [391, 397, 398]
+resolution: fixed
+closed_by: cae9323, c87c464
 ---
 
 ## Problem
@@ -58,3 +58,9 @@ resume without another message; the Limits bullets are removed.
 - 2026-12-10: The Cluster part is another session's; this ticket stays
   in progress until it lands, and the website's line now names Cluster
   only.
+- 2026-12-10: Cluster part fixed. Over a `Store` without `ids`, a turn
+  that sends first saves a persisted `Wake` of its own actor in the
+  message storage (answered once the sends are handed over), so a
+  restarted runner sends them without another message.
+  `test/ticket6.ts` (Cluster: triggered sends, and a receipt after a
+  stop) failed before. The SQLite part is another session's.

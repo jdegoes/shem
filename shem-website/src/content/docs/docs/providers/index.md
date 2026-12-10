@@ -73,15 +73,17 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
   Layer.provideMerge(Http.provider("https://shem.example.com")))
 ```
 
-It offers the ordinary client API: calls and streams, idempotency keys and
-interruption. It does not yet offer `create`, receipts or receiving
-methods (a bug: see [What differs](#what-differs-between-providers)).
+It offers the whole client API: calls and streams, idempotency keys and
+interruption, `create`, receipts and methods that receive (see
+[HTTP](/docs/guides/http/)). Behind Cloudflare's Worker and Golem's
+router, only calls and streams for now (a bug: see
+[What differs](#what-differs-between-providers)).
 
-| Behind | Keys and interruption | Stream elements |
-| --- | --- | --- |
-| `Http.handler`, Cluster | reach the actor | as they are yielded |
-| Cloudflare Worker | reach the actor | each element, then end |
-| Golem's router | reach the actor | as they are yielded |
+| Behind | Keys, interruption | Stream elements | Create, receipts, receiving |
+| --- | --- | --- | --- |
+| `Http.handler`, Cluster | reach the actor | as they are yielded | served |
+| Cloudflare Worker | reach the actor | each, then the end | not yet |
+| Golem's router | reach the actor | as they are yielded | not yet |
 
 ## What differs between providers
 
@@ -114,19 +116,16 @@ what you get.
 
 **Known bugs** (being fixed, each a ticket):
 
-- `Http.provider` has no `create`, receipts or receiving methods, and
-  Cluster does not serve receiving methods over HTTP [#5][t5].
-- A `Store` without `ids` resumes pending work late on Cluster [#6][t6].
 - On Cluster, Cloudflare and Golem, a function's `triggerAt` runs in the
   caller's process and is not kept [#14][t14].
-- On Cluster, a receipt never submitted waits rather than failing [#7][t7].
-- Cluster's storage keeps everything [#10][t10].
+- Cloudflare's Worker and Golem's router serve no creation, receipts or
+  methods that receive [#15][t15].
+- On Cluster, a stream element arriving very late, after 64 more calls
+  have ended, can recreate its call's collected record [#16][t16].
 
-[t5]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0005-http-serves-less-than-the-client-api.md
-[t6]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0006-a-store-without-ids-resumes-pending-work-late.md
-[t7]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0007-cluster-a-receipt-never-submitted-waits-rather-than-failing.md
-[t10]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0010-storage-grows-for-ever-on-golem-and-cluster.md
 [t14]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0014-a-function-s-triggerat-is-not-durable-on-cluster-cloudflare-and-golem.md
+[t15]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0015-cloudflare-and-golem-routers-serve-no-creation-receipts-or-receiving.md
+[t16]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0016-cluster-s-guard-against-a-late-element-after-collection-is-bounded.md
 
 ## Choosing
 

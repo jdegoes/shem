@@ -44,8 +44,11 @@ the same id, and an entity drops an id it applied lately. What an input
 makes an actor send is saved with its state and sent after; a restored
 actor sends again what the cluster may not have taken, under the same
 ids. Hosting an actor type wakes each stored actor whose outbox still
-holds sends, as memory and SQLite restore a type's actors. So a runner
-killed at any point loses nothing and sends nothing twice.
+holds sends, as memory and SQLite restore a type's actors. Over a `Store`
+that cannot list its ids, a turn that sends first saves a wake of its own
+actor in the message storage, answered once the sends are handed over,
+so the next runner wakes it without another message. So a runner killed
+at any point loses nothing and sends nothing twice.
 
 From Effect code, a creation and a trigger due now return once the actor
 has applied them. A `submit`, and a `triggerAt(at)` or trigger due later,
@@ -60,6 +63,24 @@ two actors calling each other do not deadlock. Shem still keeps no order
 between messages, and each actor runs one turn at a time over its own
 state.
 
+## What is kept
+
+Actors' records stay, as on every provider, and so does a submitted
+call's record, which backs its receipt: attach to it any time later. A
+receipt whose handle was never submitted ends interrupted at once, as on
+memory and SQLite. What finished is collected: a call's record once its
+caller has the end (or went away, once the end comes), an actor's
+creation mark once the actor is saved, and each processed message, with
+its reply, once it is older than `retention` (an hour by default, long
+past any redelivery; the message storage's ids catch a message sent
+again for that long). A message not yet processed, such as a call
+triggered for later, is never collected.
+
+```ts
+ShemCluster.host({ actors: [counter], sqlite: "cluster.db",
+  runner: { port: 34431 }, retention: "15 minutes" })
+```
+
 ## Hosting
 
 `host` takes:
@@ -72,6 +93,7 @@ state.
 | `runner` | this runner's address: `{ port, host?, listenHost? }` |
 | `sharding` | Effect Cluster sharding settings, over Shem's defaults |
 | `http` | an HTTP port, `{ port, host? }`, answering as `Http.handler` does |
+| `retention` | how long a processed message is kept, default `"1 hour"` |
 
 Like every Shem options object, it refuses a key it does not read.
 
@@ -94,8 +116,9 @@ is among `actors`, since every runner hosts every actor type.
 `host` builds three pieces, also exported:
 
 - `runner(options)`: Effect Cluster's socket runner and Shem's `Store`
-  (`sqliteStore`) in the same file. `shardingDefaults` makes the cluster
-  notice a runner gone within seconds.
+  (`sqliteStore`) in the same file, with the collector of processed
+  messages (`retention`). `shardingDefaults` makes the cluster notice a
+  runner gone within seconds.
 - `provider`: the `ShemProvider`, needing `Sharding` and a `Store`.
 - with `http`, a port answering as `Http.handler` does.
 
@@ -113,7 +136,9 @@ const env = ShemProvider.host(counter).pipe(
 With `http`, each runner answers Shem's HTTP routes
 (`POST /<actor>/<key>/<method>`, NDJSON for streams), so any HTTP client,
 or Effect code through `Http.provider(url)`, reaches the actors through any
-runner. It answers `Prefer: respond-async` too. Effect code on the runner
+runner, with the whole client API: creation, receipts and methods that
+receive too (see [HTTP](/docs/guides/http/)). It answers
+`Prefer: respond-async` too. Effect code on the runner
 itself gets the hosted actors from the Layer: `Actor.client` of one of them
 needs nothing more.
 
@@ -130,11 +155,6 @@ says which.
   with the same idempotency key (at least once).
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
-- A receipt whose handle was never submitted waits rather than failing.
-- A `Store` without `ids` cannot list its actors: one with unsent sends
-  sends them only when a message next reaches it.
-- Methods that receive are not served over HTTP.
-- The store and the message storage keep what they hold for ever.
 
 :::note[Dependencies]
 The package pins `effect`, `@effect/platform-node` and

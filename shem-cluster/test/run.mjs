@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process"
 
 const plan = {
-  providers: 5, "cluster-parity": 2, "park-intercept": 2, adversarial3: 2, adversarial9: 2, adversarial34: 1, adversarial35: 1, adversarial36: 1,
+  providers: 5, "cluster-parity": 2, ticket5: 1, ticket6: 2, ticket7: 1, ticket10: 2, "park-intercept": 2, adversarial3: 2, adversarial9: 2, adversarial34: 1, adversarial35: 1, adversarial36: 1,
   adversarial38: 1, adversarial48: 1, adversarial49: 2, adversarial52: 1, adversarial53: 1, limits: 3, adversarial65: 1, adversarial66: 3, adversarial67: 2, adversarial78: 1, adversarial89: 1, properties: 1, adversarial103: 1, adversarial106: 1, adversarial107: 1, adversarial108: 1, adversarial109: 4, adversarial113: 4, adversarial114: 3, adversarial115: 1, "adversarial-drop307": 2, adversarial116: 1, adversarial120: 1, adversarial121: 1, adversarial122: 1, adversarial123: 4, adversarial124: 10, adversarial125: 5, adversarial126: 4, adversarial128: 4, adversarial129: 4,
   // (pass 109: the fast variant of the new generators, each declared shape once (`SHEM_PROPERTY_FAST=1`); their full
   // runs are in `npm run properties`)

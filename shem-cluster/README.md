@@ -36,9 +36,11 @@ runner stopped or killed between a turn's save and its sends), as memory
 and SQLite restore a type's stored actors when it is hosted. A wake is
 answered only once those sends are handed over, so a runner stopped
 during it leaves it for the next. So a runner
-killed at any point loses nothing and sends nothing twice. A `Store`
-without `ids` cannot list its actors: one of them sends again only when
-a message next reaches it.
+killed at any point loses nothing and sends nothing twice. Over a `Store`
+without `ids`, which cannot list its actors, a turn that sends first saves
+a wake of its own actor in the message storage, answered once the sends
+are handed over, so the next runner wakes that actor without another
+message.
 
 This process hands its sends to one entity over one after another, but
 Shem keeps no order between messages (decision 293): after a runner's
@@ -90,6 +92,10 @@ delivers it to the runner that holds the actor's shard.
   Shem's `Store` (`sqliteStore`) in the same file. `shardingDefaults`
   makes the cluster notice a runner gone within seconds; pass `sharding`
   to change any setting but the runner's addresses, which `runner` gives.
+  The message storage keeps a message once processed (its id is how one
+  sent again is dropped); each runner deletes those processed more than
+  `retention` ago (default `"1 hour"`, any `Duration.Input`), with their
+  replies, and never one not yet processed.
 - `provider`: the `ShemProvider`, needing `Sharding` and a `Store`. Over
   Effect's in-process `TestRunner` it runs a program in one process, as
   the tests do:
@@ -101,9 +107,11 @@ delivers it to the runner that holds the actor's shard.
   ```
 
 - with `http`, a port answering as Shem's `Http.handler` does
-  (`POST /<actor>/<key>/<method>`, NDJSON for streams), so any HTTP
-  client, or Effect code through `Http.provider(url)`, reaches the actors
-  through any runner.
+  (`POST /<actor>/<key>/<method>`, NDJSON for streams; `POST /<actor>`
+  creates; `.../receipts` submits and `.../receipts/<handle>` attaches;
+  a method that receives takes NDJSON lines while it answers), so any
+  HTTP client, or Effect code through `Http.provider(url)`, reaches the
+  actors through any runner with the whole client API.
 
 `host`'s types check the program is whole, as Golem's and Cloudflare's do:
 `functions` must implement every function the actors call (and need nothing
@@ -154,7 +162,10 @@ before the provider moved here, under the same names (`test/providers.ts`,
 the memory halves stayed in core), and `test/limits.ts`, for the limits
 lifted: elements reach an Effect caller as they are yielded, a receipt
 outlives the provider that took it, and a receiving function gets its
-elements through its own entity.
+elements through its own entity. `test/ticket<N>.ts` holds the checks of
+tickets fixed here (`code/shem-tickets`): the whole client API through a
+runner's HTTP port (5), sends a store without ids would have left (6), a
+receipt never submitted (7), and finished work collected (10).
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over
@@ -189,9 +200,13 @@ HTTP, and removes everything after. It checks:
   receiving function run again does not get the elements it had already
   received.
 - An entity drops a repeated id only among the last 64 it applied; the
-  message storage's primary keys catch the rest.
-- The store and the message storage keep what they hold for ever: actor
-  records, receipts, fired-timer marks and processed messages.
+  message storage's primary keys catch the rest for as long as it keeps
+  them (`retention`, an hour by default, long past any redelivery).
+- What finished is collected: a call's record once its caller has the end
+  (or went away, once the end comes), a creation mark once the actor is
+  saved, processed messages after `retention`. Actors' records stay, and
+  so do a submitted call's records, which back its receipt (as on memory
+  and SQLite).
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
 - After a runner ends, its timers come from the cluster's poll for due
@@ -199,9 +214,9 @@ HTTP, and removes everything after. It checks:
   two due within one poll of each other.
 - A caller from Effect code polls its `ShemCall` entity; each poll waits
   up to ten seconds for news, so a waiting call holds one open request.
-- A receipt whose handle was never submitted waits rather than failing;
-  methods that receive are not served over HTTP (one request cannot carry
-  their elements).
+- A method that receives, over HTTP, streams its request's body while
+  the answer streams back: a client needs a `fetch` that sends a body as
+  it is made (Node's does; a browser's does not over HTTP/1.1).
 - A writer waits up to five seconds for SQLite's lock, blocking its
   runner's event loop meanwhile.
 

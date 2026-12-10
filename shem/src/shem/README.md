@@ -639,9 +639,9 @@ and its end.
 A receipt of any of the definition's methods attaches (a union of them
 as a union of their calls). A receipt rebuilt from its parts attaches
 only to an invocation of its own method and actor type: one holding the
-handle of another method's invocation ends interrupted (on memory and
-SQLite, as one whose handle was never submitted does; on Effect
-Cluster too). One limit:
+handle of another method's invocation ends interrupted, as one whose
+handle was never submitted does (on every provider that has receipts,
+and through `Http.provider`). One limit:
 a helper generic over a method key (`<K extends keyof D["methods"]>`)
 cannot pass its receipt to `attach`; write it generic over the signature
 instead.
@@ -671,13 +671,15 @@ anywhere reaches actors served behind HTTP (by `Http.handler`, an Effect
 Cluster runner, the Cloudflare Worker, or the Golem app's `ShemHttp`
 router) with
 `Http.provider(url)`, a client-only provider: the ordinary client API,
-calls and streams, keys and interruption, though not `create`, receipts
-or receiving methods. Golem's router honours keys and interruption and
-streams each element as it is emitted (it polls the call's inbox agent,
-and notices a caller gone while awaiting an answer within about three
-seconds); the Cloudflare Worker forwards keys and interruption (a
-caller's going away reaches the actor under the `enable_request_signal`
-compatibility flag, on by default from compatibility date 2026-11-17):
+calls and streams, keys and interruption, and, behind `Http.handler` or
+an Effect Cluster runner, `create`, receipts and methods that receive
+(the Cloudflare Worker and the Golem router serve neither yet: ticket
+15). Golem's router honours keys and interruption and streams each
+element as it is emitted (it polls the call's inbox agent, and notices a
+caller gone while awaiting an answer within about three seconds); the
+Cloudflare Worker forwards keys and interruption (a caller's going away
+reaches the actor under the `enable_request_signal` compatibility flag,
+on by default from compatibility date 2026-11-17):
 
 ```ts
 const env = ShemProvider.remote({ actors: [Counter] }).pipe(
@@ -695,9 +697,9 @@ URL and a token; `cleanupFromEnv` reads them from the environment).
 Effect Cluster keeps every
 wire as a persisted cluster message, so actors, function calls and
 timers move to another runner when theirs ends; every runner hosts the
-same actor types and functions, and a receipt whose handle was never
-submitted waits rather than failing (`code/shem-cluster/README.md` has
-the rest).
+same actor types and functions, and each collects what finished (a
+call's record once its caller has the end, processed messages after its
+`retention`; `code/shem-cluster/README.md` has the rest).
 
 ## Policies, timers and budgets
 
@@ -877,6 +879,10 @@ const handle = yield* Http.handler(Counter, Harness.Harness)
 // POST /counter/<key>/next -> JSON; streaming methods -> NDJSON
 const fns = yield* Http.handler(Price)            // POST /fn/price
 const key = encodeURIComponent(Actor.idOf(c).key) // arg:{"start":0}
+// POST /counter {"start":0}            -> 200 {"key":"create:..."}
+// POST /counter/<key>/next/receipts    -> 202 {"actor":...,"method":"next","handle":...}
+// POST /counter/<key>/next/receipts/<handle>  -> the call's answer
+// POST /counter/<key>/feed  '{"argument":{"scale":2}}\n{"element":1}\n'  -> NDJSON
 ```
 
 Functions are served too, at `POST /fn/<name>` (the Cloudflare Worker
@@ -892,8 +898,24 @@ path, Golem's among them) may instead travel as `~` and its UTF-8 in
 base64url; `Http.provider` sends it so, and every router reads both
 forms. Statuses: 200 (result), 422 (error), 409 (interrupted), 500
 (defect), 400 (a body that is not JSON or does not decode, a key that
-does not decode, a body for a method that takes none, or a method that
-receives: elements cannot be sent over one request). An
+does not decode, a body for a method that takes none). The rest of the
+client API has routes of its own. `POST /<actor>` creates an actor, its
+body the constructor's argument, and answers `{ "key": ... }`.
+`POST /<actor>/<key>/<method>/receipts` submits, its body the argument
+(and the `Idempotency-Key` the invocation's), answering 202 with the
+receipt (`{ actor, method, handle }`) once the invocation is kept;
+`POST /<actor>/<key>/<method>/receipts/<handle>` re-attaches, answered
+as the call is (409 for a handle never submitted). A method or function
+that receives takes its body as NDJSON, read while the answer streams
+back as NDJSON: `{"argument": ...}` first (left out for none), then one
+line per element, `{"element": ...}` (a receipt's call: element lines only); a
+line that is no element ends it with a defect line saying so, and the
+body's end sends nothing more (no end of input is sent). Such a body
+streams, so `Http.verified`, which reads a whole body, cannot check it.
+`Http.provider` uses these routes: `Actor.create`, `.submit` and
+`Invocation.attach` work through it, and a call that receives streams
+its elements as the request's body, which needs a `fetch` that sends a
+body as it is made (Node's does). An
 `Idempotency-Key` header becomes the invocation's key. A client that
 goes away (cancels the stream, aborts the request) interrupts the
 invocation. A request with `Prefer: respond-async` to a method that does

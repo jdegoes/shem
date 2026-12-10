@@ -1,15 +1,15 @@
 ---
 id: 10
 title: "Storage grows for ever on Golem and Cluster"
-state: in-progress
+state: closed
 kind: bug
 area: [provider-golem, provider-cluster]
 assignee: main-18
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391]
-resolution: null
-closed_by: null
+decisions: [391, 396, 398]
+resolution: fixed
+closed_by: 4417ea6, c87c464
 ---
 
 ## Problem
@@ -56,3 +56,11 @@ bullets are removed.
   reaper's own agents were checked by hand (gone within seconds). The
   Limits bullet on the website's `providers/golem.md` is removed, and
   the known-bugs line now names Cluster only.
+- 2026-12-10: Cluster part fixed. A `ShemCall` record goes once its
+  caller has the end or interrupted the call (`Done`), or, its caller's
+  provider having stopped, once the end comes; a submitted call's record
+  stays, for its receipt. Creation marks go once the actor is saved.
+  Each runner deletes processed messages and their replies older than
+  `retention` (default an hour). `test/ticket10.ts` (both checks) and the
+  tightened `properties-bookkeeping.ts` failed before. The Golem part is
+  another session's.
