@@ -12,6 +12,7 @@ npm install
 npm run dev      # http://localhost:4321/shem/
 npm run build    # static site in dist/
 npm run links    # check every internal link and anchor in dist/
+npm test         # build, then check links
 ```
 
 ## Deployment

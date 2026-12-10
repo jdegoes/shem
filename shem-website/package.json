@@ -5,6 +5,7 @@
   "type": "module",
   "description": "The Shem website and documentation, built with Astro and Starlight.",
   "scripts": {
+    "test": "npm run build && npm run links",
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",

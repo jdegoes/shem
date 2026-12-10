@@ -156,7 +156,8 @@ the resource in `golem.yaml` (`resourceDefaults`; this app declares
 
 ```sh
 golem server run --clean -Y   # in another terminal
-./test.sh                     # build, deploy, and check each mapping
+npm test                      # build, deploy, and check each mapping (test.sh)
+npm run properties            # generated timer properties on the server
 ```
 
 `test.sh` needs the other packages' dependencies installed

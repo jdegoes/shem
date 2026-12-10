@@ -25,18 +25,27 @@ providers depend on the core through `"shem": "file:../shem"`, and some
 of the core's type tests also type-check the providers' sources, so
 install every package before running tests:
 
+Every package runs the same way: `npm test` runs its tests, and
+`npm run properties` its property suites (the core, Cluster, Cloudflare
+and Golem have them):
+
 ```sh
-for p in shem shem-cluster shem-cloudflare shem-golem; do
+for p in shem shem-cluster shem-cloudflare shem-golem shem-website; do
   (cd "$p" && npm install)
 done
 
-cd shem && npm test && npm run properties && cd ..
-cd shem-cluster && npm test && cd ..
-cd shem-cloudflare && npm test && cd ..
+for p in shem shem-cluster shem-cloudflare shem-golem shem-website; do
+  (cd "$p" && npm test) || break
+done
+for p in shem shem-cluster shem-cloudflare shem-golem; do
+  (cd "$p" && npm run properties) || break
+done
 ```
 
-`shem-golem/test.sh` needs a local Golem server and the Cloudflare
-package's dependencies (for `esbuild`).
+Golem's tests and properties need a local Golem server
+(`golem server run --clean -Y`) and the Cloudflare package's
+dependencies (for `esbuild`). The website's `npm test` builds the site
+and checks its links.
 
 ## Where this repository comes from
 
