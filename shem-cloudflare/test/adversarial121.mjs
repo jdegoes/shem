@@ -217,8 +217,9 @@ const EXPECTED = [
   "linked child first: linked child ended", "linked hold 2: heard=0 ended=1",
   "linked parent first: parent timer", "linked hold 3: heard=1 ended=0",
   `fan: ${FAN}`, "fan hold 43: heard=1 ended=0",
-  "busy one: ok ended", "busy one holds: heard=1 ended=0 / heard=0 ended=1",
-  "busy many: a ok ended", "busy many holds: heard=1 ended=0 / heard=0 ended=1",
+  // (decision 385: the replaced request is heard, interrupted; this machine ends on it, interrupting the second)
+  "busy one: interrupted", "busy one holds: heard=1 ended=0 / heard=1 ended=0",
+  "busy many: a interrupted", "busy many holds: heard=1 ended=0 / heard=1 ended=0",
   "send: ok sum=6 got=3", "interrupt: interrupted it", "interrupted rcv: heard=1 ended=0",
   "many: k1:ok sum=6 got=3,k2:ok sum=6 got=3,k3:ok sum=6 got=3,k4:ok sum=6 got=3,t:1 open", "many stuck rcv: heard=1 ended=0",
   "slow: ok sum=6 got=3"
