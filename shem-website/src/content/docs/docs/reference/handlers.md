@@ -27,6 +27,10 @@ A handler sees the state from before the turn. A turn is atomic: a handler
 that throws, or an output that does not encode, changes nothing and is a
 defect, and the invocation it belongs to ends as interrupted.
 
+A reaction with any key besides `state` and `do` (`does`, say) is a
+compile error, on the handler's line; for a one-turn method, where the
+actor's config is given.
+
 ## Handlers
 
 | Handler | Hears | Context |

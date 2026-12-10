@@ -543,7 +543,31 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
  *       }
  *     })
  */
-export const implement = <D extends ActorDefinitionBase<any, any, any>>(definition: D) => <ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, MI = unknown>(
+/** A reaction's keys besides `state` and `do`: none for outputs. (A handler's return type is inferred, and a function
+ *  type's assignability checks no excess keys, so `{ state, does: [...] }` compiled: these read the inferred type.) */
+type ExcessOf<R> = R extends ReadonlyArray<unknown> | undefined | null | void ? never : R extends object ? Exclude<keyof R, "state" | "do"> : never
+type ReactionExcess<F> = F extends (...a: never) => infer R ? ExcessOf<R> : never
+/** The handlers whose reaction has another key, each with it (none while the methods are not known). */
+type ReactionNames<H> = 0 extends 1 & H ? never : { [K in keyof H]: [ReactionExcess<H[K]>] extends [never] ? never : `${K & string}: ${ReactionExcess<H[K]> & string}` }[keyof H]
+type ReactionKey<H> = [ReactionNames<H>] extends [never] ? never : "a reaction is outputs, or { state, do }: a method's reaction has another key"
+/** A handler whose reaction has another key: its type then asks for a reaction that cannot be written, and the error
+ *  names the key, on the handler's own line. */
+export interface NotAReaction<K> { readonly "a reaction is outputs, or { state, do }; this one has another key": K }
+type Guarded<F> = [ReactionExcess<F>] extends [never] ? unknown : (...a: never) => NotAReaction<ReactionExcess<F>>
+/** A machine's `on`, as written (`ON`, inferred, so each handler's reaction is read as written), against the handlers
+ *  it may have (`H`): a key `H` does not have is `never` (as the excess-key check `ON` would otherwise disable), and a
+ *  handler whose reaction has another key is refused (decision 393). */
+// (a handler `H` refuses, typed `never`, is left to `H`: reading its inferred type there would be circular)
+type OnGuard<ON, H> = { readonly [K in keyof ON as K extends keyof H ? K : never]: K extends keyof H
+  ? [NonNullable<H[K]>] extends [never] ? unknown
+  : NonNullable<ON[K]> extends (...a: never) => unknown ? Guarded<ON[K]>
+    : { readonly [J in keyof ON[K]]: J extends keyof NonNullable<H[K]> ? Guarded<ON[K][J]> : never }
+  : never }
+  // (a key `H` does not have: optional, so it is refused on its own line, not by reducing the whole `on` to `never`)
+  & { readonly [K in keyof ON as K extends keyof H ? never : K]?: never }
+// (Partial: a handler `H` refuses, typed `never`, stays optional, refused on its line; `ON` is inferred there alone)
+type OnChecked<ON, H> = { readonly on?: Partial<ON> & OnGuard<ON, H> }
+export const implement = <D extends ActorDefinitionBase<any, any, any>>(definition: D) => <ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, MI = unknown, ON = unknown>(
   // a key that names no method of the definition (a misspelling) is an error
   // (a key compared as the string it names at run time: `1:` implements the method defined as `1:`; decision 284)
   cfg: ImplementConfig<D, ST, S, M> & { readonly methods: MI & { readonly [K in keyof MI as `${K & (string | number)}` extends keyof D["methods"] ? never : K]: `"${K & (string | number)}" is not a method of ${D["name"]}` } }
@@ -551,6 +575,9 @@ export const implement = <D extends ActorDefinitionBase<any, any, any>>(definiti
     & MachineProvides<RootSpec<D, ST>, MachineSlots<S, M> & MethodSlots<MI>, {}>
     // a call may not share its name with a method (both are the actor's slots)
     & { readonly [K in SharedKey<S, MI>]: SharedNames<S, MI> }
+    // a one-turn method's reaction has no key but `state` and `do` (a misspelled `do` was dropped: adversarial pass 80)
+    & { readonly [K in ReactionKey<MI>]: ReactionNames<MI> }
+    & OnChecked<ON, ActorHandlers<RootSpec<D, ST>, MachineSlots<S, M>>>
   // (`NoInfer`: the state and calls come from the config, never from an `Actor.Implementation` annotation)
 ): ActorImpl<D, NoInfer<ST>, NoInferU<MachineSlots<S, M>>, MI> => {
   const methods = cfg.methods as Record<string, unknown>
@@ -599,8 +626,9 @@ export const isImplementation = (impl: unknown): boolean =>
   typeof impl === "object" && impl !== null && (impl as { definition?: unknown }).definition !== undefined && (impl as Record<symbol, unknown>)[IMPLEMENTS] === (impl as { definition?: unknown }).definition
 
 /** A method's implementation that lasts many turns: one machine per invocation, for as long as it lasts. */
-export const method = <Sg extends Signature>(m: Method<Sg>) => <ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, U = {}>(
+export const method = <Sg extends Signature>(m: Method<Sg>) => <ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, U = {}, ON = unknown>(
   cfg: NodeConfig<Cx<"invocation", Sg, Own<ST, Sg["argument"]>, Sg["result"], Sg["error"], Sg["emits"], U> & HoldsIf<ST>, ST, S, U, M>
+    & OnChecked<ON, Handlers<Cx<"invocation", Sg, Own<ST, Sg["argument"]>, Sg["result"], Sg["error"], Sg["emits"], U> & HoldsIf<ST>, MachineSlots<S, M>>>
 ): Def<MkSpec<"invocation", Sg, Own<ST, Sg["argument"]>, HandlerRun, Sg["result"], Sg["error"], Sg["emits"], UsesOf<U, MachineSlots<S, M>>, never>, NoInferU<MachineSlots<S, M>>> =>
   compile("invocation", cfg as never, (m as unknown as Definition<Signature>).schemas.argument, { target: m }) as never
 
@@ -609,13 +637,15 @@ export const method = <Sg extends Signature>(m: Method<Sg>) => <ST extends PureS
 // (and a choice of definitions, `c ? F : G`: an invariant `Definition<Sg>` infers `Sg` from its first member alone, so
 // a second signature reads the definition's own type, decision 291)
 export const handled: {
-  <Sg extends Signature, ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, ES extends PureSchema | undefined = undefined, U = {}>(
+  <Sg extends Signature, ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, ES extends PureSchema | undefined = undefined, U = {}, ON = unknown>(
     d: Definition<Sg>,
     cfg: { readonly emit?: ES } & NodeConfig<Cx<"request", Sg, Own<ST, Sg["argument"]>, Sg["result"], Sg["error"], TypeOf<ES>, U> & HoldsIf<ST>, ST, S, U, M>
+      & OnChecked<ON, Handlers<Cx<"request", Sg, Own<ST, Sg["argument"]>, Sg["result"], Sg["error"], TypeOf<ES>, U> & HoldsIf<ST>, MachineSlots<S, M>>>
   ): RequestDef<Sg, Own<ST, Sg["argument"]>, TypeOf<ES>, UsesOf<U, MachineSlots<S, M>>, NoInferU<MachineSlots<S, M>>>
-  <D extends Definition<any>, ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, ES extends PureSchema | undefined = undefined, U = {}>(
+  <D extends Definition<any>, ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, ES extends PureSchema | undefined = undefined, U = {}, ON = unknown>(
     d: D,
     cfg: { readonly emit?: ES } & NodeConfig<Cx<"request", SignatureOfU<D>, Own<ST, SignatureOfU<D>["argument"]>, SignatureOfU<D>["result"], SignatureOfU<D>["error"], TypeOf<ES>, U> & HoldsIf<ST>, ST, S, U, M>
+      & OnChecked<ON, Handlers<Cx<"request", SignatureOfU<D>, Own<ST, SignatureOfU<D>["argument"]>, SignatureOfU<D>["result"], SignatureOfU<D>["error"], TypeOf<ES>, U> & HoldsIf<ST>, MachineSlots<S, M>>>
   ): RequestDef<SignatureOfU<D>, Own<ST, SignatureOfU<D>["argument"]>, TypeOf<ES>, UsesOf<U, MachineSlots<S, M>>, NoInferU<MachineSlots<S, M>>>
 } = (d: Definition<any>, cfg: object) => compile("request", cfg as never, (d as Definition<Signature>).schemas.argument, { target: d }) as never
 type SignatureOfU<D> = D extends Definition<infer Sg> ? Sg : never
@@ -625,10 +655,11 @@ type RequestDef<Sg extends Signature, V, E, U, S extends Slots> = Def<MkSpec<"re
 
 type ModeSig<IS> = { readonly name: ""; readonly owner: ""; readonly argument: TypeOf<IS, undefined>; readonly result: never; readonly error: never; readonly emits: never; readonly receives: never }
 /** A mode with behavior of its own (in `modes`; a mode that only holds data is written as its Schema). */
-export const mode = <IS extends PureSchema | undefined = undefined, ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, XS extends PureSchema | undefined = undefined, ES extends PureSchema | undefined = undefined, U = {}>(
+export const mode = <IS extends PureSchema | undefined = undefined, ST extends PureSchema | undefined = undefined, S extends Slots = {}, M extends ModeCases = {}, XS extends PureSchema | undefined = undefined, ES extends PureSchema | undefined = undefined, U = {}, ON = unknown>(
   // a mode without a `result` ends with none (void)
   // (no `received`: a mode is entered without a handle, so no element ever reaches it, decision 261)
   cfg: { readonly argument?: IS; readonly result?: XS; readonly emit?: ES } & NodeConfig<Cx<"mode", ModeSig<IS>, Own<ST, TypeOf<IS, undefined>>, TypeOf<XS, void>, never, TypeOf<ES>, U> & HoldsIf<ST>, ST, S, U, M> & { readonly on?: { readonly received?: never } }
+    & OnChecked<ON, Handlers<Cx<"mode", ModeSig<IS>, Own<ST, TypeOf<IS, undefined>>, TypeOf<XS, void>, never, TypeOf<ES>, U> & HoldsIf<ST>, MachineSlots<S, M>>>
 ): Def<MkSpec<"mode", ModeSig<IS>, Own<ST, TypeOf<IS, undefined>>, HandlerRun, TypeOf<XS, void>, never, TypeOf<ES>, UsesOf<U, MachineSlots<S, M>>, never>, NoInferU<MachineSlots<S, M>>> => {
   if ((cfg as { on?: Record<string, unknown> }).on?.["received"] !== undefined) throw new Error("Mode.make: on.received would never run (a mode is entered without a handle: no element reaches it)")
   const d = compile("mode", cfg as never, (cfg as { argument?: Schema.Top }).argument)

@@ -11,15 +11,16 @@ import { Actor, Fn, Call, Method } from "../src/shem/index.js"
 //    excess keys, so `{ state, does: [...] }` (a misspelled `do`) compiles. At run time `evolve` takes its `state`
 //    and `outputs` reads `do ?? []`: the outputs are silently dropped (here `succeed` never reaches the caller, so
 //    the one-turn method is a defect, "did not end its invocation", and the invocation ends interrupted; in an
-//    invocation child it hangs). The same object outside an inferred context is refused (TS2353). A documented
-//    limit: such a reaction is that turn's defect at run time, as a handler that throws (decision 263).
+//    invocation child it hangs). The same object outside an inferred context is refused (TS2353). Refused since
+//    decision 393: the types read each handler's inferred reaction (a one-turn method's where the actor's config is
+//    given, a machine's handler on its own line); at run time it is still that turn's defect (decision 263).
 const Tally80 = Actor.define("tally80", { methods: { bump: { result: Schema.Number } } })
 export const misspelledDo80 = () =>
+  // @ts-expect-error `does` is not a key of a reaction (a misspelling of `do`): bump's reaction has another key
   Actor.implement(Tally80)({
     state: Schema.Number,
     methods: {
       bump: ({ state, succeed }) => ({ state: state + 1,
-        // (refused at run time, decision 263) `does` is not a key of a reaction (a misspelling of `do`)
         does: [succeed(state + 1)] })
     },
   on: { start: () => ({ state: 0 }) }
@@ -27,8 +28,8 @@ export const misspelledDo80 = () =>
 export const misspelledDoInvocation80 = () =>
   Method.implement(Tally80.methods.bump)({
     state: Schema.Number,
+    // @ts-expect-error `does` is not a key of a reaction (a misspelling of `do`)
     on: { start: ({ succeed }) => ({ state: 1,
-      // (refused at run time, decision 263) `does` is not a key of a reaction (a misspelling of `do`)
       does: [succeed(1)] }) }
   })
 

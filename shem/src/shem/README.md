@@ -917,6 +917,10 @@ A handler takes one context object and returns its outputs, or
 It sees the state from before the turn. A turn is atomic: a handler that
 throws (or an output that does not encode) changes nothing and is a
 defect, and the invocation it belongs to ends as interrupted.
+A reaction with any other key, such as `does` for `do`, is a compile
+error, on the handler's line (for a one-turn method, where the actor's
+config is given), and still that turn's defect at run time (decision
+393).
 
 | Handler | Hears | Context |
 | --- | --- | --- |

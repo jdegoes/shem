@@ -33,11 +33,17 @@ hundreds of characters. Its last lines say what is wrong:
   'result'?").
 - `"nxt" is not a method of counter`: an implementation's method key the
   definition does not have.
+- `a reaction is outputs, or { state, do }; this one has another key`
+  (or, for a one-turn method, a missing key saying a method's reaction
+  has another key): a handler returned `{ state, does: [...] }` or another
+  key besides `state` and `do`.
 
 ## Definitions and values
 
 - A wrong argument, element, result or error type.
 - A misspelled key in a definition.
+- A handler's reaction with a key besides `state` and `do` (a misspelled
+  `do`), and a handler table indexed by `string`, which names no call.
 - A Schema that needs services to decode or encode, in a definition or an
   implementation. Annotate `Schema.Codec<T, E>`, not `Schema.Schema<T>`.
 - A function named `shem.…` or `create:…`, which are Shem's own names.

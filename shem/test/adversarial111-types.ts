@@ -119,9 +119,11 @@ export const otherLiteralHandle111 = () => Actor.implement(P111)({
 type Ended111 = { readonly response: Exit.Exit<string> }
 const onString111 = (cx: Ended111) => Exit.isSuccess(cx.response) && cx.response.value === "" ? [] : []
 const table111: Record<string, typeof onString111> = { c0: onString111, c1: onString111 }
-// (compiles at this limit, though c0 ends with a number: no `@ts-expect-error` can mark it, as it is accepted)
+// (compiled at this limit, though c0 ends with a number. Refused since decision 393: a table indexed by `string`
+// names no call, so its handlers are refused where it is given; write the table with the calls' own keys)
 export const indexedTable111 = () => Actor.implement(P111)({
   calls: { c0: Call.one(F111), c1: Call.one(K111) },
+  // @ts-expect-error a handler table indexed by string names no call (c0 ends with a number, not a string)
   on: { start: ({ request }) => [request.c0(1)], response: table111 },
   methods: { go: ({ succeed }) => [succeed(true)] }
 })

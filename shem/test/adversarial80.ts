@@ -20,11 +20,14 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // method changed its state and was interrupted for not ending; an invocation child hung). Now such a reaction is that
 // turn's defect, as a handler that throws: nothing changes, and the invocation ends interrupted.
 const Tally80 = Actor.define("adv80tally", { methods: { bump: { result: Schema.Number }, slow: { result: Schema.Number }, value: { result: Schema.Number } } })
+// (the types refuse both reactions since decision 393; this checks the run-time refusal a JavaScript caller meets)
+// @ts-expect-error bump's reaction has another key
 const tally80 = Actor.implement(Tally80)({
   state: Schema.Number,
   on: { start: () => ({ state: 0 }) },
   methods: {
     bump: ({ state, succeed }) => ({ state: state + 1, does: [succeed(state + 1)] }),
+    // @ts-expect-error slow's start has another key
     slow: Method.implement(Tally80.methods.slow)({ state: Schema.Number, on: { start: ({ succeed }) => ({ state: 0, does: [succeed(1)] }) } }),
     value: ({ state, succeed }) => [succeed(state)]
   }
