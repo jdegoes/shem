@@ -49,7 +49,7 @@ const modeResult = replays(/result/, () => {
   return [A, Actor.implement(A)({
     state: Schema.String, modes: { idle: Schema.Null, run: Mode.make({ result: V, on: { start: ({ succeed }: any) => [succeed({ v: { $undefined: true } })] } } as never) },
     methods: { go: ({ enter, succeed }: any) => [enter("run"), succeed(1)] },
-    on: { start: () => ({ state: "none" }), response: { run: ({ response }: any) => ({ state: Exit.isSuccess(response) ? show(response.value as never) : "not ok" }) } }
+    on: { start: () => ({ state: "none" }), response: { run: ({ response }: { response: Exit.Exit<{ v: unknown }, unknown> }) => ({ state: Exit.isSuccess(response) ? show(response.value) : "not ok" }) } }
   } as never)] as const
 })
 const modeEmit = replays(/emit/, () => {

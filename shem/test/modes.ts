@@ -274,6 +274,9 @@ const holder = Actor.implement(Holder)({
 // ---------------------------------------------------------------- next, refused when built
 
 const NoOp = Actor.define("modes.noop", { methods: { go: {} } })
+// (each `cfg` below is refused by the types too, in modes-types.ts (nextNoModes, nextNotMode, nextSchemaMode,
+// nextNoMode, nextTagToNoMode); the cast reaches the
+// run-time refusal a JavaScript caller, or a config built at run time, meets)
 const refused = (name: string, cfg: unknown, why: RegExp) =>
   assert.throws(() => Actor.implement(NoOp)(cfg as never), why, name)
 

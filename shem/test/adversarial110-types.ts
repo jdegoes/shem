@@ -85,7 +85,8 @@ const kL110 = Fn.implement(K110)((s) => Effect.succeed(s) as never)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 const requiresImpl110 = Actor.implement(P110)({
   calls: litBeside110(Call.one(F110), Call.one(K110)),
-  on: { start: (cx) => [cx.request.c0(1 as never)] }, methods: { go: () => [] }
+  // (no request to c0: in such a record TypeScript types `c0` as both slots at once, so its call takes `never`)
+  methods: { go: () => [] }
 })
 export const literalRequired110 = () =>
   Effect.runPromise(Effect.scoped(Effect.provide(Actor.client(P110)().go(1), ShemProvider.host(requiresImpl110).pipe(Layer.provide(kL110), Layer.provideMerge(ShemProvider.memory)))))
@@ -95,7 +96,6 @@ export const literalRequired110 = () =>
 export const literalDone110 = () => Actor.implement(P110)({
   calls: litBeside110(Call.one(F110), Call.one(K110)),
   on: {
-    start: (cx) => [cx.request.c0(1 as never)],
     response: { c0: (cx) => {
       const r: string = Exit.isSuccess(cx.response) ? cx.response.value : ""
       return r === "" ? [] : []
@@ -118,11 +118,11 @@ export const literalUses110 = () =>
 export const literalUsesProvided110 = () =>
   // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
   Actor.implement(P110)({ calls: litBeside110(usesF110, Call.one(K110)), provides: () => ({ cfg: { k: 1 } }), methods: { go: () => [] } })
-// (2g) the pattern's own keys keep the pattern's child
+// (2g) the pattern's own keys keep the pattern's child (c0, typed as both slots at once, takes `never`: not called)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const patternKeyCalled110 = () => Actor.implement(P110)({
   calls: litBeside110(Call.one(F110), Call.one(K110)),
-  on: { start: (cx) => [cx.request.c1("x"), cx.request.c0(1 as never)] }, methods: { go: () => [] }
+  on: { start: (cx) => [cx.request.c1("x")] }, methods: { go: () => [] }
 })
 // (2h, formerly a documented limit: a `done` or `yielded` handler under a literal key its pattern covers saw either
 // child's outcome)

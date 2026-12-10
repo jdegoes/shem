@@ -67,11 +67,12 @@ export const patternKeySameChild111 = () => Actor.implement(P111)({
   calls: lit111(Call.one(F111), Call.one(F111)),
   methods: { go: ({ request }) => [request[viaPattern111("c0")](1), request.c0(2), request.c1(3)] }
 })
-// (and the literal keys keep their own slots, as in pass 110)
+// (the literal keys do not keep their own slots: TypeScript types `c0` in such a record as both slots at once, so its
+// call takes `never`; the record is refused where it is given, which is the check)
 // @ts-expect-error refused (decision 313): a literal key beside a pattern key that covers it
 export const literalKeys111 = () => Actor.implement(P111)({
   calls: lit111(Call.one(F111), Call.one(K111)),
-  methods: { go: ({ request }) => [request.c0(1 as never), request.c1("x")] }
+  methods: { go: ({ request }) => [request.c1("x")] }
 })
 
 // (2: T1. The handle `children[k]` read by a key typed by the pattern was the pattern's child's alone, though the key

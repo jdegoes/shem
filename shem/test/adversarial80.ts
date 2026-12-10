@@ -25,7 +25,7 @@ const tally80 = Actor.implement(Tally80)({
   on: { start: () => ({ state: 0 }) },
   methods: {
     bump: ({ state, succeed }) => ({ state: state + 1, does: [succeed(state + 1)] }),
-    slow: Method.implement(Tally80.methods.slow)({ state: Schema.Number, on: { start: ({ succeed }) => ({ state: 0, does: [succeed(1)] }) as never } }),
+    slow: Method.implement(Tally80.methods.slow)({ state: Schema.Number, on: { start: ({ succeed }) => ({ state: 0, does: [succeed(1)] }) } }),
     value: ({ state, succeed }) => [succeed(state)]
   }
 })

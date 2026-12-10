@@ -66,3 +66,13 @@ export const nextNested = () => Mode.make({ modes: { idle: Schema.Void, thinking
 // a call mode: next by its function's result
 export const nextCall = () => Actor.implement(A)({ ...base, modes: { idle: Schema.Void, stepping: Step, showing },
   next: { stepping: "idle" }, calls: { s: Call.one(Step) }, methods: go })
+
+// next refused when built: of the five configs test/modes.ts gives the run-time refusal, the two not checked above
+// (no modes, a target that is no mode and a Schema mode are), each refused by the types first
+const NoOpT = Actor.define("modes.noop.t", { methods: { go: {} } })
+const noopT = { methods: { go: ({ succeed }: { succeed: () => never }) => [succeed()] } }
+const twoModes = { a: Schema.Void, b: Mode.make({ on: { start: () => [] } }) }
+// @ts-expect-error next.c is not a mode
+export const nextNotMode = () => Actor.implement(NoOpT)({ ...noopT, modes: twoModes, next: { c: "a" } })
+// @ts-expect-error next.b.x moves to c, which is not a mode
+export const nextTagToNoMode = () => Actor.implement(NoOpT)({ ...noopT, modes: twoModes, next: { b: { x: "c" } } })

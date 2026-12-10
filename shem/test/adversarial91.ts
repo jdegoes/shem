@@ -131,7 +131,7 @@ const adv4 = Effect.sync(() => {
   const attempt = (name: string, f: () => unknown) => { try { f(); built.push(name) } catch { /* refused */ } }
   attempt("Core.callee", () => Core.callee(Holder.methods.hold, { state: Bad, init: () => null } as never))
   attempt("Core.caller", () => Core.caller(Holder.methods.hold, { state: Bad, init: () => null } as never))
-  attempt("modes", () => (Actor.implement(Holder) as any)({ modes: { data: Bad }, methods: { hold: ({ succeed }: any) => [succeed(1)] } }))
+  attempt("modes", () => Actor.implement(Holder)({ modes: { data: Bad }, methods: { hold: ({ succeed }) => [succeed(1)] } }))
   assert.deepEqual(built, [], `these took a state that cannot cross JSON: ${built.join(", ")}`)
 })
 
