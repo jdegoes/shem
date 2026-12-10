@@ -719,7 +719,14 @@ a time (`Fn.client(F).triggerAt`) has the call kept in its function
 object's storage, its alarm set for its time, until the call has ended
 (at least once, with its idempotency key, as on SQLite); and a submitted
 invocation's record is kept in its actor's object, written with its
-snapshots.
+snapshots. A function's implementation there uses the whole client API,
+as on memory: it calls and creates actors (the one awaiting it too),
+calls another function (`ShemProvider.remote`, the implementation the
+`functions` Layer builds or registers), streams, sends elements, submits
+and attaches receipts, and triggers calls (one at a time is kept by its
+actor's object). Its calls carry its key and are interrupted when it is; one
+whose object is evicted mid-call runs the function call again, with its
+key (at least once, as an eviction of the function object does).
 
 ## Policies, timers and budgets
 

@@ -33,6 +33,7 @@ Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 | a streaming method, from outside | NDJSON: each element, then the exit |
 | a receipt's record | the actor's object, with its snapshot |
 | `triggerAt` in a function | the function object's storage and alarm |
+| a function's client calls | fetches to the actors' objects, as the Worker's |
 | sends not yet gone | stored with the snapshot; an alarm sends them |
 | recovery | a function object re-runs the calls it lost |
 | function implementations | built once per function object |
@@ -70,6 +71,27 @@ under its name.
 ```ts
 const plan = Fn.implement(Plan)(({ at, n }) =>
   Fn.client(Note).triggerAt(new Date(at), { n })).pipe(Layer.provide(note))
+```
+
+A function's implementation uses the whole client API, as on memory. It
+calls and creates actors, the one awaiting it included, by fetches to
+their objects, as the Worker reaches them. It calls another function
+named with `ShemProvider.remote` through the implementation the
+`functions` Layer builds or registers. It streams, sends elements,
+submits and attaches receipts, and triggers calls; a call triggered at a
+time is a timer of its actor's object, so it fires after an eviction.
+Its calls carry its idempotency key and are interrupted when it is. One
+whose object is evicted before it answers runs the function call again,
+with its key: at least once, as an eviction of the function object does.
+
+```ts
+const use = Fn.implement(Use)(({ start }) => Effect.gen(function* () {
+  const made = yield* Actor.create(Counter)({ start })
+  const receipt = yield* made.next.submit()
+  const call = yield* Invocation.attach(Counter)(receipt)
+  return yield* Fn.client(Double)(yield* call)
+})).pipe(Layer.provide(
+  ShemProvider.remote({ actors: [Counter], functions: [Double] })))
 ```
 
 ## Hosting

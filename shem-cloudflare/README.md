@@ -124,6 +124,18 @@ checks that a function's `triggerAt` made by a function's implementation
 time: it runs once, with its key, after its object is evicted or the
 runtime restarts, and again if an eviction cuts it off mid-run (ticket
 14). The function object builds its `functions` Layer over a provider
-offering `triggerFunction` for this (and nothing else).
+of its own, which keeps that `triggerAt` and offers the whole client API
+(ticket 17): it reaches the actors' objects as the Worker does (a call
+opens its invocation in the actor's object, a creation is an `init` to a
+new one, a submission is kept there, a call triggered at a time is a
+timer there), calls another function (`ShemProvider.remote`) through the
+implementation the `functions` Layer built or registered, and runs the
+function call again, with its key, when an object one of its operations
+reached is lost mid-answer. `test/ticket17-implementation.mjs` checks an
+implementation that calls an actor (the one awaiting it too), creates
+one, calls another function, submits and attaches a receipt, streams,
+sends elements, triggers calls and interrupts one, each answer compared
+with the same implementation's on memory, and that its calls answer
+after their actor's or its own function object is evicted mid-call.
 `test/ticket15-http.mjs` runs `shem/test/http-receipts.ts`'s checks
 against the Worker, by hand and through `Http.provider`.

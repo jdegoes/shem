@@ -20,6 +20,12 @@
  * - **A function's `triggerAt`** made by Effect code in a function object is
  *   kept in that object's storage with its alarm, until the call has ended
  *   (ticket 14).
+ * - **A function's implementation** uses the whole client API (ticket 17):
+ *   its function object's provider reaches the actors' objects as the
+ *   Worker's does, calls functions through the implementations built there,
+ *   and runs the call again (at least once, with its key) when an object one
+ *   of its operations reached is lost mid-answer. A call triggered at a time
+ *   is a timer of its actor's object.
  *
  * - **Streams to external callers**: a streaming method answers NDJSON,
  *   one line per element as it arrives, then the exit.
@@ -34,7 +40,7 @@
 import { Effect, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { ActorHost, callInput, canonicalId, executeCall, fnKey, fromJson, isImplementation, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
+import { ActorHost, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
@@ -194,6 +200,21 @@ const partKeysOf = (key: string, value: object): Array<string> => {
 }
 /** Who sent a wire, and its place in what that object sent: a receiver applies each sender's wires once. */
 type Sent = { readonly from: string; readonly seq: number }
+/** The function call a function object runs, as its implementation's provider operations see it (ticket 17): what one
+ *  of them does when the object it reached is lost mid-answer (evicted, reset). The call is run again, with its key,
+ *  as a function object evicted mid-call runs it again (at least once), so the implementation never takes a lost
+ *  answer for an interruption. */
+class CurrentRun extends Context.Service<CurrentRun, { readonly lost: () => void }>()("shem-cloudflare/CurrentRun") {}
+/** A request to an object that got no answer at all (the object evicted or reset while it was asked). */
+class LostObject extends Error {
+  constructor(readonly reason: unknown) { super(`an object was lost before it answered: ${reason instanceof Error ? reason.message : String(reason)}`) }
+}
+/** What a failed request to an object was: an exception the object threw is marked `remote` (and is no loss, unless
+ *  marked `retryable`, as a reset is); anything else is the object lost. */
+const lostOrNot = (e: unknown): unknown => {
+  const x = e as { readonly remote?: boolean; readonly retryable?: boolean } | null
+  return x !== null && typeof x === "object" && x.remote === true && x.retryable !== true ? e : new LostObject(e)
+}
 
 export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // `functions`: every function the actors call (`Fn.implement` Layers, needing nothing more)
@@ -224,7 +245,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
 
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url)
-      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown }
+      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number }
       if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined); return new Response("ok") }
       if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle)
       if (url.pathname === "/fn") { await this.fnReceive(body.wire!, typeof body.seq === "number" ? body.seq : undefined); return new Response("ok") }
@@ -236,6 +257,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (url.pathname === "/interrupt") { await this.interrupt(body.name, body.handle!); return new Response("ok") }
       if (url.pathname === "/submit") return this.submit(body.name, body.method!, body.argument, body.key)
       if (url.pathname === "/attach") return this.attach(body.name, body.method!, body.handle!, request.signal)
+      if (url.pathname === "/triggerAt") return (await this.triggerAt(body.name, body.method!, body.argument, body.key, body.at!)) ? new Response("ok") : new Response("no such actor", { status: 404 })
       return new Response("not found", { status: 404 })
     }
     // (each timer under its own key, ordered by its time: no one value grows with the timers pending, nor is
@@ -716,6 +738,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** The calls this function object runs in its memory, by handle (lost with it when it is evicted; each is kept in
      *  storage until its end is delivered, and run again from the alarm). `seen`: the numbers of the elements fed. */
     private readonly runs = new Map<string, { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number> }>()
+    /** How many times in a row a call's run was stopped because a provider operation of its implementation lost its
+     *  object mid-answer (the pause before it runs again grows with it). */
+    private readonly lostTries = new Map<string, number>()
     /** A wire from the actor whose calls this object runs (one at a time, in the order sent: it holds behind a failed one). */
     private async fnReceive(wire: Wire, seq?: number): Promise<void> {
       await this.serial(async () => {
@@ -753,6 +778,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // its caller interrupts it: it stops, and is forgotten
           const run = this.runs.get(wire.handle)
           this.runs.delete(wire.handle)
+          this.lostTries.delete(wire.handle)
           if (run?.fiber) Effect.runFork(Fiber.interrupt(run.fiber))
           await this.fnForget(wire.handle)
         }
@@ -793,12 +819,24 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         return
       }
       const current = () => this.runs.get(wire.handle) === entry
+      // (a provider operation of the implementation's whose object was lost mid-answer: this run stops, answering
+      // nothing, and the call runs again from what is kept, with its key, after a pause that grows while it recurs,
+      // ticket 17)
+      const lost = () => {
+        if (!current()) return
+        this.runs.delete(wire.handle)
+        if (entry.fiber) Effect.runFork(Fiber.interrupt(entry.fiber))
+        const tries = (this.lostTries.get(wire.handle) ?? 0) + 1
+        this.lostTries.set(wire.handle, tries)
+        setTimeout(() => { void this.serial(async () => { if (!this.runs.has(wire.handle)) await this.fnStart(wire.handle) }).catch((e) => console.error(e)) }, Math.min(5000, 50 * 2 ** Math.min(tries, 7)))
+      }
       entry.fiber = Effect.runFork(Effect.flatMap(
-        Effect.exit(executeCall(Option.getOrUndefined(svc), wire, (w) => Effect.promise(() => this.fnAnswer(wire.replyTo, w, current)), (m) => { console.error(m) }, entry.feed)),
+        Effect.exit(Effect.provideService(executeCall(Option.getOrUndefined(svc), wire, (w) => Effect.promise(() => this.fnAnswer(wire.replyTo, w, current)), (m) => { console.error(m) }, entry.feed), CurrentRun, { lost })),
         // its end delivered: forgotten (not when its answer could not be delivered: kept, it runs again from the alarm)
         (exit) => Effect.promise(async () => {
           if (!current()) return
           this.runs.delete(wire.handle)
+          this.lostTries.delete(wire.handle)
           if (exit._tag === "Success") await this.serial(() => this.fnForget(wire.handle)).catch((e) => console.error(e))
         })))
     }
@@ -868,32 +906,71 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  `functions` Layer, with what it provides inside), by name: what a kept triggered call runs after an eviction. */
     private readonly triggeredWith = new Map<string, FunctionService>()
     private readonly implementations = new Map<string, FunctionService>()
-    /** The provider Effect code in this object's functions sees: it keeps a function's `triggerAt` here (ticket 14). */
+    /** Functions registered (`ShemProvider.register`) by the `functions` Layer as it was built here: what `call` runs,
+     *  with the implementations built here. */
+    private readonly registered = new Map<string, FunctionService>()
+    /** Functions the `functions` Layer resolved as implemented elsewhere (`ShemProvider.remote`) while it was built,
+     *  checked once it is built (they may be built after the code asking for them). */
+    private pendingResolves: Array<{ readonly name: string; readonly definition: unknown }> | undefined = []
+    /** The function a `ShemProvider.remote({ functions })` names, as this object has it: registered, else built here. */
+    private localFunction(name: string): FunctionService | undefined { return this.registered.get(name) ?? this.implementations.get(name) }
+    /** Whether a definition a `ShemProvider.remote` names is implemented here, as memory's `resolve` decides. */
+    private resolution(r: { readonly kind: "actor" | "function"; readonly definition: { readonly name: string } }): ShemProvider.Unavailable | undefined {
+      const found = r.kind === "actor" ? impls.get(r.definition.name)?.definition : this.localFunction(r.definition.name)?.definition
+      if (!found) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" })
+      if (fingerprint(found as never) !== fingerprint(r.definition as never)) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" })
+      return undefined
+    }
+    private provider: Provider | undefined
+    /** The provider Effect code in this object's functions sees (ticket 17): the whole client API, as on memory. Actors
+     *  are reached as the Worker reaches them (decision 402: a creation is an `init` to a new object, a call opens its
+     *  invocation in the actor's object and reads its answers there, a submission is kept there); a call one of them
+     *  lost mid-answer (its object evicted) runs the function call again, with its key (`CurrentRun`). A function is
+     *  called here, through the implementation the `functions` Layer built or registered. A function's `triggerAt` is
+     *  kept in this object (ticket 14). Hosting actors stays the Worker's (`host`'s `actors`): every actor type lives in
+     *  its one namespace, so a function cannot host one. */
     private fnProvider(): Provider {
-      const unsupported = (what: string) => Effect.die(new Error(`a function running on Cloudflare cannot ${what} through the provider (only Fn.client(F).triggerAt is kept by it)`))
-      return {
-        platform: "cloudflare",
-        host: () => unsupported("host actors"),
-        register: () => unsupported("register functions"),
-        start: () => unsupported("create or start actors"),
-        client: () => (() => unsupported("call actors")) as never,
-        call: (name) => unsupported(`call ${name}`) as never,
-        registry: unsupported("list what is hosted"),
-        resolve: () => Effect.void,
-        submit: () => unsupported("submit invocations"),
-        attach: () => unsupported("attach to invocations"),
-        trigger: () => unsupported("trigger actor methods"),
+      if (this.provider) return this.provider
+      const actors = workerProvider(this.env, true)
+      const p: Provider = {
+        ...actors,
+        host: (impl) => Effect.die(new Error(`a function running on Cloudflare cannot host ${impl.definition.name}: list it in host's actors`)),
+        register: (f) => Effect.sync(() => { this.registered.set(f.definition.name, f) }),
+        call: (name, argument) => {
+          const f = this.localFunction(name)
+          return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is registered`)) as never
+        },
+        // (what is registered and hosted, as memory lists it)
+        registry: Effect.sync(() => makeRegistry(p, [...this.registered.values()], [...impls.values()].map((a) => a.definition))),
+        // (an actor: hosted in this Worker; a function: checked once the functions Layer is built, since the
+        // implementation may be built after the code that names it)
+        resolve: (r) => Effect.suspend(() => {
+          if (r.kind === "function" && this.pendingResolves !== undefined) { this.pendingResolves.push({ name: r.definition.name, definition: r.definition }); return Effect.void }
+          const refused = this.resolution(r)
+          return refused ? Effect.fail(refused) : Effect.void
+        }),
         triggerFunction: (f, argument, at, key) => Effect.promise(() => this.fnTrigger(f, argument, at, key)),
         implemented: (f) => { this.implementations.set(f.definition.name, f) }
       }
+      this.provider = p
+      return p
     }
     private context: Promise<Context.Context<never>> | undefined
     /** The function implementations, built once per object (stateful
      *  services, such as a budget, keep their state between calls). */
     private functionContext(): Promise<Context.Context<never>> {
-      // (built over this object's provider, which keeps a function's triggerAt here, ticket 14)
+      // (built over this object's provider, which keeps a function's triggerAt here, ticket 14, and offers the whole
+      // client API, ticket 17)
+      if (this.context === undefined) this.pendingResolves = []
       this.context ??= (Effect.runPromise(Effect.flatMap(Scope.make(), (scope) => Layer.buildWithScope(Layer.provide(functions, Layer.succeed(ShemProvider.ShemProvider, this.fnProvider())), scope))) as Promise<Context.Context<never>>)
-        .then((ctx) => { const other = otherFunctions(options.actors as never, ctx); for (const m of other.values()) console.error(m); refusedNames = new Set(other.keys()); return ctx })
+        .then((ctx) => {
+          // (the functions it named as implemented elsewhere, now that all are built: one not here fails the Layer, as
+          // `ShemProvider.remote` fails it on memory)
+          const pending = this.pendingResolves ?? []
+          this.pendingResolves = undefined
+          for (const r of pending) { const refused = this.resolution({ kind: "function", definition: r.definition as { readonly name: string } }); if (refused) throw refused }
+          const other = otherFunctions(options.actors as never, ctx); for (const m of other.values()) console.error(m); refusedNames = new Set(other.keys()); return ctx
+        })
       return this.context
     }
     /** An external call (its argument is the method's encoded JSON, as on
@@ -1022,6 +1099,22 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         cancel: forget
       }), { headers: { "content-type": "application/x-ndjson" } })
     }
+    /** A call triggered at a time (`triggerAt`, from a function's implementation or the Worker): kept as a timer of this
+     *  object, whose alarm delivers it to the actor (after an eviction or a restart too), with its key, as an actor's
+     *  own timers are (ticket 17). Refused, as an async `call` is, for a created id never created. */
+    private async triggerAt(name: string, method: string, argument: unknown, idempotencyKey: string | undefined, at: number): Promise<boolean> {
+      if (!(await this.exists(name))) return false
+      const [actor, ...rest] = name.split("/")
+      const m = methodOf(impls.get(actor!)!.definition, method)
+      const wire: Wire = { t: "invoke", handle: `ext-${Idempotency.fresh()}`, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" } }
+      this.named ??= name
+      await this.serial(async () => {
+        // (the object's name stored with it: an alarm waking the object evicted delivers it here, under that name)
+        if ((await this.readName()) === undefined) { const entries: Record<string, unknown> = {}; storeName(entries, name); await this.commit(entries) }
+        await this.schedule({ kind: "actor", actor: actor!, key: rest.join("/") }, wire, at)
+      })
+      return true
+    }
     /** An invocation a caller outside interrupts (a call it awaits, or a submitted one not yet ended): its actor is sent
      *  the end, as a caller going away sends it. */
     private async interrupt(name: string, handle: string): Promise<void> { 
@@ -1040,18 +1133,43 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
    * other provider. A creation is an `init` to a new object; a call opens its invocation in the actor's object
    * (`/call`, the Worker choosing its handle) and reads its answers there, sending what the caller sends it (`/feed`)
    * and its interruption (`/interrupt`); a submission is kept in the actor's object (`/submit`) and re-attached there
-   * (`/attach`).
+   * (`/attach`); a trigger at a time is a timer in the actor's object (`/triggerAt`).
+   *
+   * `inRun`: the provider of a function object's implementations (ticket 17). An operation whose object is lost
+   * mid-answer (the fetch fails, or its answer is cut off before its end) then runs the function call again
+   * (`CurrentRun`), rather than answering interruption, as the Worker answers its caller outside.
    */
-  const workerProvider = (env: Env): Provider => {
+  const workerProvider = (env: Env, inRun = false): Provider => {
     const post = (name: string, path: string, body: unknown, signal?: AbortSignal) =>
       env.SHEM.get(env.SHEM.idFromName(name)).fetch(`https://shem${path}`, { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) })
     const nameOf = (id: { readonly actor: string; readonly key: string }) => `${id.actor}/${id.key}`
     const flows = (m: { readonly schemas: { readonly emits: Schema.Top; readonly receives: Schema.Top } }) => m.schemas.emits.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
     /** An argument as the wire carries it (encoded), or nothing for one that takes or leaves out none. */
     const encoded = (schema: Schema.Top, argument: unknown) => takesNothingOf(schema) || (argument === undefined && mayBeLeftOut(schema)) ? undefined : toJson(schema, argument)
+    /** The function call running this operation, if any (in a function object). */
+    const run: Effect.Effect<Option.Option<{ readonly lost: () => void }>> = inRun ? Effect.serviceOption(CurrentRun) : Effect.succeed(Option.none())
+    /** A call (an Effect or a Channel) made with what runs it known. */
+    const withRun = (streams: boolean, make: (lost: (() => void) | undefined) => unknown): never =>
+      (streams ? Ch.unwrap(Effect.map(run, (r) => make(Option.getOrUndefined(r)?.lost) as Ch.Channel<unknown, unknown, unknown, unknown, unknown, unknown>))
+        : Effect.flatMap(run, (r) => make(Option.getOrUndefined(r)?.lost) as Effect.Effect<unknown, unknown>)) as never
+    /** A request to objects: its failure a defect, or, within a function call, a lost object (no answer at all): the
+     *  call runs again. */
+    const request = <A>(f: () => Promise<A>): Effect.Effect<A> => Effect.flatMap(run, (r) => Effect.callback<A>((resume) => {
+      f().then((a) => resume(Effect.succeed(a)), (e) => {
+        if (Option.isSome(r) && e instanceof LostObject) r.value.lost()   // (this run is interrupted; nothing more)
+        else resume(Effect.die(e instanceof LostObject ? e.reason : e))
+      })
+    }))
+    /** A fetch whose failure (no answer at all) is a lost object. */
+    const reach = async (name: string, path: string, body: unknown): Promise<Response> => {
+      // (an exception the object itself threw comes back marked remote, and is no loss, unless it says to retry: a reset)
+      try { return await post(name, path, body) } catch (e) { throw lostOrNot(e) }
+    }
     /** An invocation in the actor's object `name`, under `handle`: `open` asks for its answers (NDJSON: elements, then
-     *  the end, encoded), decoded through the method's Schemas; what the caller sends it goes in order once it is open. */
-    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined) => Promise<Response>): InvocationPort => {
+     *  the end, encoded), decoded through the method's Schemas; what the caller sends it goes in order once it is open.
+     *  `lost`: what to do when the object is lost before the end (no answer, or one cut off); without it, the call
+     *  ends interrupted. */
+    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined) => Promise<Response>, lost?: () => void): InvocationPort => {
       const m = methodOf(d, method)
       const controller = new AbortController()
       let opened: Promise<unknown> = Promise.resolve()
@@ -1066,15 +1184,20 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             try { mapped = mapExit(exit, m.schemas, fromJson) } catch (e) { console.error(`the end of ${method} does not decode: ${String(e)}`); mapped = INTERRUPT }
             events.end(mapped)
           }
+          // (lost before its end, not interrupted by its caller: the function call running it runs again)
+          const cut = () => { if (lost && !controller.signal.aborted && !ended) { ended = true; lost() } else end(INTERRUPT) }
           const answer = open(controller.signal, key)
           opened = answer.catch(() => undefined)
           void (async () => {
-            const r = await answer
+            let r: Response
+            try { r = await answer } catch (e) { return lostOrNot(e) instanceof LostObject ? cut() : end(INTERRUPT) }
             if (r.status !== 200 || !r.body) { console.error(`${name} answered ${r.status} to ${method}: ${await r.text()}`); return end(INTERRUPT) }
             const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
             let rest = ""
             for (;;) {
-              const { done, value } = await reader.read()
+              let chunk: ReadableStreamReadResult<string>
+              try { chunk = await reader.read() } catch { return cut() }
+              const { done, value } = chunk
               const lines = (rest + (value ?? "")).split("\n")
               rest = done ? "" : lines.pop() ?? ""
               for (const l of lines) {
@@ -1086,7 +1209,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                   if (!ended) events.element(v)
                 } else return end(o)
               }
-              if (done) return end(INTERRUPT)   // (an answer cut off before its end)
+              if (done) return cut()   // (an answer cut off before its end)
             }
           })().catch(() => end(INTERRUPT))
         },
@@ -1108,47 +1231,58 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       host: () => unsupported("host actors from a request"),
       register: () => unsupported("register functions"),
       // a creation: an init to a new object (recorded there before its start is tried, as a created actor's is)
-      start: (actor, how) => Effect.promise(async () => {
+      start: (actor, how) => request(async () => {
         if (!("create" in how)) {
-          if (!(await (await post(nameOf(how.id), "/exists", { name: nameOf(how.id) })).json() as boolean)) throw new Error(`no actor ${nameOf(how.id)}`)
+          if (!(await (await reach(nameOf(how.id), "/exists", { name: nameOf(how.id) })).json() as boolean)) throw new Error(`no actor ${nameOf(how.id)}`)
           return how.id
         }
         const ctor = (how.definition ?? impls.get(actor)!.definition).constructorSchema
         const id = { actor, key: `create:${Idempotency.fresh()}` } as ActorId<string>
-        const r = await post(nameOf(id), "/create", { name: nameOf(id), argument: toJson(ctor, how.create) })
+        const r = await reach(nameOf(id), "/create", { name: nameOf(id), argument: toJson(ctor, how.create) })
         if (!r.ok) throw new Error(`${nameOf(id)} refused its creation: ${r.status}`)
         return id
-      }).pipe(Effect.orDie),
+      }),
       client: (d, id) => ((message: { readonly _tag: string; readonly argument: unknown }) => {
         const m = methodOf(d, message._tag)
         const name = nameOf(id)
-        const handle = `ext-${Idempotency.fresh()}`
-        const p = port(d, message._tag, name, handle, (signal, key) =>
-          post(name, "/call", { name, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key, handle }, signal))
-        return flows(m) ? channelCall(p) : effectCall(p)
+        return withRun(flows(m), (lost) => {
+          const handle = `ext-${Idempotency.fresh()}`
+          const p = port(d, message._tag, name, handle, (signal, key) =>
+            post(name, "/call", { name, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key, handle }, signal), lost)
+          return flows(m) ? channelCall(p) : effectCall(p)
+        })
       }) as never,
       call: (name) => unsupported(`call the function ${name} (functions are not served)`) as never,
       registry: unsupported("list what it serves"),
       resolve: () => Effect.void,
-      submit: (d, id, message, key) => Effect.promise(async () => {
+      submit: (d, id, message, key) => request(async () => {
         const name = nameOf(id)
-        const r = await post(name, "/submit", { name, method: message._tag, argument: encoded(methodOf(d, message._tag).schemas.argument, message.argument), key })
+        const r = await reach(name, "/submit", { name, method: message._tag, argument: encoded(methodOf(d, message._tag).schemas.argument, message.argument), key })
         if (!r.ok) throw new Error(`${name} refused a submission: ${r.status}`)
         return ((await r.json()) as { handle: string }).handle
-      }).pipe(Effect.orDie),
+      }),
       attach: (d, method, handle, id) => {
         const m = methodOf(d, method)
         if (id === undefined) return flows(m) ? Ch.fromEffect(unsupported(`attach to ${handle} without its receipt's actor`)) : unsupported(`attach to ${handle} without its receipt's actor`)
         const name = nameOf(id)
-        const p = port(d, method, name, handle, (signal) => post(name, "/attach", { name, method, handle }, signal))
-        return flows(m) ? channelCall(p) : effectCall(p)
+        return withRun(flows(m), (lost) => {
+          const p = port(d, method, name, handle, (signal) => post(name, "/attach", { name, method, handle }, signal), lost)
+          return flows(m) ? channelCall(p) : effectCall(p)
+        })
       },
-      // (fire and forget: answered once its actor has the invocation, as `Prefer: respond-async`)
-      trigger: (d, id, message, at, key) => at !== undefined ? unsupported("trigger a call at a time") : Effect.promise(async () => {
+      // (fire and forget: answered once its actor has the invocation, as `Prefer: respond-async`; at a time, once its
+      // actor's object keeps it as a timer, which its alarm delivers, after an eviction too)
+      trigger: (d, id, message, at, key) => request(async () => {
         const name = nameOf(id)
-        const r = await post(name, "/call", { name, method: message._tag, argument: encoded(methodOf(d, message._tag).schemas.argument, message.argument), key, async: true })
+        const argument = encoded(methodOf(d, message._tag).schemas.argument, message.argument)
+        if (at !== undefined) {
+          const r = await reach(name, "/triggerAt", { name, method: message._tag, argument, key, at: at.getTime() })
+          if (!r.ok) throw new Error(`${name} refused a call triggered at a time: ${r.status}`)
+          return
+        }
+        const r = await reach(name, "/call", { name, method: message._tag, argument, key, async: true })
         if (r.status !== 202) throw new Error(`${name} refused a triggered call: ${r.status}`)
-      }).pipe(Effect.orDie)
+      })
     }
   }
   /** Http.handler's fetch handler over the Worker's provider, made once per environment. */

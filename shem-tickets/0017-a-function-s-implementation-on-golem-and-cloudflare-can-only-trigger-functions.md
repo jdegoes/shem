@@ -7,7 +7,7 @@ area: [provider-golem, provider-cloudflare]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391, 401, 402]
+decisions: [391, 401, 402, 403]
 resolution: null
 closed_by: null
 ---
@@ -40,3 +40,19 @@ object the provider the Worker builds over the actors' objects
 A Golem test and a Cloudflare test each have a function implementation
 call an actor, create one, call another function, and submit and attach
 a receipt; each failed before and passes.
+
+## Log
+
+- 2026-12-10: Cloudflare part fixed. A function object's provider keeps
+  `triggerFunction` and `implemented` and adds the rest of the client API:
+  it reaches the actors' objects as the Worker's provider does (decision
+  402; a call triggered at a time is a timer of the actor's object, a new
+  `/triggerAt` endpoint), calls a function named with
+  `ShemProvider.remote` through the implementation the `functions` Layer
+  built or registered (`register` keeps it; `resolve` checks actors
+  against `host`'s and functions once the Layer is built), and lists what
+  is registered and hosted. An operation whose object is lost mid-answer
+  runs the function call again, with its key. Only `host` stays refused
+  (actor types are `host`'s `actors`). `test/ticket17-implementation.mjs`
+  (T17-CF1 to CF13) failed before and passes, each answer compared with
+  memory's. Open for Golem.
