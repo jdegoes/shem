@@ -671,15 +671,15 @@ anywhere reaches actors served behind HTTP (by `Http.handler`, an Effect
 Cluster runner, the Cloudflare Worker, or the Golem app's `ShemHttp`
 router) with
 `Http.provider(url)`, a client-only provider: the ordinary client API,
-calls and streams, keys and interruption, and, behind `Http.handler`,
-an Effect Cluster runner or the Golem router, `create`, receipts and
-methods that receive (the Cloudflare Worker serves neither yet: ticket
-15). Golem's router honours keys and interruption and streams each
-element as it is emitted (it polls the call's inbox agent, and notices a
-caller gone while awaiting an answer within about three seconds); the
-Cloudflare Worker forwards keys and interruption (a caller's going away
-reaches the actor under the `enable_request_signal` compatibility flag,
-on by default from compatibility date 2026-11-17):
+calls and streams, keys and interruption, and, behind `Http.handler`, an
+Effect Cluster runner, the Cloudflare Worker (which runs `Http.handler`
+itself over its actors' objects) or the Golem router, `create`, receipts
+and methods that receive. Golem's router honours keys and interruption
+and streams each element as it is emitted (it polls the call's inbox
+agent, and notices a caller gone while awaiting an answer within about
+three seconds); the Cloudflare Worker forwards keys and interruption (a
+caller's going away reaches the actor under the `enable_request_signal`
+compatibility flag, on by default from compatibility date 2026-11-17):
 
 ```ts
 const env = ShemProvider.remote({ actors: [Counter] }).pipe(
@@ -714,6 +714,12 @@ through the function's implementation there, waiting until there is
 one, as on SQLite. A stream element that arrives after its call's
 record was collected is dropped however late it comes: the caller opens
 the record before it sends the invocation.
+On Cloudflare, a function's implementation that triggers a function at
+a time (`Fn.client(F).triggerAt`) has the call kept in its function
+object's storage, its alarm set for its time, until the call has ended
+(at least once, with its idempotency key, as on SQLite); and a submitted
+invocation's record is kept in its actor's object, written with its
+snapshots.
 
 ## Policies, timers and budgets
 

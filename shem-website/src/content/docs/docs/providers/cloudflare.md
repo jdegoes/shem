@@ -29,8 +29,10 @@ Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 | a request to another actor | a fetch to its object, sent outside the lock |
 | a timer (`Timer.Sleep`) | the object's alarm (a stored list of due wires) |
 | a function call | run in the caller's function object, answering it |
-| a call from outside | the Worker's `POST /call`, waiting in the object |
+| a call from outside | the Worker's routes, waiting in the object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
+| a receipt's record | the actor's object, with its snapshot |
+| `triggerAt` in a function | the function object's storage and alarm |
 | sends not yet gone | stored with the snapshot; an alarm sends them |
 | recovery | a function object re-runs the calls it lost |
 | function implementations | built once per function object |
@@ -54,6 +56,21 @@ A function object evicted mid-call re-runs the call from the start, from
 its alarm or when the restored caller asks again: at least once, with the
 same idempotency key. Each function object builds the `functions` Layer
 once, so a stateful service is shared by one actor's calls.
+
+A function's implementation may trigger another function at a time
+(`Fn.client(F).triggerAt`, with `F`'s implementation provided to it). The
+call is kept in the function object's storage, and its alarm set for its
+time, as SQLite keeps it in its store: it runs at its time after an
+eviction or a restart, then stays kept until it has ended, so one cut off
+mid-run runs again (at least once, with its idempotency key). While the
+object lives it runs through the implementation its caller saw (an
+intercepted one too); after, through the one the `functions` Layer builds
+under its name.
+
+```ts
+const plan = Fn.implement(Plan)(({ at, n }) =>
+  Fn.client(Note).triggerAt(new Date(at), { n })).pipe(Layer.provide(note))
+```
 
 ## Hosting
 
@@ -79,17 +96,31 @@ have a workspace.
 The Worker answers two forms:
 
 - `POST /call` with `{ actor, key, method, argument }`.
-- Shem's `Http.handler` routes, `POST /<actor>/<key>/<method>`, answered as
-  `Http.handler` answers them.
+- Shem's `Http.handler` routes, answered by `Http.handler` itself, run
+  over the actors' objects: calls (`POST /<actor>/<key>/<method>`),
+  creation (`POST /<actor>`), submission and re-attachment
+  (`.../<method>/receipts[/<handle>]`), and methods that receive, their
+  body NDJSON (`{"argument": ...}`, then `{"element": ...}` lines). See
+  [HTTP](/docs/guides/http/).
 
-So Effect code anywhere calls these actors through
-`Http.provider(workerUrl)`, and the routes answer `Prefer: respond-async`.
-Either form honors `Idempotency-Key`, answers non-POST with 405, and
-answers 400 for a body, argument or key that does not decode and 404 for
-an unknown actor, method or created actor. Functions are not served at `/fn/<name>`.
+So Effect code anywhere uses these actors through
+`Http.provider(workerUrl)` with the whole client API: calls and streams,
+`Actor.create`, `.submit` and `Invocation.attach`, and calls that
+receive. The routes answer `Prefer: respond-async`. Either form honors
+`Idempotency-Key`, answers non-POST with 405, and answers 400 for a body,
+argument or key that does not decode and 404 for an unknown actor, method
+or created actor. `POST /call` refuses a method that receives (one JSON
+request cannot carry its elements). Functions are not served at
+`/fn/<name>`.
+
+A submitted invocation's record (its elements and its end) is kept in its
+actor's object, written with the snapshot that applies the invocation and
+with each one that answers it, so a receipt outlives an eviction; a
+re-attachment reads what is kept, then hears the rest.
 
 A caller that cancels the body or aborts the request interrupts the
-invocation, on both forms, for methods that answer once and streaming ones.
+invocation, on both forms, for methods that answer once and streaming ones,
+and a re-attached caller its submitted invocation.
 The runtime delivers the abort under the `enable_request_signal`
 compatibility flag, on by default from compatibility date 2026-11-17: the
 Worker's request signal fires when its client disconnects, and the

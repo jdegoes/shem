@@ -1,7 +1,7 @@
 // Property suite: per-actor consistency on the Cloudflare provider, under Miniflare (the Cloudflare half of
 // code/shem/test/properties/consistency.ts; pass 109, decision 293). Many messages in flight to one actor (a Durable
 // Object), by every kind Effect code reaches it with through `Http.provider` over the Worker (call, trigger, triggerAt
-// past, now and ahead; `submit` has no receipts over HTTP, and is sent as a call) and every kind a handler has (a
+// past, now and ahead; `submit`, then re-attached: the Worker keeps receipts since ticket 15) and every kind a handler has (a
 // request, a triggered request, a timer, a stream's element, a function's answer), from one sender, k senders, the
 // actor itself, or mixed, on a one-turn method, a multi-turn invocation, a turn that throws, or a turn whose commit the
 // storage refuses; with Miniflare restarted over its persisted storage while messages are in flight, or the object
@@ -20,7 +20,7 @@ import { join } from "node:path"
 import { inspect } from "node:util"
 import { buildWorker } from "./consistency-worker.mjs"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
-import { Actor, Call, Fn, Http, Method, Mode, ShemProvider, Timer } from "shem"
+import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, judge, KINDS, makeConsistency, TURNS } from "shem/test-properties/consistency"
 // (Effect code reaches the Worker through Http.provider: its triggers and calls triggered at a time are sent from this process, not
 // durably, its guide says, so a restart may lose one)
@@ -55,7 +55,7 @@ const onWorker = (where, c) => quiet(async () => {
   // (a restart: what the first Miniflare refused is read first; the next one refuses nothing more, and evicts nothing)
   const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0" }) })
   try {
-    const o = await Effect.runPromise(drive({ Effect, Exit, Fiber, Actor, Cons, Relay, inCtx, settle: 6000, ...(where === "Cloudflare restarted" ? { restart, restartWithin: 30 } : {}) }, c, r, faults))
+    const o = await Effect.runPromise(drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, settle: 6000, ...(where === "Cloudflare restarted" ? { restart, restartWithin: 30 } : {}) }, c, r, faults))
     await readFaults()
     fired.refusals += faults.refused.length
     if (where === "Cloudflare restarted") fired.restarts++
@@ -91,7 +91,7 @@ try {
     const bad = []
     for (const row of rows) {
       cov.saw(row)
-      const c = caseOf(r, { kind: row.kind, concurrency: row.concurrency, turn: row.turn }, (k) => k !== "submit", fast ? 4 : 6)
+      const c = caseOf(r, { kind: row.kind, concurrency: row.concurrency, turn: row.turn }, () => true, fast ? 4 : 6)
       const why = await check(row.where, c)
       if (why !== undefined) bad.push(`${why}\n    case: ${showCase(row.where, c)}`)
     }

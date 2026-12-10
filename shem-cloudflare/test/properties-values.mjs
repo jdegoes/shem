@@ -2,7 +2,7 @@
 // code/shem/test/properties/values.ts, pass 109): every shape of Shem's value catalog at every position Effect code
 // reaches through `Http.provider` over the Worker (argument and result, error, elements, constructor, state, a triggered
 // request's argument between two Durable Objects), also with Miniflare restarted over its storage before what the actor
-// keeps is read back. A receiving method and a receipt are not offered over HTTP: refused, saying so. The value sent
+// keeps is read back; a receiving method's elements and a receipt's answer too (ticket 15). The value sent
 // arrives (`toJson` equality), or is refused cleanly (an unregistered symbol, before it is sent); never garbled. The
 // catalog, the actors and the probe are Shem's own (`shem/test-properties/values`).
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_FAST=1 (each shape once: `npm test`).
@@ -14,7 +14,7 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 import { Effect, Exit, Layer, Logger, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Call, Http, Method, Mode, ShemProvider } from "shem"
+import { Actor, Call, Http, Invocation, Method, Mode, ShemProvider } from "shem"
 import { toJson } from "shem/provider"
 import { agrees, makeValueActors, POSITIONS, probe, shapeOf, SHAPES } from "shem/test-properties/values"
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
@@ -37,7 +37,6 @@ export default hosted.worker
 })
 const make = (persist) => new Miniflare({ modules: true, scriptPath: workerOut, modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"], durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist })
 const PATHS = ["Cloudflare", "Cloudflare restarted"]
-const unoffered = (position) => position === "receives" || position === "receipt"
 const quiet = async (f) => {
   const saved = { log: console.log, error: console.error, warn: console.warn }
   console.log = () => {}; console.error = () => {}; console.warn = () => {}
@@ -58,7 +57,7 @@ const check = (shape, position, path) => quiet(async () => {
       const mustRefuse = (refused ?? []).includes(value)
       const other = values.find((x) => !eq(x, value)) ?? values[0]
       const r = `fv${++runs}`
-      const seen = await Effect.runPromise(probe({ Effect, Exit, Ch, Actor }, defs, position, value, other, r, inCtx, eq))
+      const seen = await Effect.runPromise(probe({ Effect, Exit, Ch, Actor, Invocation }, defs, position, value, other, r, inCtx, eq))
       let after
       if (path === "Cloudflare restarted" && ["state", "make", "triggered argument"].includes(position) && seen.t === "got") {
         await mf.dispose(); mf = make(persist)
@@ -69,8 +68,7 @@ const check = (shape, position, path) => quiet(async () => {
       for (const [what, p] of [["", seen], [" (read back after the restart)", after]]) {
         if (p === undefined) continue
         if (p.t === "garbled") return `${shape} ${show(value)} at ${position}${what}: ${p.why}`
-        if (p.t === "refused" && !unoffered(position)) return `${shape} ${show(value)} at ${position}${what} was refused, though its Schema carries it: ${p.why}`
-        if (p.t === "got" && unoffered(position)) return `${position} is not offered over HTTP, yet it answered ${show(p.value)}`
+        if (p.t === "refused") return `${shape} ${show(value)} at ${position}${what} was refused, though its Schema carries it: ${p.why}`
         if (p.t === "got" && !eq(value, p.value)) return `${shape} ${show(value)} at ${position}${what} arrived as ${show(p.value)}`
       }
     }

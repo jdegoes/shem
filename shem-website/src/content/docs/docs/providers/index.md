@@ -75,14 +75,14 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
 
 It offers the whole client API: calls and streams, idempotency keys and
 interruption, `create`, receipts and methods that receive (see
-[HTTP](/docs/guides/http/)). Behind Cloudflare's Worker, only calls and
-streams for now (a bug: see
+[HTTP](/docs/guides/http/)), and each of those servers serves all of it,
+except that Golem's router has no function routes (see
 [What differs](#what-differs-between-providers)).
 
 | Behind | Keys, interruption | Stream elements | Create, receipts, receiving |
 | --- | --- | --- | --- |
 | `Http.handler`, Cluster | reach the actor | as they are yielded | served |
-| Cloudflare Worker | reach the actor | each, then the end | not yet |
+| Cloudflare Worker | reach the actor | each, then the end | served |
 | Golem's router | reach the actor | as they are yielded | served |
 
 ## What differs between providers
@@ -116,20 +116,20 @@ what you get.
 
 **Known bugs** (being fixed, each a ticket):
 
-- On Cloudflare, a function's `triggerAt` runs in the caller's process
-  and is not kept [#14][t14].
-- Cloudflare's Worker serves no creation, receipts or methods that
-  receive [#15][t15].
-- On Golem, a function's implementation can only trigger functions; its
-  other calls fail [#17][t17]. Golem's router serves no function routes
-  [#18][t18], and answers 409 for another component's actors and for an
+- On Golem and Cloudflare, a function's implementation can only trigger
+  functions; its other calls fail [#17][t17]. Golem's router serves no function
+  routes [#18][t18], and answers 409 for another component's actors and for an
   id never created, where `Http.handler` answers 404 or 400 [#19][t19].
+- Re-attaching a receipt whose attach was interrupted waits for ever
+  [#20][t20].
+- Through `Http.provider`, a function's `triggerAt` runs in the caller's
+  process [#21][t21].
 
-[t14]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0014-a-function-s-triggerat-is-not-durable-on-cluster-cloudflare-and-golem.md
-[t15]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0015-cloudflare-and-golem-routers-serve-no-creation-receipts-or-receiving.md
-[t17]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0017-golem-a-function-s-implementation-has-only-triggerfunction-as-its-provider.md
+[t17]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0017-a-function-s-implementation-on-golem-and-cloudflare-can-only-trigger-functions.md
 [t18]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0018-golem-s-router-serves-no-function-routes.md
 [t19]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0019-golem-s-router-answers-409-where-http-handler-answers-404-or-400.md
+[t20]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0020-re-attaching-a-receipt-whose-attach-was-interrupted-waits-for-ever.md
+[t21]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0021-through-http-provider-a-function-s-triggerat-runs-in-the-caller.md
 
 ## Choosing
 

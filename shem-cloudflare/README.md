@@ -13,8 +13,10 @@ Miniflare (workerd, locally).
 | a request to another actor | a fetch to its object, sent outside the lock |
 | a timer (`Timer.Sleep`) | the object's alarm (a stored list of due wires) |
 | a function call | run in the caller's function object, answering it |
-| a call from outside | the Worker's `POST /call`, waiting in the object |
+| a call from outside | the Worker's routes, waiting in the object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
+| a receipt's record | the actor's object, with its snapshot |
+| `triggerAt` in a function | the function object's storage and alarm |
 | sends not yet gone | stored with the snapshot; an alarm sends them |
 | recovery | a function object re-runs the calls it lost |
 | function implementations | built once per function object |
@@ -76,10 +78,21 @@ actor id's key (`arg:<argument as JSON>`, respelled canonically), the
 argument the method's argument as JSON. It answers like Shem's
 `Http.handler`: 400 for a body or argument that does not decode or a key
 that does not match the constructor, 404 for an unknown actor, method or
-created actor. It also serves Shem's `Http.handler` routes
-(`POST /<actor>/<key>/<method>`, answered as `Http.handler` answers), so
-Effect code anywhere calls these actors with Shem's client API through
-`Http.provider(workerUrl)` (CF9). Either form honours `Idempotency-Key`,
+created actor (and refuses a method that receives: one JSON request
+cannot carry its elements). Every other request goes to Shem's
+`Http.handler` itself, run over the actors' objects (ticket 15): calls
+(`POST /<actor>/<key>/<method>`), creation (`POST /<actor>`), submission
+and re-attachment (`.../<method>/receipts[/<handle>]`), and methods that
+receive (NDJSON bodies), so Effect code anywhere uses these actors with
+Shem's whole client API through `Http.provider(workerUrl)` (CF9,
+`test/ticket15-http.mjs`). The Worker's provider for it creates an actor
+with an `init` to a new object, opens a call in the actor's object
+(`/call`, under a handle the Worker picks) and sends it the elements its
+caller sends (`/feed`) and its interruption (`/interrupt`), and keeps a
+submission in the actor's object (`/submit`), its record (elements and
+end) written with the snapshot that applies it and with each that
+answers it, so a receipt outlives an eviction; `/attach` reads what is
+kept, then hears the rest. Either form honours `Idempotency-Key`,
 answers non-POST with 405 and an argument for a method without one with
 400 (CF10), and interrupts the invocation when its caller cancels the
 body or aborts the request. The runtime delivers the abort under the
@@ -105,4 +118,12 @@ whose files are the workspace object's storage; a Worker has no shell).
 `test/ticket9-functions.mjs` check that a caller's going away interrupts
 its invocation, that an object evicted with sends still to go sends them
 without another wire, and that a long function call completes, run once,
-after its caller's object is evicted.
+after its caller's object is evicted. `test/ticket14-trigger-at.mjs`
+checks that a function's `triggerAt` made by a function's implementation
+(Effect code in a function object) is kept there, its alarm set for its
+time: it runs once, with its key, after its object is evicted or the
+runtime restarts, and again if an eviction cuts it off mid-run (ticket
+14). The function object builds its `functions` Layer over a provider
+offering `triggerFunction` for this (and nothing else).
+`test/ticket15-http.mjs` runs `shem/test/http-receipts.ts`'s checks
+against the Worker, by hand and through `Http.provider`.

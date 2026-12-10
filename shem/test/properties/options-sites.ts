@@ -362,6 +362,7 @@ const bundle = (dir: string, p: "cloudflare" | "cluster"): string | undefined =>
   const out = join(dir, `${p}.mjs`)
   const r = spawnSync(esbuild, [join(code, `shem-${p}/src/shem-${p}.ts`), "--bundle", "--format=esm", "--platform=node", "--target=es2022", `--outfile=${out}`,
     `--alias:shem=${join(built, "index.js")}`, `--alias:shem/provider=${join(built, "Provider.js")}`, `--alias:shem/internal/function=${join(built, "internal/function.js")}`, `--alias:shem/internal/options=${join(built, "internal/options.js")}`,
+    `--alias:shem/internal/forms=${join(built, "internal/forms.js")}`, `--alias:shem/internal/launch=${join(built, "internal/launch.js")}`,
     `--alias:shem/meta=${join(built, "Meta.js")}`, `--alias:cloudflare:workers=${stub}`, "--external:effect", "--external:effect/*", `--external:${built}/*`, "--external:@effect/*", "--log-level=error"], { encoding: "utf8" })
   return r.status === 0 ? pathToFileURL(out).href : undefined
 }

@@ -1,15 +1,15 @@
 ---
 id: 15
 title: "Cloudflare's Worker and Golem's router serve no creation, receipts or receiving methods"
-state: open
+state: closed
 kind: bug
 area: [http, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391, 401]
-resolution: null
-closed_by: null
+decisions: [391, 401, 402]
+resolution: fixed
+closed_by: 8df2a7c, 64caecf
 ---
 
 ## Problem
@@ -66,3 +66,15 @@ a method that receives through `Http.provider`; the line in the website's
   checks against the router, by hand and through `Http.provider` (all
   but `/fn/`, which the router does not serve), and the interruption;
   all failed before (404 on creation) and pass. The Worker remains.
+- 2026-12-10: Cloudflare fixed. The Worker now sends every request but
+  `POST /call` to `Http.handler` itself, run over a provider of the
+  Worker's own whose members reach the actors' objects: `start` (an
+  `init` to a new `create:` object, or `/exists`), `client` (`/call`
+  under a handle the Worker picks, `/feed` for what the caller sends,
+  `/interrupt`), `trigger` (`/call`, async), `submit` (`/submit`) and
+  `attach` (`/attach`). A submission's record (`rcpt:`, its elements
+  under `rel:`) is written with the snapshot that applies it and with
+  each snapshot that answers it, so it outlives an eviction.
+  `test/ticket15-http.mjs` (Miniflare) runs `http-receipts.ts`'s checks
+  against the Worker, fails before and passes after. Every
+  router now serves the whole client API.

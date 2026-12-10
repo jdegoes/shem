@@ -2,7 +2,8 @@
 // on both of the Worker's routes (`POST /call` and `POST /<actor>/<key>/<method>`), for a method that answers once and
 // for a streaming one.
 //
-// How the abort travels: the Worker passes its request's signal to its fetch of the actor's object; the object's
+// How the abort travels: on `POST /call` the Worker passes its request's signal to its fetch of the actor's object (on
+// the Http.handler routes, Http.handler interrupts the call, and the Worker's provider aborts that fetch); the object's
 // `call` listens to its own request's signal and, when it aborts, ends the invocation (`goneAway`). The runtime aborts
 // an object's request signal when the Worker aborts that fetch, or cancels its body, only under the
 // `enable_request_signal` compatibility flag (without it, workerd never aborts it: checked below, ADV4-CF0). A
@@ -62,7 +63,9 @@ export default {
         setTimeout(() => ac.abort(), 300)
         const r = await begun
         await r.text()
-        return new Response("answered")
+        // (Http.handler, which serves the Worker's routes since ticket 15, answers a call whose caller went away 409,
+        // interrupted, as on every provider, where the old route's fetch of the object rejected)
+        return new Response(r.status === 409 ? "aborted" : "answered")
       }
       const r = await begun
       const reader = r.body.getReader()

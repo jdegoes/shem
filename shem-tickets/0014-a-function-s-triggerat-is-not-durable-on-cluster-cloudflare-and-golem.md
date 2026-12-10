@@ -1,15 +1,15 @@
 ---
 id: 14
 title: "A function's triggerAt is not durable on Cluster, Cloudflare and Golem"
-state: open
+state: closed
 kind: bug
 area: [core, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391, 400, 401]
-resolution: null
-closed_by: null
+decisions: [391, 400, 401, 402]
+resolution: fixed
+closed_by: 7769115, 8df2a7c, 64caecf
 ---
 
 ## Problem
@@ -70,3 +70,15 @@ providers" is removed.
   with its key) both failed before (the first never ran; the second ran
   in its caller's agent and stopped at the crash) and pass. Cloudflare
   remains.
+- 2026-12-10: Cloudflare fixed. Effect code runs on Cloudflare inside a
+  function object (a function's implementation), whose `functions` Layer
+  was built with no provider, so `Fn.client(F).triggerAt` slept in that
+  object's memory. The Layer is now built over a provider of the object's
+  own offering `triggerFunction` (and `implemented`): the call is stored
+  in the object (`ftrig:`) with its time and the alarm set for it; when
+  due the alarm makes it a kept call (`fcall:`), run until it has ended,
+  re-run by the watchdog if an eviction cuts it off (same key), through
+  the caller's implementation while the object lives, else the one built
+  under its name; with none, it is held. `test/ticket14-trigger-at.mjs`
+  (Miniflare) fails before and passes after: eviction before its time,
+  eviction mid-run, a full restart. Every provider now keeps it.
