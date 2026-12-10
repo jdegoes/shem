@@ -124,7 +124,11 @@ const Counter = Actor.define("counter", {     // an actor definition
 - **Mode**: What a machine is now, declared in its `modes`: a Schema (it
   holds data), a definition (it is a call), or `Mode.make(…)` (it has
   behavior). At most one is active; `enter` switches to one, ending the
-  one before.
+  one before and interrupting its calls. The actor reads it as
+  `mode`, `{ mode, state, handle }`.
+- **Next**: A machine's table of default moves between modes: for each
+  mode that ends, the mode it moves to when it succeeds, by name or by
+  the result's `_tag`.
 - **One-turn method**: A method handled in a single turn. Its invocation
   ends there, unless the method parks it.
 - **Outcome**: How an invocation the actor serves ended, as `on.ended`
@@ -139,7 +143,8 @@ const Counter = Actor.define("counter", {     // an actor definition
 - **Policy**: Timeouts and `Schedule`-based retries on calls and function
   implementations.
 - **Provided**: What a call or mode may use from its ancestors, by name:
-  its handlers' `provided` field.
+  its handlers' `provided` field, declared by Schema in its `uses` and
+  given by an ancestor's `provides`.
 - **Provider**: The platform under the hosts: memory, SQLite, Effect Cluster,
   Golem or Cloudflare. It hosts local implementations and routes the rest.
 

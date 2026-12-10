@@ -158,7 +158,11 @@ each a **machine**, written as one record:
 - `state`: what it remembers. Without one, it holds its argument.
 - `calls`: what it calls, typed references it requests later
   (`Call.one`, `Call.many`, `Call.linked`).
-- `modes`: the modes it can be in, one at a time or none.
+- `modes`: the modes it can be in, one at a time or none; `next`, the
+  mode each moves to when it ends.
+- `uses` (not an actor's) and `provides`: what it reads from its
+  ancestors (by Schema),
+  and what it gives its descendants.
 - `on`: what happens to it, in dual pairs: `start` and `stop`, `request`
   and `response`, `emit` and `emitted`, `send` and `received`.
 
@@ -952,7 +956,8 @@ method's `argument` is its own (the method's), and `caller` its
 invocation's handle.
 
 The context also has `state`, `calls` (handles of my open calls),
-`mode` (my current mode's `{ mode, handle }`, or undefined), `serving`
+`mode` (my current mode's `{ mode, state, handle }`, or undefined;
+`state` is read-only, and absent for a mode that is a call), `serving`
 (actor: handles of my open invocations, by method), `caller` (a method's
 machine: my handle on the caller), `callee` (a handled call: my handle on
 the callee), `provided` (what my ancestors provide), `self` (my actor's
@@ -973,7 +978,7 @@ before using it.
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
-| `enter(mode, argument, to?)` | switch to a mode |
+| `enter(mode, argument?, to?)` | switch to a mode (none if it takes none) |
 | `emitFor(h, v)` | emit an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
 | `interrupt(h)` | interrupt one I made (it goes: no `response`) or serve |
@@ -1008,24 +1013,27 @@ with its callee unless it ends first.
 
 A machine's `modes` are what it is, not what it calls: exactly one
 active at a time, or none, switched with `enter`. A mode is a Schema (a
-mode that holds data), a function's or method's definition (a mode that
+mode that holds data; `Schema.Void` for one that holds nothing, entered
+as `enter("idle")`), a function's or method's definition (a mode that
 is a call: entering starts it, leaving interrupts it), or
-`Mode.make({ argument, result, emit, state, calls, modes, on })`, a mode
-with behavior of its own. A mode's response and elements arrive at
-`on.response.<mode>` and `on.emitted.<mode>`; a mode and a call may not
-share a name:
+`Mode.make({ argument, result, emit, state, calls, modes, next, uses, on })`,
+a mode with behavior and calls of its own. Leaving a mode interrupts
+its calls, so they never answer after it. A mode's response and elements
+arrive at `on.response.<mode>` and `on.emitted.<mode>`; a mode and a
+call may not share a name:
 
 ```ts
 const desk = Actor.implement(Desk)({
   state: Schema.Struct({ log: Schema.Array(Schema.String) }),
   modes: {
-    idle: Schema.Null,
+    idle: Schema.Void,
     reviewing: Review,
     counting: Mode.make({ argument: Schema.Number, result: Schema.Number,
       on: { start: ({ argument, succeed }) => [succeed(argument * 2)] } })
   },
+  next: { counting: "idle" },                      // counting ends: idle
   on: {
-    start: ({ enter }) => ({ state: { log: [] }, do: [enter("idle", null)] }),
+    start: ({ enter }) => ({ state: { log: [] }, do: [enter("idle")] }),
     response: {
       reviewing: ({ state, response, enter }) => ({
         state: { log: [...state.log,
@@ -1036,10 +1044,36 @@ const desk = Actor.implement(Desk)({
   },
   methods: {
     submit: ({ argument, enter }) => [enter("reviewing", { doc: argument.doc })],
-    status: ({ mode, succeed }) => [succeed(mode?.mode ?? "none")]
+    status: ({ mode, succeed }) => [succeed(mode?.mode === "counting"
+      ? `counting ${mode.state}` : mode?.mode ?? "none")]
   }
 })
 ```
+
+- **Moving.** A mode cannot move its parent: it ends, and the parent's
+  `on.response.<mode>` decides. `next` writes the usual moves in one
+  place: `next: { awaiting: "thinking" }` enters `thinking` with the
+  result; `next: { thinking: { answer: "idle", tool: "awaiting" } }`
+  reads the result's `_tag` and enters that mode with its other fields.
+  A mode that takes nothing is entered with nothing. `next` applies
+  after `on.response.<mode>`, unless that handler entered a mode; a
+  failure, an interruption or an unnamed tag moves nowhere. The types
+  offer only modes whose argument takes what is passed.
+- **Reading the actor.** A mode reads its actor's state through
+  `provides` (the actor's, a function of its context) and `uses` (the
+  mode's, the Schemas of what it reads), as the state is at each of the
+  mode's turns: steering added while a step runs is read when it
+  answers. A mode never writes its actor's state; it hands values back
+  with `emit` and `succeed`.
+- **Reading the mode.** `mode.state` is the current mode's state (what a
+  Schema mode holds, a `Mode.make`'s state, or its argument if it
+  declares none), narrowed by `mode.mode`.
+- **Calling from a mode.** A mode requests only its own calls. One that
+  must outlive it, or that every mode needs, is the actor's: the mode
+  emits, and `on.emitted.<mode>` requests it.
+
+`code/shem/test/modes.ts` runs an agent loop, a circuit breaker, a human
+handoff and a document review written this way.
 
 ## Requests inside actors
 

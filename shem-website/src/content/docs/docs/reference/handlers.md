@@ -77,7 +77,7 @@ calls, named after Akka Typed's signals.
 | `caller` | (method's machine, one-turn method) my handle on the caller |
 | `callee` | (a handled call) my handle on the callee |
 | `calls` | Handles of my open calls |
-| `mode` | My current mode's `{ mode, handle }`, or undefined |
+| `mode` | My current mode's `{ mode, state, handle }`, or undefined |
 | `serving` | (actor) handles of my open invocations, by method |
 | `provided` | What my ancestors provide |
 | `self` | My actor's id |
@@ -105,7 +105,7 @@ compile error.
 | `succeed(v)` | end my own invocation with its result |
 | `fail(e)` | end my own invocation with an error (if it declares one) |
 | `send(h, v)` | send an element to an invocation I made |
-| `enter(mode, argument, to?)` | switch to a mode |
+| `enter(mode, argument?, to?)` | switch to a mode (none if it takes none) |
 | `emitFor(h, v)` | emit an element on another invocation I serve |
 | `succeedFor(h, v)`, `failFor(h, e)` | end another invocation I serve |
 | `interrupt(h)` | interrupt one I made (it goes: no `response`) or serve |
@@ -131,6 +131,10 @@ Their laws:
   runs for it, and it takes no place in its call (`calls.<call>` is
   unchanged; a `Call.one` with an open request may still be triggered).
 - `enter` removes the mode before, and its `response` does not run.
+  `argument` is left out for a mode that takes nothing.
+- `mode.state` is read-only; a mode that is a call has none.
+- `next` moves a mode that succeeded to the mode its table names, after
+  `on.response.<mode>`, unless that handler entered a mode.
 - `park()` keeps an invocation open exactly as `Method.implement(m)({})`
   would hold it. Parking and ending one invocation in one turn is a
   defect; the end stands.
@@ -151,7 +155,11 @@ Their laws:
 `startWith`, a function of my argument. A machine's `modes` record maps
 each mode's name to a Schema (a mode that holds data), a definition (a
 mode that is a call), or `Mode.make(…)`. A mode and a call may not share
-a name.
+a name. A machine's `next` maps a mode that ends to the mode it moves to,
+by name (entered with the result) or by the result's `_tag` (entered with
+its other fields); a mode that takes nothing is entered with nothing. A
+call's or mode's `uses` names, by Schema, what it reads from its
+ancestors' `provides`.
 
 ## Writing handler tables
 

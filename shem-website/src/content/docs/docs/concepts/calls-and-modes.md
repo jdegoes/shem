@@ -1,6 +1,6 @@
 ---
 title: Calls and modes
-description: How a Shem machine calls functions and other actors, fans out, links and handles its calls, and moves between modes.
+description: How a Shem machine calls functions and other actors, fans out, links and handles its calls, and moves between modes with enter and next.
 ---
 
 A machine reaches the world through its **calls**: typed references, each
@@ -185,62 +185,156 @@ Its laws:
 ## Modes
 
 A machine's `modes`, beside its `state`, are what it is: exactly one
-active at a time, or none, switched with `enter(mode, argument, to?)`.
+active at a time, or none, switched with `enter(mode, argument?)`.
 Entering a mode ends the one before. A mode is one of:
 
-- a Schema: a mode that holds data, and never ends;
+- a Schema: a mode that holds data, and never ends (`Schema.Void` for one
+  that holds nothing, entered as `enter("idle")`);
 - a function's or method's definition: a mode that is a call (entering
   starts it, leaving interrupts it);
-- `Mode.make({ argument, result, emit, state, calls, modes, on })`: a mode
-  with behavior of its own, a machine.
+- `Mode.make({ argument, result, emit, state, calls, modes, next, uses, on })`:
+  a mode with behavior of its own, a machine, with calls of its own.
 
-A mode's response and elements arrive at `on.response.<mode>` and
-`on.emitted.<mode>`. A `response` handler for a mode written as a Schema
-is refused when built, since it never ends. The handler context's `mode`
-is the current mode, `{ mode, handle }`, or undefined.
+An agent that is idle, thinking (one model step) or awaiting a human's
+approval of a tool:
 
 ```ts
-const desk = Actor.implement(Desk)({
-  state: Schema.Struct({ log: Schema.Array(Schema.String) }),
+const Decision = Schema.TaggedUnion({
+  answer: { text: Schema.String },
+  tool: { tool: Schema.String }
+})
+const Lines = Schema.Array(Schema.String)
+
+const agent = Actor.implement(Agent)({
+  state: Schema.Struct({ transcript: Lines }),
+  calls: { log: Call.many(Log) },
+  provides: ({ state }) => ({ transcript: state.transcript }),
   modes: {
-    idle: Schema.Null,
-    reviewing: Review,
-    counting: Mode.make({ argument: Schema.Number, result: Schema.Number,
-      on: { start: ({ argument, succeed }) => [succeed(argument * 2)] } })
+    idle: Schema.Void,
+    thinking: Mode.make({
+      uses: { transcript: Lines },       // read at each turn
+      result: Decision,
+      emit: Schema.String,
+      calls: { step: Call.one(Step) },   // thinking's own call
+      on: {
+        start: ({ provided, request }) =>
+          [request.step({ transcript: provided.transcript })],
+        response: { step: ({ response, emit, succeed }) =>
+          Exit.isSuccess(response)
+            ? [emit("stepped"), succeed(response.value)] : [] }
+      }
+    }),
+    awaiting: Mode.make({
+      argument: Schema.Struct({ tool: Schema.String }),
+      calls: { approve: Call.one(Approve) },
+      on: {
+        start: ({ argument, request }) =>
+          [request.approve({ tool: argument.tool })],
+        response: { approve: ({ succeed }) => [succeed()] }
+      }
+    })
   },
+  // the graph in one place
+  next: { thinking: { answer: "idle", tool: "awaiting" }, awaiting: "thinking" },
   on: {
-    start: ({ enter }) => ({ state: { log: [] }, do: [enter("idle", null)] }),
-    response: {
-      reviewing: ({ state, response, enter }) => ({
-        state: { log: [...state.log,
-          Exit.isSuccess(response) ? response.value : "failed"] },
-        do: [enter("counting", 21)] }),
-      counting: ({ state }) => ({ state: { log: [...state.log, "counted"] } })
-    }
+    start: ({ enter }) => ({ state: { transcript: [] }, do: [enter("idle")] }),
+    emitted: { thinking: ({ element, request }) =>
+      [request.log({ line: element }, { key: element })] },
+    response: { thinking: ({ state, response }) => Exit.isSuccess(response)
+      ? { state: { transcript: [...state.transcript, response.value._tag] } }
+      : undefined }
   },
   methods: {
-    submit: ({ argument, enter }) => [enter("reviewing", { doc: argument.doc })],
-    status: ({ mode, succeed }) => [succeed(mode?.mode ?? "none")]
+    prompt: ({ state, argument, enter }) => ({
+      state: { transcript: [...state.transcript, argument.text] },
+      do: [enter("thinking")] }),
+    steer: ({ state, argument }) =>
+      ({ state: { transcript: [...state.transcript, argument.text] } }),
+    cancel: ({ enter }) => [enter("idle")],    // interrupts thinking's step
+    status: ({ mode, succeed }) => [succeed(mode?.mode === "awaiting"
+      ? `awaiting ${mode.state.tool}` : mode?.mode ?? "none")]
   }
 })
 ```
 
+### Moving between modes
+
+`enter` moves at once, from any handler but `on.stop`. A mode cannot
+move its parent:
+it ends (`succeed` or `fail`), and its end is the parent's
+`on.response.<mode>`. **`next`** writes the usual moves in one place, the
+state graph: for each mode that ends, the mode it moves to when it
+succeeds.
+
+- `next: { awaiting: "thinking" }` enters `thinking` with the result;
+- `next: { thinking: { answer: "idle", tool: "awaiting" } }` reads the
+  result's `_tag` and enters that mode with the result's other fields
+  (`{ tool }` for `awaiting`).
+
+A mode that takes nothing takes any result and is entered with nothing.
+The types offer only modes whose argument takes what is passed, and
+only modes that can end as keys (a Schema mode never ends).
+
+### What a mode sees of its actor
+
+A mode reads what its ancestors provide: the actor's **`provides`**,
+a function of its state, and the mode's **`uses`**, a record of the
+Schemas of what it reads. It reads it as it is at each of the mode's
+turns, not as it was when the mode was entered. So steering needs no
+channel into a running mode: `steer` adds to the actor's state, and
+`thinking` reads it when its step answers. A mode never writes its
+actor's state: it hands values back with `emit` and `succeed`.
+
+### What the actor sees of its mode
+
+The handler context's `mode` is the current mode, or undefined:
+`{ mode, state, handle }`. `state` is what a Schema mode holds, or a
+`Mode.make`'s state (its argument, if it declares no state), read-only.
+Checking `mode.mode` narrows `mode.state` to that mode's type. A mode
+that is a call shows no state.
+
+### Calling from a mode
+
+A mode's `request` reaches only its own calls. A call that must outlive
+the mode, or that every mode needs, is the actor's: the mode emits, and
+the actor's `on.emitted.<mode>` requests it (the `log` above). An
+actor's calls run whatever its mode, so a response arrives in any mode,
+and its handler checks `mode` where that matters.
+
 The laws of modes:
 
 - at most one mode is active; `enter` removes the one before (a mode that
-  is a call is interrupted, a `Mode.make` mode hears `on.stop`), and its
-  `response` does not run;
+  is a call is interrupted, a `Mode.make` mode hears `on.stop` and its
+  calls are interrupted), and its `response` does not run;
+- a mode's own calls never answer after it is left;
 - a mode written as `Mode.make` sees its `argument` (what `enter` gave
   it), holds it unless it declares a `state`, and ends with `succeed` or
   `fail`, which is my `on.response.<mode>`;
-- once a mode ends, no mode is active until the next `enter`;
+- `next` is the default: it applies after `on.response.<mode>`, unless
+  that handler entered a mode; a failure, an interruption, or a tag the
+  table does not name moves nowhere;
+- once a mode ends and nothing moves it, no mode is active until the next
+  `enter`;
 - a mode may not be a method's machine, and may not be linked.
+
+[Modes in practice](/docs/guides/modes/) builds an agent loop, a circuit
+breaker, a human handoff and a document review with them.
 
 ## Provided values
 
-A call or mode may use what its ancestors provide, by name: its handlers'
-**`provided`** field. A `uses` that its ancestors do not provide is a
-compile error, and so is a `uses` that the actor does not provide.
+A call, mode or method's machine (not an actor) may use what its
+ancestors provide, by name: its handlers'
+**`provided`** field. It declares each value's Schema in `uses`; its
+nearest ancestor that has the value gives it from `provides`, a function
+of that ancestor's context:
+
+```ts
+provides: ({ state }) => ({ transcript: state.transcript }),
+modes: { thinking: Mode.make({ uses: { transcript: Lines }, on: { … } }) }
+```
+
+A `uses` that its ancestors do not provide is a compile error, and so is
+a value of another type than its Schema.
 
 ## Requirements
 

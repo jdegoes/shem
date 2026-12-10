@@ -49,7 +49,7 @@ type ReactionOf<C extends Spec> = C extends Holds ? ReadonlyArray<Out> | undefin
 export type MachineSlots<S, M> = [AllKeys<M>] extends [never] ? S : S & { readonly "~modes": Modes<ModeDefs<M>> }
 type AllKeys<M> = M extends unknown ? keyof M : never
 type ModeDefs<M> = M extends unknown ? { readonly [c in keyof M]: Norm<M[c]> } : never
-type ModesSlot<S> = S extends { readonly "~modes": infer Sl } ? Sl : never
+export type ModesSlot<S> = S extends { readonly "~modes": infer Sl } ? Sl : never
 /** The current mode, as the context's `mode`: its name and handle, or undefined. */
 type ModeOf<S> = [ModesSlot<S>] extends [never] ? undefined : Children<{ readonly m: ModesSlot<S> }>["m"]
 // (none without modes: `keyof never` is every key, which would let any name through)
@@ -59,9 +59,22 @@ type CaseKeys<S> = [ModesSlot<S>] extends [never] ? never : KeyString<AllKeys<Ca
 type EndingCases<S> = [ModesSlot<S>] extends [never] ? never : EndingOf<CasesOf<ModesSlot<S>>>
 type EndingOf<Cs> = Cs extends unknown ? { [c in keyof Cs]-?: IsInlineMode<NonNullable<Cs[c]>> extends true ? never : KeyString<c> }[keyof Cs] : never
 type CaseSpec<S, c> = SpecOf<CaseAt<CasesOf<ModesSlot<S>>, c>>
-type CaseAt<Cs, c> = Cs extends unknown ? (c extends keyof Cs ? Cs[c] : never) : never
+export type CaseAt<Cs, c> = Cs extends unknown ? (c extends keyof Cs ? Cs[c] : never) : never
 // (an inline Schema mode is the one node type whose decision is never: `Mode.make` logs a `HandlerRun`)
 type IsInlineMode<C> = SpecOf<C> extends infer Sp extends Spec ? (Sp["role"] extends "mode" ? ([Sp["decision"]] extends [never] ? true : false) : false) : false
+/** `next`: for each mode that ends, the mode it moves to when it succeeds: a mode's name (entered with the result), or a
+ *  record from the result's `_tag` to a mode's name (entered with the result's other fields, or nothing if none). Only
+ *  modes whose argument takes what is passed are offered. */
+export type NextField<S> = [ModesSlot<S>] extends [never] ? unknown
+  : { readonly next?: { readonly [c in EndingCases<S>]?: NextRule<S, ResultOfCase<CaseAt<CasesOf<ModesSlot<S>>, c>>> } }
+export type ResultOfCase<C> = SpecOf<C>["role"] extends "request" ? SpecOf<C>["sig"]["result"] : SpecOf<C>["result"]
+type NextRule<S, R> = TargetsFor<S, R>
+  | ([R] extends [{ readonly _tag: string }] ? { readonly [T in R["_tag"] & string]?: TargetsFor<S, FieldsOf<Extract<R, { readonly _tag: T }>>> } : never)
+type FieldsOf<V> = [Exclude<keyof V, "_tag">] extends [never] ? void : { readonly [K in Exclude<keyof V, "_tag">]: V[K] }
+/** The modes `enter` takes a value of `V` for, and those that take nothing. */
+export type TargetsFor<S, V> = { [c in SureCases<CasesOf<ModesSlot<S>>> & string]: Takes<EnterArgs<CaseAt<CasesOf<ModesSlot<S>>, c>>, V> extends true ? c : never }[SureCases<CasesOf<ModesSlot<S>>> & string]
+// (a mode that takes nothing takes any value: it is entered with nothing)
+type Takes<A extends ReadonlyArray<unknown>, V> = [] extends A ? true : [V] extends A ? true : false
 /** A call's outcome, as the foundation says it, made Effect's `Exit`. */
 type ResultIn<I> = I extends { readonly ok: true; readonly result: infer R } ? R : never
 type ErrorIn<I> = I extends { readonly ok: false; readonly error: infer E } ? E : never
@@ -75,7 +88,7 @@ export type MachineCtx<C extends Spec, S> = Omit<Ctx<C, CallsOf<S>>, "state" | "
   /** the handles of my open calls */
   // (at an actor's root, a linked call that ended is gone and the actor goes on without it, decision 258)
   readonly calls: C["role"] extends "actor" ? StoppingChildren<CallsOf<S>> : Children<CallsOf<S>>
-  /** my current mode (its name and handle), if I have modes and am in one */
+  /** my current mode (its name, its state read-only unless it is a call, and its handle), if I have modes and am in one */
   readonly mode: ModeOf<S>
   /** `request.<call>(argument, to?, { key }?)`: start that call; its response arrives at `on.response.<call>` */
   readonly request: Requests<S>
@@ -144,9 +157,9 @@ export type NodeConfig<C extends Spec, ST, S extends Slots, U, M> = CallsKeys<S>
   readonly state?: ST
   readonly calls?: S
   readonly modes?: M
-  readonly uses?: { readonly [K in keyof U]: Token<U[K]> }
+  readonly uses?: { readonly [K in keyof U]: Schema.Schema<U[K]> | Token<U[K]> }
   readonly on?: Handlers<C, MachineSlots<S, M>>
-} & StartRequired<C, MachineSlots<S, M>, ST> & StartWithField<S, ArgumentOf<C>> & MachineProvides<C, MachineSlots<S, M>, U>
+} & NextField<MachineSlots<S, NoInfer<M>>> & StartRequired<C, MachineSlots<S, M>, ST> & StartWithField<S, ArgumentOf<C>> & MachineProvides<C, MachineSlots<S, M>, U>
 /** (the foundation, `shem/core`) `init` builds the first state from the argument; it is required with a state Schema
  *  whose values exclude null. */
 export type InitField<ST, Arg> = [ST] extends [undefined] ? { readonly init?: never }   // no state Schema, nothing to initialize
@@ -209,7 +222,7 @@ export type ImplementConfig<D extends ActorDefinitionBase<any, any, any>, ST, S 
   readonly modes?: M
   readonly methods: { readonly [K in keyof D["methods"]]: MethodImpl<RootSpec<D, ST>, MachineSlots<S, M>, SignatureOf<D["methods"][K]>> }
   readonly on?: ActorHandlers<RootSpec<D, ST>, MachineSlots<S, M>>
-} & StartRequired<RootSpec<D, ST>, MachineSlots<S, M>, ST> & StartWithField<S, ConstructorOf<D>>
+} & NextField<MachineSlots<S, NoInfer<M>>> & StartRequired<RootSpec<D, ST>, MachineSlots<S, M>, ST> & StartWithField<S, ConstructorOf<D>>
 /** Calls named like methods (none while the calls are not known). */
 // (each member's calls, of calls typed as a union of records; compared as the strings the keys name)
 type SharedNames<S, MI> = string extends keyof S ? never : [MI] extends [never] ? never : 0 extends 1 & MI ? never : Extract<MemberKeys<S>, KeyString<keyof MI>>
@@ -303,16 +316,53 @@ const whereOf = (role: Spec["role"], name?: unknown): string =>
   role === "actor" ? `Actor.implement(${String(name)})` : role === "invocation" ? "Method.implement" : role === "request" ? "Call.handled" : "Mode.make"
 /** The keys a machine record takes, by role: another (a misspelling, a foundation key) is refused. */
 const KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  actor: ["state", "calls", "modes", "methods", "on", "startWith", "provides"],
-  invocation: ["state", "calls", "modes", "on", "uses", "provides", "startWith"],
-  request: ["state", "calls", "modes", "on", "uses", "provides", "startWith", "emit"],
-  mode: ["state", "calls", "modes", "on", "uses", "provides", "startWith", "argument", "result", "emit"]
+  actor: ["state", "calls", "modes", "next", "methods", "on", "startWith", "provides"],
+  invocation: ["state", "calls", "modes", "next", "on", "uses", "provides", "startWith"],
+  request: ["state", "calls", "modes", "next", "on", "uses", "provides", "startWith", "emit"],
+  mode: ["state", "calls", "modes", "next", "on", "uses", "provides", "startWith", "argument", "result", "emit"]
 }
 const ON_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
   actor: ["start", "emitted", "response", "ended"],
   invocation: ["start", "received", "emitted", "response", "stop"],
   request: ["start", "received", "emitted", "response", "stop"],
   mode: ["start", "emitted", "response", "stop"]
+}
+/** Modes made without an argument (`Mode.make` with none): entered with nothing. */
+const argumentless = new WeakSet<AnyDef>()
+/** Whether a mode is entered with nothing: one made without an argument, or one whose argument takes undefined (a
+ *  Schema mode of `Schema.Void`, a call of a function that takes nothing). */
+const takesNothing = (d: AnyDef): boolean => {
+  if (argumentless.has(d)) return true
+  const sc = d.role === "request" ? d.target?.schemas.argument : isInlineMode(d) ? d.schemas.state : undefined
+  try { return sc !== undefined && Schema.is(sc as never)(undefined) } catch { return false }
+}
+/** `next`'s rule for a mode: a mode's name (enter it with the result), or a record from the result's `_tag` to a mode's
+ *  name (enter it with the result's other fields; none, with nothing). A failure, or a tag the record does not name,
+ *  moves nowhere. */
+const nextStep = (rule: unknown, exit: Exit.Exit<unknown, unknown>): { readonly mode: string; readonly argument: unknown } | undefined => {
+  if (rule === undefined || !Exit.isSuccess(exit)) return undefined
+  const v = exit.value
+  if (typeof rule === "string") return { mode: rule, argument: v }
+  const tag = v !== null && typeof v === "object" ? (v as { _tag?: unknown })._tag : undefined
+  if (typeof tag !== "string" || !Object.hasOwn(rule as object, tag)) return undefined
+  const { _tag: _, ...fields } = v as Record<string, unknown>
+  return { mode: (rule as Record<string, string>)[tag]!, argument: Object.keys(fields).length === 0 ? undefined : fields }
+}
+/** `next` names modes that end, and modes to enter: another key or target is a mistake the types report, refused here too. */
+const checkNext = (where: string, next: Record<string, unknown> | undefined, modes: ModeCases | undefined, slot: Modes<Record<string, AnyDef>> | undefined): void => {
+  if (next === undefined) return
+  refusePrototypeKey(`${where}: next`, next)
+  if (next === null || typeof next !== "object" || Array.isArray(next)) throw new Error(`${where}: next is not a record from a mode to the mode it moves to`)
+  if (modes === undefined || slot === undefined) throw new Error(`${where}: next names modes, but this machine has none`)
+  const isMode = (m: unknown): m is string => typeof m === "string" && Object.hasOwn(modes, m)
+  for (const [k, rule] of Object.entries(next)) {
+    if (!isMode(k)) throw new Error(`${where}: next.${k} is not a mode (${Object.keys(modes).join(", ")})`)
+    if (isInlineMode(slot.cases[k]!)) throw new Error(`${where}: next.${k} would never apply (the mode ${k} is a Schema, which only holds data and never ends)`)
+    if (typeof rule === "string") { if (!isMode(rule)) throw new Error(`${where}: next.${k} moves to ${rule}, which is not a mode`); continue }
+    if (rule === null || typeof rule !== "object" || Array.isArray(rule)) throw new Error(`${where}: next.${k} is neither a mode's name nor a record from a result's _tag to a mode's name`)
+    refusePrototypeKey(`${where}: next.${k}`, rule)
+    for (const [tag, m] of Object.entries(rule)) if (!isMode(m)) throw new Error(`${where}: next.${k}.${tag} moves to ${String(m)}, which is not a mode`)
+  }
 }
 /**
  * Compile a machine record to decide / evolve / outputs.
@@ -321,7 +371,7 @@ const ON_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
 const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.Top | undefined, extra: Record<string, unknown> = {}): AnyDef => {
   const where = whereOf(role, extra["name"])
   for (const k of Object.keys(cfg)) if (!KEYS[role]!.includes(k)) throw new Error(`${where}: ${k} is not a part of a ${role === "actor" ? "actor's implementation" : "machine"} (${KEYS[role]!.join(", ")})`)
-  const { on: table = {}, methods: _m, calls, modes, state, provides, ...rest } = cfg as { on?: Record<string, unknown>; methods?: unknown; calls?: Slots; modes?: ModeCases; state?: Schema.Top; provides?: (ctx: unknown) => unknown } & Record<string, unknown>
+  const { on: table = {}, methods: _m, calls, modes, next, state, provides, ...rest } = cfg as { on?: Record<string, unknown>; methods?: unknown; calls?: Slots; modes?: ModeCases; next?: Record<string, unknown>; state?: Schema.Top; provides?: (ctx: unknown) => unknown } & Record<string, unknown>
   refusePrototypeKey(`${where}: on`, table)
   for (const k of Object.keys(table)) if (!ON_KEYS[role]!.includes(k)) throw new Error(`${where}: on.${k} is no handler of ${role === "actor" ? "an actor" : role === "invocation" ? "a method's machine" : role === "request" ? "a handled call" : "a mode"} (${ON_KEYS[role]!.join(", ")})`)
   // (a state is written as its Schema's JSON, as a part is: one `define` would refuse is refused here, decision 257)
@@ -369,6 +419,7 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
     const c = modes !== undefined && Object.hasOwn(modes, k) ? (children[MODES] as Modes<Record<string, AnyDef>>).cases[k] : undefined
     if (c !== undefined && isInlineMode(c)) throw new Error(`${where}: on.response.${k} would never run (the mode ${k} is a Schema, which only holds data and never ends)`)
   }
+  checkNext(where, next, modes, children[MODES] as Modes<Record<string, AnyDef>> | undefined)
   const codec = (on: string, key?: string): Codec => schemaCodec(messageSchema(node, on, key))
   const decisions: Codec = {
     encode: (x) => { const s = x as HandlerRun; return { ...s, input: codec(s.on, s.key).encode(s.input) } },
@@ -404,7 +455,25 @@ const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.
       default: return {}
     }
   }
+  // `next`: a mode that ended with a result moves to the mode its table names, unless its response handler entered one
+  const transition = (handlerRun: HandlerRun): Out | undefined => {
+    if (next === undefined || handlerRun.on !== "done" || handlerRun.key !== MODES) return undefined
+    const input = handlerRun.input as Record<string, unknown>
+    const step = nextStep(own_(next, input["key"] as string), exitOf(input as never))
+    if (step === undefined) return undefined
+    // (a mode that takes nothing is entered with nothing, whatever the result was)
+    const nothing = step.argument === undefined || takesNothing((children[MODES] as Modes<Record<string, AnyDef>>).cases[step.mode]!)
+    return (machineOps.enter as (m: string, ...a: unknown[]) => Out)(step.mode, ...(nothing ? [] : [step.argument]))
+  }
   const run = (ctx: Record<string, unknown>, handlerRun: HandlerRun): Reaction<unknown> => {
+    const r = runHandler(ctx, handlerRun), t = transition(handlerRun)
+    if (t === undefined) return r
+    if (r === undefined || r === null) return [t]
+    const outs = Array.isArray(r) ? r : ((r as { do?: ReadonlyArray<Out> }).do ?? [])
+    if (outs.some((o) => (o as { _tag?: string; child?: string })._tag === "Enter" && (o as { child?: string }).child === MODES)) return r
+    return (Array.isArray(r) ? [...r, t] : { ...(r as object), do: [...outs, t] }) as unknown as Reaction<unknown>
+  }
+  const runHandler = (ctx: Record<string, unknown>, handlerRun: HandlerRun): Reaction<unknown> => {
     const input = handlerRun.input as Record<string, unknown>
     const h = pick(handlerRun.on, handlerRun.key, input)
     if (!h) return undefined
@@ -562,5 +631,7 @@ export const mode = <IS extends PureSchema | undefined = undefined, ST extends P
   cfg: { readonly argument?: IS; readonly result?: XS; readonly emit?: ES } & NodeConfig<Cx<"mode", ModeSig<IS>, Own<ST, TypeOf<IS, undefined>>, TypeOf<XS, void>, never, TypeOf<ES>, U> & HoldsIf<ST>, ST, S, U, M> & { readonly on?: { readonly received?: never } }
 ): Def<MkSpec<"mode", ModeSig<IS>, Own<ST, TypeOf<IS, undefined>>, HandlerRun, TypeOf<XS, void>, never, TypeOf<ES>, UsesOf<U, MachineSlots<S, M>>, never>, NoInferU<MachineSlots<S, M>>> => {
   if ((cfg as { on?: Record<string, unknown> }).on?.["received"] !== undefined) throw new Error("Mode.make: on.received would never run (a mode is entered without a handle: no element reaches it)")
-  return compile("mode", cfg as never, (cfg as { argument?: Schema.Top }).argument) as never
+  const d = compile("mode", cfg as never, (cfg as { argument?: Schema.Top }).argument)
+  if ((cfg as { argument?: Schema.Top }).argument === undefined) argumentless.add(d)
+  return d as never
 }

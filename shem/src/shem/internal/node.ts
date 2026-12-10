@@ -244,17 +244,21 @@ export type SureCases<Cs> = { [c in keyof Cs]-?: {} extends Pick<Cs, c> ? never 
 
 // ---------------------------------------------------------------- what a node sees
 
-/** A parent sees its children as their invocation handles, never their state. */
+/** A parent sees its calls as their invocation handles, never their state; its current mode, also by its state
+ *  (read-only: the mode stays its only writer). */
 type HandleOf<C> = SpecOf<C>["role"] extends "request" ? Outgoing<SpecOf<C>["sig"]> : SpecOf<C>["role"] extends "invocation" ? Incoming<SpecOf<C>["sig"]> : undefined
 // (each member of a slot typed as a union, `cond ? Call.one(G) : Call.many(G)`; an optional slot, absent)
 export type Children<S> = { readonly [K in keyof S]: SlotHandle<NonNullable<S[K]>> | (undefined extends S[K] ? undefined : never) }
 /** What a node's `stopping` handler sees of its children: a linked child's handle may be gone, as the linked child
  *  whose end stops it was removed first (its reason names it). */
 export type StoppingChildren<S> = { readonly [K in keyof S]: Children<S>[K] | (true extends IsLinked<NonNullable<S[K]>> ? undefined : never) }
+/** What a parent reads of its current mode's state: what a Schema mode holds, a Mode.make's state (or, holding it, its
+ *  argument); nothing for a mode that is a call. */
+type ModeStateOf<C> = SpecOf<C>["role"] extends "request" ? unknown : { readonly state: SpecOf<C>["state"] }
 type SlotHandle<Sl> =
   Sl extends One<infer C, infer Req> ? (Req extends true ? HandleOf<C> : HandleOf<C> | undefined)
   : Sl extends Many<infer C> ? Readonly<Record<string, HandleOf<C>>>
-  : Sl extends Modes<infer Cs> ? (Cs extends unknown ? { [c in keyof Cs]: { readonly mode: c; readonly handle: HandleOf<Cs[c]> } }[keyof Cs] : never) | undefined
+  : Sl extends Modes<infer Cs> ? (Cs extends unknown ? { [c in keyof Cs]: { readonly mode: c; readonly handle: HandleOf<Cs[c]> } & ModeStateOf<Cs[c]> }[keyof Cs] : never) | undefined
   : never
 /** An actor sees its open method invocations, by method, as their handles. */
 // (an intersection, not a conditional: a helper generic in its actor's name decides it)

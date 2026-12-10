@@ -40,7 +40,8 @@ export interface NodeState {
  *  or null without one; a node that declares a state of its own remembers its argument beside it (decision 373). */
 export const freshNode = (d: AnyDef, argument: unknown): NodeState => ({
   state: d.init ? d.init(argument as never) : null, started: false, children: {},
-  ...(d.remembers !== undefined ? { argument } : {})
+  // (a machine with a state and no argument remembers null: entered with nothing, it was refused as "Expected null")
+  ...(d.remembers !== undefined ? { argument: argument === undefined && d.remembers === Schema.Null ? null : argument } : {})
 })
 /** What a node was created with: its remembered argument, or else (holding it) its state. */
 export const argumentOf = (d: AnyDef, n: NodeState): unknown => (d.remembers !== undefined ? n.argument : n.state)
@@ -153,7 +154,10 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
       if (d.served.includes(name) !== served) continue
       const kids = Object.entries(n.children[name] ?? {}).filter(([, c]) => c.started)
       out[name] = sl.kind === "many" ? Object.fromEntries(kids.map(([k, c]) => [k, c.handle]))
-        : sl.kind === "modes" ? (kids[0] ? { mode: kids[0][0], handle: kids[0][1].handle } : undefined)
+        // (a mode's view carries its state, read-only: what a Schema mode holds, or a Mode.make's state or argument;
+        // a mode that is a call has none to show)
+        : sl.kind === "modes" ? (kids[0] ? { mode: kids[0][0], handle: kids[0][1].handle,
+            ...(sl.cases[kids[0][0]]?.role === "request" ? {} : { state: kids[0][1].state }) } : undefined)
         : kids[0]?.[1].handle
     }
     return out
