@@ -319,7 +319,9 @@ export class Runtime {
       if (q.to !== to || q.message._tag !== "Opened") continue
       const m = q.message
       if (m.slot !== message.slot || m.key !== message.key || m.path.length !== message.path.length || !m.path.every((x, n) => message.path[n] === x)) continue
-      this.queue.splice(i, 1)
+      // (a `one`'s or a `Call.many` key's: its maker hears it, interrupted, in its place, decision 385)
+      if (this.running.get(to)?.engine.isModes(m.path, m.slot)) this.queue.splice(i, 1)
+      else this.queue.splice(i, 1, { to, message: { _tag: "Dropped", path: m.path, slot: m.slot, key: m.key } })
       this.opening.delete(m.handle.id)
       const route = this.routes.get(m.handle.id)
       if (route) route.open = false
@@ -400,7 +402,11 @@ export class Runtime {
       if (outputs.slice(i + 1).some(({ o: p }) => p._tag === "Request" && !p.trigger && p.key === o.key && p.slot === o.slot && p.path.length === o.path.length && p.path.every((x, n) => o.path[n] === x))) superseded.add(i)
     })
     for (const [i, { o, value }] of outputs.entries()) {
-      if (superseded.has(i)) continue
+      if (superseded.has(i)) {
+        // (never sent; its maker hears it, interrupted, in its place: every request gets one response, decision 385)
+        if (o._tag === "Request" && !r.engine.isModes(o.path, o.slot)) front.push({ to: key, message: { _tag: "Dropped", path: o.path, slot: o.slot, key: o.key! } })
+        continue
+      }
       switch (o._tag) {
         case "Send": this.sendFrom(me, o.to, value, o.toCaller); break
         case "End": this.endFrom(me, o.handle, o.exit, o.toCaller); break

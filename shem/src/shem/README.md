@@ -182,12 +182,13 @@ const shop = Actor.implement(Shop)({
       on: {
         start: ({ argument, request }) => [request.price({ item: argument.item })],
         response: {
-          price: ({ response, request, fail }) => {
+          price: ({ argument, response, request, fail }) => {
             const counter = Actor.idFor(Counter)({ start: 0 })
             if (Exit.isSuccess(response))
               return [request.add({ by: response.value }, counter)]
             const error = Exit.findErrorOption(response)
-            return Option.isSome(error) ? [fail(error.value)] : []
+            return Option.isSome(error) ? [fail(error.value)]
+              : [request.price({ item: argument.item })]   // interrupted: retry
           },
           add: ({ succeed }) => [succeed(1)]
         }
@@ -1146,8 +1147,11 @@ definition its call holds. One that does not encode is a defect, and
 only that request is dropped.
 Creating is a call too: `Call.one(Actor.create(Counter))`. A request to
 a `one` slot holding an open call, or under a `Call.many` key that holds
-one, replaces it: the earlier call is interrupted (its callee hears so,
-if it was sent) and its `response` does not run.
+one, in the same turn or a later one, replaces it: the earlier call is
+interrupted (its callee hears so, if it was sent) and its `response`
+runs with the interruption, before the new call opens. Every request a
+machine makes gets exactly one `response`, so a machine counting its
+answers never waits for one that cannot come (decision 385).
 
 ## Patterns
 
@@ -1285,9 +1289,11 @@ Every type is inferred from values. The compiler rejects:
 - a request or trigger to a method whose `to` names another actor type,
   or none the types know (`ActorId<string>`, as a handled call's or a
   mode's `self`; a method's machine's `self` names its actor's type, so
-  it is taken). Not yet refused: when the method's actor is defined with
-  a name typed by a pattern (`` `a14.${string}` ``), an id of another
-  actor type matching the pattern is taken (decision 382);
+  it is taken). When the method's actor is defined with a name typed
+  by a pattern (`` `a14.${string}` ``), which names a family of actor
+  types, the id must carry a definition with that method (as
+  `Actor.idFor(D)` and `Actor.Id<N, typeof D>` do); an untyped id, which
+  could name another type in the family, is refused (decision 385);
 - a `state` that is not a Schema, a `state` Schema without an `on.start`
   that gives the first state (unless null is one of its values: the state
   is null until a handler sets one), and a state answered by a machine

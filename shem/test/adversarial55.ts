@@ -33,7 +33,7 @@ const maker = Actor.implement(Maker)({
       calls: { mk: Call.one(Actor.create(Made)), f: Call.one(Ping) },
       on: {
         start: ({ request }: any) => [request.mk({ n: 1 }), request.f({ who: "f1" })],
-        response: { mk: ({ request }: any) => [request.f({ who: "f2" })], f: ({ response, succeed }: any) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
+        response: { mk: ({ request }: any) => [request.f({ who: "f2" })], f: ({ response, succeed }: any) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }   // (f1, superseded, is heard interrupted, decision 385)
       }
     } as never)
   }

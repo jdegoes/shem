@@ -95,7 +95,8 @@ const maker3 = Actor.implement(Maker3)({
       on: {
         start: ({ request }: any) => [request.b({ who: "b" }), request.x({ who: "x1" })],
         emitted: { b: ({ request }: any) => [request.x({ who: "x2" })] },
-        response: { x: ({ succeed }: any) => [succeed()] }
+        // (the superseded x1, never sent, is heard interrupted, decision 385: wait for x2)
+        response: { x: ({ response, succeed }: any) => Exit.isSuccess(response) ? [succeed()] : [] }
       }
     } as never)
   }

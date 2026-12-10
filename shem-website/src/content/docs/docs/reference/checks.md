@@ -68,6 +68,10 @@ hundreds of characters. Its last lines say what is wrong:
   another actor; a function request with an id.
 - A trigger to an actor's method without an actor id, or with the id of
   another actor (or one whose actor type is unknown, `ActorId<string>`).
+- A request or a trigger to a method of an actor whose name is typed by a
+  pattern (`` `a14.${string}` ``) with an id that does not carry that
+  actor's definition: such an id could name another actor type matching
+  the pattern. `Actor.idFor(D)` carries it.
 - A missing or wrong `startWith` for a linked call.
 - A `calls` record, or `modes`, whose keys are not all string literals: a
   pattern such as `` `c${string}` ``, a number, or `string`. Use

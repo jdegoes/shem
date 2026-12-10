@@ -49,7 +49,7 @@ await check("ADV121-1 a linked child the types do not see, with no startWith ent
 
 // ---------------------------------------------------------------- ADV121-2 (noted: undocumented, now documented)
 // A call to a `one` slot holding an open request, or under a `Call.many` key holding one, replaces it (engine.ts,
-// `Opened`): the earlier request is interrupted (its callee hears so) and its `done` does not run. The guide said
+// `Opened`): the earlier request is interrupted (its callee hears so) and, since decision 385, its `response` runs. The guide said
 // nothing of it; it now does. Memory and TestRuntime agree.
 const Hold = Actor.define("adv121hold", { make: { run: Schema.Number }, methods: { wait: { argument: { ms: Schema.Number }, result: Schema.String }, count: { result: Schema.String } } })
 const hold = Actor.implement(Hold)({
@@ -81,7 +81,9 @@ const b2 = Actor.implement(B2)({
     })
   }
 })
-const EXPECTED2 = { one: "ok ended | heard=1 ended=0 | heard=0 ended=1", many: "a ok ended | heard=1 ended=0 | heard=0 ended=1" }
+// (since decision 385 the replaced request is heard: its `response` runs, interrupted, and this machine, which ends on
+// the first answer it hears, ends there, interrupting the second request too: every request got one response)
+const EXPECTED2 = { one: "interrupted | heard=1 ended=0 | heard=1 ended=0", many: "a interrupted | heard=1 ended=0 | heard=1 ended=0" }
 await check("ADV121-2 a call to a busy one slot or many key replaces the request there, interrupting its callee (memory and TestRuntime)", async () => {
   const wrong: Array<string> = []
   for (const [which, run] of [["one", 10], ["many", 20]] as const) {

@@ -22,13 +22,14 @@ const shop = Actor.implement(Shop)({
       on: {
         start: ({ argument, request }) => [request.price({ item: argument.item })],
         response: {
-          price: ({ response, request, fail }) => {
+          price: ({ argument, response, request, fail }) => {
             if (Exit.isSuccess(response)) {
               const counter = Actor.idFor(Counter)({ start: 0 })
               return [request.add({ by: response.value }, counter)]
             }
             const error = Exit.findErrorOption(response)
-            return Option.isSome(error) ? [fail(error.value)] : []
+            return Option.isSome(error) ? [fail(error.value)]
+              : [request.price({ item: argument.item })]   // interrupted: retry
           },
           add: ({ succeed }) => [succeed(1)]
         }
@@ -133,8 +134,20 @@ it sends what its call holds.
 
 Creating an actor is a call too: `Call.one(Actor.create(Counter))`. A
 request to a `one` slot holding an open call, or under a `Call.many` key
-that holds one, replaces it: the earlier call is interrupted (its callee
-hears so, if it was sent) and its `response` does not run.
+that holds one, in the same turn or a later one, replaces it: the earlier
+call is interrupted (its callee hears so, if it was sent) and its
+`response` runs with the interruption, before the new call opens.
+
+Law: every request a machine makes gets exactly one `response`. A
+machine that counts its answers never waits for one that cannot come.
+
+```ts
+start: ({ request }) => ({ state: [], do: [
+  request.len({ s: "abc" }, { key: "k" }),
+  request.len({ s: "de" }, { key: "k" })    // replaces the first
+] }),
+// response runs twice: "k" interrupted, then "k" with 2
+```
 
 ## Linked calls and startWith
 

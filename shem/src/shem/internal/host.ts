@@ -279,10 +279,17 @@ export class ActorHost {
       if (plan.removed.some((p) => under(place, p))) { opened.splice(i, 1); delete this.outgoing[q.handle.id] }
     }
     // a request for a place another request still waiting to open holds (a mode entered again, a
-    // `one` called again) supersedes it: the older one never opens, and is never sent
+    // `one` called again) supersedes it: the older one never opens, and is never sent. Its maker hears it, interrupted,
+    // in its place in the queue (a `one`'s or a `Call.many` key's: every request gets one response; a mode's
+    // placeholder is no request, decision 385)
     for (const o of plan.opened) {
       const i = opened.findIndex((q) => samePlace(q.input, o.input))
-      if (i >= 0) { const [old] = opened.splice(i, 1); if (old!.input._tag === "Opened") delete this.outgoing[old!.input.handle.id] }
+      if (i >= 0) {
+        const old = opened[i]!.input as Extract<ActorIn, { _tag: "Opened" }>
+        delete this.outgoing[old.handle.id]
+        if (this.engine.isModes(old.path, old.slot)) opened.splice(i, 1)
+        else opened.splice(i, 1, { input: { _tag: "Dropped", path: old.path, slot: old.slot, key: old.key }, send: () => {}, early: false })
+      }
       opened.push(o)
     }
   }

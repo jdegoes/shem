@@ -107,10 +107,11 @@ buy: Method.implement(Shop.methods.buy)({
   on: {
     start: ({ argument, request }) => [request.price({ item: argument.item })],
     response: {
-      price: ({ response, succeed, fail }) => {
+      price: ({ argument, response, request, succeed, fail }) => {
         if (Exit.isSuccess(response)) return [succeed(response.value)]
         const error = Exit.findErrorOption(response)
-        return Option.isSome(error) ? [fail(error.value)] : []
+        return Option.isSome(error) ? [fail(error.value)]
+          : [request.price({ item: argument.item })]   // interrupted: retry
       }
     }
   }

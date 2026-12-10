@@ -13,10 +13,11 @@ calls: { price: Call.one(Price) },
 on: {
   start: ({ argument, request }) => [request.price({ item: argument.item })],
   response: {
-    price: ({ response, succeed, fail }) => {
+    price: ({ argument, response, request, succeed, fail }) => {
       if (Exit.isSuccess(response)) return [succeed(response.value)]
       const error = Exit.findErrorOption(response)
-      return Option.isSome(error) ? [fail(error.value)] : []
+      return Option.isSome(error) ? [fail(error.value)]
+        : [request.price({ item: argument.item })]   // interrupted: retry
     }
   }
 }
@@ -117,7 +118,8 @@ Their laws:
   is a compile error.
 - A request to a `one` slot holding an open call, or under a `Call.many`
   key that holds one, replaces it: the earlier call is interrupted (its
-  callee hears so, if it was sent) and its `response` does not run.
+  callee hears so, if it was sent) and its `response` runs with the
+  interruption. Every request gets exactly one `response`.
 - `trigger.<call>` names a key of `calls`, and takes exactly the calls
   `request.<call>` takes (a `Call.one` or `Call.many` of a function, a
   method or `Actor.create(D)`, surely there, not linked, of one

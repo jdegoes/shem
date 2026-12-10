@@ -101,13 +101,14 @@ const shop = Actor.implement(Shop)({
       on: {
         start: ({ argument, request }) => [request.price({ item: argument.item })],
         response: {
-          price: ({ response, request, fail }) => {
+          price: ({ argument, response, request, fail }) => {
             if (Exit.isSuccess(response)) {
               const counter = Actor.idFor(Counter)({ start: 0 })
               return [request.add({ by: response.value }, counter)]
             }
             const error = Exit.findErrorOption(response)
-            return Option.isSome(error) ? [fail(error.value)] : []
+            return Option.isSome(error) ? [fail(error.value)]
+              : [request.price({ item: argument.item })]   // interrupted: retry
           },
           add: ({ succeed }) => [succeed(1)]
         }

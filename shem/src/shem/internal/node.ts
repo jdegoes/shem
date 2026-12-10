@@ -486,7 +486,16 @@ export type Out = RawOut & { readonly [OUT]: true }
 // `[x: void]` may be left out)
 type Optional<T> = [result: T]
 /** A request to an actor's method names the actor; a request to a function does not. */
-type Target<Sg extends Signature> = IsMethod<Sg> extends true ? [to: ActorId<Sg["owner"]>] : []
+// (the id's definition, where it has one, has this method with this signature: an actor name typed by a pattern,
+// `a14.${string}`, names a family of actor types, and an id of another one in it fitted `ActorId<a14.${string}>`, so
+// the request went to that type, decoded as this one's result (the audit of decision 380). Structural, not a
+// condition on the name, so a helper generic over the name passes its own id: decision 384)
+// (an id without a definition is taken when the actor name is finite, a literal or a union of them, which says the
+// type; for a name generic in a helper, the condition waits, and an id fitting both branches, one with the helper's
+// definition, is taken)
+type Target<Sg extends Signature> = IsMethod<Sg> extends true ? [to: FiniteName<Sg["owner"]> extends true ? ActorId<Sg["owner"]> : ActorId<Sg["owner"], HasMethod<Sg>>] : []
+type HasMethod<Sg extends Signature> = { readonly methods: { readonly [K in Sg["name"]]: Definition<Sg> } }
+type FiniteName<N> = {} extends Record<N & string, 0> ? false : true
 /** How a request is started: `key` names it in a `Call.many` (for example a
  *  tool call's id), so its outcome can be matched; the runtime picks one otherwise. */
 export interface CallOptions { readonly key?: string; readonly actor?: never }

@@ -61,6 +61,8 @@ export type ActorIn<U extends AnyMessage = AnyMessage> =
   | { readonly _tag: "Opened"; readonly path: Path; readonly slot: string; readonly key: string; readonly handle: { readonly id: string }; readonly argument: unknown }
   | { readonly _tag: "Element"; readonly path: Path; readonly value: unknown }
   | { readonly _tag: "Closed"; readonly path: Path; readonly exit?: Exit } // the other end ended it (exit: how a requested invocation ended)
+  // a request superseded before it opened (never sent): its maker hears it, interrupted, decision 385
+  | { readonly _tag: "Dropped"; readonly path: Path; readonly slot: string; readonly key: string }
   /** Forced removal, running no handler (theirs crashed): every open
    *  invocation in the subtree is interrupted. */
   | { readonly _tag: "Remove"; readonly path: Path }
@@ -473,7 +475,10 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         const isModes = (defAt(input.path).children as Slots)[input.slot]?.kind === "modes"
         const held = get(cur, p)
         if (isModes && (!held || held.handle !== undefined)) { apply({ k: "orphan", handle: input.handle }); break }
-        if (held) remove(p, { kind: "parent" }, true)
+        // (a replaced request is heard: its `response` runs, interrupted, before the new one opens, so every request a
+        // machine makes gets one response and none waits for an answer that never comes, decision 385; a mode's
+        // placeholder, which made no request, goes unheard)
+        if (held) { if (isModes) remove(p, { kind: "parent" }, true); else end(p, { kind: "ended" }) }
         // (the replaced request's stopping turn may have ended the invocation the parent belongs to, removing the
         // parent: the request, sent already, is an orphan, interrupted, adversarial pass 77)
         if (!get(cur, input.path)) { apply({ k: "orphan", handle: input.handle }); break }
@@ -481,6 +486,13 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
         break
       }
       case "Element": react(input.path, { _tag: "Received", value: input.value as never }); break
+      case "Dropped": {
+        if (!get(cur, input.path)) break
+        const served = defAt(input.path).served.includes(input.slot)
+        const m = served ? { _tag: "Ended", method: input.slot } : { _tag: "Done", child: input.slot }
+        react(input.path, { ...m, key: input.key, ...outcomeOf(INTERRUPT) } as never)
+        break
+      }
       case "Closed": if (get(cur, input.path)) end(input.path, input.exit ? { kind: "exit", exit: input.exit, own: false } : { kind: "ended" }); break
       case "Remove": if (input.path.length > 0 && get(cur, input.path)) apply({ k: "del", path: input.path }); break
       // a new actor begins: its own linked children open, then its Start (once, never on restore)

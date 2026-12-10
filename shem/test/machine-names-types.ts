@@ -77,3 +77,24 @@ export const r2 = () => Actor.implement(Q)({ calls: kids, startWith: { g: () => 
 export const r3 = () => Actor.implement(Q)({ calls: { g: Call.linked(R) }, startWith: { g: () => ({ s: "x" }) },
   // @ts-expect-error a linked call is not requested
   methods: { go: ({ request }) => [request.g({ s: "x" })] } })
+
+// A method of an actor whose name is typed by a pattern (`a14z.${string}`) names a family of actor types: an untyped
+// id of another type in it (a14z.y) fitted `to`, and the request went to that type with this one's method, decoded as
+// this one's result (the audit of decision 380; refused since decision 384). An id carrying the definition, or any id
+// for a literal name, is taken.
+const ZP = Actor.define("a14z.x" as `a14z.${string}`, { methods: { get: { result: Schema.Number } } })
+const ZX = Actor.define("a14z.x", { methods: { get: { result: Schema.Number } } })
+const ZY = Actor.define("a14z.y", { methods: { get: { result: Schema.String } } })
+export const patternTo = (y: Actor.Id<"a14z.y">) => Actor.implement(Q)({ calls: { get: Call.one(ZP.methods.get) },
+  // @ts-expect-error the actor name is a pattern and the id carries no definition: it may name another actor type
+  methods: { go: ({ request }) => [request.get(undefined, y)] } })
+export const patternToTrigger = (y: Actor.Id<"a14z.y">) => Actor.implement(Q)({ calls: { get: Call.one(ZP.methods.get) },
+  // @ts-expect-error the same for a trigger
+  methods: { go: ({ trigger }) => [trigger.get(undefined, y)] } })
+export const patternToOtherDefinition = () => Actor.implement(Q)({ calls: { get: Call.one(ZP.methods.get) },
+  // @ts-expect-error an id carrying another actor's definition, whose get answers a string
+  methods: { go: ({ request }) => [request.get(undefined, Actor.idFor(ZY)())] } })
+export const patternToOwnDefinition = (id: Actor.Id<`a14z.${string}`, typeof ZP>) => Actor.implement(Q)({ calls: { get: Call.one(ZP.methods.get) },
+  methods: { go: ({ request }) => [request.get(undefined, id)] } })   // (the id carries ZP's definition: accepted)
+export const literalTo = (x: Actor.Id<"a14z.x">) => Actor.implement(Q)({ calls: { get: Call.one(ZX.methods.get) },
+  methods: { go: ({ request }) => [request.get(undefined, x)] } })   // (a literal name: accepted, untyped id too)

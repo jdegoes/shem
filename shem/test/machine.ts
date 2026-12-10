@@ -218,4 +218,34 @@ const program = Effect.gen(function* () {
   assert.throws(() => rt.state(bad), /no actor m6\.fragile\/.* is running here \(never created, or its creation was refused\)/)
   ok("M6 an actor whose start throws is refused at creation; TestRuntime says so of its id")
 })
-Effect.runPromise(program.pipe(Effect.provide(app))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
+
+// M7. A request under a `Call.many` key that holds one, in the same turn or a later one, replaces it, and the replaced
+// request is heard: its `response` runs, interrupted, so the machine never waits for an answer that cannot come. (It
+// went unheard, and a machine counting its answers hung forever: the audit of decision 380; decision 385.)
+const Len = Fn.define("m7.len", { argument: { s: Schema.String }, result: Schema.Number })
+const len = Fn.implement(Len)(({ s }) => Effect.succeed(s.length))
+const Twice = Actor.define("m7.twice", { methods: { go: { result: Schema.String } } })
+const twice = Actor.implement(Twice)({
+  methods: {
+    go: Method.implement(Twice.methods.go)({
+      state: Schema.Array(Schema.String), calls: { m: Call.many(Len) },
+      on: {
+        start: ({ request }) => ({ state: [], do: [request.m({ s: "abc" }, { key: "k" }), request.m({ s: "de" }, { key: "k" })] }),
+        response: { m: ({ state, key, response, succeed }) => {
+          const heard = [...state, `${key}:${Exit.isSuccess(response) ? response.value : "interrupted"}`]
+          return heard.length === 2 ? { state: heard, do: [succeed(heard.join(" "))] } : { state: heard }
+        } }
+      }
+    })
+  }
+})
+const m7 = Effect.gen(function* () {
+  const memory = yield* Effect.timeout(Actor.client(Twice)().go(), "5 seconds")
+  assert.equal(memory, "k:interrupted k:2")
+  const rt = new TestRuntime().register(twice).provide(Len, ({ s }) => ({ ok: true, result: s.length }))
+  const h = rt.invoke(Actor.idFor(Twice)(), Twice.methods.go, undefined)
+  for (let i = 0; i < 10; i++) rt.run()
+  assert.deepEqual(rt.inbox, [`${h.id} = "k:interrupted k:2"`])
+  ok("M7 a replaced request is heard, interrupted: two requests under one key end, not hang (memory and TestRuntime)")
+}).pipe(Effect.provide(ShemProvider.host(twice).pipe(Layer.provideMerge(len), Layer.provideMerge(ShemProvider.memory))))
+Effect.runPromise(program.pipe(Effect.provide(app), Effect.andThen(m7))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
