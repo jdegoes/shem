@@ -34,7 +34,8 @@ export const clientOfUnionIdLeavesOut = (c: boolean, both: { a: number } & { b: 
 export const clientOfUnionIdGivesArgument = () => Actor.implement(Self51)({
   calls: { f: Call.one(Fu51) },
   methods: { run: ({ request, succeed, trigger }) => [
-    // rejects a correct program: { s } fits both members (fv51 takes void, which takes any)
+    // (accepted since decision 380: { s } fits both members, fv51 taking void, which takes any; the over-tightness
+    // this section recorded is gone for the one call typed as a union of signatures)
     trigger.f({ s: "x" }),
     succeed(1)] }
 })

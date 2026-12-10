@@ -88,7 +88,11 @@ export const clientOfLiteralIdPatternChild = (id: Actor.Id<"a14.y">) => Actor.im
     run: Method.implement(Runner.methods.run)({
       calls: { get: Call.one(AP.methods.get) },
       on: {
-        // (decision 373: a request goes to the call it names, here `get`, whatever type of a14.… the id names)
+        // OPEN HOLE (the audit of decision 380, recorded in decision 382): decision 373's migration dropped this
+        // check with the comment "a request goes to the call it names, whatever type of a14.… the id names", which
+        // was false: the id picks the actor the request goes to, so an a14.y id sends a14.x's get to a14.y, decoded
+        // as a14.x's result. A guard on the pattern name refused helpers generic over the name too (adversarial
+        // 12, 13, 14, 23), so it is not yet closed.
         start: ({ request }) => [request.get(undefined, id)],
         response: { get: ({ response, succeed }) => Exit.isSuccess(response) ? [succeed(response.value)] : [] }
       }

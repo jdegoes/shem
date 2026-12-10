@@ -73,13 +73,14 @@ try {
     const r = (await within(3000, call("machine51", "arg:", "which", undefined))).trim()
     assert.equal(r, '{"_tag":"Success","value":"b"}', `the active mode: ${r}`)
   })
-  // A crashed start lets the actor begin without it (host.ts crashed, Began), but an actor with a
-  // linked child starts in that child's Opened turn, whose crash leaves the root never started:
-  // its one-turn methods run no handler.
+  // An actor whose on.start throws, or whose first state does not encode, is refused at creation
+  // (decision 212; decision 373 reversed decision 178, under which a crashed start let the actor
+  // begin without it), with a linked child as without one.
   await check("ADV5-CF2 an actor with a linked child whose first state does not encode is refused, as one without is", async () => {
     const bump = (await within(3000, call("linked52", "arg:", "bump", undefined))).trim()
     const get = (await within(3000, call("linked52", "arg:", "get", undefined))).trim()
-    assert.ok(!bump.includes('"Success"') && !get.includes('"Success"'), `bump answered ${bump}, then get answered ${get}`)
+    // (refused: both calls end interrupted, exactly, not any answer that is not a success, the audit of decision 380)
+    assert.deepEqual({ bump, get }, { bump: '{"_tag":"Interrupt"}', get: '{"_tag":"Interrupt"}' })
   })
 } finally { await mf.dispose() }
 process.exit(failed ? 1 : 0)

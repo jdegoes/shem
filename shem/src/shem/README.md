@@ -1245,9 +1245,12 @@ Every type is inferred from values. The compiler rejects:
   `Schema.Codec<A, I>` (no services, value type `A`);
 - a function given where an actor's method is expected, or a method where
   a function is (`Fn.implement`, `Fn.client`, `Http.handler`, `Actor.tool`);
-- a trigger to a method whose `to` names another actor type, or none the
-  types know (`ActorId<string>`, as a handled call's or a mode's `self`;
-  a method's machine's `self` names its actor's type, so it is taken);
+- a request or trigger to a method whose `to` names another actor type,
+  or none the types know (`ActorId<string>`, as a handled call's or a
+  mode's `self`; a method's machine's `self` names its actor's type, so
+  it is taken). Not yet refused: when the method's actor is defined with
+  a name typed by a pattern (`` `a14.${string}` ``), an id of another
+  actor type matching the pattern is taken (decision 382);
 - a `state` that is not a Schema, a `state` Schema without an `on.start`
   that gives the first state (unless null is one of its values: the state
   is null until a handler sets one), and a state answered by a machine
