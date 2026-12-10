@@ -229,7 +229,7 @@ const program = Effect.gen(function* () {
   `Channel` of its emits, error, result and receives (its environment
   `R`, the seventh parameter) if the method streams; `R` is what the call
   requires. Calls
-  that are one value also have `trigger` and `triggerAt`. A `emits` or
+  that are one value also have `trigger` and `triggerAt`. An `emits` or
   `receives` typed never streams nothing: `Schema.Never`, an empty union
   or enum, a template with a part that is never, or a suspension of one
   (the limit: a `Schema.declare` typed
@@ -430,6 +430,8 @@ client is Effect AI's connected `McpClient` (every page of tools), or a
 protocol-level one such as McpTest's `makeClient` gives:
 
 ```ts
+import { Harness, Mcp, ShemProvider } from "shem"
+
 const env = Layer.unwrap(Effect.map(Mcp.tools(client), (mcp) =>
   ShemProvider.host(Harness.loop({ tools: mcp.definitions }))
     .pipe(Layer.provide(Layer.merge(model, mcp.layer)))))

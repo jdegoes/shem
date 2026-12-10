@@ -127,8 +127,8 @@ const bound = Fn.provide(price, ctx)          // its calls need nothing
   the same argument. A part that does not fit is a compile error,
   inline or piped.
 - A composite's calls need its parts. Running one without them is the
-  usual compile error, `FnAvailable<"price", ...> is not assignable to
-  type never`.
+  usual compile error, `'FnAvailable<"price", ...>' is not assignable
+  to type 'never'`.
 - Every part must answer one value. A streaming part is a compile
   error, and the operator also refuses one when it is called.
 - A definition is not a client: `Fn.andThen(Parse, Price)` is a compile

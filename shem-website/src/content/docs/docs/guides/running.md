@@ -85,7 +85,7 @@ compile. TypeScript prints the whole type it was checking, so the error can
 be long; its last lines say what is wrong:
 
 ```text
-FnAvailable<"price", ...> is not assignable to never
+Type 'FnAvailable<"price", ...>' is not assignable to type 'never'.
 ```
 
 or `ActorAvailable<...>` for an actor. The fix is to provide that

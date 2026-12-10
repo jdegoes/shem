@@ -36,7 +36,7 @@ Both are Schemas, like `argument`, `result` and `error`. A signature may
 have either, both, or neither. The end is still exactly one result, error
 or interruption; elements come before it.
 
-A `emits` or `receives` typed never, such as `Schema.Never` or an empty
+An `emits` or `receives` typed never, such as `Schema.Never` or an empty
 union, streams nothing, and the call is an ordinary Effect.
 
 ## Implementing a stream
