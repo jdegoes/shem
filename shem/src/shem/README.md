@@ -1,12 +1,11 @@
 # Shem: actors and functions
 
 A seed of Shem's core: actors and functions on Effect, with Schemas for
-everything. This guide covers the API; the semantics are specified in
-[`research/shem-actor-function-model.md`](../../../../research/shem-actor-function-model.md),
-launching and the environment in
-[`research/shem-driver-and-ambient.md`](../../../../research/shem-driver-and-ambient.md),
-and the vocabulary in
-[`research/terminology.md`](../../../../research/terminology.md).
+everything. This guide covers the API; the semantics, launching and the
+environment, and the vocabulary are specified in the design notes of the
+working repository this one is synced from (`research/` there:
+`shem-actor-function-model.md`, `shem-driver-and-ambient.md`,
+`terminology.md`).
 
 ## The model
 
@@ -59,8 +58,9 @@ and `description`; a part is void or never as its type reads, however its
 Schema spells it (a union with `Schema.Never`, a suspension). A
 misspelled key is a compile error. An actor's
 constructor is `make` (Effect's name for constructors). Definitions take
-provider-specific `meta`, typed by declaration merging on `Meta.Signature`
-and `Meta.Actor`, as Effect Schema's annotations are:
+provider-specific `meta`, typed by declaration merging on `Meta.Signature`,
+`Meta.Function` (a function only) and `Meta.Actor`, as Effect Schema's
+annotations are:
 
 ```ts
 declare module "shem/meta" {
@@ -1485,4 +1485,4 @@ The names follow a few rules, so one can be guessed from another:
 | `internal/registry.ts` | the untyped registry |
 | `internal/path.ts` | actor keys as URL path segments; JSON Schema refs |
 
-Run `npm test` in `code/shem`.
+Run `npm test` and `npm run properties` in `code/shem`.

@@ -2,8 +2,9 @@
 
 The landing page and documentation for Shem, built with
 [Astro](https://astro.build) and [Starlight](https://starlight.astro.build).
-The design follows the survey in
-[`research/agent-framework-websites.md`](../../research/agent-framework-websites.md).
+The design follows a survey of agent framework websites in the design
+notes of the working repository this one is synced from
+(`research/agent-framework-websites.md` there).
 
 ## Run it
 

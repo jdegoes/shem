@@ -438,7 +438,7 @@ Fn.race :: Client a b e r -> Client a b e' r' -> Client a b (e | e') (r | r')`} 
       </div>
       <div class="band" data-step="1">
         <div class="name">Actors</div>
-        <Sig sigs={`Actor.taggedUnion :: { k : Actor m_k } -> Actor (Σ k. m_k)`} />
+        <Sig sigs={`Actor.taggedUnion :: { k : Client m_k } -> Client (Σ k. m_k)`} />
       </div>
       <div class="band" data-step="2">
         <div class="name">Interception</div>
@@ -467,7 +467,7 @@ Fn.race :: Client a b e r -> Client a b e' r' -> Client a b (e | e') (r | r')`} 
   Approver.methods.approve, {'{'} amount: 40 {'}'})
 rt.invoke(id, Approver.methods.decide, {'{'} yes: <span class="c1">true</span> {'}'})
 rt.run()
-rt.inbox <span class="res">// [`${'{'}ask.id{'}'} = true`]</span></pre>
+rt.inbox[0] <span class="res">// `${'{'}ask.id{'}'} = true`</span></pre>
       </div>
     </div>
   </Slide>

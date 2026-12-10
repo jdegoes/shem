@@ -127,7 +127,7 @@ export const isInlineMode = (d: AnyDef): boolean => inlineModes.has(d)
 type RequestInput = Definition<any> | (AnyDef & { readonly role: "request" })
 const requestOnly = (what: string, c: ChildInput): AnyDef => {
   const def = norm(c)
-  if (def.role !== "request") throw new Error(`Call.${what}: its call is a request (a function's or a method's), started with call; this is a ${def.role}, which would never start`)
+  if (def.role !== "request") throw new Error(`Call.${what}: its call is a request (a function's or a method's), started with call; this is ${/^[aeiou]/.test(def.role) ? "an" : "a"} ${def.role}, which would never start`)
   return def
 }
 /** At most one child actor, started with `call`. */
@@ -137,7 +137,7 @@ export const one = <C extends RequestInput>(c: C): One<Norm<C>, false> => ({ kin
 // (a request only: a linked child is opened, as a request, with its parent; a mode or an invocation node is not)
 export const linked = <C extends Definition<any> | (AnyDef & { readonly role: "request" })>(c: C): One<Norm<C>, true> => {
   const def = norm(c as ChildInput)
-  if (def.role !== "request") throw new Error(`Call.linked: a linked call is a request (a function's or a method's); this is a ${def.role}`)
+  if (def.role !== "request") throw new Error(`Call.linked: a linked call is a request (a function's or a method's); this is ${/^[aeiou]/.test(def.role) ? "an" : "a"} ${def.role}`)
   return { kind: "one", def, required: true } as never
 }
 /** Any number of child actors, keyed by invocation id. */

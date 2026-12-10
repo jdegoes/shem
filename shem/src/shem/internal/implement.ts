@@ -370,7 +370,7 @@ const checkNext = (where: string, next: Record<string, unknown> | undefined, mod
  */
 const compile = (role: Spec["role"], cfg: Record<string, any>, argument: Schema.Top | undefined, extra: Record<string, unknown> = {}): AnyDef => {
   const where = whereOf(role, extra["name"])
-  for (const k of Object.keys(cfg)) if (!KEYS[role]!.includes(k)) throw new Error(`${where}: ${k} is not a part of a ${role === "actor" ? "actor's implementation" : "machine"} (${KEYS[role]!.join(", ")})`)
+  for (const k of Object.keys(cfg)) if (!KEYS[role]!.includes(k)) throw new Error(`${where}: ${k} is not a part of ${role === "actor" ? "an actor's implementation" : "a machine"} (${KEYS[role]!.join(", ")})`)
   const { on: table = {}, methods: _m, calls, modes, next, state, provides, ...rest } = cfg as { on?: Record<string, unknown>; methods?: unknown; calls?: Slots; modes?: ModeCases; next?: Record<string, unknown>; state?: Schema.Top; provides?: (ctx: unknown) => unknown } & Record<string, unknown>
   refusePrototypeKey(`${where}: on`, table)
   for (const k of Object.keys(table)) if (!ON_KEYS[role]!.includes(k)) throw new Error(`${where}: on.${k} is no handler of ${role === "actor" ? "an actor" : role === "invocation" ? "a method's machine" : role === "request" ? "a handled call" : "a mode"} (${ON_KEYS[role]!.join(", ")})`)
