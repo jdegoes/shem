@@ -4,6 +4,7 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { Actor, Call, Fn, Harness, Method, ShemProvider } from "../src/shem/index.js"
+import * as Cli from "../src/shem/Cli.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const Lines = Schema.Array(Schema.String)
@@ -121,6 +122,10 @@ const app = ShemProvider.host(assistant, chat).pipe(
   Layer.provide(Layer.merge(think, search)),
   Layer.provideMerge(ShemProvider.memory))
 // #endregion host
+
+// #region cli
+export default Cli.app([Assistant, Chat], app)
+// #endregion cli
 
 // #region tools
 const toolkit = Fn.toolkit(Think, Search)       // Effect AI

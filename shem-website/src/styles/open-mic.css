@@ -699,3 +699,73 @@
 .om-recap li {
   font-size: 54px;
 }
+
+/* ── The command line ─────────────────────────────────────────────────── */
+.om-cli .body {
+  display: grid;
+  gap: 40px;
+  align-content: start;
+}
+.om-cli .codecard .k {
+  margin-bottom: 14px;
+  font: 500 22px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--clay);
+}
+.om-cli .usage {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  font: 500 40px var(--mono);
+}
+.om-cli .cmd {
+  color: var(--text);
+}
+.om-cli .usage .p {
+  padding: 6px 22px;
+  border-radius: 12px;
+  border: 2px solid currentColor;
+  font-size: 32px;
+}
+.om-cli .mod {
+  color: var(--text-2);
+}
+.om-cli .act {
+  color: var(--clay-2);
+}
+.om-cli .key {
+  color: var(--gold);
+}
+.om-cli .meth {
+  color: var(--clay);
+}
+.om-cli .arg {
+  color: var(--sage);
+}
+.om-cli .sh {
+  padding: 28px 36px;
+  font: 30px/1.6 var(--mono);
+  white-space: pre;
+}
+.om-cli .sh .out {
+  color: var(--muted);
+}
+.om-cli .exits {
+  display: flex;
+  gap: 24px;
+}
+.om-cli .exits span {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 12px 28px;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  font: 30px var(--serif);
+  color: var(--text-2);
+}
+.om-cli .exits b {
+  font: 500 30px var(--mono);
+  color: var(--clay);
+}

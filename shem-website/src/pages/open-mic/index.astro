@@ -478,6 +478,22 @@ Harness.loop :: { tools :: [Tool] } -> Impl Harness`} />
     </div>
   </Slide>
 
+  <Slide layout="full" class="k-content om-cli">
+    <div class="hd"><h2>The command line</h2><span class="tag" set:html={tag(4)} /></div>
+    <div class="body">
+      <div class="card codecard"><div class="k">app.ts</div><Code code={region("cli")} class="om-code big" /></div>
+      <div class="usage">
+        <span class="cmd">shem run</span>
+        <span class="p mod">module</span><span class="p act">actor</span><span class="p key">key</span><span class="p meth">method</span><span class="p arg">argument</span>
+      </div>
+      <pre class="card sh"><span class="cmd">shem run</span> <span class="mod">./dist/app.js</span> <span class="act">assistant</span> <span class="key">arg:</span> <span class="meth">ask</span> <span class="arg">'{"{"}"text":"Livorno"{"}"}'</span>
+<span class="out">"Livorno has 7 letters"</span></pre>
+      <div class="exits">
+        <span><b>0</b>result</span><span><b>1</b>error · interrupted</span><span><b>2</b>usage</span>
+      </div>
+    </div>
+  </Slide>
+
   <Slide layout="full" class="k-big">
     <div class="line">Write the turns.<br /><em>Shem runs them.</em></div>
   </Slide>

@@ -14,11 +14,11 @@ const { code, tone = "shem", hl = [], mark = {}, class: extra } = Astro.props
 
 const KEYWORDS = new Set([
   "const", "let", "export", "function", "return", "yield", "async", "await", "if", "new",
-  "import", "from", "typeof", "extends", "of", "in", "while"
+  "import", "from", "typeof", "extends", "of", "in", "while", "default"
 ])
 const SHEM = new Set([
   "Actor", "Fn", "Harness", "Model", "ShemProvider", "Layer", "Effect", "Child", "Timer",
-  "Workspace", "Mcp", "Http"
+  "Workspace", "Mcp", "Http", "Cli"
 ])
 const TOKEN =
   /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(`[\s\S]*?`|'[^'\n]*'|"[^"\n]*")|([A-Za-z_$][\w$]*)|(\d[\d_.]*)|(\s+)|([\s\S])/g
