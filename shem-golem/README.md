@@ -84,7 +84,13 @@ JSON, so the hosting component respells a key through the definition and
 passes the wire to the agent so named (`other-component-key`). Its
 `otick` streams: the main component's router answers it as NDJSON, as it
 does its own (`other-component-stream`), and answers 404 for an actor
-type no component hosts (`unknown-actor-type`). A
+type no component hosts (`unknown-actor-type`). A component names the
+definitions of actor types other components host in `host`'s `remote`
+(`main.ts` lists `relay`, `poker` and `otick`): its router serves them
+as `Http.handler` serves the definitions it is given, checking method,
+argument and key (an actor type a component neither hosts nor lists is
+404 there, as one `Http.handler` is not given), and its function
+implementations resolve them. A
 multi-component Golem app keeps one source directory and `tsconfig.json`
 per component and shares the root `package.json`.
 
@@ -93,9 +99,10 @@ per component and shares the root `package.json`.
 Each function call runs in its own `ShemFunction` worker agent (Effects and
 streaming functions alike, through Shem's `executeCall`), so its `functions`
 Layer is built per call: keep state in actors or Golem services, not in a
-function's Layer. Its build may not fail (`host` takes a Layer with no
-error, where Cloudflare's and Cluster's take one that may fail): provide a
-failing one's error before. Through a helper generic over the whole actor
+function's Layer. It may need Golem's host services and Shem's provider
+(`ShemProvider.remote` over it), and its build may fail, as Cloudflare's
+and Cluster's may: a call whose Layer fails runs nothing, and ends
+interrupted, the failure logged. Through a helper generic over the whole actor
 list (`<As extends ReadonlyArray<AnyActorImpl>>`) `host`'s checks read
 nothing (TypeScript reads the list's requirements through its constraint): call
 `host` with the list itself (Cloudflare's and Cluster's refuse such a
@@ -109,9 +116,28 @@ What a caller sends a running function (its `receives`) goes to a
 polls it every 50 ms for new elements and for interruption, since an agent
 cannot be called while it is busy (the `receives` check).
 
-A function implementation running in a worker sees a provider of its
-own, which offers a function's `triggerAt` (`Fn.client(F).triggerAt`)
-and nothing else: the call becomes a Golem scheduled invocation of a new
+A function implementation running in a worker uses the whole client API,
+as on every other provider (ticket 17), through a provider of the
+worker's own. A call sends its invocation with a Golem promise the
+worker makes as its reply-to, which the actor (or a called function's
+worker) completes at the end; a stream's elements are read from the
+call's inbox as they come, and what the caller sends goes to the actor
+as wires, or to a function call's input agent, as interruption does. A
+creation is an `init` to a new `create:` key, and a created id is
+checked with its agent (`exists`), so one never created is refused, as
+on memory. A submission's record is an inbox kept, as the router keeps
+one, which a re-attachment reads. Another function runs in a worker of
+its own. Definitions resolve against what the component hosts, lists in
+`remote`, or serves in `functions`; hosting and registering stay
+`host`'s. The `client-api` check has an implementation call an actor by
+its argument, create one and call it (a stream, a method that receives),
+submit and re-attach, trigger, call a function and one that receives,
+and be refused an id never created and a receipt never submitted, called
+by an actor and through the router (`client-api-http`). Before, each
+failed: the worker's provider offered only `triggerAt`.
+
+A function's `triggerAt` (`Fn.client(F).triggerAt`) made there becomes a
+Golem scheduled invocation of a new
 `ShemFunction` agent (`run`), kept by Golem until it has ended, as memory
 and SQLite keep it in their store (ticket 14). That worker builds the
 same Layer and runs the implementation the caller saw (its place among
@@ -245,6 +271,23 @@ The router sends each invocation itself, as `Http.handler` does
   `Http.provider`, as `code/shem/test/http-receipts.ts` checks
   `Http.handler` (`router-hr1-routes`, `router-hr2-provider`,
   `router-receipt-interrupt`; ticket 15).
+- `POST /shem/fn/<name>` calls a function the component serves (its
+  `functions`, at the Layer's top), in a `ShemFunction` worker agent as an
+  actor's call of it runs, answered as `Http.handler` answers (ticket 18):
+  JSON, or NDJSON for one that streams or receives (its body NDJSON then);
+  a name it does not serve is 404, an argument its Schema refuses 400; the
+  caller's idempotency key is the call's; a caller that goes away
+  interrupts it, through the call's input agent (`router-fn-routes`,
+  `router-fn-provider`, `router-fn-interrupt`). A function's other routes
+  would go beside it (`functionRoute`).
+- Statuses are `Http.handler`'s for every actor type the component hosts
+  or lists in `remote` (ticket 19): a method a definition does not
+  declare 404, an argument or key it refuses 400, and an id never
+  created 404, for a call, a submission and a re-attachment (the router
+  asks the id's agent, `exists`; a creation counts once it has come, even
+  if its actor could not start). An actor type it neither hosts nor lists
+  is 404 (`never-created-http`, `http-statuses-other-component`,
+  `created-other-component`).
 
 ## Deleting helper agents
 
@@ -292,14 +335,12 @@ check (`scripts/helpers-gone.mjs`) asks the REST API for each.
 
 ## Not yet
 
-- Golem's CLI callers (`ShemCall`'s `invoke` and `stream`) cannot pass
-  their own idempotency key, interrupt, or send elements (the router can);
-  a bad key or argument is answered as `{"error": ...}` (400 from the router, which
-  also answers 405 and 404 as `Http.handler` does: the `http-statuses`
-  check). The router checks method, argument and key only for actor types
-  its component hosts, and cannot tell whether a created id exists: for
-  another component's actors, and for a `create:` id never created, what
-  `Http.handler` answers 404 or 400 comes back 409 (interrupted).
+- Golem's CLI callers (`ShemCall`'s `invoke` and `stream`) are a
+  debugging surface, not a client: they cannot pass their own idempotency
+  key, interrupt, or send elements, and a bad key or argument is answered
+  as `{"error": ...}`, a created id never created as interruption. Shem's
+  clients on Golem are Effect code: a function's implementation in its
+  worker, and `Http.provider` over the router, which does all of it.
 - Two actor types whose agent names are one cannot be hosted by one app.
   Golem compares agent names in kebab-case, a run of capitals one word, so
   `counter` and `Counter`, `my-x` and `myX`, and `abc`, `ABC` and `a-b-c`

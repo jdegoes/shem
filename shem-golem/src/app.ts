@@ -5,7 +5,7 @@ import { Cause, Duration, Effect, Layer, Schema, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import { defineAgent, method, Retry } from "@golemcloud/effect-golem"
-import { Actor, Budget, Fn, Idempotency, Timer, Call, Method } from "shem"
+import { Actor, Budget, Fn, Idempotency, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import type {} from "./shem-golem.js" // its `meta.golem` declarations
 
 /** Golem retries the price's transient failures as its definition says. */
@@ -491,3 +491,60 @@ export const hrcounter = Actor.implement(HrCounter)({
     open: ({ serving, succeed }) => [succeed(Object.keys(serving.hang).length)]
   }
 })
+
+/** Ticket 18: the function `code/shem/test/http-receipts.ts` checks `Http.handler`'s `/fn/` route with: a running total
+ *  of what it is sent, from `start`, each emitted; 0 ends it with the total. */
+export const HrTotal = Fn.define("hrtotal", { argument: { start: Schema.Number }, receives: Schema.Number, emits: Schema.Number, result: Schema.Number })
+export const hrTotal = Fn.implement(HrTotal)(({ start }) => Ch.fromTransform((input: Pull.Pull<number, unknown, unknown>) => Effect.sync(() => {
+  let sum = start
+  return Effect.flatMap(Effect.orDie(input), (n) => n === 0 ? Cause.done(sum) : Effect.sync(() => { sum += n; return sum }))
+})) as never)
+
+/** Ticket 17: a function's implementation, running in a worker agent, uses the whole client API, as on every other
+ *  provider: it calls an actor by its argument, creates one and calls it (a stream, and a method that receives),
+ *  submits and re-attaches, triggers, calls another function (in a worker agent of its own) and one that receives,
+ *  and is told no for an id never created and a receipt never submitted. It answers what it saw. */
+export const ClientApi = Fn.define("clientapi", { argument: { start: Schema.Number }, result: Schema.String })
+export const clientApi = Fn.implement(ClientApi)(({ start }) => Effect.gen(function* () {
+  const called = yield* Actor.client(HrCounter)({ start }).next()
+  const made = yield* Actor.create(HrCounter)({ start: 100 })
+  const created = yield* made.next()
+  const streamed = Array.from(yield* Ch.runCollect(made.count({ to: 3 })))
+  const fed: Array<number> = []
+  const sum = yield* Ch.runForEach(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), made.feed({ scale: 10 })), (x: number) => Effect.sync(() => { fed.push(x) }))
+  const receipt = yield* made.next.submit()
+  const attached = yield* Effect.flatMap(Invocation.attach(HrCounter)(receipt), (call) => call)
+  yield* made.next.trigger()
+  const after = yield* made.next()
+  const worker = yield* Fn.client(WhoAmI)()
+  const heard = yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable(["hey"]), Fn.client(WhoHears)()))
+  const me = String(process.env.GOLEM_AGENT_ID)
+  const ghost = yield* Effect.exit(Effect.flatMap(Invocation.attach(HrCounter)({ actor: Actor.idOf(made), method: "next", handle: `never-${start}` }), (call) => call))
+  const never = yield* Effect.exit(Actor.fromId(HrCounter)({ actor: "hrcounter", key: `create:never-${start}` }).next())
+  return [`called=${called}`, `created=${created}`, `streamed=${streamed.join(",")}`, `fed=${fed.join(",")}:${sum}`, `attached=${attached}`, `triggered=${after}`,
+    `function=${worker.startsWith("ShemFunction(") && worker !== me}`, `heard=${heard.startsWith("hey ShemFunction(") && !heard.endsWith(me)}`,
+    `ghost=${Exit.isFailure(ghost) && Exit.hasInterrupts(ghost)}`, `never=${Exit.isFailure(never)}`].join(" ")
+})).pipe(Layer.provide(ShemProvider.remote({ actors: [HrCounter], functions: [WhoAmI, WhoHears] })))
+/** An actor whose method calls `clientapi` (a function runs in a worker agent when an actor calls it). */
+export const ApiUser = Actor.define("apiuser", { make: { run: Schema.Number }, methods: { go: { argument: { start: Schema.Number }, result: Schema.String } } })
+export const apiUser = Actor.implement(ApiUser)({
+  methods: {
+    go: Method.implement(ApiUser.methods.go)({
+      calls: { f: Call.one(ClientApi) },
+      on: {
+        start: ({ argument, request }) => [request.f(argument)],
+        response: { f: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
+      }
+    })
+  }
+})
+
+/** Ticket 18: a function call through the router that its caller leaves is interrupted, as `Http.handler` interrupts an
+ *  aborted request's: `fnhang` never ends, and reports to a `TriggerLog` agent that it started, and that it was
+ *  interrupted. */
+export const FnHang = Fn.define("fnhang", { argument: { run: Schema.String }, result: Schema.Number })
+export const fnHang = Fn.implement(FnHang)(({ run }) => Effect.gen(function* () {
+  const log = yield* TriggerLog.client.get({ run })
+  yield* log.add({ entry: JSON.stringify({ started: true }) })
+  return yield* Effect.never.pipe(Effect.onInterrupt(() => Effect.orDie(log.add({ entry: JSON.stringify({ interrupted: true }) }))))
+}).pipe(Effect.scoped, Effect.orDie))

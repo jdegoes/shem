@@ -92,8 +92,26 @@ codes="$(st -X GET "http://localhost:9006/shem/counter/arg%3A%7B%22start%22%3A1%
 if [[ "$codes" == "405 404 400" ]]; then echo "ok - http-statuses"; else echo "not ok - http-statuses: $codes"; fail=1; fi
 # a created id never created does not come into existence: its caller hears interruption (decision 184)
 check never-created "Interrupt" workspace "create:never-made-$run" read '{"path":"x.md"}'
-nc="$(st -X POST -d '{"path":"a","content":"b"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/write") $(st -X POST -d '{"path":"a"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/read")"
-if [[ "$nc" != *200* ]]; then echo "ok - never-created-http"; else echo "not ok - never-created-http: $nc"; fail=1; fi
+# through the router, as Http.handler answers an id it cannot start: 404, for a call, a submission and a re-attachment
+# (ticket 19: it answered 409, a submission 202)
+nc="$(st -X POST -d '{"path":"a","content":"b"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/write") $(st -X POST -d '{"path":"a"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/read") $(st -X POST -d '{"path":"a"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/read/receipts") $(st -X POST "http://localhost:9006/shem/workspace/create%3Anever-http-$run/read/receipts/never-$run")"
+if [[ "$nc" == "404 404 404 404" ]]; then echo "ok - never-created-http"; else echo "not ok - never-created-http: $nc"; fail=1; fi
+# another component's actor type (listed in host's remote) answered as Http.handler answers: a method it does not
+# declare 404, an argument its Schema refuses 400, a key that is not its constructor's 400, a creation's argument that
+# is not 400, an id never created 404 (ticket 19: each answered 409, but the creation 200 and the submission 202)
+ok="http://localhost:9006/shem/otick"; okey="arg%3A%7B%22run%22%3A%22s$run%22%7D"
+oc="$(st -X POST -d '{"to":3}' "$ok/$okey/nope") $(st -X POST -d '{"to":"x"}' "$ok/$okey/count") $(st -X POST -d '{"to":3}' "$ok/arg%3A%7B%22run%22%3A5%7D/count") $(st -X POST -d '{"run":5}' "$ok") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count/receipts")"
+if [[ "$oc" == "404 400 400 400 404 404" ]]; then echo "ok - http-statuses-other-component"; else echo "not ok - http-statuses-other-component: $oc"; fail=1; fi
+# an id created through the router is there: called, it answers (its creation came before the call)
+ock=$(curl -s -m 30 -X POST -d "{\"run\":\"c$run\"}" "$ok" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{console.log(encodeURIComponent(JSON.parse(s).key))}catch{console.log("none")}})')
+occ=$(curl -s -m 60 -X POST -d '{"to":2}' "$ok/$ock/count")
+if [[ "$occ" == *'{"element":2}'*'"result":"done"'* ]]; then echo "ok - created-other-component"; else echo "not ok - created-other-component: $ock $occ"; fail=1; fi
+# a function's implementation uses the whole client API in its worker agent (ticket 17: only triggerAt was offered, so
+# it failed): called by an actor, and through the router's /fn/ route (ticket 18)
+api="called=$((run + 1)) created=101 streamed=1,2,3 fed=10,20:3 attached=102 triggered=104 function=true heard=true ghost=true never=true"
+check client-api "$api" apiuser "arg:{\"run\":$run}" go "{\"start\":$run}"
+fa=$(curl -s -m 120 -X POST -d "{\"start\":$((run + 500))}" "http://localhost:9006/shem/fn/clientapi")
+if [[ "$fa" == "\"called=$((run + 501)) ${api#* }\"" ]]; then echo "ok - client-api-http"; else echo "not ok - client-api-http: $fa"; fail=1; fi
 # a request to an actor that cannot start (its argument key does not decode as its constructor argument) ends,
 # failed (decision 185); the key is new each run (an agent keeps the revision it was created with)
 bad="arg:{\"instructions\":\"Scribe.\",\"workspace\":{\"actor\":\"workspace\",\"key\":\"arg:{\\\"nope\\\":$run}\"}}"

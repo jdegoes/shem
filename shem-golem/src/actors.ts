@@ -1,11 +1,11 @@
 /** The actors the main component hosts: `main.ts` hosts them and
  *  `npm run cards` derives their permission cards from the same list. */
 import { Harness, Workspace } from "shem"
-import { echoer, hangs, hrcounter, later, keyer, slow, whom, gate, alarm, alarmrun, caller83, counter, selfy, spin, target83, voidarg, xorder, desk, front, meter, pairtwo, pcrash, pmaker, ptrio, pworker, racer, shouter, ticker } from "./app.js"
+import { apiUser, echoer, hangs, hrcounter, later, keyer, slow, whom, gate, alarm, alarmrun, caller83, counter, selfy, spin, target83, voidarg, xorder, desk, front, meter, pairtwo, pcrash, pmaker, ptrio, pworker, racer, shouter, ticker } from "./app.js"
 
 export const harness = Harness.loop({ workspaceTools: false })
 /** A harness with a workspace: `Workspace.files` keeps the files in the
  *  workspace actor's state (no shell runs in a Golem component). */
 export const Scribe = Harness.named("scribe")
 export const scribe = Harness.loop({ as: Scribe, contextFiles: [] })
-export const mainActors = [counter, desk, front, alarm, ticker, meter, shouter, harness, scribe, Workspace.files, racer, pairtwo, pworker, pmaker, pcrash, ptrio, alarmrun, xorder, selfy, spin, voidarg, target83, caller83, gate, keyer, hangs, slow, echoer, whom, later, hrcounter] as const
+export const mainActors = [counter, desk, front, alarm, ticker, meter, shouter, harness, scribe, Workspace.files, racer, pairtwo, pworker, pmaker, pcrash, ptrio, alarmrun, xorder, selfy, spin, voidarg, target83, caller83, gate, keyer, hangs, slow, echoer, whom, later, hrcounter, apiUser] as const

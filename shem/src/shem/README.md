@@ -693,7 +693,15 @@ arrives (`{"argument": ...}`, then `{"element": ...}` lines), answering
 NDJSON, and serves creation and receipts: a submitted invocation's record
 is its inbox agent, kept (never deleted), which holds its elements and
 its end, so a receipt re-attaches any number of times, and a re-attached
-caller that goes away interrupts the invocation. On Golem a function's
+caller that goes away interrupts the invocation. It serves its
+component's functions at `/fn/<name>` too, and answers `Http.handler`'s
+statuses for every actor type its component hosts or lists in `host`'s
+`remote` (the definitions of actor types other components host): 404
+for an id never created, 400 for an argument or key a definition
+refuses. On Golem a function's implementation uses the whole client API
+in its worker agent (calls and creations, other functions, receipts,
+triggers), its definitions resolved against what its component hosts,
+lists in `remote` or serves; its
 `triggerAt` (`Fn.client(F).triggerAt`, made in a function's worker
 agent) is a Golem scheduled invocation of a new worker agent, which runs
 the call at its time through the implementation its caller saw, with its
@@ -913,8 +921,9 @@ const key = encodeURIComponent(Actor.idOf(c).key) // arg:{"start":0}
 ```
 
 Functions are served too, at `POST /fn/<name>` (the Cloudflare Worker
-and the Golem router serve actors only). The body is the method's
-argument as JSON (none for a method without one). The key is the actor
+serves actors only; the Golem router serves its component's functions).
+The body is the method's argument as JSON (none for a method without
+one). The key is the actor
 id's key, URI-encoded: `arg:<argument as JSON>` (`arg:` for a
 singleton), respelled canonically. (Names travel as they are: an actor's
 name may not hold `/`, and no actor, method or function may be named `.`

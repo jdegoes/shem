@@ -48,14 +48,31 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | `scope` | this component's name among several hosting Shem |
 | `http` | a mount path (say `/shem`) for an HTTP router |
 | `cleanup` | Golem's REST API (URL and token), to delete helper agents |
+| `remote` | definitions of actor types other components host |
 
 `host`'s types check that `functions` implements every function the
-actors call and needs at most Golem's host services. Actors they create may
-live in another component.
+actors call and needs at most Golem's host services and Shem's provider.
+Actors they create may live in another component.
 
 Each function call runs in its own `ShemFunction` worker agent, so the
 `functions` Layer is built per call: keep state in actors or Golem
-services, not in a function's Layer. Its build may not fail.
+services, not in a function's Layer. A call whose Layer fails to build
+runs nothing: it ends interrupted, and the failure is logged.
+
+A function's implementation uses the whole client API in its worker
+agent, as on every other provider: it calls and creates actors, calls
+other functions (each in a worker of its own), submits and re-attaches,
+and triggers. Give it the definitions it reaches with
+`ShemProvider.remote`; they resolve against what the component hosts,
+lists in `remote`, or serves in `functions`.
+
+```ts
+const report = Fn.implement(Report)(({ start }) => Effect.gen(function* () {
+  const c = yield* Actor.create(Counter)({ start })
+  const receipt = yield* c.next.submit()
+  return yield* Effect.flatMap(Invocation.attach(Counter)(receipt), (call) => call)
+})).pipe(Layer.provide(ShemProvider.remote({ actors: [Counter] })))
+```
 
 A function's `triggerAt`, made in an implementation running in a worker
 agent, is kept as on memory and SQLite: it becomes a Golem scheduled
@@ -74,7 +91,10 @@ const plan = Fn.implement(Plan)(({ at, n }) =>
 
 ## Callers outside
 
-Golem's CLI invokes actors through a `ShemCall` agent:
+Golem's CLI invokes actors through a `ShemCall` agent. It is a surface
+for debugging, not a client: it cannot pass an idempotency key, interrupt
+a call, or send elements. Shem's clients are Effect code, inside the
+component or through the router.
 
 ```sh
 golem agent invoke -L 'ShemCall("c1")' \
@@ -116,6 +136,15 @@ The router answers as `Http.handler` does:
   as often as asked; a method that receives takes element lines. A
   handle never submitted ends interrupted. A re-attached caller that goes
   away interrupts the invocation, as on memory.
+- `POST /shem/fn/<name>` calls a function the component serves in
+  `functions`, in a worker agent, answered as a method's call is: JSON, or
+  NDJSON for one that streams or receives. Its caller's key is the call's,
+  and a caller that goes away interrupts it.
+- The statuses are `Http.handler`'s for every actor type the component
+  hosts or lists in `remote`: 404 for a method the definition does not
+  declare or an id never created, 400 for an argument or key it refuses.
+  An actor type the component neither hosts nor lists is 404, as one
+  `Http.handler` is not given.
 
 ```sh
 curl -N -H 'content-type: application/x-ndjson' --data-binary @- \
@@ -194,6 +223,14 @@ hosted by another by name, and ids stay location transparent. Each
 component names its helper agents with a `scope`:
 `host({ actors, scope: "other" })` gives `ShemOtherCall`,
 `ShemOtherFunction`, `ShemOtherInbox` and `ShemOtherReaper`.
+
+A component lists the definitions of actor types other components host
+in `remote`, so its router serves them, checked as its own are, and its
+functions resolve them:
+
+```ts
+host({ actors: [counter], http: "/shem", remote: [Relay, Poker] })
+```
 
 ## Workspaces and harnesses
 

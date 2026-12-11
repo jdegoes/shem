@@ -76,7 +76,7 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
 It offers the whole client API: calls and streams, idempotency keys and
 interruption, `create`, receipts and methods that receive (see
 [HTTP](/docs/guides/http/)), and each of those servers serves all of it,
-except that Golem's router has no function routes (see
+except that the Cloudflare Worker has no function routes (see
 [What differs](#what-differs-between-providers)).
 
 | Behind | Keys, interruption | Stream elements | Create, receipts, receiving |
@@ -116,10 +116,9 @@ what you get.
 
 **Known bugs** (being fixed, each a ticket):
 
-- On Golem, a function's implementation can only trigger functions; its
-  other calls fail [#17][t17]. Golem's router serves no function
-  routes [#18][t18], and answers 409 for another component's actors and for an
-  id never created, where `Http.handler` answers 404 or 400 [#19][t19].
+- Cloudflare's Worker serves no function routes [#23][t23].
+- On Golem, looking up an id never created leaves an empty agent behind
+  [#24][t24].
 - Re-attaching a receipt whose attach was interrupted waits for ever
   [#20][t20].
 - Through `Http.provider`, a function's `triggerAt` runs in the caller's
@@ -127,12 +126,11 @@ what you get.
 - On Cloudflare, a function named in `ShemProvider.remote` that nothing
   implements fails at the first call, not at startup [#22][t22].
 
-[t17]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0017-a-function-s-implementation-on-golem-and-cloudflare-can-only-trigger-functions.md
-[t18]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0018-golem-s-router-serves-no-function-routes.md
-[t19]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0019-golem-s-router-answers-409-where-http-handler-answers-404-or-400.md
 [t20]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0020-re-attaching-a-receipt-whose-attach-was-interrupted-waits-for-ever.md
 [t21]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0021-through-http-provider-a-function-s-triggerat-runs-in-the-caller.md
 [t22]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0022-cloudflare-a-missing-remote-function-fails-at-first-call-not-at-startup.md
+[t23]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0023-cloudflare-s-worker-serves-no-function-routes.md
+[t24]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0024-golem-checking-a-never-created-id-leaves-an-empty-agent.md
 
 ## Choosing
 

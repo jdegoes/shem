@@ -1,13 +1,14 @@
-// Ticket 15: the ShemHttp router serves the rest of the client API as Http.handler does (code/shem/test/http-receipts.ts,
+// Tickets 15 and 18: the ShemHttp router serves the rest of the client API as Http.handler does (code/shem/test/http-receipts.ts,
 // whose checks these are, against the router): creation (`POST /<actor>`), receipts (`POST .../<method>/receipts`, then
 // `.../receipts/<handle>`, answered as the call, any number of times, a receipt of a method that receives sent its
-// elements), and methods that receive (an NDJSON body), by hand and through Http.provider; and a re-attached caller that
-// goes away interrupts the invocation. Run by test.sh: node scripts/http-receipts.mjs <run>.
+// elements), methods that receive (an NDJSON body), and functions (`/fn/<name>`), by hand and through Http.provider; and a
+// re-attached caller, or a function's caller, that goes away interrupts the invocation. Run by test.sh: node scripts/http-receipts.mjs <run>.
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { Actor, Http, Invocation, ShemProvider } from "shem"
+import { execFileSync } from "node:child_process"
+import { Actor, Fn, Http, Idempotency, Invocation, ShemProvider } from "shem"
 
 const run = Number(process.argv[2])
 const base = "http://localhost:9006/shem"
@@ -34,7 +35,7 @@ const post = async (path, body, headers = {}) => {
 }
 const ndjson = { "content-type": "application/x-ndjson" }
 
-// HR1, by hand (as code/shem/test/http-receipts.ts checks Http.handler; the router serves actors, not /fn)
+// HR1, by hand (as code/shem/test/http-receipts.ts checks Http.handler)
 await check("router-hr1-routes", async () => {
   const made = await post("/hrcounter", JSON.stringify({ start: 7 }))
   assert.equal(made.status, 200, `create: ${made.text}`)
@@ -102,4 +103,45 @@ await check("router-receipt-interrupt", () => go(Effect.gen(function* () {
   for (let i = 0; i < 15 && open !== 0; i++) { yield* Effect.promise(() => sleep(1000)); open = yield* c.open() }
   assert.equal(open, 0, `${open} still open 15 s after the re-attached caller went away`)
 })))
+// Ticket 18: functions at /fn/<name>, as Http.handler serves them (code/shem/test/http-receipts.ts's `/fn/` checks): a
+// function that receives (its body NDJSON, read as it arrives) and streams back, by hand and through Http.provider; a
+// name it does not serve is 404, an argument its Schema refuses 400; the caller's idempotency key is the call's; and a
+// caller that goes away interrupts the call. Each failed before: the router served no /fn/ route.
+const Total = Fn.define("hrtotal", { argument: { start: Schema.Number }, receives: Schema.Number, emits: Schema.Number, result: Schema.Number })
+const KeyOf = Fn.define("keyof", { result: Schema.String })
+await check("router-fn-routes", async () => {
+  assert.equal((await post("/fn/hrtotal", '{"argument":{"start":10}}\n{"element":1}\n{"element":2}\n{"element":0}\n', ndjson)).text, '{"element":11}\n{"element":13}\n{"result":13}\n')
+  assert.equal((await post(`/fn/nosuch${run}`, "{}")).status, 404)
+  assert.equal((await post("/fn/hrtotal", '{"argument":{"start":"ten"}}\n', ndjson)).status, 400)
+  const keyed = await post("/fn/keyof", undefined, { "idempotency-key": `fk-${run}` })
+  assert.deepEqual(keyed, { status: 200, text: JSON.stringify(`fk-${run}`) })
+  const fresh = await post("/fn/keyof")
+  assert.equal(fresh.status, 200, fresh.text)
+  assert.ok(![`"none"`, JSON.stringify(`fk-${run}`)].includes(fresh.text), `a call without a key read ${fresh.text}`)
+})
+await check("router-fn-provider", () => Effect.runPromise(Effect.provide(Effect.gen(function* () {
+  const running = []
+  const t = yield* Ch.runForEach(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), Fn.client(Total)({ start: 5 })), (x) => Effect.sync(() => { running.push(x) }))
+  assert.deepEqual([running, t], [[6, 8], 8])
+  assert.equal(yield* Idempotency.withIdempotencyKey(Fn.client(KeyOf)(), `fp-${run}`), `fp-${run}`)
+}), ShemProvider.remote({ functions: [Total, KeyOf] }).pipe(Layer.provideMerge(Http.provider(base))))))
+/** What `fnhang`'s runs reported to `TriggerLog(<tag>)`. */
+const logOf = (tag) => {
+  const out = execFileSync("golem", ["agent", "invoke", "-L", "--format", "json", `TriggerLog("${tag}")`, "list"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  const line = out.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
+  if (line === undefined) throw new Error(`no result in: ${out.slice(0, 300)}`)
+  return JSON.parse(JSON.parse(line).resultJson.value.value)
+}
+await check("router-fn-interrupt", async () => {
+  const tag = `fnhang-${run}`
+  const controller = new AbortController()
+  const call = fetch(`${base}/fn/fnhang`, { method: "POST", body: JSON.stringify({ run: tag }), signal: controller.signal }).catch(() => undefined)
+  let es = []
+  for (let i = 0; i < 20 && es.length === 0; i++) { await sleep(500); es = logOf(tag) }
+  if (es.length === 0) throw new Error("the call did not start")
+  controller.abort()
+  await call
+  for (let i = 0; i < 20 && !es.some((e) => e.interrupted); i++) { await sleep(1000); es = logOf(tag) }
+  if (!es.some((e) => e.interrupted)) throw new Error(`the call was not interrupted 20 s after its caller went away: ${JSON.stringify(es)}`)
+})
 process.exit(failed ? 1 : 0)

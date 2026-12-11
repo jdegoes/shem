@@ -151,8 +151,9 @@ the answer streams back, so its `fetch` must send a body as it is made
 `triggerAt` send `Prefer: respond-async`. It reaches actors behind
 `Http.handler`, an Effect Cluster runner, the Cloudflare Worker, or the
 Golem app's router. All of them serve creation, receipts and methods
-that receive; Golem's router does not yet serve functions
-([#18](https://github.com/jdegoes/shem/blob/main/shem-tickets/0018-golem-s-router-serves-no-function-routes.md)).
+that receive. All but the Cloudflare Worker also serve functions at
+`/fn/<name>`
+([#23](https://github.com/jdegoes/shem/blob/main/shem-tickets/0023-cloudflare-s-worker-serves-no-function-routes.md)).
 
 Options: `fetch` (the transport) and `headers`, fixed or computed from
 each request's body (for a body that streams, from its first line).

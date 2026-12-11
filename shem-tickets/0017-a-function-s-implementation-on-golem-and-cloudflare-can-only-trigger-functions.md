@@ -1,15 +1,15 @@
 ---
 id: 17
 title: "On Golem and Cloudflare a function's implementation can only trigger functions"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, provider-cloudflare]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391, 401, 402, 403]
-resolution: null
-closed_by: null
+decisions: [391, 401, 402, 403, 404]
+resolution: fixed
+closed_by: 4a6e499, df3e2c3
 ---
 
 ## Problem
@@ -55,4 +55,25 @@ a receipt; each failed before and passes.
   runs the function call again, with its key. Only `host` stays refused
   (actor types are `host`'s `actors`). `test/ticket17-implementation.mjs`
   (T17-CF1 to CF13) failed before and passes, each answer compared with
-  memory's. Open for Golem.
+  memory's. Golem's part is
+  separate.
+- 2026-12-10: Golem's part fixed. A `ShemFunction` worker builds its
+  Layer over a provider offering the whole client API through Golem: a
+  call is sent with a Golem promise the worker makes as its reply-to,
+  its elements read from the call's inbox, what the caller sends going as
+  wires (to an actor) or to the call's input agent (a function's), as
+  interruption does; a creation is an `init` to a new `create:` key, a
+  created id checked with its agent (`exists`); a submission's record is
+  a kept inbox; a function call runs in a worker of its own. Definitions
+  resolve against what the component hosts, lists in `host`'s new
+  `remote`, or serves in `functions` (built aside to list them).
+  `triggerFunction` and `implemented` are decision 401's. `host` now
+  takes a functions Layer that needs Shem's provider and may fail (a call
+  whose Layer fails ends interrupted, logged). `host` and `register` stay
+  `host`'s. The `client-api` check (an actor calls `clientapi`, which
+  calls an actor, creates one, streams, sends elements, submits and
+  re-attaches, triggers, calls two functions, and is refused an id never
+  created and a receipt never submitted) and `client-api-http` (the same
+  through the router) failed before (the worker trapped, its Layer's
+  `resolve` refused) and pass. Both parts
+  are fixed.
