@@ -9,10 +9,12 @@
  * - where: TestRuntime, memory, memory-durable (the persistent provider over a map store), SQLite, SQLite restarted
  *   (the provider rebuilt over its store while messages are in flight), Http (`Http.provider` over `Http.handler`,
  *   over memory-durable), Http jitter (0 to 20 ms of network delay per request), Http client ended (1 to 10 ms of
- *   delay, and the caller's process ends while messages are in flight: a request still on its way is lost, so a
- *   trigger that returned before the server had it is lost, which the judge counts against it as on every provider;
- *   the server does not restart, so the judge loosens nothing as for a restart (`clientEnded`, not `restarted`), and
- *   the ids a lost request carried (`unreached`) must apply exactly zero times);
+ *   delay, and the caller's process ends while messages are in flight, for real: each request meets the fate its case
+ *   gives it, `Msg.fate`, answered before the end, reached the server with its response lost, or cut on its way, never
+ *   reaching it; after the end the caller makes no request at all, and the reads are another process's. The judge
+ *   allows exactly once for an answered message, at most once for one whose response was lost (`responseLost`), and
+ *   none for one that never reached the server (`unreached`); the server does not restart, so the judge loosens nothing
+ *   as for a restart (`clientEnded`, not `restarted`); the `client ended` coverage says every fate was really met);
  * - kind: call, trigger, triggerAt (past, now, 60 ms ahead), submit (attached), a handler's request, a handler's
  *   triggered request, a timer of the actor's own, a stream's element, a function's answer;
  * - concurrency: one sender with every message in flight, k senders, the actor sending to itself, mixed;
@@ -30,8 +32,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
-import type { Case, Concurrency, Kind, Msg, Observed, Turn } from "./consistency-model.js"
-import { caseOf, CONCURRENCY, drive, INDIRECT, judge, KINDS, makeConsistency, parseRelay, refusing, relaySends, TURNS } from "./consistency-model.js"
+import type { Case, Concurrency, Fate, Kind, Msg, Observed, Turn } from "./consistency-model.js"
+import { caseOf, CONCURRENCY, drive, FATES, INDIRECT, judge, KINDS, makeConsistency, parseRelay, refusing, relaySends, TURNS } from "./consistency-model.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed, show } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
@@ -57,6 +59,16 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => process.
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
 const functions = (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.sleep(`${Math.floor(Math.random() * 3)} millis`), id)) as Layer.Layer<never>
 let runs = 0
+/** The request a message goes in: a relay's messages all go in its one `go`; any other message in a request of its own. */
+const requestOf = (m: Msg): string => m.via === "relay" ? `relay ${m.sender}` : m.id
+/** A case's fates, for "Http client ended" (one per request, so every message of a relay's `go` shares it): the first
+ *  request's response is lost, the second never reaches the server, the third is answered before the end, the rest at
+ *  random; so every case meets every fate it has requests for, each kind and shape of the row among them. */
+const withFates = (r: () => number, c: Case): Case => {
+  const order = [...new Set(c.msgs.map(requestOf))]
+  const fates = new Map(order.map((q, i) => [q, i < FATES.length ? [FATES[1], FATES[2], FATES[0]][i]! : FATES[Math.floor(r() * FATES.length)]!] as const))
+  return { msgs: c.msgs.map((m) => ({ ...m, fate: fates.get(requestOf(m))! })) }
+}
 
 const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Effect.gen(function* (): Generator<any, Observed, any> {
   const r = `c${++runs}-${Date.now()}`
@@ -71,34 +83,86 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => store ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, store))) as never : ShemProvider.memory
   const server = () => Layer.mergeAll((ShemProvider.host as any)(cons).pipe(Layer.provide(functions)), (ShemProvider.host as any)(src), (ShemProvider.host as any)(relay)).pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>
   const delay = () => where === "Http jitter 0-20 ms" ? Math.floor(Math.random() * 21) : where === "Http client ended" ? 1 + Math.floor(Math.random() * 10) : 0
-  /** The caller's process, for "Http client ended": a request made before it ended and still on its way is lost. */
+  // "Http client ended": the caller's process ends while messages are in flight, for real. Each request carrying a
+  // message meets the fate its case gave it (`Msg.fate`): answered before the end; held at the server, its response
+  // lost when the process ends (it reached the server); or held on its way until the end, never reaching the server.
+  // Once the process has ended, its client makes no request at all (each fails at once), and the reads after are
+  // another process's, a client of its own over the same server. (Before, the end only bumped a counter: the "dead"
+  // caller went on making requests that succeeded, and no response was ever lost after its request was applied.)
+  const ending = where === "Http client ended"
+  /** The caller's processes: the senders' is 0; the end makes it 1, the readers'. */
   let process = 0
-  const faults = { refused, restarted: false, unreached: [] as Array<string> }
+  let endedNow: () => void = () => {}
+  const endedSignal = new Promise<void>((res) => { endedNow = res })
+  const fateOf = new Map(c.msgs.map((m) => [m.id, m.fate ?? "answered before the end"] as const))
+  const reached = new Set<string>(), answered = new Set<string>()
+  /** Requests of the senders still on their way or at the server, not held by their fate (the end waits for none). */
+  let inFlight = 0, lostAtServer = 0
+  const idsIn = (init: RequestInit): Array<string> => {
+    const b = init.body
+    const text = typeof b === "string" ? b : b instanceof Uint8Array ? new TextDecoder().decode(b) : ""
+    return [...new Set([...text.matchAll(/"id":"(m\d+)"/g)].map((x) => x[1]!))]
+  }
   let scope = yield* Scope.make()
+  let handle: ((q: Request) => Promise<Response>) | undefined
+  const clientOver = (mine: number) => {
+    const fetch = async (input: string, init: RequestInit) => {
+      if (mine !== process) throw new Error("the caller's process has ended: it makes no more requests")
+      const ids = ending ? idsIn(init) : []
+      // (a request carrying several messages, a relay's: the fate of its first)
+      const fate = ids.length > 0 ? fateOf.get(ids[0]!)! : "answered before the end"
+      const held = fate !== "answered before the end"
+      if (ending && !held) inFlight++
+      try {
+        const d = delay(); if (d > 0) await new Promise((res) => setTimeout(res, d))
+        if (ending && fate === "never reached") await endedSignal
+        if (mine !== process) throw new Error("the caller's process ended before this request reached the server")
+        for (const id of ids) reached.add(id)
+        const res = await handle!(new Request(input, init))
+        if (ending && fate === "reached, response lost") { lostAtServer++; await endedSignal }
+        if (mine !== process) throw new Error("the caller's process ended before this response reached it")
+        if (!ending) return res
+        // (an answer that streams: one cut by the end is a response lost)
+        const body = await res.arrayBuffer()
+        if (mine !== process) throw new Error("the caller's process ended before this response reached it")
+        for (const id of ids) answered.add(id)
+        return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
+      } finally { if (ending && !held) inFlight-- }
+    }
+    return (ShemProvider.remote as any)({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://consistency.test", { fetch: fetch as never }))) as unknown as Layer.Layer<never>
+  }
   const build = (): Effect.Effect<Context.Context<never>> => !http ? Layer.buildWithScope(server(), scope) as never : Effect.gen(function* () {
     const sctx = yield* Layer.buildWithScope(server(), scope)
-    const handle = yield* Effect.provide(Http.handler(Cons, Relay) as Effect.Effect<(q: Request) => Promise<Response>, never, any>, sctx) as Effect.Effect<(q: Request) => Promise<Response>>
-    const fetch = async (input: string, init: RequestInit) => {
-      const mine = process
-      const d = delay(); if (d > 0) await new Promise((res) => setTimeout(res, d))
-      // (the ids this request carries never reach the server: the judge holds them to zero applications)
-      // (no method here receives, so every body is bytes, JSON, or none)
-      if (mine !== process) {
-        const text = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : typeof init.body === "string" ? init.body : ""
-        for (const [, id] of text.matchAll(/"id":"([^"]+)"/g)) faults.unreached.push(id!)
-        throw new Error("the caller's process ended before this request reached the server")
-      }
-      return handle(new Request(input, init))
-    }
-    return yield* Layer.buildWithScope((ShemProvider.remote as any)({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://consistency.test", { fetch: fetch as never }))) as unknown as Layer.Layer<never>, scope)
+    handle = yield* Effect.provide(Http.handler(Cons, Relay) as Effect.Effect<(q: Request) => Promise<Response>, never, any>, sctx) as Effect.Effect<(q: Request) => Promise<Response>>
+    return yield* Layer.buildWithScope(clientOver(process), scope)
   }) as never
   let ctx = yield* build()
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
+  let readCtx: Context.Context<never> | undefined
+  const faults = { refused, restarted: false, unreached: [] as Array<string> }
   const restart = Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() })
-  // ("Http client ended": what the caller's process had on its way is lost; the server, and the reads after, go on)
-  const ended = Effect.sync(() => { process++ })
-  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, ...(where === "SQLite restarted" ? { restart } : where === "Http client ended" ? { clientEnd: ended } : {}) }, c, r, faults) as Effect.Effect<Observed>
-  return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Effect.andThen(Scope.close(scope, Exit.void), Scope.close(outer, Exit.void)), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
+  // (the end comes once every request held for a lost response is at the server and every other has been answered, the
+  // senders quiet for 30 ms: then every message has met its fate; or after 3 seconds, whatever was in flight then cut)
+  const lostRequests = new Set(c.msgs.filter((m) => m.fate === "reached, response lost").map(requestOf)).size
+  const end = Effect.gen(function* () {
+    let quiet = 0
+    for (let t = 0; t < 3000 && quiet < 30; t += 5) {
+      yield* Effect.sleep(5)
+      quiet = inFlight === 0 && lostAtServer >= lostRequests ? quiet + 5 : 0
+    }
+    process++
+    endedNow()
+    readCtx = yield* Layer.buildWithScope(clientOver(process), scope)
+  })
+  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx,
+    ...(where === "SQLite restarted" ? { restart } : ending ? {
+      clientEnd: end, read: <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, readCtx ?? ctx)),
+      excused: () => c.msgs.filter((m) => !answered.has(m.id)).map((m) => m.id)
+    } : {}) }, c, r, faults) as Effect.Effect<Observed>
+  // (what each message met, as its requests did: never reached the server, or reached it with its response lost)
+  const observed = ending ? Effect.map(body, (o) => ({ ...o, clientEnded: true, unreached: c.msgs.filter((m) => !reached.has(m.id)).map((m) => m.id),
+    responseLost: c.msgs.filter((m) => reached.has(m.id) && !answered.has(m.id)).map((m) => m.id) })) : body
+  return yield* Effect.ensuring(observed, Effect.suspend(() => Effect.andThen(Effect.andThen(Scope.close(scope, Exit.void), Scope.close(outer, Exit.void)), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
 }) as Effect.Effect<Observed, never, never>)
 
 /** TestRuntime: Effect code's kinds as `invoke`s (an `add` through a message client, for its answer). */
@@ -135,11 +199,17 @@ const onTestRuntime = (c: Case): Effect.Effect<Observed> => quiet(Effect.gen(fun
 const observe = (where: Where, c: Case) => where === "TestRuntime" ? onTestRuntime(c) : onProvider(where, c)
 const showCase = (where: Where, c: Case) => `${where}: ${c.msgs.map((m) => `${m.id} ${m.kind}/${m.method} from ${m.via} ${m.sender}${m.refuse ? " (refused)" : ""}`).join(", ")}\n    as JSON: ${JSON.stringify({ where, c })}`
 const fired = { refusal: new Map<string, number>(), restart: 0 }
+/** The fates messages really met in the runs of "Http client ended" (as their observations say). */
+const met = new Map<Fate, number>()
 const check = (where: Where, c: Case): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
   const o = yield* observe(where, c)
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(where, c)}\n# ${show(o)}`)
   for (const id of o.refused) fired.refusal.set(where, (fired.refusal.get(where) ?? 0) + 1), void id
   if (o.restarted) fired.restart++
+  if (o.clientEnded) for (const m of c.msgs) {
+    const f: Fate = (o.unreached ?? []).includes(m.id) ? "never reached" : (o.responseLost ?? []).includes(m.id) ? "reached, response lost" : "answered before the end"
+    met.set(f, (met.get(f) ?? 0) + 1)
+  }
   // (HTTP judged as every provider is: its trigger and triggerAt are kept by the server, tickets 21 and 25)
   const delivery = {}
   const why = judge(c, o, show, delivery)
@@ -169,7 +239,8 @@ else finish(Effect.gen(function* () {
     (row) => {
       const where = row["where"] as Where
       const can = (k: Kind) => !(where === "TestRuntime" && k.startsWith("triggerAt") && false)
-      return { where, c: caseOf(r, { kind: row["kind"] as Kind, concurrency: row["concurrency"] as Concurrency, turn: row["turn"] as Turn }, can, fast ? 4 : 6) }
+      const c = caseOf(r, { kind: row["kind"] as Kind, concurrency: row["concurrency"] as Concurrency, turn: row["turn"] as Turn }, can, fast ? 4 : 6)
+      return { where, c: where === "Http client ended" ? withFates(r, c) : c }
     },
     ({ where, c }) => check(where, c),
     ({ where, c }) => `${where}: ${c.msgs.map((m) => `${m.kind}/${m.method}/${m.via}`).join(", ")}`)
@@ -179,5 +250,10 @@ else finish(Effect.gen(function* () {
   if ([...fired.refusal.values()].some((n) => n > 0)) firedCov.see("fault", "a refused store write")
   if (fired.restart > 0) firedCov.see("fault", "a restart")
   firedCov.report()
+  // (what the caller's end really did, in the runs of "Http client ended": every fate met by some message, and each by
+  // a message no fault but the end touched, as the judge saw it; a fate met only on paper is no check of its rule)
+  const endedCov = new Coverage("consistency / client ended", [dimension("fate", FATES)])
+  for (const f of FATES) if ((met.get(f) ?? 0) > 0) endedCov.see("fate", f)
+  endedCov.report()
   console.log(`# ${rows.length} cases; refusals fell ${[...fired.refusal].map(([w, n]) => `${w} ${n}`).join(", ") || "nowhere"}; ${fired.restart} restarts; ran in ${Date.now() - started} ms`)
 }))

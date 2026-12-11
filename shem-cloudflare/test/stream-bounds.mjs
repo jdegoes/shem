@@ -1,0 +1,194 @@
+// What an object holds for a streaming caller over HTTP is bounded, on Miniflare. The Worker acknowledges the elements
+// it has passed on, every 32 (`ACK_EVERY`) or 1,000,000 characters, in one request per object with any ends it has
+// read, and the object lets them go: a function call's run holds in memory only the elements its caller may yet miss,
+// an actor's invocation keeps in storage only those, so a long stream holds a few dozen, not all it has yielded. A run
+// whose caller is cut off, holding 10,000 elements or 8,000,000 characters of JSON for it, waits for room, as a stream
+// on memory waits for its consumer: the caller, back, is given every element, each once; one away past 15 minutes (past
+// the longest a caller keeps reconnecting) is let go, and the run goes on to its end. (A run held every element it had
+// answered until it ended: an endless stream grew without bound.)
+//
+// Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { build } from "esbuild"
+import { Miniflare } from "miniflare"
+
+const source = `
+import { Effect, Schema } from "effect"
+import * as Ch from "effect/Channel"
+import { Actor, Call, Fn, Method, Timer } from "shem"
+import { host } from "./shem-cloudflare.js"
+// (\`count\` elements of \`size\` characters after \`first\` ms, a pause of 2 ms every \`every\`, then its end)
+const Many = Fn.define("manysb", { argument: { id: Schema.String, count: Schema.Number, size: Schema.Number, every: Schema.Number, first: Schema.optionalKey(Schema.Number) }, emits: Schema.String, result: Schema.Number })
+const many = Fn.implement(Many)(({ id, count, size, every, first }) => Ch.suspend(() => {
+  const run = { id, done: false, yielded: 0 }
+  ;(globalThis.__runsSb ??= []).push(run)
+  return Ch.fromAsyncIterable((async function* () {
+    const filler = "x".repeat(Math.max(0, size - 8))
+    if (first) await new Promise((r) => setTimeout(r, first))
+    for (let i = 0; i < count; i++) { if (i % every === 0) await new Promise((r) => setTimeout(r, 2)); run.yielded = i + 1; yield String(i).padStart(8, "0") + filler }
+    run.done = true
+    return count
+  })(), (e) => e)
+}))
+// (an actor's stream: one element a turn, each after a timer of 0 ms, \`to\` of them, then its end)
+const Ticker = Actor.define("tickersb", { make: { n: Schema.String }, methods: {
+  ticks: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
+const ticker = Actor.implement(Ticker)({
+  methods: {
+    ticks: Method.implement(Ticker.methods.ticks)({
+      state: Schema.Struct({ at: Schema.Number, to: Schema.Number }),
+      calls: { timer: Call.one(Timer.Sleep) },
+      on: {
+        start: ({ argument, request }) => ({ state: { at: 0, to: argument.to }, do: [request.timer({ millis: 0 })] }),
+        response: { timer: ({ state, emit, request, succeed }) => state.at + 1 >= state.to
+          ? [emit(state.at + 1), succeed("ticked")]
+          : { state: { ...state, at: state.at + 1 }, do: [emit(state.at + 1), request.timer({ millis: 0 })] } }
+      }
+    })
+  }
+})
+const hosted = host({ actors: [ticker], functions: many })
+const objects = (globalThis.__objectsSb ??= new Map())
+const handles = (globalThis.__handlesSb ??= new Map())
+const refused = (globalThis.__refusedSb ??= new Map())
+// (the clock moved on by \`skew\` ms, as the time a caller stays away)
+const realNow = Date.now.bind(Date)
+const clock = (globalThis.__clockSb ??= { skew: 0 })
+Date.now = () => realNow() + clock.skew
+export class ShemActor extends hosted.ShemActor {
+  constructor(state, env) { super(state, env); this.cut = state }
+  async fetch(request) {
+    const url = new URL(request.url)
+    if (url.pathname === "/evict") { this.cut.abort("evicted"); return new Response("evicted") }
+    if (url.pathname === "/keys") return Response.json([...(await this.cut.storage.list()).keys()])
+    // (what its runs hold for their callers: elements, and characters of JSON)
+    if (url.pathname === "/held") {
+      let count = 0, chars = 0
+      for (const r of this.runs.values()) { const items = r.replay?.items ?? r.out ?? []; count += items.length; chars += r.replay?.chars ?? items.reduce((n, v) => n + JSON.stringify(v).length, 0) }
+      return Response.json({ count, chars })
+    }
+    if (url.pathname === "/fncall") { const w = (await request.clone().json()).wire; objects.set(w.argument.id, this.cut.id.toString()); handles.set(w.handle, w.argument.id) }
+    if (url.pathname === "/fnattach") {
+      const id = handles.get((await request.clone().json()).handle)
+      if (Date.now() < (refused.get(id) ?? 0)) return new Response(new ReadableStream({ start: (c) => c.error(new Error("cut off")) }))
+    }
+    return super.fetch(request)
+  }
+}
+const toObject = (env, id, path) => env.SHEM.get(env.SHEM.idFromString(objects.get(id))).fetch("https://shem" + path, { method: "POST", body: "{}" })
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url)
+    if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runsSb ?? []))
+    if (url.pathname.startsWith("/skew/")) { clock.skew = Number(url.pathname.slice("/skew/".length)); return new Response("skewed") }
+    if (url.pathname.startsWith("/refuse/")) { const [id, ms] = url.pathname.slice("/refuse/".length).split("/"); refused.set(id, Date.now() + Number(ms)); return new Response("refused") }
+    if (url.pathname.startsWith("/evictfn/")) { try { await toObject(env, url.pathname.slice("/evictfn/".length), "/evict") } catch {} return new Response("evicted") }
+    if (url.pathname.startsWith("/held/")) { const id = url.pathname.slice("/held/".length); return objects.has(id) ? toObject(env, id, "/held") : Response.json({ count: 0, chars: 0 }) }
+    if (url.pathname.startsWith("/fnkeys/")) return toObject(env, url.pathname.slice("/fnkeys/".length), "/keys")
+    if (url.pathname.startsWith("/keys/")) return env.SHEM.get(env.SHEM.idFromName(decodeURIComponent(url.pathname.slice("/keys/".length)))).fetch("https://shem/keys", { method: "POST", body: "{}" })
+    return hosted.worker.fetch(request, env, ctx)
+  }
+}
+`
+const dir = mkdtempSync(join(tmpdir(), "shem-cf-sb-"))
+const out = join(dir, "worker.mjs")
+await build({
+  stdin: { contents: source, resolveDir: process.env.SHEM_CF_SRC ?? new URL("../src", import.meta.url).pathname, loader: "ts" },
+  bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
+  outfile: out, external: ["cloudflare:*"], logLevel: "error"
+})
+const mf = new Miniflare({
+  modules: true, scriptPath: out, modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat", "enable_request_signal"],
+  durableObjects: { SHEM: "ShemActor" }
+})
+let failed = false
+const report = (name, e) => {
+  if (e === undefined) console.log(`ok - ${name}`)
+  else { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const post = async (path, body = "", ms = 10000) => {
+  const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
+  return { status: r.status, text: await r.text() }
+}
+/** The most `probe` reports while `work` runs, polled every `ms`. */
+const peakWhile = async (work, probe, ms = 25) => {
+  let peak = { count: 0, chars: 0 }, running = true
+  const polling = (async () => { while (running) { try { const p = await probe(); peak = { count: Math.max(peak.count, p.count), chars: Math.max(peak.chars, p.chars) } } catch {} await sleep(ms) } })()
+  try { return { result: await work, peak } } finally { running = false; await polling }
+}
+const held = async (id) => JSON.parse((await post(`/held/${id}`)).text)
+const saved = console.error
+try {
+  console.error = () => {}
+  const checks = [
+    ["SB-CF1 a function's stream of 3,000 elements to a connected caller: the caller hears each once, in order, then the end, while the run holds at most a few acknowledgement batches (not all 3,000)", async () => {
+      const { result, peak } = await peakWhile(post("/fn/manysb", JSON.stringify({ id: "long", count: 3000, size: 10, every: 20 }), 120000), () => held("long"))
+      assert.equal(result.status, 200)
+      const lines = result.text.trim().split("\n")
+      assert.equal(lines.length, 3001)
+      lines.slice(0, 3000).forEach((l, i) => assert.equal(JSON.parse(l).element, String(i).padStart(8, "0") + "xx", `element ${i}`))
+      assert.equal(lines[3000], '{"result":3000}')
+      console.log(`  (the run held ${peak.count} element(s) at its peak)`)
+      assert.ok(peak.count > 0 && peak.count <= 300, `the run held ${peak.count} element(s) at its peak`)
+      await sleep(300)
+      const keys = JSON.parse((await post("/fnkeys/long")).text)
+      assert.deepEqual(keys.filter((k) => /^(cend|cexp|cout):/.test(k)), [], `kept after its caller took its end: ${JSON.stringify(keys)}`)
+    }],
+    ["SB-CF2 an actor's stream of 300 elements, one a turn, to a connected caller: each once, then the end, while the actor's object keeps at most a few acknowledgement batches of them, and nothing once the caller has its end", async () => {
+      const name = 'tickersb/arg:{"n":"a"}'
+      const keys = async () => { const ks = JSON.parse((await post(`/keys/${encodeURIComponent(name)}`)).text); return { count: ks.filter((k) => k.startsWith("cout:")).length, chars: 0 } }
+      const { result, peak } = await peakWhile(post(`/tickersb/${encodeURIComponent('arg:{"n":"a"}')}/ticks`, '{"to":300}', 120000), keys, 50)
+      assert.equal(result.status, 200)
+      assert.equal(result.text, Array.from({ length: 300 }, (_, i) => `{"element":${i + 1}}\n`).join("") + '{"result":"ticked"}\n')
+      console.log(`  (the actor kept ${peak.count} element(s) at its peak)`)
+      assert.ok(peak.count <= 100, `the actor's object kept ${peak.count} element(s) at its peak`)
+      await sleep(300)
+      assert.equal((await keys()).count, 0, "elements kept after the caller had its end")
+    }],
+    ["SB-CF3 a caller cut off (its function object evicted, every reconnect refused for 15 s) while the call, run again, streams 12,000,000 characters: the run holds at most 8,000,000 and waits for room; the caller, back, hears every element once, then the end", async () => {
+      const answer = post("/fn/manysb", JSON.stringify({ id: "cap", count: 120, size: 100000, every: 1, first: 1000 }), 120000)
+      await sleep(300)
+      assert.equal((await post("/refuse/cap/15000")).text, "refused")
+      assert.equal((await post("/evictfn/cap")).text, "evicted")
+      // (run again from the alarm about 10 s in, it streams while its caller is away)
+      const { result, peak } = await peakWhile(answer, () => held("cap"), 100)
+      console.log(`  (the run held ${peak.chars} characters at its peak)`)
+      assert.ok(peak.chars > 0 && peak.chars < 8_000_000 + 100_100, `the run held ${peak.chars} characters at its peak`)
+      assert.equal(result.status, 200)
+      const lines = result.text.trim().split("\n")
+      assert.equal(lines.length, 121, result.text.slice(-200))
+      lines.slice(0, 120).forEach((l, i) => assert.equal(JSON.parse(l).element.slice(0, 8), String(i).padStart(8, "0"), `element ${i}`))
+      assert.equal(lines[120], '{"result":120}')
+      const runs = JSON.parse((await post("/runs")).text).filter((r) => r.id === "cap")
+      assert.deepEqual(runs.map((r) => r.done), [false, true], "the call did not go on to its end")
+    }]
+  ]
+  await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))
+  // (alone, after the rest: it moves the clock)
+  const release = "SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold: the run waits for room, and once the caller has been away 15 minutes (the clock moved on), it is let go and the run goes on to its end; the caller, past its reconnect window, hears interruption"
+  try {
+    const answer = post("/fn/manysb", JSON.stringify({ id: "gone", count: 120, size: 100000, every: 1, first: 1000 }), 120000)
+    await sleep(300)
+    assert.equal((await post("/refuse/gone/600000")).text, "refused")
+    assert.equal((await post("/evictfn/gone")).text, "evicted")
+    // (the run again, about 10 s in, fills what it may hold and waits)
+    await sleep(13000)
+    const waiting = JSON.parse((await post("/runs")).text).filter((r) => r.id === "gone")
+    assert.equal(waiting.length, 2, JSON.stringify(waiting))
+    assert.ok(!waiting[1].done && waiting[1].yielded < 120, `the run did not wait for room: ${JSON.stringify(waiting[1])}`)
+    assert.ok((await held("gone")).chars < 8_000_000 + 100_100)
+    assert.equal((await post("/skew/960000")).text, "skewed")
+    const got = await answer
+    assert.match(got.text, /\{"interrupted":true\}\n$/)
+    await sleep(6000)
+    const runs = JSON.parse((await post("/runs")).text).filter((r) => r.id === "gone")
+    assert.deepEqual(runs.map((r) => r.done), [false, true], `the run was not let go to its end: ${JSON.stringify(runs)}`)
+    assert.equal((await held("gone")).count, 0)
+    report(release)
+  } catch (e) { report(release, e) }
+} finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
+process.exit(failed ? 1 : 0)

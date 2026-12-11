@@ -159,13 +159,17 @@ The router answers as `Http.handler` does:
 - Golem keeps an agent on the code it was created with. Before it
   addresses an actor's agent made by an earlier revision, the router has
   a durable helper move it to the current one (one move at a time per
-  agent) and waits: by snapshot for an agent not running, and, for one
-  stuck in a host call that never returns (an earlier revision's answer
-  to a caller that had gone), by reverting that call and updating it
-  automatically, so its invocation finishes on the new code. An agent it
-  cannot move is answered 503, never sent the request. An earlier
-  revision's calls are answered as the current code answers them, and a
-  router of the earlier revision still hears its call's end.
+  agent) and waits: by snapshot for an idle agent, and, for one stuck in
+  a host call that never returns (an earlier revision's answer to a
+  caller that had gone), by reverting that call and updating it
+  automatically, so its invocation finishes on the new code; an
+  invocation queued to it meanwhile still runs. A request waits at most
+  40 s for the move, and one that asked while a move was under way hears
+  that move's outcome, so every request is answered within Golem's 60 s
+  however many arrive at once. An agent it cannot move, of this
+  component or another, is answered 503, never sent the request. An
+  earlier revision's calls are answered as the current code answers
+  them, and a router of the earlier revision still hears its call's end.
 - The statuses are `Http.handler`'s for every actor type the component
   hosts or lists in `remote`: 404 for a method the definition does not
   declare or an id never created, 400 for an argument or key it refuses.
@@ -208,8 +212,10 @@ well-known local admin token, which is public.
 A `ShemReaper` agent deletes each call's helpers about two seconds after
 the call ends, once their last invocation has returned, and then deletes
 itself. The router's `ShemMover` (one per agent it moves to new code)
-and `ShemSettler` (one per call of an earlier revision's router that the
-new code ends) are deleted once their invocation has returned. Without
+deletes itself once it has had no move for two seconds and none is
+queued, never during a move. A `ShemSettler` (one per call of an earlier
+revision's router that the new code ends) is deleted ten seconds after
+it starts, even if it is left waiting on a router that ended. Without
 `cleanup`, helper agents stay.
 
 Golem makes an agent to address any id, so looking up or calling an id
@@ -294,6 +300,14 @@ says which.
 - A router's caller that goes away while awaiting an answer is noticed
   within about three seconds, by the call's inbox agent.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
+- Deploy with `npm run deploy` (`scripts/deploy.mjs`, which runs `golem
+  deploy` and then invokes each component's new revision once), not with
+  `golem deploy` alone. Golem switches traffic to new code at once and
+  loads it at its first use, and on Golem 1.6.1 on macOS that load has
+  held the first request for 30 s to over a minute, before any of Shem's
+  code runs: it waits for a lock that unloading other code holds. After
+  `npm run deploy` returns, the first requests answer in about a second;
+  one that comes while it runs can still wait.
 
 ## See also
 

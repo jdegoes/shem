@@ -1,10 +1,11 @@
 // An actor's object evicted mid-call, on Miniflare: the actor restored from its snapshot goes on with the invocation,
 // and its HTTP caller, reconnected, hears what the invocation answers from then on and its real end, as on Golem, where
 // a recovered worker answers its caller, and as a receipt is re-attached. Elements are numbered from the invocation's
-// start: a caller that missed one (answered while it was away) hears interruption, never a stream with a hole. A
-// caller that took its end leaves nothing kept for it. (The Worker answered the caller interrupted, 409, while the
+// start and kept, with the snapshot that answers each, until the caller acknowledges them: a caller away while one was
+// answered is given it as it reconnects, so it hears the one invocation, each element once, as on every other provider.
+// A caller that took its end leaves nothing kept for it. (The Worker answered the caller interrupted, 409, while the
 // invocation went on in the restored object and ended there, answered to no one; later, a caller away while an element
-// was answered heard the end without it.)
+// was answered heard the end without it; then it heard interruption, the element answered while it was away lost.)
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
@@ -119,21 +120,22 @@ try {
     assert.equal(await post(`/evict/${encodeURIComponent('jobemc/arg:{"n":"c"}')}`), "200 evicted")
     assert.equal(await answer, '200 {"element":1}\n{"element":2}\n{"result":"worked"}\n')
   })
-  await check("EMC-CF4 a caller away while the restored actor answered an element hears interruption, not the end without it", async () => {
+  await check("EMC-CF4 a caller away while the restored actor answered an element is given it as it reconnects: each element once, then the end", async () => {
     const key = encodeURIComponent('arg:{"n":"d"}')
     const answer = post(`/jobemc/${key}/steps`, '{"millis":1500}')
     await sleep(400)
     assert.equal(await post("/refuse/3500"), "200 refused")
     assert.equal(await post(`/evict/${encodeURIComponent('jobemc/arg:{"n":"d"}')}`), "200 evicted")
-    // (the call ends at 1.5 s, its answer wakes the restored actor, which answers element 2 and its end to no one)
-    assert.equal(await answer, '200 {"element":1}\n{"interrupted":true}\n')
+    // (the call ends at 1.5 s, its answer wakes the restored actor, which answers element 2 and its end to no one; both
+    // kept, and given to the caller as it reconnects)
+    assert.equal(await answer, '200 {"element":1}\n{"element":2}\n{"result":"worked"}\n')
   })
   await check("EMC-CF5 a caller that took its end leaves nothing kept for it in the actor's object", async () => {
     const key = encodeURIComponent('arg:{"n":"e"}')
     assert.equal(await post(`/jobemc/${key}/steps`, '{"millis":100}'), '200 {"element":1}\n{"element":2}\n{"result":"worked"}\n')
     await sleep(500)
     const keys = JSON.parse((await post(`/keys/${encodeURIComponent('jobemc/arg:{"n":"e"}')}`)).slice(4))
-    assert.deepEqual(keys.filter((k) => /^(cend|cexp|cel):/.test(k)), [], `kept after its caller took it: ${JSON.stringify(keys)}`)
+    assert.deepEqual(keys.filter((k) => /^(cend|cexp|cel|cout):/.test(k)), [], `kept after its caller took it: ${JSON.stringify(keys)}`)
   })
 } finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

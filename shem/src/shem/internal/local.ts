@@ -771,7 +771,12 @@ export class LocalSystem {
             return true
           }
           let over = false
-          const port = this.executor?.(wire, (answer) => {
+          // (an actor's call: its answers carry the run they are of, the call's `run`, none the first; its actor hears one
+          // run only, ticket 27's rule: a call re-sent after a restart runs again from the start, and need not answer the
+          // same, so, unnumbered, its caller heard two runs spliced)
+          const run = wire.replyTo.kind === "actor" ? wire.run ?? 1 : undefined
+          const port = this.executor?.(wire, (answer0) => {
+            const answer: Wire = run !== undefined && (answer0.t === "element" || answer0.t === "end") && answer0.toCaller ? { ...answer0, run } : answer0
             // (a function's answer comes after real time, even within a burst: the burst's clock is read again)
             if (this.draining) this.burstNow = Date.now()
             // the call is over (one kept in the store leaves it now: kept until then, a restart while it ran ran it again)
@@ -851,7 +856,14 @@ export class LocalSystem {
 
   /** Re-send a pending request (recovery), then the elements its caller sent it that its callee may not hold. */
   private resend(h: ActorHost, handle: string, callee: Address): void {
-    h.resend(handle)
+    // (a function call goes as its next run, counted in the actor's snapshot, saved here before the run can answer: its
+    // answers carry the run, and the actor hears one run only, ticket 27's rule, `Outgoing.heard` in host.ts; a save the
+    // store refuses is only logged: the count is saved with the actor's next turn, and the first element it hears saves
+    // a count at least that run's, so a later restart's run is still a later one)
+    h.resend(handle, true)
+    if (callee.kind === "function") {
+      try { this.save(h) } catch (e) { this.defect(`saving ${keyOf(h.id)}'s count of runs of a function call (saved with its next turn): ${e instanceof Error ? e.message : String(e)}`) }
+    }
     for (const w of this.sent.get(handle)?.wires ?? []) this.queue.push([callee, w])
   }
   /** Create an actor: a fresh key, its constructor argument delivered first. */

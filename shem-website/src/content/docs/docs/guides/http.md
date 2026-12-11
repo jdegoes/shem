@@ -71,7 +71,15 @@ receipt, the same data `Invocation.receiptSchema` decodes:
 `POST /<actor>/<key>/<method>/receipts/<handle>` re-attaches to it, as
 `Invocation.attach` does, from any process: no body, answered as the
 call would have been (JSON, or NDJSON if it streams). Attach as often as
-you like; a handle never submitted answers 409.
+you like; a handle never submitted answers 409. When a server restart
+cuts off a function call the invocation made, the call runs again, and
+the invocation hears one run only, on memory and SQLite as on Effect
+Cluster and Cloudflare (on Golem the call is not run again: Golem
+replays its agent's oplog, and the call goes on). So an attach to an
+invocation that forwards the function's stream answers one run's
+element lines, then that run's end or, when a later run began after it
+had an element, an interrupted end, never elements of two runs (see
+[Durability](/docs/guides/durability/)).
 
 An attached request is the invocation's call: a client that goes away
 from it interrupts the invocation, as from any call. The invocation then

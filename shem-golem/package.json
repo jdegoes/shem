@@ -22,6 +22,7 @@
     "effect": "4.0.0"
   },
   "scripts": {
+    "deploy": "node scripts/deploy.mjs",
     "test": "bash test.sh",
     "properties": "node scripts/properties-timers.mjs",
     "cards": "../shem-cloudflare/node_modules/.bin/esbuild scripts/cards.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --outfile=golem-temp/cards.mjs --log-level=warning && node golem-temp/cards.mjs"

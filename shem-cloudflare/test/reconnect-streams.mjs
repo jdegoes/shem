@@ -116,7 +116,7 @@ try {
       assert.deepEqual(await post("/fn/plainrc", JSON.stringify({ id: "taken" })), { status: 200, text: '"taken"' })
       await sleep(500)
       const keys = JSON.parse((await post("/keys/taken")).text)
-      assert.deepEqual(keys.filter((k) => /^(cend|cexp):/.test(k)), [], `kept after its caller took it: ${JSON.stringify(keys)}`)
+      assert.deepEqual(keys.filter((k) => /^(cend|cexp|cel|cout):/.test(k)), [], `kept after its caller took it: ${JSON.stringify(keys)}`)
     }]
   ]
   await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))

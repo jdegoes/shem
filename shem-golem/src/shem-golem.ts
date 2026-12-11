@@ -249,8 +249,12 @@ const CALLER_GRACE = 3000
 const POLL_MAX = 250
 /** How long after its call ends a helper agent is deleted (its last invocation has returned by then). */
 const REAP_DELAY = 2000
-/** How long one REST call to Golem may take, and how long a move (`ShemMover`) waits for an update's outcome. */
-const REST_TIMEOUT = 10_000, MOVE_WAIT = 40_000
+/** How long one REST call to Golem may take; how long a router waits for an actor's agent to be moved, from when it
+ *  asks (Golem cuts a router's request off at 60 s, so a request still gets its answer, 200 or 503, within it); how
+ *  long after it starts a settler is deleted (its completion is one host call: one not returned by then never will). */
+const REST_TIMEOUT = 10_000, MOVE_BUDGET = 40_000, SETTLE_GRACE = 10_000
+/** How a move reads an agent's oplog: pages of so many entries, back from its last, at most so many pages. */
+const OPLOG_PAGE = 100, OPLOG_PAGES = 20
 /** Golem's rendering of an agent id with one string parameter, as its REST API names agents. */
 const agentIdText = (type: string, param: string) =>
   `${type}(${JSON.stringify(param).replace(/[\u007f-\u009f]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))})`
@@ -631,7 +635,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * is scheduled `REAP_DELAY` after the call ends, when the helper's last
    * invocation has returned; one that fails (the API unreachable, say) is
    * retried. An ephemeral agent too leaves a record behind (each router
-   * request's, each reaper's), so the reaper deletes itself last.
+   * request's, each reaper's), so the reaper deletes itself last. It also
+   * tells its component's latest revision (`revision`: a new phantom of it
+   * is a new agent, on that revision), which another component's router
+   * asks for (`revisionOf`).
    */
   const Reaper: any = defineAgent({
     name: helper.reaper,
@@ -639,7 +646,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     mode: "ephemeral",
     id: {},
     methods: {
-      reap: method({ input: { names: Schema.Array(Schema.String), attempt: Schema.Number }, success: Schema.Void })
+      reap: method({ input: { names: Schema.Array(Schema.String), attempt: Schema.Number }, success: Schema.Void }),
+      revision: method({ input: {}, success: Schema.String, description: "The revision this agent runs: its component's latest, for a new one" })
     }
   }).implement({
     init: () => Effect.void,
@@ -649,9 +657,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         if (api === undefined) return
         // (this component's: the helpers it deletes are its own; Golem gives each agent its component and agent ids)
         const component = process.env.GOLEM_COMPONENT_ID, self = process.env.GOLEM_AGENT_ID
-        const remove = (name: string) => Effect.promise(() => fetch(`${api.url.replace(/\/+$/, "")}/v1/components/${component}/workers/${encodeURIComponent(name)}`, {
-          method: "DELETE", headers: { authorization: `Bearer ${api.token}` }
-        }).then(async (r) => { await r.text(); return r.status }, () => 0))
+        const remove = (name: string) => Effect.map(golemRest(api, `${component}/workers/${encodeURIComponent(name)}`, { method: "DELETE" }), (r) => r.status)
         const left: Array<string> = []
         for (const name of names) {
           const status = yield* remove(name)
@@ -664,6 +670,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         }
         // last, this reaper itself (its invocation ends with it)
         if (self !== undefined) yield* remove(self)
+      }).pipe(Effect.orDie),
+      revision: () => Effect.gen(function* () {
+        const me = yield* Agents.getSelfMetadata
+        // (deleted once this invocation has returned)
+        const self = process.env.GOLEM_AGENT_ID
+        if (self !== undefined) yield* reap([self])
+        return String(me.componentRevision)
       }).pipe(Effect.orDie)
     })
   } as never)
@@ -671,11 +684,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * Completes the promise of a router of an earlier revision, which awaits it (`following`), not its inbox: an end the
    * current code hands to the inbox is handed here too. Completed only while the router's request is open (its agent
    * running, or suspended awaiting the promise), since Golem's `complete_promise` never returns once its ephemeral
-   * owner has ended; if the router ends in between, this settler, not an actor, waits in it. One per promise (its id
-   * the promise's hash), durable, so not a phantom (an ephemeral agent always is): an actor's card names it by type
-   * (`ShemSettler(*)`), which Golem matches only to a name that ends with its constructor's arguments, never a
-   * phantom's `…()[uuid]` (golem-common's `AgentOwnerLeafPattern`; a trigger to a phantom reaper was denied, observed
-   * on Golem 1.6.1). It is deleted once its invocation has returned.
+   * owner has ended. If the router ends between that check and the completion, this settler, not an actor, waits in
+   * it, and the check cannot be made one step with the completion (Golem has no completion conditional on its owner):
+   * so its deletion is scheduled first, `SETTLE_GRACE` after it starts, and a settler left waiting is deleted then
+   * (checked by `settler-hung-deleted`, which builds that race). One per promise (its id the promise's hash), durable,
+   * so not a phantom (an ephemeral agent always is): an actor's card names it by type (`ShemSettler(*)`), which Golem
+   * matches only to a name that ends with its constructor's arguments, never a phantom's `…()[uuid]` (golem-common's
+   * `AgentOwnerLeafPattern`; a trigger to a phantom reaper was denied, observed on Golem 1.6.1).
    */
   const Settler: any = defineAgent({
     name: helper.settler,
@@ -689,17 +704,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     init: () => Effect.void,
     methods: () => ({
       settle: ({ promise, value }: { promise: string; value: string }) => Effect.gen(function* () {
+        // (deleted in any case, even if it never returns from the completion below)
+        const self = process.env.GOLEM_AGENT_ID
+        if (self !== undefined) yield* reap([self], 0, SETTLE_GRACE)
         const p = fromJson(promise) as { readonly agentId: { readonly componentId: unknown; readonly agentId: string } }
         const owner = yield* Effect.orElseSucceed(Agents.getAgentMetadata(p.agentId as never), () => undefined)
-        if (owner?.status === "running" || owner?.status === "suspended") yield* Effect.ignore(Agents.Promises.complete(p as never, bytes(value)))
-        const self = process.env.GOLEM_AGENT_ID
-        if (self !== undefined) yield* reap([self])
+        if (owner?.status !== "running" && owner?.status !== "suspended") return
+        // (test-only: a pause between the check and the completion, in which a test ends the router: the race above)
+        const pause = Number(process.env.SHEM_GOLEM_TEST_SETTLE_PAUSE_MS ?? 0)
+        if (pause > 0) yield* Effect.sleep(pause)
+        yield* Effect.ignore(Agents.Promises.complete(p as never, bytes(value)))
       })
     })
   } as never)
-  /** Delete these helper agents (Golem agent ids) once their last invocation has returned. */
-  const reap = (names: ReadonlyArray<string>, attempt = 0): Effect.Effect<void> => options.cleanup === undefined ? Effect.void
-    : Effect.scoped(Effect.flatMap(Reaper.client.newPhantom({}), (c: any) => c.reap.schedule(Date.now() + REAP_DELAY * (attempt + 1), { names, attempt }))).pipe(
+  /** Delete these helper agents (Golem agent ids) once their last invocation has returned (`delay` from now: by default
+   *  `REAP_DELAY`, longer on each retry). */
+  const reap = (names: ReadonlyArray<string>, attempt = 0, delay = REAP_DELAY * (attempt + 1)): Effect.Effect<void> => options.cleanup === undefined ? Effect.void
+    : Effect.scoped(Effect.flatMap(Reaper.client.newPhantom({}), (c: any) => c.reap.schedule(Date.now() + delay, { names, attempt }))).pipe(
       Effect.catchCause((cause) => Effect.logError(`could not schedule the deletion of ${names.join(", ")}: ${Cause.pretty(cause)}`))) as Effect.Effect<void>
 
   /** A provider that offers nothing (each member a defect saying so, from `where`): the base of the two below. */
@@ -1133,33 +1154,51 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    *
    * One mover per agent (its id the agent's hash), a durable agent: Golem runs its invocations one at a time, so
    * concurrent requests to one agent wait for one move, and the next finds the agent moved; and a router that ends
-   * mid-move (its caller gone) leaves the move to finish, not an agent interrupted. Each REST call is bounded
-   * (`REST_TIMEOUT`); every step's failure ends the move with its reason (an agent it interrupted is resumed first).
+   * mid-move (its caller gone) leaves the move to finish, not an agent interrupted.
+   *
+   * Every request is answered within Golem's 60 s, however many come at once. A router gives the move it asks for
+   * `MOVE_BUDGET` from when it asks (an awaited call raced against a timeout, `Effect.timeout`, traps a Golem router:
+   * observed, 502), and a move ends by its request's deadline: each REST call is bounded by `REST_TIMEOUT` and by
+   * the time left. A request that asked while an earlier move was under way learns that move's outcome when its turn
+   * comes (the agent moved, or why it was not) instead of making the move again, so each waits at most for the move
+   * under way when it asked; one that asks after a failed move ended makes a move of its own. An update already
+   * pending for the agent is not asked for again.
+   *
+   * A mover is deleted only by itself, in its own invocation (`retire`, scheduled `REAP_DELAY` after each move, so run
+   * between moves and never during one), and only if no move came since and none is queued. A request that reaches it
+   * in that last instant, queued behind `retire`, is lost with it: its router asks a new mover once. No move is ever
+   * cut off by a mover's deletion.
    *
    * - An agent not running is updated by snapshot (`manual`: the earlier revision saves its state, this one loads it).
    *   An automatic update of such an agent made under the earlier cards was refused its snapshot (`permission-denied`,
    *   observed on Golem 1.6.1; likely, not confirmed in Golem's source, because that card has no self-view, which
    *   restoring with `Snapshot.ref` needs), and then replayed the whole history, which this revision does not replay
    *   alike.
-   * - A running (or interrupted) agent is interrupted, and its oplog read. It is stuck when the last entry of its
-   *   history (not in a region a revert dropped or a jump skipped, and not a control entry: an interruption, a resume,
-   *   a pending invocation or update, a log, an error) is the `Start` of a `complete_promise`: a host call that never
-   *   returned, closed by neither an `End` nor a `Cancelled`. Such an agent is reverted to just before that start,
-   *   which drops it and the control entries after it, nothing else (pending invocations stay pending: Golem keeps an
-   *   invocation not yet processed in a dropped region), after checking, just before, that the oplog has not grown
-   *   since it was read; interrupted again (a revert resumes it), updated automatically and resumed. Interrupted and
-   *   resumed so, the update loads the agent's last snapshot (observed, and checked by `old-agent-hung-recovers`:
-   *   Golem records the update as snapshot-assisted; why this automatic update loads it and an idle agent's does not
-   *   is not established) and replays the stuck invocation's history after it on this revision, which must make the same host calls as the
-   *   earlier one up to that `complete_promise` (`deliver`'s clock reads), and then goes on on this revision, which
-   *   sends its end to the inbox. A running agent that is not stuck is resumed and updated by snapshot once its
-   *   invocation ends.
-   * - Without `cleanup` (no REST API), an agent not running is updated by snapshot through Golem's host API; a running
-   *   one is not moved.
-   *
-   * A move waits up to `MOVE_WAIT` for the update's outcome, after REST calls each bounded by `REST_TIMEOUT`; a router
-   * waits for the move it asked for (and any queued before it), not bounded on its own: an awaited call raced against
-   * a timeout (`Effect.timeout`) traps a Golem router (observed: 502).
+   * - A running (or interrupted) agent is interrupted, and the end of its oplog read, page by page back from its last
+   *   entry (`OPLOG_PAGE` entries a page, at most `OPLOG_PAGES` pages), until the last entry of its history: one not in
+   *   a region a revert dropped or a jump skipped (its metadata's regions, and those of the entries read) and not a
+   *   control entry (an interruption, a resume, a pending invocation or update, a log, an error). It is stuck when
+   *   that entry is the `Start` of a `complete_promise`: a host call that never returned, closed by neither an `End`
+   *   nor a `Cancelled`. Such an agent is reverted to just before that start, which drops it and the control entries
+   *   after it, nothing else (an invocation queued to it stays queued, checked by `old-agent-queued-invocation-kept`);
+   *   interrupted again (a revert resumes it), updated automatically and resumed. Interrupted and resumed so, the
+   *   update loads the agent's last snapshot (observed, and checked by `old-agent-hung-recovers`: Golem records the
+   *   update as snapshot-assisted; why this automatic update loads it and an idle agent's does not is not
+   *   established) and replays the stuck invocation's history after it on this revision, which must make the same
+   *   host calls as the earlier one up to that `complete_promise` (`deliver`'s clock reads), and then goes on on this
+   *   revision, which sends its end to the inbox. A running agent that is not stuck is resumed and updated by
+   *   snapshot once its invocation ends.
+   * - The revert is checked, then made: just before it, the agent's last oplog index (its metadata) must be the one
+   *   read, or the entries since only invocations queued to it. Golem's revert takes the index to keep
+   *   (`RevertToOplogIndex`) or a count of invocations (`RevertLastInvocations`), never an index it expects to be the
+   *   last (golem:api's `revert-agent-target`; its REST API takes the same), so the check and the revert cannot be one
+   *   step. What could come between them: nothing from Shem (only an agent's mover interrupts, resumes, reverts or
+   *   updates it, one move at a time), and nothing from the agent, which is interrupted and appends no history; only
+   *   an invocation queued to it (kept by the revert, as above), or an operator acting on it through Golem. The move
+   *   then reads the `Revert` entry it made: if its dropped region reached past the entries checked over anything but
+   *   queued invocations, the move fails, saying so, and the agent is left for its operator.
+   * - Without `cleanup` (no REST API), an agent not running is updated by snapshot through Golem's host API (asked for
+   *   once by its mover); a running one is not moved.
    */
   const uuidText = (u: { readonly highBits: bigint; readonly lowBits: bigint }) => {
     const hex = u.highBits.toString(16).padStart(16, "0") + u.lowBits.toString(16).padStart(16, "0")
@@ -1169,31 +1208,46 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     const hex = text.replace(/-/g, "")
     return { highBits: BigInt(`0x${hex.slice(0, 16)}`), lowBits: BigInt(`0x${hex.slice(16)}`) }
   }
-  /** A REST call to Golem (`cleanup`), bounded: its status (0 for none, a timeout or a network error) and JSON body. */
-  const golemRest = (api: { readonly url: string; readonly token: string }, path: string, body?: unknown) =>
+  /** A REST call to Golem (`cleanup`), bounded by `REST_TIMEOUT` and by `until` (a time): its status (0 for none, a
+   *  timeout or a network error) and JSON body. A POST when it has a body, else a GET (or `method`). */
+  const golemRest = (api: { readonly url: string; readonly token: string }, path: string, o: { readonly body?: unknown; readonly method?: string; readonly until?: number } = {}) =>
     Effect.promise(() => fetch(`${api.url.replace(/\/+$/, "")}/v1/components/${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${api.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(REST_TIMEOUT)
+      method: o.method ?? (o.body === undefined ? "GET" : "POST"),
+      headers: { authorization: `Bearer ${api.token}`, ...(o.body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(REST_TIMEOUT, (o.until ?? Infinity) - Date.now())))
     }).then(async (r) => { const t = await r.text(); let json: any; try { json = JSON.parse(t) } catch { json = undefined }; return { status: r.status, json, text: t } },
       (e) => ({ status: 0, json: undefined as any, text: String(e) })))
   /** Entries that are not history: they do not make an agent's last host call any other than it was. */
   const controlEntries = new Set(["Interrupted", "Resumed", "Suspend", "Restart", "PendingAgentInvocation", "CancelPendingInvocation",
     "PendingUpdate", "FailedUpdate", "Log", "Error", "GrowMemory", "RecoverySucceeded", "NoOp", "Revert", "Jump"])
+  /** Entries an agent's oplog may gain while it is interrupted without anyone acting on it: invocations queued to it. */
+  const queuedEntries = new Set(["PendingAgentInvocation", "CancelPendingInvocation"])
   type OplogEntry = { readonly oplogIndex: number; readonly entry: Record<string, any> }
-  /** The index of the `Start` of a `complete_promise` an agent is stuck in (see `Mover`), if any. */
-  const stuckAt = (entries: ReadonlyArray<OplogEntry>): number | undefined => {
-    const regions = entries.flatMap(({ entry }) => entry.type === "Revert" ? [entry.droppedRegion] : entry.type === "Jump" ? [entry.jump] : [])
-      .filter((r) => typeof r?.start === "number" && typeof r?.end === "number") as ReadonlyArray<{ start: number; end: number }>
-    const dropped = (i: number) => regions.some((r) => i >= r.start && i <= r.end)
-    const history = entries.filter(({ oplogIndex, entry }) => !dropped(oplogIndex) && !controlEntries.has(entry.type))
-    const last = history[history.length - 1]
+  type Region = { readonly start: number; readonly end: number }
+  const isRegion = (r: any): r is Region => typeof r?.start === "number" && typeof r?.end === "number"
+  /** The regions of an agent's oplog that are not its history, as the entries given say: dropped by a revert, skipped
+   *  by a jump. */
+  const regionsOf = (entries: ReadonlyArray<OplogEntry>): ReadonlyArray<Region> =>
+    entries.flatMap(({ entry }) => entry.type === "Revert" ? [entry.droppedRegion] : entry.type === "Jump" ? [entry.jump] : []).filter(isRegion)
+  /** The last entry of an agent's history among these entries (see `Mover`), if any. */
+  const lastHistory = (entries: ReadonlyArray<OplogEntry>, regions: ReadonlyArray<Region>): OplogEntry | undefined =>
+    [...entries].reverse().find(({ oplogIndex, entry }) => !regions.some((r) => oplogIndex >= r.start && oplogIndex <= r.end) && !controlEntries.has(entry.type))
+  /** The index of the `Start` of a `complete_promise` an agent is stuck in (see `Mover`), if any: `entries` the end of its
+   *  oplog, back to at least the last entry of its history. */
+  const stuckAt = (entries: ReadonlyArray<OplogEntry>, regions: ReadonlyArray<Region>): number | undefined => {
+    const last = lastHistory(entries, regions)
     if (last === undefined || last.entry.type !== "Start" || last.entry.functionName !== "golem::api::complete_promise") return undefined
     // (a revert or a jump after it would be dropped with it, which would undo what it dropped or skipped)
     if (entries.some(({ oplogIndex, entry }) => oplogIndex > last.oplogIndex && (entry.type === "Revert" || entry.type === "Jump"))) return undefined
     return last.oplogIndex
   }
+  /** What a router asks a mover: move the agent `name` of `component` to revision `target`, asked at `asked`, to be
+   *  answered by `until`. */
+  type MoveAsk = { readonly component: string; readonly name: string; readonly target: number; readonly asked: number; readonly until: number }
+  /** A mover's state: how many moves it was asked for, its last move's outcome (`null`: moved), and the target of the
+   *  update by snapshot it asked Golem's host API for (without `cleanup`). */
+  type MoverState = { readonly moves: number; readonly last?: { readonly target: number; readonly ended: number; readonly why: string | null }; readonly updating?: number }
   const Mover: any = defineAgent({
     name: helper.mover,
     description: "Moves a Shem actor's agent made by an earlier revision to the current one, one move at a time",
@@ -1201,127 +1255,253 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     id: { agent: Schema.String },
     methods: {
       move: method({
-        input: { component: Schema.String, name: Schema.String, target: Schema.Number },
+        input: { ask: Schema.String },
         success: Schema.String,
-        description: "Move the agent to the target revision; `null` once moved, else why not, as JSON"
-      })
+        description: "Move the agent as asked (JSON: component, name, target revision, when asked, deadline); `null` once moved, else why not, as JSON"
+      }),
+      retire: method({ input: { moves: Schema.Number, attempt: Schema.Number }, success: Schema.Void, description: "Delete this mover if it made no move since that many and none is queued" })
     }
   }).implement({
-    init: ({ agent }: { agent: string }) => Effect.succeed(agent),
-    methods: (self: string) => ({
-      move: ({ component, name, target }: { component: string; name: string; target: number }) => Effect.gen(function* () {
+    init: ({ agent }: { agent: string }) => Effect.map(Ref.make<MoverState>({ moves: 0 }), (st) => ({ agent, st })),
+    methods: ({ agent: self, st }: { agent: string; st: Ref.Ref<MoverState> }) => {
+      /** Schedule this mover's `retire` (it runs between moves: Golem runs a durable agent's invocations one at a time). */
+      const retireLater = (moves: number, attempt: number) => options.cleanup === undefined ? Effect.void
+        : Effect.scoped(Effect.flatMap(Mover.client.get({ agent: self }), (me: any) => me.retire.schedule(Date.now() + REAP_DELAY * (attempt + 1), { moves, attempt }))).pipe(
+          Effect.catchCause((cause) => Effect.logError(`could not schedule the deletion of ${helper.mover} ${self}: ${Cause.pretty(cause)}`))) as Effect.Effect<void>
+      /** One move, by `a.until`: `null` once moved, else why not. */
+      const moving = (a: MoveAsk, meta: { readonly status: string; readonly componentRevision: bigint }, s: MoverState) => Effect.gen(function* () {
         const api = options.cleanup?.()
-        const agentId = { componentId: { uuid: uuidOf(component) }, agentId: name }
-        const meta = yield* Agents.getAgentMetadata(agentId as never)
-        if (meta === undefined || meta.componentRevision >= BigInt(target)) return null
-        yield* Effect.logWarning(`${name} runs revision ${meta.componentRevision}: moving it to ${target}`)
+        const agentId = { componentId: { uuid: uuidOf(a.component) }, agentId: a.name }
+        const target = a.target
+        const left = () => a.until - Date.now()
+        const busy = `it is still in a call, and its update by snapshot is asked for only once it is idle`
+        const outOfTime = `its update to revision ${target} did not end within the ${MOVE_BUDGET / 1000} s its request waits`
+        yield* Effect.logWarning(`${a.name} runs revision ${meta.componentRevision}: moving it to ${target}`)
         if (api === undefined) {
-          if (meta.status !== "idle" && meta.status !== "suspended") return `it is ${meta.status}, and without cleanup (Golem's REST API) a running agent is not moved`
-          yield* Agents.updateAgent({ agentId: agentId as never, targetRevision: BigInt(target), mode: "snapshot-based" })
-          for (const deadline = Date.now() + MOVE_WAIT; Date.now() < deadline;) {
+          // (asked for once it is idle, and once by this mover, so none is left pending behind a call that does not end)
+          for (let now: typeof meta | undefined = meta; s.updating !== target;) {
+            if (now?.status === "idle") {
+              yield* Agents.updateAgent({ agentId: agentId as never, targetRevision: BigInt(target), mode: "snapshot-based" })
+              yield* Ref.update(st, (x) => ({ ...x, updating: target }))
+              break
+            }
+            if (now?.status !== "running" && now?.status !== "suspended" && now?.status !== "interrupted" && now?.status !== "retrying")
+              return `it is ${now?.status ?? "gone"}, and without cleanup (Golem's REST API) it is not moved`
+            if (left() < 1000) return `${busy} (without cleanup, Golem's REST API, it is not interrupted)`
+            yield* Effect.sleep("500 millis")
+            now = yield* Agents.getAgentMetadata(agentId as never)
+          }
+          while (left() > 500) {
             yield* Effect.sleep("500 millis")
             const now = yield* Agents.getAgentMetadata(agentId as never)
             if (now !== undefined && now.componentRevision >= BigInt(target)) return null
           }
-          return `its update to revision ${target} did not end within ${MOVE_WAIT / 1000} s`
+          return outOfTime
         }
-        const path = `${component}/workers/${encodeURIComponent(name)}`
+        const path = `${a.component}/workers/${encodeURIComponent(a.name)}`
         const step = function* (what: string, sub: string, body?: unknown) {
-          const r = yield* golemRest(api, `${path}${sub}`, body)
+          const r = yield* golemRest(api, `${path}${sub}`, { body, until: a.until })
           if (r.status !== 200) throw new Error(`${what}: ${r.status === 0 ? r.text : `${r.status} ${r.text.slice(0, 300)}`}`)
           return r.json
         }
-        const outcomes = function* () {
-          const w = yield* step("reading the agent", "")
-          return ((w?.updates ?? []) as ReadonlyArray<{ readonly type?: string; readonly targetRevision?: number; readonly details?: string }>)
-            .filter((u) => u.targetRevision === target)
-        }
-        const oplog = function* () {
+        const forTarget = (w: any) => ((w?.updates ?? []) as ReadonlyArray<{ readonly type?: string; readonly targetRevision?: number; readonly details?: string }>)
+          .filter((u) => u.targetRevision === target)
+        /** Whether an automatic update to the target is pending (Golem lists those; an update by snapshot is an
+         *  invocation, never asked for but of an idle agent). */
+        const automaticPending = (w: any) => forTarget(w).some((u) => u.type === "PendingUpdate")
+        const failedWith = (w: any) => `it has failed: ${String(w?.lastError ?? "").split("\n")[0]!.slice(0, 200)}`
+        /** Entries `from`..`to` of its oplog (and any after `to`, appended meanwhile, on its last page), bounded. */
+        const entriesFrom = function* (from: number, to: number) {
           const all: Array<OplogEntry> = []
-          for (let from = 1; ;) {
-            const page = yield* step("reading its oplog", `/oplog?count=100&from=${from}`)
-            const entries = (page?.entries ?? []) as ReadonlyArray<OplogEntry>
+          for (let page = 0; from <= to; page++) {
+            if (page >= OPLOG_PAGES) throw new Error(`reading its oplog: more than ${OPLOG_PAGES * OPLOG_PAGE} entries since the ones checked`)
+            const entries = ((yield* step("reading its oplog", `/oplog?count=${OPLOG_PAGE}&from=${from}`))?.entries ?? []) as ReadonlyArray<OplogEntry>
             all.push(...entries)
-            if (entries.length === 0 || typeof page?.next?.nextOplogIndex !== "number") return all
-            from = page.next.nextOplogIndex
+            if (entries.length === 0) break
+            from = Math.max(...entries.map((e) => e.oplogIndex)) + 1
           }
+          return all
+        }
+        /** The end of its oplog, back from `last` to the last entry of its history (or its first entry), bounded. Any
+         *  region a revert dropped or a jump skipped that reaches into it has its `Revert` or `Jump` in it (the entry
+         *  comes after its region). */
+        const oplogEnd = function* (last: number) {
+          const entries: Array<OplogEntry> = []
+          for (let to = last, page = 0; to >= 1; to -= OPLOG_PAGE, page++) {
+            if (page >= OPLOG_PAGES) throw new Error(`reading its oplog: no entry of its history in its last ${OPLOG_PAGES * OPLOG_PAGE}`)
+            const from = Math.max(1, to - OPLOG_PAGE + 1)
+            const got = ((yield* step("reading its oplog", `/oplog?count=${to - from + 1}&from=${from}`))?.entries ?? []) as ReadonlyArray<OplogEntry>
+            entries.unshift(...got.filter((e) => e.oplogIndex >= from && e.oplogIndex <= to))
+            if (lastHistory(entries, regionsOf(entries)) !== undefined) break
+          }
+          return entries
         }
         let interrupted = false
         try {
-          const before = (yield* outcomes()).filter((u) => u.type === "FailedUpdate").length
-          if (meta.status === "failed" || meta.status === "exited") return `it has ${meta.status}`
-          if (meta.status === "running" || meta.status === "retrying" || meta.status === "interrupted") {
-            if (meta.status !== "interrupted") yield* step("interrupting it", "/interrupt", {})
-            interrupted = true
-            const entries = yield* oplog()
-            const stuck = stuckAt(entries)
+          const w = yield* step("reading the agent", "")
+          const before = forTarget(w).filter((u) => u.type === "FailedUpdate").length
+          if (meta.status === "exited") return "it has exited"
+          if (meta.status !== "idle") {
+            // (running, retrying, suspended or interrupted: interrupted while its oplog is read; a failed one stays as it is)
+            if (meta.status !== "interrupted" && meta.status !== "failed") yield* step("interrupting it", "/interrupt", {})
+            interrupted = meta.status !== "failed"
+            const read = yield* step("reading the agent", "")
+            const last = Number(read?.lastOplogIndex)
+            if (!Number.isInteger(last) || last < 1) throw new Error(`reading the agent: no last oplog index (${JSON.stringify(read?.lastOplogIndex)})`)
+            const entries = yield* oplogEnd(last)
+            const stuck = stuckAt(entries, regionsOf(entries))
             if (stuck !== undefined) {
-              // (nothing appended since it was read, but invocations queued to it, which a revert keeps pending: else the
-              // revert's index may be stale)
-              const last = Math.max(...entries.map((e) => e.oplogIndex))
-              const later = (yield* oplog()).filter((e) => e.oplogIndex > last)
-              if (later.some((e) => e.entry.type !== "PendingAgentInvocation" && e.entry.type !== "CancelPendingInvocation"))
-                return `its oplog grew while it was being moved (${later.map((e) => e.entry.type).join(", ")})`
+              // (checked just before the revert: nothing appended since it was read but invocations queued to it)
+              const now = yield* step("reading the agent", "")
+              const checked = Number(now?.lastOplogIndex)
+              const since = checked > last ? yield* entriesFrom(last + 1, checked) : []
+              const grown = since.filter((e) => !queuedEntries.has(e.entry.type))
+              if (grown.length > 0) return `its oplog grew while it was being moved (${grown.map((e) => e.entry.type).join(", ")})`
               yield* step("reverting it to before its stuck complete_promise", "/revert", { type: "RevertToOplogIndex", lastOplogIndex: stuck - 1 })
-              yield* golemRest(api, `${path}/interrupt`, {})   // (a revert resumes it; one that is not running is fine)
-              yield* step("asking for its automatic update", "/update", { mode: "automatic", targetRevision: target })
+              interrupted = true
+              // (what the revert dropped: only the entries checked and invocations queued since)
+              const reverted = yield* step("reading the agent", "")
+              const after = yield* entriesFrom(checked + 1, Number(reverted?.lastOplogIndex))
+              const revert = after.find((e) => e.entry.type === "Revert" && isRegion(e.entry.droppedRegion) && e.entry.droppedRegion.start === stuck)
+              if (revert === undefined) return `its revert to before oplog index ${stuck} is not in its oplog`
+              const unchecked = after.filter((e) => e.oplogIndex <= revert.entry.droppedRegion.end && !queuedEntries.has(e.entry.type))
+              if (unchecked.length > 0) {
+                const which = unchecked.map((e) => `${e.oplogIndex} ${e.entry.type}`).join(", ")
+                yield* Effect.logError(`${a.name}: its revert dropped oplog entries appended after they were checked (${which})`)
+                return `its revert dropped oplog entries appended after they were checked (${which}): it is left for its operator`
+              }
+              yield* golemRest(api, `${path}/interrupt`, { body: {}, until: a.until })   // (a revert resumes it; one that is not running is fine)
+              if (!automaticPending(reverted)) yield* step("asking for its automatic update", "/update", { mode: "automatic", targetRevision: target })
               yield* step("resuming it", "/resume", {})
+              interrupted = false
             } else {
-              yield* step("resuming it", "/resume", {})
-              yield* step("asking for its update by snapshot", "/update", { mode: "manual", targetRevision: target })
+              if (meta.status === "failed") return failedWith(read)
+              if (interrupted) yield* step("resuming it", "/resume", {})
+              interrupted = false
+              // (its update by snapshot asked for only once it is idle: never left pending behind a call that does not end)
+              for (;;) {
+                if (left() < 1000) return busy
+                yield* Effect.sleep("500 millis")
+                const x = yield* step("reading the agent", "")
+                if (x?.status === "Idle") break
+                if (x?.status === "Failed" || x?.status === "Exited") return failedWith(x)
+              }
+              if (!automaticPending(w)) yield* step("asking for its update by snapshot", "/update", { mode: "manual", targetRevision: target })
             }
-            interrupted = false
-          } else yield* step("asking for its update by snapshot", "/update", { mode: "manual", targetRevision: target })
-          for (const deadline = Date.now() + MOVE_WAIT; Date.now() < deadline;) {
-            const now = yield* outcomes()
+          } else if (!automaticPending(w)) yield* step("asking for its update by snapshot", "/update", { mode: "manual", targetRevision: target })
+          while (left() > 500) {
+            const x = yield* step("reading the agent", "")
+            const now = forTarget(x)
             if (now.some((u) => u.type === "SuccessfulUpdate")) return null
             const failed = now.filter((u) => u.type === "FailedUpdate")
             if (failed.length > before) return `its update to revision ${target} failed: ${(failed[failed.length - 1]!.details ?? "").split("\n")[0]}`
+            if (x?.status === "Failed" || x?.status === "Exited") return failedWith(x)
             yield* Effect.sleep("500 millis")
           }
-          return `its update to revision ${target} did not end within ${MOVE_WAIT / 1000} s`
+          return outOfTime
         } finally {
-          if (interrupted) yield* golemRest(api, `${path}/resume`, {})
+          // (resumed by any end, even out of time: an agent is never left interrupted by a move)
+          if (interrupted) yield* golemRest(api, `${path}/resume`, { body: {}, until: Date.now() + 5000 })
         }
-      }).pipe(
-        Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause).split("\n")[0]!)),
-        Effect.map((why) => JSON.stringify(why)),
-        // (this mover is deleted once its invocation has returned: the next move of the agent makes another)
-        Effect.tap(() => reap([agentIdText(helper.mover, self)]))
-      )
-    })
+      })
+      return {
+        move: ({ ask }: { ask: string }) => Effect.gen(function* () {
+          const a = JSON.parse(ask) as MoveAsk
+          const s = yield* Ref.updateAndGet(st, (x) => ({ ...x, moves: x.moves + 1 }))
+          const meta = yield* Agents.getAgentMetadata({ componentId: { uuid: uuidOf(a.component) }, agentId: a.name } as never)
+          let why: string | null
+          if (meta === undefined || meta.componentRevision >= BigInt(a.target)) why = null
+          // (asked while the last move was under way, which failed: its outcome, not the same move again)
+          else if (s.last !== undefined && s.last.why !== null && s.last.target === a.target && a.asked < s.last.ended) why = s.last.why
+          else if (Date.now() >= a.until - 1000) why = `its request waited the ${MOVE_BUDGET / 1000} s it may for earlier moves`
+          else {
+            why = yield* moving(a, meta, s).pipe(Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause).split("\n")[0]!)))
+            yield* Ref.update(st, (x) => ({ ...x, last: { target: a.target, ended: Date.now(), why } }))
+          }
+          yield* retireLater(s.moves, 0)
+          return JSON.stringify(why)
+        }).pipe(Effect.catchCause((cause) => Effect.succeed(JSON.stringify(Cause.pretty(cause).split("\n")[0]!)))),
+        retire: ({ moves, attempt }: { moves: number; attempt: number }) => Effect.gen(function* () {
+          const s = yield* Ref.get(st)
+          // (a move came since: it scheduled its own; a mover made anew by this scheduled call, none, is deleted too)
+          if (s.moves !== moves && s.moves !== 0) return
+          const api = options.cleanup?.()
+          const component = process.env.GOLEM_COMPONENT_ID, me = process.env.GOLEM_AGENT_ID
+          if (api === undefined || component === undefined || me === undefined) return
+          const path = `${component}/workers/${encodeURIComponent(me)}`
+          const read = yield* golemRest(api, path)
+          if (read.status === 200 && read.json?.pendingInvocationCount === 0) {
+            // (this invocation ends with it; none queued, and none other runs while it does)
+            const gone = yield* golemRest(api, path, { method: "DELETE" })
+            if (gone.status === 200 || gone.status === 404) return
+          } else if (read.status === 200) return   // (moves queued: the last schedules its own)
+          if (attempt < 5) yield* retireLater(moves, attempt + 1)
+          else yield* Effect.logError(`could not delete ${helper.mover} ${self}`)
+        }).pipe(Effect.orDie)
+      }
+    }
   } as never)
   /**
-   * Why the agent of an actor cannot be addressed, or `undefined` if it can: moved to its component's current revision
-   * if an earlier one made it (by its `ShemMover`). The current revision is this
-   * agent's own for an actor type this component hosts. For another component's, it is read through the REST API, a
-   * bounded GET on each request to such an actor: a router is a new ephemeral agent for each request, so it keeps
-   * nothing between requests, and Golem's host API gives no other component's latest revision. Without `cleanup`,
-   * another component's agents are not checked.
+   * The latest revision of another component (what a new agent of it runs), or why it could not be read: asked of a
+   * new phantom of that component's reaper (its `revision`; a new agent runs its component's latest revision, and
+   * Golem's host API gives no component's latest revision otherwise), or else read through the REST API (`cleanup`).
    */
-  const current = (actor: string, key: string): Effect.Effect<string | undefined> => Effect.gen(function* () {
+  const revisionOf = (componentId: { readonly uuid: { readonly highBits: bigint; readonly lowBits: bigint } }): Effect.Effect<bigint | string> => Effect.gen(function* () {
+    const component = uuidText(componentId.uuid)
+    // (that component's reaper: the ephemeral agent type it implements with both `reap` and `revision`, a Shem helper)
+    const types = yield* Reflection.getAllAgentTypes
+    const reaper = types.find((t) => t.mode === "ephemeral" && uuidText(t.implementedBy.uuid) === component
+      && t.methods.some((m) => m.name === "reap") && t.methods.some((m) => m.name === "revision"))
+    let why = "it has no Shem reaper that tells its revision"
+    if (reaper !== undefined && reaper.mode === "ephemeral") {
+      const got = yield* Effect.exit(Effect.scoped(Effect.flatMap(Effect.flatMap(reaper.client.newPhantom({}), (c) => c.method("revision")), (m) => m.invoke({}))))
+      if (Exit.isSuccess(got) && typeof got.value.value === "string" && /^\d+$/.test(got.value.value)) return BigInt(got.value.value)
+      why = `its reaper did not say (${Exit.isFailure(got) ? Cause.pretty(got.cause).split("\n")[0] : JSON.stringify(got.value.value)})`
+    }
     const api = options.cleanup?.()
+    if (api === undefined) return why
+    const read = yield* golemRest(api, component)
+    if (read.status === 200 && typeof read.json?.revision === "number") return BigInt(read.json.revision)
+    return `${why}; and Golem's REST API answered ${read.status === 0 ? read.text : read.status}`
+  }).pipe(Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause).split("\n")[0]!))) as Effect.Effect<bigint | string>
+  /**
+   * Why the agent of an actor cannot be addressed, or `undefined` if it can: moved to its component's current revision
+   * if an earlier one made it (by its `ShemMover`), within `MOVE_BUDGET`. The current revision is this agent's own for
+   * an actor type this component hosts; for another component's, that component's latest (`revisionOf`), and an
+   * agent of a component whose revision cannot be read is refused (503), never sent the request.
+   */
+  const current =(actor: string, key: string): Effect.Effect<string | undefined> => Effect.gen(function* () {
     const self = yield* Agents.getSelfMetadata
     let componentId = self.agentId.componentId
     let target = self.componentRevision
     if (!hosted.has(actor)) {
       const registered = yield* Reflection.getAgentType(agentName(actor))
-      if (registered === undefined || api === undefined) return undefined
+      if (registered === undefined) return undefined
       componentId = registered.implementedBy
-      const got = yield* golemRest(api, uuidText(componentId.uuid))
-      if (got.status !== 200 || typeof got.json?.revision !== "number") return `the revision of ${actor}'s component could not be read (${got.status === 0 ? got.text : got.status})`
-      target = BigInt(got.json.revision)
+      const latest = yield* revisionOf(componentId)
+      if (typeof latest === "string") return `the revision of ${actor}'s component could not be read: ${latest}`
+      target = latest
     }
     const name = agentIdText(agentName(actor), agentKey(actor, key))
     const agentId = { componentId, agentId: name }
     const meta = yield* Agents.getAgentMetadata(agentId)
     if (meta === undefined || meta.componentRevision >= target) return undefined
-    const why = yield* Effect.scoped(Effect.flatMap(Mover.client.get({ agent: sha256(`${uuidText(componentId.uuid)}/${name}`) }),
-      (m: any) => m.move({ component: uuidText(componentId.uuid), name, target: Number(target) }) as Effect.Effect<string>)).pipe(
-      Effect.map((r) => JSON.parse(r) as string | null),
-      Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause).split("\n")[0]!)))
+    const asked = Date.now()
+    const ask = JSON.stringify({ component: uuidText(componentId.uuid), name, target: Number(target), asked, until: asked + MOVE_BUDGET } satisfies MoveAsk)
+    const move = Effect.scoped(Effect.flatMap(Mover.client.get({ agent: sha256(`${uuidText(componentId.uuid)}/${name}`) }),
+      (m: any) => m.move({ ask }) as Effect.Effect<string>)).pipe(
+      Effect.map((r) => ({ why: JSON.parse(r) as string | null })),
+      Effect.catchCause((cause) => Effect.succeed({ lost: Cause.pretty(cause).split("\n")[0]! })))
+    let got: { readonly why: string | null } | { readonly lost: string } = yield* move
+    // (a mover deleted with this request queued to it, or that refused it as being deleted: a new one, while there is
+    // time; Golem makes it once the deletion is done)
+    for (let tries = 1; "lost" in got && tries < 4 && Date.now() < asked + MOVE_BUDGET - 5000; tries++) {
+      yield* Effect.sleep("1 second")
+      got = yield* move
+    }
     const after = yield* Agents.getAgentMetadata(agentId)
     if (after === undefined || after.componentRevision >= target) return undefined
+    const why = "lost" in got ? got.lost : got.why
     return `${name} runs revision ${after.componentRevision}, earlier than the current ${target}, and could not be moved to it: ${why ?? "it was not moved"}`
   }).pipe(Effect.catchCause((cause) => Effect.succeed(`the actor's agent could not be checked: ${Cause.pretty(cause).split("\n")[0]}`))) as Effect.Effect<string | undefined>
   /** Whether the actor an id names exists, as a provider's `start` answers for an id: an argument id always names one

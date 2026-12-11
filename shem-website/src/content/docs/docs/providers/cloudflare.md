@@ -154,7 +154,13 @@ receive. The routes answer `Prefer: respond-async`. Either form honors
 `Idempotency-Key`, answers non-POST with 405, and answers 400 for a body,
 argument or key that does not decode and 404 for an unknown actor, method
 or created actor. `POST /call` refuses a method that receives (one JSON
-request cannot carry its elements).
+request cannot carry its elements); like a method's route, it triggers
+the call with `Prefer: respond-async` and keeps it for its time with a
+`Trigger-At` header (202, with `Preference-Applied` and the time
+echoed). On every `POST`, a `Trigger-At` that is not an RFC 3339
+date-time is 400 before anything else, as [HTTP](/docs/guides/http/)
+orders it: before a `/fn/` request waits for the functions Layer, and
+before `POST /call`'s body is read.
 
 The routes serve functions too, at `POST /fn/<name>`: every function the
 `functions` Layer implements (not one implemented from another definition
@@ -167,15 +173,28 @@ its key, and its caller hears its real end, as a receipt re-attached
 would. A caller never hears a wrong answer: it hears exactly one run's
 elements, each once, then that run's end; or, where the run it had
 elements from was lost and the call ran again (a run again need not
-yield the same elements; a model's stream does not), or it missed an
-element while it was away, it hears interruption, and the call goes on
-to its end. The caller of an actor's method whose object is evicted
-mid-call hears the invocation's real end too: the actor, restored from
-its snapshot, goes on with it; so does an attach to a receipt. An end
+yield the same elements; a model's stream does not), it hears
+interruption, and the call goes on to its end. The caller of an actor's
+method whose object is evicted mid-call hears the invocation's real end
+too: the actor, restored from its snapshot, goes on with it, and the
+caller is given the elements it answered meanwhile, so it hears the one
+invocation, each element once; so does an attach to a receipt. The
+Worker acknowledges the elements it has passed on, every 32, and an
+object holds only those not yet acknowledged (an actor's in its
+storage, written with each snapshot; a function call's in its run's
+memory). A run holding 10,000 elements, or 8,000,000 characters of
+JSON, for a caller cut off waits for it to come back and acknowledge
+some, as a stream on memory waits for its consumer; once the caller has
+been away 15 minutes, past the longest it keeps reconnecting, nothing is
+held for it any more, and the run goes on to its end. An end
 answered while no caller is connected is kept in its object's storage
 for 15 minutes, longer than a caller keeps reconnecting, so a late
 reconnect, or one after another eviction, still hears it; an end a
-caller took is not kept. A caller that cannot reach its object for 40
+caller took is not kept. The Worker's acknowledgements go in one request
+per object, and its `fetch` keeps the request alive (`ctx.waitUntil`)
+until they are answered, so pass `ctx` on if you wrap it. Ends an
+earlier deploy kept without an expiry mark are collected once, by a scan
+from the object's alarm. A caller that cannot reach its object for 40
 tries or 10 minutes (about three minutes at least) hears interruption,
 as on Golem; the call is not stopped: it goes on to its end, as on
 memory, SQLite and Cluster.

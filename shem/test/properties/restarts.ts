@@ -42,6 +42,15 @@
  * - (c) on SQLite, a last restart reads back the same (state is durable);
  *   on TestRuntime, every actor's encoded log replays to the state it holds.
  *
+ * And (d), every shape rather than random programs: a streaming function
+ * call an actor forwards, cut by one to three restarts (each before any
+ * element, after some, or after every element but before its end) and run
+ * again from the start each time, on the memory store and SQLite. Its
+ * caller hears one run's elements and that run's end, or interruption once
+ * a later run began after it heard an element (ticket 27's rule, decision
+ * 391), as a reference says; coverage checks every store, length (0, 1, 3),
+ * number of restarts, cut, and outcome.
+ *
  * Exclusions (behaviour the guide or DECISIONS intend): requests are
  * re-sent after a restart at least once with the same handle and key
  * (decision 166), so B and the Sink deduplicate by handle, and F is pure;
@@ -56,9 +65,11 @@ import { Arbitrary, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Actor, Call, Fn, Method, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
+import * as Ch from "effect/Channel"
+import { Actor, Call, Fn, Invocation, Method, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
+import { Coverage, dimension, shapePass } from "./shapes.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -471,6 +482,142 @@ const durable = (_c: Case, r: Run, p: ProviderName): Failure | undefined => {
   return undefined
 }
 
+// ---------------------------------------------------------------- (d) a function call run again: one run heard
+
+// Ticket 27's rule, on every provider (decision 391): a function call re-sent after a restart runs again from the
+// start, and a run again need not yield the same elements; its caller hears exactly one run's elements and that run's
+// end, or, when a later run begins after it heard an element, interruption, once. Actor `rrfwd` forwards the stream of
+// function `rrstream` (each element `r<run>:<i>`, the result `r<run>`); each process ends at a cut of the case, the run
+// it holds having yielded what the cut lets it (none, some, or every element but not its end), and a last process lets
+// its run finish and re-attaches the receipt. Every shape is run (no sampling): the stream's length, the number of
+// restarts, and each restart's cut, on the memory store and on SQLite.
+const CUTS = ["before any element", "after some elements", "after every element, before the end"] as const
+type Cut = (typeof CUTS)[number]
+interface RerunCase { readonly store: "memory store" | "SQLite"; readonly length: number; readonly cuts: ReadonlyArray<Cut> }
+/** How many elements a run yields before its process ends at `cut`. */
+const yieldsAt = (cut: Cut, length: number): number => cut === "before any element" ? 0 : cut === "after some elements" ? Math.max(1, length - 1) : length
+/** The cuts a stream of `length` elements has (some elements, short of all, need two). */
+const cutsFor = (length: number): ReadonlyArray<Cut> => CUTS.filter((c) => (c !== "after some elements" || length >= 2) && (c === "before any element" || length >= 1))
+/** The reference: what each process runs (whether the call is still pending as it starts, a run then begun), and what
+ *  the receipt hears. */
+const rerunReference = (c: RerunCase): { readonly runsIn: ReadonlyArray<boolean>; readonly heard: string; readonly outcome: "one run whole" | "interruption" } => {
+  let heard: { run: number; n: number } | undefined
+  let pending = true
+  let run = 0
+  const runsIn: Array<boolean> = []
+  for (const cut of c.cuts) {
+    runsIn.push(pending)
+    if (!pending) continue
+    run++
+    const k = yieldsAt(cut, c.length)
+    // (an element of a later run, after one heard: the request ends interrupted, and is pending no more)
+    if (heard !== undefined && k >= 1) pending = false
+    else if (heard === undefined && k >= 1) heard = { run, n: k }
+  }
+  runsIn.push(pending)
+  if (pending) run++
+  if (heard !== undefined) return { runsIn, heard: `${Array.from({ length: heard.n }, (_, i) => `r${heard!.run}:${i + 1}`).join(" ")} -> interrupted`, outcome: "interruption" }
+  return { runsIn, heard: `${Array.from({ length: c.length }, (_, i) => `r${run}:${i + 1}`).join(" ")} -> result r${run}`, outcome: "one run whole" }
+}
+const rerunCases = (): ReadonlyArray<RerunCase> => {
+  const out: Array<RerunCase> = []
+  for (const store of ["memory store", "SQLite"] as const) for (const length of [0, 1, 3]) {
+    const cuts = cutsFor(length)
+    const grow = (prefix: ReadonlyArray<Cut>): void => {
+      if (prefix.length > 0) out.push({ store, length, cuts: prefix })
+      if (prefix.length < 3) for (const k of cuts) grow([...prefix, k])
+    }
+    grow([])
+  }
+  return out
+}
+let rrAllow = 0
+let rrLength = 0
+let rrRuns = 0
+let rrYielded = 0
+const RrStream = Fn.define("rrstream", { argument: { x: Schema.String }, emits: Schema.String, result: Schema.String })
+const rrStream = Fn.implement(RrStream)(() => Ch.suspend(() => {
+  const run = ++rrRuns
+  const allow = rrAllow, length = rrLength, cut = rrCutBeforeEnd
+  rrYielded = 0
+  return Ch.fromAsyncIterable((async function* () {
+    for (let i = 1; i <= length; i++) {
+      if (i > allow) await new Promise<never>(() => {})
+      rrYielded = i
+      yield `r${run}:${i}`
+    }
+    // (every element yielded, its process to end before its end: it waits)
+    if (cut) await new Promise<never>(() => {})
+    return `r${run}`
+  })(), (e) => e as never)
+}))
+let rrCutBeforeEnd = false
+const RrFwd = Actor.define("rrfwd", { methods: { relay: { argument: { x: Schema.String }, emits: Schema.String, result: Schema.String } } })
+const rrFwd = Actor.implement(RrFwd)({
+  methods: {
+    relay: Method.implement(RrFwd.methods.relay)({
+      calls: { s: Call.one(RrStream) },
+      on: {
+        start: ({ argument, request }) => [request.s(argument)],
+        emitted: { s: ({ element, emit }) => [emit(element)] },
+        response: { s: ({ response, succeed, interrupt, caller }) => [Exit.isSuccess(response) ? succeed(response.value) : interrupt(caller)] }
+      }
+    })
+  }
+})
+const rerunRun = (c: RerunCase): Effect.Effect<string> => quiet(Effect.scoped(Effect.gen(function* () {
+  rrLength = c.length
+  rrRuns = 0
+  const ref = rerunReference(c)
+  const dir = c.store === "SQLite" ? mkdtempSync(join(scratch, "shem-rerun-")) : undefined
+  yield* Effect.addFinalizer(() => Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))
+  const store = Layer.succeedContext(yield* Layer.build(dir ? ShemProvider.sqliteStore(join(dir, "shem.db")) : ShemProvider.memoryStore))
+  const boot = () => ShemProvider.host(rrFwd).pipe(Layer.provide(rrStream), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))
+  let receipt: unknown
+  for (const [i, cut] of c.cuts.entries()) {
+    const before = rrRuns
+    rrAllow = yieldsAt(cut, c.length)
+    rrCutBeforeEnd = true
+    yield* Effect.scoped(Effect.gen(function* () {
+      const ctx = yield* Layer.build(boot())
+      if (i === 0) receipt = yield* Effect.provide(Actor.client(RrFwd)().relay.submit({ x: "x" }), ctx)
+      if (!ref.runsIn[i]) { yield* Effect.sleep(60); return }
+      for (let t = 0; t < 500 && !(rrRuns > before && rrYielded >= rrAllow); t++) yield* Effect.sleep(10)
+      yield* Effect.sleep(40)
+    }))
+  }
+  rrAllow = Number.POSITIVE_INFINITY
+  rrCutBeforeEnd = false
+  const heard: Array<string> = []
+  const exit = yield* Effect.scoped(Effect.gen(function* () {
+    const ctx = yield* Layer.build(boot())
+    const call = yield* Effect.provide(Invocation.attach(RrFwd)(receipt as never), ctx)
+    return yield* Effect.exit(Effect.provide(Effect.timeout(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { heard.push(e) })) as Effect.Effect<string>, "5 seconds"), ctx))
+  }))
+  return `${heard.join(" ")} -> ${Exit.isSuccess(exit) ? `result ${exit.value}` : Exit.hasInterrupts(exit) ? "interrupted" : `failed ${String(exit.cause).split("\n")[0]}`}`
+})) as Effect.Effect<string>)
+/** The rule itself, apart from the reference: one run's elements, each once and in order, then that run's end with all
+ *  of them, or interruption. */
+const oneRun = (heard: string, length: number): string | undefined => {
+  const [els, out] = heard.split(" -> ") as [string, string]
+  const xs = els === "" ? [] : els.split(" ")
+  const runsHeard = new Set(xs.map((x) => x.split(":")[0]))
+  if (runsHeard.size > 1) return `elements of ${runsHeard.size} runs: ${heard}`
+  if (xs.some((x, i) => x.split(":")[1] !== String(i + 1))) return `elements not each once, in order: ${heard}`
+  if (out === "interrupted") return xs.length > 0 ? undefined : `interruption, yet no element heard: ${heard}`
+  if (!out.startsWith("result ")) return `neither an end nor interruption: ${heard}`
+  const r = out.slice("result ".length)
+  if (xs.length !== length || (xs.length > 0 && !runsHeard.has(r))) return `an end of run ${r} after ${xs.length} of ${length} elements: ${heard}`
+  return undefined
+}
+const rerunCheck = (c: RerunCase): Effect.Effect<Failure | undefined> => Effect.map(rerunRun(c), (heard) => {
+  const ref = rerunReference(c)
+  const rule = oneRun(heard, c.length)
+  if (rule !== undefined) return fail(`${c.store}: the rule is broken: ${rule}`)
+  if (heard !== ref.heard) return fail(`${c.store}: heard ${heard}, the reference says ${ref.heard}`)
+  return undefined
+})
+
 // ---------------------------------------------------------------- the suite
 
 const one = process.env.SHEM_RESTARTS_CASE
@@ -489,4 +636,16 @@ else finish(Effect.gen(function* () {
   yield* property("(b) once A's root interrupts what it holds, nothing stays open (no invocation; on TestRuntime, no timer)", cases, over(closed), options)
   yield* property("(c) on SQLite, a last restart reads back the same state; on TestRuntime, each actor's log replays to its state", cases, over(durable), options)
   console.log(`# ${stats.restarts} SQLite restarts, ${stats.midFlight} of them while A served invocations; ${stats.replays} TestRuntime replays; restarts ran in ${Date.now() - started} ms`)
+  // (d) every shape of a function call cut by restarts and run again
+  const rerunStarted = Date.now()
+  const rrCov = new Coverage("restarts / a function call run again", [
+    dimension("store", ["memory store", "SQLite"] as const), dimension("length", ["0", "1", "3"] as const),
+    dimension("restarts", ["1", "2", "3"] as const), dimension("cut", CUTS), dimension("heard", ["one run whole", "interruption"] as const)])
+  // (each case a row: its store, length, number of restarts and what the reference says it hears; its cuts seen one by one)
+  const rrRows = rerunCases().map((c) => ({ store: c.store, length: String(c.length), restarts: String(c.cuts.length), heard: rerunReference(c).outcome, case: JSON.stringify(c) }))
+  yield* shapePass("(d) memory store and SQLite: a streaming function call cut by restarts runs again from the start, and its caller hears one run's elements and its end, or interruption once a later run began after it heard an element, never two runs spliced",
+    rrCov, rrRows, (row) => { const c = JSON.parse(row["case"]!) as RerunCase; for (const k of c.cuts) rrCov.see("cut", k); return c },
+    rerunCheck, (c) => `${c.store}, ${c.length} element(s), cut ${c.cuts.join(" / ")}`)
+  rrCov.report()
+  console.log(`# (d) ${rrRows.length} cases, ran in ${Date.now() - rerunStarted} ms`)
 }))

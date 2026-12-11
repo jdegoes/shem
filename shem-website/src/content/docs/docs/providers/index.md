@@ -42,7 +42,14 @@ as interrupted.
 Shem's guarantees are the same everywhere: an actor runs one turn at a
 time over its own state; each message is applied at least once (once
 where a provider documents it), none is lost, and a retry is
-deduplicated. Shem keeps no order between messages.
+deduplicated. Shem keeps no order between messages. A function call cut
+off (a restart, a runner's end, an eviction) runs again from the start,
+and its caller hears one run only: each element once and that run's end,
+or, when a later run begins after it had an element, interruption, once,
+never elements of two runs. Memory, SQLite, Effect Cluster, Golem and
+Cloudflare all keep this rule (Golem by never running a call again: it
+recovers a cut-off call's agent by replaying its oplog, and the call goes
+on).
 
 ## What runs where
 
@@ -124,11 +131,9 @@ what you get.
   (about 3 to 10 minutes) hears interruption, as on Golem, where on
   memory, SQLite and Cluster it would go on waiting; the call itself is
   not stopped: it goes on to its end, as it would there. A streaming
-  caller whose run was lost after it had an element, the call run again,
-  or that missed an element while away, hears interruption too, rather
-  than elements of two runs: a run again need not yield the same
-  elements. On Cluster, an actor that called a streaming function whose
-  runner ended after it had an element hears interruption the same way.
+  caller whose run was lost after it had an element hears interruption
+  as on every provider (above). A caller cut off is given, as it
+  reconnects, the elements answered while it was away, each once.
 - Latency differs: a Golem receiving function polls every 50 ms, backing
   off to a second; Golem's router polls a stream's elements every 25 ms,
   backing off to a quarter of a second, and notices a caller gone while
@@ -138,11 +143,16 @@ what you get.
   `host` needs its URL and a token (`cleanup`).
 - After a deploy, Golem's router's first request to an actor whose agent
   earlier code made waits while the agent is moved to the new code (a few
-  seconds; up to about 50 s observed on a revision Golem has not yet
-  started, and Golem once held the first request after a deploy about
-  60 s; Golem cuts a router request off at 60 s), and interrupts
-  an invocation that agent is running. An agent it cannot move is
-  answered 503.
+  seconds, and at most 40 s: a move that takes longer, as one of up to
+  about 50 s observed on a revision Golem has not yet started, is
+  answered 503 while it goes on), and interrupts an
+  invocation that agent is running. An agent it cannot move is answered
+  503.
+- Golem loads a deployment's new code at its first use, after traffic has
+  switched to it, and that load has held the first request after a
+  deploy for 30 s to over a minute (Golem 1.6.1 on macOS). The Golem
+  provider's `npm run deploy` makes that first use itself before it
+  returns; a request that comes during the deploy can still wait.
 
 **Known bugs:** what happens to work in flight when new code is deployed
 is designed (decision 409) but not yet built on any provider

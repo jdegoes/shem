@@ -108,7 +108,16 @@ argument the method's argument as JSON. It answers like Shem's
 `Http.handler`: 400 for a body or argument that does not decode or a key
 that does not match the constructor, 404 for an unknown actor, method or
 created actor (and refuses a method that receives: one JSON request
-cannot carry its elements). Every other request goes to Shem's
+cannot carry its elements). As on a method's route, `Prefer:
+respond-async` triggers the call (202 once its actor's object keeps it,
+with `Preference-Applied: respond-async`), and a `Trigger-At` keeps it
+for that time (a timer in the actor's object; the 202 echoes the time;
+400 for a method that streams). On every `POST`, before anything else
+(so before a `/fn/` request waits for the functions Layer, and before
+`/call`'s body is read), a `Trigger-At` that is not an RFC 3339
+date-time (`Http.parseRfc3339`) is 400, as `Http.handler` answers it;
+a valid one is read only on `/call`, a method's route and a function's
+(`test/trigger-at-first.mjs`). Every other request goes to Shem's
 `Http.handler` itself, run over the actors' objects (ticket 15): calls
 (`POST /<actor>/<key>/<method>`), creation (`POST /<actor>`), submission
 and re-attachment (`.../<method>/receipts[/<handle>]`), and methods that
@@ -136,23 +145,56 @@ object is evicted mid-call reconnects (`/fnattach`, backing off for up to
 about three minutes while the object is away): the call kept there runs
 again from its start, with its key and what was sent it, and the caller
 hears its real end, as a receipt re-attached would. The object names
-each run (`{"run": id}`) and numbers its elements (`n`), and replays the
-run under way to a caller that attaches; the Worker passes on exactly
-one run's elements, each once, then that run's end, and where it cannot
-(the run it had elements from was lost and another ran, or it missed an
-element while away) its caller hears interruption, never two runs
-spliced or a stream with a hole (`test/reconnect-streams.mjs`). The
-caller of an actor's method whose object is evicted mid-call is
-reconnected too (`/reattach`): the actor restored from its snapshot
-goes on with the invocation, and what it answers reaches the caller; an
-attach to a receipt cut off is attached again. An end answered while no
-caller is connected is not lost: the end of every call or invocation a
-caller waits on over a request is kept in its object's storage
-(`cend:<handle>`), written with the end itself (an actor's snapshot, a
-function object's forgetting the call), until the Worker has read it
-(`/ackend`) or for 15 minutes, then collected by the object's alarm,
-which reads only the due expiry marks (`cexp:<due>:<handle>`, sorted by
-time). A caller stops reconnecting after 40 tries or 10
+each run (`{"run": id}`) and numbers its elements (`n`), and gives a
+caller that attaches the run's elements it has not yet acknowledged; the
+Worker passes on exactly one run's elements, each once, then that run's
+end, and where it cannot (the run it had elements from was lost and
+another ran: a run again need not yield the same elements) its caller
+hears interruption, never two runs spliced or a stream with a hole
+(`test/reconnect-streams.mjs`). The caller of an actor's method whose
+object is evicted mid-call is reconnected too (`/reattach`): the actor
+restored from its snapshot goes on with the invocation, and the caller
+is given what it answered meanwhile, then the rest, so it hears the one
+invocation, each element once (`test/evicted-mid-call.mjs`'s EMC-CF4);
+an attach to a receipt cut off is attached again. The Worker
+acknowledges the elements it has passed on every 32 (`ACK_EVERY`) or
+1,000,000 characters, and the object holds only those not yet
+acknowledged: an actor's are kept in its storage (`cout:<handle>:<n>`),
+written with the snapshot that answers each, a function call's in its
+run's memory, written with its end. A caller cut off cannot
+acknowledge. A run holding 10,000 elements (`MAX_REPLAY`) or 8,000,000
+characters of their JSON (`MAX_REPLAY_CHARS`) for it waits, its next
+element not taken, until the caller, back, acknowledges some, as a
+stream on memory waits for its consumer to pull; an actor's turns cannot
+wait, so its elements stay in storage. What is held for a caller goes
+once it has been away 15 minutes (`END_HOLD`, past the longest a caller
+keeps reconnecting, so it can no longer come back): the run holds
+nothing more and goes on to its end, and the actor keeps no more. A
+caller that detaches (it heard interruption) is held nothing more either
+(`test/stream-bounds.mjs`: a 3,000-element stream held at most a few
+dozen; 12,000,000 characters streamed to a caller cut off for 15 seconds
+held under 8,000,000, and the caller heard every element; a caller away
+15 minutes let the run go on). An end answered while no caller is
+not lost: the end of every call or invocation a caller waits on through
+these routes is kept in its object's storage (`cend:<handle>`; not
+`POST /call`'s, whose answer is passed on as it is and is never
+reconnected), written with
+the end itself (an actor's snapshot, a function object's forgetting the
+call), until the Worker has read it or for 15 minutes, then collected by
+the object's alarm, which reads only the due expiry marks
+(`cexp:<due>:<handle>`, sorted by time). The Worker's acknowledgements
+(`/ack`: elements had, ends read, callers detached) go in one request per
+object for all those queued in one turn of its event loop, sent before
+the end that prompted one reaches its caller; an acknowledgement waits
+behind no turn of the actor (only a detach takes its lock), and the
+Worker's `fetch` keeps its request alive (`ctx.waitUntil`) until the
+acknowledgements sent while it was served are answered (a Worker that
+wraps `worker.fetch` passes it `ctx`). Ends an earlier deploy kept
+without an expiry mark are collected too: an object's first request
+after it loads sets its alarm where such ends are left, and the alarm
+scans them, 128 at a time, deleting each past its hold and marking each
+still held, then marks the scan done (`cendScanned`,
+`test/ends-scan.mjs`). A caller stops reconnecting after 40 tries or 10
 minutes, whichever comes first, so no reconnect outlives the end it
 reads, even across further evictions. A caller that cannot reach its
 object in that time hears interruption (409 over HTTP), as a caller of
@@ -229,3 +271,13 @@ that never finishes leaves actor routes served and answers `/fn/` 503
 after 30 seconds. `test/reconnect-streams.mjs` checks that a streaming
 caller reconnecting after an eviction hears one run's elements, each
 once, or interruption, and that an end its caller took is not kept.
+`test/trigger-at-first.mjs` checks that a bad `Trigger-At` is 400 first
+on every `POST` (a `/fn/` request while the Layer builds or after it
+failed, `/call`, every route) and that `/call` triggers a call as a
+method's route does. `test/abort-during-begin.mjs` checks that a caller
+gone at any moment (while its call is kept or looked up, or before the
+object began) interrupts it. `test/element-count-refused.mjs` checks
+that a turn the storage refuses, applied again, numbers its element from
+the same count. `test/stream-bounds.mjs` checks what is held for a
+streaming caller, and `test/ends-scan.mjs` that ends an earlier deploy
+kept unmarked are collected.

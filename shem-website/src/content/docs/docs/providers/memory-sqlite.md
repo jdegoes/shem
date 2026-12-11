@@ -53,7 +53,10 @@ ends, so do they.
 
 On `persistent`, a new provider over the same store restores actors on
 first use, and hosting an actor type resumes its pending work: unfinished
-requests are re-sent at least once, with the same idempotency key. See
+requests are re-sent at least once, with the same idempotency key. A
+function call sent again runs from the start, and its caller hears one
+run only: each element once and that run's end, or, when a later run
+begins after it had an element, interruption, once. See
 [Durability](/docs/guides/durability/) for receipts, saved actor ids and
 what is kept.
 

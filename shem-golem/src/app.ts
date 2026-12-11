@@ -553,6 +553,41 @@ export const fnHang = Fn.implement(FnHang)(({ run }) => Effect.gen(function* () 
  *  Golem until it runs. `stamp` (served at `/fn/stamp`) reports each run to a `TriggerLog` agent: what it was given, its
  *  key, its worker agent and when it ran; `marker.mark` calls it (its key derived from the invocation's: the first
  *  request's, `Idempotency.derive(key, "request", 0)`). */
+/** The one-run rule on Golem (`scripts/rerun-once.mjs`): a streaming function that emits its worker's agent id, then
+ *  1..n, `wait` ms apart, then "done n"; and an actor that forwards its call of it. A test cuts the call off mid-stream
+ *  (its worker or the actor crashed, or interrupted and resumed); its caller must hear one run. */
+export const Paced = Fn.define("paced", { argument: { n: Schema.Number, wait: Schema.Number }, emits: Schema.String, result: Schema.String })
+export const paced = Fn.implement(Paced)(({ n, wait }) => Ch.fromTransform(() => Effect.sync(() => {
+  let i = 0
+  return Effect.suspend(() => i === 0 ? Effect.sync(() => { i++; return String(process.env.GOLEM_AGENT_ID) })
+    : i > n ? Cause.done(`done ${n}`) : Effect.as(Effect.sleep(Duration.millis(wait)), String(i++)))
+})) as never)
+/** The same for a function that receives: for the first number it is sent it emits its worker's agent id, for each
+ *  later one the running sum; 0 ends it with the sum. */
+export const PacedIn = Fn.define("pacedin", { receives: Schema.Number, emits: Schema.String, result: Schema.Number })
+export const pacedIn = Fn.implement(PacedIn)(() => Ch.fromTransform((input: Pull.Pull<number, unknown, unknown>) => Effect.sync(() => {
+  let sum = 0, first = true
+  return Effect.flatMap(Effect.orDie(input), (n) => n === 0 ? Cause.done(sum) : Effect.sync(() => {
+    sum += n
+    if (!first) return String(sum)
+    first = false
+    return String(process.env.GOLEM_AGENT_ID)
+  }))
+})) as never)
+export const Pacer = Actor.define("pacer", { make: { run: Schema.String }, methods: { relay: { argument: { n: Schema.Number, wait: Schema.Number }, emits: Schema.String, result: Schema.String } } })
+export const pacer = Actor.implement(Pacer)({
+  methods: {
+    relay: Method.implement(Pacer.methods.relay)({
+      calls: { p: Call.one(Paced) },
+      on: {
+        start: ({ argument, request }) => [request.p(argument)],
+        emitted: { p: ({ element, emit }) => [emit(element)] },
+        response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
+      }
+    })
+  }
+})
+
 export const Stamp = Fn.define("stamp", { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number })
 export const stamp = Fn.implement(Stamp)(({ run, n }) => Effect.gen(function* () {
   const key = Option.getOrUndefined(yield* Effect.serviceOption(Idempotency.IdempotencyKey))

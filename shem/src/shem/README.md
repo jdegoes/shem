@@ -615,7 +615,17 @@ new provider restores actors on first use, and hosting an actor type
 resumes its pending work (re-sending unfinished requests, to functions
 and to actors, at least once, with the same idempotency key, each followed
 by the elements its caller had sent it that the callee may not hold; a
-request to an actor type hosted later waits for it). A `trigger` is kept
+request to an actor type hosted later waits for it). A function call
+re-sent so runs again from the start, and a run again need not yield the
+same elements (a model's stream does not), so its caller hears one run
+only: each run is numbered, the count kept with the request in the
+caller's snapshot, and the caller hears the first run it has an element
+of, each element once and then that run's end; or, when a later run
+begins after it had an element, interruption, once, the later run going
+on unheard. This is ticket 27's rule, kept on memory and SQLite as on
+Effect Cluster, Golem and Cloudflare (Golem never runs a call again: it
+recovers a cut-off call's agent by replaying its oplog, and the call goes
+on). A `trigger` is kept
 in the store until its actor has applied it, as a triggered request is,
 so one acknowledged before a restart is applied after it. Timers and
 calls sent with `triggerAt`, an actor's and a function's
@@ -1007,7 +1017,10 @@ a four-digit year). Anything else (`1`, `Dec 24 2026`, `2026-12-24T09:00Z`,
 read or anything is looked up (only a method that is not `POST`, 405,
 comes first); a valid one is read only on a method's and a function's
 route, and ignored elsewhere. `Http.parseRfc3339(text)` is that parser, a
-`Date` or `undefined`, for any server to share.
+`Date` or `undefined`, for any server to share; the Cloudflare Worker
+reads it before a `/fn/` request waits for its functions Layer, and its
+own `POST /call` route, a method's, reads `Trigger-At` and
+`Prefer: respond-async` as a method's route does.
 
 `Http.provider`'s `trigger` and `triggerAt` send these headers and return
 once the server answers that 202, so a call through it is kept by the

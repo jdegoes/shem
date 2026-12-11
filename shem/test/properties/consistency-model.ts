@@ -13,6 +13,8 @@
  *   applies nothing; a refused turn of a message no caller waits on (a trigger, a timer, a triggered request) is
  *   retried, and the message is applied at least once (pass 111);
  * - nothing lost: every message no fault touched is in the log;
+ * - a caller whose process ended: a message whose request never reached the server is never applied; one whose request
+ *   reached it, its response lost with the process, is applied at most once;
  * - one serial order: every answer `add` gave (to Effect code, to another actor's handler, to the actor itself) is a
  *   prefix of the final log ending with its own id; the answers, sorted by length, are then one serialization of the
  *   turns (a lost update or two turns at once leaves an answer that is no prefix, or a log missing an entry).
@@ -40,7 +42,16 @@ export interface Msg {
   readonly sender: number
   /** a refused store write falls on the turn applying it */
   readonly refuse?: boolean
+  /** where the caller's process ends (a provider that models it): what becomes of the request carrying this message */
+  readonly fate?: Fate
 }
+/**
+ * What becomes of a request when its caller's process ends (Http client ended): answered before the end; reached the
+ * server, its response lost with the process; or cut on its way, never reaching the server. The judge allows exactly
+ * once for the first (as for any message), at most once for the second, and none for the third.
+ */
+export const FATES = ["answered before the end", "reached, response lost", "never reached"] as const
+export type Fate = (typeof FATES)[number]
 export interface Case { readonly msgs: ReadonlyArray<Msg> }
 
 /** The kinds Effect code sends directly (the rest are sent by handlers, or set off by a call that returns at once). */
@@ -99,11 +110,14 @@ export interface Observed {
   /** ids whose Effect-code send a fault interrupted (its caller gave up: applied once or not at all) */
   readonly interrupted?: ReadonlyArray<string>
   /** the caller's process ended while messages were in flight (`Driver.clientEnd`): the provider did not restart, so
-   *  nothing is loosened as for a restart; only `unreached` is excused */
+   *  nothing is loosened as for a restart; only `unreached` and `responseLost` are excused */
   readonly clientEnded?: boolean
   /** ids carried by a request that never reached the server (the caller's process ended first): applied exactly zero
    *  times, as nothing on the server ever saw them */
   readonly unreached?: ReadonlyArray<string>
+  /** ids carried by a request that reached the server, its response lost with the caller's process: applied at most
+   *  once (the caller cannot know how far the server got) */
+  readonly responseLost?: ReadonlyArray<string>
 }
 
 // (a trigger too, pass 111: decision 297's G1 names it; a provider whose triggers are not durable says so in `notDurable`)
@@ -133,9 +147,11 @@ export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.
     // (a message whose request never reached the server: exactly zero times, whatever its kind)
     if ((o.unreached ?? []).includes(m.id)) { if (n !== 0) return `${m.id} (${m.kind}, ${m.method}) applied ${n} time(s), though its request never reached the server (log ${show(o.log)})${t}`; continue }
     if (m.method === "boom") { if (n !== 0) return `${m.id} (${m.kind}) ran a turn that throws, yet the log holds it ${n} time(s): ${show(o.log)}${t}`; continue }
+    // (a request that reached the server, its response lost with the caller's process: at most once)
+    const responseLost = (o.responseLost ?? []).includes(m.id)
     // (a refused turn excuses only a message a caller waits on, which hears interruption; one no caller waits on is
     // retried, and must be applied, unless it reached the provider in a way it does not keep)
-    const cut = (o.refused.includes(m.id) && !(HELD.includes(m.kind) && durable(m.kind))) || (o.interrupted ?? []).includes(m.id)
+    const cut = (o.refused.includes(m.id) && !(HELD.includes(m.kind) && durable(m.kind))) || (o.interrupted ?? []).includes(m.id) || responseLost
     const again = (o.restarted || atLeastOnce || o.refused.includes(m.id)) && DURABLE.includes(m.kind)
     // (a call or trigger in flight when the provider restarted: applied once or not at all, unless its caller heard it)
     // (and a durable one whose send never returned, cut by the restart before it was recorded: its client heard nothing)
@@ -153,7 +169,7 @@ export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.
     const relayCut = m.via === "relay" && m.kind === "handler request" && n === 0 && relayCuts > 0
     if (n === 0 && !maybe && !relayCut) return `${m.id} (${m.kind}, ${m.method}, from ${m.via} ${m.sender}) was lost: never applied (heard ${show(heard)}; log ${show(o.log)})${t}`
     if (relayCut) relayCuts--
-    if (n > 1 && !again) return `${m.id} (${m.kind}, ${m.method}) applied ${n} times (log ${show(o.log)})${t}`
+    if (n > 1 && !again) return `${m.id} (${m.kind}, ${m.method}) applied ${n} times${responseLost ? " (it reached the server, its response lost with its caller's process: at most once)" : ""} (log ${show(o.log)})${t}`
     // (after a restart a call in flight is interrupted at its caller, whether or not its actor applied it: once or not)
     if (heard?.t === "interrupted" && n > 0 && !again && !cut && !o.restarted && m.kind !== "trigger") return `${m.id} (${m.kind}) applied, yet its caller heard interruption (log ${show(o.log)})${t}`
   }
@@ -300,8 +316,9 @@ export interface Driver {
   readonly Relay: any
   readonly inCtx: (e: any) => any
   readonly restart?: any
-  /** ends the caller's process while messages are in flight (the server goes on): sets `clientEnded`, never
-   *  `restarted`, so no restart's loosening applies; the requests it cut are `unreached` (the driver's caller fills it) */
+  /** ends the caller's process while messages are in flight (the server goes on; it may wait for its own moment): sets
+   *  `clientEnded`, never `restarted`, so no restart's loosening applies; the requests it cut are `unreached` or
+   *  `responseLost` (the driver's caller fills them), and its client makes no request after it */
   readonly clientEnd?: any
   /** how long before the restart (or the client's end), at most (ms) */
   readonly restartWithin?: number
@@ -310,6 +327,10 @@ export interface Driver {
   readonly schedule?: ReadonlyArray<{ readonly after: number; readonly kind: string; readonly act?: any }>
   /** how long to wait for every message that must be applied (ms) */
   readonly settle?: number
+  /** where the reads after the sends run (`inCtx` if none): a caller ended, they are another process's */
+  readonly read?: (e: any) => any
+  /** the ids that need not be applied (read once the sends are done): the reads wait only for the others */
+  readonly excused?: () => ReadonlyArray<string>
 }
 /**
  * Send a case's messages through a provider's ordinary client API (every Effect-code sender a fiber of its own, each
@@ -391,8 +412,9 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
     }
     for (const f of fibers) { const x = yield* Fiber.await(f); if (Exit.isFailure(x) && !faults.restarted) troubles.push(`a send ended ${String(x.cause).split("\n")[0]!.slice(0, 160)}`) }
     // (until every message that must be applied is, then a little longer: a message applied twice shows)
-    const must = c.msgs.filter((m) => m.method !== "boom" && !m.refuse).map((m) => m.id)
-    const readLog = () => Effect.map(Effect.exit(Effect.timeout(inCtx(Actor.client(Cons)({ r }).log()), "4 seconds")), (x: any) => Exit.isSuccess(x) ? x.value as { log: ReadonlyArray<string>; replies: ReadonlyArray<string> } : undefined)
+    const excused = d.excused?.() ?? []
+    const must = c.msgs.filter((m) => m.method !== "boom" && !m.refuse && !excused.includes(m.id)).map((m) => m.id)
+    const readLog = () => Effect.map(Effect.exit(Effect.timeout((d.read ?? inCtx)(Actor.client(Cons)({ r }).log()), "4 seconds")), (x: any) => Exit.isSuccess(x) ? x.value as { log: ReadonlyArray<string>; replies: ReadonlyArray<string> } : undefined)
     let seen = yield* readLog()
     for (let t = 0; t < (d.settle ?? 3000); t += 10) {
       if (seen && must.every((id) => seen!.log.includes(id))) break

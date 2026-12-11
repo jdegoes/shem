@@ -46,9 +46,15 @@ export type Wire =
   | { readonly t: "invoke"; readonly handle: string; readonly method: string; readonly argument: unknown; readonly key: string; readonly replyTo: Address }
   | { readonly t: "call"; readonly handle: string; readonly name: string; readonly argument: unknown; readonly key: string; readonly replyTo: Address
       /** the calling actor's type (its implementations hold the function's), even when the outcome goes nowhere */
-      readonly by?: string }
-  | { readonly t: "element"; readonly handle: string; readonly value: unknown; readonly toCaller: boolean }
-  | { readonly t: "end"; readonly handle: string; readonly exit?: Exit; readonly toCaller: boolean }
+      readonly by?: string
+      /** which run of the call this is (a call re-sent after a restart runs again: `resend` numbers it; none: the first) */
+      readonly run?: number }
+  | { readonly t: "element"; readonly handle: string; readonly value: unknown; readonly toCaller: boolean
+      /** the run of a function call that yielded it (see `Outgoing.heard`; none: it passes as before) */
+      readonly run?: number }
+  | { readonly t: "end"; readonly handle: string; readonly exit?: Exit; readonly toCaller: boolean
+      /** the run of a function call that ended (as an element's) */
+      readonly run?: number }
 
 export interface Transport {
   /** Deliver a wire (at least once; no order between wires is promised, decision 293). */
@@ -65,7 +71,20 @@ export interface Transport {
   readonly cancel?: (to: Address, handle: string) => void
 }
 
-interface Outgoing { readonly path: Path; readonly callee: Address; readonly request: Request; readonly key: string }
+interface Outgoing {
+  readonly path: Path; readonly callee: Address; readonly request: Request; readonly key: string
+  /**
+   * One run of a function call at a time (ticket 27's rule, kept on every provider: decision 391). A call re-sent after
+   * a restart runs again from the start, and a run again need not yield the same elements (an LLM's stream does not).
+   * `runs`: the runs this request has had sent, counted by `resend(handle, true)` (none: one), kept with the request in
+   * the actor's snapshot, so it only grows until the request's end is applied; `heard`: the run whose element this
+   * actor heard first. An answer of an earlier run is dropped (a lost run's), one of a later run means the run it was
+   * hearing is lost: the request ends interrupted, once, and the later run goes on unheard. An answer with no run passes
+   * as before. (Before, the local providers' answers carried no run, and a caller heard two runs spliced.)
+   */
+  readonly runs?: number
+  readonly heard?: number
+}
 interface Incoming {
   readonly path: Path
   readonly caller: Address
@@ -168,12 +187,28 @@ export class ActorHost {
   }
   /** Re-send a pending request (recovery: at least once, same key and
    *  handle; an actor that already has the invocation ignores it). */
-  resend(handle: string): void {
+  // (`numbered`: a function call is sent as its next run, `Outgoing.runs`, for a provider whose answers carry their run:
+  // the local providers; Cluster and Cloudflare number runs their own way)
+  resend(handle: string, numbered = false): void {
     const o = this.outgoing[handle]
     if (!o || core(o.request)) return
+    let run: number | undefined
+    if (numbered && o.callee.kind === "function") { run = Math.max(o.runs ?? 1, o.heard ?? 0) + 1; this.outgoing[handle] = { ...o, runs: run } }
     this.transport.send(o.callee, o.callee.kind === "function"
-      ? { t: "call", handle, name: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, by: this.id.actor }
+      ? { t: "call", handle, name: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self, by: this.id.actor, ...(run !== undefined ? { run } : {}) }
       : { t: "invoke", handle, method: o.request.name, argument: o.request.argument, key: o.key, replyTo: this.self })
+  }
+  /** One run at a time (`Outgoing.heard`): whether an answer of request `handle` is heard ("pass"), dropped (one of an
+   *  earlier run), or heard as the request's interruption (one of a later run, after an element of the run heard). */
+  private admitRun(handle: string, o: Outgoing, wire: Extract<Wire, { t: "element" | "end" }>): "pass" | "drop" | "lost" {
+    const run = wire.run
+    if (run === undefined) return "pass"
+    if (o.heard === undefined) {
+      // (the first run heard: kept, and the count of runs is at least it, so a run sent after a restart is a later one)
+      if (wire.t === "element") this.outgoing[handle] = { ...o, heard: run, runs: Math.max(o.runs ?? 1, run) }
+      return "pass"
+    }
+    return run === o.heard ? "pass" : run < o.heard ? "drop" : "lost"
   }
 
   /** Whether this actor waits on the request `handle` (a sleep's timer is one it may wait on). */
@@ -208,6 +243,9 @@ export class ActorHost {
         if (wire.toCaller) {
           const o = this.outgoing[wire.handle]
           if (!o) return
+          const admitted = this.admitRun(wire.handle, o, wire)
+          if (admitted === "drop") return
+          if (admitted === "lost") { delete this.outgoing[wire.handle]; return this.process({ _tag: "Closed", path: o.path, exit: INTERRUPT }) }
           const value = this.decoded(() => decodeWith(this.target(o).schemas.emits, wire.value), `an element of ${o.request.name}`)
           return value === BAD ? undefined : this.process({ _tag: "Element", path: o.path, value: value })
         }
@@ -220,7 +258,10 @@ export class ActorHost {
         if (wire.toCaller) {
           const o = this.outgoing[wire.handle]
           if (!o) return
+          const admitted = this.admitRun(wire.handle, o, wire)
+          if (admitted === "drop") return
           delete this.outgoing[wire.handle]
+          if (admitted === "lost") return this.process({ _tag: "Closed", path: o.path, exit: INTERRUPT })
           // an end that does not decode (another revision's definition, say) ends the request as interrupted
           const exit = this.decoded(() => mapExit(wire.exit ?? INTERRUPT, this.target(o).schemas, decodeWith), `the end of ${o.request.name}`)
           return this.process({ _tag: "Closed", path: o.path, exit: exit === BAD ? INTERRUPT : exit as Exit })

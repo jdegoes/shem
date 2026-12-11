@@ -66,7 +66,7 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       ...app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "finish")),
       // (an agent that holds no actor, a created id never created, has itself deleted, ticket 24)
       agent(c.component, `${prefix(c)}Reaper`, "reap"),
-      // (a router of an earlier revision awaits its promise: an ephemeral settler completes it, ticket 26)
+      // (a router of an earlier revision awaits its promise: a settler, a durable helper, completes it, ticket 26)
       agent(c.component, `${prefix(c)}Settler`, "settle")
     ]
     out["Shem" + pascal(name)] = { initialCard: { lowerBound: { positive } } }

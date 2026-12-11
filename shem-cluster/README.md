@@ -228,7 +228,8 @@ HTTP, and removes everything after. It checks:
   numbered and its receiver (an actor that called the function) hears
   one run only: each element once, then that run's end; or, when the run
   it was hearing is lost after it had an element and another has begun,
-  interruption, the call going on unheard (ticket 27, as on Cloudflare).
+  interruption, the call going on unheard (ticket 27, as on memory,
+  SQLite and Cloudflare).
   Effect code's own calls of a function run in its process, so a
   runner's end does not run them again.
 - An entity drops a repeated id only among the last 64 it applied; the
