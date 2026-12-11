@@ -4,10 +4,10 @@ title: "Deploying new code while work is in flight has no story"
 state: open
 kind: feature
 area: [core, docs]
-assignee: unassigned
+assignee: agent
 created: 2026-12-10
-updated: 2026-12-10
-decisions: []
+updated: 2026-12-11
+decisions: [409]
 resolution: null
 closed_by: null
 ---
@@ -45,3 +45,10 @@ The guide and website document it, with tests on each provider.
   every actor agent created by the new code; an agent created before it
   still completes the router's promise and can hang as ticket 26 did,
   until it is updated to the new revision.
+- 2026-12-11: John agreed a tentative design (decision 409): newest code
+  wins; old state and pending requests must decode under the new Schemas,
+  failing loudly; a removed method fails its callers; old and new code
+  interoperate during a Cluster rollout. Research on moving Golem agents
+  to new revisions: `research/shem-deploys-golem-updates.md` (a deploy
+  step updating each agent, decision 408's router check as a backstop,
+  the state Schema decoded at snapshot load). Not yet implemented.
