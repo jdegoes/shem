@@ -8,8 +8,10 @@
 interface Props {
   sigs: string
   class?: string
+  /** The name column's width, to align `::` across separate signatures. */
+  width?: number
 }
-const { sigs, class: extra } = Astro.props
+const { sigs, class: extra, width: given } = Astro.props
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 const TOKEN = /(::|->|=>|\||Σ|\.(?=\s))|([A-Z][\w']*)|([a-z_][\w']*)|([()[\]{},:])|(\s+)|([\s\S])/g
@@ -21,7 +23,7 @@ const rows = sigs
     const i = l.indexOf("::")
     return i < 0 ? { name: null, type: l.trim() } : { name: l.slice(0, i).trim(), type: l.slice(i + 2).trim() }
   })
-const width = Math.max(...rows.map((r) => r.name?.length ?? 0))
+const width = given ?? Math.max(...rows.map((r) => r.name?.length ?? 0))
 
 const colourType = (t: string) =>
   [...t.matchAll(TOKEN)]

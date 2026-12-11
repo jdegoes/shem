@@ -1,0 +1,507 @@
+---
+// "Inside Shem", John's open-mic talk at Effect Days 2026 Community Day
+// (decision 410): the guts of Shem for people who will write actors. On the
+// Effect Days deck's kit (src/styles/talk-kit.css), with this deck's own
+// slides in src/styles/open-mic.css. Not linked from the site. Every code
+// snippet is a #region of code/shem/test/open-mic.ts, read verbatim, so each
+// one compiles and runs there.
+import Deck from "../../components/talk/Deck.astro"
+import Slide from "../../components/talk/Slide.astro"
+import Code from "../../components/talk/Code.astro"
+import Sig from "../../components/talk/Sig.astro"
+import "../../styles/talk-kit.css"
+import "../../styles/talk-slides.css"
+import "../../styles/open-mic.css"
+import { withBase } from "../../site"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
+
+// Each image's URL carries a hash of its bytes, so a regenerated image is never stale.
+const img = (dir: string, f: string) =>
+  withBase(`/${dir}/${f}?v=${createHash("sha256").update(readFileSync(`public/${dir}/${f}`)).digest("hex").slice(0, 10)}`)
+const om = (f: string) => img("open-mic", f)
+
+// The running example, region by region.
+const example = readFileSync("../shem/test/open-mic.ts", "utf8")
+const region = (name: string) => {
+  const m = example.match(new RegExp(`// #region ${name}\\n([\\s\\S]*?)// #endregion ${name}`))
+  if (!m) throw new Error(`open-mic: no region ${name} in code/shem/test/open-mic.ts`)
+  return m[1].replace(/\s+$/, "")
+}
+
+const sections = [
+  ["01", "The model"],
+  ["02", "The core"],
+  ["03", "Writing actors"],
+  ["04", "The rules"],
+  ["05", "Functions & tools"]
+]
+const tag = (i: number) => `<b>${sections[i][0]}</b> · ${sections[i][1]}`
+
+// ── The messages: what reaches a machine, and what it asks for ─────────────
+const ins = [
+  ["Began", "an actor is created", "on.start"],
+  ["Invoked", "a method was called", "methods.‹m›"],
+  ["Opened", "my request is under way", "‹a child opens›"],
+  ["Element", "a streamed element arrived", "received · emitted"],
+  ["Closed", "the other end finished", "response · ended"],
+  ["Dropped", "my request was replaced unsent", "response (interrupted)"],
+  ["Remove", "a crash removes a subtree", "‹none›"]
+]
+const outs = [
+  ["Request", "start a call", "request · trigger · enter"],
+  ["Send", "an element to an invocation", "emit · send · emitFor"],
+  ["End", "finish an invocation", "succeed · fail · interrupt"],
+  ["Defect", "a handler threw", "‹a thrown error›"]
+]
+
+// ── Writing actors: pins beside the code, by line ───────────────────────────
+const implementPins: [number, string][] = [
+  [2, "state"], [4, "created"], [5, "an ask ended"], [8, "many turns"], [9, "one turn"]
+]
+const askPins: [number, string][] = [
+  [2, "state"], [3, "calls"], [5, "start"], [9, "response"], [17, "response"]
+]
+// One ask, turn by turn: the lines each turn runs, and what reached it.
+const askTrace: { lines: [number, number]; input: string; out: string }[] = [
+  { lines: [5, 7], input: "Invoked ask", out: "request think" },
+  { lines: [9, 15], input: "Closed think", out: "request search" },
+  { lines: [17, 22], input: "Closed search", out: "request think" },
+  { lines: [13, 14], input: "Closed think", out: "succeed" }
+]
+const LH = 27 // the line height of .om-code, in px
+
+const ops = [
+  ["request", "start a call"], ["trigger", "send, hear nothing"], ["enter", "switch mode"],
+  ["emit", "an element up"], ["send", "an element down"], ["park", "stay open"],
+  ["succeed", "end with a result"], ["fail", "end with an error"], ["interrupt", "cancel a call"],
+  ["emitFor", "on another I serve"], ["succeedFor", "end another I serve"], ["failFor", "fail another I serve"]
+]
+
+const providers = ["memory", "SQLite", "Effect Cluster", "Golem", "Cloudflare"]
+---
+<Deck title="Inside Shem · Effect Days 2026 Community Day">
+
+  <!-- Title -->
+  <Slide layout="full" class="k-title">
+    <img class="bg" src={om("title.jpg")} alt="" />
+    <div class="scrim"></div>
+    <div class="block">
+      <div class="event">Effect Days 2026 · Community Day · Livorno</div>
+      <h1>Inside Shem</h1>
+      <div class="sub">How actors are made</div>
+      <div class="rule"></div>
+      <div class="who">John A. De Goes</div>
+      <div class="role">CEO, Ziverge · <b>@jdegoes</b></div>
+    </div>
+  </Slide>
+
+  <!-- Agenda -->
+  <Slide layout="full" class="k-agenda">
+    <h2>Today</h2>
+    <ol>
+      {sections.map(([n, name], i) => <li><img src={om(`d${i + 1}.jpg`)} alt="" /><b>{n}</b>{name}</li>)}
+    </ol>
+  </Slide>
+
+  <!-- 01 · The model -->
+  <Slide layout="full" class="k-div">
+    <img class="bg" src={om("d1.jpg")} alt="" />
+    <div class="scrim"></div>
+    <div class="label"><div class="num">01</div><div class="name">The model</div></div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-inv">
+    <div class="hd"><h2>An invocation</h2><span class="tag" set:html={tag(0)} /></div>
+    <div class="body">
+      <svg viewBox="0 0 1664 600" aria-hidden="true">
+        <defs>
+          <marker id="om-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f08a5d" /></marker>
+          <marker id="om-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9fc4a4" /></marker>
+          <marker id="om-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e9c27a" /></marker>
+        </defs>
+        <rect x="20" y="60" width="300" height="480" rx="28" class="box" />
+        <text x="170" y="315" class="who">caller</text>
+        <rect x="1344" y="60" width="300" height="480" rx="28" class="box" />
+        <text x="1494" y="315" class="who">callee</text>
+        <path d="M330,130 H1330" class="ln clay" marker-end="url(#om-a)" />
+        <text x="830" y="110" class="lab clay">argument</text>
+        <g data-step="1">
+          <path d="M330,250 H1330" class="ln sage dash" marker-end="url(#om-s)" />
+          <path d="M1334,320 H334" class="ln sage dash" marker-end="url(#om-s)" />
+          <text x="830" y="232" class="lab sage">elements</text>
+          <text x="830" y="362" class="lab sage">elements</text>
+        </g>
+        <g data-step="2">
+          <path d="M1334,460 H334" class="ln gold" marker-end="url(#om-g)" />
+          <text x="830" y="440" class="lab gold">exactly one end</text>
+          <g class="ends">
+            <rect x="500" y="490" width="200" height="56" rx="28" /><text x="600" y="527">result</text>
+            <rect x="730" y="490" width="200" height="56" rx="28" /><text x="830" y="527">error</text>
+            <rect x="960" y="490" width="200" height="56" rx="28" /><text x="1060" y="527">interrupted</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-turn">
+    <div class="hd"><h2>A turn</h2><span class="tag" set:html={tag(0)} /></div>
+    <div class="body">
+      <svg viewBox="0 0 1664 640" aria-hidden="true">
+        <defs><marker id="om-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c9c0b4" /></marker></defs>
+        <text x="60" y="190" class="io clay">input</text>
+        <path d="M150,180 H330" class="ln" marker-end="url(#om-t)" />
+        <rect x="340" y="120" width="300" height="120" rx="22" class="fn" /><text x="490" y="194" class="fnl">decide</text>
+        <path d="M650,180 H830" class="ln" marker-end="url(#om-t)" />
+        <rect x="840" y="130" width="160" height="100" rx="50" class="dec" /><text x="920" y="192" class="decl">d</text>
+        <path d="M1010,160 C1100,120 1120,110 1180,110" class="ln" marker-end="url(#om-t)" />
+        <path d="M1010,200 C1100,250 1120,260 1180,260" class="ln" marker-end="url(#om-t)" />
+        <rect x="1190" y="60" width="280" height="100" rx="22" class="fn" /><text x="1330" y="122" class="fnl">outputs</text>
+        <rect x="1190" y="210" width="280" height="100" rx="22" class="fn" /><text x="1330" y="272" class="fnl">evolve</text>
+        <path d="M1480,110 H1560" class="ln" marker-end="url(#om-t)" /><text x="1606" y="122" class="io clay">[o]</text>
+        <rect x="340" y="420" width="300" height="110" rx="22" class="st" /><text x="490" y="488" class="stl">state</text>
+        <path d="M490,410 V250" class="ln" marker-end="url(#om-t)" />
+        <path d="M1330,315 V475 H652" class="ln gold" marker-end="url(#om-t)" />
+      </svg>
+      <div class="cues"><span>pure</span><span>atomic</span><span>one at a time</span></div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-big">
+    <div class="line">Everything is a <em>turn</em><i>.</i></div>
+  </Slide>
+
+  <!-- 02 · The core -->
+  <Slide layout="full" class="k-div">
+    <img class="bg" src={om("d2.jpg")} alt="" />
+    <div class="scrim"></div>
+    <div class="label"><div class="num">02</div><div class="name">The core</div></div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-machine">
+    <div class="hd"><h2>The machine</h2><span class="tag" set:html={tag(1)} /></div>
+    <div class="body">
+      <div class="rows">
+        <div class="row r1"><Sig width={7} sigs={`decide :: s -> i -> Maybe d`} /><span class="why" data-step="1">what happened</span></div>
+        <div class="row r2"><Sig width={7} sigs={`evolve :: s -> d -> s`} /><span class="why" data-step="2">remember it</span></div>
+        <div class="row r3"><Sig width={7} sigs={`outputs :: s -> d -> [o]`} /><span class="why" data-step="3">ask the world</span></div>
+        <div class="row r4" data-step="4"><Sig width={7} sigs={`turn :: s -> i -> (s, [o])`} /></div>
+      </div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-buys">
+    <div class="hd"><h2>What purity buys</h2><span class="tag" set:html={tag(1)} /></div>
+    <div class="body">
+      <div class="card c"><h3>Replay</h3><Sig sigs={`replay :: s -> [d] -> s`} /></div>
+      <div class="card c" data-step="1"><h3>Snapshot</h3><Sig sigs={`snapshot :: s -> Json
+restore :: Json -> s`} /></div>
+      <div class="card c" data-step="2"><h3>Test</h3><Sig sigs={`run :: s -> [i] -> (s, [o])`} /></div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-tree">
+    <div class="hd"><h2>Machines <em>nest</em></h2><span class="tag" set:html={tag(1)} /></div>
+    <div class="body">
+      <svg viewBox="40 20 920 650" aria-hidden="true">
+        <g class="edges">
+          <path d="M550,120 C550,190 300,180 300,250" /><path d="M550,120 C550,190 800,180 800,250" />
+          <path d="M300,330 C300,400 170,390 170,460" /><path d="M300,330 C300,400 430,390 430,460" />
+          <path d="M800,330 V460" />
+        </g>
+        <g class="node actor"><rect x="400" y="40" width="300" height="80" rx="20" /><text x="550" y="92">assistant</text></g>
+        <g class="node method"><rect x="170" y="250" width="260" height="80" rx="20" /><text x="300" y="302">ask · 1</text></g>
+        <g class="node method"><rect x="670" y="250" width="260" height="80" rx="20" /><text x="800" y="302">ask · 2</text></g>
+        <g class="node call"><rect x="60" y="460" width="220" height="80" rx="40" /><text x="170" y="512">think</text></g>
+        <g class="node call"><rect x="320" y="460" width="220" height="80" rx="40" /><text x="430" y="512">search</text></g>
+        <g class="node call"><rect x="690" y="460" width="220" height="80" rx="40" /><text x="800" y="512">think</text></g>
+        <g class="legend">
+          <text x="60" y="640" class="actor">actor</text>
+          <text x="250" y="640" class="method">invocation</text>
+          <text x="520" y="640" class="call">call</text>
+        </g>
+      </svg>
+      <div class="side">
+        <Sig sigs={`state :: Node -> s
+children :: Node -> Map (Slot, Key) Node
+snapshot :: Tree -> Json`} class="node-sig" />
+      </div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-engine">
+    <div class="hd"><h2>The engine</h2><span class="tag" set:html={tag(1)} /></div>
+    <div class="body">
+      <Sig sigs={`decide :: Tree -> In -> Maybe [Op]
+evolve :: [Op] -> Tree -> Tree
+outputs :: Tree -> [Op] -> [Out]`} />
+      <div class="dsl card" data-step="1">
+        <span class="k">your handlers</span>
+        <Sig sigs={`d :: (Handler, In)`} />
+      </div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-msgs">
+    <div class="hd"><h2>In</h2><span class="tag" set:html={tag(1)} /></div>
+    <div class="body">
+      <table>
+        <tbody>
+          {ins.map(([m, what, h]) => <tr><td class="m">{m}</td><td class="w">{what}</td><td class="h" data-step="1">{h}</td></tr>)}
+        </tbody>
+      </table>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-msgs om-out">
+    <div class="hd"><h2>Out</h2><span class="tag" set:html={tag(1)} /></div>
+    <div class="body">
+      <table>
+        <tbody>
+          {outs.map(([m, what, h]) => <tr><td class="m">{m}</td><td class="w">{what}</td><td class="h" data-step="1">{h}</td></tr>)}
+        </tbody>
+      </table>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-big">
+    <div class="line">One machine,<br /><em>all the way down</em><i>.</i></div>
+  </Slide>
+
+  <!-- 03 · Writing actors -->
+  <Slide layout="full" class="k-div">
+    <img class="bg" src={om("d3.jpg")} alt="" />
+    <div class="scrim"></div>
+    <div class="label"><div class="num">03</div><div class="name">Writing actors</div></div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-define">
+    <div class="hd"><h2>The contract</h2><span class="tag" set:html={tag(2)} /></div>
+    <div class="body">
+      <div class="card col"><div class="k sage">functions</div><Code code={region("functions")} class="om-code" /></div>
+      <div class="card col"><div class="k">actor</div><Code code={region("define")} class="om-code" /></div>
+    </div>
+    <div class="k-sigs" data-step="1">
+      <Sig sigs={`Fn.define :: Name -> Sig a b e -> Fn a b e
+Actor.define :: Name -> { m :: Sig } -> Actor ms`} />
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-pinned">
+    <div class="hd"><h2>The actor</h2><span class="tag" set:html={tag(2)} /></div>
+    <div class="body">
+      <div class="card codecard" style={`--lh:${LH}px`}>
+        <Code code={region("implement")} class="om-code" />
+        <div class="pins">{implementPins.map(([l, t]) => <span class="pin" style={`top:calc(${l - 1} * var(--lh))`}>{t}</span>)}</div>
+      </div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-pinned om-ask">
+    <div class="hd"><h2>A method <em>that lasts</em></h2><span class="tag" set:html={tag(2)} /></div>
+    <div class="body">
+      <div class="card codecard" style={`--lh:${LH}px`}>
+        <Code code={region("ask")} class="om-code" />
+        {askTrace.map((t, i) => <div class="band" data-step={i + 1} style={`top:calc(${t.lines[0] - 1} * var(--lh));height:calc(${t.lines[1] - t.lines[0] + 1} * var(--lh))`} />)}
+        <div class="pins">{askPins.map(([l, t]) => <span class="pin" style={`top:calc(${l - 1} * var(--lh))`}>{t}</span>)}</div>
+      </div>
+      <ol class="trace">
+        {askTrace.map((t, i) => <li data-step={i + 1}><span class="in">{t.input}</span><span class="out">{t.out}</span></li>)}
+      </ol>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-calls">
+    <div class="hd"><h2>Calls</h2><span class="tag" set:html={tag(2)} /></div>
+    <div class="body">
+      <div class="kinds">
+        <div class="card k"><code>Call.one</code><span>at most one at a time</span><pre>request.think({"{"} transcript {"}"})</pre></div>
+        <div class="card k"><code>Call.many</code><span>any number, by key</span><pre>request.search(q, {"{"} key: q {"}"})</pre></div>
+        <div class="card k"><code>Call.linked</code><span>lives and dies with me</span><pre>startWith</pre></div>
+      </div>
+      <div class="rule card" data-step="1">
+        <span class="lab">every request, exactly one response</span>
+        <Sig sigs={`response :: Exit b e`} />
+      </div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-modes">
+    <div class="hd"><h2>Modes</h2><span class="tag" set:html={tag(2)} /></div>
+    <div class="body">
+      <div class="card codecard"><Code code={region("modes")} class="om-code" /></div>
+      <svg viewBox="0 0 640 640" aria-hidden="true">
+        <defs><marker id="om-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c9c0b4" /></marker></defs>
+        <g class="st"><rect x="220" y="40" width="200" height="90" rx="45" /><text x="320" y="96">idle</text></g>
+        <g class="st"><rect x="200" y="280" width="240" height="90" rx="45" /><text x="320" y="336">thinking</text></g>
+        <g class="st"><rect x="200" y="520" width="240" height="90" rx="45" /><text x="320" y="576">searching</text></g>
+        <path d="M280,135 V272" class="ln" marker-end="url(#om-m)" /><text x="268" y="212" class="lb r">say</text>
+        <path d="M360,276 V140" class="ln gold" marker-end="url(#om-m)" /><text x="374" y="212" class="lb gold">answer</text>
+        <path d="M360,375 V512" class="ln gold" marker-end="url(#om-m)" /><text x="374" y="452" class="lb gold">search</text>
+        <path d="M280,516 V380" class="ln" marker-end="url(#om-m)" /><text x="268" y="452" class="lb r">found</text>
+      </svg>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-ops">
+    <div class="hd"><h2>What a handler can do</h2><span class="tag" set:html={tag(2)} /></div>
+    <div class="body">
+      <div class="grid">
+        {ops.map(([o, w]) => <div class="card op"><code>{o}</code><span>{w}</span></div>)}
+      </div>
+      <div class="returns" data-step="1">
+        <code>[outputs]</code><code>{"{ state, do }"}</code><code>undefined</code>
+      </div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-big">
+    <div class="line">Every <em>await</em> is a <em>state</em><i>.</i></div>
+  </Slide>
+
+  <!-- 04 · The rules -->
+  <Slide layout="full" class="k-div">
+    <img class="bg" src={om("d4.jpg")} alt="" />
+    <div class="scrim"></div>
+    <div class="label"><div class="num">04</div><div class="name">The rules</div></div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-rules">
+    <div class="hd"><h2>Delivery</h2><span class="tag" set:html={tag(3)} /></div>
+    <div class="body">
+      <div class="card r"><b>1</b><h3>At least once</h3><span>retries deduplicated</span></div>
+      <div class="card r" data-step="1"><b>2</b><h3>Any order</h3><span>let state say what's next</span></div>
+      <div class="card r" data-step="2"><b>3</b><h3>One turn at a time</h3><span>per actor</span></div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-edge">
+    <div class="hd"><h2>Effects <em>at the edge</em></h2><span class="tag" set:html={tag(3)} /></div>
+    <div class="body">
+      <div class="card side h">
+        <h3>Handler</h3>
+        <div class="tags"><span>pure</span><span>may re-run</span></div>
+        <Sig sigs={`handler :: Ctx -> [Out]`} />
+      </div>
+      <div class="card side f" data-step="1">
+        <h3>Function</h3>
+        <div class="tags"><span>side effects</span><span>idempotency key</span></div>
+        <Sig sigs={`fn :: a -> Effect b e`} />
+      </div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-durable">
+    <div class="hd"><h2>Durable <em>by snapshot</em></h2><span class="tag" set:html={tag(3)} /></div>
+    <div class="body">
+      <svg viewBox="0 0 1664 560" aria-hidden="true">
+        <defs><marker id="om-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c9c0b4" /></marker></defs>
+        <path d="M40,160 H1620" class="ln" marker-end="url(#om-d)" />
+        {[0, 1, 2].map((i) => (
+          <g>
+            <rect x={120 + i * 300} y="110" width="160" height="100" rx="18" class="turn" />
+            <text x={200 + i * 300} y="172" class="tl">turn</text>
+            <path d={`M${200 + i * 300},215 V300`} class="ln" marker-end="url(#om-d)" />
+            <rect x={150 + i * 300} y="310" width="100" height="70" rx="12" class="snap" />
+            <text x={200 + i * 300} y="355" class="sl">s{i + 1}</text>
+          </g>
+        ))}
+        <g data-step="1">
+          <path d="M1010,90 L1070,230 M1070,90 L1010,230" class="crash" />
+        </g>
+        <g data-step="2">
+          <path d="M800,385 C900,470 1100,470 1190,230" class="ln gold" marker-end="url(#om-d)" />
+          <rect x="1190" y="110" width="200" height="100" rx="18" class="turn back" />
+          <text x="1290" y="172" class="tl">restore s3</text>
+          <text x="1210" y="262" class="resend">resend pending · same key</text>
+        </g>
+      </svg>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-big">
+    <div class="line">Pure turns. <em>Effects at the edge.</em></div>
+  </Slide>
+
+  <!-- 05 · Functions & tools -->
+  <Slide layout="full" class="k-div">
+    <img class="bg" src={om("d5.jpg")} alt="" />
+    <div class="scrim"></div>
+    <div class="label"><div class="num">05</div><div class="name">Functions &amp; tools</div></div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-fn">
+    <div class="hd"><h2>A function</h2><span class="tag" set:html={tag(4)} /></div>
+    <div class="body">
+      <div class="card codecard"><Code code={region("implementations")} class="om-code big" /></div>
+    </div>
+    <div class="k-sigs" data-step="1">
+      <Sig sigs={`Fn.implement :: Fn a b e -> (a -> Effect b e) -> Layer
+Fn.implement :: Fn a b e -> (a -> Channel o i b e) -> Layer`} />
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-req">
+    <div class="hd"><h2>Calls are <em>requirements</em></h2><span class="tag" set:html={tag(4)} /></div>
+    <div class="body">
+      <div class="card codecard"><Code code={region("host")} class="om-code big" mark={{ search: "om-hit" }} /></div>
+      <div class="card codecard"><Code code={region("use")} class="om-code big" /></div>
+      <div class="err card" data-step="1">
+        <div class="lab">without <code>search</code></div>
+        <pre class="tsc">Type 'FnAvailable&lt;<span class="g">"search"</span>, ...&gt;' is not assignable to type 'never'.</pre>
+      </div>
+    </div>
+    <div class="k-sigs" data-step="2">
+      <Sig sigs={`Actor.RequirementsOf :: Impl -> FnAvailable think | FnAvailable search
+ShemProvider.host :: Impl -> Layer`} />
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-anywhere">
+    <div class="hd"><h2>Any provider</h2><span class="tag" set:html={tag(4)} /></div>
+    <div class="body">
+      <code class="beam">Layer.provideMerge(ShemProvider.<span>memory</span>)</code>
+      <div class="provs">{providers.map((p) => <span>{p}</span>)}</div>
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-content om-tools">
+    <div class="hd"><h2>Functions <em>are tools</em></h2><span class="tag" set:html={tag(4)} /></div>
+    <div class="body">
+      <div class="card codecard"><Code code={region("tools")} class="om-code big" /></div>
+    </div>
+    <div class="k-sigs" data-step="1">
+      <Sig sigs={`Fn.toolkit :: [Fn] -> Toolkit
+Actor.tool :: Method m -> Id -> Tool
+Harness.loop :: { tools :: [Tool] } -> Impl Harness`} />
+    </div>
+  </Slide>
+
+  <Slide layout="full" class="k-big">
+    <div class="line">Write the turns.<br /><em>Shem runs them.</em></div>
+  </Slide>
+
+  <!-- Recap -->
+  <Slide layout="full" class="k-agenda om-recap">
+    <h2>Recap</h2>
+    <ol>
+      <li><img src={om("d1.jpg")} alt="" /><b>01</b>a turn: input in, outputs out</li>
+      <li><img src={om("d2.jpg")} alt="" /><b>02</b>decide · evolve · outputs</li>
+      <li><img src={om("d3.jpg")} alt="" /><b>03</b>state · calls · modes · on · methods</li>
+      <li><img src={om("d4.jpg")} alt="" /><b>04</b>at least once · any order · pure</li>
+      <li><img src={om("d5.jpg")} alt="" /><b>05</b>calls are requirements, functions are tools</li>
+    </ol>
+  </Slide>
+
+  <Slide layout="full" class="k-big s-thanks">
+    <div class="line">Thank you<i>.</i></div>
+    <div class="hire">
+      <img class="ziverge" src={img("talk", "ziverge-logo.svg")} alt="Ziverge" />
+      <div class="ask">Hire us for Effect TS</div>
+      <div class="what"><span>training</span><span>consulting</span><span>implementation</span></div>
+    </div>
+    <div class="handle">@jdegoes · Effect Days 2026 · Community Day</div>
+  </Slide>
+
+</Deck>

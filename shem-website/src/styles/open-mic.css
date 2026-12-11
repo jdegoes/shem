@@ -1,0 +1,701 @@
+/* "Inside Shem" (src/pages/open-mic): this deck's own slides, on the Effect
+   Days kit (talk-kit.css). Classes are prefixed om-. */
+
+/* ── Shared: diagram strokes and labels ───────────────────────────────── */
+.slide[class*="om-"] svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.slide[class*="om-"] svg .ln {
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 3;
+}
+.slide[class*="om-"] svg .ln.clay {
+  stroke: var(--clay);
+}
+.slide[class*="om-"] svg .ln.sage {
+  stroke: var(--sage);
+}
+.slide[class*="om-"] svg .ln.gold {
+  stroke: var(--gold);
+}
+.slide[class*="om-"] svg .ln.dash {
+  stroke-dasharray: 10 10;
+}
+.om-code.code {
+  font-size: 19px;
+  line-height: 27px;
+}
+.om-code.code.small {
+  font-size: 17px;
+  line-height: 24px;
+}
+.om-code.code.big {
+  font-size: 25px;
+  line-height: 38px;
+}
+.codecard {
+  position: relative;
+  padding: 28px 36px;
+}
+
+/* ── An invocation ────────────────────────────────────────────────────── */
+.om-inv svg .box {
+  fill: var(--surface-2);
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.om-inv svg .who {
+  font: 46px var(--serif);
+  fill: var(--text);
+  text-anchor: middle;
+}
+.om-inv svg .lab {
+  font: 500 26px var(--mono);
+  text-anchor: middle;
+}
+.om-inv svg .lab.clay {
+  fill: var(--clay);
+}
+.om-inv svg .lab.sage {
+  fill: var(--sage);
+}
+.om-inv svg .lab.gold {
+  fill: var(--gold);
+}
+.om-inv svg .ends rect {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2;
+}
+.om-inv svg .ends text {
+  font: 24px var(--mono);
+  fill: var(--gold);
+  text-anchor: middle;
+}
+
+/* ── A turn ───────────────────────────────────────────────────────────── */
+.om-turn svg {
+  height: 640px;
+}
+.om-turn svg .fn {
+  fill: var(--surface-2);
+  stroke: var(--clay);
+  stroke-width: 2.5;
+}
+.om-turn svg .fnl {
+  font: 40px var(--serif);
+  fill: var(--text);
+  text-anchor: middle;
+}
+.om-turn svg .dec {
+  fill: var(--clay-deep);
+}
+.om-turn svg .decl {
+  font: italic 44px var(--serif);
+  fill: var(--bg);
+  text-anchor: middle;
+}
+.om-turn svg .st {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2.5;
+}
+.om-turn svg .stl {
+  font: 40px var(--serif);
+  fill: var(--gold);
+  text-anchor: middle;
+}
+.om-turn svg .io {
+  font: 500 30px var(--mono);
+  text-anchor: middle;
+}
+.om-turn svg .io.clay {
+  fill: var(--clay-2);
+}
+.om-turn .cues {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: flex;
+  gap: 18px;
+}
+.om-turn .cues span,
+.om-edge .tags span {
+  padding: 10px 26px;
+  border: 2px solid var(--clay);
+  border-radius: 999px;
+  font: 30px var(--sans);
+  color: var(--clay-2);
+}
+
+/* ── The machine ──────────────────────────────────────────────────────── */
+.om-machine .rows {
+  display: grid;
+  gap: 40px;
+  margin-top: 40px;
+}
+.om-machine .row {
+  display: flex;
+  align-items: center;
+  gap: 56px;
+}
+.om-machine .hs {
+  font-size: 56px;
+  width: 1000px;
+}
+.om-machine .why {
+  padding: 10px 26px;
+  border: 2px solid var(--clay);
+  border-radius: 999px;
+  font: 30px var(--sans);
+  color: var(--clay-2);
+}
+.om-machine .r4 {
+  padding-top: 36px;
+  border-top: 2px solid var(--line);
+}
+/* The step about one function lights that row and dims the others. */
+.om-machine:has(.r1 .why.shown):not(:has(.r2 .why.shown)) .row:not(.r1) .hs,
+.om-machine:has(.r2 .why.shown):not(:has(.r3 .why.shown)) .row:not(.r2) .hs,
+.om-machine:has(.r3 .why.shown):not(:has(.r4.shown)) .row:not(.r3) .hs {
+  opacity: 0.3;
+}
+
+/* ── What purity buys ─────────────────────────────────────────────────── */
+.om-buys .body {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+.om-buys .c {
+  padding: 48px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+.om-buys h3 {
+  font: 64px var(--serif);
+  color: var(--clay-2);
+}
+.om-buys .hs {
+  font-size: 30px;
+}
+
+/* ── Machines nest ────────────────────────────────────────────────────── */
+.om-tree .body {
+  display: grid;
+  grid-template-columns: 860px 1fr;
+  gap: 48px;
+  align-items: center;
+}
+.om-tree svg {
+  height: 700px;
+}
+.om-tree .edges path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2.5;
+}
+.om-tree .node rect {
+  stroke-width: 2.5;
+}
+.om-tree .node text {
+  font: 34px var(--serif);
+  text-anchor: middle;
+}
+.om-tree .actor rect {
+  fill: var(--clay-deep);
+  stroke: var(--clay-deep);
+}
+.om-tree .actor text {
+  fill: var(--bg);
+}
+.om-tree .method rect {
+  fill: var(--surface-2);
+  stroke: var(--clay);
+}
+.om-tree .method text {
+  fill: var(--clay-2);
+}
+.om-tree .call rect {
+  fill: none;
+  stroke: var(--sage);
+}
+.om-tree .call text {
+  fill: var(--sage);
+}
+.om-tree .legend text {
+  font: 500 24px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.om-tree .legend .actor {
+  fill: var(--clay);
+}
+.om-tree .legend .method {
+  fill: var(--clay-2);
+}
+.om-tree .legend .call {
+  fill: var(--sage);
+}
+.om-tree .hs {
+  font-size: 27px;
+}
+
+/* ── The engine ───────────────────────────────────────────────────────── */
+.om-engine .body > .hs {
+  margin-top: 40px;
+  font-size: 50px;
+}
+.om-engine .dsl {
+  margin-top: 80px;
+  display: inline-flex;
+  align-items: center;
+  gap: 48px;
+  padding: 36px 52px;
+  border-color: rgba(240, 138, 93, 0.45);
+}
+.om-engine .dsl .k {
+  font: 500 26px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--clay);
+}
+.om-engine .dsl .hs {
+  font-size: 44px;
+}
+
+/* ── In / Out ─────────────────────────────────────────────────────────── */
+.om-msgs table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.om-msgs td {
+  padding: 18px 28px 18px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: baseline;
+}
+.om-msgs .m {
+  width: 330px;
+  font: 500 38px var(--mono);
+  color: var(--clay);
+}
+.om-msgs .w {
+  font: 38px var(--serif);
+  color: var(--text);
+}
+.om-msgs .h {
+  width: 560px;
+  font: 30px var(--mono);
+  color: var(--gold);
+}
+.om-out td {
+  padding: 34px 28px 34px 0;
+}
+
+/* ── The contract ─────────────────────────────────────────────────────── */
+.om-define .body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+  align-items: start;
+}
+.om-define .col {
+  padding: 32px 40px;
+}
+.om-define .code {
+  font-size: 23px;
+  line-height: 35px;
+}
+.om-define .k {
+  margin-bottom: 22px;
+  font: 500 22px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--clay);
+}
+.om-define .k.sage {
+  color: var(--sage);
+}
+
+/* ── Pinned code: labels beside lines ─────────────────────────────────── */
+.om-pinned .codecard {
+  display: inline-block;
+  padding-right: 260px;
+}
+.om-pinned .pins {
+  position: absolute;
+  top: 28px;
+  right: 30px;
+  width: 210px;
+}
+.om-pinned .pin {
+  position: absolute;
+  left: 0;
+  height: var(--lh);
+  display: flex;
+  align-items: center;
+  font: 500 18px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--clay);
+}
+.om-pinned .pin::before {
+  content: "";
+  width: 28px;
+  height: 2px;
+  margin-right: 12px;
+  background: var(--clay);
+  opacity: 0.6;
+}
+.om-pinned:not(.om-ask) .om-code.code {
+  font-size: 27px;
+  line-height: var(--lh);
+}
+.om-pinned:not(.om-ask) .codecard {
+  --lh: 44px !important;
+  padding: 40px 300px 40px 48px;
+}
+.om-pinned:not(.om-ask) .pins {
+  top: 40px;
+}
+.om-pinned:not(.om-ask) .pin {
+  font-size: 22px;
+}
+
+/* A method that lasts: one band per turn, the latest bright. */
+.om-ask .body {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 40px;
+  align-items: start;
+}
+.om-ask .codecard {
+  padding: 22px 250px 22px 32px;
+}
+.om-ask .pins {
+  top: 22px;
+}
+.om-ask .band {
+  position: absolute;
+  left: 16px;
+  right: 236px;
+  margin-top: 22px;
+  border-radius: 8px;
+  background: rgba(240, 138, 93, 0.16);
+  border-left: 4px solid var(--clay);
+  pointer-events: none;
+}
+.om-ask .band.shown:has(~ .band.shown) {
+  opacity: 0;
+}
+.om-ask .trace {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 18px;
+  counter-reset: t;
+}
+.om-ask .trace li {
+  counter-increment: t;
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 14px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.om-ask .trace li::before {
+  content: counter(t);
+  grid-row: span 2;
+  font: 40px/1 var(--serif);
+  color: var(--clay);
+}
+.om-ask .trace .in {
+  font: 500 20px var(--mono);
+  color: var(--gold);
+}
+.om-ask .trace .out {
+  font: 20px var(--mono);
+  color: var(--text-2);
+}
+.om-ask .trace .out::before {
+  content: "→ ";
+  color: var(--muted);
+}
+
+/* ── Calls ────────────────────────────────────────────────────────────── */
+.om-calls .kinds {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 40px;
+}
+.om-calls .k {
+  padding: 48px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.om-calls .k code {
+  font: 500 40px var(--mono);
+  color: var(--gold);
+}
+.om-calls .k span {
+  font: 36px var(--serif);
+  color: var(--text);
+}
+.om-calls .k pre {
+  font: 24px var(--mono);
+  color: var(--text-2);
+}
+.om-calls .rule {
+  margin-top: 64px;
+  padding: 40px 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-color: rgba(240, 138, 93, 0.45);
+}
+.om-calls .rule .lab {
+  font: 44px var(--serif);
+  color: var(--clay-2);
+}
+.om-calls .rule .hs {
+  font-size: 42px;
+}
+
+/* ── Modes ────────────────────────────────────────────────────────────── */
+.om-modes .body {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 48px;
+  align-items: center;
+}
+.om-modes svg {
+  height: 640px;
+}
+.om-modes .st rect {
+  fill: var(--surface-2);
+  stroke: var(--clay);
+  stroke-width: 2.5;
+}
+.om-modes .st text {
+  font: 38px var(--serif);
+  fill: var(--text);
+  text-anchor: middle;
+}
+.om-modes .lb {
+  font: 500 22px var(--mono);
+  fill: var(--text-2);
+}
+.om-modes .lb.r {
+  text-anchor: end;
+}
+.om-modes .lb.gold {
+  fill: var(--gold);
+}
+
+/* ── What a handler can do ────────────────────────────────────────────── */
+.om-ops .grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 22px 32px;
+}
+.om-ops .op {
+  padding: 22px 30px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.om-ops .op code {
+  font: 500 32px var(--mono);
+  color: var(--gold);
+}
+.om-ops .op span {
+  font: 28px var(--serif);
+  color: var(--text-2);
+}
+.om-ops .returns {
+  margin-top: 48px;
+  display: flex;
+  gap: 28px;
+}
+.om-ops .returns code {
+  padding: 18px 36px;
+  border-radius: 999px;
+  border: 2px solid var(--clay);
+  font: 500 32px var(--mono);
+  color: var(--clay-2);
+}
+
+/* ── Delivery ─────────────────────────────────────────────────────────── */
+.om-rules .body {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 40px;
+  align-items: start;
+  padding-top: 60px;
+}
+.om-rules .r {
+  padding: 56px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.om-rules .r b {
+  font: 120px/0.9 var(--serif);
+  font-weight: 400;
+  color: var(--clay);
+}
+.om-rules .r h3 {
+  font: 60px/1.05 var(--serif);
+  color: var(--text);
+}
+.om-rules .r span {
+  font: 28px var(--mono);
+  color: var(--gold);
+}
+
+/* ── Effects at the edge ──────────────────────────────────────────────── */
+.om-edge .body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+  align-items: start;
+  padding-top: 60px;
+}
+.om-edge .side {
+  padding: 56px 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+.om-edge h3 {
+  font: 80px var(--serif);
+}
+.om-edge .h h3 {
+  color: var(--clay-2);
+}
+.om-edge .f h3 {
+  color: var(--sage);
+}
+.om-edge .tags {
+  display: flex;
+  gap: 16px;
+}
+.om-edge .f .tags span {
+  border-color: var(--sage);
+  color: var(--sage);
+}
+.om-edge .hs {
+  font-size: 38px;
+}
+
+/* ── Durable by snapshot ──────────────────────────────────────────────── */
+.om-durable svg {
+  height: 560px;
+}
+.om-durable .turn {
+  fill: var(--surface-2);
+  stroke: var(--clay);
+  stroke-width: 2.5;
+}
+.om-durable .turn.back {
+  stroke: var(--gold);
+}
+.om-durable .tl {
+  font: 32px var(--serif);
+  fill: var(--text);
+  text-anchor: middle;
+}
+.om-durable .snap {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2.5;
+}
+.om-durable .sl {
+  font: italic 32px var(--serif);
+  fill: var(--gold);
+  text-anchor: middle;
+}
+.om-durable .crash {
+  stroke: var(--rose);
+  stroke-width: 10;
+  stroke-linecap: round;
+}
+.om-durable .resend {
+  font: 500 24px var(--mono);
+  fill: var(--gold);
+}
+
+/* ── A function, requirements, tools ──────────────────────────────────── */
+.om-req .body {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 28px;
+  align-content: start;
+}
+.om-req .om-hit {
+  color: var(--clay-2);
+  text-decoration: underline;
+  text-decoration-color: var(--clay);
+  text-underline-offset: 6px;
+}
+.om-req .err {
+  padding: 28px 36px;
+  border-color: rgba(229, 154, 154, 0.5);
+}
+.om-req .err .lab {
+  margin-bottom: 14px;
+  font: 500 22px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rose);
+}
+.om-req .err .lab code {
+  text-transform: none;
+}
+.om-req .tsc {
+  font: 26px var(--mono);
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+.om-req .tsc .g {
+  color: var(--gold);
+}
+
+/* ── Any provider ─────────────────────────────────────────────────────── */
+.om-anywhere .beam {
+  display: block;
+  margin-top: 60px;
+  font: 500 44px var(--mono);
+  color: var(--text);
+}
+.om-anywhere .beam span {
+  color: var(--clay-2);
+}
+.om-anywhere .provs {
+  margin-top: 90px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+.om-anywhere .provs span {
+  padding: 18px 40px;
+  border-radius: 999px;
+  border: 2px solid var(--clay);
+  font: 40px var(--serif);
+  color: var(--clay-2);
+}
+
+/* ── Recap ────────────────────────────────────────────────────────────── */
+.om-recap li {
+  font-size: 54px;
+}

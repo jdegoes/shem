@@ -14,7 +14,7 @@ repository; see [README.md](README.md)).
 | [`shem-cloudflare/`](shem-cloudflare/) | The Cloudflare provider: actors as Durable Objects behind a Worker (`src/shem-cloudflare.ts`), tested on Miniflare. |
 | [`shem-golem/`](shem-golem/) | The Golem provider as a Golem application (`src/shem-golem.ts`, a second component in `other/`), its permission cards (`npm run cards`, kept in `golem.yaml`), and `test.sh`, the end-to-end checks against a local Golem server. Its own `AGENTS.md` is Golem's generated guide. |
 | [`shem-machines/`](shem-machines/) | Shem's scenarios rebuilt on `effect-machine`, for comparison. Not a dependency of anything. |
-| [`shem-website/`](shem-website/) | The website and docs (Astro and Starlight), served at <https://degoes.net/shem/>: landing page `src/pages/index.astro`, docs `src/content/docs/docs/`, sidebar order `src/docs-order.ts`, the talk deck `src/pages/talk/index.astro` (unlinked). |
+| [`shem-website/`](shem-website/) | The website and docs (Astro and Starlight), served at <https://degoes.net/shem/>: landing page `src/pages/index.astro`, docs `src/content/docs/docs/`, sidebar order `src/docs-order.ts`, the talk decks `src/pages/talk/index.astro` and `src/pages/open-mic/index.astro` (unlinked; the latter reads its snippets from `shem/test/open-mic.ts`). |
 | [`shem-tickets/`](shem-tickets/) | Tickets: bugs, features, docs and test work, one Markdown file each. Format in [`shem-tickets/AGENTS.md`](shem-tickets/AGENTS.md). |
 | `.github/workflows/` | GitHub Actions: `pages.yml` deploys the website. |
 
