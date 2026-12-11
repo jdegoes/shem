@@ -125,6 +125,10 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       /** A submitted invocation re-attached by its receipt's handle: its call. */
       let attach: (() => Promise<unknown | Response>) | undefined
       let name: string
+      // (a function call triggered at a time: `Trigger-At`, an RFC 3339 time; one that is no time is refused)
+      const atHeader = parts.length === 2 && parts[0] === "fn" ? request.headers.get("trigger-at") : null
+      const at = atHeader === null ? undefined : new Date(atHeader)
+      if (at !== undefined && Number.isNaN(at.getTime())) return json(400, { error: "Trigger-At is not a time (RFC 3339)" })
       if (parts.length === 2 && parts[0] === "fn") {
         const svc = Object.hasOwn(Object.fromEntries(fns), parts[1]!) ? fns.get(parts[1]!) : undefined
         if (!svc) return json(404, { error: "no such function" })
@@ -132,6 +136,17 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         name = parts[1]!
         // (suspended: an implementation that throws when called is a defect of the call, a 500, not a rejected handler)
         open = async (argument) => (streams(svc.definition) || receives(svc.definition) ? Ch.suspend(() => svc.call(argument) as never) : Effect.suspend(() => svc.call(argument) as never))
+        // a call triggered (`Prefer: respond-async`), at the time a `Trigger-At` header gives (else now): kept by this
+        // server's provider (`triggerFunction`) until it has ended, as `Fn.client(F).triggerAt` keeps it there; 202 once
+        // kept (ticket 21: through Http.provider it ran in the caller's process, and a restart lost it)
+        fire = async (argument, k) => {
+          const keep = provider.triggerFunction
+          if (keep === undefined) return json(500, { defect: "this server's provider cannot keep a triggered function call" })
+          let encoded: unknown
+          try { encoded = toJson(svc.definition.schemas.argument, argument) } catch { return json(400, { error: "the argument does not match the method's Schema" }) }
+          const kept = await Effect.runPromiseExit(keep(svc, encoded, at ?? new Date(), k))
+          return Exit.isSuccess(kept) ? json(202, null) : json(500, { defect: "the call could not be kept" })
+        }
       } else {
         const [actor, key, method, receipts, handle] = parts
         const d = actor ? byName.get(actor) : undefined
@@ -178,6 +193,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         }
       }
       const method = name
+      // (a function that streams or receives has no triggered calls: refused, not run now in place of then)
+      if (at !== undefined && (streams(m) || receives(m))) return json(400, { error: `${method} streams or receives, so it cannot be triggered` })
       /** A failed end: the encoded error (422), interruption (409), or a defect (500). */
       const endOf = (exit: Exit.Exit<unknown, unknown>): { error: unknown } | { interrupted: true } | { defect: string } => {
         const error = Exit.findErrorOption(exit)
@@ -225,7 +242,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       if (submit !== undefined) return submit(argument, idempotencyKey)
       // fire and forget: answered once sent to its actor, not at the call's end (so a client that goes away
       // meanwhile does not interrupt it, as an aborted request interrupts an awaited call)
-      if (fire && !streams(m) && !receives(m) && /(^|[\s,;])respond-async($|[\s,;=])/i.test(request.headers.get("prefer") ?? "")) return fire(argument, idempotencyKey)
+      const triggered = /(^|[\s,;])respond-async($|[\s,;=])/i.test(request.headers.get("prefer") ?? "") || at !== undefined
+      if (fire && !streams(m) && !receives(m) && triggered) return fire(argument, idempotencyKey)
       const keyed = <A>(e: A): A => (Effect.isEffect(e) ? Effect.provideService(e, IdempotencyKey, idempotencyKey) : Ch.provideService(e as never, IdempotencyKey, idempotencyKey)) as A
       const opened = attach !== undefined ? await attach() : await open(argument)
       if (opened instanceof Response) return opened
@@ -382,7 +400,10 @@ export const hmacSha256 = (options: { readonly header: string; readonly secret: 
  * the answer streams back (a `fetch` that sends a body as it is made, as
  * Node's does; `headers` computed from the body see its first line). It
  * hosts nothing. `trigger` sends the request without awaiting it;
- * `triggerAt` waits in this process, so it is not durable.
+ * an actor's `triggerAt` waits in this process, so it is not durable. A
+ * function's `triggerAt` (`Fn.client(F).triggerAt`) is kept where the
+ * endpoint runs (`POST /fn/<name>` with a `Trigger-At` header), until the
+ * call has ended.
  */
 export const provider = (url: string, options: {
   readonly fetch?: typeof fetch
@@ -403,14 +424,15 @@ export const provider = (url: string, options: {
   /** POST a JSON body to `path`, with the caller's idempotency key and this provider's headers. */
   // (`stream`: a body sent as it is made, NDJSON, for a call that receives; its headers are computed from what is known
   // when it starts, its first line)
-  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }) => {
+  // (`at`: a function call triggered at that time, its `Trigger-At` header)
+  const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date) => {
     const bytes = stream !== undefined ? stream.first : new TextEncoder().encode(body === undefined ? "" : JSON.stringify(body))
     const extra = typeof options.headers === "function" ? await options.headers(bytes) : options.headers
     return send(`${base}${path}`, {
       method: "POST", signal,
       // (a header named idempotency-key is the call's own, never `headers`': a fixed one would make
       // every call one invocation, decision 277)
-      headers: { "content-type": stream !== undefined ? "application/x-ndjson" : "application/json", ...Object.fromEntries(Object.entries(extra ?? {}).filter(([h]) => h.toLowerCase() !== "idempotency-key")), ...(key ? { "idempotency-key": key } : {}), ...(async ? { prefer: "respond-async" } : {}) },
+      headers: { "content-type": stream !== undefined ? "application/x-ndjson" : "application/json", ...Object.fromEntries(Object.entries(extra ?? {}).filter(([h]) => h.toLowerCase() !== "idempotency-key")), ...(key ? { "idempotency-key": key } : {}), ...(async ? { prefer: "respond-async" } : {}), ...(at ? { "trigger-at": at.toISOString() } : {}) },
       ...(stream !== undefined ? { body: stream.body, duplex: "half" } : body === undefined ? {} : { body: bytes })
     } as RequestInit)
   }
@@ -522,7 +544,7 @@ export const provider = (url: string, options: {
       const got = r.status === status ? read(j) : undefined
       return got !== undefined ? Effect.succeed(got) : Effect.die(new Error(`${base} answered ${r.status} to ${what}: ${JSON.stringify(j)}`))
     })
-  const posted = (path: string, body: unknown, key?: string) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal), catch: (e) => e }))
+  const posted = (path: string, body: unknown, key?: string, at?: Date) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, at !== undefined, undefined, at), catch: (e) => e }))
   const p: Provider = {
     platform: `http:${base}`,
     host: () => unsupported("host actors (host them where its endpoint runs)"),
@@ -559,6 +581,13 @@ export const provider = (url: string, options: {
       return invoke(`${actorPath(id, method)}/receipts/${encodeURIComponent(handle)}`, () => undefined, decoding(m), streams(m), false,
         receives(m) ? { argument: false, element: (v) => toJson(m.schemas.receives, v) } : undefined)
     },
+    // a function's `triggerAt`: POST /fn/<name> with `Trigger-At` (and `Prefer: respond-async`), kept where the endpoint
+    // runs until the call has ended, answered 202 once kept (ticket 21: it ran in this process, and a restart lost it)
+    triggerFunction: (f, argument, at, key) => Effect.suspend(() => {
+      const name = f.definition.name
+      return Effect.flatMap(posted(`/fn/${encodeURIComponent(name)}`, takesNothingOf(f.definition.schemas.argument) ? undefined : argument, key, at),
+        (r) => expect(`the triggered call of ${name}`, 202, r, () => true as const))
+    }).pipe(Effect.asVoid),
     trigger: (d, id, message, at, key) => Effect.sync(() => {
       // not durable: sent from this process (a call triggered at a time sleeps here until due), and a failure is logged rather
       // than dropped; sent fire and forget, answered once the endpoint has it, so no order between calls (decision 293)

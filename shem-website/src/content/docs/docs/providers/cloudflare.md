@@ -142,7 +142,9 @@ re-attachment reads what is kept, then hears the rest.
 
 A caller that cancels the body or aborts the request interrupts the
 invocation, on both forms, for methods that answer once and streaming ones,
-and a re-attached caller its submitted invocation.
+and a re-attached caller its submitted invocation, whose record then keeps
+that end (written with the snapshot that applies the interruption), so
+every later attach ends interrupted at once.
 The runtime delivers the abort under the `enable_request_signal`
 compatibility flag, on by default from compatibility date 2026-11-17: the
 Worker's request signal fires when its client disconnects, and the

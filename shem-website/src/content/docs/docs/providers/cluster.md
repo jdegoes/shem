@@ -81,7 +81,10 @@ state.
 Actors' records stay, as on every provider, and so does a submitted
 call's record, which backs its receipt: attach to it any time later. A
 receipt whose handle was never submitted ends interrupted at once, as on
-memory and SQLite. A call's record is opened by its caller before the
+memory and SQLite. An attached caller that goes away interrupts the
+invocation, and the actor writes that end to the record, after anything
+it sent it before, so every later attach ends interrupted at once. A
+call's record is opened by its caller before the
 invocation is sent, so a stream element that arrives after the record
 was collected, however late, is dropped rather than making a record
 that never ends. What finished is collected: a call's record once its
@@ -154,7 +157,11 @@ With `http`, each runner answers Shem's HTTP routes
 or Effect code through `Http.provider(url)`, reaches the actors through any
 runner, with the whole client API: creation, receipts and methods that
 receive too (see [HTTP](/docs/guides/http/)). It answers
-`Prefer: respond-async` too. Effect code on the runner
+`Prefer: respond-async` too, and serves every function `functions`
+implements at `POST /fn/<name>`, a function's `triggerAt` among them
+(`Trigger-At`): the call is a persisted `RunAt`, as from the runner's own
+provider, so `Fn.client(F).triggerAt` through `Http.provider` is kept by
+the cluster until it has ended. Effect code on the runner
 itself gets the hosted actors from the Layer: `Actor.client` of one of them
 needs nothing more.
 

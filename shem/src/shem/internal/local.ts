@@ -959,6 +959,22 @@ export class LocalSystem {
     const [actor, ...rest] = r.actor.split("/")
     this.queue.push([{ kind: "actor", actor: actor!, key: rest.join("/") }, { t: "end", handle, toCaller: false }])
     this.run()
+    // the invocation ends interrupted, and its record says so: the actor answers no end to the caller that ended it, so
+    // a submitted record interrupted through an attach (or a call's record) was never ended, and every later attach of
+    // its receipt waited for ever (ticket 20; a call's record also stayed in memory for good). An end the actor sent
+    // before it heard the interruption was delivered above, and is the outcome.
+    const after = this.clients.get(handle)
+    if (after && after.outcome === undefined) this.endClient(handle, after, { _tag: "Interrupt" })
+  }
+  /** A client record's end: its outcome, kept (a submitted one) or gone (a call's), and its listeners told. */
+  private endClient(handle: string, r: ClientRecord, outcome: Exit): void {
+    r.outcome = outcome
+    delete r.invoke
+    if (r.durable) this.saveClientsLater(); else this.clients.delete(handle)
+    const l = this.listeners.get(handle)
+    this.listeners.delete(handle)
+    if (l) this.notices.push(() => l.end(outcome))
+    this.notify()
   }
 
   /** A message client for an actor: each message an invocation, seen as a call. */

@@ -190,16 +190,18 @@ try {
     assert.equal(yield* Effect.timeout(Effect.flatMap(Invocation.attach(Counter)(running), (call) => call), "10 seconds"), "slept")
   }).pipe(Effect.provide(client))))
 
-  await check("T15-CF5 a re-attached caller going away interrupts the invocation, as on memory", () => Effect.runPromise(Effect.gen(function* () {
+  await check("T15-CF5 a re-attached caller going away interrupts the invocation, and every later attachment ends interrupted at once, as on memory", () => Effect.runPromise(Effect.gen(function* () {
     const c = yield* Actor.create(Counter)({ start: 0 })
     const r = yield* c.slow.submit({ millis: 800 })
     // (the re-attachment's request aborted once its answer has begun, 300 ms in)
     const how = yield* Effect.promise(async () => (await mf.dispatchFetch(`http://shem/drive/hrcounter/${encodeURIComponent(r.actor.key)}/slow/receipts/${encodeURIComponent(r.handle)}`, { method: "POST" })).text())
     assert.ok(how === "answered" || how === "aborted", how)
-    // attached again: the interrupted invocation never ends "slept" (as on memory, where an invocation its caller
-    // interrupted answers nothing more, so its record keeps no end and a re-attachment waits)
-    const again = yield* Effect.exit(Effect.timeout(Effect.flatMap(Invocation.attach(Counter)(r), (call) => call), "2 seconds"))
-    assert.ok(Exit.isFailure(again) && String(again).includes("TimeoutError"), `the invocation was not interrupted: ${String(again)}`)
+    // attached again: the invocation ended interrupted, and its record keeps that end, so every later attachment ends
+    // interrupted at once, never "slept", as on memory (ticket 20: the record kept no end, and a re-attachment waited)
+    for (let i = 0; i < 2; i++) {
+      const again = yield* Effect.exit(Effect.timeout(Effect.flatMap(Invocation.attach(Counter)(r), (call) => call), "2 seconds"))
+      assert.ok(Exit.isFailure(again) && Exit.hasInterrupts(again), `a re-attachment did not end interrupted at once: ${String(again)}`)
+    }
   }).pipe(Effect.provide(client))))
 } finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

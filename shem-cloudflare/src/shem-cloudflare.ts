@@ -567,7 +567,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           }
           return wire.t === "invoke" ? [{ to: wire.replyTo, wire: { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true } }] : []
         }
+        // (a submitted invocation its re-attached caller interrupts ends interrupted, and its record keeps that end with
+        // this snapshot: the actor answers no end to the caller that ended it, so every later attach waited, ticket 20)
+        const caller = wire.t === "end" && !wire.toCaller ? host.callerOf(wire.handle) : undefined
         host.receive(wire)
+        if (caller !== undefined && isReceipt(caller)) this.outbox.push({ to: caller, wire: { t: "end", handle: (wire as { handle: string }).handle, exit: INTERRUPT, toCaller: true } })
         const sends = this.outbox, timers = this.timersSet
         this.outbox = []; this.timersSet = []
         // (a write the storage refuses, anywhere from here to the snapshot: the actor goes back to what is stored, below)

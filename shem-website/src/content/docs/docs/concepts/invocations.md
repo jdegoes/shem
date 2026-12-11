@@ -119,7 +119,9 @@ const receipt = yield* c.add.submit({ by: 5 })
 const call = yield* Invocation.attach(Counter)(receipt)
 ```
 
-The attached call hears each element once and its end. See
+The attached call hears each element once and its end. Interrupting it
+interrupts the invocation, and every later attach then ends interrupted
+at once. See
 [Durability](/docs/guides/durability/).
 
 ## See also

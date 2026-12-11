@@ -3,11 +3,11 @@ id: 20
 title: "Re-attaching a receipt whose attach was interrupted waits for ever"
 state: open
 kind: bug
-area: [core, receipts]
+area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [385, 391, 402]
+decisions: [385, 391, 402, 405]
 resolution: null
 closed_by: null
 ---
@@ -34,3 +34,44 @@ every provider do it.
 A test on memory, SQLite, TestRuntime, Cluster, Cloudflare, Golem and
 `Http.provider` interrupts an attach, re-attaches, and gets the decided
 end without waiting; T15-CF5 asserts it.
+
+## Log
+
+- 2026-12-10: decided by the documented semantics, not chosen anew: an
+  attached call is the invocation's call, and interrupting a call
+  interrupts its invocation (`forms.ts`: "Interrupting the Effect
+  interrupts the invocation", which every provider's `attach` port
+  returns; the guide: "A client that goes away ... interrupts the
+  invocation", and on Golem "a re-attached caller that goes away
+  interrupts the invocation, as on memory"; Cluster: "interrupting the
+  caller interrupts the invocation (re-attached by receipt too, decision
+  249)"). So the invocation
+  ends interrupted, and its record must keep that end. Root cause: the
+  caller's `end` reaches the actor, whose host deletes the invocation and
+  answers nothing (`host.ts`, an end from the caller), so the record, the
+  only thing a later attach reads, never got an end. Fixed on memory and
+  SQLite (`LocalSystem.interrupt` ends the record interrupted after
+  delivering the end, unless the actor's own end came first; a call's
+  record, which leaked the same way, goes), on Effect Cluster (the
+  actor's entity, applying a caller's end of a submitted invocation it
+  still serves, sends the record `Interrupt` in the same turn's outbox,
+  after anything it sent before), and on Cloudflare (the same, in the
+  actor object's turn, written with its snapshot); `ActorHost.callerOf`
+  gives a provider the invocation's caller. TestRuntime has no receipts.
+  Through `Http.handler` and `Http.provider` it follows from the server's
+  provider. Tests, failing before and passing after:
+  `code/shem/test/receipt-interrupt.ts` (memory, SQLite across a restart,
+  two attachments, over HTTP), `code/shem-cluster/test/ticket20.ts`, and
+  `code/shem-cloudflare/test/ticket15-http.mjs`'s T15-CF5, which now
+  asserts the interrupted end, twice, at once. Remains: Golem. Its
+  router's receipt record is the invocation's inbox, finished by a
+  `ShemCall` keeper that awaits a promise the actor completes with its
+  end; the router's `interrupt` (on a re-attached caller gone, `check`,
+  or the router's `stop`) sends the actor an `end`, which answers nothing,
+  so the promise, the keeper and the record never end, and a later attach
+  polls for ever. The fix there is the same: in the actor agent's
+  `deliver`, before `host.receive` of an `end` from the caller, read
+  `host.callerOf(handle)`; after it, if that caller is a `client` (a
+  submitted invocation's promise), send it `{ t: "end", handle, exit:
+  { _tag: "Interrupt" }, toCaller: true }` through the agent's transport,
+  so the promise completes and the keeper hands the end to the record.

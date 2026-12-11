@@ -129,9 +129,11 @@ delivers it to the runner that holds the actor's shard.
 - with `http`, a port answering as Shem's `Http.handler` does
   (`POST /<actor>/<key>/<method>`, NDJSON for streams; `POST /<actor>`
   creates; `.../receipts` submits and `.../receipts/<handle>` attaches;
-  a method that receives takes NDJSON lines while it answers), so any
+  a method that receives takes NDJSON lines while it answers; every
+  function `functions` implements at `POST /fn/<name>`, and a function's
+  `triggerAt` there with `Trigger-At`, kept by the cluster), so any
   HTTP client, or Effect code through `Http.provider(url)`, reaches the
-  actors through any runner with the whole client API.
+  actors and functions through any runner with the whole client API.
 
 `host`'s types check the program is whole, as Golem's and Cloudflare's do:
 `functions` must implement every function the actors call (and need nothing
@@ -185,7 +187,10 @@ outlives the provider that took it, and a receiving function gets its
 elements through its own entity. `test/ticket<N>.ts` holds the checks of
 tickets fixed here (`code/shem-tickets`): the whole client API through a
 runner's HTTP port (5), sends a store without ids would have left (6), a
-receipt never submitted (7), and finished work collected (10).
+receipt never submitted (7), finished work collected (10), a receipt
+whose attach was interrupted ending interrupted at once (20), and a
+function's `triggerAt` through a runner's HTTP port kept by the cluster
+(21).
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over

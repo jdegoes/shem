@@ -180,6 +180,10 @@ export class ActorHost {
   waits(handle: string): boolean { return own(this.outgoing, handle) !== undefined }
   /** Whether this actor serves the invocation `handle` (a request re-sent to it after a restart is one it may serve). */
   serves(handle: string): boolean { return own(this.incoming, handle) !== undefined }
+  /** Who the invocation `handle` this actor serves answers to (none: one it does not serve). A caller that ends an
+   *  invocation is answered no end by the actor, so a provider whose caller keeps a record of the end (a submitted
+   *  invocation's) writes the interruption there itself (ticket 20). */
+  callerOf(handle: string): Address | undefined { return own(this.incoming, handle)?.caller }
   /** Process one wire addressed to this actor. */
   receive(wire: Wire): void {
     switch (wire.t) {

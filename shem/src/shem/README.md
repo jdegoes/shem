@@ -636,6 +636,13 @@ the invocation until the client record holding them is saved, and sends
 them again when restored, so a store that refuses that save, and a
 restart before the next, still lets the receipt hear each element once
 and its end.
+An attached call is the invocation's call: interrupting it (the caller
+going away, an attached request aborted) interrupts the invocation, which
+ends interrupted, and its record keeps that end, so every later attach of
+the receipt, and every other attachment still waiting, ends interrupted
+at once (on memory, SQLite, Effect Cluster and Cloudflare, and through
+`Http.provider`; not yet on Golem, ticket 20). An end the invocation
+reached before the interruption is its end.
 A receipt of any of the definition's methods attaches (a union of them
 as a union of their calls). A receipt rebuilt from its parts attaches
 only to an invocation of its own method and actor type: one holding the
@@ -920,10 +927,11 @@ const key = encodeURIComponent(Actor.idOf(c).key) // arg:{"start":0}
 // POST /counter/<key>/feed  '{"argument":{"scale":2}}\n{"element":1}\n'  -> NDJSON
 ```
 
-Functions are served too, at `POST /fn/<name>` (the Cloudflare Worker
-serves actors only; the Golem router serves its component's functions).
-The body is the method's argument as JSON (none for a method without
-one). The key is the actor
+Functions are served too, at `POST /fn/<name>` (an Effect Cluster
+runner's port serves every function its `functions` implements; the
+Golem router serves its component's functions; the Cloudflare Worker
+serves actors only). The body is the method's argument as JSON (none
+for a method without one). The key is the actor
 id's key, URI-encoded: `arg:<argument as JSON>` (`arg:` for a
 singleton), respelled canonically. (Names travel as they are: an actor's
 name may not hold `/`, and no actor, method or function may be named `.`
@@ -959,6 +967,22 @@ not stream is fire and forget: 202 once its invocation is sent to the
 actor (Cluster's and Cloudflare's routers answer it too; `Http.provider`'s
 `trigger` and `triggerAt` send it, so such a call is not tied to its
 request: a client that goes away after the 202 does not interrupt it).
+A function that does not stream or receive is triggered the same way, at
+the time a `Trigger-At` header gives (an RFC 3339 time; with none, now):
+the call is handed to the server provider's `triggerFunction`, kept there
+until it has ended, as `Fn.client(F).triggerAt` keeps it on that provider,
+and answered 202 once kept (400 for a time that is none, or a function
+that streams or receives). `Http.provider` offers `triggerFunction`
+through it, so `Fn.client(F).triggerAt` through it is kept by the server
+(behind `Http.handler` or an Effect Cluster runner; the Cloudflare Worker
+and the Golem router serve no function routes, ticket 21), not by a fiber
+in the caller's process; an actor's `triggerAt` through it still waits in
+the caller's process.
+
+```sh
+curl -X POST -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r1' \
+  -d '{"to":"ops"}' http://localhost:8080/fn/remind   # -> 202 once kept
+```
 
 Webhooks: `Http.verified(verify)` wraps any fetch handler so only verified
 requests reach it (others get 401); `Http.hmacSha256` verifies an

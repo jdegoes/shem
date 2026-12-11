@@ -594,7 +594,14 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             }
             // a wire applied already (delivered again: its runner ended before the cluster heard it was done)
             if (apply && !wake && !seen.includes(did) && !(w.t === "init" && exists)) {
+              // a submitted invocation its caller interrupts (a re-attached caller going away) ends interrupted, and its
+              // record (its `ShemCall`) is told so, after whatever the actor sent it before: the actor answers no end to the
+              // caller that ended it, so the record never got one, and every later attach of the receipt waited for ever
+              // (ticket 20, as on memory and SQLite). One it no longer serves has ended already, and its record has that end.
+              const caller = w.t === "end" && !w.toCaller ? host.callerOf(w.handle) : undefined
               host.receive(w)
+              if (caller?.kind === "client" && store.load(`~callee/${caller.id}`) !== undefined)
+                transport.send(caller, { t: "end", handle: (w as { handle: string }).handle, exit: { _tag: "Interrupt" }, toCaller: true })
               seen.push(did)
               if (seen.length > SEEN) seen = seen.slice(-SEEN)
             }
@@ -1074,10 +1081,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   const functions = (options.functions ?? Layer.empty) as Layer.Layer<never>
   const hostedLayer = (ShemProvider.host as (...impls: ReadonlyArray<unknown>) => Layer.Layer<never, never, ShemProvider.ShemProvider>)(...actors).pipe(Layer.provide(functions))
   const http = options.http
+  // (the functions too, at POST /fn/<name>, as `Http.handler` serves them: every function `functions` implements; only
+  // the actors were, so a function's calls and its `triggerAt` through `Http.provider` found no route, ticket 21)
   const front = http === undefined ? Layer.empty : Layer.effectDiscard(Effect.gen(function* () {
-    const handle = yield* (Http.handler as (...ds: ReadonlyArray<unknown>) => Effect.Effect<Http.Handler, never, ShemProvider.ShemProvider>)(...actors.map((a) => a.definition))
+    const ctx = yield* Effect.context<never>()
+    const served = [...ctx.mapUnsafe].filter(([k]) => k.startsWith("shem/fn/")).map(([, f]) => (f as FunctionService).definition)
+    const handle = yield* (Http.handler as (...ds: ReadonlyArray<unknown>) => Effect.Effect<Http.Handler, never, ShemProvider.ShemProvider>)(...actors.map((a) => a.definition), ...served)
     yield* listen(handle, http)
-  }))
+  })).pipe(Layer.provide(functions))
   const layer = Layer.merge(hostedLayer, front).pipe(Layer.provideMerge(provider), Layer.provideMerge(runner(options)))
   // an actor type listed twice (only one would run): the result is not the Layer (checked in the result, not the
   // arguments, so a generic helper's names, not known there, still serve; it throws, too)

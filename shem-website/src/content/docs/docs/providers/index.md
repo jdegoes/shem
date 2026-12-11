@@ -119,15 +119,18 @@ what you get.
 - Cloudflare's Worker serves no function routes [#23][t23].
 - On Golem, looking up an id never created leaves an empty agent behind
   [#24][t24].
-- Re-attaching a receipt whose attach was interrupted waits for ever
-  [#20][t20].
-- Through `Http.provider`, a function's `triggerAt` runs in the caller's
-  process [#21][t21].
+- On Golem, re-attaching a receipt whose attach was interrupted waits for
+  ever [#20][t20].
+- Golem's router does not keep a function's `triggerAt` sent over HTTP
+  (`Trigger-At`); `Http.handler` and Cluster's runners do [#21][t21].
+- Through `Http.provider`, an actor's `triggerAt` waits in the caller's
+  process, so it is lost if the caller stops [#25][t25].
 - On Cloudflare, a function named in `ShemProvider.remote` that nothing
   implements fails at the first call, not at startup [#22][t22].
 
 [t20]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0020-re-attaching-a-receipt-whose-attach-was-interrupted-waits-for-ever.md
 [t21]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0021-through-http-provider-a-function-s-triggerat-runs-in-the-caller.md
+[t25]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0025-through-http-provider-an-actor-s-triggerat-waits-in-the-caller.md
 [t22]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0022-cloudflare-a-missing-remote-function-fails-at-first-call-not-at-startup.md
 [t23]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0023-cloudflare-s-worker-serves-no-function-routes.md
 [t24]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0024-golem-checking-a-never-created-id-leaves-an-empty-agent.md

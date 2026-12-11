@@ -92,7 +92,11 @@ caller sends (`/feed`) and its interruption (`/interrupt`), and keeps a
 submission in the actor's object (`/submit`), its record (elements and
 end) written with the snapshot that applies it and with each that
 answers it, so a receipt outlives an eviction; `/attach` reads what is
-kept, then hears the rest. Either form honours `Idempotency-Key`,
+kept, then hears the rest. A re-attached caller that goes away
+interrupts the invocation, and the record keeps that end (written with
+the snapshot that applies the interruption), so every later attach ends
+interrupted at once (ticket 20, `test/ticket15-http.mjs`'s CF5).
+Either form honours `Idempotency-Key`,
 answers non-POST with 405 and an argument for a method without one with
 400 (CF10), and interrupts the invocation when its caller cancels the
 body or aborts the request. The runtime delivers the abort under the

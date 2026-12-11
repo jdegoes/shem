@@ -26,6 +26,7 @@ requires the provider, and an implementation behind each definition.
 | --- | --- |
 | `POST /<actor>/<key>/<method>` | calls an actor's method |
 | `POST /fn/<name>` | calls a function |
+| `POST /fn/<name>` with `Trigger-At` | triggers a function call at a time |
 | `POST /<actor>` | creates an actor, answering its key |
 | `POST /<actor>/<key>/<method>/receipts` | submits a call: its receipt |
 | `POST /<actor>/<key>/<method>/receipts/<handle>` | re-attaches to it |
@@ -71,12 +72,18 @@ receipt, the same data `Invocation.receiptSchema` decodes:
 call would have been (JSON, or NDJSON if it streams). Attach as often as
 you like; a handle never submitted answers 409.
 
+An attached request is the invocation's call: a client that goes away
+from it interrupts the invocation, as from any call. The invocation then
+ends interrupted, and its record keeps that end, so every later attach
+answers 409 at once, never waiting (on Golem's router not yet:
+[#20](https://github.com/jdegoes/shem/blob/main/shem-tickets/0020-re-attaching-a-receipt-whose-attach-was-interrupted-waits-for-ever.md)).
+
 ## Statuses
 
 | Status | Meaning |
 | --- | --- |
 | 200 | result (the body is the result as JSON), or a creation's key |
-| 202 | sent, with `Prefer: respond-async`; or submitted, with its receipt |
+| 202 | sent (`Prefer: respond-async`), kept (`Trigger-At`), or submitted |
 | 400 | a bad body or key, or a body for no argument |
 | 404 | no such actor, method or function |
 | 405 | not a `POST` |
@@ -85,7 +92,8 @@ you like; a handle never submitted answers 409.
 | 500 | defect |
 
 A 400 is a body that is not JSON or does not decode, a key that does not
-decode, or a body for a method that takes no argument.
+decode, a body for a method that takes no argument, or a `Trigger-At`
+that is no time or is sent to a function that streams or receives.
 
 ## Streaming
 
@@ -126,6 +134,19 @@ A request with `Prefer: respond-async` to a method that does not stream is
 fire and forget: it answers 202 once its invocation is sent to the actor.
 A client that goes away after the 202 does not interrupt it.
 
+A function that does not stream or receive is triggered the same way, and
+at a time with a `Trigger-At` header (an RFC 3339 time; with none, now).
+The server's provider keeps the call until it has ended, as
+`Fn.client(F).triggerAt` keeps it there: a restart of the server before
+its time runs it after, at least once, with the `Idempotency-Key`. The
+answer is 202 once the call is kept.
+
+```sh
+curl -X POST localhost:8080/fn/remind -d '{"to":"ops"}' \
+  -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r1'
+# 202
+```
+
 ## Calling over HTTP from Effect code
 
 `Http.provider(url)` is a client-only provider. Declare the definitions
@@ -148,11 +169,14 @@ const sum = yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), c.sum()))
 A call that receives sends each element as the caller pipes it in, while
 the answer streams back, so its `fetch` must send a body as it is made
 (Node's does; a browser's does not over HTTP/1.1). Its `trigger` and
-`triggerAt` send `Prefer: respond-async`. It reaches actors behind
+`triggerAt` send `Prefer: respond-async`. A function's `triggerAt`
+(`Fn.client(F).triggerAt`) sends `Trigger-At` too, so the server keeps
+the call, not the caller's process; an actor's `triggerAt` waits in the
+caller's process until its time. It reaches actors behind
 `Http.handler`, an Effect Cluster runner, the Cloudflare Worker, or the
 Golem app's router. All of them serve creation, receipts and methods
-that receive. All but the Cloudflare Worker also serve functions at
-`/fn/<name>`
+that receive. `Http.handler`, Cluster's runners and Golem's router also
+serve functions at `/fn/<name>`; the Cloudflare Worker does not yet
 ([#23](https://github.com/jdegoes/shem/blob/main/shem-tickets/0023-cloudflare-s-worker-serves-no-function-routes.md)).
 
 Options: `fetch` (the transport) and `headers`, fixed or computed from

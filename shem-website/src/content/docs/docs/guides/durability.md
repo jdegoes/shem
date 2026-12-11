@@ -95,6 +95,11 @@ Channel for a streaming method. The actor keeps the elements and the end
 it sends the invocation until they are saved, so the receipt hears each
 element once and its end, even across a restart.
 
+An attached call is the invocation's call: interrupting it interrupts
+the invocation, which ends interrupted, and the receipt keeps that end,
+so every later attach ends interrupted at once rather than waiting. An
+end the invocation reached first is its end.
+
 A receipt of any of the definition's methods attaches. One rebuilt by hand
 attaches only to an invocation of its own method and actor type; another
 ends interrupted.
