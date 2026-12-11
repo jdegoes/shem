@@ -18,7 +18,7 @@ so (see `src/shem-golem.ts` and decision 145):
 | a timer (`Timer.Sleep`) | a scheduled `deliver` (ties kept in order) |
 | a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
 | a streaming method, from outside | `ShemCall.stream`, live |
-| a call through the HTTP router | a promise, and a `ShemInbox` it polls |
+| a call through the HTTP router | a `ShemInbox` it polls |
 | a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
 | a function's `triggerAt` | a scheduled `run` of a new `ShemFunction` |
 | a helper agent whose call ended | deleted through Golem's REST API |
@@ -239,12 +239,21 @@ The router sends each invocation itself, as `Http.handler` does
 (`scripts/router-checks.mjs`, run by `test.sh`):
 
 - An `Idempotency-Key` header becomes the invocation's key (`router-key`).
-- Its end completes a Golem promise the router awaits; its elements go to
-  a `ShemInbox` agent the router polls (every 25 ms while they arrive,
-  backing off to 250 ms), written as NDJSON lines as they come
-  (`router-stream-live`, `router-stream-live-ndjson`). Golem does not
-  pass a durable agent's stream to a router, but the router itself
-  streams both ways (probed).
+- Its elements and its end go to a `ShemInbox` agent the router polls
+  (every 25 ms while they arrive, backing off to 250 ms), written as
+  NDJSON lines as they come (`router-stream-live`,
+  `router-stream-live-ndjson`). Golem does not pass a durable agent's
+  stream to a router, but the router itself streams both ways (probed).
+  No actor completes the router's Golem promise: its agent is ephemeral,
+  a caller that goes away ends its invocation, and Golem's
+  `complete_promise` on a promise it owned then never returns, so an
+  actor answering such a call hung for good. The end goes to the inbox
+  by a fire-and-forget trigger instead
+  (`router-caller-gone-then-end`: a call left at 0.7 s that ends
+  at 2 s, then a new call answered promptly; ticket 26). The reply-to
+  still carries a promise, which the router also awaits, for an actor
+  agent made by an earlier revision (Golem keeps an agent on the
+  revision it was made with).
 - A caller that goes away interrupts the invocation: a dropped stream at
   once; a request awaiting its answer ends the router's invocation
   without a finalizer, so each poll tells the inbox the caller is there,
@@ -270,7 +279,14 @@ The router sends each invocation itself, as `Http.handler` does
   memory. `scripts/http-receipts.mjs` checks all of it by hand and through
   `Http.provider`, as `code/shem/test/http-receipts.ts` checks
   `Http.handler` (`router-hr1-routes`, `router-hr2-provider`,
-  `router-receipt-interrupt`; ticket 15).
+  `router-receipt-interrupt`; ticket 15). An interrupted attach ends the
+  invocation interrupted, and its record keeps that end: the actor's
+  agent, given a caller's end of an invocation it still serves whose
+  caller is a record's keeper (`ActorHost.callerOf`), completes the
+  keeper's promise interrupted, so the keeper hands the end over and
+  every later attach ends at once (`router-receipt-reattach-interrupted`,
+  twice; ticket 20: the record never got an end, and a later attach
+  waited for ever).
 - `POST /shem/fn/<name>` calls a function the component serves (its
   `functions`, at the Layer's top), in a `ShemFunction` worker agent as an
   actor's call of it runs, answered as `Http.handler` answers (ticket 18):
@@ -288,6 +304,23 @@ The router sends each invocation itself, as `Http.handler` does
   if its actor could not start). An actor type it neither hosts nor lists
   is 404 (`never-created-http`, `http-statuses-other-component`,
   `created-other-component`).
+- `Prefer: respond-async` sends a call that neither streams nor receives
+  and answers 202 at once, as `Http.handler` does. With a `Trigger-At`
+  header (an RFC 3339 time), Golem keeps the call until it runs, so the
+  caller may go at once: a function's (`POST /shem/fn/<name>`) as its
+  `triggerAt` is kept, a scheduled `run` of a new `ShemFunction` through
+  the implementation the component serves (ticket 21); an actor
+  method's (`POST /shem/<actor>/<key>/<method>`) as a scheduled `deliver`
+  of its agent (ticket 25). Each runs with the `Idempotency-Key`; a time
+  that is none, an argument that does not decode, or one that streams or
+  receives is 400. `scripts/http-trigger-at.mjs` checks them
+  (`router-fn-trigger-at` and `router-actor-trigger-at-provider`, each
+  through `Http.provider` from a process that then ends;
+  `router-actor-trigger-at`, by hand; each runs once, with its key, at
+  its time; `router-fn-trigger-at-routes` and
+  `router-actor-trigger-at-routes`, the refusals and respond-async
+  alone). Before, the router read neither header: it ran each call at
+  once and answered at its end.
 
 ## Deleting helper agents
 
@@ -309,6 +342,19 @@ has answered; the waiter, itself and its inbox; the router, its own agent
 (when its request's scope closes) and its inbox (when it has the end; its
 caller gone, once the invocation is interrupted). The `helpers-deleted`
 check (`scripts/helpers-gone.mjs`) asks the REST API for each.
+
+Golem makes an agent to address any id, so a lookup (`exists`) or a wire
+to an id never created made an empty actor agent, which stayed; on
+every other provider such a lookup stores nothing. An actor agent that
+holds no actor (a created id never created, or a key spelled otherwise
+than its definition spells it, whose wires go on to the agent that is)
+now has itself deleted the same way (ticket 24). A created id's creation
+is the first wire sent to its fresh key, before the id is given to
+anyone, so no creation can come after. Each actor agent's permission
+card lets it invoke the reaper. The `never-created-leaves-nothing`
+check asks the REST API for the agents of the ids the other checks
+looked up or called (through a waiter, the router, a function's worker,
+and another component's actor type).
 
 ## Behaviour worth knowing
 

@@ -39,3 +39,9 @@ The guide and website document it, with tests on each provider.
   sent, and an element finding no record is dropped. A non-submitted call
   in flight while runners move from the previous version to this one has
   no record, so its later elements would be dropped.
+- 2026-12-10: A case for this ticket (decision 407): Golem keeps an agent
+  on the code revision it was created with. Ticket 26's fix (a router
+  call's end goes to its inbox, not to the router's promise) holds for
+  every actor agent created by the new code; an agent created before it
+  still completes the router's promise and can hang as ticket 26 did,
+  until it is updated to the new revision.

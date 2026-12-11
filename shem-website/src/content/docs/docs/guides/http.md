@@ -25,6 +25,7 @@ requires the provider, and an implementation behind each definition.
 | Route | Does |
 | --- | --- |
 | `POST /<actor>/<key>/<method>` | calls an actor's method |
+| `POST /<actor>/<key>/<method>` with `Trigger-At` | triggers it at a time |
 | `POST /fn/<name>` | calls a function |
 | `POST /fn/<name>` with `Trigger-At` | triggers a function call at a time |
 | `POST /<actor>` | creates an actor, answering its key |
@@ -75,8 +76,7 @@ you like; a handle never submitted answers 409.
 An attached request is the invocation's call: a client that goes away
 from it interrupts the invocation, as from any call. The invocation then
 ends interrupted, and its record keeps that end, so every later attach
-answers 409 at once, never waiting (on Golem's router not yet:
-[#20](https://github.com/jdegoes/shem/blob/main/shem-tickets/0020-re-attaching-a-receipt-whose-attach-was-interrupted-waits-for-ever.md)).
+answers 409 at once, never waiting.
 
 ## Statuses
 
@@ -93,7 +93,8 @@ answers 409 at once, never waiting (on Golem's router not yet:
 
 A 400 is a body that is not JSON or does not decode, a key that does not
 decode, a body for a method that takes no argument, or a `Trigger-At`
-that is no time or is sent to a function that streams or receives.
+that is no time or is sent to a method or function that streams or
+receives.
 
 ## Streaming
 
@@ -134,14 +135,22 @@ A request with `Prefer: respond-async` to a method that does not stream is
 fire and forget: it answers 202 once its invocation is sent to the actor.
 A client that goes away after the 202 does not interrupt it.
 
-A function that does not stream or receive is triggered the same way, and
-at a time with a `Trigger-At` header (an RFC 3339 time; with none, now).
-The server's provider keeps the call until it has ended, as
-`Fn.client(F).triggerAt` keeps it there: a restart of the server before
-its time runs it after, at least once, with the `Idempotency-Key`. The
-answer is 202 once the call is kept.
+A method that does not stream or receive is triggered at a time with a
+`Trigger-At` header (an RFC 3339 time) on its route. The server's
+provider keeps the call until it has run, as `c.add.triggerAt(...)`
+keeps it there: a restart of the server before its time runs it after,
+at least once, with the `Idempotency-Key`. The answer is 202 once the
+call is kept. Without `Trigger-At`, `Prefer: respond-async` sends the
+call now, as above.
+
+A function that does not stream or receive is triggered the same way:
+with `Prefer: respond-async`, now, and with `Trigger-At`, at that time,
+kept as `Fn.client(F).triggerAt` keeps it.
 
 ```sh
+curl -X POST localhost:8080/counter/<key>/add -d '{"by":1}' \
+  -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r2'
+# 202
 curl -X POST localhost:8080/fn/remind -d '{"to":"ops"}' \
   -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r1'
 # 202
@@ -169,10 +178,10 @@ const sum = yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), c.sum()))
 A call that receives sends each element as the caller pipes it in, while
 the answer streams back, so its `fetch` must send a body as it is made
 (Node's does; a browser's does not over HTTP/1.1). Its `trigger` and
-`triggerAt` send `Prefer: respond-async`. A function's `triggerAt`
-(`Fn.client(F).triggerAt`) sends `Trigger-At` too, so the server keeps
-the call, not the caller's process; an actor's `triggerAt` waits in the
-caller's process until its time. It reaches actors behind
+`triggerAt` send `Prefer: respond-async`. A `triggerAt`, an actor's or
+a function's, sends `Trigger-At` too, so the server keeps the call, not
+the caller's process (`Http.handler`, Cluster's runners, the
+Cloudflare Worker and Golem's router all keep both). It reaches actors behind
 `Http.handler`, an Effect Cluster runner, the Cloudflare Worker, or the
 Golem app's router. All of them serve creation, receipts and methods
 that receive, and functions at `/fn/<name>`.

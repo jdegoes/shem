@@ -548,3 +548,27 @@ export const fnHang = Fn.implement(FnHang)(({ run }) => Effect.gen(function* () 
   yield* log.add({ entry: JSON.stringify({ started: true }) })
   return yield* Effect.never.pipe(Effect.onInterrupt(() => Effect.orDie(log.add({ entry: JSON.stringify({ interrupted: true }) }))))
 }).pipe(Effect.scoped, Effect.orDie))
+
+/** Tickets 21 and 25: a call through the router triggered at a time (`Prefer: respond-async` and `Trigger-At`) is kept by
+ *  Golem until it runs. `stamp` (served at `/fn/stamp`) reports each run to a `TriggerLog` agent: what it was given, its
+ *  key, its worker agent and when it ran; `marker.mark` calls it (its key derived from the invocation's: the first
+ *  request's, `Idempotency.derive(key, "request", 0)`). */
+export const Stamp = Fn.define("stamp", { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number })
+export const stamp = Fn.implement(Stamp)(({ run, n }) => Effect.gen(function* () {
+  const key = Option.getOrUndefined(yield* Effect.serviceOption(Idempotency.IdempotencyKey))
+  const log = yield* TriggerLog.client.get({ run })
+  yield* log.add({ entry: JSON.stringify({ n, key, agent: String(process.env.GOLEM_AGENT_ID), at: Date.now() }) })
+  return n
+}).pipe(Effect.scoped, Effect.orDie))
+export const Marker = Actor.define("marker", { methods: { mark: { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number } } })
+export const marker = Actor.implement(Marker)({
+  methods: {
+    mark: Method.implement(Marker.methods.mark)({
+      calls: { s: Call.one(Stamp) },
+      on: {
+        start: ({ argument, request }) => [request.s(argument)],
+        response: { s: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : -1)] }
+      }
+    })
+  }
+})

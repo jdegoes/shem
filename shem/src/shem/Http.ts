@@ -125,8 +125,9 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       /** A submitted invocation re-attached by its receipt's handle: its call. */
       let attach: (() => Promise<unknown | Response>) | undefined
       let name: string
-      // (a function call triggered at a time: `Trigger-At`, an RFC 3339 time; one that is no time is refused)
-      const atHeader = parts.length === 2 && parts[0] === "fn" ? request.headers.get("trigger-at") : null
+      // (a call triggered at a time: `Trigger-At`, an RFC 3339 time, on a function's route or an actor method's; one that
+      // is no time is refused)
+      const atHeader = (parts.length === 2 && parts[0] === "fn") || parts.length === 3 ? request.headers.get("trigger-at") : null
       const at = atHeader === null ? undefined : new Date(atHeader)
       if (at !== undefined && Number.isNaN(at.getTime())) return json(400, { error: "Trigger-At is not a time (RFC 3339)" })
       if (parts.length === 2 && parts[0] === "fn") {
@@ -169,11 +170,15 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
             if (id instanceof Response) return id
             return (provider.client(d, id) as unknown as (msg: unknown) => unknown)({ _tag: method, argument })
           }
+          // sent without awaiting it (`Prefer: respond-async`): 202 once sent; with a `Trigger-At` header, at that time,
+          // handed to this server's provider's own `triggerAt` (its `trigger` with a time), which keeps it until it has
+          // run, as `Actor.client(A).m.triggerAt` keeps it there; 202 once kept (ticket 25: through Http.provider it
+          // slept in the caller's process, and a caller gone before its time lost it)
           fire = async (argument, k) => {
             const id = await idOf()
             if (id instanceof Response) return id
-            const sent = await Effect.runPromiseExit(provider.trigger(d, id, { _tag: method, argument }, undefined, k))
-            return Exit.isSuccess(sent) ? json(202, null) : json(500, { defect: "the call could not be sent" })
+            const sent = await Effect.runPromiseExit(provider.trigger(d, id, { _tag: method, argument }, at, k))
+            return Exit.isSuccess(sent) ? json(202, null) : json(500, { defect: at !== undefined ? "the call could not be kept" : "the call could not be sent" })
           }
         } else if (parts.length === 4) {
           open = async () => json(500, { defect: "unreachable" })
@@ -193,7 +198,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         }
       }
       const method = name
-      // (a function that streams or receives has no triggered calls: refused, not run now in place of then)
+      // (a function or method that streams or receives has no triggered calls: refused, not run now in place of then)
       if (at !== undefined && (streams(m) || receives(m))) return json(400, { error: `${method} streams or receives, so it cannot be triggered` })
       /** A failed end: the encoded error (422), interruption (409), or a defect (500). */
       const endOf = (exit: Exit.Exit<unknown, unknown>): { error: unknown } | { interrupted: true } | { defect: string } => {
@@ -399,11 +404,12 @@ export const hmacSha256 = (options: { readonly header: string; readonly secret: 
  * receives streams what its caller pipes in as its request's body while
  * the answer streams back (a `fetch` that sends a body as it is made, as
  * Node's does; `headers` computed from the body see its first line). It
- * hosts nothing. `trigger` sends the request without awaiting it;
- * an actor's `triggerAt` waits in this process, so it is not durable. A
- * function's `triggerAt` (`Fn.client(F).triggerAt`) is kept where the
- * endpoint runs (`POST /fn/<name>` with a `Trigger-At` header), until the
- * call has ended.
+ * hosts nothing. `trigger` sends the request without awaiting it. A
+ * `triggerAt` is kept where the endpoint runs, until the call has ended:
+ * an actor method's (`Actor.client(A).m.triggerAt`) at
+ * `POST /<actor>/<key>/<method>`, a function's (`Fn.client(F).triggerAt`)
+ * at `POST /fn/<name>`, each with a `Trigger-At` header (and
+ * `Prefer: respond-async`), answered 202 once kept.
  */
 export const provider = (url: string, options: {
   readonly fetch?: typeof fetch
@@ -424,7 +430,7 @@ export const provider = (url: string, options: {
   /** POST a JSON body to `path`, with the caller's idempotency key and this provider's headers. */
   // (`stream`: a body sent as it is made, NDJSON, for a call that receives; its headers are computed from what is known
   // when it starts, its first line)
-  // (`at`: a function call triggered at that time, its `Trigger-At` header)
+  // (`at`: a call triggered at that time, its `Trigger-At` header)
   const post = async (path: string, body: unknown, key: string | undefined, signal: AbortSignal, async = false, stream?: { readonly first: Uint8Array; readonly body: ReadableStream<Uint8Array> }, at?: Date) => {
     const bytes = stream !== undefined ? stream.first : new TextEncoder().encode(body === undefined ? "" : JSON.stringify(body))
     const extra = typeof options.headers === "function" ? await options.headers(bytes) : options.headers
@@ -588,12 +594,25 @@ export const provider = (url: string, options: {
       return Effect.flatMap(posted(`/fn/${encodeURIComponent(name)}`, takesNothingOf(f.definition.schemas.argument) ? undefined : argument, key, at),
         (r) => expect(`the triggered call of ${name}`, 202, r, () => true as const))
     }).pipe(Effect.asVoid),
-    trigger: (d, id, message, at, key) => Effect.sync(() => {
-      // not durable: sent from this process (a call triggered at a time sleeps here until due), and a failure is logged rather
-      // than dropped; sent fire and forget, answered once the endpoint has it, so no order between calls (decision 293)
-      const run = Effect.ignore(Effect.tapCause(Effect.provideService(call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>, IdempotencyKey, key),
-        (cause) => Effect.logWarning(`a triggered call of ${id.actor}.${message._tag} through ${base} failed`, cause)))
-      Effect.runFork(at ? Effect.andThen(Effect.sleep(Math.max(0, at.getTime() - Date.now())), run) : run)
+    // an actor method's `triggerAt`: POST /<actor>/<key>/<method> with `Trigger-At` (and `Prefer: respond-async`), kept where
+    // the endpoint runs until the call has ended, answered 202 once kept (ticket 25: it slept in this process, and a caller
+    // gone before its time lost it). (A method that streams or receives has no `triggerAt` in the client's types; the
+    // endpoint refuses one, so such a call, reached untyped, still waits here as before.)
+    trigger: (d, id, message, at, key) => Effect.suspend(() => {
+      const m = at !== undefined ? methodOf(d, message._tag) : undefined
+      if (m !== undefined && !streams(m) && !receives(m)) {
+        const none = takesNothingOf(m.schemas.argument) || (message.argument === undefined && mayBeLeftOut(m.schemas.argument))
+        return Effect.asVoid(Effect.flatMap(posted(actorPath(id, message._tag), none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), at),
+          (r) => expect(`the triggered call of ${id.actor}.${message._tag}`, 202, r, () => true as const)))
+      }
+      return Effect.sync(() => {
+        // sent from this process (now; at its time only for a method that streams or receives, reached untyped), and a
+        // failure is logged rather than dropped; sent fire and forget, answered once the endpoint has it, so no order
+        // between calls (decision 293)
+        const run = Effect.ignore(Effect.tapCause(Effect.provideService(call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>, IdempotencyKey, key),
+          (cause) => Effect.logWarning(`a triggered call of ${id.actor}.${message._tag} through ${base} failed`, cause)))
+        Effect.runFork(at ? Effect.andThen(Effect.sleep(Math.max(0, at.getTime() - Date.now())), run) : run)
+      })
     })
   }
   return Layer.succeed(ShemProvider, p)

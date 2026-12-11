@@ -161,7 +161,11 @@ receive too (see [HTTP](/docs/guides/http/)). It answers
 implements at `POST /fn/<name>`, a function's `triggerAt` among them
 (`Trigger-At`): the call is a persisted `RunAt`, as from the runner's own
 provider, so `Fn.client(F).triggerAt` through `Http.provider` is kept by
-the cluster until it has ended. Effect code on the runner
+the cluster until it has ended. An actor method's `triggerAt` is served
+the same way, on the method's route with `Trigger-At`: the runner's own
+provider keeps it as it keeps `c.add.triggerAt(...)`, so through
+`Http.provider` it runs once, at its time, after a runner restart too.
+Effect code on the runner
 itself gets the hosted actors from the Layer: `Actor.client` of one of them
 needs nothing more.
 

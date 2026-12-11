@@ -1,15 +1,15 @@
 ---
 id: 20
 title: "Re-attaching a receipt whose attach was interrupted waits for ever"
-state: open
+state: closed
 kind: bug
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
 decisions: [385, 391, 402, 405]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: d2f38a3
 ---
 
 ## Problem
@@ -75,3 +75,22 @@ end without waiting; T15-CF5 asserts it.
   submitted invocation's promise), send it `{ t: "end", handle, exit:
   { _tag: "Interrupt" }, toCaller: true }` through the agent's transport,
   so the promise completes and the keeper hands the end to the record.
+- 2026-12-10: fixed on Golem, closing it. The actor agent's `deliver`
+  reads `host.callerOf(handle)` before `host.receive` of a caller's
+  `end`; if the invocation was still served and its caller is a
+  submitted invocation's keeper (a `client` address whose id is marked
+  `record`), it sends that caller an interrupted end in the same
+  invocation, unless the turn already sent one, so the keeper's promise
+  completes, the keeper hands the end to the record (the inbox), and
+  every later attach ends interrupted at once. Only a keeper's promise:
+  a first version completed every client caller's promise, and
+  `router-interrupt` showed that Golem's `complete_promise` on the
+  promise of a router request whose caller went away (an ephemeral
+  agent whose invocation has ended) never returns, so the actor's agent
+  hung (status Running, its oplog stopped at `complete_promise`, every
+  later call queued behind it). Test, failing before (attach 1 timed out
+  after 30 s) and passing after:
+  `code/shem-golem/scripts/http-receipts.mjs`'s
+  `router-receipt-reattach-interrupted` (an attach interrupted, the
+  invocation interrupted, then two attaches through `Http.provider`,
+  each ending interrupted in under 10 s).

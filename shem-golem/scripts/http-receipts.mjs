@@ -103,6 +103,24 @@ await check("router-receipt-interrupt", () => go(Effect.gen(function* () {
   for (let i = 0; i < 15 && open !== 0; i++) { yield* Effect.promise(() => sleep(1000)); open = yield* c.open() }
   assert.equal(open, 0, `${open} still open 15 s after the re-attached caller went away`)
 })))
+// Ticket 20: the invocation an interrupted attach interrupted ends interrupted, and its receipt keeps that end, so every
+// later attach ends interrupted at once (as on memory); before the fix the record never got an end, and a later attach
+// waited for ever
+await check("router-receipt-reattach-interrupted", () => go(Effect.gen(function* () {
+  const c = yield* Actor.create(Counter)({ start: 0 })
+  const r = yield* c.hang.submit()
+  const first = yield* Effect.exit(Effect.timeout(Effect.flatMap(Invocation.attach(Counter)(r), (call) => call), "2 seconds"))
+  assert.ok(Exit.isFailure(first) && !Exit.hasInterrupts(first), "the first attach timed out")
+  let open = -1
+  for (let i = 0; i < 15 && open !== 0; i++) { yield* Effect.promise(() => sleep(1000)); open = yield* c.open() }
+  assert.equal(open, 0, "the invocation was not interrupted")
+  for (const n of [1, 2]) {
+    const started = Date.now()
+    const again = yield* Effect.exit(Effect.timeout(Effect.flatMap(Invocation.attach(Counter)(r), (call) => call), "30 seconds"))
+    assert.ok(Exit.isFailure(again) && Exit.hasInterrupts(again), `attach ${n} after the interruption did not end interrupted (${Date.now() - started} ms): ${again}`)
+    assert.ok(Date.now() - started < 10000, `attach ${n} took ${Date.now() - started} ms`)
+  }
+})))
 // Ticket 18: functions at /fn/<name>, as Http.handler serves them (code/shem/test/http-receipts.ts's `/fn/` checks): a
 // function that receives (its body NDJSON, read as it arrives) and streams back, by hand and through Http.provider; a
 // name it does not serve is 404, an argument its Schema refuses 400; the caller's idempotency key is the call's; and a

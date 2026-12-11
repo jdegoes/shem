@@ -29,7 +29,7 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | a timer (`Timer.Sleep`) | a scheduled `deliver` (ties kept in order) |
 | a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
 | a streaming method, from outside | `ShemCall.stream`, live |
-| a call through the HTTP router | a promise, and a `ShemInbox` agent it polls |
+| a call through the HTTP router | a `ShemInbox`: its elements and end, polled |
 | a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
 | a function's `triggerAt` | a scheduled invocation of a new `ShemFunction` |
 | a helper agent whose call ended | deleted through Golem's REST API |
@@ -140,6 +140,16 @@ The router answers as `Http.handler` does:
   `functions`, in a worker agent, answered as a method's call is: JSON, or
   NDJSON for one that streams or receives. Its caller's key is the call's,
   and a caller that goes away interrupts it.
+- `Prefer: respond-async` sends a call that neither streams nor receives
+  and answers 202 at once. With a `Trigger-At` header (an RFC 3339
+  time) too, Golem keeps the call until it runs, so the caller may go at
+  once: a function's as its `triggerAt` is kept (a scheduled invocation
+  of a new `ShemFunction`), an actor method's as a scheduled `deliver` of
+  its agent. Either runs with the `Idempotency-Key`. A time that is
+  none, an argument that does not decode, or a method or function that
+  streams or receives is 400.
+- An attached caller that goes away interrupts the invocation, and its
+  record keeps the interrupted end, so a later attach ends at once.
 - The statuses are `Http.handler`'s for every actor type the component
   hosts or lists in `remote`: 404 for a method the definition does not
   declare or an id never created, 400 for an argument or key it refuses.
@@ -183,13 +193,20 @@ A `ShemReaper` agent deletes each call's helpers about two seconds after
 the call ends, once their last invocation has returned, and then deletes
 itself. Without `cleanup`, helper agents stay.
 
+Golem makes an agent to address any id, so looking up or calling an id
+never created makes an empty actor agent. That agent has itself deleted
+the same way, so a lookup leaves nothing behind, as on every other
+provider. A created id's creation is the first wire sent to its fresh
+key, so no creation can come after the deletion.
+
 ## Permission cards
 
 Each actor agent type runs under a least-privilege card derived from the
 whole application: it may invoke `deliver` only on the actor types it
 requests, creates or is requested by, invoke the function worker only if
-it calls functions, and push to inboxes only if it streams. `npm run
-cards` prints the cards for `golem.yaml`.
+it calls functions, push to inboxes only if it streams, and invoke the
+reaper, which deletes an agent that holds no actor. `npm run cards`
+prints the cards for `golem.yaml`.
 
 A handler's trigger (`trigger.<call>(…)`) names a declared call, so the actor
 type it reaches is among the actor's permissions. A call triggered through the

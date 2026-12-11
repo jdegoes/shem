@@ -645,8 +645,8 @@ An attached call is the invocation's call: interrupting it (the caller
 going away, an attached request aborted) interrupts the invocation, which
 ends interrupted, and its record keeps that end, so every later attach of
 the receipt, and every other attachment still waiting, ends interrupted
-at once (on memory, SQLite, Effect Cluster and Cloudflare, and through
-`Http.provider`; not yet on Golem, ticket 20). An end the invocation
+at once (on memory, SQLite, Effect Cluster, Cloudflare and Golem, and
+through `Http.provider`). An end the invocation
 reached before the interruption is its end.
 A receipt of any of the definition's methods attaches (a union of them
 as a union of their calls). A receipt rebuilt from its parts attaches
@@ -710,8 +710,14 @@ component's functions at `/fn/<name>` too, and answers `Http.handler`'s
 statuses for every actor type its component hosts or lists in `host`'s
 `remote` (the definitions of actor types other components host): 404
 for an id never created, 400 for an argument or key a definition
-refuses. On Golem a function's implementation uses the whole client API
-in its worker agent (calls and creations, other functions, receipts,
+refuses. It answers `Prefer: respond-async` (202 once sent) and, with a
+`Trigger-At` header, keeps the call in Golem until it runs: a function's
+as a scheduled invocation of a new worker agent, an actor method's as a
+scheduled delivery to its agent, each with the `Idempotency-Key`. A
+lookup or call of an id never created leaves no agent behind (the one
+Golem makes to address it has itself deleted, given `cleanup`). On
+Golem a function's implementation uses the whole client API in its
+worker agent (calls and creations, other functions, receipts,
 triggers), its definitions resolved against what its component hosts,
 lists in `remote` or serves; its
 `triggerAt` (`Fn.client(F).triggerAt`, made in a function's worker
@@ -974,22 +980,30 @@ not stream is fire and forget: 202 once its invocation is sent to the
 actor (Cluster's and Cloudflare's routers answer it too; `Http.provider`'s
 `trigger` and `triggerAt` send it, so such a call is not tied to its
 request: a client that goes away after the 202 does not interrupt it).
-A function that does not stream or receive is triggered the same way, at
-the time a `Trigger-At` header gives (an RFC 3339 time; with none, now):
-the call is handed to the server provider's `triggerFunction`, kept there
-until it has ended, as `Fn.client(F).triggerAt` keeps it on that provider,
-and answered 202 once kept (400 for a time that is none, or a function
-that streams or receives). `Http.provider` offers `triggerFunction`
-through it, so `Fn.client(F).triggerAt` through it is kept by the server
-(behind `Http.handler`, an Effect Cluster runner, or the Cloudflare
-Worker, whose function objects keep it with their alarms; not yet the
-Golem router, ticket 21), not by a fiber
-in the caller's process; an actor's `triggerAt` through it still waits in
-the caller's process.
+A method or function that does not stream or receive is triggered at a
+time with a `Trigger-At` header (an RFC 3339 time) on its route
+(`POST /<actor>/<key>/<method>` or `POST /fn/<name>`; for a function,
+with none, now): the call is handed to the server provider's own
+`triggerAt` (an actor's `trigger` with that time, a function's
+`triggerFunction`), kept there until it has run, as
+`Actor.client(A).m.triggerAt` and `Fn.client(F).triggerAt` keep it on
+that provider, with the `Idempotency-Key` as its key, and answered 202
+once kept (400 for a time that is none, an argument that does not decode,
+or a method or function that streams or receives). Without `Trigger-At`,
+`Prefer: respond-async` keeps its meaning above. `Http.provider` sends
+both, so a `triggerAt` through it is kept by the server, not by a fiber
+in the caller's process: behind `Http.handler`, an Effect Cluster runner,
+the Cloudflare Worker (which runs `Http.handler` over its own provider:
+an actor's call is a timer in its actor's object, a function's is kept
+in a function object with its alarm), or the Golem router (a Golem
+scheduled invocation: of the actor's agent for a method, of a new worker
+agent for a function).
 
 ```sh
 curl -X POST -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r1' \
   -d '{"to":"ops"}' http://localhost:8080/fn/remind   # -> 202 once kept
+curl -X POST -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r2' \
+  -d '{"by":1}' http://localhost:8080/counter/<key>/add   # -> 202 once kept
 ```
 
 Webhooks: `Http.verified(verify)` wraps any fetch handler so only verified

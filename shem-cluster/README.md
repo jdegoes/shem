@@ -131,7 +131,8 @@ delivers it to the runner that holds the actor's shard.
   creates; `.../receipts` submits and `.../receipts/<handle>` attaches;
   a method that receives takes NDJSON lines while it answers; every
   function `functions` implements at `POST /fn/<name>`, and a function's
-  `triggerAt` there with `Trigger-At`, kept by the cluster), so any
+  `triggerAt` there with `Trigger-At`, kept by the cluster, as an actor
+  method's `triggerAt` is on its route), so any
   HTTP client, or Effect code through `Http.provider(url)`, reaches the
   actors and functions through any runner with the whole client API.
 
@@ -190,7 +191,7 @@ runner's HTTP port (5), sends a store without ids would have left (6), a
 receipt never submitted (7), finished work collected (10), a receipt
 whose attach was interrupted ending interrupted at once (20), and a
 function's `triggerAt` through a runner's HTTP port kept by the cluster
-(21).
+(21), and an actor's `triggerAt` through it kept the same way (25).
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over

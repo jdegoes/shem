@@ -115,25 +115,15 @@ what you get.
   off to a second; Golem's router polls a stream's elements every 25 ms,
   backing off to a quarter of a second, and notices a caller gone while
   awaiting an answer within about three seconds.
-- Golem deletes a call's helper agents only through its REST API, so the
-  Golem provider's `host` needs its URL and a token (`cleanup`).
+- Golem deletes a call's helper agents, and the agent it makes to address
+  an id never created, only through its REST API, so the Golem provider's
+  `host` needs its URL and a token (`cleanup`).
 
-**Known bugs** (being fixed, each a ticket):
+**Known bugs:** none open. What happens to work in flight when new code
+is deployed is not yet designed on any provider [#13][t13]; on Golem, an
+agent keeps the code it was created with until it is updated.
 
-- On Golem, looking up an id never created leaves an empty agent behind
-  [#24][t24].
-- On Golem, re-attaching a receipt whose attach was interrupted waits for
-  ever [#20][t20].
-- Golem's router does not keep a function's `triggerAt` sent over HTTP
-  (`Trigger-At`); `Http.handler`, Cluster's runners and the Cloudflare
-  Worker do [#21][t21].
-- Through `Http.provider`, an actor's `triggerAt` waits in the caller's
-  process, so it is lost if the caller stops [#25][t25].
-
-[t20]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0020-re-attaching-a-receipt-whose-attach-was-interrupted-waits-for-ever.md
-[t21]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0021-through-http-provider-a-function-s-triggerat-runs-in-the-caller.md
-[t25]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0025-through-http-provider-an-actor-s-triggerat-waits-in-the-caller.md
-[t24]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0024-golem-checking-a-never-created-id-leaves-an-empty-agent.md
+[t13]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md
 
 ## Choosing
 

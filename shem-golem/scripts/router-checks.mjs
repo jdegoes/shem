@@ -111,4 +111,21 @@ await check("router-receives", async () => {
   const text = lines.join("|")
   if (r.status !== 200 || text !== '{"element":">HI"}|{"element":">THERE"}|{"result":2}') throw new Error(`${r.status} ${text}`)
 })
+// Ticket 26: a call whose router caller went away, which then ends before the router notices (its end is due within
+// the three seconds the router's inbox waits for a poll), leaves the actor answering: before, the actor's agent
+// completed the router request's Golem promise, owned by the ephemeral router agent whose invocation had ended with its
+// caller, and `complete_promise` never returned, so the agent hung for good and every later call waited behind it
+await check("router-caller-gone-then-end", async () => {
+  const path = `${base}/alarmrun/${encodeURIComponent(`arg:{"run":${run + 26}}`)}/ring`
+  const controller = new AbortController()
+  const gone = fetch(path, { method: "POST", body: JSON.stringify({ millis: 2000 }), signal: controller.signal }).catch(() => undefined)
+  await sleep(700)
+  controller.abort()
+  await gone
+  await sleep(3000)   // (the call ended at about 2 s, with no caller)
+  const started = Date.now()
+  const r = await fetch(path, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: AbortSignal.timeout(30000) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e}`)
+  if (r !== '200 "rang"') throw new Error(`a later call answered ${r} after ${Date.now() - started} ms`)
+  if (Date.now() - started > 10000) throw new Error(`a later call took ${Date.now() - started} ms`)
+})
 process.exit(failed ? 1 : 0)

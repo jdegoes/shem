@@ -8,7 +8,9 @@
  * type's agent may invoke `deliver` on exactly the types it requests,
  * creates or is requested by (and itself, for timers), the function worker
  * and its input agent (what it sends a running call, and interruption) only
- * if it calls functions, and the inboxes only if it streams. Helper
+ * if it calls functions, the inboxes' push only if it streams, their finish (a
+ * router's call's end goes to its inbox), and the reaper (an
+ * agent that holds no actor has itself deleted, ticket 24). Helper
  * agents keep the default card. Pure: no Golem SDK, so it runs at build
  * time. A handler's trigger (`trigger.<call>`) names a declared call, so it is
  * in an actor's permissions; one made through the foundation (`Core`'s
@@ -54,7 +56,11 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       "env(?agent) @ ?agent : read : GOLEM_AGENT_ID",
       ...peers.filter((p) => where.has(p)).map((p) => agent(where.get(p)!, "Shem" + pascal(p), "deliver")),
       ...(r.functions.length > 0 ? ["run", "push", "cancel"].map((v, i) => agent(c.component, `${prefix(c)}${i === 0 ? "Function" : "FunctionInput"}`, v)) : []),
-      ...(streams ? app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "push")) : [])
+      ...(streams ? app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "push")) : []),
+      // (a router's call's end goes to its inbox, in whichever component the router is, ticket 26)
+      ...app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "finish")),
+      // (an agent that holds no actor, a created id never created, has itself deleted, ticket 24)
+      agent(c.component, `${prefix(c)}Reaper`, "reap")
     ]
     out["Shem" + pascal(name)] = { initialCard: { lowerBound: { positive } } }
   }

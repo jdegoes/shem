@@ -1,15 +1,15 @@
 ---
 id: 21
 title: "Through Http.provider a function's triggerAt runs in the caller's process"
-state: open
+state: closed
 kind: bug
 area: [http, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
 decisions: [391, 397, 402, 405, 406]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 94b38f1
 ---
 
 ## Problem
@@ -83,3 +83,28 @@ sees the server run it once with its key at its time, on every server.
   key, at its time; CF2 the route by hand; CF3 due after a restart of
   the runtime: run once, with its key). Remains: Golem's router, as
   written above.
+- 2026-12-10: fixed on Golem's router. `POST /shem/fn/<name>` with
+  `Prefer: respond-async` (and a `Trigger-At` time, else now) is kept as
+  Golem's `triggerFunction` keeps a call: a scheduled `run` (or, with no
+  time, a trigger) of a new `ShemFunction` worker agent, marked
+  `triggered`, which runs the implementation the component serves with
+  the `Idempotency-Key`; 202 once scheduled; 400 for a time that is
+  none, an argument that does not decode, or a function that streams or
+  receives. Before, the router read neither header: it ran the call at
+  once and answered 200 at its end. Tests, failing before and passing
+  after: `code/shem-golem/scripts/http-trigger-at.mjs`'s
+  `router-fn-trigger-at` (`Fn.client(F).triggerAt` through
+  `Http.provider` from a child process that then ends: Golem runs it
+  once, with its key, at its time, in a worker agent) and
+  `router-fn-trigger-at-routes` (the refusals, which run nothing, and
+  `Prefer: respond-async` alone, run now once with its key). Remains:
+  the Cloudflare Worker, which serves no function routes (ticket 23).
+- 2026-12-10: closed: the Done-when holds on every server, each through
+  `Http.provider` with the caller gone, run once with its key at its
+  time: memory and SQLite, `code/shem/test/http-trigger-at.ts`; Cluster,
+  `code/shem-cluster/test/ticket21.ts`; Cloudflare,
+  `code/shem-cloudflare/test/ticket23-functions.mjs`'s T21-CF1; Golem,
+  `code/shem-golem/scripts/http-trigger-at.mjs`'s `router-fn-trigger-at`
+  (from a child process that exits once the 202 is in). The Golem entry
+  above says the Worker remained; the Cloudflare entry before it fixed
+  that.

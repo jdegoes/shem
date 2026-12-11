@@ -201,4 +201,16 @@ else echo "not ok - helpers-deleted:${missing:+ no handle for$missing;} $(echo "
 # time after its caller's agent is deleted, once, with its key; a run that crashes is carried on to its end
 ta=$(node scripts/trigger-at.mjs "$run" "${comp:-none}" 2>&1) || fail=1
 echo "$ta"
+# through the router, a call with Prefer: respond-async and Trigger-At is kept by Golem until it runs (tickets 21, 25):
+# a function's and an actor method's, its caller gone at once; respond-async alone sends it now; the refusals
+tr=$(node scripts/http-trigger-at.mjs "$run" 2>&1) || fail=1
+echo "$tr"
+# a created id never created, looked up or called above (through a waiter, the router, a function's worker, another
+# component's actor type), leaves no agent behind (ticket 24): Golem made one to address it, and it stayed
+other=$(golem component get shemgolem:effect-other --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.parse(s).componentId))') || true
+ng=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "ShemWorkspace(\"create:never-made-$run\")" "ShemWorkspace(\"create:never-http-$run\")" \
+  "ShemHrcounter(\"create:never-$run\")" "ShemHrcounter(\"create:never-$((run + 500))\")" "ShemHrcounter(\"create:never-t25-$run\")" 2>&1) || true
+ngo=$(node scripts/helpers-gone.mjs "${other:-none}" 40 "ShemOtick(\"create:never-$run\")" 2>&1) || true
+if [[ -n "$comp" && -n "$other" && "$ng $ngo" != *left* && "$ng $ngo" == *gone* ]]; then echo "ok - never-created-leaves-nothing"
+else echo "not ok - never-created-leaves-nothing: $(echo "$ng $ngo" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
 exit $fail

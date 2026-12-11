@@ -1,7 +1,7 @@
 import { Effect, Layer, Ref } from "effect"
 import { Model } from "shem"
 import { budget, cleanupFromEnv, host } from "./shem-golem.js"
-import { charge, clientApi, fnHang, gateCheck, gateShow, hrTotal, keyOf, plan, price, TriggerLog, upper, whoAmI, whoHears } from "./app.js"
+import { charge, clientApi, fnHang, gateCheck, gateShow, hrTotal, keyOf, plan, price, stamp, TriggerLog, upper, whoAmI, whoHears } from "./app.js"
 import { mainActors } from "./actors.js"
 import { OTick } from "../other/src/otick.js"
 import { Poker } from "../other/src/poker.js"
@@ -18,7 +18,7 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
 // remote: the other component's actor types, which the router serves too (as Http.handler serves those it is given)
 host({
   actors: mainActors,
-  functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, plan, hrTotal, clientApi, fnHang),
+  functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, plan, hrTotal, clientApi, fnHang, stamp),
   http: "/shem", cleanup: cleanupFromEnv, remote: [Relay, Poker, OTick]
 })
 
