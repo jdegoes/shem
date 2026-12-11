@@ -115,8 +115,9 @@ Layer that waits on something asynchronous cannot be built there; the
 Worker builds it on its first `/fn/` request instead, and answers each
 `/fn/` request 500 with its error until it builds. Actor routes and
 `POST /call` need no function, so they are served at once, even while a
-Layer never finishes building; a `/fn/` request waits on it, as memory's
-program does, until its caller goes away.
+Layer never finishes building. A `/fn/` request waits on it for at most
+30 seconds, then is answered 503 with `Retry-After: 5`; the build goes on,
+and a later request is served once it has finished.
 
 ```ts
 // throws as the Worker starts: "the functions Layer failed to build:
@@ -162,15 +163,22 @@ are answered as `Http.handler` answers them; the caller's
 `Idempotency-Key` is the call's, and a caller going away interrupts it.
 Each call runs in a function object of its own and is kept there as an
 actor's function call is: one cut off by an eviction runs again, with
-its key, and its caller hears its real end, each element once, as a
-receipt re-attached would. The caller of an actor's method whose object
-is evicted mid-call hears the invocation's real end too: the actor,
-restored from its snapshot, goes on with it; so does an attach to a
-receipt. An end answered while the caller is away is kept in its
-object's storage for 15 minutes, longer than a caller keeps
-reconnecting, so a late reconnect, or one after another eviction, still
-hears it. A caller that cannot reach its object for 40 tries (about
-three minutes) hears interruption, as on Golem.
+its key, and its caller hears its real end, as a receipt re-attached
+would. A caller never hears a wrong answer: it hears exactly one run's
+elements, each once, then that run's end; or, where the run it had
+elements from was lost and the call ran again (a run again need not
+yield the same elements; a model's stream does not), or it missed an
+element while it was away, it hears interruption, and the call goes on
+to its end. The caller of an actor's method whose object is evicted
+mid-call hears the invocation's real end too: the actor, restored from
+its snapshot, goes on with it; so does an attach to a receipt. An end
+answered while no caller is connected is kept in its object's storage
+for 15 minutes, longer than a caller keeps reconnecting, so a late
+reconnect, or one after another eviction, still hears it; an end a
+caller took is not kept. A caller that cannot reach its object for 40
+tries or 10 minutes (about three minutes at least) hears interruption,
+as on Golem; the call is not stopped: it goes on to its end, as on
+memory, SQLite and Cluster.
 `Prefer: respond-async` with a `Trigger-At` header (alone, now)
 hands the call to a function object, which keeps it in its storage with
 its alarm and answers 202, so `Fn.client(F).triggerAt` through

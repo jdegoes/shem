@@ -179,7 +179,10 @@ says which.
 - Shem's `Store` is synchronous, so it is a SQLite file the runners share:
   one machine, or a shared filesystem SQLite trusts.
 - A function call cut off by its runner's end runs again from the start,
-  with the same idempotency key (at least once).
+  with the same idempotency key (at least once). Its receiver hears one
+  run only: each element once, then that run's end; or, when the run it
+  was hearing is lost after it had an element, interruption, rather than
+  elements of two runs (a run again need not yield the same elements).
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
 

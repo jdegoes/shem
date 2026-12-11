@@ -98,6 +98,12 @@ export interface Observed {
   readonly troubles: ReadonlyArray<string>
   /** ids whose Effect-code send a fault interrupted (its caller gave up: applied once or not at all) */
   readonly interrupted?: ReadonlyArray<string>
+  /** the caller's process ended while messages were in flight (`Driver.clientEnd`): the provider did not restart, so
+   *  nothing is loosened as for a restart; only `unreached` is excused */
+  readonly clientEnded?: boolean
+  /** ids carried by a request that never reached the server (the caller's process ended first): applied exactly zero
+   *  times, as nothing on the server ever saw them */
+  readonly unreached?: ReadonlyArray<string>
 }
 
 // (a trigger too, pass 111: decision 297's G1 names it; a provider whose triggers are not durable says so in `notDurable`)
@@ -124,6 +130,8 @@ export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.
   for (const m of c.msgs) {
     const n = count(m.id)
     const heard = o.heard[m.id]
+    // (a message whose request never reached the server: exactly zero times, whatever its kind)
+    if ((o.unreached ?? []).includes(m.id)) { if (n !== 0) return `${m.id} (${m.kind}, ${m.method}) applied ${n} time(s), though its request never reached the server (log ${show(o.log)})${t}`; continue }
     if (m.method === "boom") { if (n !== 0) return `${m.id} (${m.kind}) ran a turn that throws, yet the log holds it ${n} time(s): ${show(o.log)}${t}`; continue }
     // (a refused turn excuses only a message a caller waits on, which hears interruption; one no caller waits on is
     // retried, and must be applied, unless it reached the provider in a way it does not keep)
@@ -131,9 +139,11 @@ export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.
     const again = (o.restarted || atLeastOnce || o.refused.includes(m.id)) && DURABLE.includes(m.kind)
     // (a call or trigger in flight when the provider restarted: applied once or not at all, unless its caller heard it)
     // (and a durable one whose send never returned, cut by the restart before it was recorded: its client heard nothing)
-    // (and a trigger or submission whose send failed at its caller, `unsent`: the caller heard it was not kept, so at most
-    // once; one whose send returned, `none`, was kept, and its loss fails, as on every provider: through Http.provider a
-    // trigger now returns only once the server has kept it, tickets 21 and 25)
+    // (and a trigger or submission whose send failed at its caller, `unsent`, after its request reached the provider (one
+    // that never did is `unreached`, above: zero times): at most once, because the caller cannot know how far the
+    // provider got before the failure it heard (a 500 from a Worker whose object refused the write, an answer lost on
+    // its way back, a fault's failed send). One whose send returned, `none`, was kept, and its loss fails, as on every
+    // provider: through Http.provider a trigger returns only once the server has kept it, tickets 21 and 25)
     const maybe = cut || heard?.t === "unsent" || (o.restarted && !durable(m.kind) && heard?.t !== "log" && heard?.t !== "ok")
       || (o.restarted && m.via === "relay" && heard === undefined)
       || (o.restarted && m.via !== "relay" && (heard === undefined
@@ -290,7 +300,10 @@ export interface Driver {
   readonly Relay: any
   readonly inCtx: (e: any) => any
   readonly restart?: any
-  /** how long before the restart, at most (ms) */
+  /** ends the caller's process while messages are in flight (the server goes on): sets `clientEnded`, never
+   *  `restarted`, so no restart's loosening applies; the requests it cut are `unreached` (the driver's caller fills it) */
+  readonly clientEnd?: any
+  /** how long before the restart (or the client's end), at most (ms) */
   readonly restartWithin?: number
   /** a fault schedule (the fault-pair suites): each act after `after` ms from the first send, in turn; `interrupt`
    *  interrupts the latest Effect-code send still running (its message then counts as cut); `restart` counts as one */
@@ -303,7 +316,7 @@ export interface Driver {
  * relay's `go` awaited in a fiber), restart where asked, then wait until every message that must be applied is, and
  * read the actor's log. `refused` and `restarted` are the run's faults, filled by the caller's store.
  */
-export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused: Array<string>; restarted: boolean; readonly interrupted?: Array<string> }): any => {
+export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused: Array<string>; restarted: boolean; readonly interrupted?: Array<string>; clientEnded?: boolean; readonly unreached?: Array<string> }): any => {
   const { Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx } = d
   return Effect.gen(function* (): Generator<any, Observed, any> {
     const heard: Record<string, any> = {}
@@ -354,6 +367,11 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
       yield* d.restart
       faults.restarted = true
     }
+    if (d.clientEnd) {
+      yield* Effect.sleep(Math.floor(Math.random() * (d.restartWithin ?? 12)))
+      yield* d.clientEnd
+      faults.clientEnded = true
+    }
     let elapsed = 0
     for (const step of d.schedule ?? []) {
       if (step.after > elapsed) { yield* Effect.sleep(step.after - elapsed); elapsed = step.after }
@@ -385,7 +403,7 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
     seen = yield* readLog()
     if (!seen) troubles.push("the log could not be read")
     for (const id of faults.interrupted ?? []) heard[id] = { t: "interrupted" }
-    return { log: seen?.log ?? [], selfReplies: seen?.replies ?? [], heard, relayReplies: relayOut.replies, relayFailed: relayOut.failed, restarted: faults.restarted, refused: faults.refused, troubles, ...(faults.interrupted && faults.interrupted.length > 0 ? { interrupted: faults.interrupted } : {}) }
+    return { log: seen?.log ?? [], selfReplies: seen?.replies ?? [], heard, relayReplies: relayOut.replies, relayFailed: relayOut.failed, restarted: faults.restarted, refused: faults.refused, troubles, ...(faults.interrupted && faults.interrupted.length > 0 ? { interrupted: faults.interrupted } : {}), ...(faults.clientEnded ? { clientEnded: true } : {}), ...(faults.unreached && faults.unreached.length > 0 ? { unreached: [...faults.unreached] } : {}) }
   })
 }
 

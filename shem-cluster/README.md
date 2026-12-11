@@ -224,7 +224,13 @@ HTTP, and removes everything after. It checks:
 - A function call cut off by its runner's end runs again from the start,
   with the same idempotency key (at least once, as on SQLite); a
   receiving function run again does not get the elements it had already
-  received.
+  received. A run again need not yield the same elements, so each run is
+  numbered and its receiver (an actor that called the function) hears
+  one run only: each element once, then that run's end; or, when the run
+  it was hearing is lost after it had an element and another has begun,
+  interruption, the call going on unheard (ticket 27, as on Cloudflare).
+  Effect code's own calls of a function run in its process, so a
+  runner's end does not run them again.
 - An entity drops a repeated id only among the last 64 it applied; the
   message storage's primary keys catch the rest for as long as it keeps
   them (`retention`, an hour by default, long past any redelivery).

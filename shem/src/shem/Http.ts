@@ -14,8 +14,8 @@
  * request with `Prefer: respond-async` to a method that does not stream is
  * fire and forget: answered 202 once its invocation is kept by its actor's
  * provider (`trigger`), not when it ends; with a `Trigger-At` header (an
- * RFC 3339 date-time, `parseRfc3339`; anything else is 400 before the
- * actor or method is looked up), at that time. Such a 202 carries
+ * RFC 3339 date-time, `parseRfc3339`; on any POST, anything else is
+ * 400 before the path is even read), at that time. Such a 202 carries
  * `Preference-Applied: respond-async`, and, for a `Trigger-At`, a
  * `Trigger-At` header with the time kept (`toISOString`). The rest of the
  * client API:
@@ -74,14 +74,20 @@ const json = (status: number, body: unknown) =>
 const accepted = (at: Date | undefined) => new Response("null", {
   status: 202, headers: { "content-type": "application/json", "preference-applied": "respond-async", ...(at !== undefined ? { "trigger-at": at.toISOString() } : {}) }
 })
+/** 0000-01-01T00:00:00Z and 9999-12-31T23:59:59.999Z: the instants RFC 3339 (four-digit years) can write in UTC. */
+const FIRST_INSTANT = -62167219200000
+const LAST_INSTANT = 253402300799999
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/
 /**
  * An RFC 3339 date-time (`Trigger-At`'s grammar), or `undefined` for any other
  * text: `T`, `t` or a space between date and time, seconds required, an
  * optional fraction (read to the millisecond), and `Z`, `z` or a `±hh:mm`
  * offset; the date must be real (no February 30th; no leap second, which a
- * `Date` cannot hold). `new Date(text)` accepts far more (`"1"`,
- * `"Dec 24 2026"`), which no server should read as a time.
+ * `Date` cannot hold), and its instant within 0000-01-01T00:00:00Z to
+ * 9999-12-31T23:59:59.999Z, so its `toISOString` (the echo a 202 carries)
+ * has a four-digit year and parses again (`9999-12-31T23:59:59-23:59` is
+ * in year 10000, so `undefined`). `new Date(text)` accepts far more
+ * (`"1"`, `"Dec 24 2026"`), which no server should read as a time.
  *
  *     Http.parseRfc3339("2026-12-24T09:00:00Z")      // a Date
  *     Http.parseRfc3339("2026-12-24 10:00:00.5+01:00") // a Date
@@ -100,7 +106,9 @@ export const parseRfc3339 = (text: string): Date | undefined => {
   t.setUTCFullYear(y, mo - 1, d)
   t.setUTCHours(h, mi, sec, ms)
   const out = new Date(t.getTime() - offset * 60_000)
-  return Number.isNaN(out.getTime()) ? undefined : out
+  const ms0 = out.getTime()
+  // (an instant outside four-digit years has no RFC 3339 form: its echo, `+010000-...`, would parse as none)
+  return Number.isNaN(ms0) || ms0 < FIRST_INSTANT || ms0 > LAST_INSTANT ? undefined : out
 }
 const encode = toJson
 import { fromJson, toJson } from "./internal/json.js"
@@ -141,6 +149,12 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
     }
     return async (request: Request): Promise<Response> => {
       if (request.method !== "POST") return json(405, { error: "use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>" })
+      // (`Trigger-At`, an RFC 3339 date-time (`parseRfc3339`, strictly: `new Date` read "1" as a time): on every POST, one
+      // that is none is refused, 400, before anything else, the path included, so every route answers it alike, as every
+      // Shem server orders it; a good one is read on a function's route and an actor method's, and ignored elsewhere)
+      const atHeader = request.headers.get("trigger-at")
+      const atGiven = atHeader === null ? undefined : parseRfc3339(atHeader)
+      if (atHeader !== null && atGiven === undefined) return json(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
       let parts: Array<string>
       try { parts = new URL(request.url).pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length >= 3 && parts.length <= 5) parts[1] = keyOfSegment(parts[1]!) } catch { return json(400, { error: "the path is not URI-encoded" }) }
       // ---- POST /<actor>: create an actor of the type, its argument the constructor's; answers its key
@@ -164,12 +178,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       /** A submitted invocation re-attached by its receipt's handle: its call. */
       let attach: (() => Promise<unknown | Response>) | undefined
       let name: string
-      // (a call triggered at a time: `Trigger-At`, an RFC 3339 date-time (`parseRfc3339`, strictly: `new Date` read "1"
-      // as a time), on a function's route or an actor method's; one that is none is refused, 400, before the actor,
-      // method or function is looked up, as every Shem server orders it)
-      const atHeader = (parts.length === 2 && parts[0] === "fn") || parts.length === 3 ? request.headers.get("trigger-at") : null
-      const at = atHeader === null ? undefined : parseRfc3339(atHeader)
-      if (atHeader !== null && at === undefined) return json(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
+      // (a call triggered at a time: `Trigger-At` read on a function's route or an actor method's)
+      const at = (parts.length === 2 && parts[0] === "fn") || parts.length === 3 ? atGiven : undefined
       if (parts.length === 2 && parts[0] === "fn") {
         const svc = Object.hasOwn(Object.fromEntries(fns), parts[1]!) ? fns.get(parts[1]!) : undefined
         if (!svc) return json(404, { error: "no such function" })

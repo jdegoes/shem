@@ -3,11 +3,12 @@
 // watchdog alarm while every reconnect is refused), is kept in the object's storage with the end itself, so a caller
 // reconnecting more than a minute later, or after a second eviction between the end and the reconnect, hears the real
 // end. A caller that cannot reach its object for 40 tries (about three minutes) hears interruption (409), as a caller
-// of an actor that cannot be reached does on Golem, and does not wait for ever. (The end was held a minute in the
+// of an actor that cannot be reached does on Golem, and does not wait for ever; the call is not told to stop: it goes
+// on to its end, as on memory, SQLite and Cluster, its end kept until collected. (The end was held a minute in the
 // object's memory only: a reconnect after the minute, or after a second eviction, heard interruption although the call
-// had succeeded.)
+// had succeeded; a caller that gave up stopped the call.)
 //
-// The three checks run at once (the last takes about three minutes). Each prints `ok - <name>` or `not ok - <name>`;
+// The three checks run at once (the last takes about four and a half minutes). Each prints `ok - <name>` or `not ok - <name>`;
 // any failure exits non-zero.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -79,9 +80,9 @@ const post = async (path, body = "", ms = 10000) => {
 const runs = async (id) => JSON.parse((await post("/runs")).text).filter((r) => r.id === id)
 /** A call of `id` whose function object is evicted 300 ms in, every reconnect refused for `refuse` ms; `between` runs
  *  while it waits. Its answer, and how long it took. */
-const cutOff = async (id, refuse, between = async () => {}) => {
+const cutOff = async (id, refuse, between = async () => {}, millis = 800) => {
   const t0 = Date.now()
-  const answer = post("/fn/slowrb", JSON.stringify({ id, millis: 800 }), 400000)
+  const answer = post("/fn/slowrb", JSON.stringify({ id, millis }), 400000)
   await sleep(300)
   assert.equal((await post(`/refuse/${id}/${refuse}`)).text, "refused")
   assert.equal((await post(`/evictfn/${id}`)).text, "evicted")
@@ -115,10 +116,14 @@ try {
       assert.ok(took >= 20000, `it reconnected after ${took} ms, before the second eviction`)
       assert.equal((await runs("twice")).length, 2, "the call ran a third time")
     }],
-    ["RB-CF3 a caller that cannot reach its object for 40 tries (about three minutes) hears interruption, as on Golem, and waits no longer", async () => {
-      const { got, took } = await cutOff("never", 3_600_000)
+    ["RB-CF3 a caller that cannot reach its object for 40 tries (about three minutes) hears interruption, as on Golem, and waits no longer; the call is not stopped: it goes on to its end", async () => {
+      // (the call takes four minutes: run again by the alarm ten seconds in, it is still running when its caller gives up)
+      const { got, took } = await cutOff("never", 3_600_000, async () => {}, 240_000)
       assert.deepEqual(got, { status: 409, text: '{"interrupted":true}' })
-      assert.ok(took >= 120000 && took < 300000, `it gave up after ${took} ms`)
+      assert.ok(took >= 120000 && took < 240000, `it gave up after ${took} ms`)
+      assert.deepEqual((await runs("never")).map((r) => r.done), [false, false], "the call run again is not still under way when its caller gives up")
+      await sleep(Math.max(0, 265_000 - took))
+      assert.deepEqual((await runs("never")).map((r) => r.done), [false, true], "the call was stopped, or ran a third time")
     }]
   ]
   await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))

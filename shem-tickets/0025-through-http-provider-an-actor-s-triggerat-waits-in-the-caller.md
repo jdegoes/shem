@@ -144,3 +144,16 @@ server.
   function's route and an actor method's; four spellings of a time 202
   with both headers; respond-async alone 202 without `Trigger-At`; an
   unknown method, actor type or function with `Trigger-At: soon` 400).
+
+- 2026-12-11: Golem's router follows the rule every server now follows
+  (the core's F12, b53b5e9): on any POST, a `Trigger-At` that is not an
+  RFC 3339 date-time (now also one outside the years 0000 to 9999) is
+  400 first, before the path is decoded or anything is looked up,
+  whatever the path; a valid one is read only on
+  `POST /<actor>/<key>/<method>` and `POST /fn/<name>` and ignored
+  elsewhere, and a creation with one still creates. Before, the router
+  checked it only on three-segment paths and functions, so `/nosuch`, a
+  receipts route or an over-long path with `Trigger-At: soon` was 404.
+  `router-trigger-at-protocol` in `scripts/http-trigger-at.mjs` now
+  checks those three paths and a creation, with a bad and an
+  out-of-range time (400) and a valid one (answered as without it).

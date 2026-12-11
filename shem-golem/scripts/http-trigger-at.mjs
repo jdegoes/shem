@@ -166,9 +166,21 @@ await check("router-trigger-at-protocol", async () => {
     const r = await postH(path, body, respondAsync)
     assert.deepEqual([r.status, r.applied, r.at], [202, "respond-async", null], `${name}, respond-async alone: ${r.text}`)
   }
-  // (a Trigger-At that is no time is refused before the actor type, the method or the function is looked up)
-  for (const path of [`/marker/${encodeURIComponent("arg:")}/nosuch`, `/nosuch${run}/k/m`, `/fn/nosuch${run}`])
-    assert.equal((await postH(path, "{}", { ...respondAsync, "trigger-at": "soon" })).status, 400, `${path} with Trigger-At: soon`)
+  // (on any POST, a Trigger-At that is no time, or an instant outside years 0000 to 9999, is refused first, whatever the
+  // path: before the actor type, the method or the function is looked up, and on routes that do not read it)
+  const receipts = `/marker/${encodeURIComponent("arg:")}/mark/receipts`, tooLong = `/a${run}/b/c/d/e/f`
+  for (const path of [`/marker/${encodeURIComponent("arg:")}/nosuch`, `/nosuch${run}/k/m`, `/fn/nosuch${run}`, "/nosuch", receipts, tooLong, "/marker"])
+    for (const bad of ["soon", "10000-01-01T00:00:00Z"])
+      assert.equal((await postH(path, "{}", { ...respondAsync, "trigger-at": bad })).status, 400, `${path} with Trigger-At: ${bad}`)
+  // (a valid one is ignored on every route but an actor's method and a function: answered as without it, and a
+  // creation still creates)
+  const valid = { "trigger-at": new Date(Date.now() + 60000).toISOString() }
+  for (const [path, body] of [["/nosuch", "{}"], [tooLong, "{}"], [receipts, JSON.stringify({ run: `${run}-receipt`, n: 1 })], ["/marker", ""]]) {
+    const plain = await postH(path, body, {}), timed = await postH(path, body, valid)
+    assert.deepEqual([timed.status, timed.at], [plain.status, null], `${path} with a valid Trigger-At: ${timed.status} ${timed.text}; without: ${plain.status} ${plain.text}`)
+  }
+  const created = await postH("/marker", "", valid)
+  assert.ok(created.status === 200 && created.text.includes("create:"), `a creation with a valid Trigger-At: ${created.status} ${created.text}`)
   assert.deepEqual(log(`${run}-bad`), [])
 })
 process.exit(failed ? 1 : 0)

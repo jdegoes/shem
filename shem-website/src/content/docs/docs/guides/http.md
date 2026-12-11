@@ -96,9 +96,13 @@ decode, a body for a method that takes no argument, or a `Trigger-At`
 that is not an RFC 3339 date-time or is sent to a method or function
 that streams or receives.
 
-A bad `Trigger-At` is 400 before anything else is looked up: a request
-naming no actor, method or function with one gets 400, not 404. Every
-Shem server checks in this order.
+The order is fixed, and every Shem server keeps it: a request that is
+not a `POST` is 405; then, on any `POST`, a `Trigger-At` header that is
+not an RFC 3339 date-time is 400, before the path is read or anything
+is looked up, whatever the path (`POST /nosuch` with `Trigger-At: soon`
+is 400, not 404). A valid `Trigger-At` is read only on
+`POST /<actor>/<key>/<method>` and `POST /fn/<name>`, and ignored on
+every other route.
 
 A 202 answering `Prefer: respond-async` carries
 `Preference-Applied: respond-async`, and, when the request had
@@ -159,8 +163,11 @@ kept as `Fn.client(F).triggerAt` keeps it.
 
 `Trigger-At` is an RFC 3339 date-time, read strictly: a date, `T`, `t`
 or a space, a time with seconds and an optional fraction, then `Z`, `z`
-or a `±hh:mm` offset, on a real date (no leap second). `1`,
-`Dec 24 2026` and `2026-12-24T09:00Z` are 400. `Http.parseRfc3339`
+or a `±hh:mm` offset, on a real date (no leap second), whose instant
+lies from 0000-01-01T00:00:00Z to 9999-12-31T23:59:59.999Z, so the
+202's echo always has a four-digit year and parses again. `1`,
+`Dec 24 2026`, `2026-12-24T09:00Z` and `9999-12-31T23:59:59-23:59`
+(year 10000 in UTC) are 400. `Http.parseRfc3339`
 is the parser, for any server to use:
 
 ```ts
@@ -210,6 +217,15 @@ call now. It reaches actors behind
 `Http.handler`, an Effect Cluster runner, the Cloudflare Worker, or the
 Golem app's router. All of them serve creation, receipts and methods
 that receive, and functions at `/fn/<name>`.
+
+`Http.provider` sets no deadline of its own, as no other provider does.
+Bound a wait with `Effect.timeout`: interrupting it aborts the request,
+and a `trigger` the server had not yet answered may or may not have
+been kept:
+
+```ts
+yield* c.add.triggerAt(at, { by: 1 }).pipe(Effect.timeout("10 seconds"))
+```
 
 Options: `fetch` (the transport) and `headers`, fixed or computed from
 each request's body (for a body that streams, from its first line).

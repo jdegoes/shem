@@ -51,13 +51,15 @@ Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
 
 Each actor agent type runs under a least-privilege card derived from the
 whole application (`src/cards.ts`): it may read `GOLEM_AGENT_ID` and its
-own metadata (restoring an agent from its snapshot reads both: without
-self-view every load of a snapshot is denied, so a recovery or an
-automatic update replayed the whole history instead), invoke
+own metadata (restoring an agent from its snapshot with `Snapshot.ref`
+reads both, as the effect-golem README says), invoke
 `deliver` on exactly the actor types it requests, creates or is requested
 by (and itself, for timers), invoke the function worker only if it calls
-functions, and push to inboxes only if it streams. One actor cannot know
-who will call it, but the application can: its callers are the
+functions, push to inboxes only if it streams, finish any inbox, invoke
+the reaper (`reap`, for an agent that holds no actor), and invoke the
+settler (`settle`, to complete an earlier revision's router's promise).
+One actor cannot know who will call it, but the application can: its
+callers are the
 implementations that request or create it. A handler's trigger
 (`trigger.<call>(…)`) names a declared call, so it is among the
 permissions; a call triggered through the foundation (`Core`'s
@@ -258,32 +260,90 @@ The router sends each invocation itself, as `Http.handler` does
   agent made by an earlier revision (Golem keeps an agent on the
   revision it was made with).
 - The router moves an actor's agent made by an earlier revision to the
-  current one before addressing it, through the REST API (`cleanup`), and
-  waits for the update: such an agent completes a router's promise and
-  hung once that request's caller had gone (from before ticket 26), and
-  left a receipt interrupted by its attach without an end (from before
-  ticket 20). An agent not running is updated by snapshot (`manual`: the
-  earlier revision saves its state, this one loads it; an automatic update
-  could not load the snapshot of an agent made under cards without
-  self-view, and the whole history does not replay alike on new code). A
-  running agent is interrupted; one stuck in `complete_promise` (a host
-  call that never returns) is reverted to just before that call,
-  interrupted again, updated automatically and resumed, so its invocation
-  goes on from there on the current revision and sends its end to the
-  inbox; one not stuck is resumed and updated once its invocation ends.
-  An earlier revision's caller addresses are read as theirs: an inbox
-  `http-` (a router's) gets its end by the inbox, an `rc-` (a record's
-  keeper) its interrupted end. `scripts/old-agents.mjs` checks it:
-  `test.sh` deploys the provider from before tickets 20 and 26
-  (`scripts/old-revision/shem-golem.ts`, with its cards), makes agents on
-  it (one hung as it hung then, one idle, a receipt, another component's
-  actor), deploys the current code, and checks that the hung one answers
+  current one before addressing it, and answers 503 if it cannot: a
+  request is never sent to an agent left on an earlier revision. Such an
+  agent completes a router's promise and hung once that request's caller
+  had gone (from before ticket 26), and left a receipt interrupted by its
+  attach without an end (from before ticket 20). This is decision 409's
+  backstop; a deploy step that moves every agent is ticket 13's. The
+  router asks the agent's `ShemMover`, a durable helper (one per agent):
+  Golem runs its invocations one at a time, so concurrent requests wait
+  for one move, and a router whose caller goes mid-move leaves the move
+  to finish. Through the REST API (`cleanup`), each call bounded to 10 s
+  and checked, the mover:
+  - updates an agent not running by snapshot (`manual`: the earlier
+    revision saves its state, this one loads it). An automatic update of
+    such an agent made under the earlier cards was refused its snapshot
+    (`permission-denied`, observed on Golem 1.6.1; likely, not confirmed
+    in Golem's source, because that card has no self-view, which
+    restoring with `Snapshot.ref` needs), and then replayed the whole
+    history, which diverged on the new code;
+  - interrupts a running (or interrupted) agent and reads its oplog. The
+    agent is stuck when the last entry of its history (outside regions a
+    `Revert` dropped or a `Jump` skipped, and not a control entry such as
+    an interruption, a pending invocation or a log) is the `Start` of a
+    `complete_promise`, closed by neither an `End` nor a `Cancelled`. It
+    checks that the oplog has not grown since, reverts the agent to just
+    before that start (dropping only it and control entries; Golem keeps
+    an invocation not yet processed pending), interrupts it again (a
+    revert resumes it), asks for an automatic update and resumes it. Golem
+    then loads the agent's snapshot (observed: the update is recorded as
+    snapshot-assisted, which `old-agent-hung-recovers` checks; why this
+    automatic update loads it and an idle agent's does not is not
+    established) and replays the stuck invocation's history after
+    it on the new code, which must make the same host calls as the old up
+    to that `complete_promise` (`deliver`'s clock reads), and the
+    invocation goes on on the new code, which sends its end to the inbox.
+    One with a `Revert` or `Jump` after that start is not reverted
+    (reverting it would undo them);
+  - resumes a running agent that is not stuck and updates it by snapshot
+    once its invocation ends;
+  - waits up to 40 s for the update's outcome; any failure ends the move
+    with its reason (an agent it interrupted is resumed first), and the
+    router answers 503 with it.
+
+  Without `cleanup`, an agent not running is updated by snapshot through
+  Golem's host API, and a running one is refused (503). For an actor type
+  of another component, the router reads that component's revision with
+  one bounded REST GET per request: a router is a new ephemeral agent for
+  each request, and Golem's host API gives no other component's latest
+  revision. The first request to an old agent after a deploy waits for
+  the move (a few seconds; on a revision Golem has not yet started, up to
+  about 50 s observed, and Golem once held the first request after a
+  deploy about 60 s before any router got it) and interrupts a running
+  invocation; Golem cuts any router request off at 60 s (502), and the
+  move goes on. A router an
+  earlier revision began (it awaits its promise) still hears its call's
+  end after the actor is moved: the new code hands it to the inbox and
+  has a `ShemSettler` complete the promise (`settle`), only while that
+  router's agent is running or suspended, so an actor never waits in
+  `complete_promise`. The settler is durable, one per promise (its id the
+  promise's hash), so not a phantom (an ephemeral agent always is): Golem
+  matches a card's type pattern (`ShemSettler(*)`) only to a name that
+  ends with the constructor's arguments, never a phantom's `…()[uuid]`
+  (golem-common's `AgentOwnerLeafPattern`; a trigger to a phantom was
+  denied). An earlier revision's caller addresses are read as
+  theirs: an inbox `http-` (a router's) gets its end by the inbox, an
+  `rc-` (a record's keeper) its interrupted end.
+  `scripts/old-agents.mjs` checks it: `test.sh` deploys the provider from
+  before tickets 20 and 26 (`scripts/old-revision/shem-golem.ts`, with its
+  cards), makes agents on it, builds the current code, starts a 50 s call
+  through the old router, deploys, and moves that call's actor at once;
+  at the end it checks that a hung agent answers, updated by snapshot
   (`old-agent-hung-recovers`), that a call left by its caller no longer
-  hangs the idle one (`old-agent-caller-gone-then-end`), that a
-  re-attached receipt ends interrupted (`old-receipt-reattach-interrupted`)
-  and that the other component's agent is moved
-  (`old-agent-other-component`). Each failed before: the agents stayed on
-  the earlier revision.
+  hangs an idle one (`old-agent-caller-gone-then-end`), that a
+  re-attached receipt ends interrupted (`old-receipt-reattach-interrupted`),
+  that another component's agent is moved (`old-agent-other-component`),
+  that twelve requests to a hung agent (four at once, eight more every
+  250 ms) all answer after one revert and one update, none failed
+  (`old-agent-concurrent-move`), that an agent a dead router left
+  interrupted, then a request whose caller goes mid-move, leave it moved
+  and idle (`old-agent-router-gone-mid-move`), that an agent that cannot
+  be moved
+  is answered 503 (`old-agent-unmovable-503`), and that the old router's
+  call ends after its actor was moved (`old-router-end-after-move`;
+  tried once more, with an old revision deployed again, if the move came
+  after that call's end because Golem held the first request).
 - A caller that goes away interrupts the invocation: a dropped stream at
   once; a request awaiting its answer ends the router's invocation
   without a finalizer, so each poll tells the inbox the caller is there,
@@ -347,10 +407,14 @@ The router sends each invocation itself, as `Http.handler` does
   method's (`POST /shem/<actor>/<key>/<method>`) as a scheduled `deliver`
   of its agent (ticket 25). Each runs with the `Idempotency-Key`; a time
   that is none (`1`, `Dec 24 2026`, `2026-02-30T00:00:00Z`), an argument
-  that does not decode, or one that streams or receives is 400; a time
-  that is none is refused before the actor type, the method or the
-  function is looked up, as `Http.handler` refuses it. (The router has
-  its own parser for now; it is to use the one `shem` shares.)
+  that does not decode, or one that streams or receives is 400. On any
+  POST, a time that is none (or outside the years 0000 to 9999) is 400
+  first, before the path is decoded or anything is looked up, whatever
+  the path; a valid one is read only on those two routes and ignored on
+  every other (a creation with one still creates), as every server has
+  it. The router reads
+  it with `shem`'s shared parser (`Http.parseRfc3339`), as every server
+  does.
   `scripts/http-trigger-at.mjs` checks them
   (`router-fn-trigger-at` and `router-actor-trigger-at-provider`, each
   through `Http.provider` from a process that then ends;
@@ -358,10 +422,12 @@ The router sends each invocation itself, as `Http.handler` does
   its time; `router-fn-trigger-at-routes` and
   `router-actor-trigger-at-routes`, the refusals and respond-async
   alone; `router-trigger-at-protocol`, the 202's headers, the strict
-  times and the order of checks). Before, the router read neither header:
+  times and the order of checks, also on `/nosuch`, a receipts route, an
+  over-long path and a creation). Before, the router read neither header:
   it ran each call at once and answered at its end; then it took any time
   `new Date` reads, sent no `Preference-Applied`, and answered 404 for an
-  unknown method with `Trigger-At: soon`.
+  unknown method with `Trigger-At: soon`, and then for `/nosuch`, a
+  receipts route or an over-long path with it.
 
 ## Deleting helper agents
 
@@ -433,7 +499,8 @@ and another component's actor type).
   `counter` and `Counter`, `my-x` and `myX`, and `abc`, `ABC` and `a-b-c`
   are each one name. `host` refuses them in one component, and refuses an
   actor type whose agent name is a helper agent's (`call`, `function`,
-  `inbox`, `function-input`, `reaper`, `http`; `other-call` under
+  `inbox`, `function-input`, `reaper`, `mover`, `settler`, `http`;
+  `other-call` under
   `scope: "other"`).
   The router answers 404 for a name it does not serve whose agent name is
   a hosted type's or a helper's. `scripts/names-check.ts` checks these

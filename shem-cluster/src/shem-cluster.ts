@@ -183,6 +183,34 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     return f
   }
   const defect = (message: string) => { run(Effect.logError(message)) }
+  /**
+   * One run of a function call at a time, heard by its receiver (ticket 27). A call whose runner ends mid-run runs again
+   * elsewhere, and a run again need not answer the same (an LLM's stream does not): each run is numbered (`~fnrun/`, the
+   * entity's count of runs, kept in the shared store) and its answers carry `#<run>#<n>` in their ids, so the message
+   * storage keeps each run's apart. The receiver (an actor, or a caller's record) passes on the first run it hears of a
+   * call (`~run/`, by the call's entity, read from the id: gone at the run's end, or when its caller interrupts it); one of an earlier run is dropped (a lost run's answer arriving late); one of a later run means
+   * the run it was hearing is lost and another has begun: the receiver hears interruption instead, once, and the call
+   * goes on, its answers no longer heard. (Before, a run again answered under the same ids, so the storage dropped as
+   * many of its elements as the first run had delivered and passed the rest: two runs spliced into one answer.)
+   * An id without a run (an older runner's) passes as before. `undefined`: drop it.
+   */
+  const admitRun = (id: string, w: Wire): Wire | undefined => {
+    const tag = /#r(\d+)#\d+$/.exec(id)
+    if (tag === null || (w.t !== "element" && w.t !== "end") || !w.toCaller) return w
+    const run = Number(tag[1])
+    const key = `~run/${id.slice(0, tag.index)}`
+    const heard = store.load(key)
+    const forget = () => { if (store.remove) store.remove(key); else store.save(key, "0") }
+    if (heard === undefined || heard === "0") {
+      if (w.t === "element") store.save(key, String(run))
+      return w
+    }
+    const was = Number(heard)
+    if (run < was) return undefined
+    if (run === was) { if (w.t === "end") forget(); return w }
+    forget()
+    return { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true } as Wire
+  }
   const hosted = new Map<string, { impl: ActorImpl<any, any, any, any>; functions: ReadonlyMap<string, FunctionService> }>()
   const registered = new Map<string, FunctionService>()
   const core = new Map<string, FunctionService>([[Timer.Sleep.name, { definition: Timer.Sleep as unknown as Definition<Signature>, call: (a: unknown) => Effect.sleep((a as { millis: number }).millis) }]])
@@ -341,7 +369,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     return {
       Complete: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
         if (gone || head.end !== undefined || head.seen.includes(payload.id)) return
-        const w = JSON.parse(payload.wire) as Wire
+        // (one run of a function call at a time: ticket 27)
+        const w = admitRun(payload.id, JSON.parse(payload.wire) as Wire)
+        if (w === undefined) return
         if (w.t !== "element" && w.t !== "end") return
         const seen = [...head.seen, payload.id].slice(-SEEN)
         if (head.left) {
@@ -397,12 +427,15 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     let fiber: Fiber.Fiber<void> | undefined
     let started = false
     let interrupted = false
-    // what it answers carries ids of its own: a call run again answers under the same ids, and what was
-    // already delivered is not delivered twice
-    let n = 0
+    // what it answers carries ids of its own, numbered by run (a call run again after its runner ended is another run,
+    // its answers kept apart from the first's, and its receiver hears one run only: `admitRun`, ticket 27)
     const begin = (wire: Extract<Wire, { t: "call" }>, f: FunctionService | undefined, told: (w: Wire) => void = () => {}): Fiber.Fiber<void> => {
       started = true
-      const f0 = run(executeCall(f, wire, (w) => Effect.sync(() => { told(w); dispatch({ id: `${address.entityId}#${++n}`, to: wire.replyTo, wire: w }, address.entityId) }), defect, input))
+      const runs = `~fnrun/${address.entityId}`
+      const r = Number(store.load(runs) ?? "0") + 1
+      store.save(runs, String(r))
+      let n = 0
+      const f0 = run(executeCall(f, wire, (w) => Effect.sync(() => { told(w); if (w.t === "end" && store.remove) store.remove(runs); dispatch({ id: `${address.entityId}#r${r}#${++n}`, to: wire.replyTo, wire: w }, address.entityId) }), defect, input))
       fiber = f0
       return f0
     }
@@ -441,7 +474,12 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       Input: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
         const w = JSON.parse(payload.wire) as Wire
         if (w.t === "element") input.offer(w.value)
-        if (w.t === "end") { interrupted = true; if (fiber) run(Fiber.interrupt(fiber)) }
+        if (w.t === "end") {
+          interrupted = true
+          if (fiber) run(Fiber.interrupt(fiber))
+          // (its caller interrupted it: no run of it goes on, and its receiver hears no more; ticket 27's marks go)
+          if (store.remove) { store.remove(`~fnrun/${address.entityId}`); store.remove(`~run/${address.entityId}`) }
+        }
       })
     } as never
   }) as never, { maxIdleTime: "1 minute" })
@@ -510,7 +548,16 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         /** `timer`: a timer's copy, applied once (`fireOnce`): `apply` says whether to apply it, and keeps the mark. */
         // (`wake`: no wire, only the restore, so a stored actor sends again what its outbox holds; one running, or never
         // stored, has nothing to send again)
-        const deliver = (did: string, json: string, timer?: { readonly id: string; readonly by: "F" | "L"; readonly at: number }, wake = false): Effect.Effect<void> => Effect.suspend(() => {
+        const deliver = (did: string, json0: string, timer?: { readonly id: string; readonly by: "F" | "L"; readonly at: number }, wake = false): Effect.Effect<void> => Effect.suspend(() => {
+          // (one run of each function call it made at a time: an answer of a lost run is dropped, a later run's is heard
+          // as interruption, ticket 27)
+          let json = json0
+          if (!wake && did.includes("#r")) {
+            const parsed = JSON.parse(json0) as Wire
+            const admitted = admitRun(did, parsed)
+            if (admitted === undefined) return Effect.void
+            if (admitted !== parsed) json = JSON.stringify(admitted)
+          }
           const commit = turn(did, json, timer, wake)
           if (commit === undefined) return Effect.void
           // (over a store that cannot list its ids, hosting the type cannot find an actor whose outbox holds sends, so a

@@ -1000,10 +1000,14 @@ Every 202 answering `Prefer: respond-async` carries
 `Date.prototype.toISOString()` prints it. `Trigger-At` is read strictly
 as an RFC 3339 date-time: `T`, `t` or a space between date and time,
 seconds required, an optional fraction, and `Z`, `z` or a `±hh:mm`
-offset, on a real date (no leap second); anything else (`1`,
-`Dec 24 2026`, `2026-12-24T09:00Z`) is 400, before the actor, method or
-function is looked up. `Http.parseRfc3339(text)` is that parser, a `Date`
-or `undefined`, for any server to share.
+offset, on a real date (no leap second), whose instant lies from
+0000-01-01T00:00:00Z to 9999-12-31T23:59:59.999Z (so the echo always has
+a four-digit year). Anything else (`1`, `Dec 24 2026`, `2026-12-24T09:00Z`,
+`9999-12-31T23:59:59-23:59`) is 400 on any `POST`, before the path is
+read or anything is looked up (only a method that is not `POST`, 405,
+comes first); a valid one is read only on a method's and a function's
+route, and ignored elsewhere. `Http.parseRfc3339(text)` is that parser, a
+`Date` or `undefined`, for any server to share.
 
 `Http.provider`'s `trigger` and `triggerAt` send these headers and return
 once the server answers that 202, so a call through it is kept by the
@@ -1017,6 +1021,15 @@ an actor's call is a timer in its actor's object, a function's is kept
 in a function object with its alarm), or the Golem router (a Golem
 scheduled invocation: of the actor's agent for a method, of a new worker
 agent for a function).
+
+`Http.provider` sets no deadline of its own, as no other provider does:
+a `trigger` waits as long as the server takes to answer. Bound the wait
+with `Effect.timeout`; interrupting the wait aborts its request, and a
+call the server had not yet answered for may or may not have been kept:
+
+```ts
+yield* c.add.triggerAt(at, { by: 1 }).pipe(Effect.timeout("10 seconds"))
+```
 
 ```ts
 Http.parseRfc3339("2026-12-24 10:00:00.5+01:00")   // 2026-12-24T09:00:00.500Z

@@ -167,14 +167,27 @@ try {
       await sleep(11000)
       assert.equal((await runs(mf)).filter((r) => r.id === "evicted").length, 2, "a finished call ran again")
     })
-    await check("T23-CF6 a stream evicted mid-call: its caller hears each element once, then the real end of the call run again", async () => {
+    await check("T23-CF6 a stream evicted after an element: its caller hears that run's elements, each once, then interruption (the run it heard was lost; another need not be the same), and the call runs again to its end", async () => {
       const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "drip", n: 4, millis: 250 }))
       await sleep(650)
       assert.equal((await post(mf, "/evictfn/drip")).text, "evicted")
-      assert.deepEqual(await answer, { status: 200, text: '{"element":1}\n{"element":2}\n{"element":3}\n{"element":4}\n{"result":"done"}\n' })
+      const got = await answer
+      assert.equal(got.status, 200)
+      const lines = got.text.trim().split("\n")
+      assert.equal(lines.at(-1), '{"interrupted":true}', got.text)
+      assert.deepEqual(lines.slice(0, -1), lines.slice(0, -1).map((_, i) => `{"element":${i + 1}}`), `not one run's elements, each once: ${got.text}`)
+      assert.ok(lines.length >= 2 && lines.length <= 4, got.text)
+      await sleep(1500)
       const seen = (await runs(mf)).filter((r) => r.id === "drip")
       assert.equal(seen.length, 2, `not cut off mid-stream and run again: ${JSON.stringify(seen)}`)
       assert.ok(seen[0].sent >= 1 && seen[0].sent < 4 && seen[1].sent === 4, JSON.stringify(seen))
+    })
+    await check("T23-CF7 a stream evicted before its first element: its caller hears the run again in full, each element once, then its end", async () => {
+      const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "early", n: 3, millis: 400 }))
+      await sleep(150)
+      assert.equal((await post(mf, "/evictfn/early")).text, "evicted")
+      assert.deepEqual(await answer, { status: 200, text: '{"element":1}\n{"element":2}\n{"element":3}\n{"result":"done"}\n' })
+      assert.equal((await runs(mf)).filter((r) => r.id === "early").length, 2, "not cut off and run again")
     })
     await check("T21-CF1 through Http.provider, a function's triggerAt is kept by the Worker: run once, with its key, at its time, its caller gone", async () => {
       const c = caller(mf)

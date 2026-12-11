@@ -97,10 +97,10 @@ answered 500 with its error until it builds. Only `/fn/` routes wait for
 it: actor routes and `/call` need no function (an actor's function calls
 run in function objects, which build the Layer themselves), so they are
 served at once, even while a Layer never finishes building. A `/fn/`
-request waits with no bound of the Worker's, as memory's program waits
-on such a Layer, until its caller goes away; where nothing is left to
-run, the runtime ends it itself ("The script will never generate a
-response") (`test/ticket22-startup.mjs`).
+request waits for it at most 30 seconds (`FUNCTIONS_WAIT`), then is
+answered 503 with `Retry-After: 5`, so no caller waits for ever
+(`Http.provider`'s trigger waits for its 202, and reports the 503 as a
+defect); the build goes on (`test/ticket22-startup.mjs`).
 
 `POST /call` takes `{ actor, key, method, argument }`: the key is the
 actor id's key (`arg:<argument as JSON>`, respelled canonically), the
@@ -134,23 +134,32 @@ its key), its answers streamed back (`/fncall`), what its caller sends
 it and its interruption sent there (`/fn`). A caller whose function
 object is evicted mid-call reconnects (`/fnattach`, backing off for up to
 about three minutes while the object is away): the call kept there runs
-again from its start, with its key and what was sent it, and the caller,
-skipping the elements it already had, hears its real end, as a receipt
-re-attached would. So does the caller of an actor's method whose object
-is evicted mid-call (`/reattach`): the actor restored from its snapshot
+again from its start, with its key and what was sent it, and the caller
+hears its real end, as a receipt re-attached would. The object names
+each run (`{"run": id}`) and numbers its elements (`n`), and replays the
+run under way to a caller that attaches; the Worker passes on exactly
+one run's elements, each once, then that run's end, and where it cannot
+(the run it had elements from was lost and another ran, or it missed an
+element while away) its caller hears interruption, never two runs
+spliced or a stream with a hole (`test/reconnect-streams.mjs`). The
+caller of an actor's method whose object is evicted mid-call is
+reconnected too (`/reattach`): the actor restored from its snapshot
 goes on with the invocation, and what it answers reaches the caller; an
 attach to a receipt cut off is attached again. An end answered while no
 caller is connected is not lost: the end of every call or invocation a
 caller waits on over a request is kept in its object's storage
 (`cend:<handle>`), written with the end itself (an actor's snapshot, a
-function object's forgetting the call), for 15 minutes, then collected by
-the object's alarm. A caller stops reconnecting after 40 tries or 10
+function object's forgetting the call), until the Worker has read it
+(`/ackend`) or for 15 minutes, then collected by the object's alarm,
+which reads only the due expiry marks (`cexp:<due>:<handle>`, sorted by
+time). A caller stops reconnecting after 40 tries or 10
 minutes, whichever comes first, so no reconnect outlives the end it
 reads, even across further evictions. A caller that cannot reach its
-object in that time hears interruption (409 over HTTP) and the call is
-told to stop, as a caller of an actor Golem cannot reach hears
-interruption (`test/ticket23-functions.mjs`'s CF5 and CF6,
-`test/evicted-mid-call.mjs`, `test/reconnect-bounds.mjs`).
+object in that time hears interruption (409 over HTTP), as a caller of
+an actor Golem cannot reach does; the call is not told to stop: it goes
+on to its end (`test/ticket23-functions.mjs`'s CF5 and CF6,
+`test/evicted-mid-call.mjs`, `test/reconnect-bounds.mjs`,
+`test/reconnect-streams.mjs`).
 With `Prefer: respond-async`
 and `Trigger-At` (alone, now), the call goes to a function object that
 keeps it in its storage with its alarm (`/fntrigger`) and is answered 202,
@@ -216,4 +225,7 @@ checks that a missing remote function, a Layer that fails, one that dies
 and one dying with its own error naming the global scope stop the Worker
 starting with memory's error, that an asynchronous Layer's error answers
 `/fn/` routes while actor routes and `/call` are served, and that a Layer
-that never finishes leaves actor routes served.
+that never finishes leaves actor routes served and answers `/fn/` 503
+after 30 seconds. `test/reconnect-streams.mjs` checks that a streaming
+caller reconnecting after an eviction hears one run's elements, each
+once, or interruption, and that an end its caller took is not kept.

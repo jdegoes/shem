@@ -10,8 +10,9 @@
  * creates or is requested by (and itself, for timers), the function worker
  * and its input agent (what it sends a running call, and interruption) only
  * if it calls functions, the inboxes' push only if it streams, their finish (a
- * router's call's end goes to its inbox), and the reaper (an
- * agent that holds no actor has itself deleted, ticket 24). Helper
+ * router's call's end goes to its inbox), the reaper (`reap`: an agent that
+ * holds no actor has itself deleted, ticket 24) and the settler (`settle`: an
+ * earlier revision's router awaits its promise, which a settler completes). Helper
  * agents keep the default card. Pure: no Golem SDK, so it runs at build
  * time. A handler's trigger (`trigger.<call>`) names a declared call, so it is
  * in an actor's permissions; one made through the foundation (`Core`'s
@@ -64,7 +65,9 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       // (a router's call's end goes to its inbox, in whichever component the router is, ticket 26)
       ...app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "finish")),
       // (an agent that holds no actor, a created id never created, has itself deleted, ticket 24)
-      agent(c.component, `${prefix(c)}Reaper`, "reap")
+      agent(c.component, `${prefix(c)}Reaper`, "reap"),
+      // (a router of an earlier revision awaits its promise: an ephemeral settler completes it, ticket 26)
+      agent(c.component, `${prefix(c)}Settler`, "settle")
     ]
     out["Shem" + pascal(name)] = { initialCard: { lowerBound: { positive } } }
   }

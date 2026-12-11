@@ -4,7 +4,8 @@
 // Worker's startup, and where `wrangler` refuses a deploy that throws), so the Worker does not start. A Layer that
 // cannot be built there (it waits on something asynchronous, or calls what workerd refuses in the global scope) is
 // built on the first `/fn/` request instead, answered its error while it does not build; actor routes and `/call` need
-// no function and are served at once, even while a Layer never finishes building. (The Layer was built only in a function object, on its first call: the
+// no function and are served at once, even while a Layer never finishes building; a `/fn/` request waits for it at most
+// 30 s, then is answered 503 with Retry-After. (The Layer was built only in a function object, on its first call: the
 // Worker started, served actors, and each call of the function ended interrupted, the error only logged.)
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -135,16 +136,25 @@ try {
       assert.deepEqual(await post(mf, "/call", JSON.stringify({ actor: "echo22cf", key: "arg:", method: "echo", argument: "hi" })), { status: 200, text: '{"_tag":"Success","value":"hi"}\n' })
     } finally { await mf.dispose() }
   })
-  await check("T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it (no bound, as memory's program waits)", async () => {
+  await check("T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it 30 s, then is answered 503 with Retry-After; through Http.provider, a function's triggerAt dies naming the 503 rather than waiting for ever", async () => {
     const mf = await worker("never")
     try {
-      const waiting = post(mf, "/fn/use22cf", "1", 1500)
+      const t0 = Date.now()
+      const waiting = mf.dispatchFetch("http://shem/fn/use22cf", { method: "POST", body: "1", signal: AbortSignal.timeout(60000) })
+        .then(async (r) => ({ status: r.status, retry: r.headers.get("retry-after"), text: await r.text(), took: Date.now() - t0 }))
+      const { Use } = new Function("Fn", "Schema", `const Use = Fn.define("use22cf", { argument: Schema.Number, result: Schema.Number }); return { Use }`)(Shem.Fn, Schema)
+      const client = Shem.ShemProvider.remote({ functions: [Use] }).pipe(Layer.provideMerge(Shem.Http.provider("http://shem", { fetch: (url, init) => mf.dispatchFetch(url, init) })))
+      const triggered = Effect.runPromiseExit(Effect.provide(Shem.Fn.client(Use).triggerAt(new Date(Date.now() + 120000), 1), client)).then((exit) => ({ exit, took: Date.now() - t0 }))
       assert.deepEqual(await post(mf, "/echo22cf/arg%3A/echo", '"hi"', 3000), { status: 200, text: '"hi"' })
       assert.deepEqual(await post(mf, "/call", JSON.stringify({ actor: "echo22cf", key: "arg:", method: "echo", argument: "hi" }), 3000), { status: 200, text: '{"_tag":"Success","value":"hi"}\n' })
-      // (no answer of the Worker's: still waiting when its caller gives up, or, where nothing is left to run, cancelled by
-      // the runtime itself, "The script will never generate a response", as the platform ends any request so stuck)
       const w = await waiting
-      assert.ok(w.timedOut === true || (w.status === 500 && /never generate a response/.test(w.text)), `a /fn/ call was answered: ${JSON.stringify(w)}`)
+      assert.equal(w.status, 503, JSON.stringify({ ...w, text: w.text.slice(0, 80) }))
+      assert.equal(w.retry, "5")
+      assert.match(w.text, /has not finished building after 30 s/)
+      assert.ok(w.took >= 29000 && w.took < 45000, `answered after ${w.took} ms`)
+      const t = await triggered
+      assert.ok(Exit.isFailure(t.exit) && /answered 503/.test(Cause.pretty(t.exit.cause)), `the triggerAt did not die naming the 503: ${String(t.exit._tag)}`)
+      assert.ok(t.took < 45000, `the triggerAt took ${t.took} ms`)
     } finally { await mf.dispose() }
   })
   await check("T22-CF6 a Layer that dies with its own error mentioning the global scope stops the Worker starting (only workerd's refusal defers the build); the control, a build workerd refuses at startup, is built on the first /fn/ request", async () => {

@@ -100,3 +100,45 @@ Miniflare, by hand and through `Http.provider`; they failed before.
   `test/evicted-mid-call.mjs` EMC-CF3 (an attach to a receipt evicted
   mid-stream hears each element once, then its end; failing before
   017d1eb).
+- 2026-12-11: a second audit's findings, fixed. (F8) A reconnecting
+  caller could hear a wrong answer: an element answered while no caller
+  was connected was dropped (only an end was held), and `/fnattach`
+  attached to a run already under way while the Worker skipped as many
+  elements as it had passed on, so the audit's probe heard element 1,
+  then the end of a run again, element 2 gone; a run again of a function
+  whose output differs (a model's stream) spliced two runs. The object
+  now names each run (`{"run": id}`) and numbers its elements and its end
+  (`n`), and replays the run under way to a caller that attaches; the
+  Worker passes on exactly one run's elements, each once, then that
+  run's end, and where it cannot (another run after it had an element,
+  or an element missed) its caller hears interruption while the call
+  goes on: the Worker detaches first (`/ackend` before the end), so its
+  request ending does not interrupt the call. An end claims only the
+  elements its object sent before it, so an element numbered and sent
+  after its end is dropped, as decision 307 says, not taken for one
+  missed. Effect Cluster gives no better: a function call rerun after
+  its runner dies answers under the same ids and skips by position, so
+  there was nothing sound to match. (F9) Every end was kept in `cend:`
+  for 15 minutes and every alarm read every kept end. The Worker now
+  acknowledges an end it read (`/ackend`), which deletes it; an end held
+  in memory for no caller is still kept; collection reads only the due
+  expiry marks (`cexp:<due>:<handle>`, a ranged list with a limit). (F10)
+  A `/fn/` request waited with no bound on a functions Layer that never
+  builds, so `Http.provider`'s `trigger` waited for ever; it now waits
+  30 s, then is answered 503 with `Retry-After: 5`, which `Http.provider`
+  reports as a defect naming the 503. A caller that gives up
+  reconnecting no longer stops the call: it goes on to its end, as on
+  memory, SQLite and Cluster. Tests, each failing before:
+  `test/reconnect-streams.mjs` RS-CF1 (the probe: element 1, then
+  interruption), RS-CF2 (a caller reconnecting during the run again is
+  given its elements so far, then the rest, then its end), RS-CF3 (no
+  `cend:` left after the caller took it); `test/evicted-mid-call.mjs`
+  EMC-CF4 (`/reattach`: a caller away while the restored actor answered
+  an element hears interruption, not the end without it), EMC-CF5 (no
+  `cend:` left); `test/ticket23-functions.mjs` CF6 (now one run's
+  elements, then interruption; CF7, a control evicted before any
+element, passes before too); `test/ticket22-startup.mjs` CF5
+  (503 after 30 s; a `triggerAt` through `Http.provider` dies naming it);
+  `test/reconnect-bounds.mjs` RB-CF3 (the call goes on after its caller
+  gives up: run again by the alarm, it finishes after the caller hears
+  409).

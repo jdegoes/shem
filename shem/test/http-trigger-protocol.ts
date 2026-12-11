@@ -8,7 +8,9 @@
  * - `Http.provider`'s `trigger` and `triggerAt` (an actor's and a function's) die when a 202 lacks either, so an older
  *   server that ignores `Trigger-At` (and runs the call now) cannot pass for one that kept it;
  * - `Trigger-At` is read strictly as an RFC 3339 date-time (`Http.parseRfc3339`), not by `new Date`, which read "1"
- *   or "Dec 24 2026" as times; a bad one is 400 before the actor, method or function is looked up.
+ *   or "Dec 24 2026" as times, nor any instant outside four-digit years (its echo would not parse); on every POST a bad
+ *   one is 400 before anything else, the path included (it was checked only on a function's route and a method's, so
+ *   `POST /nosuch` with `Trigger-At: soon` was 404).
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -139,6 +141,22 @@ const t4 = Effect.scoped(Effect.gen(function* () {
   assert.equal((yield* send(handle, `/nosuch/${k}/note`, "{}", { "trigger-at": "soon" })).status, 400)
   assert.equal((yield* send(handle, `/tpclerk/${k}/nosuch`, "{}", { "trigger-at": "soon" })).status, 400)
   assert.equal((yield* send(handle, "/fn/nosuch", "{}", { "trigger-at": "soon" })).status, 400)
+  // (on every POST, whatever the path: creation, receipts, a path of no route, one not URI-encoded)
+  for (const path of ["/nosuch", "/tpclerk", `/tpclerk/${k}/note/receipts`, `/tpclerk/${k}/note/receipts/h1`, "/a/b/c/d/e/f", "/fn", "/%E0%A4%A"])
+    assert.equal((yield* send(handle, path, "{}", { "trigger-at": "soon" })).status, 400, path)
+  // (a good one on a route that takes none is ignored: a creation still creates)
+  assert.equal((yield* send(handle, "/tpclerk", '{"id":"e"}', { "trigger-at": "2099-12-24T09:00:00Z" })).status, 200)
+  // (only an instant within four-digit years: its toISOString, the 202's echo, parses again)
+  for (const [text, iso] of [["0000-01-01T00:00:00Z", "0000-01-01T00:00:00.000Z"], ["9999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.999Z"],
+    ["0000-01-01T00:59:59-01:00", "0000-01-01T01:59:59.000Z"], ["9999-12-31T23:59:59.9999+00:00", "9999-12-31T23:59:59.999Z"]] as const) {
+    assert.equal(Http.parseRfc3339(text)?.toISOString(), iso, text)
+    assert.equal(Http.parseRfc3339(iso)?.toISOString(), iso, `the echo of ${text} parses again`)
+  }
+  for (const text of ["9999-12-31T23:59:59-23:59", "0000-01-01T00:00:00+01:00", "9999-12-31T23:59:59-00:01", "0000-01-01T00:00:00.000+00:01"])
+    assert.equal(Http.parseRfc3339(text), undefined, `parsed ${text}, outside four-digit years`)
+  assert.equal((yield* send(handle, `/tpclerk/${k}/note`, '{"n":8}', { prefer: "respond-async", "trigger-at": "9999-12-31T23:59:59-23:59" })).status, 400)
+  const last = yield* send(handle, `/tpclerk/${k}/note`, '{"n":8}', { prefer: "respond-async", "trigger-at": "9999-12-31T23:59:59.999Z" })
+  assert.deepEqual([last.status, last.at], [202, "9999-12-31T23:59:59.999Z"])
 }))
 
 // A 202 without the protocol's headers is a defect, not a kept call.
@@ -169,7 +187,7 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* check("TP-1 Http.provider's trigger returns once the server has the call: the caller gone at once, it runs once (memory)", t1)
   yield* check("TP-2 on SQLite, the server stopped at once after trigger returned and restarted: it runs once", t2)
   yield* check("TP-3 a 202 answering Prefer: respond-async carries Preference-Applied, and for a Trigger-At the time kept (toISOString)", t3)
-  yield* check("TP-4 Trigger-At is RFC 3339, strictly (Http.parseRfc3339), and a bad one is 400 before anything is looked up", t4)
+  yield* check("TP-4 Trigger-At is RFC 3339, strictly, within four-digit years (Http.parseRfc3339), and on every POST a bad one is 400 before anything else", t4)
   yield* check("TP-5 Http.provider's trigger and triggerAt die on a 202 without Preference-Applied or the Trigger-At echo", t5)
 }))
 process.exit(failed ? 1 : 0)

@@ -149,20 +149,23 @@ The router answers as `Http.handler` does:
   once: a function's as its `triggerAt` is kept (a scheduled invocation
   of a new `ShemFunction`), an actor method's as a scheduled `deliver` of
   its agent. Either runs with the `Idempotency-Key`. A time that is
-  none (`1`, `Dec 24 2026`, `2026-02-30T00:00:00Z`) is 400 before the
-  actor or method is looked up, as `Http.handler` answers; an argument
-  that does not decode, or a method or function that streams or
-  receives, is 400 too.
+  none (`1`, `Dec 24 2026`, `2026-02-30T00:00:00Z`) is 400 on any POST,
+  before the path is decoded or anything is looked up, as `Http.handler`
+  answers; a valid one is ignored on every other route. An argument that
+  does not decode, or a method or function that streams or receives, is
+  400 too.
 - An attached caller that goes away interrupts the invocation, and its
   record keeps the interrupted end, so a later attach ends at once.
 - Golem keeps an agent on the code it was created with. Before it
-  addresses an actor's agent made by an earlier revision, the router
-  updates it to the current one through the REST API and waits: by
-  snapshot for an agent not running, and, for one stuck in a host call
-  that never returns (an earlier revision's answer to a caller that had
-  gone), by reverting that call and updating it automatically, so its
-  invocation finishes on the new code. An earlier revision's calls are
-  answered as the current code answers them.
+  addresses an actor's agent made by an earlier revision, the router has
+  a durable helper move it to the current one (one move at a time per
+  agent) and waits: by snapshot for an agent not running, and, for one
+  stuck in a host call that never returns (an earlier revision's answer
+  to a caller that had gone), by reverting that call and updating it
+  automatically, so its invocation finishes on the new code. An agent it
+  cannot move is answered 503, never sent the request. An earlier
+  revision's calls are answered as the current code answers them, and a
+  router of the earlier revision still hears its call's end.
 - The statuses are `Http.handler`'s for every actor type the component
   hosts or lists in `remote`: 404 for a method the definition does not
   declare or an id never created, 400 for an argument or key it refuses.
@@ -204,7 +207,10 @@ well-known local admin token, which is public.
 
 A `ShemReaper` agent deletes each call's helpers about two seconds after
 the call ends, once their last invocation has returned, and then deletes
-itself. Without `cleanup`, helper agents stay.
+itself. The router's `ShemMover` (one per agent it moves to new code)
+and `ShemSettler` (one per call of an earlier revision's router that the
+new code ends) are deleted once their invocation has returned. Without
+`cleanup`, helper agents stay.
 
 Golem makes an agent to address any id, so looking up or calling an id
 never created makes an empty actor agent. That agent has itself deleted
@@ -218,8 +224,9 @@ Each actor agent type runs under a least-privilege card derived from the
 whole application: it may read its own id and metadata (loading its
 snapshot needs both), invoke `deliver` only on the actor types it
 requests, creates or is requested by, invoke the function worker only if
-it calls functions, push to inboxes only if it streams, and invoke the
-reaper, which deletes an agent that holds no actor. `npm run cards`
+it calls functions, push to inboxes only if it streams, invoke the
+reaper, which deletes an agent that holds no actor, and invoke the
+settler, which completes an earlier revision's router's promise. `npm run cards`
 prints the cards for `golem.yaml`.
 
 A handler's trigger (`trigger.<call>(…)`) names a declared call, so the actor

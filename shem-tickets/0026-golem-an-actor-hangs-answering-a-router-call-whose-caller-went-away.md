@@ -107,3 +107,49 @@ promptly; it fails before the fix.
   cards) and makes agents on it (`old-agent-hung-recovers`,
   `old-agent-caller-gone-then-end`, `old-receipt-reattach-interrupted`,
   `old-agent-other-component`).
+
+- 2026-12-11: a second audit of the move found seven problems; all are
+  fixed, and the router is decision 409's backstop that fails loudly.
+  The router now asks the agent's `ShemMover` (durable, one per agent)
+  to move it, and answers 503 with the reason if it cannot: a request is
+  never sent to an agent left on an earlier revision. (1) Concurrent
+  requests each ran the whole move, and one's stale revert could drop
+  another's work: Golem runs a mover's invocations one at a time, and
+  the mover checks that the oplog has not grown before it reverts.
+  (2) Only `End` closed a `complete_promise`: the history skips regions a
+  `Revert` dropped or a `Jump` skipped, and an agent with a `Revert` or
+  `Jump` after its stuck call is not reverted. (3) A failed REST step was
+  ignored, so an agent a dead router left interrupted got an update it
+  never took and then the request: every step is checked, an interrupted
+  agent is moved too, and an interrupted one is resumed on failure.
+  (4) REST calls had no bound: each has 10 s, the update 40 s; the
+  per-request read of another component's revision stays (a router is a
+  new agent for each request, and the host API gives no other
+  component's revision). (5) An earlier revision's router awaits its
+  promise, not its inbox: the new code also hands the end to a
+  `ShemSettler`, which completes the promise only while that router is
+  running or suspended. The settler is durable, with an ordinary id:
+  Golem matches a card's `Type(*)` only to a name ending in its
+  arguments, never a phantom's `Type()[uuid]` (golem-common's
+  `AgentOwnerLeafPattern`), so a trigger to a phantom reaper was denied.
+  (6) The previous entry said an automatic update "loads its snapshot".
+  That holds for the stuck path (observed, and `old-agent-hung-recovers`
+  checks Golem records it as snapshot-assisted), while an idle agent's
+  automatic update was refused its snapshot (observed); its cause, the
+  earlier card's missing self-view, is likely but not confirmed in
+  Golem's source, and why the two differ is not established. The stuck
+  path relies on the new code making the same host calls as the old up
+  to that `complete_promise`; the same check tests it. (7) The README
+  named a parser of the router's own; it uses `Http.parseRfc3339`.
+  `test.sh` now deploys the old revision with 5f4810b's cards (no
+  self-view, inbox `finish`, `reap` or `settle`). Tests, failing before
+  (against 3b416f8's provider: a racing update failed; an agent left
+  interrupted stayed on its revision, failed; an agent with a revert
+  after its stuck call answered 200 after that revert was undone; the old
+  router's call answered 502 at 60 s) and passing after:
+  `old-agent-concurrent-move`, `old-agent-router-gone-mid-move`,
+  `old-agent-unmovable-503`, `old-router-end-after-move` in
+  `code/shem-golem/scripts/old-agents.mjs`. `test.sh` tries the last
+  once more (deploying the old revision again) if the move came after
+  the call's end: Golem once held the first request after a deploy
+  about 60 s, so the call was not moved mid-call.

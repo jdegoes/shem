@@ -116,7 +116,19 @@ what you get.
   happens before your Worker's handler is invoked"), so a Layer that
   waits on something asynchronous is built on the first `/fn/` request,
   and until it builds each `/fn/` request is answered 500 with its error.
-  Actor routes do not wait for it.
+  A `/fn/` request waits at most 30 seconds for a build still under way,
+  then is answered 503 with `Retry-After`, which `Http.provider` reports
+  as a defect. Actor routes do not wait for it.
+- A Cloudflare caller reconnects to its object when the object is
+  evicted mid-call. One that cannot reach it for 40 tries or 10 minutes
+  (about 3 to 10 minutes) hears interruption, as on Golem, where on
+  memory, SQLite and Cluster it would go on waiting; the call itself is
+  not stopped: it goes on to its end, as it would there. A streaming
+  caller whose run was lost after it had an element, the call run again,
+  or that missed an element while away, hears interruption too, rather
+  than elements of two runs: a run again need not yield the same
+  elements. On Cluster, an actor that called a streaming function whose
+  runner ended after it had an element hears interruption the same way.
 - Latency differs: a Golem receiving function polls every 50 ms, backing
   off to a second; Golem's router polls a stream's elements every 25 ms,
   backing off to a quarter of a second, and notices a caller gone while
@@ -124,16 +136,23 @@ what you get.
 - Golem deletes a call's helper agents, and the agent it makes to address
   an id never created, only through its REST API, so the Golem provider's
   `host` needs its URL and a token (`cleanup`).
+- After a deploy, Golem's router's first request to an actor whose agent
+  earlier code made waits while the agent is moved to the new code (a few
+  seconds; up to about 50 s observed on a revision Golem has not yet
+  started, and Golem once held the first request after a deploy about
+  60 s; Golem cuts a router request off at 60 s), and interrupts
+  an invocation that agent is running. An agent it cannot move is
+  answered 503.
 
 **Known bugs:** what happens to work in flight when new code is deployed
 is designed (decision 409) but not yet built on any provider
 [#13][t13]. On Golem, an agent keeps the code it was created with until
 it is updated. Golem's router updates an actor's agent made by earlier
 code before it addresses it, so an agent that hung before tickets 20 and
-26 were fixed answers the router again. Nothing yet updates an agent
-reached any other way (another actor's call, a scheduled call, or none
-at all), and an update that fails still leaves the call to the old code;
-both are ticket 13's.
+26 were fixed answers the router again, and an agent it cannot move is
+answered 503, never sent the call. Nothing yet updates an agent reached
+any other way (another actor's call, a scheduled call, or none at all);
+that is ticket 13's.
 
 [t13]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md
 [global-scope]: https://github.com/cloudflare/workerd/blob/db9389200ce743c21176e2f6987a8740657a5bc0/src/workerd/io/io-context.h#L627-L633

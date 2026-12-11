@@ -10,7 +10,9 @@
  *   (the provider rebuilt over its store while messages are in flight), Http (`Http.provider` over `Http.handler`,
  *   over memory-durable), Http jitter (0 to 20 ms of network delay per request), Http client ended (1 to 10 ms of
  *   delay, and the caller's process ends while messages are in flight: a request still on its way is lost, so a
- *   trigger that returned before the server had it is lost, which the judge counts against it as on every provider);
+ *   trigger that returned before the server had it is lost, which the judge counts against it as on every provider;
+ *   the server does not restart, so the judge loosens nothing as for a restart (`clientEnded`, not `restarted`), and
+ *   the ids a lost request carried (`unreached`) must apply exactly zero times);
  * - kind: call, trigger, triggerAt (past, now, 60 ms ahead), submit (attached), a handler's request, a handler's
  *   triggered request, a timer of the actor's own, a stream's element, a function's answer;
  * - concurrency: one sender with every message in flight, k senders, the actor sending to itself, mixed;
@@ -71,6 +73,7 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
   const delay = () => where === "Http jitter 0-20 ms" ? Math.floor(Math.random() * 21) : where === "Http client ended" ? 1 + Math.floor(Math.random() * 10) : 0
   /** The caller's process, for "Http client ended": a request made before it ended and still on its way is lost. */
   let process = 0
+  const faults = { refused, restarted: false, unreached: [] as Array<string> }
   let scope = yield* Scope.make()
   const build = (): Effect.Effect<Context.Context<never>> => !http ? Layer.buildWithScope(server(), scope) as never : Effect.gen(function* () {
     const sctx = yield* Layer.buildWithScope(server(), scope)
@@ -78,18 +81,23 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
     const fetch = async (input: string, init: RequestInit) => {
       const mine = process
       const d = delay(); if (d > 0) await new Promise((res) => setTimeout(res, d))
-      if (mine !== process) throw new Error("the caller's process ended before this request reached the server")
+      // (the ids this request carries never reach the server: the judge holds them to zero applications)
+      // (no method here receives, so every body is bytes, JSON, or none)
+      if (mine !== process) {
+        const text = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : typeof init.body === "string" ? init.body : ""
+        for (const [, id] of text.matchAll(/"id":"([^"]+)"/g)) faults.unreached.push(id!)
+        throw new Error("the caller's process ended before this request reached the server")
+      }
       return handle(new Request(input, init))
     }
     return yield* Layer.buildWithScope((ShemProvider.remote as any)({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://consistency.test", { fetch: fetch as never }))) as unknown as Layer.Layer<never>, scope)
   }) as never
   let ctx = yield* build()
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
-  const faults = { refused, restarted: false }
   const restart = Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() })
   // ("Http client ended": what the caller's process had on its way is lost; the server, and the reads after, go on)
   const ended = Effect.sync(() => { process++ })
-  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, ...(where === "SQLite restarted" ? { restart } : where === "Http client ended" ? { restart: ended } : {}) }, c, r, faults) as Effect.Effect<Observed>
+  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, ...(where === "SQLite restarted" ? { restart } : where === "Http client ended" ? { clientEnd: ended } : {}) }, c, r, faults) as Effect.Effect<Observed>
   return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Effect.andThen(Scope.close(scope, Exit.void), Scope.close(outer, Exit.void)), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
 }) as Effect.Effect<Observed, never, never>)
 
