@@ -34,7 +34,13 @@ sends again what the cluster may not have taken, under the same ids.
 An actor is restored when a message reaches it, and hosting an actor
 type wakes each stored actor of it whose outbox still holds sends (a
 runner stopped or killed between a turn's save and its sends), as memory
-and SQLite restore a type's stored actors when it is hosted. A wake is
+and SQLite restore a type's stored actors when it is hosted. A runner
+that takes shards over from one that died (it checks once a second)
+wakes the stored actors of those shards whose outboxes hold sends, too
+(ticket 30: the runners still alive had hosted their types long before,
+so an actor whose runner died after answering the message that made its
+turn, before its sends went, waited with them unsent, and its caller
+for ever, when nothing more came for it). A wake is
 answered only once those sends are handed over, so a runner stopped
 during it leaves it for the next. So a runner
 killed at any point loses nothing and sends nothing twice. Over a `Store`
@@ -191,7 +197,18 @@ runner's HTTP port (5), sends a store without ids would have left (6), a
 receipt never submitted (7), finished work collected (10), a receipt
 whose attach was interrupted ending interrupted at once (20), and a
 function's `triggerAt` through a runner's HTTP port kept by the cluster
-(21), and an actor's `triggerAt` through it kept the same way (25).
+(21), an actor's `triggerAt` through it kept the same way (25), one run
+heard per call run again, over three runner processes with one killed
+mid-run or at a run's end (27), a receiving function run again after
+its runner is killed partway through its input getting its whole input
+(28), a call's record collected whichever way a restart falls against
+its end and its caller (29), an actor whose runner is killed after
+answering a message, before its sends were saved, still sending them
+(30), and a receiver's runner killed between its run mark and the
+interruption it heard still hearing one run (31). A call in those
+three-runner checks that has not ended within 45 s prints its state
+(`test/ticket27-diagnose.ts`: its messages and replies, run marks, the
+shard's holder, the runners' logs).
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over
@@ -222,24 +239,41 @@ HTTP, and removes everything after. It checks:
   (`NodeClusterSocket.layer({ storage: "sql" })`), but Shem's store would
   need an adapter of its own (not provided).
 - A function call cut off by its runner's end runs again from the start,
-  with the same idempotency key (at least once, as on SQLite); a
-  receiving function run again does not get the elements it had already
-  received. A run again need not yield the same elements, so each run is
-  numbered and its receiver (an actor that called the function) hears
+  with the same idempotency key (at least once, as on SQLite). A
+  receiving function run again gets its whole input again, each element
+  once, from the first, as on memory and SQLite: an element sent to a
+  call is answered only once the call's run has ended, so the message
+  storage delivers every one again, in order, to the runner that runs it
+  next (ticket 28: answered as it came, a run again got none of the
+  elements its first run had been sent, and waited for ever). A run
+  again need not yield the same elements, so each run is numbered and
+  its receiver (an actor that called the function) hears
   one run only: each element once, then that run's end; or, when the run
   it was hearing is lost after it had an element and another has begun,
   interruption, the call going on unheard (ticket 27, as on memory,
   SQLite and Cloudflare).
+  Run numbers come from one sequence in the store, taken in one SQLite
+  statement and never reset, so a run again never repeats an earlier
+  run's number: not when its runner died between the run's last element
+  and its end, nor after the call ended or was interrupted. A receiver
+  keeps its run mark (`~run/`) only after it saved what it heard (its
+  turn, or its record), and a message is answered only after both, so a
+  runner killed between the two hears the same message again (ticket
+  31: marked first, it heard a later run's element as a new run's
+  first, two runs spliced).
   Effect code's own calls of a function run in its process, so a
   runner's end does not run them again.
 - An entity drops a repeated id only among the last 64 it applied; the
   message storage's primary keys catch the rest for as long as it keeps
   them (`retention`, an hour by default, long past any redelivery).
 - What finished is collected: a call's record once its caller has the end
-  (or went away, once the end comes), a creation mark once the actor is
-  saved, processed messages after `retention`. Actors' records stay, and
-  so do a submitted call's records, which back its receipt (as on memory
-  and SQLite).
+  or interrupts the call (or went away, once the end comes, or then if it
+  had come), however a restart falls against these (a caller's word that
+  a stop cut off goes again as the provider stops: ticket 29, a record
+  kept for good), a creation mark once the actor is saved, processed
+  messages after `retention`. Actors' records stay, and so do a
+  submitted call's records, which back its receipt (as on memory and
+  SQLite), and the one key of the run numbers' sequence (`~fnruns`).
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
 - After a runner ends, its timers come from the cluster's poll for due

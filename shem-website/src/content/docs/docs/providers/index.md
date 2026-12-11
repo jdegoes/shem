@@ -150,9 +150,12 @@ what you get.
   503.
 - Golem loads a deployment's new code at its first use, after traffic has
   switched to it, and that load has held the first request after a
-  deploy for 30 s to over a minute (Golem 1.6.1 on macOS). The Golem
-  provider's `npm run deploy` makes that first use itself before it
-  returns; a request that comes during the deploy can still wait.
+  deploy for 30 s to over two minutes (Golem 1.6.1 on macOS; longer the
+  more code the server holds loaded). The Golem
+  provider's `npm run deploy` switches traffic back to the earlier
+  deployment within milliseconds, loads the new code, then switches
+  forward, so requests during the deploy are served by the earlier code
+  (only one in the few milliseconds before the switch back can wait).
 
 **Known bugs:** what happens to work in flight when new code is deployed
 is designed (decision 409) but not yet built on any provider

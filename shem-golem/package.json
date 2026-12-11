@@ -24,7 +24,7 @@
   "scripts": {
     "deploy": "node scripts/deploy.mjs",
     "test": "bash test.sh",
-    "properties": "node scripts/properties-timers.mjs",
+    "properties": "node scripts/run-agents.mjs snapshot golem-temp/agents-before-properties.json && { node scripts/properties-timers.mjs; s=$?; node scripts/run-agents.mjs sweep golem-temp/agents-before-properties.json || s=1; exit $s; }",
     "cards": "../shem-cloudflare/node_modules/.bin/esbuild scripts/cards.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --outfile=golem-temp/cards.mjs --log-level=warning && node golem-temp/cards.mjs"
   }
 }

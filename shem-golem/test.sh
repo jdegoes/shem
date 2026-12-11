@@ -25,7 +25,11 @@ run=$(date +%s)
 # (with its permission cards, 5f4810b's: the current ones without what tickets 20, 24 and 26 added, self-view, an
 # inbox's `finish`, the reaper's `reap` and the settler's `settle`)
 cp src/shem-golem.ts golem-temp/current-provider.ts && cp golem.yaml golem-temp/current-golem.yaml
-trap 'cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"' EXIT
+# the agents this run makes are deleted at its end (scripts/run-agents.mjs; on an early exit too): Golem keeps each,
+# and an idle one in memory for hours, so runs that left theirs filled the server's memory
+node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
+swept=0
+trap 'cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"; [[ $swept == 1 ]] || node "$D/scripts/run-agents.mjs" sweep "$D/golem-temp/agents-before.json" >/dev/null || true' EXIT
 old_phase() { # run, create mode: sets oldmade
   sed '1,2d' scripts/old-revision/shem-golem.ts > src/shem-golem.ts
   grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' golem-temp/current-golem.yaml > golem.yaml
@@ -33,12 +37,18 @@ old_phase() { # run, create mode: sets oldmade
   golem build --force-build -Y >/dev/null && node scripts/deploy.mjs -L >/dev/null
   cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-golem.yaml golem.yaml
   oldmade=$(node scripts/old-agents.mjs "$2" "$1" 2>&1) || true
+  old=$(node scripts/deployment.mjs)
   golem build --force-build -Y >/dev/null   # the Shem copy changes without the components' sources changing
+  # the current code deployed and loaded first (its first load can take minutes, longer than a router's call: see
+  # README, Deploy), then traffic rolled back to the old deployment, whose code is loaded too, for the old router's
+  # call, and forward again 3 s into it: rolling back or forward re-activates those revisions, loads nothing, and takes
+  # well under a second, so the move comes within the call
+  node scripts/deploy.mjs -L >/dev/null
+  new=$(node scripts/deployment.mjs)
+  golem deploy --revision "$old" -Y -L >/dev/null
   node scripts/old-agents.mjs long "$1" >/dev/null 2>&1 &
   sleep 3
-  # (golem deploy alone: the move must come within the old router's call, so it cannot wait for the load first; when
-  # the load holds it past the call's end, the check below tries once more)
-  golem deploy -Y -L >/dev/null
+  golem deploy --revision "$new" -Y -L >/dev/null
   node scripts/old-agents.mjs move-long "$1" >/dev/null 2>&1 || true
 }
 old_phase "$run" create
@@ -241,16 +251,8 @@ else echo "not ok - never-created-leaves-nothing: $(echo "$ng $ngo" | grep -v '^
 # many requests come, each hearing the move's own outcome; an invocation queued to a hung agent runs after its revert;
 # the old router's call ends after its actor was moved; a settler left in complete_promise is deleted; and a REST call
 # to an API that never answers ends within its bound
-# (the old router's call again, once, if the move came after its end: Golem has held the first request after the deploy
-# up to about 80 s, so that call was not moved mid-call)
 if echo "$oldmade" | grep -qx "made old agents for $run"; then
   oa=$(node scripts/old-agents.mjs check "$run" "${comp:-none}" "${other:-none}" 2>&1) || oafail=1
-  if [[ "$(echo "$oa" | grep -c '^not ok')" == 1 ]] && echo "$oa" | grep -q "^not ok - old-router-end-after-move: moved after the call's end"; then
-    echo "# old-router-end-after-move: the move came after the call's end; trying it again"
-    run2=$((run + 100)); old_phase "$run2" create-long
-    long2=$(node scripts/old-agents.mjs check-long "$run2" "${comp:-none}" 2>&1) && oafail=0
-    oa=$(echo "$oa" | grep -v "^not ok - old-router-end-after-move"; echo "$long2")
-  fi
   [[ "${oafail:-0}" == 1 ]] && fail=1
   echo "$oa"
 else echo "not ok - old-agents: $oldmade"; fail=1; fi
@@ -258,7 +260,12 @@ else echo "not ok - old-agents: $oldmade"; fail=1; fi
 # worker or actor crashed or interrupted and resumed, is heard as one run: each element once, then its end (Golem
 # recovers an agent by replaying its oplog, so the call goes on and never runs again)
 node scripts/rerun-once.mjs "$run" || fail=1
-# a deploy through `npm run deploy` (scripts/deploy.mjs) returns with each component's new revision loaded, so the
+# a deploy through `npm run deploy` (scripts/deploy.mjs) holds no request: a request every 200 ms through the router,
+# to one of eight actors of either component, throughout the deploy, each answers within 15 s, where a request held for
+# the load waits 30 s to minutes (deploy-holds-nothing); and the
 # first requests after it, to each component, answer within 60 s (deploy-loads; last, as it deploys a new revision)
 node scripts/deploy-check.mjs || fail=1
+if sw=$(node scripts/run-agents.mjs sweep "$D/golem-temp/agents-before.json"); then echo "ok - run-agents-deleted: ${sw#\# }"
+else echo "not ok - run-agents-deleted: ${sw#\# }"; fail=1; fi
+swept=1
 exit $fail

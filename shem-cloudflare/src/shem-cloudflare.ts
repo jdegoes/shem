@@ -452,11 +452,20 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // alarm's end sets one for the earliest; set during it, it replaced the runtime's retry of a run cut off
     // mid-send, decision 269)
     private alarming = false
+    /** How long the alarm waits before it comes back for a run a refused write cut short (backing off, 50 ms to 5 s). */
+    private alarmRetryDelay = 0
     async alarm(): Promise<void> {
       // (then kept ends past their hold collected, and the alarm set again for the next, kept ones during it included)
-      try { await this.alarmFor() } finally {
-        const nextEnd = await this.serial(() => this.collectEnds()).catch((e) => { console.error(e); return Date.now() + 60_000 })
-        if (nextEnd !== undefined) await this.alarmAtMost(Math.max(nextEnd, Date.now() + 1))
+      // (a run cut short by a refused write, its own or the collection's, comes back soon, backing off: an alarm set
+      // here replaces the runtime's retry of a run that threw, and set for the next end, or a minute on, it left the
+      // due timers a refused write had kept from moving waiting that long, a program hung)
+      let refused = false
+      try { await this.alarmFor() } catch (e) { refused = true; throw e } finally {
+        const nextEnd = await this.serial(() => this.collectEnds()).catch((e) => { console.error(e); refused = true; return undefined })
+        const retry = refused ? Date.now() + (this.alarmRetryDelay = Math.min(Math.max(50, this.alarmRetryDelay * 2), 5000)) : undefined
+        if (!refused) this.alarmRetryDelay = 0
+        const next = Math.min(nextEnd ?? Infinity, retry ?? Infinity)
+        if (next !== Infinity) await this.alarmAtMost(Math.max(next, Date.now() + 1))
       }
     }
     /** What the Worker acknowledges (`/ack`, several in one request, batched by object): elements its caller has had
@@ -1290,6 +1299,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         else puts[endDueKey(due, h)] = 1
       }
       const done = batch.size < SCAN_BATCH
+      // (nothing kept, and no scan begun: nothing to write; the next load looks again, `checkScan`)
+      if (batch.size === 0 && cursor === undefined) return true
       puts[ENDS_SCANNED] = done ? true : last!
       await this.commit(puts, deletes)
       return done
@@ -1751,7 +1762,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         queued.set(name, batch)
         queueMicrotask(() => {
           queued.delete(name)
-          void post(name, "/ack", { name, acks: batch.map((b) => b.ack) }).then((r) => r.body?.cancel(), () => undefined).finally(() => { for (const b of batch) b.done() })
+          // (one the storage refuses is sent again, backing off, up to 5 tries, about 1.5 s: then what it would have
+          // deleted waits for a later ack, or for its end's collection, `END_HOLD` on)
+          const send = async () => {
+            for (let tries = 0; ; tries++) {
+              const ok = await post(name, "/ack", { name, acks: batch.map((b) => b.ack) }).then((r) => { void r.body?.cancel(); return r.ok }, () => false)
+              if (ok || tries >= 4) return
+              await new Promise((r) => setTimeout(r, 100 * 2 ** tries))
+            }
+          }
+          void send().finally(() => { for (const b of batch) b.done() })
         })
       }
       q.push({ ack, done })

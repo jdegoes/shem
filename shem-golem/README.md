@@ -204,27 +204,69 @@ the resource in `golem.yaml` (`resourceDefaults`; this app declares
 ## Deploy
 
 ```sh
-npm run deploy -- -L          # golem deploy, then load each component's new revision
+npm run deploy -- -L   # deploy, loading the new code before traffic reaches it
 ```
 
-`scripts/deploy.mjs` runs `golem deploy` (its arguments passed on) and
-returns only once each component's new revision is loaded: it invokes
-`revision` on a new phantom of each component's `ShemReaper` (a new
-agent runs its component's latest revision) and waits for each to answer
-with the deployed revision (an earlier provider's reaper, which has no
-`revision`, is invoked with `reap` of no agents, which deletes only
-itself). Deploy with it, not with `golem deploy`
-alone, so that no caller's request is the one that loads the new code.
+Deploy with `scripts/deploy.mjs`, not with `golem deploy` alone: it
+holds no caller's request for the new code's load. It runs
+`golem deploy` (its arguments passed on) and then:
 
-The load is what holds the first request after a deploy, before any of
-Shem's code runs. Observed on Golem 1.6.1 on macOS, the local server:
+1. The moment the environment's current deployment changes, it switches
+   it back to the one before, through Golem's REST API
+   (`PUT /v1/envs/{env}/current-deployment`, Golem's rollback). That
+   loads nothing and takes milliseconds.
+2. While the earlier deployment serves traffic, it loads each changed
+   component's new revision: it makes a throwaway agent of the
+   component's Shem mover (a durable agent type each Shem host has, with
+   nothing in its constructor) on the earlier revision, updates it to
+   the new one (`golem agent update ... automatic <revision>`), which
+   loads the new code, waits until it is there, and deletes it.
+3. It switches forward to the new deployment, which loads nothing.
+4. It invokes `revision` on a new phantom of each component's
+   `ShemReaper` and returns once each answers with the deployed
+   revision (an earlier provider's reaper, which has no `revision`, is
+   invoked with `reap` of no agents, which deletes only itself).
+
+A request that comes in the window between the deploy's switch and the
+switch back can still wait for the load; the script prints the window
+(2 to 4 ms measured, by polling the environment every 5 ms). A component
+without a mover on both revisions (an earlier provider's), a first
+deploy, or no access to the REST API (`SHEM_GOLEM_API_URL` and
+`SHEM_GOLEM_API_TOKEN`, by default the local server's) loads at step 4
+instead, after traffic has switched to it, as `golem deploy` alone
+would. Interrupted after step 1, the script switches forward before it
+exits.
+
+`deploy-holds-nothing` checks it: one request every 200 ms through the
+router, from before the deploy to its end, to one of eight actors of one
+component or the other (made before the deploy, so moved to the new
+revision after it, as a user's agents are), each answered within 15 s.
+On a freshly started server, in four full test runs, 37 to 49 requests
+came during each 7.4 s to 9.7 s deploy, and all answered; the longest
+took 2.5 s, 2.8 s, 2.9 s and 6.3 s. The 6.3 s one, and two others over 5
+s, came while `golem deploy` uploaded, before any switch: the server
+compiles the new code then, and requests to the earlier code slow down
+meanwhile, which is why the bound is 15 s. A request held for the load
+waits 30 s to minutes: with the script before this one (which loaded the
+code only after `golem deploy` had switched traffic), 171 of 178
+requests waited 38 to 40 s, on a server with many revisions loaded (a
+new actor for each request then; on a full test run that made about
+1,300 agents, which filled the executor's memory: see Behaviour worth
+knowing). `deploy-loads` checks that the first requests after it answer
+within Golem's 60 s.
+
+The load is what held requests, before any of Shem's code runs.
+Observed on Golem 1.6.1 on macOS, the local server:
 
 - `golem deploy` switches traffic to the new revisions at once; the
   first agent of a revision (the router's own, for a request through it)
   is created only once the executor has loaded that revision's code. The
   server's log shows the executor's `create_worker` taking 30 to 80 s
   (once 108 s), and requests waiting that long (167 s once, under load),
-  then answered 200: Golem's 60 s cut-off does not end them.
+  then answered 200: Golem's 60 s cut-off does not end them. Loading the
+  main component's new revision has taken 3 s to 138 s (97 s to 138 s in
+  four full test runs) on a server that had taken about 150 deployments
+  of this application, and 0.5 s to 5.5 s on a freshly started one.
 - A stack sample of the server during such a wait (`sample`) shows why:
   the load (`Engine::load_code`, `CodeMemory::publish`) waits in
   libunwind's `__register_frame` for its lock, held by another thread
@@ -234,21 +276,31 @@ Shem's code runs. Observed on Golem 1.6.1 on macOS, the local server:
   of seconds while the server holds many revisions' code (each about
   90 MB compiled); compiling itself takes about a second
   (`compilation_time_ms`).
-- No setting or deploy step avoids it: `golem deploy` has no option to
-  load or wait before switching traffic, the executor's component cache
-  only bounds how many revisions stay loaded (`component_cache`), and the
-  router cannot answer 503 while cold, since it is the code being
-  loaded.
+- `golem deploy` has no option to stage a deployment without making it
+  current, which would close the window. Invoking an agent through the
+  REST API with a `deploymentRevision` does not reach that deployment's
+  code either: it checks the call against that deployment's agent types,
+  but the agent runs the current one's revision. Updating an agent to a
+  named revision does reach it, which step 2 relies on.
 
-So a request that comes while `npm run deploy` runs can still wait for
-the load, as long as it takes; one that comes after it returns does not
-(`deploy-loads`: after it, the first requests to an actor of each
-component answer in about a second; after `golem deploy` alone, in 30 s
-and over 60 s). The script loads each revision in the executor that
-serves its phantom: on a server with several executors, an agent placed
-on another may still load the code at its first request. Whether the
-unloading is as slow on Linux, whose unwinder registers frames
-differently, is not established.
+Users can hit this, not only a test server. The time grows with the
+code the executor holds loaded, and that is bounded only by its cache:
+up to 32 revisions, each kept until idle for 12 hours. A server deployed
+to a dozen or more times within half a day, as in active development or
+frequent releases, holds that much. On a freshly started server the
+loads took 0.5 s to 5.5 s.
+
+Switching to a deployment whose code is still loaded
+(`golem deploy --revision N`, or the REST call above) loads nothing: it
+took about 40 ms, and the next request through the router answered in
+about 2 s. `test.sh` also relies on it to put an old router's call in
+flight while the current code is already loaded
+(`old-router-end-after-move`).
+
+The script loads each revision in the executor that serves its mover: on
+a server with several executors, an agent placed on another may still
+load the code at its first request. Whether the unloading is as slow on
+Linux, whose unwinder registers frames differently, is not established.
 
 ## Test
 
@@ -266,6 +318,19 @@ changing the application: an agent keeps the component revision it was
 created at, so a singleton (`arg:`) from an earlier run would keep
 running old code. Agents keyed by the run (counters, relays, harness
 sessions) are fresh every run.
+
+Each run deletes the agents it made (`run-agents-deleted`;
+`scripts/run-agents.mjs`, which `npm run properties` uses too). It notes
+this app's agents before the run and deletes, by name through the REST
+API, each one there afterwards that was not, looking again until none is
+left. It finds them without listing them through Golem: the local
+server keeps one oplog database per agent in its data directory, keyed
+by the agent's full id. Golem keeps every agent, and an idle one in
+memory for 8 hours, so runs that left theirs filled the server's memory
+(see Behaviour worth knowing). A full run makes about 143 agents (121
+actors and 19 receipt records, among others); after it, none of them is
+left. `scripts/server-stats.mjs` prints the server's resident memory and
+its agents by type, counted the same way.
 
 ```sh
 golem agent invoke -L 'ShemCall("c1")' \
@@ -407,7 +472,8 @@ The router sends each invocation itself, as `Http.handler` does
   while the update goes on; after `golem deploy` alone, Golem has held
   the first request up to about 80 s before any router got it, the
   agent's own move taking 16 ms: the load of the new code, which
-  `npm run deploy` makes before it returns, see [Deploy](#deploy)) and
+  `npm run deploy` makes before traffic reaches it, see
+  [Deploy](#deploy)) and
   interrupts a running
   invocation. A router an
   earlier revision began (it awaits its promise) still hears its call's
@@ -550,7 +616,10 @@ Each call makes Golem agents: a `ShemCall` waiter, a `ShemInbox`, a
 function call's `ShemFunction` and `ShemFunctionInput`, and each router
 request's own ephemeral agent (`ShemHttp()[phantom]`: Golem keeps an
 ephemeral agent's record too). A submitted call's `ShemInbox` is its
-receipt's record and stays; its keeper `ShemCall` deletes itself once it
+receipt's record and stays, for good: a receipt re-attaches any number
+of times, and nothing says when it no longer will (one full test run
+leaves 19, its submitted calls'; each is a whole Golem agent, kept in
+memory up to 8 hours once used); its keeper `ShemCall` deletes itself once it
 has handed the end over. Golem has no host call that deletes an
 agent, so `host({ ..., cleanup })` deletes them through Golem's REST API
 (`DELETE /v1/components/{id}/workers/{agent}`), given its URL and a token;
@@ -585,6 +654,22 @@ and another component's actor type).
 
 ## Behaviour worth knowing
 
+- Golem keeps an idle agent in memory for 8 hours (the executor's
+  `active_agents.ttl`), dropping idle ones early only when its own
+  estimate says it is full, while it admits a new agent only if the
+  server process's resident memory is under 0.8 of the machine's
+  (`worker_memory_ratio`, measured). On the local server after three
+  days of test runs, the process held 407 GiB of a 512 GiB machine
+  (383 GiB of it agents' memory, about 36 MB an agent), and new agents,
+  routers included, trapped with "Out of memory"; deleting 2,252 idle
+  agents brought it to 323 GiB. Golem's scheduler, which runs scheduled
+  invocations and so Shem's timers, stopped firing then, and had not
+  resumed 40 minutes later (an invocation scheduled 4 s ahead had not
+  run 16 s after its time); restarted on the same data, it stopped again
+  within two minutes, after a burst of slow SQLite pool acquires (a
+  Golem bug, reported). Only a server started clean recovered. Many
+  agents made in a few hours can bring a server there, which is why
+  each test run now deletes its own (see Test).
 - A function call cut off is heard as one run, as on every provider: here
   it never runs again. Golem recovers a crashed or interrupted agent by
   replaying its oplog, so a call's worker goes on from where it was, what

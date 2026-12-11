@@ -52,6 +52,10 @@ triggered request before queueing it, and is answered 202 once kept; a
 turn of it the storage refuses is tried again from the alarm every
 200 ms, as theirs is, and the snapshot that applies it deletes it, so it
 is applied once, after an eviction too (`test/trigger-refused.mjs`).
+An alarm run a refused write cuts short (a due timer it could not move
+to the outbox, say) comes back within 50 ms, backing off to 5 s while
+the storage still refuses, never later for an end it keeps to collect
+(`test/alarm-refused.mjs`).
 
 ## Use
 
@@ -186,7 +190,9 @@ the object's alarm, which reads only the due expiry marks
 (`/ack`: elements had, ends read, callers detached) go in one request per
 object for all those queued in one turn of its event loop, sent before
 the end that prompted one reaches its caller; an acknowledgement waits
-behind no turn of the actor (only a detach takes its lock), and the
+behind no turn of the actor (only a detach takes its lock), is sent
+again while the storage refuses it (up to 5 tries, about 1.5 s; then
+what it would delete waits for a later one or for collection), and the
 Worker's `fetch` keeps its request alive (`ctx.waitUntil`) until the
 acknowledgements sent while it was served are answered (a Worker that
 wraps `worker.fetch` passes it `ctx`). Ends an earlier deploy kept
@@ -279,5 +285,8 @@ gone at any moment (while its call is kept or looked up, or before the
 object began) interrupts it. `test/element-count-refused.mjs` checks
 that a turn the storage refuses, applied again, numbers its element from
 the same count. `test/stream-bounds.mjs` checks what is held for a
-streaming caller, and `test/ends-scan.mjs` that ends an earlier deploy
-kept unmarked are collected.
+streaming caller, `test/ends-scan.mjs` that ends an earlier deploy
+kept unmarked are collected, and `test/alarm-refused.mjs` that an alarm
+run a refused write cut short comes back soon (with the refusals
+property's counterexample, run as drawn). `SHEM_PROPERTY_CASE` runs
+`test/properties-refusals.mjs` on one counterexample's JSON alone.

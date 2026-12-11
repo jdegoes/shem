@@ -61,3 +61,25 @@ in one answer, failing before the fix and passing after.
   own `Fn.client` calls run in the caller's process, so a runner's end
   does not rerun them; an actor's own stream comes from its saved turns,
   sent again under the same ids, so it does not differ by run.
+- 2026-12-11: a second audit found the fix incomplete: the count of a
+  call's runs (`~fnrun/`) was removed as the run's end was made, before
+  the end was handed to the message storage. A runner dying between the
+  two left the run again numbered `r1` once more, under the first run's
+  ids: the storage dropped its elements, and its end passed as the end
+  of the run the receiver was hearing, so the caller heard the first
+  run's elements and the second run's result. `test/ticket27-end.ts`
+  kills a runner (`SIGKILL`, from inside `node:sqlite`) as it is about
+  to persist a run's end; before the fix it failed in each of 5 runs,
+  with 1 to 5 of its 24 forwarded calls ending, for example,
+  `r1:...:1-6` then `result r2:...`. Run numbers now come from one
+  sequence in the store (`~fnruns`), taken in one SQLite statement and
+  never reset, so a run again is numbered past every earlier run of its
+  call, also after the call ended or its caller interrupted it. After:
+  the calls cut off at their end hear their run's six elements, then
+  interruption (6 runs passed, and `ticket27.ts` twice).
+- 2026-12-11: the call seen late once in this ticket's test (a
+  forwarded call that never ended) was ticket 30: an actor answered a
+  message before its sends were handed over, and its runner died in
+  between. A per-call deadline now prints a late call's state
+  (`test/ticket27-diagnose.ts`). Hunting it also found ticket 31, a
+  run mark written before the turn it marks.

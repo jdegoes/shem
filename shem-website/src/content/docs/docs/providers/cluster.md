@@ -45,7 +45,9 @@ the same id, and an entity drops an id it applied lately. What an input
 makes an actor send is saved with its state and sent after; a restored
 actor sends again what the cluster may not have taken, under the same
 ids. Hosting an actor type wakes each stored actor whose outbox still
-holds sends, as memory and SQLite restore a type's actors. Over a `Store`
+holds sends, as memory and SQLite restore a type's actors, and so does
+a runner taking shards over from one that died, for the actors of those
+shards. Over a `Store`
 that cannot list its ids, a turn that sends first saves a wake of its own
 actor in the message storage, answered once the sends are handed over,
 so the next runner wakes it without another message. So a runner killed
@@ -88,7 +90,9 @@ call's record is opened by its caller before the
 invocation is sent, so a stream element that arrives after the record
 was collected, however late, is dropped rather than making a record
 that never ends. What finished is collected: a call's record once its
-caller has the end (or went away, once the end comes), an actor's
+caller has the end or interrupts the call (or went away, once the end
+comes, or then if it had come), however a restart falls against these,
+an actor's
 creation mark once the actor is saved, and each processed message, with
 its reply, once it is older than `retention` (an hour by default, long
 past any redelivery; the message storage's ids catch a message sent
@@ -179,10 +183,18 @@ says which.
 - Shem's `Store` is synchronous, so it is a SQLite file the runners share:
   one machine, or a shared filesystem SQLite trusts.
 - A function call cut off by its runner's end runs again from the start,
-  with the same idempotency key (at least once). Its receiver hears one
+  with the same idempotency key (at least once). A function that
+  receives, run again, gets its whole input again from the first
+  element, each once, as on memory and SQLite: what its caller sent it
+  stays in the message storage until the run has ended. Its receiver hears one
   run only: each element once, then that run's end; or, when the run it
   was hearing is lost after it had an element, interruption, rather than
   elements of two runs (a run again need not yield the same elements).
+  Each run takes a new number from one sequence in the store, so a run
+  again never repeats an earlier run's number, even when its runner died
+  between the run's last element and its end. The receiver notes which
+  run it hears only after saving what it heard, so a receiver whose own
+  runner dies in between hears the same message again, not a new run.
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
 

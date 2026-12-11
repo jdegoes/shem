@@ -48,7 +48,9 @@ and its numbered sends to other objects) is stored with its snapshot in one
 write, and the object's alarm is set to go off within a second unless it
 is due sooner. An object evicted before its sends went sends them from that
 alarm, without waiting for another wire, and the receiver applies each
-once.
+once. An alarm cut short by a write the storage refuses (a due timer it
+could not move to the sends, say) comes back within 50 ms, backing off
+to 5 seconds while the storage still refuses.
 
 Function calls run outside their caller: each actor's calls run in a
 Durable Object of their own, its function object (named `shem.fn/` and a
@@ -191,10 +193,11 @@ answered while no caller is connected is kept in its object's storage
 for 15 minutes, longer than a caller keeps reconnecting, so a late
 reconnect, or one after another eviction, still hears it; an end a
 caller took is not kept. The Worker's acknowledgements go in one request
-per object, and its `fetch` keeps the request alive (`ctx.waitUntil`)
-until they are answered, so pass `ctx` on if you wrap it. Ends an
-earlier deploy kept without an expiry mark are collected once, by a scan
-from the object's alarm. A caller that cannot reach its object for 40
+per object, sent again while the storage refuses them, and its `fetch`
+keeps the request alive (`ctx.waitUntil`) until they are answered, so
+pass `ctx` on if you wrap it. Ends an earlier deploy kept without an
+expiry mark are collected once, by a scan from the object's alarm. A
+caller that cannot reach its object for 40
 tries or 10 minutes (about three minutes at least) hears interruption,
 as on Golem; the call is not stopped: it goes on to its end, as on
 memory, SQLite and Cluster.

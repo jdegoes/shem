@@ -1,15 +1,15 @@
 ---
 id: 29
 title: "Cluster: an actor call interrupted by its caller across a restart may leave its call record"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-11
 updated: 2026-12-11
 decisions: [391]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: ae4392e
 ---
 
 ## Problem
@@ -49,3 +49,25 @@ bookkeeping property passes 30 runs in a row.
 
 - 2026-12-11: opened from a full verification of main (f46e4ea) after
   the third audit's core and Cloudflare fixes merged.
+- 2026-12-11: two windows, both in a provider's stop. (1) The caller
+  had the end, or interrupted the call, and its `Done` was on its way
+  (`ordered`) when the provider stopped: the stop cut it off, and the
+  stop's `left` skipped the call, its handle already out of
+  `waitingCalls`. The actor answers no end to a caller that interrupted
+  it (ticket 20), so after an interrupt the record never got anything
+  more. (2) The end was in the record, not yet polled, when the provider
+  stopped: `Done "left"` kept a record whose end had come (decision
+  307's guard for an element the end overtook, which ticket 16's
+  open-first record made unneeded: an entity with no record drops what
+  still comes). `test/ticket29.ts` makes each of five orders happen on
+  the TestRunner (a wrapped cluster client holds a chosen `Done`, or a
+  caller's polls, unsaved, then the provider is rebuilt over the same
+  storage): before the fix, three of them kept the record (the end
+  unpolled; the end had, its `Done` cut off; interrupted, its `Done`
+  cut off), and the other two (the end after the stop; the `Done` saved
+  before it) passed. Now a call stays in `waitingCalls`, with what its
+  `Done` says, until that `Done` is handed over, and the stop sends it
+  again under the same id; `Done "left"` collects a record whose end has
+  come. All five pass, and the full bookkeeping property
+  (`test/properties-bookkeeping.ts`) passed 30 runs in a row (seeds
+  `bkk-final-1` to `bkk-final-30`), after merging main.

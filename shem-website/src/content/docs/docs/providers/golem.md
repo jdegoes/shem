@@ -300,14 +300,31 @@ says which.
 - A router's caller that goes away while awaiting an answer is noticed
   within about three seconds, by the call's inbox agent.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
-- Deploy with `npm run deploy` (`scripts/deploy.mjs`, which runs `golem
-  deploy` and then invokes each component's new revision once), not with
+- Deploy with `npm run deploy` (`scripts/deploy.mjs`), not with
   `golem deploy` alone. Golem switches traffic to new code at once and
   loads it at its first use, and on Golem 1.6.1 on macOS that load has
-  held the first request for 30 s to over a minute, before any of Shem's
-  code runs: it waits for a lock that unloading other code holds. After
-  `npm run deploy` returns, the first requests answer in about a second;
-  one that comes while it runs can still wait.
+  held requests for 30 s to over two minutes, before any of Shem's code
+  runs: it waits for a lock that unloading other code holds. The load
+  grows with the code the server holds loaded (up to 32 revisions, kept
+  until idle for 12 hours): on a server that had taken about 150
+  deployments it took 97 s to 138 s, on a freshly started one 0.5 s to
+  5.5 s, so a server deployed to many times a day can see it.
+  `npm run deploy` runs `golem deploy`, switches the environment back
+  to the earlier deployment within milliseconds (Golem's rollback, which
+  loads nothing), loads the new code by updating a throwaway agent to
+  the new revision, and then switches forward. Requests during it are
+  served by the earlier code: in the provider's test, a request every
+  200 ms throughout answered within 2.5 s to 6.3 s (slowest while the
+  server compiles the upload), where with traffic switched first 171 of
+  178 waited about 40 s. Only a request in the few milliseconds before
+  the switch back (2 to 4 ms measured) can still wait for the load.
+- Golem keeps every agent, and an idle one in memory for 8 hours, and
+  admits a new agent only while the server's memory is under 0.8 of the
+  machine's: thousands of agents filled a 512 GiB machine's, new agents
+  then trapped "Out of memory", and Golem's scheduler (Shem's timers)
+  stopped. A submitted call's record is an agent that stays, so a
+  receipt can re-attach; the provider's tests delete the agents each run
+  makes.
 
 ## See also
 

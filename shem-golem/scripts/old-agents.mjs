@@ -3,15 +3,13 @@
 // promise (and hung for good once the request's caller had gone, ticket 26) and left a receipt interrupted by its
 // attach without an end (ticket 20). The router now moves an actor's agent to the current revision before addressing
 // it, one move at a time (`ShemMover`), and answers 503 for an agent it cannot move. test.sh runs `create` with the old
-// revision deployed, builds the current one, starts `long` (a call through the old router that ends after the deploy),
-// deploys, runs `move-long` at once (which moves that call's actor mid-call), and at the end runs `check`.
+// revision deployed, builds, deploys and loads the current one, rolls traffic back to the old deployment, starts `long`
+// (a call through the old router), rolls forward 3 s into it, runs `move-long` at once (which moves that call's actor
+// mid-call), and at the end runs `check`.
 //   node scripts/old-agents.mjs create <run>   makes the agents (some hung, as before the fix), notes them in golem-temp
 //   node scripts/old-agents.mjs long <run>     a ring of 50 s through the old router; writes its answer to golem-temp
 //   node scripts/old-agents.mjs move-long <run>   a call to that ring's actor through the new router (moving its agent)
 //   node scripts/old-agents.mjs check <run> <main component id> <other component id>   checks them on the current revision
-//   node scripts/old-agents.mjs create-long <run>, then check-long <run> <main component id>: only the old router's
-//     call (test.sh tries it again if the move came after that call's end: Golem held the first request after the
-//     deploy, once about 60 s, so the scenario did not happen)
 // Prints `ok - <name>` or `not ok - <name>: ...` for each check; exits non-zero on any failure.
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
@@ -110,12 +108,6 @@ const check = async (name, f) => {
   catch (e) { failed = true; console.log(`not ok - ${name}: ${String(e?.message ?? e).split("\n").join(" ")}`) }
 }
 
-if (mode === "create-long") {
-  // (only the idle agent `long` calls: test.sh's second try of old-router-end-after-move)
-  await ring(run + 4, 100, 30000)
-  console.log(`made old agents for ${run}`)
-  process.exit(0)
-}
 if (mode === "create") {
   // (a) agents hung on the old revision: a call left by its caller, then ended (one for each check)
   await hang(run + 1)
@@ -176,10 +168,6 @@ const checkLong = () => check("old-router-end-after-move", async () => {
   assert.ok(moved && Date.parse(moved.entry.timestamp) < long.started + LONG, `moved after the call's end: ${moved?.entry.timestamp}`)
   assert.equal(long.answer, '200 "rang"', `the old router's call answered ${long.answer} after ${long.ended - long.started} ms`)
 })
-if (mode === "check-long") {
-  await checkLong()
-  process.exit(failed ? 1 : 0)
-}
 const made = JSON.parse(readFileSync(notes, "utf8"))
 // (an invocation queued to it while it hangs, before it is moved: old-agent-queued-invocation-kept)
 const queuedMark = `queued-${run}`

@@ -1,15 +1,15 @@
 ---
 id: 28
 title: "Cluster: a receiving function run again misses the elements it had already received"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: unassigned
 created: 2026-12-11
 updated: 2026-12-11
 decisions: [391]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb63da3
 ---
 
 ## Problem
@@ -48,3 +48,21 @@ whole input; Cluster's README and the website say so.
 
 - 2026-12-11: opened from the core agent's report (decision 411's
   follow-up, a third audit).
+- 2026-12-11: verified on a real cluster, and worse than the README
+  said. `test/ticket28.ts` runs three runners on one SQLite file; twelve
+  actors each call a receiving function (`t28recv`, in
+  `test/ticket28-app.ts`) with eight words and ".", and it takes one
+  word every 400 ms, logging each. Once a child's runs have taken three
+  words, that child is SIGKILLed. Before the fix the run again got
+  none of its input: the `ShemFn` entity answered each `Input` as it
+  came (keeping the element only in that runner's memory), and every
+  word had reached the first runner at once, so the message storage
+  held them all processed. The calls whose runs were cut off (3 of 12)
+  waited for ever. Now an element is answered only once the call's run
+  has ended (or its caller interrupted it), so the storage delivers
+  every one again, in order, to the next runner. An element reaching an
+  entity no run began on within a minute is answered then: a call's
+  `Run` is saved before its elements, so that call is long over. After
+  the fix every call answers `w1` to `w8`, those cut off from a run
+  again (5 runs cut off in the first passing run). Cluster's README
+  and the website's cluster page say a run again gets its whole input.

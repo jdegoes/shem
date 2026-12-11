@@ -15,7 +15,8 @@
 // refused (a put, a delete, an alarm set, and, pass 110, a creation's record), how (once, until lifted), and where (a
 // write drawn as above, or the kind's first, pass 110); every combination is run, each with generated programs (the representative),
 // and the coverage of the shapes, and of the refusals that really fell, is reported (a shape never generated, or a
-// refusal that never fell, fails the file). Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG.
+// refusal that never fell, fails the file). Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, and SHEM_PROPERTY_CASE
+// (a counterexample's JSON, as printed: that one case is run, its refusal drawn as the property draws it, and nothing else).
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -517,7 +518,16 @@ const fell = new Set()
 // creation record was taken for a failed start and the creation dropped, and an alarm refused while a send waited for
 // its retry was never set again, ADV110-CF1 and ADV110-CF2)
 const KINDS = ["put", "delete", "setAlarm", "creation put"], HOWS = ["refused once", "refused until lifted"], VARIANTS_ = ["kv", "sqlite"], ATS = ["a drawn write", "the first write"]
-try {
+try { all: {
+  if (process.env.SHEM_PROPERTY_CASE) {
+    const c = JSON.parse(process.env.SHEM_PROPERTY_CASE)
+    const f = await check(c)
+    const r = await runOnce(c)
+    if (f) { failed = true; console.log(`not ok - the case given: ${showCase(c)}\n    why: ${f.reason}`) }
+    else if (r.cuts.length === 0) { failed = true; console.log(`not ok - the case given: no refusal fell (${r.writes} writes)`) }
+    else console.log(`ok - the case given: ${c.variant} / ${c.kind} / ${c.how} / ${c.at}, ${r.cuts.length} refused write(s), the first at write ${r.cuts[0].at} (${r.cuts[0].op} ${r.cuts[0].key} on ${r.cuts[0].name})`)
+    break all
+  }
   const r = rng("refusals")
   const rows = VARIANTS_.flatMap((variant) => KINDS.flatMap((kind) => HOWS.flatMap((how) => ATS.map((at) => ({ variant, kind, how, at })))))
   const failures = []
@@ -538,5 +548,5 @@ try {
   if (never.length === 0) console.log("ok - coverage: refusals fell for every kind of write, every how and every place")
   else { failed = true; console.log(`not ok - coverage: refusals never fell for ${never.length} shape(s)\n  ${never.join("\n  ")}`) }
   console.log(`# ${stats.cases} cases, ${stats.cuts} refused writes, ${stats.optional} programs whose kick a refusal broke, ${stats.writes} storage writes; ran in ${Date.now() - started} ms`)
-} finally { rmSync(dir, { recursive: true, force: true }) }
+} } finally { rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

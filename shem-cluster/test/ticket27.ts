@@ -27,6 +27,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Fn } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { COUNT, Fwd, fwd, Stream, stream } from "./ticket27-app.js"
+import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
 
 let failed = false
 const dir = mkdtempSync(join(tmpdir(), "shem-cluster-ticket27-"))
@@ -41,8 +42,6 @@ for (const [i, name] of ["r1", "r2"].entries()) {
   children.push({ name, proc, log })
 }
 
-/** What one call heard: its elements, and how it ended. */
-interface Heard { readonly what: string; readonly elements: Array<string>; end?: string }
 const runOf = (e: string) => e.split(":").slice(0, 2).join(":")
 
 const body = Effect.gen(function* () {
@@ -53,14 +52,15 @@ const body = Effect.gen(function* () {
   yield* Effect.sleep("6 seconds")   // (the three runners share the shards)
   const heard: Array<Heard> = []
   const fibers: Array<Fiber.Fiber<void>> = []
-  const listen = (what: string, call: Ch.Channel<string, unknown, string, unknown, unknown, unknown, any>) => {
+  const listen = (what: string, needles: ReadonlyArray<string>, call: Ch.Channel<string, unknown, string, unknown, unknown, unknown, any>) => {
     const h: Heard = { what, elements: [] }
     heard.push(h)
+    watch(h, needles, sqlite, children)
     fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(Effect.timeout(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), "120 seconds")),
       (x) => Effect.sync(() => { h.end = Exit.isSuccess(x) ? `result ${String(x.value)}` : Exit.hasInterrupts(x) ? "interrupted" : `failed ${String(x.cause).split("\n")[0]}` })), ctx as never) as Effect.Effect<void>))
   }
-  for (let i = 0; i < 8; i++) listen(`Fn.client(Stream) c${i}`, Fn.client(Stream)({ call: `c${i}` }) as never)
-  for (let i = 0; i < 8; i++) listen(`Fwd a${i}.relay`, Actor.client(Fwd)({ k: `a${i}` }).relay({ call: `a${i}` }) as never)
+  for (let i = 0; i < 8; i++) listen(`Fn.client(Stream) c${i}`, [`"call":"c${i}"`], Fn.client(Stream)({ call: `c${i}` }) as never)
+  for (let i = 0; i < 8; i++) listen(`Fwd a${i}.relay`, [`arg:{"k":"a${i}"}`], Actor.client(Fwd)({ k: `a${i}` }).relay({ call: `a${i}` }) as never)
   // (once every call has an element, the child runner running most of them dies)
   for (let i = 0; i < 200 && heard.some((h) => h.elements.length === 0 && h.end === undefined); i++) yield* Effect.sleep(50)
   const running = (name: string) => heard.filter((h) => h.elements[0]?.startsWith(`${name}:`)).length
@@ -74,6 +74,7 @@ const body = Effect.gen(function* () {
   for (const h of heard) console.log(`# ${h.what}: ${h.elements.join(" ")} -> ${h.end}`)
   // every answer holds one run's elements, each once, in order; an end that is a result is that run's
   const wrong: Array<string> = []
+  for (const h of heard) if (h.late) wrong.push(`${h.what} had not ended ${DEADLINE / 1000} s after it began (it ended ${h.end}): see its DEADLINE report above`)
   for (const h of heard) {
     const runs = [...new Set(h.elements.map(runOf))]
     if (runs.length > 1) { wrong.push(`${h.what} spliced runs ${runs.join(" and ")}: ${h.elements.join(" ")}`); continue }
