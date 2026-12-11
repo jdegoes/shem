@@ -141,15 +141,28 @@ The router answers as `Http.handler` does:
   NDJSON for one that streams or receives. Its caller's key is the call's,
   and a caller that goes away interrupts it.
 - `Prefer: respond-async` sends a call that neither streams nor receives
-  and answers 202 at once. With a `Trigger-At` header (an RFC 3339
-  time) too, Golem keeps the call until it runs, so the caller may go at
+  and answers 202 at once, with `Preference-Applied: respond-async`. With
+  a `Trigger-At` header (an RFC 3339 date-time: `T`, `t` or a space,
+  seconds, an optional fraction, `Z`, `z` or `±hh:mm`, and a real date)
+  too, the 202 carries `Trigger-At`, the time kept as `toISOString`
+  prints it, and Golem keeps the call until it runs, so the caller may go at
   once: a function's as its `triggerAt` is kept (a scheduled invocation
   of a new `ShemFunction`), an actor method's as a scheduled `deliver` of
   its agent. Either runs with the `Idempotency-Key`. A time that is
-  none, an argument that does not decode, or a method or function that
-  streams or receives is 400.
+  none (`1`, `Dec 24 2026`, `2026-02-30T00:00:00Z`) is 400 before the
+  actor or method is looked up, as `Http.handler` answers; an argument
+  that does not decode, or a method or function that streams or
+  receives, is 400 too.
 - An attached caller that goes away interrupts the invocation, and its
   record keeps the interrupted end, so a later attach ends at once.
+- Golem keeps an agent on the code it was created with. Before it
+  addresses an actor's agent made by an earlier revision, the router
+  updates it to the current one through the REST API and waits: by
+  snapshot for an agent not running, and, for one stuck in a host call
+  that never returns (an earlier revision's answer to a caller that had
+  gone), by reverting that call and updating it automatically, so its
+  invocation finishes on the new code. An earlier revision's calls are
+  answered as the current code answers them.
 - The statuses are `Http.handler`'s for every actor type the component
   hosts or lists in `remote`: 404 for a method the definition does not
   declare or an id never created, 400 for an argument or key it refuses.
@@ -202,7 +215,8 @@ key, so no creation can come after the deletion.
 ## Permission cards
 
 Each actor agent type runs under a least-privilege card derived from the
-whole application: it may invoke `deliver` only on the actor types it
+whole application: it may read its own id and metadata (loading its
+snapshot needs both), invoke `deliver` only on the actor types it
 requests, creates or is requested by, invoke the function worker only if
 it calls functions, push to inboxes only if it streams, and invoke the
 reaper, which deletes an agent that holds no actor. `npm run cards`

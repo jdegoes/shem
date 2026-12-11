@@ -50,7 +50,10 @@ Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
 ## Permission cards
 
 Each actor agent type runs under a least-privilege card derived from the
-whole application (`src/cards.ts`): it may read `GOLEM_AGENT_ID`, invoke
+whole application (`src/cards.ts`): it may read `GOLEM_AGENT_ID` and its
+own metadata (restoring an agent from its snapshot reads both: without
+self-view every load of a snapshot is denied, so a recovery or an
+automatic update replayed the whole history instead), invoke
 `deliver` on exactly the actor types it requests, creates or is requested
 by (and itself, for timers), invoke the function worker only if it calls
 functions, and push to inboxes only if it streams. One actor cannot know
@@ -254,6 +257,33 @@ The router sends each invocation itself, as `Http.handler` does
   still carries a promise, which the router also awaits, for an actor
   agent made by an earlier revision (Golem keeps an agent on the
   revision it was made with).
+- The router moves an actor's agent made by an earlier revision to the
+  current one before addressing it, through the REST API (`cleanup`), and
+  waits for the update: such an agent completes a router's promise and
+  hung once that request's caller had gone (from before ticket 26), and
+  left a receipt interrupted by its attach without an end (from before
+  ticket 20). An agent not running is updated by snapshot (`manual`: the
+  earlier revision saves its state, this one loads it; an automatic update
+  could not load the snapshot of an agent made under cards without
+  self-view, and the whole history does not replay alike on new code). A
+  running agent is interrupted; one stuck in `complete_promise` (a host
+  call that never returns) is reverted to just before that call,
+  interrupted again, updated automatically and resumed, so its invocation
+  goes on from there on the current revision and sends its end to the
+  inbox; one not stuck is resumed and updated once its invocation ends.
+  An earlier revision's caller addresses are read as theirs: an inbox
+  `http-` (a router's) gets its end by the inbox, an `rc-` (a record's
+  keeper) its interrupted end. `scripts/old-agents.mjs` checks it:
+  `test.sh` deploys the provider from before tickets 20 and 26
+  (`scripts/old-revision/shem-golem.ts`, with its cards), makes agents on
+  it (one hung as it hung then, one idle, a receipt, another component's
+  actor), deploys the current code, and checks that the hung one answers
+  (`old-agent-hung-recovers`), that a call left by its caller no longer
+  hangs the idle one (`old-agent-caller-gone-then-end`), that a
+  re-attached receipt ends interrupted (`old-receipt-reattach-interrupted`)
+  and that the other component's agent is moved
+  (`old-agent-other-component`). Each failed before: the agents stayed on
+  the earlier revision.
 - A caller that goes away interrupts the invocation: a dropped stream at
   once; a request awaiting its answer ends the router's invocation
   without a finalizer, so each poll tells the inbox the caller is there,
@@ -305,22 +335,33 @@ The router sends each invocation itself, as `Http.handler` does
   is 404 (`never-created-http`, `http-statuses-other-component`,
   `created-other-component`).
 - `Prefer: respond-async` sends a call that neither streams nor receives
-  and answers 202 at once, as `Http.handler` does. With a `Trigger-At`
-  header (an RFC 3339 time), Golem keeps the call until it runs, so the
+  and answers 202 at once, as `Http.handler` does, with
+  `Preference-Applied: respond-async`. With a `Trigger-At`
+  header (an RFC 3339 date-time, read strictly: `T`, `t` or a space,
+  seconds, an optional fraction, `Z`, `z` or `±hh:mm`, and a real date),
+  the 202 also carries `Trigger-At`, the time kept as `toISOString`
+  prints it, and Golem keeps the call until it runs, so the
   caller may go at once: a function's (`POST /shem/fn/<name>`) as its
   `triggerAt` is kept, a scheduled `run` of a new `ShemFunction` through
   the implementation the component serves (ticket 21); an actor
   method's (`POST /shem/<actor>/<key>/<method>`) as a scheduled `deliver`
   of its agent (ticket 25). Each runs with the `Idempotency-Key`; a time
-  that is none, an argument that does not decode, or one that streams or
-  receives is 400. `scripts/http-trigger-at.mjs` checks them
+  that is none (`1`, `Dec 24 2026`, `2026-02-30T00:00:00Z`), an argument
+  that does not decode, or one that streams or receives is 400; a time
+  that is none is refused before the actor type, the method or the
+  function is looked up, as `Http.handler` refuses it. (The router has
+  its own parser for now; it is to use the one `shem` shares.)
+  `scripts/http-trigger-at.mjs` checks them
   (`router-fn-trigger-at` and `router-actor-trigger-at-provider`, each
   through `Http.provider` from a process that then ends;
   `router-actor-trigger-at`, by hand; each runs once, with its key, at
   its time; `router-fn-trigger-at-routes` and
   `router-actor-trigger-at-routes`, the refusals and respond-async
-  alone). Before, the router read neither header: it ran each call at
-  once and answered at its end.
+  alone; `router-trigger-at-protocol`, the 202's headers, the strict
+  times and the order of checks). Before, the router read neither header:
+  it ran each call at once and answered at its end; then it took any time
+  `new Date` reads, sent no `Preference-Applied`, and answered 404 for an
+  unknown method with `Trigger-At: soon`.
 
 ## Deleting helper agents
 

@@ -1,0 +1,1452 @@
+// The Golem provider as it was before tickets 20 and 26 (shem-golem.ts at commit 5f4810b), kept unchanged below this
+// comment: test.sh deploys it first, makes agents on its revision, then deploys the current code (scripts/old-agents.mjs).
+/**
+ * Shem on Golem: the Golem provider, inside a Golem component.
+ *
+ * Golem runs one invocation per agent at a time and recovers agents
+ * itself, so Shem maps onto it like this (decision 145):
+ *
+ * - **An actor is an agent** (`Shem<Name>`, id `{ key }`) with one method,
+ *   `deliver(wire)`, that runs one wire through the actor's host and returns
+ *   at once; it never blocks, so a parked invocation never blocks the agent.
+ *   The host's whole state (engine tree and routes) is the agent's
+ *   snapshot.
+ * - **Messages between actors are triggers** (fire and forget) of
+ *   `deliver`; timers are scheduled `deliver`s.
+ * - **Functions run in worker agents** (`ShemFunction`, one per call,
+ *   keyed by its handle), so a long call never blocks its actor; the worker
+ *   triggers the answer back. A function whose definition carries
+ *   `meta.golem.retry` (a Golem `Retry.NamedPolicy`) runs under that policy
+ *   (`Retry.withPolicy`), so Golem's host retries its transient failures as
+ *   the definition says; Shem's own `Policy` retries typed failures inside.
+ * - **External callers wait in a waiter agent** (`ShemCall`, one per call):
+ *   it creates a Golem promise, triggers the invocation with the promise as
+ *   its reply-to, and awaits it; the actor completes the promise when the
+ *   invocation ends. A streaming method's elements go, in order, to an inbox
+ *   agent (`ShemInbox`, keyed by the call's handle), readable while the call
+ *   runs; the waiter returns them with the exit.
+ * - **The HTTP router** (`http`) sends each request's invocation itself, with
+ *   the caller's idempotency key, awaits its promise and polls its inbox
+ *   (streaming each element as it comes); the inbox interrupts the invocation
+ *   if the router stops polling (its caller gone). It creates actors (an
+ *   `init` wire to a `create:` key) and keeps submitted invocations: a
+ *   receipt's record is the call's inbox, kept, holding its elements and its
+ *   end (which a `ShemCall` keeper awaits and hands over), polled by each
+ *   re-attached caller.
+ *   It serves functions too (`/fn/<name>`, each call in a worker agent), and
+ *   the actor types other components host that `remote` lists.
+ * - **A function's implementation** uses the whole client API in its worker,
+ *   as an outside caller does: a promise for each call's end, its inbox for
+ *   elements, an `init` for a creation, a kept inbox for a submission.
+ * - **A function's `triggerAt`** (made in a worker) is a Golem scheduled
+ *   invocation of a new worker agent, kept by Golem until the call has ended.
+ * - **Helper agents are deleted** once their call ends, through Golem's REST
+ *   API (`cleanup`), by an ephemeral reaper agent.
+ *
+ * Recovery, retries and durability are Golem's (decision 141): Shem keeps no
+ * log of its own here.
+ */
+/**
+ * Shem's `Budget` over Golem quota tokens: spending `amount` of a resource
+ * reserves it on the environment's quota resource of that name (declared
+ * in `golem.yaml`, `resourceDefaults`) and commits it; a rejected
+ * reservation is `BudgetExceeded`. Provide it to function implementations
+ * hosted here (it uses the Golem host services the worker has). Golem has
+ * no read of what is left, so `remaining` is `None`. Amounts are whole
+ * units (quota tokens count in integers): a fraction is rounded up.
+ */
+// (it needs Golem's QuotaClient, which `host` provides function Layers: provided elsewhere, it does not compile;
+// the SDK does not export the service's type, but its quota operations carry it)
+export type QuotaClient = Effect.Services<ReturnType<typeof Quota.commit>>
+export const budget: Layer.Layer<Budget.Budget, never, QuotaClient> = Layer.effect(Budget.Budget, Effect.map(Effect.context<QuotaClient>(), (host) => ({
+  // (a negative or non-finite amount is a defect, as `Budget.memory` refuses it; not a refused spend)
+  spend: (resource: string, amount: number) => !Number.isFinite(amount) || amount < 0 ? Effect.die(new Error(`Budget.spend: ${amount} is not an amount`)) : Effect.scoped(Effect.gen(function* () {
+    const units = BigInt(Math.ceil(amount))
+    const token = yield* Quota.acquireQuotaToken(resource, units)
+    const reservation = yield* Quota.reserve(token, units)
+    yield* Quota.commit(reservation, units)
+  })).pipe(
+    Effect.catchTag("FailedReservationError", () => Effect.fail(new Budget.BudgetExceeded({ resource, requested: amount, remaining: Option.none() }))),
+    Effect.catchTag("QuotaHostError", (e) => Effect.die(e)),
+    Effect.provideContext(host as never)
+  ) as Effect.Effect<void, Budget.BudgetExceeded>,
+  remaining: () => Effect.succeed(Option.none())
+})))
+
+/** `host`'s `cleanup` from the environment: Golem's REST API at `SHEM_GOLEM_API_URL`, with the token
+ *  `SHEM_GOLEM_API_TOKEN` (set them in `golem.yaml`, the token from a secret; read when a helper is deleted). */
+export const cleanupFromEnv = (): { readonly url: string; readonly token: string } | undefined => {
+  const url = process.env.SHEM_GOLEM_API_URL, token = process.env.SHEM_GOLEM_API_TOKEN
+  return url && token ? { url, token } : undefined
+}
+
+declare module "shem/meta" {
+  interface Function {
+    /** On Golem: the host retry policy a function's calls run under (a function's only: an actor's
+     *  methods run in its agent, decision 278). */
+    readonly golem?: { readonly retry?: Retry.NamedPolicyInput }
+  }
+}
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Schema, Scope, Stream } from "effect"
+import { Agents, defineAgent, Http, HttpRouter, method, Principal, Quota, Retry, Snapshot, WitTypes } from "@golemcloud/effect-golem"
+import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { Budget, Idempotency, ShemProvider, Timer } from "shem"
+import { ActorHost, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson } from "shem/provider"
+import { channelCall, effectCall } from "shem/internal/forms"
+import type { InvocationPort } from "shem/internal/forms"
+import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, DeclaredRequirements, Definition, FunctionService, HostSnapshot, Relabelled, HostedTogether, HostOptions, Signature, Transport, Wire, WireExit } from "shem/provider"
+import { refuseUnknownKeys } from "shem/internal/function"
+
+const pascal = (s: string) => s.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("")
+/** The Golem agent type name of a Shem actor type. */
+export const agentName = (actor: string): string => "Shem" + pascal(actor)
+/** An agent type name as Golem compares them: kebab-case, a run of capitals one word (`ShemABC` and `ShemAbc` are
+ *  both `shem-abc`, and refused together at deploy, adversarial pass 83). */
+// (words split as Golem's (Rust's heck) do: a digit keeps the case of the letter before it, so no break comes between
+// a digit and a capital, `ShemA1B` and `ShemA1b` both `shem-a1b`, decision 267; a break comes after a lowercase run
+// before a capital, and before the last capital of a run followed by a lowercase letter)
+export const kebabName = (name: string): string => {
+  const words: Array<string> = []
+  for (const part of name.split(/[^A-Za-z0-9]+/)) {
+    let word = "", mode: "lower" | "upper" | "none" = "none"
+    for (let i = 0; i < part.length; i++) {
+      const c = part[i]!, next = part[i + 1]
+      const upper = c >= "A" && c <= "Z", lower = c >= "a" && c <= "z"
+      const nextLower = next !== undefined && next >= "a" && next <= "z"
+      if (word !== "" && upper && (mode === "lower" || (mode === "upper" && nextLower))) { words.push(word); word = "" }
+      word += c
+      if (upper) mode = "upper"; else if (lower) mode = "lower"
+    }
+    if (word !== "") words.push(word)
+  }
+  return words.join("-").toLowerCase()
+}
+
+/** SHA-256 of a string's UTF-8, as hex (synchronous: no WebCrypto in an agent's turn). */
+const sha256 = (text: string): string => {
+  const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
+  const data = new TextEncoder().encode(text)
+  const len = ((data.length + 9 + 63) >> 6) << 6
+  const m = new Uint8Array(len)
+  m.set(data); m[data.length] = 0x80
+  const bits = data.length * 8
+  const view = new DataView(m.buffer)
+  view.setUint32(len - 8, Math.floor(bits / 0x100000000)); view.setUint32(len - 4, bits >>> 0)
+  const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+  const w = new Array<number>(64)
+  const r = (x: number, n: number) => (x >>> n) | (x << (32 - n))
+  for (let o = 0; o < len; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(o + i * 4)
+    for (let i = 16; i < 64; i++) {
+      const a = w[i - 15]!, b = w[i - 2]!
+      w[i] = (w[i - 16]! + (r(a, 7) ^ r(a, 18) ^ (a >>> 3)) + w[i - 7]! + (r(b, 17) ^ r(b, 19) ^ (b >>> 10))) | 0
+    }
+    let [a, b, c, d, e, f, g, k] = h as [number, number, number, number, number, number, number, number]
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[i]! + w[i]!) | 0
+      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0
+    }
+    h[0] = (h[0]! + a) | 0; h[1] = (h[1]! + b) | 0; h[2] = (h[2]! + c) | 0; h[3] = (h[3]! + d) | 0
+    h[4] = (h[4]! + e) | 0; h[5] = (h[5]! + f) | 0; h[6] = (h[6]! + g) | 0; h[7] = (h[7]! + k) | 0
+  }
+  return h.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("")
+}
+/** The most bytes Golem takes in an agent id (`ShemWorkspace("arg:{\"name\":...}")`). */
+const MAX_AGENT_ID = 512
+/**
+ * The key of the agent an actor's key names: the key itself, or, for one whose agent id Golem would refuse as too
+ * long, `h:` and its SHA-256 (the agent learns the whole key from the first wire, which carries it, and keeps it in
+ * its state). A short key is unchanged, so existing agents keep their ids (adversarial pass 83: such an actor could
+ * not be reached, and a request to it trapped its caller's agent).
+ */
+// (measured as Golem renders the id: it writes U+007F to U+009F each as a six-byte `\u00xx`, which JSON leaves raw,
+// decision 268)
+export const agentKey = (actor: string, key: string): string =>
+  new TextEncoder().encode(`${agentName(actor)}(${JSON.stringify(key).replace(/[\u007f-\u009f]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))})`).length > MAX_AGENT_ID ? `h:${sha256(key)}` : key
+/** A wire to an actor, as its agent's `deliver` takes it: carrying the actor's key when its agent's key is a hash. */
+const wireTo = (actor: string, key: string, wire: string): string =>
+  agentKey(actor, key) === key ? wire : JSON.stringify({ t: "~keyed", key, wire })
+
+/** An actor type's agent definition (inert until implemented): the same in
+ *  every component, so one component's actor is a client in another. */
+const actorAgent = (name: string, description?: string) => defineAgent({
+  name: agentName(name),
+  description: description ?? `Shem actor ${name}`,
+  mode: "durable",
+  id: { key: Schema.String },
+  snapshotting: Snapshot.define({ schema: State, policy: Snapshot.policy.everyN(1) }),
+  methods: {
+    deliver: method({ input: Deliver, success: Schema.Void, description: "Deliver one Shem wire" }),
+    // (asked of a created id, by a router or a function's worker, as a provider's `start` answers for an id: an argument
+    // id always names an actor, a created one only once its creation has come, even if its actor could not start)
+    exists: method({ input: {}, success: Schema.Boolean, description: "Whether this actor exists (a created id: its creation has come)" })
+  }
+})
+/** An inbox agent's definition, by type name (one per hosting component): the same in every component, so an actor
+ *  of one pushes to the inbox of another. */
+const inboxAgent = (typeName: string) => defineAgent({
+  name: typeName,
+  description: "The elements a Shem invocation streams to an external caller",
+  mode: "durable",
+  id: { handle: Schema.String },
+  methods: {
+    push: method({ input: { value: Schema.String }, success: Schema.Void }),
+    read: method({ input: { from: Schema.Number }, success: Schema.Array(Schema.String), description: "Elements from an offset, as JSON" }),
+    poll: method({
+      input: { from: Schema.Number, actor: Schema.String, key: Schema.String, router: Schema.String },
+      success: Schema.Array(Schema.String),
+      description: "Elements from an offset, for a router's call; each poll says its caller is still there"
+    }),
+    close: method({ input: {}, success: Schema.Void, description: "The router's caller has the end" }),
+    check: method({ input: {}, success: Schema.Void, description: "The watch on a router's caller (scheduled)" }),
+    keep: method({
+      input: { actor: Schema.String, key: Schema.String, method: Schema.String },
+      success: Schema.Void,
+      description: "Make this inbox a submitted invocation's record, kept for its receipt"
+    }),
+    finish: method({ input: { value: Schema.String }, success: Schema.Void, description: "A submitted invocation's end, as JSON" }),
+    attach: method({
+      input: { from: Schema.Number, router: Schema.String, actor: Schema.String, method: Schema.String },
+      success: Schema.Struct({ kept: Schema.NullOr(Kept), elements: Schema.Array(Schema.String), end: Schema.NullOr(Schema.String) }),
+      description: "A submitted invocation's record and its elements from an offset, for a router's re-attached caller; each look says it is still there"
+    }),
+    leave: method({ input: { router: Schema.String }, success: Schema.Void, description: "A re-attached caller has the end" })
+  }
+})
+/** A submitted invocation's record (an inbox kept for its receipt): its actor and method. */
+const Kept = Schema.Struct({ actor: Schema.String, key: Schema.String, method: Schema.String })
+/** An inbox's state: the elements, and the watch on a router's caller (its last poll, the actor to interrupt if it
+ *  goes away). */
+interface InboxState {
+  readonly handle: string
+  readonly elements: ReadonlyArray<string>
+  readonly lastPoll: number
+  readonly watch: { readonly actor: string; readonly key: string; readonly router: string } | null
+  readonly armed: boolean
+  readonly interrupted: boolean
+  readonly closed: boolean
+  readonly checks: number
+  /** A submitted invocation's record (the inbox is kept for its receipt, never deleted), its end once in (the wire, as
+   *  JSON), and its re-attached callers (routers' agents) with each one's last look. */
+  readonly kept?: typeof Kept.Type | null
+  readonly end?: string | null
+  readonly watchers?: Readonly<Record<string, number>>
+}
+/** How long a router's caller may go without polling before its invocation is interrupted (it polls at least every
+ *  `POLL_MAX` while it waits; a caller that disconnects ends the router's invocation, which runs no finalizer). */
+const CALLER_GRACE = 3000
+const POLL_MAX = 250
+/** How long after its call ends a helper agent is deleted (its last invocation has returned by then). */
+const REAP_DELAY = 2000
+/** Golem's rendering of an agent id with one string parameter, as its REST API names agents. */
+const agentIdText = (type: string, param: string) =>
+  `${type}(${JSON.stringify(param).replace(/[\u007f-\u009f]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))})`
+
+// Promise ids carry 64-bit integers: JSON with bigints tagged `{ $bigint }`. A user's own object key starting
+// with `$` is escaped (one more `$`), so no value of theirs reads as a tag (`{ "$bigint": "5" }` stays an object).
+const isPlain = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x) && Object.getPrototypeOf(x) === Object.prototype
+const escapeKey = (k: string) => (k.startsWith("$") ? "$" + k : k)
+const unescapeKey = (k: string) => (k.startsWith("$$") ? k.slice(1) : k)
+const toJson = (v: unknown): string => JSON.stringify(v, (_k, x) =>
+  typeof x === "bigint" ? { $bigint: x.toString() }
+  : isPlain(x) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [escapeKey(k), y]))
+  : x)
+const fromJson = (s: string): unknown => JSON.parse(s, (_k, x) => {
+  if (!isPlain(x)) return x
+  const keys = Object.keys(x)
+  if (keys.length === 1 && keys[0] === "$bigint" && typeof x.$bigint === "string") return BigInt(x.$bigint)
+  return keys.some((k) => k.startsWith("$$")) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [unescapeKey(k), y])) : x
+})
+const bytes = (s: string) => new TextEncoder().encode(s)
+const text = (b: Uint8Array) => new TextDecoder().decode(b)
+
+const Deliver = { wire: Schema.String }
+type Outbox = Array<{ readonly to: Address; readonly wire: Wire; readonly at?: number }>
+// (`timers`: the agent's timers still to fire, by their time then their arrival, `seq`; Golem's scheduler keeps no
+// order between deliveries due at one millisecond, so the agent orders them, as Cloudflare's object does)
+const PendingTimer = Schema.Struct({ at: Schema.Number, seq: Schema.Number, wire: Schema.String })
+// (`local`: wires the agent sent itself still to deliver, left by an invocation that delivered its share)
+// (`created`: a created id's creation (its `init`) has come, even if its actor could not start: it exists, as on memory)
+const State = Schema.Struct({ key: Schema.String, host: Schema.NullOr(Schema.String), timers: Schema.optional(Schema.Array(PendingTimer)), seq: Schema.optional(Schema.Number), local: Schema.optional(Schema.Array(Schema.String)), created: Schema.optional(Schema.Boolean) })
+/** How many wires an agent sent itself one invocation delivers: the rest wait for a wake-up, behind what others sent
+ *  meanwhile (an actor driving itself would otherwise hold its agent, and no caller nor timer would reach it). */
+const LOCAL_BATCH = 1000
+type State = typeof State.Type
+
+/** The host services Golem's dispatcher provides to agent code (`RetryClient`,
+ *  `QuotaClient`, ...): the SDK does not export their union, but its router's
+ *  types carry it. A function Layer may require these and nothing else. */
+export type GolemHostServices = Exclude<Effect.Services<NonNullable<HttpRouter.Options["openApi"]>>, Principal.Principal | Scope.Scope>
+
+/** A router mount path, checked when it is a literal: each path of a union as Golem's `Http.mount`
+ *  checks it, and no `{variable}` segment (a router's mount takes only literal ones; decisions 276, 277).
+ *  A plain `string` is checked when the component loads. */
+export type MountPath<H extends string> = string extends H ? H
+  : H extends unknown ? H extends `${string}{${string}` ? { readonly "a router's mount path takes no {variable} segment": H } : Http.ValidMountPath<H> : never
+
+/**
+ * Host Shem actors and functions from this Golem component: defines one
+ * agent type per actor type, plus the function worker and the waiter.
+ * Call it once, at module load (Golem discovers agent types then).
+ *
+ * `functions`: the function implementations (`Fn.implement` Layers) for the
+ * worker agent: every function the actors call (the types check it),
+ * requiring at most Golem's host services, provided per call (provide
+ * others, `budget` say, before passing them). Actors they create may be
+ * hosted by another component.
+ */
+export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H extends string = never>(options: HostOptions<As, GolemHostServices | ShemProvider.ShemProvider, unknown> & {
+  /** This component's name among several hosting Shem (it scopes the
+   *  helper agents: `ShemCall` becomes `Shem<Scope>Call`). */
+  readonly scope?: string
+  /** Serve `Http.handler`'s routes (`POST /<actor>/<key>/<method>`) at this
+   *  mount (say `/shem`), through an HTTP router (`Shem<Scope>Http`), so
+   *  Effect code elsewhere reaches these actors with Shem's `Http.provider`.
+   *  Deploy the router in `golem.yaml` (`httpApi.deployments`). A literal
+   *  path is checked (`MountPath`); a helper generic over the path takes a `string`. */
+  readonly http?: MountPath<H>
+  /** Golem's REST API, for deleting each call's helper agents once the call
+   *  ends (Golem has no host call that deletes an agent): its URL and a
+   *  token, read when a helper is deleted (so from the environment or a
+   *  secret, not at module load). Without it, helper agents stay. */
+  readonly cleanup?: () => { readonly url: string; readonly token: string } | undefined
+  /** The definitions of actor types other components of the application
+   *  host, which this one reaches by name: its router (`http`) serves them
+   *  as `Http.handler` serves the definitions it is given (an actor type it
+   *  neither hosts nor lists here is 404), and its function implementations
+   *  resolve them (`ShemProvider.remote({ actors })`). */
+  readonly remote?: ReadonlyArray<ActorDefinitionBase<any, any, any>>
+}, ..._check: HostedTogether<DeclaredRequirements<As> | Relabelled<As>>) => {   // (a loop harness's tool checks; an actor type listed twice is refused when it runs)
+  // (a key it does not read is refused: a misspelled `http` or `scope` served no router, decision 286)
+  refuseUnknownKeys("host", options, ["actors", "functions", "scope", "http", "cleanup", "remote"])
+  if (options.cleanup !== undefined && typeof options.cleanup !== "function") throw new Error("host: cleanup is not a function giving Golem's REST API URL and token")
+  const prefix = "Shem" + pascal(options.scope ?? "")
+  const helper = { call: `${prefix}Call`, fn: `${prefix}Function`, inbox: `${prefix}Inbox`, input: `${prefix}FunctionInput`, reaper: `${prefix}Reaper` }
+  const agents = new Map<string, any>()
+  /** An actor type's agent: implemented here, or another component's,
+   *  reached by its name (every Shem actor agent has the same shape, so ids
+   *  stay location transparent across components). */
+  const agentOf = (actor: string) => agents.get(actor) ?? (agents.set(actor, actorAgent(actor)), agents.get(actor))
+  const inboxes = new Map<string, any>()
+  const inboxOf = (typeName: string) => inboxes.get(typeName) ?? (inboxes.set(typeName, inboxAgent(typeName)), inboxes.get(typeName))
+  /** The streaming methods of each actor type: their callers get elements. */
+  const streaming = new Map<string, ReadonlySet<string>>()
+  /** A key from outside, respelled canonically for actor types hosted here
+   *  (the same constructor argument reaches the same agent however it was spelled). */
+  const hosted = new Map(options.actors.map((a) => [a.definition.name as string, a.definition]))
+  for (const a of options.actors) if (!isImplementation(a)) throw new Error(`host: ${a.definition?.name ?? "an actor"} is not an implementation Actor.implement made of the definition it names`)
+  // an actor type is hosted once (a second implementation would never run)
+  if (hosted.size !== options.actors.length) throw new Error(`host: an actor type is listed twice (${options.actors.map((a) => a.definition.name).join(", ")})`)
+  // the actor types other components host, by definition (an actor type is hosted in one place: here, or elsewhere)
+  const remote = new Map<string, ActorDefinitionBase<any, any, any>>()
+  if (options.remote !== undefined) {
+    if (!Array.isArray(options.remote) || !options.remote.every((d) => d !== null && typeof d === "object" && (d as { kind?: unknown }).kind === "actor")) throw new Error("host: remote is not a list of actor definitions (Actor.define's)")
+    for (const d of options.remote) {
+      if (hosted.has(d.name)) throw new Error(`host: the actor type ${d.name} is hosted here, and listed in remote`)
+      if (remote.has(d.name)) throw new Error(`host: the actor type ${d.name} is listed twice in remote`)
+      remote.set(d.name, d)
+    }
+  }
+  /** Every actor type this component knows the definition of: those it hosts, and those other components do (`remote`). */
+  const known = new Map<string, ActorDefinitionBase<any, any, any>>([...remote, ...[...hosted].map(([n, d]) => [n, d as ActorDefinitionBase<any, any, any>] as const)])
+  // two actor types whose Golem agent names are one cannot both be hosted: Golem compares names in kebab-case
+  // (counter and Counter, abc and ABC or a-b-c), and an actor type may not take a helper agent's name (call, function,
+  // inbox, function-input, http: `Shem<Scope>Call` and the others; adversarial pass 83, Golem refused the component)
+  const agentNames = new Map<string, string>()
+  for (const h of [helper.call, helper.fn, helper.inbox, helper.input, helper.reaper, `${prefix}Http`]) agentNames.set(kebabName(h), `Shem's helper agent ${h}`)
+  for (const name of known.keys()) {
+    const other = agentNames.get(kebabName(agentName(name)))
+    if (other !== undefined) throw new Error(`host: the actor type ${name} has the Golem agent name of ${other.startsWith("Shem's") ? other : `the actor type ${other}`} (${agentName(name)}: Golem compares agent names in kebab-case, ${kebabName(agentName(name))})`)
+    agentNames.set(kebabName(agentName(name)), name)
+  }
+  /** An outside call's key and argument, or what is wrong with them (answered, not a trap). */
+  // (an argument left out goes as its Schema writes undefined, as Cloudflare's router sends it: for one whose values
+  // include null too, `{"$undefined":true}`, not null, decision 257)
+  const prepare = (actor: string, key: string, method: string, argument: string): { readonly key: string; readonly argument: unknown } | { readonly error: string } => {
+    // (an actor type whose definition is not known here: no argument at all, which the hosting agent's host writes through its own
+    // Schema, decision 258)
+    const leftOut = () => { const d = known.get(actor); return d && Object.hasOwn(d.methods, method) ? encodeJson(methodOf(d, method).schemas.argument, undefined) : undefined }
+    try { return { key: keyOf(actor, key), argument: argument === "" ? leftOut() : JSON.parse(argument) } }
+    catch (e) { return { error: `the key or argument does not decode: ${String(e)}` } }
+  }
+  const keyOf = (actor: string, key: string) => { const d = known.get(actor); return d ? canonicalId(d, { actor, key }).key : canonicalKey(key) }
+  const functions = (options.functions ?? Layer.empty) as Layer.Layer<unknown>
+
+  /** Perform a host's outgoing wires: triggers, schedules, promise completions. */
+  // (a wire to the agent sending it never comes here: Golem refuses an agent's call to itself, so its agent keeps it)
+  const flush = (outbox: Outbox): Effect.Effect<void> => Effect.asVoid(flushPlaced(outbox))
+  /** The same; what it gives back is the answers due for invocations that could not be sent (each ends interrupted,
+   *  for the sender to deliver: its own agent may be the caller). */
+  const flushPlaced = (outbox: Outbox): Effect.Effect<Outbox> => Effect.map(Effect.forEach(outbox, ({ to, wire, at }): Effect.Effect<Outbox, unknown, any> => {
+    switch (to.kind) {
+      case "actor": {
+        const def = agentOf(to.actor)
+        // the key respelled through its definition (an id may come in an argument, spelled as its sender spelled it)
+        const key = respelled(hosted.get(to.actor), to.key)
+        return Effect.gen(function* () {
+          const target = yield* def.client.get({ key: agentKey(to.actor, key) })
+          const json = wireTo(to.actor, key, toJson(wire))
+          if (at === undefined) yield* target.deliver.trigger({ wire: json })
+          else yield* target.deliver.schedule(Math.max(Math.ceil(at), 0), { wire: json })
+          return [] as Outbox
+        }).pipe(Effect.scoped,
+          // a wire Golem refuses (its agent unreachable) is that wire's loss, not its sender's trap: an invocation
+          // ends interrupted, as one to an actor that cannot start (adversarial pass 83)
+          Effect.catchCause((cause) => Effect.as(Effect.logError(`a wire to ${to.actor}/${to.key} could not be sent: ${Cause.pretty(cause)}`),
+            wire.t === "invoke" ? [{ to: wire.replyTo, wire: { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true } }] as Outbox : [])))
+      }
+      case "function": return Effect.gen(function* () {
+        if (wire.t === "call") {
+          const worker = yield* ShemFunction.client.get({ handle: wire.handle })
+          yield* worker.run.trigger({ wire: toJson(wire) })
+          return []
+        }
+        // a running call is busy (one invocation per agent): what its caller sends, and
+        // its interruption, go to the call's input agent, which the worker polls
+        if (wire.t !== "element" && wire.t !== "end") return []
+        // (a timer is no call: nothing runs to interrupt, nor to send elements to)
+        if (to.name === Timer.Sleep.name) return []
+        const input = yield* ShemFunctionInput.client.get({ handle: wire.handle })
+        if (wire.t === "element") yield* input.push.trigger({ value: toJson(wire.value) })
+        else yield* input.cancel.trigger({})
+        return []
+      }).pipe(Effect.scoped) as Effect.Effect<Outbox, unknown, any>
+      case "client": {
+        // (an outside caller that cannot be answered, a router's request gone with its promise, is that answer's
+        // loss, not the actor's trap)
+        const lost = (cause: Cause.Cause<unknown>) => Effect.as(Effect.logError(`an answer to an outside caller could not be delivered: ${Cause.pretty(cause)}`), [] as Outbox)
+        const client = fromJson(to.id) as { readonly promise: unknown; readonly inbox: string; readonly inboxType: string }
+        if (wire.t === "end") return Effect.as(Agents.Promises.complete(client.promise as never, bytes(toJson(wire))), [] as Outbox).pipe(Effect.catchCause(lost))
+        if (wire.t !== "element") return Effect.succeed([])
+        // an element: pushed to the call's inbox agent, in order (triggers from one sender queue in order)
+        return Effect.gen(function* () {
+          const inbox = yield* inboxOf(client.inboxType).client.get({ handle: client.inbox })
+          yield* inbox.push.trigger({ value: toJson(wire.value) })
+          return [] as Outbox
+        }).pipe(Effect.scoped) as Effect.Effect<Outbox, unknown, any>
+      }
+      case "void": return Effect.succeed([])
+    }
+  }), (xs) => xs.flat()).pipe(Effect.orDie) as unknown as Effect.Effect<Outbox>
+
+  for (const impl of options.actors) {
+    const name = impl.definition.name
+    const def = actorAgent(name, impl.definition.description).implement({
+      init: ({ key }: { key: string }) => Ref.make<State>({ key, host: null }),
+      methods: (state: Ref.Ref<State>) => {
+      // a wake-up at a timer's millisecond: the agent fires, then, every timer due, by time then arrival
+      const wake = (at: number) => Effect.scoped(Effect.gen(function* () {
+        const me = yield* agentOf(name)!.client.get({ key: agentKey(name, (yield* Ref.get(state)).key) })
+        yield* me.deliver.schedule(Math.max(Math.ceil(at), 0), { wire: JSON.stringify({ t: "~tick" }) })
+      }))
+      const send = (outbox: Outbox, local: Array<string>): Effect.Effect<void, any, any> => Effect.gen(function* () {
+        const key = (yield* Ref.get(state)).key
+        const mine = (o: Outbox[number]) => o.to.kind === "actor" && o.to.actor === name && respelled(impl.definition, o.to.key) === key
+        for (const o of outbox) if (mine(o)) { if (o.at !== undefined) yield* enqueue(o.at, toJson(o.wire)); else local.push(toJson(o.wire)) }
+        // (the answers for invocations that could not be sent: delivered as the others, here or by trigger)
+        const unsent: Outbox = yield* flushPlaced(outbox.filter((o) => !mine(o)))
+        if (unsent.length > 0) yield* send(unsent, local)
+      })
+      // (a wire, then what an earlier invocation left, then what it sent this agent, in order, as the triggers it
+      // would have been, at most `LOCAL_BATCH` of them: the rest are kept, and a wake-up delivers them)
+      const deliverAll = (wires: ReadonlyArray<string>) => Effect.gen(function* () {
+        const s0 = yield* Ref.get(state)
+        const local: Array<string> = [...(s0.local ?? [])]
+        if (local.length > 0) yield* Ref.set(state, { ...s0, local: [] })
+        for (const w of wires) yield* deliverOne(w, local)
+        for (let n = 0; local.length > 0; n++) {
+          if (n >= LOCAL_BATCH) {
+            yield* Ref.update(state, (s) => ({ ...s, local }))
+            return yield* wake(Date.now())
+          }
+          yield* deliverOne(local.shift()!, local)
+        }
+      })
+      const enqueue = (at: number, wire: string) => Effect.gen(function* () {
+        const s0 = yield* Ref.get(state)
+        const seq = (s0.seq ?? 0) + 1
+        yield* Ref.set(state, { ...s0, seq, timers: [...(s0.timers ?? []), { at, seq, wire }] })
+        yield* wake(at)
+      })
+      /** One wire through the host; what it sends this agent itself is kept: a timer enqueued, any other wire
+       *  queued in `local`, delivered once this one is done (Golem refuses an agent's call to itself). */
+      const deliverOne = (wire: string, local: Array<string>) => Effect.gen(function* () {
+          const s = yield* Ref.get(state)
+          const outbox: Outbox = []
+          const transport: Transport = {
+            send: (to, w) => { outbox.push({ to, wire: w }) },
+            schedule: (to, w, at) => { outbox.push({ to, wire: w, at }) },
+            defect: (message) => { Effect.runSync(Effect.logError(message)) },
+            now: () => Date.now()
+          }
+          const id = { actor: name, key: s.key }
+          // an agent keyed by a hash that no wire has told its actor's key: there is no actor to run
+          if (s.host === null && s.key.startsWith("h:")) {
+            transport.defect(`${name}/${s.key}: a wire without its actor's key, dropped`)
+            let w0: Wire | undefined
+            try { w0 = fromJson(wire) as Wire } catch { /* nothing to answer */ }
+            if (w0?.t === "invoke") yield* send([{ to: w0.replyTo, wire: { t: "end", handle: w0.handle, exit: { _tag: "Interrupt" }, toCaller: true } }], local)
+            return
+          }
+          // one wire that cannot be handled is a defect, never the end of the actor (spec §7):
+          // the agent keeps its state and its other callers
+          let snapshot: string
+          let w: Wire | undefined
+          try {
+            w = fromJson(wire) as Wire
+            // a key not spelled as the definition spells it (a sender in another component, which has not the
+            // definition, sorted its JSON only): the wire goes to the agent that is, and this one keeps nothing
+            const canonical = respelled(impl.definition, s.key)
+            if (s.host === null && canonical !== s.key) { yield* flush([{ to: { kind: "actor", actor: name, key: canonical }, wire: w }]); return }
+            if (s.host === null && !s.key.startsWith("arg:") && w.t !== "init") {
+              // a created id never created: as on every provider, nothing comes to exist and its caller hears interruption
+              transport.defect(`no actor ${name}/${s.key}`)
+              if (w.t === "invoke") yield* send([{ to: w.replyTo, wire: { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true } }], local)
+              return
+            }
+            const host = s.host !== null
+              ? ActorHost.restore(impl as never, id as never, transport, JSON.parse(s.host) as HostSnapshot)
+              : ActorHost.start(impl as never, id as never, transport, w.t === "init" ? w.argument : undefined)
+            host.receive(w)
+            snapshot = JSON.stringify(host.snapshot())
+          } catch (e) {
+            transport.defect(`${name}/${s.key}: a wire could not be handled, and was dropped: ${String(e)}`)
+            // (one that did not even parse: read as plain JSON, so an invocation is still answered)
+            if (w === undefined) { try { w = JSON.parse(wire) as Wire } catch { /* nothing to answer */ } }
+            // (a creation whose actor could not start is still a creation: its id exists, its calls end interrupted)
+            if (w?.t === "init" && s.host === null) yield* Ref.set(state, { ...s, created: true })
+            // a dropped invocation (its actor could not start, say) still answers: its caller hears interruption
+            if (w?.t === "invoke") yield* send([{ to: w.replyTo, wire: { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true } }], local)
+            return
+          }
+          yield* Ref.set(state, { ...s, host: snapshot, ...(w.t === "init" ? { created: true } : {}) })
+          yield* send(outbox, local)
+        })
+      return {
+        deliver: ({ wire: given }: { wire: string }) => Effect.gen(function* () {
+          let wire = given
+          let control: { readonly t?: unknown; readonly key?: unknown; readonly wire?: unknown } | undefined
+          try { control = JSON.parse(wire) as typeof control } catch { control = undefined }
+          // a wire to an agent keyed by its actor's key's hash, carrying that key: the agent keeps it, and the wire goes on
+          if (control?.t === "~keyed" && typeof control.key === "string" && typeof control.wire === "string") {
+            const s0 = yield* Ref.get(state)
+            // (only the key the agent's own is the hash of: a forged one is not taken)
+            if (s0.key !== control.key && s0.host === null && s0.key.startsWith("h:") && agentKey(name, control.key) === s0.key) yield* Ref.set(state, { ...s0, key: control.key })
+            wire = control.wire
+            try { control = JSON.parse(wire) as typeof control } catch { control = undefined }
+          }
+          if (control?.t === "~tick") {
+            const s0 = yield* Ref.get(state)
+            const now = Date.now()
+            const due = (s0.timers ?? []).filter((t) => Math.ceil(t.at) <= now).sort((a, b) => a.at - b.at || a.seq - b.seq)
+            const rest = (s0.timers ?? []).filter((t) => !due.includes(t))
+            yield* Ref.set(state, { ...s0, timers: rest })
+            // (a wake-up that came early fires nothing: another, for the earliest left)
+            if (due.length === 0 && rest.length > 0) yield* wake(Math.max(Math.min(...rest.map((t) => t.at)), now + 1))
+            return yield* deliverAll(due.map((t) => t.wire))
+          }
+          return yield* deliverAll([wire])
+        }),
+        exists: () => Effect.map(Ref.get(state), (s) => s.host !== null || s.created === true || s.key.startsWith("arg:"))
+      }
+      },
+      snapshot: Snapshot.ref<State>()
+    } as never)
+    agents.set(name, def)
+  }
+  for (const [name, d] of known) streaming.set(name, new Set(Object.entries(d.methods as Record<string, { schemas: { emits: Schema.Top } }>)
+    .filter(([, m]) => m.schemas.emits.ast._tag !== "Never").map(([k]) => k)))
+
+  /**
+   * Deletes helper agents whose call has ended, through Golem's REST API
+   * (`cleanup`): Golem has no host call that deletes an agent. Each deletion
+   * is scheduled `REAP_DELAY` after the call ends, when the helper's last
+   * invocation has returned; one that fails (the API unreachable, say) is
+   * retried. An ephemeral agent too leaves a record behind (each router
+   * request's, each reaper's), so the reaper deletes itself last.
+   */
+  const Reaper: any = defineAgent({
+    name: helper.reaper,
+    description: "Deletes the helper agents of a Shem call that has ended",
+    mode: "ephemeral",
+    id: {},
+    methods: { reap: method({ input: { names: Schema.Array(Schema.String), attempt: Schema.Number }, success: Schema.Void }) }
+  }).implement({
+    init: () => Effect.void,
+    methods: () => ({
+      reap: ({ names, attempt }: { names: ReadonlyArray<string>; attempt: number }) => Effect.gen(function* () {
+        const api = options.cleanup?.()
+        if (api === undefined) return
+        // (this component's: the helpers it deletes are its own; Golem gives each agent its component and agent ids)
+        const component = process.env.GOLEM_COMPONENT_ID, self = process.env.GOLEM_AGENT_ID
+        const remove = (name: string) => Effect.promise(() => fetch(`${api.url.replace(/\/+$/, "")}/v1/components/${component}/workers/${encodeURIComponent(name)}`, {
+          method: "DELETE", headers: { authorization: `Bearer ${api.token}` }
+        }).then(async (r) => { await r.text(); return r.status }, () => 0))
+        const left: Array<string> = []
+        for (const name of names) {
+          const status = yield* remove(name)
+          // (deleted, or never made: a function's input agent exists only once polled)
+          if (status !== 200 && status !== 404) left.push(name)
+        }
+        if (left.length > 0) {
+          if (attempt < 5) yield* reap(left, attempt + 1)
+          else yield* Effect.logError(`could not delete Shem's helper agents ${left.join(", ")}`)
+        }
+        // last, this reaper itself (its invocation ends with it)
+        if (self !== undefined) yield* remove(self)
+      }).pipe(Effect.orDie)
+    })
+  } as never)
+  /** Delete these helper agents (Golem agent ids) once their last invocation has returned. */
+  const reap = (names: ReadonlyArray<string>, attempt = 0): Effect.Effect<void> => options.cleanup === undefined ? Effect.void
+    : Effect.scoped(Effect.flatMap(Reaper.client.newPhantom({}), (c: any) => c.reap.schedule(Date.now() + REAP_DELAY * (attempt + 1), { names, attempt }))).pipe(
+      Effect.catchCause((cause) => Effect.logError(`could not schedule the deletion of ${names.join(", ")}: ${Cause.pretty(cause)}`))) as Effect.Effect<void>
+
+  /** A provider that offers nothing (each member a defect saying so, from `where`): the base of the two below. */
+  const refusing = (where: string): ShemProvider.Provider => {
+    const no = (what: string) => Effect.die(new Error(`${where} cannot ${what}`))
+    return {
+      platform: "golem",
+      host: () => no("host actors (host them with shem-golem's host)"),
+      register: () => no("register functions (every function in host's functions is offered)"),
+      start: () => no("start or create actors"),
+      client: () => (() => no("call actors")) as never,
+      call: () => no("call functions") as never,
+      registry: no("list what is offered"),
+      resolve: () => no("resolve definitions"),
+      submit: () => no("submit invocations"),
+      attach: () => no("attach to invocations"),
+      trigger: () => no("trigger actors")
+    }
+  }
+  /** The functions this component serves, by name: those its `functions` Layer provides (at its top, not only inside
+   *  another's Layer), and not implemented from another definition than its actors request (as its worker agents run
+   *  them). From the Layer built aside, over a provider that only learns what is built and resolves anything. */
+  const catalog: Effect.Effect<ReadonlyMap<string, FunctionService>> = Effect.scoped(Effect.gen(function* () {
+    const built: Array<FunctionService> = []
+    const lister: ShemProvider.Provider = { ...refusing("a function's Layer, built to list this component's functions,"), resolve: () => Effect.void, implemented: (f) => { built.push(f) } }
+    // (a Layer that fails offers nothing, as a worker built from it runs nothing; the failure logged)
+    const builtLayer = yield* Effect.exit(Layer.build(Layer.provide(functions, Layer.succeed(ShemProvider.ShemProvider, lister))))
+    if (Exit.isFailure(builtLayer)) yield* Effect.logError(`the functions' Layer failed: ${Cause.pretty(builtLayer.cause)}`)
+    const ctx = (Exit.isSuccess(builtLayer) ? builtLayer.value : Context.empty()) as Context.Context<never>
+    const others = otherFunctions(options.actors as never, ctx)
+    const out = new Map<string, FunctionService>()
+    for (const f of built) {
+      const name = f.definition.name
+      const top = Option.getOrUndefined(Context.getOption(ctx, fnKey(name)))
+      if (top !== undefined && !others.has(name)) out.set(name, top)
+    }
+    return out as ReadonlyMap<string, FunctionService>
+  })) as never
+
+  /** How an invocation ended, when it cannot say: interrupted. */
+  const INTERRUPTED = { _tag: "Interrupt" } as const
+  /**
+   * An invocation reached from a function's worker agent, as Shem's clients drive one (`effectCall`, `channelCall`):
+   * `open` sends it (with the caller's idempotency key) and gives its poll, its elements from an offset and its end
+   * once in, as this component's JSON (`null`: there is no such invocation, which ends interrupted); `send` sends it an
+   * element (in order, once it is open), `interrupt` interrupts it, `done` runs once its end is in. Elements and the end
+   * are decoded through `schemas` (none: left as JSON, as a provider's `call` answers). Each runs on the worker's own
+   * services (`run`, `runPromise`).
+   */
+  const port = (run: <A, E>(e: Effect.Effect<A, E, any>) => Fiber.Fiber<A, E>, runPromise: <A, E>(e: Effect.Effect<A, E, any>) => Promise<A>, o: {
+    readonly schemas?: { readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top; readonly receives: Schema.Top }
+    readonly open: (key: string) => Effect.Effect<((from: number) => Effect.Effect<{ readonly elements: ReadonlyArray<string>; readonly end: string | null }, unknown, any>) | null, unknown, any>
+    readonly send: (value: unknown) => Effect.Effect<void, unknown, any>
+    readonly interrupt: Effect.Effect<void, never, any>
+    readonly done: Effect.Effect<void, never, any>
+  }): InvocationPort => {
+    let opened: (ok: boolean) => void = () => {}
+    const isOpen = new Promise<boolean>((resolve) => { opened = resolve })
+    let sent: Promise<unknown> = Promise.resolve()
+    let reader: Fiber.Fiber<void, never> | undefined
+    let ended = false
+    const logged = (what: string) => (e: unknown) => { Effect.runSync(Effect.logError(`${what}: ${String(e)}`)) }
+    return {
+      start: (events, key) => {
+        const end = (exit: WireExit) => {
+          if (ended) return
+          ended = true
+          let mapped: WireExit = exit
+          if (o.schemas) { try { mapped = mapExit(exit, o.schemas, decodeJson) } catch (e) { logged("an end that does not decode")(e); mapped = INTERRUPTED } }
+          events.end(mapped)
+        }
+        reader = run(Effect.gen(function* () {
+          const poll = yield* o.open(key ?? Idempotency.fresh())
+          opened(poll !== null)
+          if (poll === null) return end(INTERRUPTED)
+          // polled every 25 ms while elements come, backing off to `POLL_MAX` when none do
+          let from = 0, wait = 25
+          while (!ended) {
+            const got = yield* poll(from)
+            for (const e of got.elements) {
+              let v: unknown = fromJson(e)
+              if (o.schemas) { try { v = decodeJson(o.schemas.emits, v) } catch (err) { logged("an element that does not decode")(err); return end(INTERRUPTED) } }
+              if (!ended) events.element(v)
+            }
+            from += got.elements.length
+            if (got.end !== null) { end((fromJson(got.end) as Extract<Wire, { t: "end" }>).exit ?? INTERRUPTED); break }
+            wait = got.elements.length > 0 ? 25 : Math.min(POLL_MAX, wait * 2)
+            yield* Effect.sleep(wait)
+          }
+          yield* o.done
+        }).pipe(Effect.catchCause((cause) => Effect.sync(() => { logged("an invocation could not be followed")(Cause.pretty(cause)); opened(false); end(INTERRUPTED) }))))
+      },
+      send: (v) => {
+        let value: unknown
+        try { value = o.schemas ? encodeJson(o.schemas.receives, v) : v } catch (e) { return logged("an element that does not encode")(e) }
+        sent = sent.then(() => isOpen).then((ok) => ok ? runPromise(o.send(value)) : undefined).catch(logged("an element could not be sent"))
+      },
+      // (sent after what was sent before; its follower stops, and what it held is deleted)
+      interrupt: () => {
+        sent = sent.then(() => isOpen).then((ok) => ok && !ended ? runPromise(Effect.andThen(Effect.andThen(reader ? Fiber.interrupt(reader) : Effect.void, o.interrupt), o.done)) : undefined).catch(logged("an invocation could not be interrupted"))
+      }
+    }
+  }
+
+  /**
+   * The provider a function implementation sees in its worker agent: the whole client API, through Golem (ticket 17),
+   * as an outside caller's waiter reaches actors. A call or a function call is sent with a Golem promise this worker
+   * creates as its reply-to, which the actor or the called function's worker completes at the end; its elements are
+   * read from its inbox as they come, and what the caller sends goes as wires (to an actor) or to the call's input agent
+   * (a function's), as interruption does. A creation is an `init` to a new `create:` key; a created id is checked with
+   * its agent (`exists`); a submission's record is an inbox kept, as the router keeps one, and a re-attachment reads it.
+   * Definitions resolve against what this component hosts, lists in `remote`, or serves (its functions). A function's
+   * `triggerAt` (ticket 14) is kept as a Golem scheduled invocation of a new worker agent, which runs the call, at its
+   * time, through the implementation its caller saw (by its place among those the worker built, `built`: each worker
+   * builds the same Layer), with its key; Golem keeps the schedule and the worker until the call has ended, as memory
+   * and SQLite keep it in their store. `top`: the worker's built Layer, once built (for the registry).
+   */
+  const workerProvider = (built: Array<FunctionService>, services: Context.Context<never>, top: { ctx?: Context.Context<never> }): ShemProvider.Provider => {
+    const run = Effect.runForkWith(services) as <A, E>(e: Effect.Effect<A, E, any>) => Fiber.Fiber<A, E>
+    const runPromise = Effect.runPromiseWith(services) as <A, E>(e: Effect.Effect<A, E, any>) => Promise<A>
+    const at = (e: Effect.Effect<unknown, unknown, any>) => Effect.provideContext(e, services) as Effect.Effect<any>
+    const flows = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
+    /** An argument as the wire carries it (encoded), or nothing for one that takes none. */
+    const encoded = (schema: Schema.Top, argument: unknown) => takesNothingOf(schema) || (argument === undefined && mayBeLeftOut(schema)) ? encodeJson(schema, undefined) : encodeJson(schema, argument)
+    /** The functions resolved here (their definitions say whether they stream). */
+    const resolved = new Map<string, Definition<Signature>>()
+    let served: ReadonlyMap<string, FunctionService> | undefined
+    /** A call (to an actor, or a function's worker) answered to a promise this worker makes, its elements in the inbox
+     *  `handle`: `send` sends it, given the reply-to; the poll reads the inbox while the end has not come. */
+    const awaited = (handle: string, streams: boolean, send: (replyTo: Address) => Effect.Effect<void, unknown>) => Effect.gen(function* () {
+      const promise = yield* Agents.Promises.create
+      yield* send({ kind: "client", id: toJson({ promise, inbox: handle, inboxType: helper.inbox }) })
+      const ended = yield* Deferred.make<string>()
+      yield* Effect.forkDetach(Effect.flatMap(Agents.Promises.await(promise), (b) => Deferred.succeed(ended, text(b))))
+      // (the end looked at before the inbox is: a read after the end sees every element, pushed before it; a call that
+      // does not stream has no elements, so its end is awaited)
+      return (from: number) => streams ? Effect.gen(function* () {
+        const done = yield* Deferred.isDone(ended)
+        const elements = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) => c.read({ from })))) as ReadonlyArray<string>
+        return { elements, end: done ? yield* Deferred.await(ended) : null }
+      }) : Effect.map(Deferred.await(ended), (end) => ({ elements: [] as ReadonlyArray<string>, end }))
+    })
+    const p: ShemProvider.Provider = {
+      ...refusing("a function running in a Golem worker agent"),
+      start: (actor, how) => at(Effect.gen(function* () {
+        const d = known.get(actor)
+        if (d === undefined) return yield* Effect.die(new Error(`no actor type ${actor} is hosted by this component or listed in host's remote`))
+        if ("create" in how) {
+          const ctor = (how.definition ?? d).constructorSchema as Schema.Top
+          const key = `create:${Idempotency.fresh()}`
+          yield* Effect.orDie(sendWire(actor, key, { t: "init", argument: takesNothingOf(ctor) ? undefined : encodeJson(ctor, how.create) }))
+          return { actor, key } as ActorId<string>
+        }
+        const key = respelled(d, how.id.key)
+        if (!(yield* exists(actor, key))) return yield* Effect.die(new Error(`no actor ${actor}/${key}`))
+        return { actor, key } as ActorId<string>
+      })),
+      client: (d, id) => ((message: { readonly _tag: string; readonly argument: unknown }) => {
+        const m = methodOf(d, message._tag)
+        const key = respelled(d, id.key)
+        const handle = `wk-${Idempotency.fresh()}`
+        const ip = port(run, runPromise, {
+          schemas: m.schemas,
+          open: (k) => Effect.suspend(() => {
+            const argument = encoded(m.schemas.argument, message.argument)
+            return awaited(handle, m.schemas.emits.ast._tag !== "Never", (replyTo) => sendWire(id.actor, key, { t: "invoke", handle, method: message._tag, argument, key: k, replyTo }))
+          }),
+          send: (value) => sendWire(id.actor, key, { t: "element", handle, value, toCaller: false }),
+          interrupt: interrupt(id.actor, key, handle),
+          done: reap([agentIdText(helper.inbox, handle)])
+        })
+        return flows(m) ? channelCall(ip) : effectCall(ip)
+      }) as never,
+      // a function this component serves, resolved: called in a new worker agent, JSON in and out
+      call: (name, argument) => {
+        const f = resolved.get(name)
+        if (f === undefined) return Effect.die(new Error(`a function running in a Golem worker agent cannot call ${name}: resolve it first (ShemProvider.remote({ functions: [...] }))`)) as never
+        const handle = `wf-${Idempotency.fresh()}`
+        const ip = port(run, runPromise, {
+          open: (k) => awaited(handle, f.schemas.emits.ast._tag !== "Never", (replyTo) => sendCall(name, handle, argument, k, replyTo)),
+          send: (value) => sendToCall(handle, value),
+          interrupt: interrupt("", name, handle),
+          done: reap([agentIdText(helper.inbox, handle)])
+        })
+        return (flows(f) ? channelCall(ip) : effectCall(ip)) as never
+      },
+      registry: Effect.suspend(() => {
+        const ctx = top.ctx ?? Context.empty()
+        const fns = built.flatMap((f) => Option.toArray(Context.getOption(ctx as Context.Context<never>, fnKey(f.definition.name))))
+        return Effect.succeed(makeRegistry(p, [...new Map(fns.map((f) => [f.definition.name, f])).values()], [...known.values()]))
+      }),
+      // what this component hosts or lists in remote (an actor type), or serves (a function), from the same definition
+      resolve: (r) => at(Effect.gen(function* () {
+        const name = r.definition.name
+        if (r.kind === "function") served ??= yield* catalog
+        const found = r.kind === "actor" ? known.get(name) : served!.get(name)?.definition
+        if (found === undefined) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: r.kind === "actor" ? "not hosted by this component or listed in host's remote" : "not among this component's functions" }))
+        if (fingerprint(found as never) !== fingerprint(r.definition as never)) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: "the implementation's definition differs" }))
+        if (r.kind === "function") resolved.set(name, r.definition)
+      })) as never,
+      submit: (d, id, message, key) => at(Effect.suspend(() => {
+        const m = methodOf(d, message._tag)
+        return Effect.orDie(submitted(id.actor, respelled(d, id.key), message._tag, encoded(m.schemas.argument, message.argument), key ?? Idempotency.fresh()))
+      })),
+      // a submitted invocation's record (its inbox, kept), read from: its elements, then its end; a handle never submitted,
+      // or another method's, is no invocation of this one, and ends interrupted
+      attach: (d, method, handle) => {
+        const m = methodOf(d, method)
+        let record: typeof Kept.Type | undefined
+        const look = (from: number) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) =>
+          c.attach({ from, router: "", actor: d.name, method }))) as Effect.Effect<{ readonly kept: typeof Kept.Type | null; readonly elements: ReadonlyArray<string>; readonly end: string | null }, unknown>
+        const ip = port(run, runPromise, {
+          schemas: m.schemas,
+          open: () => Effect.gen(function* () {
+            const first = yield* look(0)
+            if (first.kept === null || first.kept.actor !== d.name || first.kept.method !== method) {
+              if (first.kept === null) yield* reap([agentIdText(helper.inbox, handle)])
+              return null
+            }
+            record = first.kept
+            return look
+          }),
+          send: (value) => sendWire(record!.actor, record!.key, { t: "element", handle, value, toCaller: false }),
+          interrupt: Effect.suspend(() => interrupt(record!.actor, record!.key, handle)),
+          done: Effect.void
+        })
+        return flows(m) ? channelCall(ip) : effectCall(ip)
+      },
+      // fire and forget: an invocation answered to no one, now or at its time (a Golem scheduled invocation)
+      trigger: (d, id, message, when, key) => at(Effect.suspend(() => {
+        const m = methodOf(d, message._tag)
+        return Effect.orDie(sendWire(id.actor, respelled(d, id.key), { t: "invoke", handle: `wt-${Idempotency.fresh()}`, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "void" } }, when?.getTime()))
+      })),
+      implemented: (f) => { built.push(f) },
+      triggerFunction: (f, argument, at, key) => Effect.scoped(Effect.gen(function* () {
+        const handle = `ft-${Idempotency.fresh()}`
+        const worker = yield* ShemFunction.client.get({ handle })
+        const index = built.indexOf(f)
+        yield* worker.run.schedule(Math.max(Math.ceil(at.getTime()), 0), {
+          wire: toJson({ t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" }, implementation: index })
+        })
+      })).pipe(Effect.orDie) as Effect.Effect<void>
+    }
+    return p
+  }
+
+  /** A function call, run in its own agent; the answer is triggered back. */
+  const ShemFunction: any = defineAgent({
+    name: helper.fn,
+    description: "Runs one Shem function call",
+    mode: "durable",
+    id: { handle: Schema.String },
+    methods: { run: method({ input: Deliver, success: Schema.Void }) }
+  }).implement({
+    init: () => Effect.void,
+    methods: () => ({
+      run: ({ wire }: { wire: string }) => Effect.gen(function* () {
+        // (`implementation`: a call a function's `triggerAt` kept, the place of the implementation its caller saw among
+        // those its worker built)
+        const call = fromJson(wire) as Extract<Wire, { t: "call" }> & { readonly implementation?: number }
+        const triggered = call.implementation !== undefined
+        // each call is its own durable worker agent, so its Layer is built per call, over the worker's provider (which
+        // keeps a `triggerAt` its implementation makes, and learns each implementation built)
+        const built: Array<FunctionService> = []
+        const top: { ctx?: Context.Context<never> } = {}
+        const services = yield* Effect.context<never>()
+        // (a Layer that fails, a definition it resolves not offered here, say, runs nothing: the call is answered, ended
+        // interrupted, the failure logged)
+        const builtLayer = yield* Effect.exit(Layer.build(Layer.provide(functions, Layer.succeed(ShemProvider.ShemProvider, workerProvider(built, services, top)))))
+        if (Exit.isFailure(builtLayer)) yield* Effect.logError(`the functions' Layer failed, so ${call.name} has no implementation: ${Cause.pretty(builtLayer.cause)}`)
+        const ctx = Exit.isSuccess(builtLayer) ? builtLayer.value : Context.empty()
+        top.ctx = ctx as Context.Context<never>
+        // (a name implemented from another definition than these actors request is not hosted: as `host` refuses it; a
+        // triggered call runs the implementation its caller saw)
+        const other = triggered ? undefined : otherFunctions(options.actors as never, ctx as Context.Context<never>).get(call.name)
+        if (other !== undefined) yield* Effect.logError(other)
+        const seen = triggered ? built[call.implementation!] : undefined
+        const f = other !== undefined ? undefined
+          : seen?.definition.name === call.name ? seen
+          : Option.getOrUndefined(Context.getOption(ctx as Context.Context<never>, fnKey(call.name))) ?? (triggered ? [...built].reverse().find((g) => g.definition.name === call.name) : undefined)
+        // elements (a streaming function's) and the end are triggered back as they come (a triggered call's go nowhere:
+        // a failure is logged, as one run in its caller's process was)
+        const input = callInput()
+        const answer = (w: Wire) => triggered && w.t === "end" && w.exit?._tag === "Failure" ? Effect.logWarning(`a triggered call of ${call.name} failed`, w.exit.error) : flush([{ to: call.replyTo, wire: w }])
+        const run = executeCall(f, call, answer, (m) => { Effect.runSync(Effect.logError(m)) }, input)
+        const policy = f?.definition.meta?.golem?.retry
+        // under the definition's Golem retry policy, if any (the dispatcher provides Golem's RetryClient)
+        const running = yield* Effect.forkChild(policy ? Effect.orDie(Retry.withPolicy(policy, run)) : run)
+        // meanwhile: the call's input agent, for elements its caller sends and for interruption
+        // (polled every 50 ms while things arrive, backing off to a second when nothing
+        // does: each poll is a durable host call, recorded in the worker's oplog)
+        const poll = Effect.gen(function* () {
+          let from = 0
+          let wait = 50
+          while (true) {
+            yield* Effect.sleep(wait)
+            const sent = (yield* Effect.scoped(Effect.flatMap(ShemFunctionInput.client.get({ handle: call.handle }), (c: any) => c.read({ from })))) as { elements: ReadonlyArray<string>; cancelled: boolean }
+            for (const e of sent.elements) input.offer(fromJson(e))
+            from += sent.elements.length
+            if (sent.cancelled) return yield* Fiber.interrupt(running)
+            wait = sent.elements.length > 0 ? 50 : Math.min(1000, wait * 2)
+          }
+        })
+        const poller = yield* Effect.forkChild(poll)
+        const exit = yield* Fiber.await(running)
+        yield* Fiber.interrupt(poller)
+        // a failure to answer the caller (not the implementation's: those are answered) traps,
+        // so Golem retries the worker
+        if (Exit.isFailure(exit) && !Exit.hasInterrupts(exit)) return yield* Effect.failCause((exit as Exit.Failure<unknown, unknown>).cause)
+        // answered: this worker and its input agent are deleted once this invocation has returned
+        yield* reap([agentIdText(helper.fn, call.handle), agentIdText(helper.input, call.handle)])
+      }).pipe(Effect.scoped, Effect.orDie)
+    })
+  } as never)
+
+  /** What a running function call is sent (elements) and whether it was
+   *  interrupted: a call's worker is busy, so this agent holds them for it. */
+  const ShemFunctionInput: any = defineAgent({
+    name: helper.input,
+    description: "What a running Shem function call receives, and its interruption",
+    mode: "durable",
+    id: { handle: Schema.String },
+    methods: {
+      push: method({ input: { value: Schema.String }, success: Schema.Void }),
+      cancel: method({ input: {}, success: Schema.Void }),
+      read: method({ input: { from: Schema.Number }, success: Schema.Struct({ elements: Schema.Array(Schema.String), cancelled: Schema.Boolean }) })
+    }
+  }).implement({
+    init: () => Ref.make<{ readonly elements: ReadonlyArray<string>; readonly cancelled: boolean }>({ elements: [], cancelled: false }),
+    methods: (st: Ref.Ref<{ readonly elements: ReadonlyArray<string>; readonly cancelled: boolean }>) => ({
+      push: ({ value }: { value: string }) => Ref.update(st, (x) => ({ ...x, elements: [...x.elements, value] })),
+      cancel: () => Ref.update(st, (x) => ({ ...x, cancelled: true })),
+      read: ({ from }: { from: number }) => Effect.map(Ref.get(st), (x) => ({ elements: x.elements.slice(from), cancelled: x.cancelled }))
+    })
+  } as never)
+
+  /** An external call's elements, in order, readable while the call runs (`read({ from })`) and collected by the
+   *  waiter at the end; for a router's call, the watch on its caller too: the router polls (`poll`) while it waits,
+   *  and a caller gone (no poll for `CALLER_GRACE`: a disconnected request ends the router's invocation without
+   *  running a finalizer) has its invocation interrupted, as `Http.handler` interrupts an aborted request's. Once its
+   *  caller has the end (`close`), or is gone and its invocation interrupted, it has itself deleted. */
+  const ShemInbox: any = inboxOf(helper.inbox).implement({
+    init: ({ handle }: { handle: string }) => Ref.make<InboxState>({ handle, elements: [], lastPoll: 0, watch: null, armed: false, interrupted: false, closed: false, checks: 0 }),
+    methods: (st: Ref.Ref<InboxState>) => {
+      // (the watch's next look, scheduled: only the first poll and `check` schedule one, so at most one is pending, and
+      // the agent is deleted only from a check, with none pending: a check pending on a deleted agent would remake it)
+      const look = (at: number) => Effect.scoped(Effect.gen(function* () {
+        const me = yield* ShemInbox.client.get({ handle: (yield* Ref.get(st)).handle })
+        yield* me.check.schedule(Math.ceil(at), {})
+      }))
+      return {
+        push: ({ value }: { value: string }) => Ref.update(st, (x) => ({ ...x, elements: [...x.elements, value] })),
+        read: ({ from }: { from: number }) => Effect.map(Ref.get(st), (x) => x.elements.slice(from)),
+        poll: ({ from, actor, key, router }: { from: number; actor: string; key: string; router: string }) => Effect.gen(function* () {
+          const now = Date.now()
+          const before = yield* Ref.getAndUpdate(st, (x) => ({ ...x, lastPoll: now, watch: { actor, key, router }, armed: true }))
+          if (!before.armed) yield* look(now + CALLER_GRACE)
+          return before.elements.slice(from)
+        }).pipe(Effect.orDie),
+        close: () => Ref.update(st, (x) => ({ ...x, closed: true })),
+        // (a submitted invocation's record, made before its invocation is sent; its end, from its keeper, once it is in)
+        keep: ({ actor, key, method: m }: { actor: string; key: string; method: string }) => Ref.update(st, (x) => x.kept ? x : { ...x, kept: { actor, key, method: m } }),
+        finish: ({ value }: { value: string }) => Ref.update(st, (x) => x.end ? x : { ...x, end: value }),
+        // (each look of a re-attached caller says it is still there: one gone, `check` interrupts its invocation, as a
+        // caller re-attached by receipt that goes away interrupts it on memory)
+        // (only a caller of the record's actor type and method is watched: another's is no caller of this invocation)
+        attach: ({ from, router, actor, method: m }: { from: number; router: string; actor: string; method: string }) => Effect.gen(function* () {
+          const now = Date.now()
+          const watched = (x: InboxState) => x.kept && x.kept.actor === actor && x.kept.method === m && router !== ""
+          const before = yield* Ref.getAndUpdate(st, (x) => watched(x) ? { ...x, watchers: { ...x.watchers, [router]: now }, armed: true } : x)
+          if (watched(before) && !before.armed) yield* look(now + CALLER_GRACE)
+          return { kept: before.kept ?? null, elements: before.elements.slice(from), end: before.end ?? null }
+        }).pipe(Effect.orDie),
+        leave: ({ router }: { router: string }) => Ref.update(st, (x) => ({ ...x, watchers: Object.fromEntries(Object.entries(x.watchers ?? {}).filter(([r]) => r !== router)) })),
+        check: () => Effect.gen(function* () {
+          const x = yield* Ref.updateAndGet(st, (y) => ({ ...y, checks: y.checks + 1 }))
+          const now = Date.now()
+          if (x.kept) {
+            // a submitted invocation's record is kept (never deleted); its re-attached callers that stopped looking are
+            // gone: their invocation is interrupted, and their routers' agents deleted
+            const gone = Object.entries(x.watchers ?? {}).filter(([, t]) => now - t >= CALLER_GRACE).map(([r]) => r)
+            const left = Object.keys(x.watchers ?? {}).filter((r) => !gone.includes(r))
+            yield* Ref.update(st, (y) => ({ ...y, watchers: Object.fromEntries(Object.entries(y.watchers ?? {}).filter(([r]) => !gone.includes(r))), armed: left.length > 0 }))
+            if (gone.length > 0) {
+              yield* interrupt(x.kept.actor, x.kept.key, x.handle)
+              yield* reap(gone)
+            }
+            if (left.length > 0) yield* look(now + CALLER_GRACE / 2)
+            return
+          }
+          const gone = now - x.lastPoll >= CALLER_GRACE
+          // over (its caller has the end, or is gone and its invocation was interrupted a look ago, so what it pushed
+          // meanwhile is in; or a check that found no call, on an agent remade by one): deleted, no look scheduled
+          // (a router gone without its finalizer is deleted with it)
+          if (x.watch === null || x.closed) return yield* reap([agentIdText(helper.inbox, x.handle)])
+          if (x.interrupted) return yield* reap([agentIdText(helper.inbox, x.handle), ...(x.watch.router === "" ? [] : [x.watch.router])])
+          if (gone && !x.interrupted) {
+            // the caller went away: its invocation is interrupted, as an aborted request's is
+            yield* Ref.update(st, (y) => ({ ...y, interrupted: true }))
+            yield* interrupt(x.watch.actor, x.watch.key, x.handle)
+          }
+          yield* look(now + CALLER_GRACE / 2)
+        }).pipe(Effect.orDie)
+      }
+    }
+  } as never)
+  /** Send a wire to an actor, from outside it (a trigger of its agent's `deliver`; with `at`, one scheduled then). */
+  const sendWire = (actor: string, key: string, wire: Wire, at?: number): Effect.Effect<void, unknown> => Effect.scoped(Effect.gen(function* () {
+    const target = yield* agentOf(actor).client.get({ key: agentKey(actor, key) })
+    if (at === undefined) yield* target.deliver.trigger({ wire: wireTo(actor, key, toJson(wire)) })
+    else yield* target.deliver.schedule(Math.max(Math.ceil(at), 0), { wire: wireTo(actor, key, toJson(wire)) })
+  })) as Effect.Effect<void, unknown>
+  /** Interrupt an invocation an outside caller made (its caller went away): an actor's (`actor`, `key`), or, for
+   *  `actor` "" (no actor's name), a function call's (`key` its name), through the call's input agent. */
+  const interrupt = (actor: string, key: string, handle: string): Effect.Effect<void> => (actor === ""
+    ? Effect.scoped(Effect.flatMap(ShemFunctionInput.client.get({ handle }), (c: any) => c.cancel.trigger({})))
+    : sendWire(actor, key, { t: "end", handle, toCaller: false })).pipe(
+    Effect.catchCause((cause) => Effect.logError(`could not interrupt ${actor === "" ? `the call of ${key}` : `${actor}/${key}`}'s ${handle}: ${Cause.pretty(cause)}`))) as Effect.Effect<void>
+  /** Whether the actor an id names exists, as a provider's `start` answers for an id: an argument id always names one
+   *  (its first wire starts it), a created id only once its creation has come (its agent says; one Golem cannot reach,
+   *  of an actor type no component hosts, does not). */
+  const exists = (actor: string, key: string): Effect.Effect<boolean> => key.startsWith("arg:") ? Effect.succeed(true)
+    : Effect.scoped(Effect.flatMap(agentOf(actor).client.get({ key: agentKey(actor, key) }), (target: any) => target.exists({}))).pipe(
+      Effect.catchCause((cause) => Effect.as(Effect.logError(`could not ask whether ${actor}/${key} exists: ${Cause.pretty(cause)}`), false))) as Effect.Effect<boolean>
+  /** A call of a function (`argument` its JSON), sent to a new worker agent under `handle`, answered to `replyTo`. */
+  const sendCall = (name: string, handle: string, argument: unknown, key: string, replyTo: Address): Effect.Effect<void, unknown> =>
+    Effect.scoped(Effect.flatMap(ShemFunction.client.get({ handle }), (worker: any) => worker.run.trigger({ wire: toJson({ t: "call", handle, name, argument, key, replyTo }) }))) as Effect.Effect<void, unknown>
+  /** An element sent to a running function call (`value` its JSON), through the call's input agent. */
+  const sendToCall = (handle: string, value: unknown): Effect.Effect<void, unknown> =>
+    Effect.scoped(Effect.flatMap(ShemFunctionInput.client.get({ handle }), (c: any) => c.push.trigger({ value: toJson(value) }))) as Effect.Effect<void, unknown>
+  /** An invocation submitted, its outcome kept for its receipt (`argument` encoded): its record is the call's inbox, kept
+   *  (never deleted), made before the invocation is sent; its end completes a promise of the call's keeper (a waiter
+   *  agent), which hands it to the record once it comes. Its receipt's handle; one that could not be sent fails (its
+   *  record and keeper deleted). */
+  const submitted = (actor: string, key: string, m: string, argument: unknown, idempotencyKey: string): Effect.Effect<string, unknown> => Effect.scoped(Effect.gen(function* () {
+    const kept = `rc-${Idempotency.fresh()}`
+    const keeper = (yield* ShemCall.client.get({ handle: kept })) as any
+    const promise = (yield* keeper.open({})) as string
+    yield* Effect.flatMap(ShemInbox.client.get({ handle: kept }), (c: any) => c.keep({ actor, key, method: m }))
+    const replyTo: Address = { kind: "client", id: toJson({ promise: fromJson(promise), inbox: kept, inboxType: helper.inbox }) }
+    const invoked = yield* Effect.exit(sendWire(actor, key, { t: "invoke", handle: kept, method: m, argument, key: idempotencyKey, replyTo }))
+    if (invoked._tag === "Failure") {
+      yield* reap([agentIdText(helper.call, kept), agentIdText(helper.inbox, kept)])
+      return yield* Effect.failCause(invoked.cause)
+    }
+    yield* keeper.keep.trigger({ promise, inbox: kept })
+    return kept
+  })) as Effect.Effect<string, unknown>
+
+  /** An external caller's wait: a promise the actor completes when the invocation ends. For a submitted invocation (a
+   *  router's `.../receipts`), the keeper of its end: it makes the promise (`open`), awaits it (`keep`, triggered: an
+   *  agent awaits only its own promises), and hands the end to the invocation's inbox, its record, which keeps it. */
+  const ShemCall: any = defineAgent({
+    name: helper.call,
+    description: "Invokes a Shem actor's method and waits for its end",
+    mode: "durable",
+    id: { handle: Schema.String },
+    methods: {
+      invoke: method({
+        input: { actor: Schema.String, key: Schema.String, method: Schema.String, argument: Schema.String },
+        success: Schema.String,
+        description: "The method's argument and exit as JSON (encoded through their Schemas); a streaming method's exit also has its elements"
+      }),
+      stream: method({
+        input: { actor: Schema.String, key: Schema.String, method: Schema.String, argument: Schema.String },
+        success: WitTypes.AgentStream(Schema.String),
+        description: "The invocation live: a JSON line per element as it arrives, then a line with the exit"
+      }),
+      open: method({ input: {}, success: Schema.String, description: "A promise for a submitted invocation's end, as JSON" }),
+      keep: method({ input: { promise: Schema.String, inbox: Schema.String }, success: Schema.Void, description: "Await that promise, and hand the end to the invocation's record" })
+    }
+  }).implement({
+    init: ({ handle }: { handle: string }) => Effect.succeed(handle),
+    methods: (self: string) => ({
+      open: () => Effect.map(Agents.Promises.create, (p) => toJson(p)).pipe(Effect.orDie),
+      keep: ({ promise, inbox }: { promise: string; inbox: string }) => Effect.gen(function* () {
+        const end = text(yield* Agents.Promises.await(fromJson(promise) as never))
+        // (its inbox is this component's: a router submits only through its own component's helpers)
+        yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: inbox }), (c: any) => c.finish.trigger({ value: end })))
+        // its end handed on: this keeper is deleted once this invocation has returned (the record stays)
+        yield* reap([agentIdText(helper.call, self)])
+      }).pipe(Effect.orDie),
+      stream: ({ actor, key: given, method: m, argument }: { actor: string; key: string; method: string; argument: string }) => Effect.gen(function* () {
+        const def = agentOf(actor)
+        const request = prepare(actor, given, m, argument)
+        if ("error" in request) return Stream.concat(Stream.make(JSON.stringify(request)), Stream.fromEffectDrain(reap([agentIdText(helper.call, self)])))
+        const key = request.key
+        const promise = yield* Agents.Promises.create
+        const handle = `ext-${Idempotency.derive(toJson(promise), actor, key, m)}`
+        const replyTo = { kind: "client", id: toJson({ promise, inbox: handle, inboxType: helper.inbox }) }
+        yield* Effect.scoped(Effect.flatMap(def.client.get({ key: agentKey(actor, key) }), (target: any) =>
+          target.deliver.trigger({ wire: wireTo(actor, key, toJson({ t: "invoke", handle, method: m, argument: request.argument, key: Idempotency.derive(handle, toJson(promise)), replyTo })) })))
+        // the end, awaited aside; meanwhile the inbox is read for new elements
+        const ended = yield* Deferred.make<string>()
+        yield* Effect.forkDetach(Effect.flatMap(Agents.Promises.await(promise), (b) => Deferred.succeed(ended, text(b))))
+        const read = (from: number) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) => c.read({ from }))) as Effect.Effect<ReadonlyArray<string>>
+        const lines = (es: ReadonlyArray<string>) => Stream.fromIterable(es.map((e) => JSON.stringify({ element: fromJson(e) })))
+        const loop = (from: number): Stream.Stream<string> => Stream.unwrap(Effect.gen(function* () {
+          const done = yield* Deferred.isDone(ended)          // checked before reading: a read after the end sees every element
+          const es = yield* read(from)
+          if (done) {
+            const end = fromJson(yield* Deferred.await(ended)) as Extract<Wire, { t: "end" }>
+            // read in full: this waiter and the inbox are deleted once this invocation has returned
+            yield* reap([agentIdText(helper.call, self), agentIdText(helper.inbox, handle)])
+            return Stream.concat(lines(es), Stream.make(JSON.stringify(end.exit ?? { _tag: "Interrupt" })))
+          }
+          if (es.length === 0) yield* Effect.sleep(50)
+          return Stream.concat(lines(es), loop(from + es.length))
+        }).pipe(Effect.orDie))
+        return loop(0)
+      }).pipe(Effect.orDie),
+      invoke: ({ actor, key: given, method: m, argument }: { actor: string; key: string; method: string; argument: string }) => Effect.gen(function* () {
+        const def = agentOf(actor)
+        const request = prepare(actor, given, m, argument)
+        if ("error" in request) return yield* Effect.as(reap([agentIdText(helper.call, self)]), JSON.stringify(request))
+        const key = request.key
+        const promise = yield* Agents.Promises.create
+        const handle = `ext-${Idempotency.derive(toJson(promise), actor, key, m)}`
+        const target = yield* def.client.get({ key: agentKey(actor, key) })
+        const replyTo = { kind: "client", id: toJson({ promise, inbox: handle, inboxType: helper.inbox }) }
+        yield* target.deliver.trigger({ wire: wireTo(actor, key, toJson({ t: "invoke", handle, method: m, argument: request.argument, key: Idempotency.derive(handle, toJson(promise)), replyTo })) })
+        const end = fromJson(text(yield* Agents.Promises.await(promise))) as Extract<Wire, { t: "end" }>
+        const exit = end.exit ?? { _tag: "Interrupt" }
+        // answered: this waiter and the inbox (if the call had one) are deleted once this invocation has returned
+        yield* reap([agentIdText(helper.call, self), agentIdText(helper.inbox, handle)])
+        // whether the method streams is known for actor types hosted here; for others, look
+        const known = streaming.get(actor)
+        if (known && !known.has(m)) return JSON.stringify(exit)
+        // its elements, read after the pushes that preceded the end
+        const inbox = yield* ShemInbox.client.get({ handle })
+        const elements = (yield* inbox.read({ from: 0 })) as ReadonlyArray<string>
+        if (!known && elements.length === 0) return JSON.stringify(exit)
+        return JSON.stringify({ ...exit, elements: elements.map((e) => fromJson(e)) })
+      }).pipe(Effect.scoped, Effect.orDie)
+    })
+  } as never)
+
+  if (options.http !== undefined) {
+    // Http.handler's routes, answered through a waiter agent per request, as Http.handler answers
+    // the body streamed in chunks of at most 128 KiB: effect-golem writes each chunk as one stream element, and one
+    // element of a body over about 2 MB ran out of the host's fuel for copying it to the host ("too much data is being
+    // copied between the host and the guest"), trapping the router after the invocation had run (adversarial pass 95)
+    const chunked = (text: string, status: number, contentType: string) => {
+      const bytes = new TextEncoder().encode(text), size = 128 * 1024
+      return HttpServerResponse.stream(Stream.fromIterable(Array.from({ length: Math.ceil(bytes.length / size) }, (_, i) => bytes.subarray(i * size, (i + 1) * size))), { status, contentType })
+    }
+    const respond = (status: number, body: unknown) => chunked(JSON.stringify(body), status, "application/json")
+    /** A text's UTF-8 in pieces of at most 128 KiB (one stream element each, as `chunked` writes them). */
+    const pieces = (text: string): ReadonlyArray<Uint8Array> => {
+      const bytes = new TextEncoder().encode(text), size = 128 * 1024
+      return Array.from({ length: Math.max(1, Math.ceil(bytes.length / size)) }, (_, i) => bytes.subarray(i * size, (i + 1) * size))
+    }
+    const httpEnd = (exit: { _tag: string; value?: unknown; error?: unknown }) =>
+      exit._tag === "Success" ? { result: exit.value } : exit._tag === "Failure" ? { error: exit.error } : { interrupted: true as const }
+    type MethodSchemas = { readonly argument: Schema.Top; readonly receives: Schema.Top }
+    /** A method's argument (JSON text, empty for none) refused as Http.handler refuses it, or nothing. */
+    const argumentRefused = (sc: MethodSchemas | undefined, m: string, argument: string) => {
+      if (!sc) return undefined
+      const none = takesNothingOf(sc.argument)
+      if (none && argument.trim() !== "" && argument.trim() !== "null") return respond(400, { error: `${m} takes no argument` })
+      // an empty body is no argument, which the Schema decides about (as Http.handler does)
+      try { if (!none && !(argument.trim() === "" && mayBeLeftOut(sc.argument))) decodeJson(sc.argument, argument.trim() === "" ? undefined : JSON.parse(argument)) } catch { return respond(400, { error: "the argument does not match the method's Schema" }) }
+      return undefined
+    }
+    /** An NDJSON body's lines, pumped aside for as long as the request lasts: `line` takes each that is not blank (one
+     *  that is not a JSON object stops the pump, and `stopped` hears why); `ended` once it is over. */
+    const pumpLines = (request: HttpServerRequest.HttpServerRequest, line: (o: { argument?: unknown; element?: unknown }, text: string) => Effect.Effect<void, string>, stopped: (why: string) => Effect.Effect<void>, ended: Effect.Effect<unknown> = Effect.void) =>
+      Effect.forkScoped(Stream.runForEach(request.stream.pipe(Stream.decodeText, Stream.splitLines), (text) => Effect.gen(function* () {
+        if (text.trim() === "") return
+        let o: { argument?: unknown; element?: unknown }
+        try { o = JSON.parse(text); if (o === null || typeof o !== "object") throw new Error("not an object") }
+        catch { return yield* Effect.fail(`a body line is not a JSON object: ${text.slice(0, 200)}`) }
+        yield* line(o, text)
+      })).pipe(Effect.catchCause((cause) => stopped(Cause.pretty(cause))), Effect.andThen(ended)))
+    /**
+     * An invocation answered to its HTTP caller as Http.handler answers: its end awaited (the promise it completes), its
+     * elements polled from its inbox (`poll`, each poll also telling the inbox its caller is still there), as JSON, or
+     * as NDJSON with each element as it comes for a method or function that streams or receives (`streams`). `close`
+     * once the caller has the end; `stop` when it goes away first (its response's stream dropped).
+     */
+    const answering = (o: {
+      readonly poll: (from: number) => Effect.Effect<{ readonly elements: ReadonlyArray<string>; readonly end: string | null }>
+      readonly close: Effect.Effect<void>
+      readonly stop: Effect.Effect<void>
+      readonly streams: boolean
+    }) => Effect.gen(function* () {
+      const poll = o.poll
+      const endOf = (end: string) => httpEnd((fromJson(end) as Extract<Wire, { t: "end" }>).exit ?? { _tag: "Interrupt" })
+      // polled every 25 ms while things arrive, backing off to `POLL_MAX` when nothing does
+      const next = (wait: number, got: boolean) => got ? 25 : Math.min(POLL_MAX, wait * 2)
+      // (a call that neither streams nor receives: until its end)
+      let from = 0, wait = 25
+      let first = yield* poll(0)
+      while (!o.streams && first.end === null) {
+        yield* Effect.sleep(wait)
+        first = yield* poll(0)
+        wait = next(wait, false)
+      }
+      if (!o.streams && first.elements.length === 0 && first.end !== null) {
+        yield* o.close
+        const end = endOf(first.end)
+        return "result" in end ? respond(200, end.result ?? null) : "error" in end ? respond(422, end) : respond(409, end)
+      }
+      // NDJSON, as Http.handler streams: each element as it arrives, then the end
+      const line = (v: unknown) => Stream.fromIterable(pieces(JSON.stringify(v) + "\n"))
+      const lines = (es: ReadonlyArray<string>) => Stream.flatMap(Stream.fromIterable(es), (e) => line({ element: fromJson(e) }))
+      let ended = false
+      const loop = (got: { readonly elements: ReadonlyArray<string>; readonly end: string | null }): Stream.Stream<Uint8Array> => Stream.unwrap(Effect.gen(function* () {
+        from += got.elements.length
+        if (got.end !== null) {
+          ended = true
+          yield* o.close
+          return Stream.concat(lines(got.elements), line(endOf(got.end)))
+        }
+        if (got.elements.length === 0) yield* Effect.sleep(wait)
+        wait = next(wait, got.elements.length > 0)
+        return Stream.concat(lines(got.elements), Stream.unwrap(Effect.map(poll(from), loop)))
+      }))
+      // a caller that goes away (the response's stream fails or is dropped) interrupts the invocation at once
+      const body = Stream.onExit(loop(first), () => ended ? Effect.void : o.stop)
+      return HttpServerResponse.stream(body, { status: 200, contentType: "application/x-ndjson" })
+    })
+    /** The interrupted end of a call that is no invocation (a receipt never submitted), answered as Http.handler does. */
+    const interrupted = (ndjson: boolean) => ndjson
+      ? HttpServerResponse.stream(Stream.fromIterable(pieces(JSON.stringify({ interrupted: true }) + "\n")), { status: 200, contentType: "application/x-ndjson" })
+      : respond(409, { interrupted: true })
+    /**
+     * A call's argument from its request (JSON text, empty for none). For a method or function that receives, the body
+     * is NDJSON, read as it arrives: a line `{"argument": ...}` first (none: no argument), then a line
+     * `{"element": ...}` per element, each given to `element` once `sent` is done (the invocation is sent), in order
+     * (triggers from one sender arrive in order). A body that is not that is refused (`refused`), as Http.handler does.
+     */
+    const readArgument = (request: HttpServerRequest.HttpServerRequest, receives: boolean, what: string, element: (value: unknown) => Effect.Effect<void, unknown>): Effect.Effect<{ readonly argument: string; readonly sent: Deferred.Deferred<void> } | { readonly refused: HttpServerResponse.HttpServerResponse }, unknown, any> => Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>()
+      if (!receives) return { argument: yield* request.text, sent }
+      const opening = yield* Deferred.make<{ readonly text: string } | { readonly error: string }>()
+      let firstLine = true
+      yield* pumpLines(request, (o, line) => Effect.gen(function* () {
+        if (firstLine) {
+          firstLine = false
+          if (Object.hasOwn(o, "argument")) return yield* Deferred.succeed(opening, { text: o.argument === undefined ? "" : JSON.stringify(o.argument) })
+          yield* Deferred.succeed(opening, { text: "" })
+        }
+        if (!Object.hasOwn(o, "element")) return yield* Effect.fail(`a body line after the first is not an element: ${line.slice(0, 200)}`)
+        yield* Deferred.await(sent)
+        yield* Effect.orDie(element(o.element))
+      }), (why) => Effect.andThen(Deferred.succeed(opening, { error: `the body is not NDJSON of an argument and elements: ${why}` }),
+        Effect.logError(`${what}: the body stopped: ${why}`)), Deferred.succeed(opening, { text: "" }))
+      // (a body that ends with no line: no argument)
+      const opened = yield* Deferred.await(opening)
+      if ("error" in opened) return { refused: respond(400, { error: opened.error }) }
+      return { argument: opened.text, sent }
+    })
+    /** A call's end, awaited aside (the promise its reply-to completes), and its elements from an offset, polled from its
+     *  inbox `handle` (each poll telling the inbox its caller is still there: one gone has its call interrupted, `actor`
+     *  and `key` saying whose, `actor` "" for a function's), with the end if it has come (looked at before the inbox is:
+     *  a poll after the end sees every element, pushed before it). */
+    const following = (promise: unknown, handle: string, actor: string, key: string, router: string) => Effect.gen(function* () {
+      const theEnd = yield* Deferred.make<string>()
+      yield* Effect.forkScoped(Effect.flatMap(Agents.Promises.await(promise as never), (b) => Deferred.succeed(theEnd, text(b as Uint8Array))))
+      return (from: number) => Effect.gen(function* () {
+        const done = yield* Deferred.isDone(theEnd)
+        const elements = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) =>
+          c.poll({ from, actor, key, router })))) as ReadonlyArray<string>
+        return { elements, end: done ? yield* Deferred.await(theEnd) : null }
+      }) as Effect.Effect<{ readonly elements: ReadonlyArray<string>; readonly end: string | null }>
+    })
+    /** The inbox of a call whose caller has the end, closed (one gone is not closed: the inbox keeps watching, and is
+     *  deleted once the interrupted call's end is in). */
+    const closeInbox = (handle: string) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) => c.close.trigger({}))).pipe(Effect.ignore) as Effect.Effect<void>
+    /**
+     * `POST /fn/<name>`: a call of a function this component serves (its `functions`), run in a worker agent as an
+     * actor's call of it is, answered as Http.handler answers (ticket 18): JSON, or NDJSON for a function that streams or
+     * receives (its body NDJSON then, read as it arrives); the caller's idempotency key becomes the call's; a caller
+     * that goes away interrupts it. A function's other routes (`/fn/<name>/...`) go here too; a path that is none of
+     * them is left to the actors' routes, as Http.handler leaves it (`undefined`).
+     */
+    const functionRoute = (request: HttpServerRequest.HttpServerRequest, rest: ReadonlyArray<string>, router: string) => Effect.gen(function* () {
+      if (rest.length !== 1) return undefined
+      const name = rest[0]!
+      const svc = (yield* catalog).get(name)
+      if (svc === undefined) return respond(404, { error: "no such function" })
+      const f = svc.definition
+      const receives = f.schemas.receives.ast._tag !== "Never", streams = f.schemas.emits.ast._tag !== "Never"
+      // (what the caller sends goes to the call's input agent, which its worker polls)
+      const handle = `http-${Idempotency.fresh()}`
+      const read = yield* readArgument(request, receives, name, (value) => sendToCall(handle, value))
+      if ("refused" in read) return read.refused
+      const refused = argumentRefused(f.schemas, name, read.argument)
+      if (refused) return refused
+      // (no argument, or none given where it may be left out: as its Schema writes undefined)
+      let argument: unknown
+      try { argument = takesNothingOf(f.schemas.argument) || read.argument.trim() === "" ? encodeJson(f.schemas.argument, undefined) : JSON.parse(read.argument) }
+      catch { return respond(400, { error: "the argument does not match the method's Schema" }) }
+      const promise = yield* Agents.Promises.create
+      const replyTo: Address = { kind: "client", id: toJson({ promise, inbox: handle, inboxType: helper.inbox }) }
+      yield* Effect.orDie(sendCall(name, handle, argument, request.headers["idempotency-key"] ?? Idempotency.fresh(), replyTo))
+      yield* Deferred.succeed(read.sent, undefined)
+      return yield* answering({
+        poll: yield* following(promise, handle, "", name, router),
+        close: closeInbox(handle),
+        stop: interrupt("", name, handle),
+        streams: streams || receives
+      })
+    })
+    const route = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      // this request's router agent (Golem keeps an ephemeral agent's record too) is deleted once it has answered
+      // (its request's scope closes when the response is consumed; a request whose caller goes away ends without it,
+      // and its call's inbox deletes it)
+      const router = process.env.GOLEM_AGENT_ID
+      if (router !== undefined) yield* Effect.addFinalizer(() => reap([router]))
+      if (request.method !== "POST") return respond(405, { error: "use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>" })
+      let parts: Array<string>
+      try { parts = new URL(request.url, "http://shem").pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length >= 3 && parts.length <= 5) parts[1] = keyOfSegment(parts[1]!) } catch { return respond(400, { error: "the path is not URI-encoded" }) }
+      // ---- POST /fn/<name>: a function (ticket 18)
+      if (parts.length >= 2 && parts[0] === "fn") {
+        const answered = yield* functionRoute(request, parts.slice(1), router ?? "")
+        if (answered !== undefined) return answered
+      }
+      // an actor type is one this component hosts or lists in `remote` (an actor type it does not know is 404, as one
+      // Http.handler is not given)
+      // ---- POST /<actor>: an actor of the type created, its argument the constructor's; answered its key (ticket 15)
+      if (parts.length === 1) {
+        const actor = parts[0]!
+        const d = known.get(actor)
+        if (!d) return respond(404, { error: "no such actor" })
+        const body = yield* request.text
+        let given: unknown
+        try { given = body === "" ? undefined : JSON.parse(body) } catch { return respond(400, { error: "the body is not JSON" }) }
+        // (the constructor's argument as its wire carries it, encoded: checked against its definition)
+        const ctor = d.constructorSchema as Schema.Top
+        const none = takesNothingOf(ctor)
+        if (given !== undefined && given !== null && none) return respond(400, { error: `the actor ${actor}'s constructor takes no argument` })
+        let argument: unknown
+        try { argument = none ? undefined : given === undefined && mayBeLeftOut(ctor) ? encodeJson(ctor, undefined) : (decodeJson(ctor, given), given) }
+        catch { return respond(400, { error: "the argument does not match the actor's constructor" }) }
+        // a created id, as an actor's creation makes one: its agent starts the actor from this first wire
+        const key = `create:${Idempotency.fresh()}`
+        const sent = yield* Effect.exit(sendWire(actor, key, { t: "init", argument }))
+        // (one that cannot be sent, of an actor type no component hosts, say: 500, as Http.handler answers a failed creation)
+        if (sent._tag === "Failure") {
+          yield* Effect.logError(`the creation of a ${actor} could not be sent: ${Cause.pretty(sent.cause)}`)
+          return respond(500, { defect: "the actor could not be created" })
+        }
+        return respond(200, { key })
+      }
+      const [actor, key, m, receipts, handle] = parts
+      if (parts.length < 3 || parts.length > 5 || !actor || key === undefined || !m || (parts.length > 3 && receipts !== "receipts") || (parts.length === 5 && !handle)) return respond(404, { error: "no such actor method" })
+      const d = known.get(actor)
+      // a method is one the definition declares (not one of Object's: "constructor", "__proto__")
+      if (!d || !Object.hasOwn(d.methods, m)) return respond(404, { error: "no such actor method" })
+      const sc = (d.methods as Record<string, { schemas: MethodSchemas }>)[m]!.schemas
+      const receives = sc.receives.ast._tag !== "Never"
+      const streams = streaming.get(actor)?.has(m) ?? false
+      /** The actor an id names is there, as Http.handler starts it: an argument id always, a created id once created. */
+      const missing = (k: string) => Effect.map(exists(actor, k), (there) => there ? undefined : respond(404, { error: "no such actor" }))
+      /** An invocation Golem could not send: of an actor type this component does not host, 404, as Http.handler answers
+       *  an actor it cannot start; of one it hosts, a defect. */
+      const unsent = (cause: Cause.Cause<unknown>) => hosted.has(actor) ? Effect.die(cause) : Effect.succeed(respond(404, { error: "no such actor" }))
+
+      // ---- POST /<actor>/<key>/<method>/receipts: submitted, its outcome kept for its receipt; answered the receipt
+      // once kept (ticket 15). Its argument is a call's (a method that receives is sent its elements by a re-attach).
+      if (parts.length === 4) {
+        const argument = yield* request.text
+        const refused = argumentRefused(sc, m, argument)
+        if (refused) return refused
+        const prepared = prepare(actor, key, m, argument)
+        if ("error" in prepared) return respond(400, prepared)
+        const absent = yield* missing(prepared.key)
+        if (absent) return absent
+        const kept = yield* Effect.exit(submitted(actor, prepared.key, m, prepared.argument, request.headers["idempotency-key"] ?? Idempotency.fresh()))
+        if (kept._tag === "Failure") return yield* unsent(kept.cause)
+        return respond(202, { actor: { actor, key: prepared.key }, method: m, handle: kept.value })
+      }
+
+      // ---- POST /<actor>/<key>/<method>/receipts/<handle>: re-attached to a submitted invocation, answered as its call
+      // is, from its record: its elements so far, then the rest and its end, as often as asked (ticket 15)
+      if (parts.length === 5) {
+        const h = handle!
+        // (a receipt's call takes no argument: its invocation has one; a method that receives: element lines only)
+        if (!receives) {
+          const body = (yield* request.text).trim()
+          if (body !== "" && body !== "null") return respond(400, { error: "a receipt's call takes no argument" })
+        }
+        // (the receipt's actor, as Http.handler starts it)
+        let id: string
+        try { id = keyOf(actor, key) } catch { return respond(400, { error: "the key does not match the actor's constructor" }) }
+        const absent = yield* missing(id)
+        if (absent) return absent
+        // (each look says this caller is still there, for this actor type's method only)
+        const look = (from: number) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: h }), (c: any) =>
+          c.attach({ from, router: router ?? "", actor, method: m }))) as Effect.Effect<{ readonly kept: typeof Kept.Type | null; readonly elements: ReadonlyArray<string>; readonly end: string | null }>
+        const first = yield* look(0)
+        const record = first.kept
+        // a handle never submitted (its inbox made by this look: deleted), or another method's, is no invocation of
+        // this one: it ends interrupted, as on memory
+        if (record === null || record.actor !== actor || record.method !== m) {
+          if (record === null) yield* reap([agentIdText(helper.inbox, h)])
+          return interrupted(streams || receives)
+        }
+        // what the re-attached caller sends goes to the invocation, in order
+        if (receives) yield* pumpLines(request, (o, line) => Object.hasOwn(o, "element")
+          ? Effect.orDie(sendWire(record.actor, record.key, { t: "element", handle: h, value: o.element, toCaller: false }))
+          : Effect.fail(`a body line is not an element: ${line.slice(0, 200)}`), (why) => Effect.logError(`${actor}.${m}: the body stopped: ${why}`))
+        return yield* answering({
+          // (the record holds the elements and the end, together: an end it has comes after every element)
+          poll: look,
+          close: Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: h }), (c: any) => c.leave.trigger({ router: router ?? "" }))).pipe(Effect.ignore) as Effect.Effect<void>,
+          stop: interrupt(record.actor, record.key, h),
+          streams: streams || receives
+        })
+      }
+
+      // ---- POST /<actor>/<key>/<method>: a call
+      const invocation = { handle: `http-${Idempotency.fresh()}`, key: "", idempotencyKey: request.headers["idempotency-key"] ?? Idempotency.fresh() }
+      const read = yield* readArgument(request, receives, `${actor}.${m}`, (value) => sendWire(actor, invocation.key, { t: "element", handle: invocation.handle, value, toCaller: false }))
+      if ("refused" in read) return read.refused
+      const refused = argumentRefused(sc, m, read.argument)
+      if (refused) return refused
+      const prepared = prepare(actor, key, m, read.argument)
+      if ("error" in prepared) return respond(400, prepared)           // a key or argument that does not decode
+      invocation.key = prepared.key
+      const absent = yield* missing(prepared.key)
+      if (absent) return absent
+      // the invocation, answered as a waiter's is: its end completes a promise this request awaits, its elements go to
+      // the call's inbox, which this request polls (a durable agent's stream does not pass to a router); the caller's
+      // idempotency key becomes the invocation's (with none, a fresh one), as Http.handler has it
+      const promise = yield* Agents.Promises.create
+      const replyTo: Address = { kind: "client", id: toJson({ promise, inbox: invocation.handle, inboxType: helper.inbox }) }
+      const invoked = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: invocation.handle, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo }))
+      if (invoked._tag === "Failure") return yield* unsent(invoked.cause)
+      yield* Deferred.succeed(read.sent, undefined)
+      return yield* answering({
+        poll: yield* following(promise, invocation.handle, actor, prepared.key, router ?? ""),
+        close: closeInbox(invocation.handle),
+        stop: interrupt(actor, prepared.key, invocation.handle),
+        streams: streams || receives
+      })
+    }).pipe(Effect.orDie)   // in the request's scope, which lasts until the response (a stream) is consumed
+    HttpRouter.define(`${prefix}Http`, { mount: Http.mount(options.http as string) }).implement(
+      Routes.toHttpEffect(Routes.add("*", "/*", route) as never) as never)
+  }
+
+  return { agentName, helper }
+}

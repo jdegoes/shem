@@ -10,7 +10,7 @@
 // at a point: `early` (1 to 3 ms after the first send), `mid` (8 to 20 ms), `during recovery` (the second fault 1 ms
 // after the first). The oracle, once quiet: the consistency judge (one serial order; each message applied once, at
 // least once after a restart or an eviction, at most once where a fault cut it; none lost, none invented; Http.provider's
-// triggers and calls triggered at a time are not durable, its guide says), and no leaked bookkeeping: the actor's storage keeps no
+// triggers and calls triggered at a time too, kept by the Worker before they return), and no leaked bookkeeping: the actor's storage keeps no
 // outbox entry (`out:`) and no timer (`timer:`) once everything has gone.
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, SHEM_PROPERTY_FAST=1 (each shape once: `npm test`),
 // SHEM_FAULTS_CASE=<JSON> (one case).
@@ -19,7 +19,7 @@ import { join } from "node:path"
 import { inspect } from "node:util"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Call, Fn, Http, Method, Mode, ShemProvider, Timer } from "shem"
-import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, judge, KINDS, makeConsistency } from "shem/test-properties/consistency"
+import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency } from "shem/test-properties/consistency"
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
 import { buildWorker } from "./consistency-worker.mjs"
 
@@ -27,7 +27,8 @@ let failures = 0
 const show = (v) => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
 const { dir, make } = await buildWorker("shem-cf-faults-")
 const { Cons, Relay } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
-const delivery = { notDurable: HTTP_NOT_DURABLE }
+// (Http.provider's trigger and triggerAt return once the Worker has kept the call, tickets 21 and 25: judged durable)
+const delivery = {}
 const FAULTS = ["restart", "refuse", "eviction", "interrupt", "failed send", "delay"]
 const POINTS = ["early", "mid", "during recovery"]
 const fired = new Map()

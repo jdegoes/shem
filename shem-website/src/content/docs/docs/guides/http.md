@@ -83,7 +83,7 @@ answers 409 at once, never waiting.
 | Status | Meaning |
 | --- | --- |
 | 200 | result (the body is the result as JSON), or a creation's key |
-| 202 | sent (`Prefer: respond-async`), kept (`Trigger-At`), or submitted |
+| 202 | kept (`Prefer: respond-async`, `Trigger-At`), or submitted |
 | 400 | a bad body or key, or a body for no argument |
 | 404 | no such actor, method or function |
 | 405 | not a `POST` |
@@ -93,8 +93,18 @@ answers 409 at once, never waiting.
 
 A 400 is a body that is not JSON or does not decode, a key that does not
 decode, a body for a method that takes no argument, or a `Trigger-At`
-that is no time or is sent to a method or function that streams or
-receives.
+that is not an RFC 3339 date-time or is sent to a method or function
+that streams or receives.
+
+A bad `Trigger-At` is 400 before anything else is looked up: a request
+naming no actor, method or function with one gets 400, not 404. Every
+Shem server checks in this order.
+
+A 202 answering `Prefer: respond-async` carries
+`Preference-Applied: respond-async`, and, when the request had
+`Trigger-At`, a `Trigger-At` header with the time kept, as
+`Date.prototype.toISOString()` prints it. A submission's 202 carries
+neither.
 
 ## Streaming
 
@@ -132,11 +142,11 @@ An `Idempotency-Key` header becomes the invocation's key; see
 [Idempotency](/docs/guides/idempotency/).
 
 A request with `Prefer: respond-async` to a method that does not stream is
-fire and forget: it answers 202 once its invocation is sent to the actor.
-A client that goes away after the 202 does not interrupt it.
+fire and forget: it answers 202 once the server's provider has kept the
+call. A client that goes away after the 202 does not interrupt it.
 
 A method that does not stream or receive is triggered at a time with a
-`Trigger-At` header (an RFC 3339 time) on its route. The server's
+`Trigger-At` header on its route. The server's
 provider keeps the call until it has run, as `c.add.triggerAt(...)`
 keeps it there: a restart of the server before its time runs it after,
 at least once, with the `Idempotency-Key`. The answer is 202 once the
@@ -147,13 +157,24 @@ A function that does not stream or receive is triggered the same way:
 with `Prefer: respond-async`, now, and with `Trigger-At`, at that time,
 kept as `Fn.client(F).triggerAt` keeps it.
 
+`Trigger-At` is an RFC 3339 date-time, read strictly: a date, `T`, `t`
+or a space, a time with seconds and an optional fraction, then `Z`, `z`
+or a `±hh:mm` offset, on a real date (no leap second). `1`,
+`Dec 24 2026` and `2026-12-24T09:00Z` are 400. `Http.parseRfc3339`
+is the parser, for any server to use:
+
+```ts
+Http.parseRfc3339("2026-12-24 10:00:00.5+01:00")   // 2026-12-24T09:00:00.500Z
+Http.parseRfc3339("Dec 24 2026")                   // undefined
+```
+
 ```sh
 curl -X POST localhost:8080/counter/<key>/add -d '{"by":1}' \
   -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r2'
-# 202
+# 202, Preference-Applied: respond-async, Trigger-At: 2026-12-24T09:00:00.000Z
 curl -X POST localhost:8080/fn/remind -d '{"to":"ops"}' \
   -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r1'
-# 202
+# 202, Preference-Applied: respond-async, Trigger-At: 2026-12-24T09:00:00.000Z
 ```
 
 ## Calling over HTTP from Effect code
@@ -178,10 +199,14 @@ const sum = yield* Ch.runDrain(Ch.pipeTo(Ch.fromIterable([1, 2, 0]), c.sum()))
 A call that receives sends each element as the caller pipes it in, while
 the answer streams back, so its `fetch` must send a body as it is made
 (Node's does; a browser's does not over HTTP/1.1). Its `trigger` and
-`triggerAt` send `Prefer: respond-async`. A `triggerAt`, an actor's or
-a function's, sends `Trigger-At` too, so the server keeps the call, not
-the caller's process (`Http.handler`, Cluster's runners, the
-Cloudflare Worker and Golem's router all keep both). It reaches actors behind
+`triggerAt` send `Prefer: respond-async`, and a `triggerAt`, an actor's
+or a function's, `Trigger-At` too. Each returns once the server answers
+202 with `Preference-Applied` (and, for a time, the `Trigger-At` echo),
+so the server keeps the call, not the caller's process, and a caller
+that exits at once loses nothing (`Http.handler`, Cluster's runners, the
+Cloudflare Worker and Golem's router all keep both). A 202 without those
+headers is a defect: a server that ignores `Trigger-At` would run the
+call now. It reaches actors behind
 `Http.handler`, an Effect Cluster runner, the Cloudflare Worker, or the
 Golem app's router. All of them serve creation, receipts and methods
 that receive, and functions at `/fn/<name>`.

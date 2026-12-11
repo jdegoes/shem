@@ -69,6 +69,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemCounter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFront(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-other/ShemRelay(*)) @ ?agent : invoke : deliver"
@@ -80,6 +81,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemDesk(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -92,6 +94,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemCounter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFront(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
@@ -102,6 +105,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemAlarm(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -111,6 +115,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemTicker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
@@ -122,6 +127,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemMeter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -134,6 +140,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemShouter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -146,6 +153,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemHarness(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemWorkspace(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
@@ -161,6 +169,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemScribe(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemWorkspace(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
@@ -176,6 +185,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemHarness(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-other/ShemPoker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemScribe(*)) @ ?agent : invoke : deliver"
@@ -188,6 +198,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemRacer(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -197,6 +208,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemPairtwo(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -206,6 +218,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemPcrash(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemPmaker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemPworker(*)) @ ?agent : invoke : deliver"
@@ -217,6 +230,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemPmaker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemPworker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
@@ -227,6 +241,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemPcrash(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemPworker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
@@ -237,6 +252,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemPtrio(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -246,6 +262,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemAlarmrun(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -255,6 +272,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemXorder(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -264,6 +282,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemSelfy(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -273,6 +292,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemSpin(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -282,6 +302,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemVoidarg(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
@@ -291,6 +312,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemCaller83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemTarget83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
@@ -301,6 +323,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemCaller83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemTarget83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
@@ -311,6 +334,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemGate(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -323,6 +347,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemKeyer(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -335,6 +360,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemHangs(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
@@ -346,6 +372,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemSlow(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
@@ -357,6 +384,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemEchoer(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
@@ -368,6 +396,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemWhom(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -382,6 +411,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemLater(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -394,6 +424,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemHrcounter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
@@ -405,6 +436,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemApiuser(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -417,6 +449,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemMarker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
@@ -429,6 +462,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemCounter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-other/ShemRelay(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
@@ -439,6 +473,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-other/ShemPoker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemWorkspace(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
@@ -449,6 +484,7 @@ agents:
       lowerBound:
         positive:
           - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-other/ShemOtick(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"

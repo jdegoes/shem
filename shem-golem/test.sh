@@ -18,9 +18,19 @@ echo "ok - typecheck"
 # agent's are refused when host runs, and a long key maps to a hash (adversarial pass 83)
 ../shem-cloudflare/node_modules/.bin/esbuild scripts/names-check.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --outfile=golem-temp/names-check.mjs --log-level=warning
 node golem-temp/names-check.mjs
+run=$(date +%s)
+# agents of an earlier revision (the provider before tickets 20 and 26, scripts/old-revision): deploy it, make agents
+# on it (one hung, as it hung then), then deploy the current code below; old-agents-recover checks them at the end
+# (with its permission cards, which had no self-view: an agent's snapshot did not load)
+cp src/shem-golem.ts golem-temp/current-provider.ts && cp golem.yaml golem-temp/current-golem.yaml
+trap 'cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"' EXIT
+sed '1,2d' scripts/old-revision/shem-golem.ts > src/shem-golem.ts
+grep -v 'agent(?agent) @ ?agent : view' golem-temp/current-golem.yaml > golem.yaml
+golem build --force-build -Y >/dev/null && golem deploy -Y -L >/dev/null
+cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-golem.yaml golem.yaml
+oldmade=$(node scripts/old-agents.mjs create "$run" 2>&1) || true
 golem build --force-build -Y >/dev/null   # the Shem copy changes without the components' sources changing
 golem deploy -Y -L >/dev/null
-run=$(date +%s)
 fail=0
 check() { # name, expected, actor, key, method, argument[, waiter type]
   local name=$1 expected=$2 waiter=${7:-ShemCall}
@@ -213,4 +223,11 @@ ng=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "ShemWorkspace(\"create:ne
 ngo=$(node scripts/helpers-gone.mjs "${other:-none}" 40 "ShemOtick(\"create:never-$run\")" 2>&1) || true
 if [[ -n "$comp" && -n "$other" && "$ng $ngo" != *left* && "$ng $ngo" == *gone* ]]; then echo "ok - never-created-leaves-nothing"
 else echo "not ok - never-created-leaves-nothing: $(echo "$ng $ngo" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
+# agents made on the earlier revision, moved to the current one by the router before it addresses them: the one hung
+# there answers, and a call left by its caller no longer hangs another; a receipt submitted there, re-attached after an
+# interrupted attach, ends interrupted (tickets 20 and 26); another component's agent is moved too
+if [[ "$oldmade" == "made old agents for $run" ]]; then
+  oa=$(node scripts/old-agents.mjs check "$run" "${comp:-none}" "${other:-none}" 2>&1) || fail=1
+  echo "$oa"
+else echo "not ok - old-agents: $oldmade"; fail=1; fi
 exit $fail

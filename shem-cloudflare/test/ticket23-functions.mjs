@@ -26,6 +26,7 @@ const Ticks = Fn.define("ticks23cf", { argument: { to: Schema.Number }, emits: S
 const Fails = Fn.define("fails23cf", { argument: Schema.String, result: Schema.String, error: Schema.String })
 const Slow = Fn.define("slow23cf", { argument: { id: Schema.String, millis: Schema.Number }, result: Schema.String })
 const Note = Fn.define("note23cf", { argument: { n: Schema.Number }, result: Schema.Number })
+const Drip = Fn.define("drip23cf", { argument: { id: Schema.String, n: Schema.Number, millis: Schema.Number }, emits: Schema.Number, result: Schema.String })
 `
 const source = `
 import { Cause, Effect, Layer, Schema } from "effect"
@@ -48,9 +49,14 @@ const slow = Fn.implement(Slow)(({ id, millis }) => Effect.flatMap(Effect.servic
   return Effect.as(Effect.sleep(millis), "slept").pipe(Effect.tap(() => Effect.sync(() => { run.done = true })), Effect.onInterrupt(() => Effect.sync(() => { run.interrupted = true })))
 }))
 const note = Fn.implement(Note)(({ n }) => Effect.map(Effect.service(Idempotency.IdempotencyKey), (key) => (record({ n, key, at: Date.now() }), n)))
+// (1 to n, one each millis, recording how many it has sent)
+const drip = Fn.implement(Drip)(({ id, n, millis }) => Ch.fromTransform(() => Effect.sync(() => {
+  const run = record({ id, sent: 0 })
+  return Effect.suspend(() => run.sent >= n ? Cause.done("done") : Effect.as(Effect.sleep(millis), run.sent + 1).pipe(Effect.tap((i) => Effect.sync(() => { run.sent = i }))))
+})))
 const Echo = Actor.define("echo23cf", { methods: { echo: { argument: Schema.String, result: Schema.String } } })
 const echo = Actor.implement(Echo)({ methods: { echo: ({ argument, succeed }) => [succeed(argument)] } })
-const hosted = host({ actors: [echo], functions: Layer.mergeAll(total, keyed, ticks, fails, slow, note) })
+const hosted = host({ actors: [echo], functions: Layer.mergeAll(total, keyed, ticks, fails, slow, note, drip) })
 // (each function object a /fn/ call reached, by the id its argument names, so this test can evict it)
 export class ShemActor extends hosted.ShemActor {
   constructor(state, env) { super(state, env); this.cut = state }
@@ -150,22 +156,25 @@ try {
       const seen = (await runs(mf)).filter((r) => r.id !== undefined).map(({ key: _key, ...r }) => r)
       assert.deepEqual(seen, [{ id: "control", done: true, interrupted: false }, { id: "cut", done: false, interrupted: true }])
     })
-    await check("T23-CF5 a call is kept in its function object as an actor's is: evicted mid-call (its caller hears interruption), it runs again with its key and ends", async () => {
+    await check("T23-CF5 a call is kept in its function object as an actor's is: evicted mid-call, it runs again with its key, and its caller hears its real end, as a receipt's would", async () => {
       const answer = post(mf, "/fn/slow23cf", JSON.stringify({ id: "evicted", millis: 800 }), { "idempotency-key": "t23-kept" })
       await sleep(300)
       assert.equal((await post(mf, "/evictfn/evicted")).text, "evicted")
-      assert.deepEqual(await answer, { status: 409, text: '{"interrupted":true}' })
-      // (the watchdog alarm, ten seconds on, runs it again; within fifteen)
-      let again = []
-      const t0 = Date.now()
-      while (Date.now() - t0 < 15000) {
-        await sleep(250)
-        again = (await runs(mf)).filter((r) => r.id === "evicted")
-        if (again.length >= 2 && again[1].done) break
-      }
+      assert.deepEqual(await answer, { status: 200, text: '"slept"' }, "its caller did not hear the end of the call run again")
+      const again = (await runs(mf)).filter((r) => r.id === "evicted")
       assert.deepEqual(again.map(({ key, done }) => ({ key, done })), [{ key: "t23-kept", done: false }, { key: "t23-kept", done: true }], `not run again with its key: ${JSON.stringify(again)}`)
-      await sleep(1000)
+      // (and once: not again from the watchdog alarm, ten seconds on)
+      await sleep(11000)
       assert.equal((await runs(mf)).filter((r) => r.id === "evicted").length, 2, "a finished call ran again")
+    })
+    await check("T23-CF6 a stream evicted mid-call: its caller hears each element once, then the real end of the call run again", async () => {
+      const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "drip", n: 4, millis: 250 }))
+      await sleep(650)
+      assert.equal((await post(mf, "/evictfn/drip")).text, "evicted")
+      assert.deepEqual(await answer, { status: 200, text: '{"element":1}\n{"element":2}\n{"element":3}\n{"element":4}\n{"result":"done"}\n' })
+      const seen = (await runs(mf)).filter((r) => r.id === "drip")
+      assert.equal(seen.length, 2, `not cut off mid-stream and run again: ${JSON.stringify(seen)}`)
+      assert.ok(seen[0].sent >= 1 && seen[0].sent < 4 && seen[1].sent === 4, JSON.stringify(seen))
     })
     await check("T21-CF1 through Http.provider, a function's triggerAt is kept by the Worker: run once, with its key, at its time, its caller gone", async () => {
       const c = caller(mf)

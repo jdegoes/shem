@@ -21,10 +21,10 @@ import { inspect } from "node:util"
 import { buildWorker } from "./consistency-worker.mjs"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, Timer } from "shem"
-import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, judge, KINDS, makeConsistency, TURNS } from "shem/test-properties/consistency"
-// (Effect code reaches the Worker through Http.provider: its triggers and calls triggered at a time are sent from this process, not
-// durably, its guide says, so a restart may lose one)
-const delivery = { notDurable: HTTP_NOT_DURABLE }
+import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency, TURNS } from "shem/test-properties/consistency"
+// (Effect code reaches the Worker through Http.provider, whose trigger and triggerAt return once the Worker has kept the
+// call (tickets 21 and 25): judged durable, as on every provider)
+const delivery = {}
 import { combinations, Coverage, diagonal, dimension, rng, seedOf } from "shem/test-properties/shapes"
 
 let failures = 0

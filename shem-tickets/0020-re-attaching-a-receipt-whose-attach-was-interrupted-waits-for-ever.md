@@ -6,7 +6,7 @@ kind: bug
 area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 decisions: [385, 391, 402, 405]
 resolution: fixed
 closed_by: d2f38a3
@@ -94,3 +94,32 @@ end without waiting; T15-CF5 asserts it.
   `router-receipt-reattach-interrupted` (an attach interrupted, the
   invocation interrupted, then two attaches through `Http.provider`,
   each ending interrupted in under 10 s).
+- 2026-12-11: agents made before the fix are fixed too. Golem keeps an
+  agent on the revision it was made with, so an actor agent made before
+  fe8884f (ticket 26) still completed the router's promise and could hang
+  for good, and a submission made before d2f38a3 (ticket 20) had no
+  `record: true` on its keeper's address, so re-attaching after an
+  interrupted attach still waited for ever. The router now moves an
+  actor's agent made by an earlier revision to the current one before
+  addressing it, through Golem's REST API (`cleanup`), and waits for the
+  update. An agent not running is updated by snapshot (`manual`): an
+  automatic update could not load its snapshot (its card, from the
+  earlier `golem.yaml`, had no self-view, which `Snapshot.ref`'s
+  restoration needs; the effect-golem README says so), and then replayed
+  the whole history, which diverged on the new code. A running agent is
+  interrupted; one stuck in `complete_promise` is reverted to just before
+  that call (it never returned, so only its start is dropped), interrupted
+  again, updated automatically (which loads its snapshot) and resumed, so
+  the invocation goes on from there on the new code and sends its end to
+  the inbox. The new code reads an earlier revision's caller addresses as
+  theirs: an inbox `http-` with no `endTo` is a router's (its end goes to
+  the inbox), an `rc-` with no `record` a record's keeper. Every actor
+  card now grants self-view, so a new agent's snapshot loads. Test,
+  failing before (all four: the hung agent answered 502, the idle one hung
+  after a call left by its caller, attach 1 timed out after 30 s, the
+  other component's agent stayed on its revision) and passing after:
+  `code/shem-golem/scripts/old-agents.mjs`, run by `test.sh` after it
+  deploys the provider from 5f4810b (`scripts/old-revision/`, with its
+  cards) and makes agents on it (`old-agent-hung-recovers`,
+  `old-agent-caller-gone-then-end`, `old-receipt-reattach-interrupted`,
+  `old-agent-other-component`).

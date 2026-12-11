@@ -108,12 +108,9 @@ const DURABLE: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt no
 const HELD: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt now", "triggerAt future", "handler trigger", "timer", "element", "function answer"]
 
 /** How a provider delivers: `atLeastOnce`, at least once for durable messages even without a fault; `notDurable`, the
- *  kinds it documents as not durable across a restart (`Http.provider` sends `trigger` and `triggerAt` from the client's
- *  process, without awaiting them: its guide). */
+ *  kinds a provider documents as not durable across a restart (none does now: `Http.provider`'s `trigger` and
+ *  `triggerAt`, once excused here, are kept by the server, tickets 21 and 25, and are checked as every provider's). */
 export interface Delivery { readonly atLeastOnce?: boolean; readonly notDurable?: ReadonlyArray<Kind> }
-/** The kinds `Http.provider` sends without keeping them (`Http.ts`: "`trigger` sends the request without awaiting it;
- *  `triggerAt` waits in this process, so it is not durable"). */
-export const HTTP_NOT_DURABLE: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt now", "triggerAt future"]
 /** Why a run breaks per-actor consistency, or undefined (decision 293: in any order). */
 export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.stringify, delivery: Delivery = {}): string | undefined => {
   const atLeastOnce = delivery.atLeastOnce ?? false
@@ -134,9 +131,12 @@ export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.
     const again = (o.restarted || atLeastOnce || o.refused.includes(m.id)) && DURABLE.includes(m.kind)
     // (a call or trigger in flight when the provider restarted: applied once or not at all, unless its caller heard it)
     // (and a durable one whose send never returned, cut by the restart before it was recorded: its client heard nothing)
-    const maybe = cut || (o.restarted && !durable(m.kind) && heard?.t !== "log" && heard?.t !== "ok")
+    // (and a trigger or submission whose send failed at its caller, `unsent`: the caller heard it was not kept, so at most
+    // once; one whose send returned, `none`, was kept, and its loss fails, as on every provider: through Http.provider a
+    // trigger now returns only once the server has kept it, tickets 21 and 25)
+    const maybe = cut || heard?.t === "unsent" || (o.restarted && !durable(m.kind) && heard?.t !== "log" && heard?.t !== "ok")
       || (o.restarted && m.via === "relay" && heard === undefined)
-      || (o.restarted && m.via !== "relay" && (heard === undefined || heard.t === "unsent"
+      || (o.restarted && m.via !== "relay" && (heard === undefined
         // (one set off by a call, `later`, `pull`, `viaFn` or `selfDo`, that the restart cut: maybe never set off)
         || ((INDIRECT.includes(m.kind) || m.via === "self") && heard.t !== "ok" && heard.t !== "log")))
     // (a request a relay made that ended otherwise than answered: one of them may be missing)

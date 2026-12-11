@@ -45,7 +45,13 @@ function object ignores one it still runs. The
 snapshot, and any large wire, is stored in chunks of at most 60,000
 characters (under a value's 128 KiB limit), all in that one write; a
 write the storage still refuses drops the wire (its caller hears
-interruption) and leaves the actor as stored.
+interruption) and leaves the actor as stored. A trigger from outside
+(`Prefer: respond-async`, `.trigger`) is kept in the actor's object
+(`ktrig:`) before its turn is tried, as memory and SQLite keep a
+triggered request before queueing it, and is answered 202 once kept; a
+turn of it the storage refuses is tried again from the alarm every
+200 ms, as theirs is, and the snapshot that applies it deletes it, so it
+is applied once, after an eviction too (`test/trigger-refused.mjs`).
 
 ## Use
 
@@ -84,9 +90,17 @@ does not start and `wrangler deploy` refuses it. The build collects the
 functions the Layer implements, which the Worker serves at `/fn/<name>`.
 A Layer that cannot be built there (it waits on something asynchronous,
 uses the provider beyond registering and naming, or calls an API a
-Worker's global scope refuses) is built on the first request instead,
-and every request is answered 500 with its error until it builds
-(`test/ticket22-startup.mjs`).
+Worker's global scope refuses, which workerd marks by throwing an `Error`
+whose message starts "Disallowed operation called within global scope")
+is built on the first `/fn/` request instead, and each `/fn/` request is
+answered 500 with its error until it builds. Only `/fn/` routes wait for
+it: actor routes and `/call` need no function (an actor's function calls
+run in function objects, which build the Layer themselves), so they are
+served at once, even while a Layer never finishes building. A `/fn/`
+request waits with no bound of the Worker's, as memory's program waits
+on such a Layer, until its caller goes away; where nothing is left to
+run, the runtime ends it itself ("The script will never generate a
+response") (`test/ticket22-startup.mjs`).
 
 `POST /call` takes `{ actor, key, method, argument }`: the key is the
 actor id's key (`arg:<argument as JSON>`, respelled canonically), the
@@ -117,7 +131,27 @@ another definition than the actors call), each call run in a function
 object of its own (`shem.fn/<digest of "http:<handle>">`), kept there as
 an actor's function call is (one an eviction cuts off runs again, with
 its key), its answers streamed back (`/fncall`), what its caller sends
-it and its interruption sent there (`/fn`). With `Prefer: respond-async`
+it and its interruption sent there (`/fn`). A caller whose function
+object is evicted mid-call reconnects (`/fnattach`, backing off for up to
+about three minutes while the object is away): the call kept there runs
+again from its start, with its key and what was sent it, and the caller,
+skipping the elements it already had, hears its real end, as a receipt
+re-attached would. So does the caller of an actor's method whose object
+is evicted mid-call (`/reattach`): the actor restored from its snapshot
+goes on with the invocation, and what it answers reaches the caller; an
+attach to a receipt cut off is attached again. An end answered while no
+caller is connected is not lost: the end of every call or invocation a
+caller waits on over a request is kept in its object's storage
+(`cend:<handle>`), written with the end itself (an actor's snapshot, a
+function object's forgetting the call), for 15 minutes, then collected by
+the object's alarm. A caller stops reconnecting after 40 tries or 10
+minutes, whichever comes first, so no reconnect outlives the end it
+reads, even across further evictions. A caller that cannot reach its
+object in that time hears interruption (409 over HTTP) and the call is
+told to stop, as a caller of an actor Golem cannot reach hears
+interruption (`test/ticket23-functions.mjs`'s CF5 and CF6,
+`test/evicted-mid-call.mjs`, `test/reconnect-bounds.mjs`).
+With `Prefer: respond-async`
 and `Trigger-At` (alone, now), the call goes to a function object that
 keeps it in its storage with its alarm (`/fntrigger`) and is answered 202,
 so `Fn.client(F).triggerAt` through `Http.provider` is kept by the Worker
@@ -175,7 +209,11 @@ against the Worker, by hand and through `Http.provider`;
 errors, streams, functions that receive (both ways at once),
 interruption, a call kept through an eviction, and a function's
 `triggerAt` through `Http.provider` run once with its key after its
-caller has gone and after a restart. `test/ticket22-startup.mjs` checks
-that a missing remote function, a Layer that fails and one that dies stop
-the Worker starting with memory's error, and that an asynchronous Layer's
-error answers every request.
+caller has gone and after a restart, and that a caller evicted mid-call
+hears its call's real end. `test/evicted-mid-call.mjs` checks the same of
+an actor's method, unary and streaming. `test/ticket22-startup.mjs`
+checks that a missing remote function, a Layer that fails, one that dies
+and one dying with its own error naming the global scope stop the Worker
+starting with memory's error, that an asynchronous Layer's error answers
+`/fn/` routes while actor routes and `/call` are served, and that a Layer
+that never finishes leaves actor routes served.

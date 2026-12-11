@@ -5,7 +5,8 @@
  * One actor's permissions say which actor types it requests and creates,
  * but a callee also answers its callers; across the application those are
  * known too: the implementations that request or create it. So each actor
- * type's agent may invoke `deliver` on exactly the types it requests,
+ * type's agent may read its own id and metadata (restoring it from its
+ * snapshot reads both), invoke `deliver` on exactly the types it requests,
  * creates or is requested by (and itself, for timers), the function worker
  * and its input agent (what it sends a running call, and interruption) only
  * if it calls functions, the inboxes' push only if it streams, their finish (a
@@ -54,6 +55,9 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
     const streams = Object.values(a.definition.methods as Record<string, { schemas: { emits: { ast: { _tag: string } } } }>).some((m) => m.schemas.emits.ast._tag !== "Never")
     const positive = [
       "env(?agent) @ ?agent : read : GOLEM_AGENT_ID",
+      // (its own metadata: restoring it from its snapshot, `Snapshot.ref`, reads its id so; without it every load of a
+      // snapshot is denied, a recovery and an automatic update of the agent to a later revision alike)
+      "agent(?agent) @ ?agent : view : *",
       ...peers.filter((p) => where.has(p)).map((p) => agent(where.get(p)!, "Shem" + pascal(p), "deliver")),
       ...(r.functions.length > 0 ? ["run", "push", "cancel"].map((v, i) => agent(c.component, `${prefix(c)}${i === 0 ? "Function" : "FunctionInput"}`, v)) : []),
       ...(streams ? app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "push")) : []),

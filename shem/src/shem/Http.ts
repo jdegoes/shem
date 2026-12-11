@@ -12,8 +12,13 @@
  * element (`{"element": ...}`) and a last line with the end. An
  * `Idempotency-Key` header becomes the invocation's idempotency key. A
  * request with `Prefer: respond-async` to a method that does not stream is
- * fire and forget: answered 202 once its invocation is sent to its actor
- * (`trigger`), not when it ends. The rest of the client API:
+ * fire and forget: answered 202 once its invocation is kept by its actor's
+ * provider (`trigger`), not when it ends; with a `Trigger-At` header (an
+ * RFC 3339 date-time, `parseRfc3339`; anything else is 400 before the
+ * actor or method is looked up), at that time. Such a 202 carries
+ * `Preference-Applied: respond-async`, and, for a `Trigger-At`, a
+ * `Trigger-At` header with the time kept (`toISOString`). The rest of the
+ * client API:
  *
  *     POST /<actor>                            create: the constructor's argument; 200 { "key": ... }
  *     POST /<actor>/<key>/<method>/receipts    submit: the argument; 202 with the receipt, once kept
@@ -63,6 +68,40 @@ import { fresh, IdempotencyKey } from "./Idempotency.js"
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
+/** The 202 answering a triggered call (`Prefer: respond-async`): `Preference-Applied: respond-async` (RFC 7240) says the
+ *  call was kept, not run now and awaited; with a `Trigger-At`, the time kept, echoed as `toISOString` prints it, so a
+ *  client can tell a server that kept the time from one that ignored it. */
+const accepted = (at: Date | undefined) => new Response("null", {
+  status: 202, headers: { "content-type": "application/json", "preference-applied": "respond-async", ...(at !== undefined ? { "trigger-at": at.toISOString() } : {}) }
+})
+const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/
+/**
+ * An RFC 3339 date-time (`Trigger-At`'s grammar), or `undefined` for any other
+ * text: `T`, `t` or a space between date and time, seconds required, an
+ * optional fraction (read to the millisecond), and `Z`, `z` or a `±hh:mm`
+ * offset; the date must be real (no February 30th; no leap second, which a
+ * `Date` cannot hold). `new Date(text)` accepts far more (`"1"`,
+ * `"Dec 24 2026"`), which no server should read as a time.
+ *
+ *     Http.parseRfc3339("2026-12-24T09:00:00Z")      // a Date
+ *     Http.parseRfc3339("2026-12-24 10:00:00.5+01:00") // a Date
+ *     Http.parseRfc3339("Dec 24 2026")               // undefined
+ */
+export const parseRfc3339 = (text: string): Date | undefined => {
+  const m = typeof text === "string" ? RFC3339.exec(text) : null
+  if (m === null) return undefined
+  const [y, mo, d, h, mi, sec] = [m[1], m[2], m[3], m[4], m[5], m[6]].map(Number) as [number, number, number, number, number, number]
+  const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  if (mo < 1 || mo > 12 || d < 1 || d > days[mo - 1]! || h > 23 || mi > 59 || sec > 59) return undefined
+  const offset = m[8] !== undefined ? 0 : (Number(m[10]) > 23 || Number(m[11]) > 59 ? NaN : (m[9] === "-" ? -1 : 1) * (Number(m[10]) * 60 + Number(m[11])))
+  if (Number.isNaN(offset)) return undefined
+  const ms = m[7] === undefined ? 0 : Math.floor(Number(`0${m[7]}`) * 1000)
+  const t = new Date(0)
+  t.setUTCFullYear(y, mo - 1, d)
+  t.setUTCHours(h, mi, sec, ms)
+  const out = new Date(t.getTime() - offset * 60_000)
+  return Number.isNaN(out.getTime()) ? undefined : out
+}
 const encode = toJson
 import { fromJson, toJson } from "./internal/json.js"
 import { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
@@ -118,18 +157,19 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       /** What a request calls: its definition's Schemas, and the call, given its decoded argument. */
       let m: Definition<Signature>
       let open: (argument: unknown) => Promise<unknown | Response>
-      /** An actor method's call sent without awaiting it (`Prefer: respond-async`): 202 once sent. */
+      /** A call triggered (`Prefer: respond-async`, and at a time with `Trigger-At`): 202 once kept (`accepted`). */
       let fire: ((argument: unknown, key: string) => Promise<Response>) | undefined
       /** An actor method's call submitted: 202 with its receipt, once it is kept. */
       let submit: ((argument: unknown, key: string) => Promise<Response>) | undefined
       /** A submitted invocation re-attached by its receipt's handle: its call. */
       let attach: (() => Promise<unknown | Response>) | undefined
       let name: string
-      // (a call triggered at a time: `Trigger-At`, an RFC 3339 time, on a function's route or an actor method's; one that
-      // is no time is refused)
+      // (a call triggered at a time: `Trigger-At`, an RFC 3339 date-time (`parseRfc3339`, strictly: `new Date` read "1"
+      // as a time), on a function's route or an actor method's; one that is none is refused, 400, before the actor,
+      // method or function is looked up, as every Shem server orders it)
       const atHeader = (parts.length === 2 && parts[0] === "fn") || parts.length === 3 ? request.headers.get("trigger-at") : null
-      const at = atHeader === null ? undefined : new Date(atHeader)
-      if (at !== undefined && Number.isNaN(at.getTime())) return json(400, { error: "Trigger-At is not a time (RFC 3339)" })
+      const at = atHeader === null ? undefined : parseRfc3339(atHeader)
+      if (atHeader !== null && at === undefined) return json(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
       if (parts.length === 2 && parts[0] === "fn") {
         const svc = Object.hasOwn(Object.fromEntries(fns), parts[1]!) ? fns.get(parts[1]!) : undefined
         if (!svc) return json(404, { error: "no such function" })
@@ -146,7 +186,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
           let encoded: unknown
           try { encoded = toJson(svc.definition.schemas.argument, argument) } catch { return json(400, { error: "the argument does not match the method's Schema" }) }
           const kept = await Effect.runPromiseExit(keep(svc, encoded, at ?? new Date(), k))
-          return Exit.isSuccess(kept) ? json(202, null) : json(500, { defect: "the call could not be kept" })
+          return Exit.isSuccess(kept) ? accepted(at) : json(500, { defect: "the call could not be kept" })
         }
       } else {
         const [actor, key, method, receipts, handle] = parts
@@ -178,7 +218,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
             const id = await idOf()
             if (id instanceof Response) return id
             const sent = await Effect.runPromiseExit(provider.trigger(d, id, { _tag: method, argument }, at, k))
-            return Exit.isSuccess(sent) ? json(202, null) : json(500, { defect: at !== undefined ? "the call could not be kept" : "the call could not be sent" })
+            return Exit.isSuccess(sent) ? accepted(at) : json(500, { defect: at !== undefined ? "the call could not be kept" : "the call could not be sent" })
           }
         } else if (parts.length === 4) {
           open = async () => json(500, { defect: "unreachable" })
@@ -404,12 +444,15 @@ export const hmacSha256 = (options: { readonly header: string; readonly secret: 
  * receives streams what its caller pipes in as its request's body while
  * the answer streams back (a `fetch` that sends a body as it is made, as
  * Node's does; `headers` computed from the body see its first line). It
- * hosts nothing. `trigger` sends the request without awaiting it. A
- * `triggerAt` is kept where the endpoint runs, until the call has ended:
- * an actor method's (`Actor.client(A).m.triggerAt`) at
+ * hosts nothing. A `trigger` or `triggerAt` is kept where the endpoint
+ * runs, until the call has run, and returns once the endpoint says so:
+ * an actor method's (`Actor.client(A).m.trigger`, `.triggerAt`) at
  * `POST /<actor>/<key>/<method>`, a function's (`Fn.client(F).triggerAt`)
- * at `POST /fn/<name>`, each with a `Trigger-At` header (and
- * `Prefer: respond-async`), answered 202 once kept.
+ * at `POST /fn/<name>`, each with `Prefer: respond-async` and, at a time,
+ * a `Trigger-At` header. The answer must be 202 with
+ * `Preference-Applied: respond-async` and, for a time, `Trigger-At`
+ * echoing it; any other is a defect (a server that ignores either would
+ * run the call now, unawaited or before its time).
  */
 export const provider = (url: string, options: {
   readonly fetch?: typeof fetch
@@ -550,7 +593,23 @@ export const provider = (url: string, options: {
       const got = r.status === status ? read(j) : undefined
       return got !== undefined ? Effect.succeed(got) : Effect.die(new Error(`${base} answered ${r.status} to ${what}: ${JSON.stringify(j)}`))
     })
-  const posted = (path: string, body: unknown, key?: string, at?: Date) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, at !== undefined, undefined, at), catch: (e) => e }))
+  const posted = (path: string, body: unknown, key?: string, at?: Date, async = at !== undefined) => Effect.orDie(Effect.tryPromise({ try: (signal) => post(path, body, key, signal, async, undefined, at), catch: (e) => e }))
+  /**
+   * A triggered call's answer: 202 with `Preference-Applied: respond-async` (the server kept the call rather than running
+   * it now and awaiting it), and, for one at a time, a `Trigger-At` echoing that time. Anything else is a defect naming
+   * what is missing: an older server that ignores `Prefer` or `Trigger-At` runs the call now (at once, before its time),
+   * and that must not pass as kept. (A defect, as every other answer outside the protocol is here (`expect`): the
+   * Provider's `trigger` has no error channel, and a caller cannot recover from a server that speaks another protocol.)
+   */
+  const kept = (what: string, r: Response, at: Date | undefined): Effect.Effect<void> => Effect.flatMap(expect(what, 202, r, () => true as const), () => {
+    const applied = (r.headers.get("preference-applied") ?? "").split(",").some((t) => t.trim().toLowerCase() === "respond-async")
+    if (!applied) return Effect.die(new Error(`${base} answered 202 to ${what} without Preference-Applied: respond-async, so it may not have kept the call (a server that does not know Shem's triggered calls)`))
+    if (at === undefined) return Effect.void
+    const echo = r.headers.get("trigger-at")
+    const echoed = echo === null ? undefined : parseRfc3339(echo)
+    return echoed?.getTime() === at.getTime() ? Effect.void
+      : Effect.die(new Error(`${base} answered 202 to ${what} with ${echo === null ? "no Trigger-At" : `Trigger-At: ${echo}`}, not ${at.toISOString()}, so it did not keep the call for its time (a server that ignores Trigger-At runs it now)`))
+  })
   const p: Provider = {
     platform: `http:${base}`,
     host: () => unsupported("host actors (host them where its endpoint runs)"),
@@ -592,23 +651,23 @@ export const provider = (url: string, options: {
     triggerFunction: (f, argument, at, key) => Effect.suspend(() => {
       const name = f.definition.name
       return Effect.flatMap(posted(`/fn/${encodeURIComponent(name)}`, takesNothingOf(f.definition.schemas.argument) ? undefined : argument, key, at),
-        (r) => expect(`the triggered call of ${name}`, 202, r, () => true as const))
-    }).pipe(Effect.asVoid),
-    // an actor method's `triggerAt`: POST /<actor>/<key>/<method> with `Trigger-At` (and `Prefer: respond-async`), kept where
-    // the endpoint runs until the call has ended, answered 202 once kept (ticket 25: it slept in this process, and a caller
-    // gone before its time lost it). (A method that streams or receives has no `triggerAt` in the client's types; the
-    // endpoint refuses one, so such a call, reached untyped, still waits here as before.)
+        (r) => kept(`the triggered call of ${name}`, r, at))
+    }),
+    // an actor method's `trigger` and `triggerAt`: POST /<actor>/<key>/<method> with `Prefer: respond-async` (and, at a
+    // time, `Trigger-At`), kept where the endpoint runs until the call has run, returning once the server answers 202 that
+    // it has kept it, as every provider's `trigger` returns once the call is kept (ticket 25: a `triggerAt` slept in this
+    // process; a `trigger` was sent from a detached fiber after it had returned: a caller gone at once lost either).
+    // (A method that streams or receives has no `trigger` in the client's types and every endpoint runs such a call now
+    // whatever it prefers, so one reached untyped is still sent from here, as before.)
     trigger: (d, id, message, at, key) => Effect.suspend(() => {
-      const m = at !== undefined ? methodOf(d, message._tag) : undefined
-      if (m !== undefined && !streams(m) && !receives(m)) {
+      const m = methodOf(d, message._tag)
+      if (!streams(m) && !receives(m)) {
         const none = takesNothingOf(m.schemas.argument) || (message.argument === undefined && mayBeLeftOut(m.schemas.argument))
-        return Effect.asVoid(Effect.flatMap(posted(actorPath(id, message._tag), none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), at),
-          (r) => expect(`the triggered call of ${id.actor}.${message._tag}`, 202, r, () => true as const)))
+        return Effect.flatMap(posted(actorPath(id, message._tag), none ? undefined : toJson(m.schemas.argument, message.argument), key ?? fresh(), at, true),
+          (r) => kept(`the triggered call of ${id.actor}.${message._tag}`, r, at))
       }
       return Effect.sync(() => {
-        // sent from this process (now; at its time only for a method that streams or receives, reached untyped), and a
-        // failure is logged rather than dropped; sent fire and forget, answered once the endpoint has it, so no order
-        // between calls (decision 293)
+        // sent from this process (at its time, if it has one), and a failure is logged rather than dropped
         const run = Effect.ignore(Effect.tapCause(Effect.provideService(call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>, IdempotencyKey, key),
           (cause) => Effect.logWarning(`a triggered call of ${id.actor}.${message._tag} through ${base} failed`, cause)))
         Effect.runFork(at ? Effect.andThen(Effect.sleep(Math.max(0, at.getTime() - Date.now())), run) : run)

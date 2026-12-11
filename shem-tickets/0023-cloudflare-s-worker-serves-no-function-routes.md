@@ -6,7 +6,7 @@ kind: bug
 area: [http, provider-cloudflare]
 assignee: unassigned
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 decisions: [391, 395, 402, 403, 404, 406]
 resolution: fixed
 closed_by: f678f29
@@ -52,3 +52,51 @@ Miniflare, by hand and through `Http.provider`; they failed before.
   that receives streaming both ways at once; CF4 a caller going away
   interrupts the call in its object; CF5 a call whose function object is
   evicted mid-call runs again with its key).
+- 2026-12-11: an independent audit found CF5's 409 wrong. The function
+  object kept the call and ran it again after the eviction, but the
+  Worker's port had no way back to it (`lost` undefined), so the caller
+  heard interruption while the call completed, answered to no one. On
+  Golem a recovered worker answers its caller. Cloudflare can reconnect:
+  an evicted object is created again on its next request, with its
+  storage. The Worker's port now reconnects when the object is lost
+  mid-call (`/fnattach`, backing off from 50 ms to 5 s for up to 40
+  tries, about three minutes): the call kept there runs again now, from
+  its start, with its key and what was sent it, and the caller skips
+  the elements it already had and hears the real end, as a receipt
+  re-attached would. An end answered while no caller was attached is
+  held a minute for one reconnecting. The same holds for an actor's
+  method whose object is evicted mid-call (`/reattach`: the actor
+  restored from its snapshot goes on with the invocation) and for an
+  attach to a receipt cut off (attached again, the record read from its
+  start). Tests, failing before and passing after:
+  `test/ticket23-functions.mjs` CF5 (now: 200 with the real result, run
+  twice with its key, not a third time from the alarm) and CF6 (a stream
+  evicted mid-call: each element once, then its end);
+  `test/evicted-mid-call.mjs` (an actor's unary and streaming methods
+  evicted mid-call answer their real end, the function call they waited
+  on run once).
+- 2026-12-11: two gaps the coordinator found in that fix, closed. (1)
+  The end answered while no caller was connected was held a minute in
+  memory: a caller reconnecting after the minute, or after a second
+  eviction between the end and the reconnect, heard interruption
+  although the call had succeeded. The end of every call or invocation a
+  caller waits on over a request is now kept in its object's storage
+  (`cend:<handle>`), in the same write as the end itself (an actor's
+  snapshot; a function object's forgetting the call), so no eviction
+  falls between them, and read by a reconnecting caller (`/fnattach`,
+  `/reattach`) when the call is no longer there. It is kept 15 minutes
+  and then collected by the object's alarm; a caller stops reconnecting
+  after 40 tries or 10 minutes, whichever is first, so no reconnect can
+  outlive the end it reads. (2) A caller that cannot reach its object
+  for 40 tries (about three minutes) hears interruption (409 over HTTP),
+  and the call is told to stop, as a caller of an actor that Golem
+  cannot reach hears interruption (a wire Golem refuses ends its
+  invocation interrupted, adversarial pass 83). Tests:
+  `test/reconnect-bounds.mjs` RB-CF1 (every reconnect refused for 75 s
+  while the watchdog alarm runs the call again to its end: the caller
+  hears `200 "slept"`) and RB-CF2 (the object evicted again after the end
+  and before the reconnect: the same); RB-CF3 (reconnects refused for
+  good: 409 after 40 tries, within five minutes);
+  `test/evicted-mid-call.mjs` EMC-CF3 (an attach to a receipt evicted
+  mid-stream hears each element once, then its end; failing before
+  017d1eb).

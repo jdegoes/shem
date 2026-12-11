@@ -2,8 +2,9 @@
 // implements, or a Layer that fails) is reported as the Worker starts, with the error memory reports when its program
 // starts, not at the first call. `host` builds the Layer once in the module's global scope (where Cloudflare runs a
 // Worker's startup, and where `wrangler` refuses a deploy that throws), so the Worker does not start. A Layer that
-// cannot be built there (it waits on something asynchronous) is built on the first request instead, and every request
-// is answered its error until it builds. (The Layer was built only in a function object, on its first call: the
+// cannot be built there (it waits on something asynchronous, or calls what workerd refuses in the global scope) is
+// built on the first `/fn/` request instead, answered its error while it does not build; actor routes and `/call` need
+// no function and are served at once, even while a Layer never finishes building. (The Layer was built only in a function object, on its first call: the
 // Worker started, served actors, and each call of the function ended interrupted, the error only logged.)
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -34,7 +35,15 @@ const layers = {
   fails: use.pipe(Layer.provide(Layer.effectDiscard(Effect.fail(new Error("Broken22cf: no credentials"))))),
   dies: use.pipe(Layer.provide(Layer.effectDiscard(Effect.die(new Error("the functions Layer does not build"))))),
   // a remote function nothing implements, named after something asynchronous (not buildable in the global scope)
-  later: use.pipe(Layer.provide(Layer.unwrap(Effect.as(Effect.sleep(1), ShemProvider.remote({ functions: [Missing] })))))
+  later: use.pipe(Layer.provide(Layer.unwrap(Effect.as(Effect.sleep(1), ShemProvider.remote({ functions: [Missing] }))))),
+  // a Layer that never finishes building
+  never: use.pipe(Layer.provide(Layer.unwrap(Effect.never))),
+  // a Layer that dies with an error of its own whose message mentions the global scope: no refusal of the runtime's
+  dying: use.pipe(Layer.provide(Layer.effectDiscard(Effect.die(new Error("no global scope configured for the functions"))))),
+  // the control: implemented, its build calling what a Worker's global scope refuses (generating random values), so
+  // built on the first request instead
+  random: use.pipe(Layer.provide(ShemProvider.remote({ functions: [Missing] })), Layer.provide(ShemProvider.register(Missing).pipe(Layer.provideMerge(Fn.implement(Missing)((n) => Effect.succeed(n + 1))))),
+    Layer.provide(Layer.effectDiscard(Effect.sync(() => crypto.getRandomValues(new Uint8Array(4))))))
 }
 `
 const memoryError = (which) => {
@@ -80,6 +89,12 @@ const firstRequest = async (which) => {
   } catch (e) { return { refused: String(e?.message ?? e) } }
   finally { await mf.dispose().catch(() => {}) }
 }
+const post = async (mf, path, body, ms = 10000) => {
+  try {
+    const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
+    return { status: r.status, text: await r.text() }
+  } catch (e) { if (e?.name === "TimeoutError") return { timedOut: true }; throw e }
+}
 const saved = console.error
 try {
   console.error = () => {}
@@ -107,18 +122,41 @@ try {
       assert.ok(got.refused.includes(expected), `${which}: the Worker's startup error is not memory's: ${got.refused} (memory: ${expected})`)
     }
   })
-  await check("T22-CF4 a Layer that cannot be built at startup (asynchronous) is built on the first request; until it builds, every request is answered its error", async () => {
+  await check("T22-CF4 a Layer that cannot be built at startup (asynchronous) is built on the first /fn/ request, answered its error; actor routes and /call are served meanwhile", async () => {
     const memory = await Effect.runPromiseExit(Effect.scoped(Layer.build(new Function("Effect", "Layer", "Schema", "Fn", "ShemProvider", `${program}; return layers`)(Effect, Layer, Schema, Shem.Fn, Shem.ShemProvider).later.pipe(Layer.provideMerge(Shem.ShemProvider.memory)))))
     assert.ok(Exit.isFailure(memory), "the control: memory fails")
     const expected = Cause.squash(memory.cause).message
     const mf = await worker("later")
     try {
-      for (const [path, body] of [["/echo22cf/arg%3A/echo", '"hi"'], ["/fn/use22cf", "1"], ["/call", JSON.stringify({ actor: "echo22cf", key: "arg:", method: "echo", argument: "hi" })]]) {
-        const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(10000) })
-        const text = await r.text()
-        assert.equal(r.status, 500, `${path}: ${text}`)
-        assert.ok(text.includes(expected), `${path} was not answered the Layer's error: ${text} (memory: ${expected})`)
-      }
+      const fn = await post(mf, "/fn/use22cf", "1")
+      assert.equal(fn.status, 500, fn.text)
+      assert.ok(fn.text.includes(expected), `/fn/use22cf was not answered the Layer's error: ${fn.text} (memory: ${expected})`)
+      assert.deepEqual(await post(mf, "/echo22cf/arg%3A/echo", '"hi"'), { status: 200, text: '"hi"' })
+      assert.deepEqual(await post(mf, "/call", JSON.stringify({ actor: "echo22cf", key: "arg:", method: "echo", argument: "hi" })), { status: 200, text: '{"_tag":"Success","value":"hi"}\n' })
+    } finally { await mf.dispose() }
+  })
+  await check("T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it (no bound, as memory's program waits)", async () => {
+    const mf = await worker("never")
+    try {
+      const waiting = post(mf, "/fn/use22cf", "1", 1500)
+      assert.deepEqual(await post(mf, "/echo22cf/arg%3A/echo", '"hi"', 3000), { status: 200, text: '"hi"' })
+      assert.deepEqual(await post(mf, "/call", JSON.stringify({ actor: "echo22cf", key: "arg:", method: "echo", argument: "hi" }), 3000), { status: 200, text: '{"_tag":"Success","value":"hi"}\n' })
+      // (no answer of the Worker's: still waiting when its caller gives up, or, where nothing is left to run, cancelled by
+      // the runtime itself, "The script will never generate a response", as the platform ends any request so stuck)
+      const w = await waiting
+      assert.ok(w.timedOut === true || (w.status === 500 && /never generate a response/.test(w.text)), `a /fn/ call was answered: ${JSON.stringify(w)}`)
+    } finally { await mf.dispose() }
+  })
+  await check("T22-CF6 a Layer that dies with its own error mentioning the global scope stops the Worker starting (only workerd's refusal defers the build); the control, a build workerd refuses at startup, is built on the first /fn/ request", async () => {
+    const memory = memoryError("dying")
+    assert.ok(Exit.isFailure(memory), "the control: memory fails")
+    const expected = Cause.squash(memory.cause).message
+    const got = await firstRequest("dying")
+    assert.ok("refused" in got, `the Worker started and answered: ${JSON.stringify(got)}`)
+    assert.ok(got.refused.includes(expected), `the Worker's startup error is not memory's: ${got.refused} (memory: ${expected})`)
+    const mf = await worker("random")
+    try {
+      assert.deepEqual(await post(mf, "/fn/use22cf", "1"), { status: 200, text: "2" })
     } finally { await mf.dispose() }
   })
 } finally { console.error = saved; rmSync(dir, { recursive: true, force: true }) }

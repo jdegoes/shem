@@ -102,15 +102,21 @@ what you get.
   an agent id over 512 bytes, and pins `effect` to its SDK's version.
 - Cloudflare stores large snapshots and wires in chunks of at most 60,000
   characters (a write still refused drops the wire, and its caller hears
-  interruption); its alarms end at the start of 2189; a caller's going
+  interruption; a trigger, kept first, is retried, as on memory and
+  SQLite); its alarms end at the start of 2189; a caller's going
   away reaches the actor only under the `enable_request_signal`
   compatibility flag (on by default from compatibility date 2026-11-17).
 - A Cloudflare Worker builds its `functions` Layer as its module loads,
   so a Layer that fails or names a missing remote function stops the
   Worker from starting, as elsewhere; but a Worker may not wait on I/O
-  while it loads, so a Layer that waits on something asynchronous is
-  built on the first request, and until it builds every request is
-  answered 500 with its error.
+  while it loads ("Asynchronous I/O (ex: fetch() or connect()), setting
+  a timeout, and generating random values are not allowed within global
+  scope", [workerd's error][global-scope], linking
+  [Workers handlers][handlers]; [startup][startup] is "everything that
+  happens before your Worker's handler is invoked"), so a Layer that
+  waits on something asynchronous is built on the first `/fn/` request,
+  and until it builds each `/fn/` request is answered 500 with its error.
+  Actor routes do not wait for it.
 - Latency differs: a Golem receiving function polls every 50 ms, backing
   off to a second; Golem's router polls a stream's elements every 25 ms,
   backing off to a quarter of a second, and notices a caller gone while
@@ -119,11 +125,20 @@ what you get.
   an id never created, only through its REST API, so the Golem provider's
   `host` needs its URL and a token (`cleanup`).
 
-**Known bugs:** none open. What happens to work in flight when new code
-is deployed is not yet designed on any provider [#13][t13]; on Golem, an
-agent keeps the code it was created with until it is updated.
+**Known bugs:** what happens to work in flight when new code is deployed
+is designed (decision 409) but not yet built on any provider
+[#13][t13]. On Golem, an agent keeps the code it was created with until
+it is updated. Golem's router updates an actor's agent made by earlier
+code before it addresses it, so an agent that hung before tickets 20 and
+26 were fixed answers the router again. Nothing yet updates an agent
+reached any other way (another actor's call, a scheduled call, or none
+at all), and an update that fails still leaves the call to the old code;
+both are ticket 13's.
 
 [t13]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md
+[global-scope]: https://github.com/cloudflare/workerd/blob/db9389200ce743c21176e2f6987a8740657a5bc0/src/workerd/io/io-context.h#L627-L633
+[handlers]: https://developers.cloudflare.com/workers/runtime-apis/handlers/
+[startup]: https://developers.cloudflare.com/workers/observability/errors/#validation-errors-10021
 
 ## Choosing
 

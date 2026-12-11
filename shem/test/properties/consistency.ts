@@ -8,7 +8,9 @@
  * Dimensions (decision 289; every pair of shapes of every two dimensions, coverage reported per shape):
  * - where: TestRuntime, memory, memory-durable (the persistent provider over a map store), SQLite, SQLite restarted
  *   (the provider rebuilt over its store while messages are in flight), Http (`Http.provider` over `Http.handler`,
- *   over memory-durable), Http jitter (0 to 20 ms of network delay per request);
+ *   over memory-durable), Http jitter (0 to 20 ms of network delay per request), Http client ended (1 to 10 ms of
+ *   delay, and the caller's process ends while messages are in flight: a request still on its way is lost, so a
+ *   trigger that returned before the server had it is lost, which the judge counts against it as on every provider);
  * - kind: call, trigger, triggerAt (past, now, 60 ms ahead), submit (attached), a handler's request, a handler's
  *   triggered request, a timer of the actor's own, a stream's element, a function's answer;
  * - concurrency: one sender with every message in flight, k senders, the actor sending to itself, mixed;
@@ -27,14 +29,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Case, Concurrency, Kind, Msg, Observed, Turn } from "./consistency-model.js"
-import { caseOf, CONCURRENCY, drive, HTTP_NOT_DURABLE, INDIRECT, judge, KINDS, makeConsistency, parseRelay, refusing, relaySends, TURNS } from "./consistency-model.js"
+import { caseOf, CONCURRENCY, drive, INDIRECT, judge, KINDS, makeConsistency, parseRelay, refusing, relaySends, TURNS } from "./consistency-model.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed, show } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
 
 const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
 
-const WHERE = ["TestRuntime", "memory", "memory-durable", "SQLite", "SQLite restarted", "Http", "Http jitter 0-20 ms"] as const
+const WHERE = ["TestRuntime", "memory", "memory-durable", "SQLite", "SQLite restarted", "Http", "Http jitter 0-20 ms", "Http client ended"] as const
 type Where = (typeof WHERE)[number]
 const hasStore = (w: Where) => w !== "TestRuntime" && w !== "memory"
 
@@ -66,19 +68,28 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
   const store = inner && refusing(inner, c.msgs.filter((m) => m.refuse).map((m) => m.id), refused)
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => store ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, store))) as never : ShemProvider.memory
   const server = () => Layer.mergeAll((ShemProvider.host as any)(cons).pipe(Layer.provide(functions)), (ShemProvider.host as any)(src), (ShemProvider.host as any)(relay)).pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>
-  const delay = () => where === "Http jitter 0-20 ms" ? Math.floor(Math.random() * 21) : 0
+  const delay = () => where === "Http jitter 0-20 ms" ? Math.floor(Math.random() * 21) : where === "Http client ended" ? 1 + Math.floor(Math.random() * 10) : 0
+  /** The caller's process, for "Http client ended": a request made before it ended and still on its way is lost. */
+  let process = 0
   let scope = yield* Scope.make()
   const build = (): Effect.Effect<Context.Context<never>> => !http ? Layer.buildWithScope(server(), scope) as never : Effect.gen(function* () {
     const sctx = yield* Layer.buildWithScope(server(), scope)
     const handle = yield* Effect.provide(Http.handler(Cons, Relay) as Effect.Effect<(q: Request) => Promise<Response>, never, any>, sctx) as Effect.Effect<(q: Request) => Promise<Response>>
-    const fetch = async (input: string, init: RequestInit) => { const d = delay(); if (d > 0) await new Promise((res) => setTimeout(res, d)); return handle(new Request(input, init)) }
+    const fetch = async (input: string, init: RequestInit) => {
+      const mine = process
+      const d = delay(); if (d > 0) await new Promise((res) => setTimeout(res, d))
+      if (mine !== process) throw new Error("the caller's process ended before this request reached the server")
+      return handle(new Request(input, init))
+    }
     return yield* Layer.buildWithScope((ShemProvider.remote as any)({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://consistency.test", { fetch: fetch as never }))) as unknown as Layer.Layer<never>, scope)
   }) as never
   let ctx = yield* build()
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
   const faults = { refused, restarted: false }
   const restart = Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() })
-  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, ...(where === "SQLite restarted" ? { restart } : {}) }, c, r, faults) as Effect.Effect<Observed>
+  // ("Http client ended": what the caller's process had on its way is lost; the server, and the reads after, go on)
+  const ended = Effect.sync(() => { process++ })
+  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, ...(where === "SQLite restarted" ? { restart } : where === "Http client ended" ? { restart: ended } : {}) }, c, r, faults) as Effect.Effect<Observed>
   return yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Effect.andThen(Scope.close(scope, Exit.void), Scope.close(outer, Exit.void)), Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))))
 }) as Effect.Effect<Observed, never, never>)
 
@@ -121,7 +132,8 @@ const check = (where: Where, c: Case): Effect.Effect<Failure | undefined> => Eff
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(where, c)}\n# ${show(o)}`)
   for (const id of o.refused) fired.refusal.set(where, (fired.refusal.get(where) ?? 0) + 1), void id
   if (o.restarted) fired.restart++
-  const delivery = where.startsWith("Http") ? { notDurable: HTTP_NOT_DURABLE } : {}
+  // (HTTP judged as every provider is: its trigger and triggerAt are kept by the server, tickets 21 and 25)
+  const delivery = {}
   const why = judge(c, o, show, delivery)
   if (why === undefined) return undefined
   // (a wall-clock failure is run again: one that holds then is timing on a loaded machine, not a broken guarantee)
@@ -144,7 +156,7 @@ else finish(Effect.gen(function* () {
   const cov = new Coverage("consistency", dims)
   const r = rng(seedOf(`${seed}:consistency`))
   const rows = fast ? diagonal(dims) : combinations(dims, 0, r)
-  yield* shapePass(`consistency: many messages in flight to one actor, every kind, on TestRuntime, memory, memory-durable, SQLite (restarted) and Http.provider (jitter): the log and every answer fit one serial order, each message applied once (at least once after a restart), none lost, none invented`,
+  yield* shapePass(`consistency: many messages in flight to one actor, every kind, on TestRuntime, memory, memory-durable, SQLite (restarted) and Http.provider (jitter; its caller ended): the log and every answer fit one serial order, each message applied once (at least once after a restart), none lost, none invented`,
     cov, rows,
     (row) => {
       const where = row["where"] as Where

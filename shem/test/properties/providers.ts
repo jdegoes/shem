@@ -284,7 +284,8 @@ const httpDriver: Effect.Effect<Driver> = Effect.gen(function* () {
   const run = clientOps({
     counter: (k) => Effect.succeed(inContext(Actor.client(Counter)({ k }), inClient)) as never,
     spawn: (k, start) => inClient(Actor.client(Parent)({ k }).spawn({ start })),
-    // (creation, receipts and the method that receives through HTTP too, ticket 5; its triggerAt waits in this process)
+    // (creation, receipts and the method that receives through HTTP too, ticket 5; its trigger and triggerAt are kept by
+    // the server, tickets 21 and 25)
     create: (start) => inClient(Effect.flatMap(Actor.create(Kid)({ start }), (c) => c.value())),
     submit: (k, by) => inClient(Actor.client(Counter)({ k }).add.submit({ by })),
     attach: (receipt) => inClient(Effect.flatMap(Invocation.attach(Counter)(receipt as never), (call) => call as Effect.Effect<number>)),

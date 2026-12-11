@@ -6,7 +6,7 @@ kind: bug
 area: [core, http, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 decisions: [391, 405]
 resolution: fixed
 closed_by: 94b38f1
@@ -128,3 +128,19 @@ server.
   caller (its `trigger` sending the route for no method), both new
   checks fail: CF4 "not run once with its key: []", Golem's "it did not
   run, after 27105 ms"; restored, both pass.
+- 2026-12-11: Golem's router keeps the respond-async protocol as
+  `Http.handler` does: every 202 answering `Prefer: respond-async`
+  carries `Preference-Applied: respond-async`, and, for a request with
+  `Trigger-At`, `Trigger-At` with the time kept (`toISOString`). It reads
+  `Trigger-At` as strict RFC 3339 (a date-time with `T`, `t` or a space,
+  seconds, an optional fraction, `Z`, `z` or `±hh:mm`, a real date), with
+  its own parser until `shem` exports the shared one, and refuses a time
+  that is none before it looks up the actor type or method (an unknown
+  method with `Trigger-At: soon` was 404 on Golem, 400 elsewhere). Test,
+  failing before (`Trigger-At: 1` was kept, 202) and passing after:
+  `code/shem-golem/scripts/http-trigger-at.mjs`'s
+  `router-trigger-at-protocol` (`1`, `Dec 24 2026`,
+  `2026-02-30T00:00:00Z` and four other malformed times 400 on a
+  function's route and an actor method's; four spellings of a time 202
+  with both headers; respond-async alone 202 without `Trigger-At`; an
+  unknown method, actor type or function with `Trigger-At: soon` 400).

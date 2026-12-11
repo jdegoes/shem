@@ -112,8 +112,11 @@ A Layer that fails, or a `ShemProvider.remote` naming a function or actor
 type that nothing here implements, throws there, with the error memory
 reports. The Worker does not start, so `wrangler deploy` refuses it. A
 Layer that waits on something asynchronous cannot be built there; the
-Worker builds it on its first request instead, and answers every request
-500 with its error until it builds.
+Worker builds it on its first `/fn/` request instead, and answers each
+`/fn/` request 500 with its error until it builds. Actor routes and
+`POST /call` need no function, so they are served at once, even while a
+Layer never finishes building; a `/fn/` request waits on it, as memory's
+program does, until its caller goes away.
 
 ```ts
 // throws as the Worker starts: "the functions Layer failed to build:
@@ -159,7 +162,16 @@ are answered as `Http.handler` answers them; the caller's
 `Idempotency-Key` is the call's, and a caller going away interrupts it.
 Each call runs in a function object of its own and is kept there as an
 actor's function call is: one cut off by an eviction runs again, with
-its key. `Prefer: respond-async` with a `Trigger-At` header (alone, now)
+its key, and its caller hears its real end, each element once, as a
+receipt re-attached would. The caller of an actor's method whose object
+is evicted mid-call hears the invocation's real end too: the actor,
+restored from its snapshot, goes on with it; so does an attach to a
+receipt. An end answered while the caller is away is kept in its
+object's storage for 15 minutes, longer than a caller keeps
+reconnecting, so a late reconnect, or one after another eviction, still
+hears it. A caller that cannot reach its object for 40 tries (about
+three minutes) hears interruption, as on Golem.
+`Prefer: respond-async` with a `Trigger-At` header (alone, now)
 hands the call to a function object, which keeps it in its storage with
 its alarm and answers 202, so `Fn.client(F).triggerAt` through
 `Http.provider` runs at its time after its caller has gone, and after a
@@ -204,7 +216,9 @@ says which.
 
 - A snapshot, or a large wire, is stored in chunks of at most 60,000
   characters; a write the storage still refuses drops the wire, and its
-  caller hears interruption.
+  caller hears interruption. A trigger no caller waits on is kept before
+  its turn, as on memory and SQLite, so a turn the storage refuses is
+  tried again, and the trigger is applied once.
 - A sleep that would end past the start of 2189, as far as Cloudflare's
   alarms reach, never ends.
 

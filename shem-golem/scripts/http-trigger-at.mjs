@@ -136,4 +136,39 @@ await check("router-actor-trigger-at-routes", async () => {
   assert.equal(es[0].key, Idempotency.derive(`t25n-${run}`, "request", 0))
   assert.deepEqual(log(tag), [])
 })
+// the respond-async protocol and the order of checks, as Http.handler keeps them: a 202 answering `Prefer: respond-async`
+// carries `Preference-Applied: respond-async`, and, for a request with `Trigger-At`, `Trigger-At` with the time kept (as
+// `toISOString` prints it); `Trigger-At` is strict RFC 3339 (a date-time with `T`, `t` or a space, seconds, an optional
+// fraction, `Z`, `z` or an offset, and a real date), anything else 400, refused before the actor or method is looked up
+// (before: no such headers; `new Date` read `1` and `Dec 24 2026`, and rolled `2026-02-30` over to March; an unknown
+// method with `Trigger-At: soon` was 404)
+const postH = async (path, body, headers) => {
+  const r = await fetch(`${base}${path}`, { method: "POST", headers, body })
+  return { status: r.status, text: await r.text(), applied: r.headers.get("preference-applied"), at: r.headers.get("trigger-at") }
+}
+await check("router-trigger-at-protocol", async () => {
+  const fn = (tag) => ["/fn/stamp", JSON.stringify({ run: tag, n: 1 })], actor = (tag) => [marker, JSON.stringify({ run: tag, n: 1 })]
+  for (const [route, name] of [[fn, "function"], [actor, "actor method"]]) {
+    for (const bad of ["1", "Dec 24 2026", "2026-02-30T00:00:00Z", "2026-12-24T10:00Z", "2026-12-24T10:00:00", "2026-12-24T24:00:00Z", "2026-12-24T10:00:00+25:00"]) {
+      const [path, body] = route(`${run}-bad`)
+      const r = await postH(path, body, { ...respondAsync, "trigger-at": bad })
+      assert.equal(r.status, 400, `${name}, Trigger-At ${bad}: ${r.status} ${r.text}`)
+    }
+    const due = Date.now() + 60000, iso = new Date(due).toISOString()
+    const offset = new Date(due + 2 * 3600000).toISOString().replace("T", " ").replace("Z", "+02:00")
+    for (const good of [iso, iso.replace("T", "t").replace("Z", "z"), offset, iso.replace(/\.\d+Z$/, "Z")]) {
+      const [path, body] = route(`${run}-good`)
+      const r = await postH(path, body, { ...respondAsync, "trigger-at": good })
+      const kept = new Date(good.replace(" ", "T").toUpperCase()).toISOString()
+      assert.deepEqual([r.status, r.applied, r.at], [202, "respond-async", kept], `${name}, Trigger-At ${good}: ${r.text}`)
+    }
+    const [path, body] = route(`${run}-async`)
+    const r = await postH(path, body, respondAsync)
+    assert.deepEqual([r.status, r.applied, r.at], [202, "respond-async", null], `${name}, respond-async alone: ${r.text}`)
+  }
+  // (a Trigger-At that is no time is refused before the actor type, the method or the function is looked up)
+  for (const path of [`/marker/${encodeURIComponent("arg:")}/nosuch`, `/nosuch${run}/k/m`, `/fn/nosuch${run}`])
+    assert.equal((await postH(path, "{}", { ...respondAsync, "trigger-at": "soon" })).status, 400, `${path} with Trigger-At: soon`)
+  assert.deepEqual(log(`${run}-bad`), [])
+})
 process.exit(failed ? 1 : 0)

@@ -288,8 +288,8 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
   program fails as it starts: on Cloudflare `host` builds its
   `functions` Layer as the Worker starts, so the Worker does not start
   (a Layer that must wait on something asynchronous is built on the
-  first request, and every request is answered 500 with its error until
-  it builds).
+  first `/fn/` request, and each `/fn/` request is answered 500 with its
+  error until it builds; actor routes are served meanwhile).
   A missing one reads `FnAvailable<"price", ...> is not assignable to
   never` (or `ActorAvailable`): provide that implementation where the
   program runs. Shem's own functions (`Timer.Sleep`, a creation
@@ -943,7 +943,8 @@ runner's port serves every function its `functions` implements; the
 Golem router serves its component's functions; the Cloudflare Worker
 serves every function its `functions` Layer implements, each call run in
 a function object of its own and kept there as an actor's function call
-is). The body is the method's argument as JSON (none
+is: one an eviction cuts off runs again, and its caller hears its real
+end). The body is the method's argument as JSON (none
 for a method without one). The key is the actor
 id's key, URI-encoded: `arg:<argument as JSON>` (`arg:` for a
 singleton), respelled canonically. (Names travel as they are: an actor's
@@ -976,12 +977,13 @@ body as it is made (Node's does). An
 `Idempotency-Key` header becomes the invocation's key. A client that
 goes away (cancels the stream, aborts the request) interrupts the
 invocation. A request with `Prefer: respond-async` to a method that does
-not stream is fire and forget: 202 once its invocation is sent to the
-actor (Cluster's and Cloudflare's routers answer it too; `Http.provider`'s
-`trigger` and `triggerAt` send it, so such a call is not tied to its
-request: a client that goes away after the 202 does not interrupt it).
-A method or function that does not stream or receive is triggered at a
-time with a `Trigger-At` header (an RFC 3339 time) on its route
+not stream is fire and forget: 202 once its invocation is kept by the
+server's provider (Cluster's and Cloudflare's routers answer it too;
+`Http.provider`'s `trigger` and `triggerAt` send it, so such a call is not
+tied to its request: a client that goes away after the 202 does not
+interrupt it). A method or function that does not stream or receive is
+triggered at a time with a `Trigger-At` header (an RFC 3339 date-time)
+on its route
 (`POST /<actor>/<key>/<method>` or `POST /fn/<name>`; for a function,
 with none, now): the call is handed to the server provider's own
 `triggerAt` (an actor's `trigger` with that time, a function's
@@ -990,14 +992,36 @@ with none, now): the call is handed to the server provider's own
 that provider, with the `Idempotency-Key` as its key, and answered 202
 once kept (400 for a time that is none, an argument that does not decode,
 or a method or function that streams or receives). Without `Trigger-At`,
-`Prefer: respond-async` keeps its meaning above. `Http.provider` sends
-both, so a `triggerAt` through it is kept by the server, not by a fiber
-in the caller's process: behind `Http.handler`, an Effect Cluster runner,
+`Prefer: respond-async` keeps its meaning above.
+
+Every 202 answering `Prefer: respond-async` carries
+`Preference-Applied: respond-async` (RFC 7240), and, when the request had
+`Trigger-At`, a `Trigger-At` header with the time kept, as
+`Date.prototype.toISOString()` prints it. `Trigger-At` is read strictly
+as an RFC 3339 date-time: `T`, `t` or a space between date and time,
+seconds required, an optional fraction, and `Z`, `z` or a `±hh:mm`
+offset, on a real date (no leap second); anything else (`1`,
+`Dec 24 2026`, `2026-12-24T09:00Z`) is 400, before the actor, method or
+function is looked up. `Http.parseRfc3339(text)` is that parser, a `Date`
+or `undefined`, for any server to share.
+
+`Http.provider`'s `trigger` and `triggerAt` send these headers and return
+once the server answers that 202, so a call through it is kept by the
+server, not by a fiber in the caller's process, and a caller that exits
+at once loses nothing. A 202 without `Preference-Applied`, or a
+`triggerAt`'s without the matching `Trigger-At` echo, is a defect: an
+older server that ignores either runs the call now, and that must not
+pass for kept. The call is kept behind `Http.handler`, an Effect Cluster runner,
 the Cloudflare Worker (which runs `Http.handler` over its own provider:
 an actor's call is a timer in its actor's object, a function's is kept
 in a function object with its alarm), or the Golem router (a Golem
 scheduled invocation: of the actor's agent for a method, of a new worker
 agent for a function).
+
+```ts
+Http.parseRfc3339("2026-12-24 10:00:00.5+01:00")   // 2026-12-24T09:00:00.500Z
+Http.parseRfc3339("Dec 24 2026")                   // undefined
+```
 
 ```sh
 curl -X POST -H 'Trigger-At: 2026-12-24T09:00:00Z' -H 'Idempotency-Key: r1' \

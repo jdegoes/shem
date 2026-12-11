@@ -110,6 +110,16 @@ try {
         const at = Date.now() + 400
         assert.deepEqual(await trigger(mf, "a", 1, at, "t25-cf-hand"), { status: 202, text: "null" })
         assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: 2 }), { prefer: "respond-async", "trigger-at": "soon" })).status, 400)
+        // (the protocol's headers, as Http.handler answers: Preference-Applied on every respond-async 202, and the time
+        // kept echoed as toISOString prints it; Trigger-At read strictly as RFC 3339, so "1" is no time)
+        for (const [headers, echo] of [[{ prefer: "respond-async", "trigger-at": "2099-12-24 10:00:00+01:00" }, "2099-12-24T09:00:00.000Z"], [{ prefer: "respond-async" }, null]]) {
+          const r = await mf.dispatchFetch(`http://shem${path("z", "note")}`, { method: "POST", headers, body: JSON.stringify({ n: 99 }), signal: AbortSignal.timeout(10000) })
+          await r.text()
+          assert.deepEqual([r.status, r.headers.get("preference-applied"), r.headers.get("trigger-at")], [202, "respond-async", echo])
+        }
+        // (the one triggered now has run before the checks below count runs)
+        for (let i = 0; i < 100 && (await ranOf(mf, 99)).length === 0; i++) await sleep(20)
+        assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: 2 }), { prefer: "respond-async", "trigger-at": "1" })).status, 400)
         assert.equal((await post(mf, path("a", "ticks"), "", { prefer: "respond-async", "trigger-at": new Date(at).toISOString() })).status, 400)
         assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: "x" }), { prefer: "respond-async", "trigger-at": new Date(at).toISOString() })).status, 400)
         assert.deepEqual(await ranOf(mf, 1), [], "the control: it is not due yet")

@@ -151,8 +151,8 @@ const onWorker = async (c) => {
   const scope = Effect.runSync(Scope.make())
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Recv, Send] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => mf.dispatchFetch(input, init) })), Layer.provide(Logger.layer([]))), scope))
   const run = (e, what, otherwise) => Effect.runPromise(Effect.provide(Effect.timeout(e, "10 seconds"), ctx)).catch((x) => { troubles.push(`${what}: ${String(x).split("\n")[0].slice(0, 200)}`); return otherwise })
-  // (Http.provider's triggers and calls triggered at a time are sent from this process, not durably (its guide): they are let go
-  // out before Miniflare stops, so a restart tests the Worker's durability, not the client's)
+  // (Http.provider's triggers and calls triggered at a time return once the Worker has kept them (tickets 21 and 25); the
+  // restart still waits until the ones ahead are due, so it tests the Worker's ordering of due calls, not the client)
   const restart = async () => { await sleep(AHEAD + 150); await mf.dispose(); mf = make(persist, false) }
   try {
     // (the handler sender started fire and forget, awaited until the Worker answers 202: the object has it, durably)
@@ -166,7 +166,7 @@ const onWorker = async (c) => {
       const issued = Date.now()
       const at = kind === "triggerAt-past" ? new Date(issued - 5000) : kind === "triggerAt-now" ? new Date(issued) : kind === "triggerAt-future" ? new Date(issued + AHEAD) : undefined
       const arg = { from: "fx", seq }
-      // (calls triggered at a time wait in the client's process: kept in it until they are sent)
+      // (calls triggered at a time are kept by the Worker once triggerAt returns)
       if (kind.startsWith("triggerAt")) {
         await run(Actor.client(Recv)({ r: rid }).mark.triggerAt(at, arg), `fx ${seq} (${kind})`)
       } else await run(Effect.suspend(() => { const m = Actor.client(Recv)({ r: rid }); return kind === "call" ? m.mark(arg) : m.mark.trigger(arg) }), `fx ${seq} (${kind})`)
