@@ -67,12 +67,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 await check("ADV84-CF1 an alarm run again after being cut off mid-send sends the outbox its first run stored", async () => {
   const key = encodeURIComponent("arg:")
   const N = 2000
-  // (cut off at two times after the sleeps' end, while the alarm delivers them)
-  for (const cut of [1800, 2000]) {
+  // (cut off while the alarm delivers them: once the tally has its first bumps, and 200 ms after; watched, not at fixed
+  // times, which a loaded machine reached before the turn setting the 2000 timers was even stored)
+  for (const extra of [0, 200]) {
     const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv84-store-"))
     const first = make(dir)
     void post(first, `/many84/${key}/go`, JSON.stringify({ n: N, t: 1500 }), 60000)
-    await sleep(cut)
+    let started = ""
+    for (let i = 0; i < 600 && (started === "" || started === "200 0" || started === "waiting"); i++) { await sleep(25); started = await post(first, `/tally84/${key}/count`) }
+    await sleep(extra)
+    const cut = `${extra} ms after the tally read ${started}`
     await first.dispose()
     const second = make(dir)
     try {
@@ -84,7 +88,7 @@ await check("ADV84-CF1 an alarm run again after being cut off mid-send sends the
       await post(second, `/many84/${key}/ping`)
       let after = ""
       for (let i = 0; i < 5 && after !== `200 ${N}`; i++) { await sleep(1000); after = await post(second, `/tally84/${key}/count`) }
-      assert.equal(stalled, `200 ${N}`, `cut off at ${cut} ms: after the restart the tally stayed at ${stalled} until a wire woke many84 (then ${after})`)
+      assert.equal(stalled, `200 ${N}`, `cut off ${cut}: after the restart the tally stayed at ${stalled} until a wire woke many84 (then ${after})`)
     } finally { await second.dispose() }
   }
 })

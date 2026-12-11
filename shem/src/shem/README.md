@@ -284,7 +284,12 @@ Effect.runPromise(program.pipe(Effect.provide(env)))
   (`Fn.implement`, `ShemProvider.host`) or by the provider for
   definitions implemented elsewhere (`ShemProvider.remote`), which finds
   the implementation backing each definition or fails the Layer with
-  `Unavailable` (not found, or built from a different definition).
+  `Unavailable` (not found, or built from a different definition). The
+  program fails as it starts: on Cloudflare `host` builds its
+  `functions` Layer as the Worker starts, so the Worker does not start
+  (a Layer that must wait on something asynchronous is built on the
+  first request, and every request is answered 500 with its error until
+  it builds).
   A missing one reads `FnAvailable<"price", ...> is not assignable to
   never` (or `ActorAvailable`): provide that implementation where the
   program runs. Shem's own functions (`Timer.Sleep`, a creation
@@ -930,7 +935,9 @@ const key = encodeURIComponent(Actor.idOf(c).key) // arg:{"start":0}
 Functions are served too, at `POST /fn/<name>` (an Effect Cluster
 runner's port serves every function its `functions` implements; the
 Golem router serves its component's functions; the Cloudflare Worker
-serves actors only). The body is the method's argument as JSON (none
+serves every function its `functions` Layer implements, each call run in
+a function object of its own and kept there as an actor's function call
+is). The body is the method's argument as JSON (none
 for a method without one). The key is the actor
 id's key, URI-encoded: `arg:<argument as JSON>` (`arg:` for a
 singleton), respelled canonically. (Names travel as they are: an actor's
@@ -974,8 +981,9 @@ until it has ended, as `Fn.client(F).triggerAt` keeps it on that provider,
 and answered 202 once kept (400 for a time that is none, or a function
 that streams or receives). `Http.provider` offers `triggerFunction`
 through it, so `Fn.client(F).triggerAt` through it is kept by the server
-(behind `Http.handler` or an Effect Cluster runner; the Cloudflare Worker
-and the Golem router serve no function routes, ticket 21), not by a fiber
+(behind `Http.handler`, an Effect Cluster runner, or the Cloudflare
+Worker, whose function objects keep it with their alarms; not yet the
+Golem router, ticket 21), not by a fiber
 in the caller's process; an actor's `triggerAt` through it still waits in
 the caller's process.
 

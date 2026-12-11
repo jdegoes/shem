@@ -30,6 +30,7 @@ Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 | a timer (`Timer.Sleep`) | the object's alarm (a stored list of due wires) |
 | a function call | run in the caller's function object, answering it |
 | a call from outside | the Worker's routes, waiting in the object |
+| a function call from outside | `/fn/<name>`, in its own function object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
 | a receipt's record | the actor's object, with its snapshot |
 | `triggerAt` in a function | the function object's storage and alarm |
@@ -37,6 +38,7 @@ Bind the Durable Object namespace as `SHEM` with class `ShemActor`.
 | sends not yet gone | stored with the snapshot; an alarm sends them |
 | recovery | a function object re-runs the calls it lost |
 | function implementations | built once per function object |
+| the `functions` Layer | built as the Worker starts, to check it |
 
 ## Sends and recovery
 
@@ -104,6 +106,22 @@ function the actors call, and every actor type they create or call is
 among `actors`, since every actor type lives in this Worker's one
 namespace.
 
+`host` also builds the `functions` Layer once, as the Worker starts (in
+the module's global scope), as memory builds it when the program starts.
+A Layer that fails, or a `ShemProvider.remote` naming a function or actor
+type that nothing here implements, throws there, with the error memory
+reports. The Worker does not start, so `wrangler deploy` refuses it. A
+Layer that waits on something asynchronous cannot be built there; the
+Worker builds it on its first request instead, and answers every request
+500 with its error until it builds.
+
+```ts
+// throws as the Worker starts: "the functions Layer failed to build:
+// Unavailable: the function missing (not registered: ...)"
+host({ actors: [counter], functions: use.pipe(Layer.provide(
+  ShemProvider.remote({ functions: [Missing] }))) })
+```
+
 :::caution[Calls the types cannot see]
 A handler's trigger (`trigger.<call>(…)`) names a declared call, so it is
 checked as a request is. A call triggered through the foundation (`Core`'s
@@ -132,8 +150,28 @@ receive. The routes answer `Prefer: respond-async`. Either form honors
 `Idempotency-Key`, answers non-POST with 405, and answers 400 for a body,
 argument or key that does not decode and 404 for an unknown actor, method
 or created actor. `POST /call` refuses a method that receives (one JSON
-request cannot carry its elements). Functions are not served at
-`/fn/<name>`.
+request cannot carry its elements).
+
+The routes serve functions too, at `POST /fn/<name>`: every function the
+`functions` Layer implements (not one implemented from another definition
+than the actors call). Calls, errors, streams and functions that receive
+are answered as `Http.handler` answers them; the caller's
+`Idempotency-Key` is the call's, and a caller going away interrupts it.
+Each call runs in a function object of its own and is kept there as an
+actor's function call is: one cut off by an eviction runs again, with
+its key. `Prefer: respond-async` with a `Trigger-At` header (alone, now)
+hands the call to a function object, which keeps it in its storage with
+its alarm and answers 202, so `Fn.client(F).triggerAt` through
+`Http.provider` runs at its time after its caller has gone, and after a
+restart. A time that is none, an argument that does not decode, or a
+function that streams or receives is answered 400.
+
+```ts
+const env = ShemProvider.remote({ functions: [Price] }).pipe(
+  Layer.provideMerge(Http.provider(workerUrl)))
+const p = yield* Fn.client(Price)({ item: "tea" })      // POST /fn/price
+yield* Fn.client(Price).triggerAt(new Date(at), { item: "tea" }) // kept
+```
 
 A submitted invocation's record (its elements and its end) is kept in its
 actor's object, written with the snapshot that applies the invocation and

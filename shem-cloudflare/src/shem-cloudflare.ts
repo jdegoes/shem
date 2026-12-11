@@ -16,7 +16,12 @@
  *   `Http.handler` over a provider of its own: creation, receipts and
  *   methods that receive too, ticket 15) and wait in the actor's object for
  *   the invocation's end. A submitted invocation's record is kept in its
- *   actor's object, written with its snapshots.
+ *   actor's object, written with its snapshots. Functions are served at
+ *   `/fn/<name>` (ticket 23), each call run in a function object of its own;
+ *   one triggered at a time (`Trigger-At`) is kept in one (ticket 21).
+ * - **The `functions` Layer** is built once as the Worker starts, so a Layer
+ *   that fails or names a missing remote function stops it starting, as on
+ *   memory (ticket 22).
  * - **A function's `triggerAt`** made by Effect code in a function object is
  *   kept in that object's storage with its alarm, until the call has ended
  *   (ticket 14).
@@ -37,7 +42,7 @@
  *   still to go keeps an alarm, which sends them if it is evicted first
  *   (ticket 8).
  */
-import { Effect, Fiber, Layer, Option, Schema, Scope } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
 import { ActorHost, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
@@ -236,6 +241,75 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   const functions = (options.functions ?? Layer.empty) as Layer.Layer<never>
   // function names implemented from another definition than the actors request (known once the Layer is built)
   let refusedNames: ReadonlySet<string> = new Set()
+  /** Whether a definition a `ShemProvider.remote` names is implemented here, as memory's `resolve` decides: an actor
+   *  type among `host`'s actors, a function among those registered or built (`localFunction`). */
+  const resolutionWith = (r: { readonly kind: "actor" | "function"; readonly definition: { readonly name: string } }, localFunction: (name: string) => FunctionService | undefined): ShemProvider.Unavailable | undefined => {
+    const found = r.kind === "actor" ? impls.get(r.definition.name)?.definition : localFunction(r.definition.name)?.definition
+    if (!found) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" })
+    if (fingerprint(found as never) !== fingerprint(r.definition as never)) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" })
+    return undefined
+  }
+  /**
+   * The functions the Worker serves at `/fn/<name>` (ticket 23): the `functions` Layer built over `base`, with what it
+   * registers, implements and names as implemented elsewhere (`ShemProvider.remote`) collected, as Golem's router lists
+   * its component's. Each is served under its name with its definition, its calls run in function objects; a name
+   * implemented from another definition than the actors request is not (as `host` refuses it). Fails as memory fails
+   * the program: the Layer's own failure, or a function or actor it names that nothing here implements (ticket 22).
+   */
+  const catalogOf = (base: Provider): Effect.Effect<ReadonlyMap<string, FunctionService>, unknown> => Effect.scoped(Effect.gen(function* () {
+    const built = new Map<string, FunctionService>(), registered = new Map<string, FunctionService>()
+    const named: Array<{ readonly kind: "actor" | "function"; readonly definition: { readonly name: string } }> = []
+    const lister: Provider = {
+      ...base,
+      register: (f) => Effect.sync(() => { registered.set(f.definition.name, f) }),
+      // (checked once the Layer is built: an implementation may be built after the code that names it)
+      resolve: (r) => Effect.sync(() => { named.push(r) }),
+      implemented: (f) => { built.set(f.definition.name, f) }
+    }
+    const ctx = (yield* Layer.build(Layer.provide(functions, Layer.succeed(ShemProvider.ShemProvider, lister)))) as Context.Context<never>
+    for (const r of named) { const refused = resolutionWith(r, (name) => registered.get(name) ?? built.get(name)); if (refused) return yield* Effect.fail(refused) }
+    const others = otherFunctions(options.actors as never, ctx)
+    const out = new Map<string, FunctionService>()
+    for (const name of built.keys()) {
+      const top = Option.getOrUndefined(Context.getOption(ctx, fnKey(name)))
+      if (top !== undefined && !others.has(name)) out.set(name, top)
+    }
+    return out as ReadonlyMap<string, FunctionService>
+  }))
+  /** A provider operation the `functions` Layer used while it was built at startup, which only a request may do. */
+  class NotAtStartup extends Error {}
+  const atStartup = (what: string) => Effect.die(new NotAtStartup(`the functions Layer ${what} while it was built at startup`))
+  const startupBase: Provider = {
+    platform: "cloudflare",
+    host: () => atStartup("hosted an actor"), register: () => atStartup("registered a function"),
+    start: () => atStartup("started an actor"), client: () => (() => atStartup("called an actor")) as never,
+    call: () => atStartup("called a function") as never, registry: atStartup("listed the registry"), resolve: () => Effect.void,
+    submit: () => atStartup("submitted a call"), attach: () => atStartup("attached a receipt"), trigger: () => atStartup("triggered a call"),
+    triggerFunction: () => atStartup("triggered a function call")
+  }
+  /**
+   * The functions Layer, built once as the Worker starts (when `host` runs, in the module's global scope), as memory
+   * builds it when the program starts (ticket 22): a Layer that fails, or a `ShemProvider.remote` naming a function or
+   * actor nothing here implements, throws here, so the Worker does not start (a `wrangler` deploy, which starts it,
+   * is refused), with the error memory reports. A Layer that cannot be built there (it waits on something
+   * asynchronous, uses the provider beyond registering and naming, or calls a runtime API a Worker's global scope
+   * refuses) is built on the Worker's first request instead; until it builds, every request is answered its error.
+   */
+  const startup = Effect.runSyncExit(catalogOf(startupBase))
+  /** Why the functions Layer did not build, as an Error carrying the message memory reports (its own error, squashed,
+   *  is its cause: an `Unavailable` names its definition in `name`, which the runtime prints in place of the message). */
+  const buildError = (cause: Cause.Cause<unknown>): Error => {
+    const e = Cause.squash(cause)
+    return new Error(`the functions Layer failed to build: ${e instanceof Error ? e.message : Cause.pretty(cause)}`, { cause: e })
+  }
+  /** The functions served, once known (at startup, or on the first request). */
+  let catalog: ReadonlyMap<string, FunctionService> | undefined
+  if (Exit.isSuccess(startup)) catalog = startup.value
+  else {
+    const later = startup.cause.reasons.some((r) => Cause.isDieReason(r) && (Cause.isAsyncFiberError(r.defect) || r.defect instanceof NotAtStartup
+      || /global scope/i.test(String((r.defect as { readonly message?: unknown } | null)?.message ?? ""))))
+    if (!later) throw buildError(startup.cause)
+  }
 
   class ShemActor {
     private host: ActorHost | undefined
@@ -249,6 +323,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined); return new Response("ok") }
       if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle)
       if (url.pathname === "/fn") { await this.fnReceive(body.wire!, typeof body.seq === "number" ? body.seq : undefined); return new Response("ok") }
+      // a function object's calls from the Worker's `/fn/<name>` routes (ticket 23): a call whose answers stream back to
+      // the request (elements and interruption come by `/fn`), and a call triggered at a time (ticket 21)
+      if (url.pathname === "/fncall") return this.fnCall(body.wire as Extract<Wire, { t: "call" }>, request.signal)
+      if (url.pathname === "/fntrigger") { await this.fnKeep(body.wire as Extract<Wire, { t: "call" }>, body.at!); return new Response("ok") }
       // the rest of the client API, for the Worker's Http.handler routes (ticket 15): a creation, whether an actor
       // exists, an element sent to an invocation (what it receives), an interruption, a submission, a re-attachment
       if (url.pathname === "/create") { await this.deliver(body.name, { t: "init", argument: body.argument }); return new Response("ok") }
@@ -893,18 +971,42 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  an eviction or a restart lost it). `f`: the implementation the caller saw, which runs it while this object lives. */
     private async fnTrigger(f: FunctionService, argument: unknown, at: Date, key: string): Promise<void> {
       const handle = `ft-${Idempotency.fresh()}`
-      const wire: Wire = { t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" } }
       this.triggeredWith.set(handle, f)
-      try {
-        await this.serial(async () => {
-          const entries: Record<string, unknown> = {}
-          storeWire(entries, fnTriggerKey(handle), { at: at.getTime(), wire })
-          await this.commit(entries)
-        })
-      } catch (e) { this.triggeredWith.delete(handle); throw e }
+      try { await this.fnKeep({ t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" } }, at.getTime()) }
+      catch (e) { this.triggeredWith.delete(handle); throw e }
+    }
+    /** A function call triggered at a time (its handle `ft-...`), kept in this object's storage with its time and its
+     *  alarm set for it (from `fnTrigger`, or from the Worker's `POST /fn/<name>` with `Trigger-At`, ticket 21: run
+     *  then through the implementation built here under its name). */
+    private async fnKeep(wire: Extract<Wire, { t: "call" }>, at: number): Promise<void> {
+      await this.serial(async () => {
+        const entries: Record<string, unknown> = {}
+        storeWire(entries, fnTriggerKey(wire.handle), { at, wire })
+        await this.commit(entries)
+      })
       // (never at or before now, as a timer's; during an alarm, its end sets it)
-      const due = Math.max(Math.ceil(at.getTime()), Date.now() + 1)
+      const due = Math.max(Math.ceil(at), Date.now() + 1)
       if (!this.alarming) await this.alarmAtMost(due).catch(() => { this.armAtMost(due) })
+    }
+    /** A call from the Worker's `POST /fn/<name>` (ticket 23): kept and run as an actor's call is (decision 395: kept
+     *  until it has ended, run again from the alarm if an eviction cuts it off), its answers streamed back to this
+     *  request as NDJSON (elements, `{"element": ...}`, encoded, then the exit), as `call` streams an actor's. The
+     *  request going away (aborted, its body cancelled) interrupts it; so does an `end` sent by `/fn`. */
+    private fnCall(wire: Extract<Wire, { t: "call" }>, signal: AbortSignal): Response {
+      const handle = wire.handle
+      const line = (v: unknown) => new TextEncoder().encode(JSON.stringify(v) + "\n")
+      const goneAway = () => { if (this.waiters.delete(handle)) void this.fnReceive({ t: "end", handle, toCaller: false }).catch((e) => console.error(e)) }
+      signal.addEventListener("abort", goneAway)
+      return new Response(new ReadableStream<Uint8Array>({
+        start: (c) => {
+          const end = (w: Wire) => { try { c.enqueue(line(w.t === "end" ? w.exit ?? INTERRUPT : INTERRUPT)); c.close() } catch { /* gone */ } }
+          this.waiters.set(handle, { element: (v) => { try { c.enqueue(line({ element: v })) } catch { goneAway() } }, end })
+          if (signal.aborted) queueMicrotask(goneAway)   // (gone before it began)
+          // (a call this object could not keep is answered interrupted, as a turn its storage refuses)
+          void this.fnReceive(wire).catch((e) => { console.error(e); if (this.waiters.delete(handle)) end({ t: "end", handle, exit: INTERRUPT, toCaller: true }) })
+        },
+        cancel: goneAway
+      }), { headers: { "content-type": "application/x-ndjson" } })
     }
     /** Implementations the caller saw, by the handle of the call it triggered at a time; and those built here (the
      *  `functions` Layer, with what it provides inside), by name: what a kept triggered call runs after an eviction. */
@@ -920,10 +1022,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     private localFunction(name: string): FunctionService | undefined { return this.registered.get(name) ?? this.implementations.get(name) }
     /** Whether a definition a `ShemProvider.remote` names is implemented here, as memory's `resolve` decides. */
     private resolution(r: { readonly kind: "actor" | "function"; readonly definition: { readonly name: string } }): ShemProvider.Unavailable | undefined {
-      const found = r.kind === "actor" ? impls.get(r.definition.name)?.definition : this.localFunction(r.definition.name)?.definition
-      if (!found) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" })
-      if (fingerprint(found as never) !== fingerprint(r.definition as never)) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" })
-      return undefined
+      return resolutionWith(r, (name) => this.localFunction(name))
     }
     private provider: Provider | undefined
     /** The provider Effect code in this object's functions sees (ticket 17): the whole client API, as on memory. Actors
@@ -1143,7 +1242,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
    * mid-answer (the fetch fails, or its answer is cut off before its end) then runs the function call again
    * (`CurrentRun`), rather than answering interruption, as the Worker answers its caller outside.
    */
-  const workerProvider = (env: Env, inRun = false): Provider => {
+  const workerProvider = (env: Env, inRun = false): Provider & { readonly served: (f: FunctionService) => FunctionService } => {
     const post = (name: string, path: string, body: unknown, signal?: AbortSignal) =>
       env.SHEM.get(env.SHEM.idFromName(name)).fetch(`https://shem${path}`, { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) })
     const nameOf = (id: { readonly actor: string; readonly key: string }) => `${id.actor}/${id.key}`
@@ -1173,8 +1272,17 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  the end, encoded), decoded through the method's Schemas; what the caller sends it goes in order once it is open.
      *  `lost`: what to do when the object is lost before the end (no answer, or one cut off); without it, the call
      *  ends interrupted. */
-    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined) => Promise<Response>, lost?: () => void): InvocationPort => {
-      const m = methodOf(d, method)
+    const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined) => Promise<Response>, lost?: () => void): InvocationPort =>
+      portOf(methodOf(d, method).schemas, method, name, open, lost, {
+        feed: (value) => post(name, "/feed", { name, handle, value }),
+        stop: () => post(name, "/interrupt", { name, handle })
+      })
+    /** `port`, for any call: its Schemas, what it is (`method`, for what is logged), the object it runs in (`name`),
+     *  and how what the caller sends it (`feed`, encoded) and its interruption (`stop`) reach that object. */
+    const portOf = (schemas: { readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top; readonly receives: Schema.Top }, method: string, name: string,
+      open: (signal: AbortSignal, key: string | undefined) => Promise<Response>, lost: (() => void) | undefined,
+      ops: { readonly feed: (value: unknown) => Promise<unknown>; readonly stop: () => Promise<unknown> }): InvocationPort => {
+      const m = { schemas }
       const controller = new AbortController()
       let opened: Promise<unknown> = Promise.resolve()
       let sent: Promise<unknown> = Promise.resolve()
@@ -1219,18 +1327,48 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         },
         send: (v) => {
           const value = toJson(m.schemas.receives, v)
-          sent = sent.then(() => opened).then(() => post(name, "/feed", { name, handle, value })).catch((e) => console.error(e))
+          sent = sent.then(() => opened).then(() => ops.feed(value)).catch((e) => console.error(e))
         },
         // (its request to the object aborted at once, which the object takes for the interruption: once the caller
         // outside has gone away the runtime may cancel what the Worker sends after; and, while it does not, sent too)
         interrupt: () => {
           controller.abort()
-          void sent.then(() => opened).then(() => post(name, "/interrupt", { name, handle })).catch((e) => console.error(e))
+          void sent.then(() => opened).then(() => ops.stop()).catch((e) => console.error(e))
         }
       }
     }
     const unsupported = (what: string) => Effect.die(new Error(`the Cloudflare Worker cannot ${what}`))
+    /**
+     * A function the Worker serves at `/fn/<name>` (ticket 23), as `Http.handler` takes it: `f`'s definition, each call
+     * run in a function object of its own (`shem.fn/<digest of "http:<handle>">`), kept there as an actor's call is
+     * (decision 395), its answers streamed back (`/fncall`), what the caller sends it and its interruption sent there
+     * (`/fn`, each element numbered, as an actor's outbox numbers them). The caller's idempotency key is the call's.
+     */
+    const served = (f: FunctionService): FunctionService => {
+      const d = f.definition, sc = d.schemas
+      /** One call's port: its handle, its function object, its call wire (the argument encoded) and its elements. */
+      const portFor = (argument: unknown): InvocationPort => {
+        const handle = `hf-${Idempotency.fresh()}`
+        const object = fnObjectName(`http:${handle}`)
+        let seq = 0
+        const wire = (key: string | undefined): Wire => ({ t: "call", handle, name: d.name, argument: toJson(sc.argument, argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
+        return portOf(sc, d.name, `the function object of ${d.name}`, async (signal, key) => post(await object, "/fncall", { wire: wire(key) }, signal), undefined, {
+          feed: async (value) => post(await object, "/fn", { wire: { t: "element", handle, value, toCaller: false }, seq: ++seq }),
+          stop: async () => post(await object, "/fn", { wire: { t: "end", handle, toCaller: false } })
+        })
+      }
+      // (suspended: each run of the call is a call of its own, under a fresh handle)
+      return { definition: d, call: (argument) => flows(d) ? Ch.suspend(() => channelCall(portFor(argument))) as never : Effect.suspend(() => effectCall(portFor(argument))) }
+    }
     return {
+      served,
+      // a function call from the Worker's `/fn/<name>` routes (ticket 23), or triggered at a time (ticket 21): see
+      // `served`, and the triggered calls kept in a function object of their own
+      triggerFunction: (f, argument, at, key) => request(async () => {
+        const handle = `ft-${Idempotency.fresh()}`
+        const r = await reach(await fnObjectName(`http:${handle}`), "/fntrigger", { wire: { t: "call", handle, name: f.definition.name, argument, key, replyTo: { kind: "void" } }, at: at.getTime() })
+        if (!r.ok) throw new Error(`a function object refused a call of ${f.definition.name} triggered at a time: ${r.status}`)
+      }),
       platform: "cloudflare",
       host: () => unsupported("host actors from a request"),
       register: () => unsupported("register functions"),
@@ -1256,7 +1394,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           return flows(m) ? channelCall(p) : effectCall(p)
         })
       }) as never,
-      call: (name) => unsupported(`call the function ${name} (functions are not served)`) as never,
+      call: (name) => unsupported(`call the function ${name} by name (its /fn/<name> routes call functions in function objects)`) as never,
       registry: unsupported("list what it serves"),
       resolve: () => Effect.void,
       submit: (d, id, message, key) => request(async () => {
@@ -1289,14 +1427,28 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       })
     }
   }
-  /** Http.handler's fetch handler over the Worker's provider, made once per environment. */
-  const handlers = new WeakMap<Env, Http.Handler>()
-  const handlerFor = (env: Env): Http.Handler => {
+  /** Http.handler's fetch handler over the Worker's provider, made once per environment: the actors' routes, and each
+   *  function the `functions` Layer serves at `/fn/<name>` (ticket 23). The functions are known once the Layer is built
+   *  (at startup, or here, on the first request, ticket 22); a Layer that fails rejects it (and the next request builds
+   *  it again). */
+  const handlers = new WeakMap<Env, Promise<Http.Handler>>()
+  const handlerFor = (env: Env): Promise<Http.Handler> => {
     let h = handlers.get(env)
     if (h === undefined) {
-      const make = Http.handler as (...ds: ReadonlyArray<unknown>) => Effect.Effect<Http.Handler, never, ShemProvider.ShemProvider>
-      h = Effect.runSync(Effect.provideService(make(...[...impls.values()].map((a) => a.definition)), ShemProvider.ShemProvider, workerProvider(env)))
+      const provider = workerProvider(env)
+      h = (async () => {
+        if (catalog === undefined) {
+          const built = await Effect.runPromiseExit(catalogOf(provider))
+          if (Exit.isFailure(built)) throw buildError(built.cause)
+          catalog ??= built.value
+        }
+        const fns = [...(catalog ?? new Map<string, FunctionService>()).values()].map(provider.served)
+        const make = Http.handler as (...ds: ReadonlyArray<unknown>) => Effect.Effect<Http.Handler, never, ShemProvider.ShemProvider>
+        const ctx = fns.reduce((c, f) => Context.add(c, fnKey(f.definition.name), f), Context.make(ShemProvider.ShemProvider, provider as Provider))
+        return Effect.runSync(Effect.provideContext(make(...[...impls.values()].map((a) => a.definition), ...fns.map((f) => f.definition)), ctx as Context.Context<ShemProvider.ShemProvider>))
+      })()
       handlers.set(env, h)
+      h.catch(() => { handlers.delete(env) })
     }
     return h
   }
@@ -1310,7 +1462,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      * `Idempotency-Key` header.
      */
     async fetch(request: Request, env: Env): Promise<Response> {
-      if (new URL(request.url).pathname !== "/call") return handlerFor(env)(request)
+      // (until the functions Layer builds, every request is answered its error, ticket 22: as memory's program, the
+      // Worker serves nothing without it)
+      let handle: Http.Handler
+      try { handle = await handlerFor(env) } catch (e) {
+        console.error("the functions Layer failed to build:", e)
+        return new Response(JSON.stringify({ defect: e instanceof Error ? e.message : String(e) }), { status: 500, headers: { "content-type": "application/json" } })
+      }
+      if (new URL(request.url).pathname !== "/call") return handle(request)
       // the same statuses as Shem's Http handler: 400 for what does not decode, 404 for what is not there
       const refuse = (status: number, error: string) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } })
       if (request.method !== "POST") return refuse(405, "use POST /call or POST /<actor>/<key>/<method>")

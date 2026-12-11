@@ -19,7 +19,8 @@ import { host } from "./shem-cloudflare.js"
 // when the first function call is sent (functionContext); the rejected promise escapes send (the call is
 // registered in calls but never started or answered), and the flush that sent it logs and stops. The
 // actor's request is never answered: the external caller waits forever (as does every later call, the
-// rejection being cached).
+// rejection being cached). Since ticket 22, the Layer is also built as the Worker starts, as memory builds it when its
+// program starts: a Layer that fails stops the Worker starting, with its error, so no request waits on it at all.
 const F = Fn.define("broken18cf", { argument: Schema.String, result: Schema.String })
 const broken = Fn.implement(F)((s) => Effect.succeed("answered " + s)).pipe(Layer.provide(Layer.effectDiscard(Effect.die("the functions Layer does not build"))))
 const Asker = Actor.define("asker18cf", { make: { run: Schema.String }, methods: { ask: { argument: Schema.String, result: Schema.String } } })
@@ -43,7 +44,7 @@ await build({
 })
 const mf = new Miniflare({
   modules: true, scriptPath: out, modulesRoot: join(out, ".."), compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
-  durableObjects: { SHEM: "ShemActor" }
+  durableObjects: { SHEM: "ShemActor" }, handleRuntimeStdio: () => {}
 })
 let failed = false
 const check = async (name, f) => {
@@ -56,8 +57,9 @@ const within = (ms, p) => Promise.race([p, new Promise((_, reject) => setTimeout
 
 try {
   await check("ADV18-CF1 an actor's function request is answered (not left waiting forever) when the functions Layer fails to build", async () => {
-    const answer = await within(5000, call("asker18cf", `arg:${JSON.stringify({ run: `${Date.now()}` })}`, "ask", "x"))
-    assert.ok(typeof answer === "string")
+    // (the Worker does not start: the request is refused at once, with the Layer's error, ticket 22)
+    const answer = await within(5000, call("asker18cf", `arg:${JSON.stringify({ run: `${Date.now()}` })}`, "ask", "x").then((text) => ({ text }), (e) => ({ refused: String(e?.message ?? e) })))
+    assert.ok("refused" in answer && answer.refused.includes("the functions Layer does not build"), JSON.stringify(answer))
   })
-} finally { await mf.dispose() }
+} finally { await mf.dispose().catch(() => {}) }
 process.exit(failed ? 1 : 0)

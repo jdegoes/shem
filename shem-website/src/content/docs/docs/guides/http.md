@@ -175,9 +175,7 @@ the call, not the caller's process; an actor's `triggerAt` waits in the
 caller's process until its time. It reaches actors behind
 `Http.handler`, an Effect Cluster runner, the Cloudflare Worker, or the
 Golem app's router. All of them serve creation, receipts and methods
-that receive. `Http.handler`, Cluster's runners and Golem's router also
-serve functions at `/fn/<name>`; the Cloudflare Worker does not yet
-([#23](https://github.com/jdegoes/shem/blob/main/shem-tickets/0023-cloudflare-s-worker-serves-no-function-routes.md)).
+that receive, and functions at `/fn/<name>`.
 
 Options: `fetch` (the transport) and `headers`, fixed or computed from
 each request's body (for a body that streams, from its first line).

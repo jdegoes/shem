@@ -7,7 +7,7 @@ area: [http, provider-cluster, provider-cloudflare, provider-golem]
 assignee: unassigned
 created: 2026-12-10
 updated: 2026-12-10
-decisions: [391, 397, 402, 405]
+decisions: [391, 397, 402, 405, 406]
 resolution: null
 closed_by: null
 ---
@@ -68,3 +68,18 @@ sees the server run it once with its key at its time, on every server.
   through the implementation the router's component has), answering 202
   once it is scheduled, 400 for a time that is none, an argument that does
   not decode, or a function that streams or receives.
+- 2026-12-10: the Cloudflare Worker's part fixed (with ticket 23). Its
+  provider now offers `triggerFunction`: `POST /fn/<name>` with
+  `Prefer: respond-async` and `Trigger-At` (or `Prefer: respond-async`
+  alone, now) hands the call, with the key from `Idempotency-Key`, to a
+  function object of its own (a new `/fntrigger` endpoint), which keeps
+  it in its storage with its alarm as decision 402 keeps a function's
+  `triggerAt` made there, and runs it at its time through the
+  implementation built there under its name; 202 once kept, 400 for a
+  time that is none, an argument that does not decode or a function
+  that streams or receives (`Http.handler`'s own checks). Test, failing
+  before and passing after: `code/shem-cloudflare/test/ticket23-functions.mjs`
+  (T21-CF1 through `Http.provider`, the caller gone: run once, with its
+  key, at its time; CF2 the route by hand; CF3 due after a restart of
+  the runtime: run once, with its key). Remains: Golem's router, as
+  written above.

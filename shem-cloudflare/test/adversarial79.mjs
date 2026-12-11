@@ -104,8 +104,8 @@ await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is 
   const key = encodeURIComponent("arg:")
   const first = make(dir)
   // (the caller of go goes with the first process; `ended` records the invocation's end)
-  void post(first, `/napper79cf/${key}/go`, 1500)
-  await sleep(700)
+  void post(first, `/napper79cf/${key}/go`, 4000)
+  await sleep(2200)   // (the Worker builds the 1.5 s Layer on its first request first, ticket 22; then the function object builds it again)
   await first.dispose()
   const second = make(dir)
   try {
@@ -131,8 +131,8 @@ await check("ADV79-CF3 a request to another actor made in a turn whose function 
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
   const key = encodeURIComponent("arg:")
   const first = make(dir)
-  void post(first, `/bumper79cf/${key}/go`, 1500)
-  await sleep(700)
+  void post(first, `/bumper79cf/${key}/go`, 4000)
+  await sleep(2200)   // (the Worker builds the 1.5 s Layer on its first request first, ticket 22; then the function object builds it again)
   await first.dispose()
   const second = make(dir)
   try {

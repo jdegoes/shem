@@ -75,9 +75,7 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
 
 It offers the whole client API: calls and streams, idempotency keys and
 interruption, `create`, receipts and methods that receive (see
-[HTTP](/docs/guides/http/)), and each of those servers serves all of it,
-except that the Cloudflare Worker has no function routes (see
-[What differs](#what-differs-between-providers)).
+[HTTP](/docs/guides/http/)), and each of those servers serves all of it.
 
 | Behind | Keys, interruption | Stream elements | Create, receipts, receiving |
 | --- | --- | --- | --- |
@@ -107,6 +105,12 @@ what you get.
   interruption); its alarms end at the start of 2189; a caller's going
   away reaches the actor only under the `enable_request_signal`
   compatibility flag (on by default from compatibility date 2026-11-17).
+- A Cloudflare Worker builds its `functions` Layer as its module loads,
+  so a Layer that fails or names a missing remote function stops the
+  Worker from starting, as elsewhere; but a Worker may not wait on I/O
+  while it loads, so a Layer that waits on something asynchronous is
+  built on the first request, and until it builds every request is
+  answered 500 with its error.
 - Latency differs: a Golem receiving function polls every 50 ms, backing
   off to a second; Golem's router polls a stream's elements every 25 ms,
   backing off to a quarter of a second, and notices a caller gone while
@@ -116,23 +120,19 @@ what you get.
 
 **Known bugs** (being fixed, each a ticket):
 
-- Cloudflare's Worker serves no function routes [#23][t23].
 - On Golem, looking up an id never created leaves an empty agent behind
   [#24][t24].
 - On Golem, re-attaching a receipt whose attach was interrupted waits for
   ever [#20][t20].
 - Golem's router does not keep a function's `triggerAt` sent over HTTP
-  (`Trigger-At`); `Http.handler` and Cluster's runners do [#21][t21].
+  (`Trigger-At`); `Http.handler`, Cluster's runners and the Cloudflare
+  Worker do [#21][t21].
 - Through `Http.provider`, an actor's `triggerAt` waits in the caller's
   process, so it is lost if the caller stops [#25][t25].
-- On Cloudflare, a function named in `ShemProvider.remote` that nothing
-  implements fails at the first call, not at startup [#22][t22].
 
 [t20]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0020-re-attaching-a-receipt-whose-attach-was-interrupted-waits-for-ever.md
 [t21]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0021-through-http-provider-a-function-s-triggerat-runs-in-the-caller.md
 [t25]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0025-through-http-provider-an-actor-s-triggerat-waits-in-the-caller.md
-[t22]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0022-cloudflare-a-missing-remote-function-fails-at-first-call-not-at-startup.md
-[t23]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0023-cloudflare-s-worker-serves-no-function-routes.md
 [t24]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0024-golem-checking-a-never-created-id-leaves-an-empty-agent.md
 
 ## Choosing

@@ -14,12 +14,14 @@ Miniflare (workerd, locally).
 | a timer (`Timer.Sleep`) | the object's alarm (a stored list of due wires) |
 | a function call | run in the caller's function object, answering it |
 | a call from outside | the Worker's routes, waiting in the object |
+| a function call from outside | `/fn/<name>`, in its own function object |
 | a streaming method, from outside | NDJSON: each element, then the exit |
 | a receipt's record | the actor's object, with its snapshot |
 | `triggerAt` in a function | the function object's storage and alarm |
 | sends not yet gone | stored with the snapshot; an alarm sends them |
 | recovery | a function object re-runs the calls it lost |
 | function implementations | built once per function object |
+| the `functions` Layer | built as the Worker starts, to check it |
 
 Sends happen after the actor's one-wire-at-a-time lock is released, so two
 actors calling each other do not deadlock. What a wire sends is stored
@@ -73,6 +75,19 @@ no trace in the actor's types, and neither does a harness's workspace
 reach yourself: `Workspace.files` beside a harness whose instances have a
 workspace.
 
+`host` also builds the `functions` Layer once as the Worker starts (in
+the module's global scope, where Cloudflare runs a Worker's startup), as
+memory builds it when its program starts (ticket 22): a Layer that fails,
+or a `ShemProvider.remote` naming a function or actor type nothing here
+implements, throws there with the error memory reports, so the Worker
+does not start and `wrangler deploy` refuses it. The build collects the
+functions the Layer implements, which the Worker serves at `/fn/<name>`.
+A Layer that cannot be built there (it waits on something asynchronous,
+uses the provider beyond registering and naming, or calls an API a
+Worker's global scope refuses) is built on the first request instead,
+and every request is answered 500 with its error until it builds
+(`test/ticket22-startup.mjs`).
+
 `POST /call` takes `{ actor, key, method, argument }`: the key is the
 actor id's key (`arg:<argument as JSON>`, respelled canonically), the
 argument the method's argument as JSON. It answers like Shem's
@@ -96,6 +111,18 @@ kept, then hears the rest. A re-attached caller that goes away
 interrupts the invocation, and the record keeps that end (written with
 the snapshot that applies the interruption), so every later attach ends
 interrupted at once (ticket 20, `test/ticket15-http.mjs`'s CF5).
+The routes serve functions too (ticket 23): `POST /fn/<name>` for every
+function the `functions` Layer implements (not one implemented from
+another definition than the actors call), each call run in a function
+object of its own (`shem.fn/<digest of "http:<handle>">`), kept there as
+an actor's function call is (one an eviction cuts off runs again, with
+its key), its answers streamed back (`/fncall`), what its caller sends
+it and its interruption sent there (`/fn`). With `Prefer: respond-async`
+and `Trigger-At` (alone, now), the call goes to a function object that
+keeps it in its storage with its alarm (`/fntrigger`) and is answered 202,
+so `Fn.client(F).triggerAt` through `Http.provider` is kept by the Worker
+(ticket 21): 400 for a time that is none, an argument that does not
+decode, or a function that streams or receives.
 Either form honours `Idempotency-Key`,
 answers non-POST with 405 and an argument for a method without one with
 400 (CF10), and interrupts the invocation when its caller cancels the
@@ -142,4 +169,13 @@ sends elements, triggers calls and interrupts one, each answer compared
 with the same implementation's on memory, and that its calls answer
 after their actor's or its own function object is evicted mid-call.
 `test/ticket15-http.mjs` runs `shem/test/http-receipts.ts`'s checks
-against the Worker, by hand and through `Http.provider`.
+against the Worker, by hand and through `Http.provider`;
+`test/ticket23-functions.mjs` runs its `/fn/` checks and
+`shem/test/http-trigger-at.ts`'s against the Worker: calls, keys,
+errors, streams, functions that receive (both ways at once),
+interruption, a call kept through an eviction, and a function's
+`triggerAt` through `Http.provider` run once with its key after its
+caller has gone and after a restart. `test/ticket22-startup.mjs` checks
+that a missing remote function, a Layer that fails and one that dies stop
+the Worker starting with memory's error, and that an asynchronous Layer's
+error answers every request.
