@@ -90,8 +90,9 @@ call's record is opened by its caller before the
 invocation is sent, so a stream element that arrives after the record
 was collected, however late, is dropped rather than making a record
 that never ends. What finished is collected: a call's record once its
-caller has the end or interrupts the call (or went away, once the end
-comes, or then if it had come), a function call's kept input once the
+caller has the end or interrupts the call (or its provider stopped,
+once the end comes, or then if it had come; or its process was taken as
+gone, below, at once), a function call's kept input once the
 call is over, an actor's
 creation mark once the actor is saved, and each processed message, with
 its reply, once it is older than `retention` (an hour by default, long
@@ -108,8 +109,16 @@ A caller from Effect code whose word never reaches its call's record,
 because its process was stopped or killed first, is noticed by its
 lease: each process keeps one in the store while it has calls waiting,
 renewed every second. Once a caller's lease has stayed unchanged for ten
-seconds, its records count it gone, and each is collected once its end
-comes.
+seconds, its records count it gone. No runner can tell a process gone
+from one only stalled that long (a GC pause, blocking work, `SIGSTOP`, a
+laptop's sleep), so each record then treats its call as if its caller
+had gone away: the invocation is interrupted, unless its end had come,
+and the record is collected. A stalled caller that resumes hears
+interruption, and the invocation was interrupted too, or had ended
+before the interruption reached it, as for any caller interrupted then;
+it never hears interruption of an invocation that runs on to its end.
+Its other waiting calls go the same way, and its new calls take a new
+lease.
 
 ## Hosting
 

@@ -208,8 +208,10 @@ its runner is killed partway through its input getting its whole input
 its end and its caller (29), an actor whose runner is killed after
 answering a message, before its sends were saved, still sending them
 (30), and a receiver's runner killed right after saving the interruption
-it heard, before the later run's stop is sent, still hearing one run
-(31). `test/audit4*.ts` holds the checks of the fourth audit's findings:
+it heard, before the later run's stop is sent, still hearing one run or
+interruption, the later run stopped by the runner holding the actor
+next and the call's input, tombstone and run count collected (31).
+`test/audit4*.ts` holds the checks of the fourth audit's findings:
 a call sent 5,000 elements (more than an entity's mailbox holds), and
 one run again part-way through them; a later run its caller hears as
 interruption stopped; a store whose old run sequence is set back; a run
@@ -219,7 +221,10 @@ whose end is made but not saved when its runner stops (in process, and
 an actor interrupts a call; a caller stopped before its interruption is
 saved (in process), and one killed with its calls waiting
 (`audit4-killed.ts`); and an element that reaches a call over a minute
-before its `Run` (`audit4-orphan.ts`). A call in those
+before its `Run` (`audit4-orphan.ts`). `test/audit5-stall.ts` holds
+the fifth audit's: a caller process stopped (`SIGSTOP`) past its lease
+and resumed hears interruption, its invocation interrupted too, never
+run to its end, and nothing of the call kept. A call in those
 three-runner checks that has not ended within 45 s prints its state
 (`test/ticket27-diagnose.ts`: its messages and replies, run marks, the
 shard's holder, the runners' logs).
@@ -289,8 +294,9 @@ HTTP, and removes everything after. It checks:
   message storage's primary keys catch the rest for as long as it keeps
   them (`retention`, an hour by default, long past any redelivery).
 - What finished is collected: a call's record once its caller has the end
-  or interrupts the call (or went away, once the end comes, or then if it
-  had come), a function call's kept input, run count and tombstone once
+  or interrupts the call (or its provider stopped, once the end comes,
+  or then if it had come; or its process was taken as gone, below, at
+  once), a function call's kept input, run count and tombstone once
   its `Run` is answered, a creation mark once the actor is saved,
   processed messages after `retention`. A call from Effect code opens its
   record with a persisted `Open`, which hands over the invocation and
@@ -299,10 +305,21 @@ HTTP, and removes everything after. It checks:
   second while it has calls waiting, and removes it when it has none or
   stops. A caller whose word never reached its record (a stop that cut
   it off, or a process killed) leaves its lease unchanged, and ten
-  seconds on the record counts it gone: collected once the end comes, or
-  then if it had come (ticket 29 kept that word in the caller's memory
-  only, so a process killed left its records for good; the fourth
-  audit). Actors' records stay, and so do a submitted call's records,
+  seconds on the record counts it gone (ticket 29 kept that word in the
+  caller's memory only, so a process killed left its records for good;
+  the fourth audit). No runner can tell a process gone from one only
+  stalled that long (a GC pause, blocking work, `SIGSTOP`, a laptop's
+  sleep), so the record fences the call, as if its caller had gone away:
+  the invocation is interrupted, unless its end had come, and the record
+  collected. A stalled caller that resumes hears interruption, and the
+  invocation was interrupted, or had ended before the interruption
+  reached it, as with any caller interrupted then; it never hears
+  interruption of an invocation that runs on (the fifth audit: the
+  record was only marked left, and the invocation ran to its end while
+  its caller heard interruption, inviting a retry that ran it twice). A
+  process that finds its lease taken writes it no more; its other calls
+  are fenced the same way once their records see it gone, and its new
+  calls take a new lease. Actors' records stay, and so do a submitted call's records,
   which back its receipt (as on memory and SQLite), and the old run
   sequence's one key (`~fnruns`), if an earlier version made it.
 - A killed runner's actors resume once its shard locks expire (five

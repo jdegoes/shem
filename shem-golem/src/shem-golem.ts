@@ -205,10 +205,24 @@ const inboxAgent = (typeName: string) => defineAgent({
     read: method({ input: { from: Schema.Number }, success: Schema.Array(Schema.String), description: "Elements from an offset, as JSON" }),
     poll: method({
       input: { from: Schema.Number, actor: Schema.String, key: Schema.String, router: Schema.String },
-      success: Schema.Struct({ elements: Schema.Array(Schema.String), end: Schema.NullOr(Schema.String) }),
+      // (`came`: with SHEM_GOLEM_TRACE=1 only, when this inbox ran the poll, and when its elements and its end came in)
+      success: Schema.Struct({ elements: Schema.Array(Schema.String), end: Schema.NullOr(Schema.String),
+        came: Schema.optional(Schema.Struct({ pushes: Schema.optional(Schema.Array(Schema.Number)), finish: Schema.optional(Schema.Number), polls: Schema.optional(Schema.Number), polled: Schema.optional(Schema.Number) })) }),
       description: "Elements from an offset and the end once in, for a router's call; each poll says its caller is still there"
     }),
     close: method({ input: {}, success: Schema.Void, description: "The router's caller has the end" }),
+    // a pool inbox's (INBOX_POOL): the same for one call of many, by its handle
+    pushCall: method({ input: { call: Schema.String, value: Schema.String }, success: Schema.Void, description: "An element of a call this pool inbox collects" }),
+    finishCall: method({ input: { call: Schema.String, value: Schema.String }, success: Schema.Void, description: "The end of a call this pool inbox collects" }),
+    pollCall: method({
+      input: { call: Schema.String, from: Schema.Number, actor: Schema.String, key: Schema.String, router: Schema.String },
+      success: Schema.Struct({ elements: Schema.Array(Schema.String), end: Schema.NullOr(Schema.String),
+        came: Schema.optional(Schema.Struct({ pushes: Schema.optional(Schema.Array(Schema.Number)), finish: Schema.optional(Schema.Number), polls: Schema.optional(Schema.Number), polled: Schema.optional(Schema.Number) })) }),
+      description: "A call's elements from an offset and its end once in; each poll says its caller is still there"
+    }),
+    closeCall: method({ input: { call: Schema.String }, success: Schema.Void, description: "A call's router's caller has the end" }),
+    checkCall: method({ input: { call: Schema.String, collect: Schema.Boolean }, success: Schema.Void, description: "The watch on a call's router's caller (scheduled)" }),
+    calls: method({ input: {}, success: Schema.Array(Schema.String), description: "The calls this pool inbox holds, by handle" }),
     check: method({ input: {}, success: Schema.Void, description: "The watch on a router's caller (scheduled)" }),
     keep: method({
       input: { actor: Schema.String, key: Schema.String, method: Schema.String },
@@ -228,7 +242,25 @@ const inboxAgent = (typeName: string) => defineAgent({
 const Kept = Schema.Struct({ actor: Schema.String, key: Schema.String, method: Schema.String })
 /** An inbox's state: the elements, and the watch on a router's caller (its last poll, the actor to interrupt if it
  *  goes away). */
+/** One call's state in a pool inbox (`INBOX_POOL`): what a single call's inbox keeps for it. */
+interface CallState {
+  readonly elements: ReadonlyArray<string>
+  readonly end?: string
+  readonly lastPoll: number
+  readonly watch: { readonly actor: string; readonly key: string; readonly router: string } | null
+  readonly armed: boolean
+  readonly interrupted: boolean
+  readonly closed: boolean
+  /** a check that drops it if no router ever polls it is scheduled */
+  readonly collect?: boolean
+  readonly came?: { readonly pushes: ReadonlyArray<number>; readonly finish?: number; readonly polls: number }
+}
+const noCall: CallState = { elements: [], lastPoll: 0, watch: null, armed: false, interrupted: false, closed: false }
 interface InboxState {
+  /** a pool inbox's calls, by handle */
+  readonly calls?: Readonly<Record<string, CallState>>
+  /** (traced only) when its elements and its end came in */
+  readonly came?: { readonly pushes: ReadonlyArray<number>; readonly finish?: number; readonly polls: number }
   readonly handle: string
   readonly elements: ReadonlyArray<string>
   readonly lastPoll: number
@@ -247,6 +279,22 @@ interface InboxState {
  *  `POLL_MAX` while it waits; a caller that disconnects ends the router's invocation, which runs no finalizer). */
 const CALLER_GRACE = 3000
 const POLL_MAX = 250
+/**
+ * A router's actor calls are collected in a fixed pool of inbox agents (`INBOX_POOL` of them, `pool-1-0` to
+ * `pool-1-15`, each a durable agent of the router's component's inbox type that holds many calls, each by its own
+ * handle), made once and kept: Golem holds the creation of every agent while its server compiles or loads code during a
+ * deploy, and an existing agent is not held, so a call answered during a deploy is read at once from an inbox that is
+ * already there instead of waiting for a new one's creation (17 s measured). Made at a deploy's end
+ * (`scripts/deploy.mjs` asks the reaper's `pool`), or by the first call to reach one. A call's slot is its handle's
+ * hash; one agent runs one invocation at a time, and each of an inbox's invocations is a short update of its state, so
+ * 16 keep a call's polls from queueing behind others' past a few milliseconds. The `1` is the pool's version: a change
+ * to its methods that an earlier revision's pool would not understand takes a new one.
+ */
+const INBOX_POOL = 16
+const poolSlot = (handle: string) => `pool-1-${parseInt(sha256(handle).slice(0, 8), 16) % INBOX_POOL}`
+/** How long a call's state is kept in a pool inbox when no router polls it (an end or element for a call whose router
+ *  never polled, or that came after its call was over): then it is dropped. */
+const CALL_KEPT = 60_000
 /** How long after its call ends a helper agent is deleted (its last invocation has returned by then). */
 const REAP_DELAY = 2000
 /** How long one REST call to Golem may take; how long a router spends making an actor's agent addressable, from when
@@ -254,6 +302,16 @@ const REAP_DELAY = 2000
  *  a request still gets its answer, 200 or 503, within it); how much of that a move keeps for resuming an agent it
  *  interrupted (its last REST call, made by the deadline). */
 const REST_TIMEOUT = 10_000, MOVE_BUDGET = 40_000, RESUME_RESERVE = 5_000
+/**
+ * A router request's trace, for tests only: with `SHEM_GOLEM_TRACE=1` in the component's environment, each router
+ * request records when each step of its path happened (this clock, ms) and its response carries them in an
+ * `x-shem-trace` header (JSON: `[step, ms since the request was received]`, the receipt's time in
+ * `x-shem-trace-t0`, the router agent's id in `x-shem-trace-agent`), and a call's inbox returns, with each poll, when its elements and its end came in. Without it,
+ * nothing is recorded and no header is added. scripts/deploy-check.mjs keeps the traces.
+ */
+const traced = () => process.env.SHEM_GOLEM_TRACE === "1"
+type Mark = (step: string, at?: number) => void
+const noMark: Mark = () => {}
 /** How often a settler is looked at (`watch`) until it can be deleted, and how many looks at most (ten minutes). */
 const SETTLE_LOOK = 10_000, SETTLE_LOOKS = 60
 /** How many times a mover tries again to resume an agent a move left interrupted (`resume`, scheduled 2 s, 4 s, ...
@@ -450,7 +508,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const lost = (cause: Cause.Cause<unknown>) => Effect.as(Effect.logError(`an answer to an outside caller could not be delivered: ${Cause.pretty(cause)}`), [] as Outbox)
         // (a caller whose end goes to its inbox, a router's request, reads it from there: the end is handed to the inbox, a
         // durable agent, by trigger, after the elements, ticket 26)
-        const client = fromJson(to.id) as { readonly promise: unknown; readonly inbox: string; readonly inboxType: string; readonly endTo?: string }
+        const client = fromJson(to.id) as { readonly promise: unknown; readonly inbox: string; readonly inboxType: string; readonly endTo?: string; readonly call?: string }
+        // (a call collected in a pool inbox, by its handle: its elements and its end go there, INBOX_POOL)
+        if (typeof client.call === "string" && (wire.t === "end" || wire.t === "element")) return Effect.gen(function* () {
+          const inbox = yield* inboxOf(client.inboxType).client.get({ handle: client.inbox })
+          if (wire.t === "end") yield* inbox.finishCall.trigger({ call: client.call, value: toJson(wire) })
+          else yield* inbox.pushCall.trigger({ call: client.call, value: toJson(wire.value) })
+          return [] as Outbox
+        }).pipe(Effect.scoped, Effect.catchCause(lost)) as Effect.Effect<Outbox, unknown, any>
         if (wire.t === "end" && toInbox(client)) return Effect.gen(function* () {
           const inbox = yield* inboxOf(client.inboxType).client.get({ handle: client.inbox })
           yield* inbox.finish.trigger({ value: toJson(wire) })
@@ -644,8 +709,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * request's, each reaper's), so the reaper deletes itself last. It also
    * looks at a settler until it can be deleted (`watch`, see `Settler`), and
    * tells its component's latest revision (`revision`: a new phantom of it is
-   * a new agent, on that revision), which another component's router reads
-   * without `cleanup` (`revisionOf`).
+   * a new agent, on that revision), which `npm run deploy` reads, and another
+   * component's router without `cleanup` (`revisionOf`).
    */
   const Reaper: any = defineAgent({
     name: helper.reaper,
@@ -659,7 +724,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         success: Schema.Void,
         description: "Delete a settler once it is done, or once the router whose promise it completes has ended; else look again later"
       }),
-      revision: method({ input: {}, success: Schema.String, description: "The revision this agent runs: its component's latest, for a new one" })
+      revision: method({ input: {}, success: Schema.String, description: "The revision this agent runs: its component's latest, for a new one" }),
+      pool: method({ input: {}, success: Schema.Number, description: "Makes this component's pool of inbox agents (any not made yet), and answers how many there are" })
     }
   }).implement({
     init: () => Effect.void,
@@ -693,9 +759,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const done = read.status === 404 || (read.status === 200 && ["Idle", "Failed", "Exited"].includes(String(read.json?.status)))
         let remove = done
         if (!done && read.status === 200) {
-          // (a settler still busy whose router has ended: its completion, if under way, never returns now)
-          const o = yield* Effect.orElseSucceed(Agents.getAgentMetadata(fromJson(owner) as never), () => undefined)
-          remove = o?.status !== "running" && o?.status !== "suspended"
+          // (a settler still busy whose router has ended: its completion, if under way, never returns now. A router whose
+          // metadata cannot be read may still wait: the settler is kept, and looked at again)
+          const o = yield* Effect.exit(Agents.getAgentMetadata(fromJson(owner) as never))
+          remove = Exit.isSuccess(o) && o.value?.status !== "running" && o.value?.status !== "suspended"
+          if (Exit.isFailure(o)) yield* Effect.logWarning(`could not read the metadata of the router ${owner}, whose promise ${settler} completes: looked at again`)
           if (!remove && look + 1 >= SETTLE_LOOKS) {
             yield* Effect.logError(`${settler} has not completed its router's promise in ${SETTLE_LOOKS * SETTLE_LOOK / 60_000} minutes while that router waits: deleted`)
             remove = true
@@ -715,6 +783,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const self = process.env.GOLEM_AGENT_ID
         if (self !== undefined) yield* reap([self])
         return String(me.componentRevision)
+      }).pipe(Effect.orDie),
+      // (each pool inbox asked how many calls it holds, which makes one not made yet; by scripts/deploy.mjs, after a
+      // deploy, so that none is made on a request's path during the next one)
+      pool: () => Effect.gen(function* () {
+        const self = process.env.GOLEM_AGENT_ID
+        // (only a component with a router has a pool)
+        if (options.http === undefined) { if (self !== undefined) yield* reap([self]); return 0 }
+        for (let i = 0; i < INBOX_POOL; i++) yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: `pool-1-${i}` }), (c: any) => c.calls({})))
+        if (self !== undefined) yield* reap([self])
+        return INBOX_POOL
       }).pipe(Effect.orDie)
     })
   } as never)
@@ -748,8 +826,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       settle: ({ promise, value }: { promise: string; value: string }) => Effect.gen(function* () {
         const self = process.env.GOLEM_AGENT_ID
         const p = fromJson(promise) as { readonly agentId: { readonly componentId: unknown; readonly agentId: string } }
-        const owner = yield* Effect.orElseSucceed(Agents.getAgentMetadata(p.agentId as never), () => undefined)
-        if (owner?.status !== "running" && owner?.status !== "suspended") {
+        // (a router whose metadata cannot be read may still wait: its promise is completed, under the reaper's watch)
+        const read = yield* Effect.exit(Agents.getAgentMetadata(p.agentId as never))
+        const owner = Exit.isSuccess(read) ? read.value : undefined
+        if (Exit.isSuccess(read) && owner?.status !== "running" && owner?.status !== "suspended") {
           if (self !== undefined) yield* reap([self])
           return
         }
@@ -1119,20 +1199,70 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const me = yield* ShemInbox.client.get({ handle: (yield* Ref.get(st)).handle })
         yield* me.check.schedule(Math.ceil(at), {})
       }))
+      // (a pool inbox's: one call's next look; `collect`, the one that drops a call no router polled)
+      const lookCall = (call: string, at: number, collect: boolean) => Effect.scoped(Effect.gen(function* () {
+        const me = yield* ShemInbox.client.get({ handle: (yield* Ref.get(st)).handle })
+        yield* me.checkCall.schedule(Math.ceil(at), { call, collect })
+      }))
+      const dropCall = (call: string) => Ref.update(st, (x) => ({ ...x, calls: Object.fromEntries(Object.entries(x.calls ?? {}).filter(([k]) => k !== call)) }))
+      // (an element or end for a call: one no router has polled yet is dropped `CALL_KEPT` later unless one does)
+      const arrived = (call: string, f: (c: CallState) => CallState) => Effect.gen(function* () {
+        const x = yield* Ref.get(st)
+        const c = x.calls?.[call] ?? noCall
+        const collect = !c.armed && !c.collect
+        yield* Ref.set(st, { ...x, calls: { ...x.calls, [call]: { ...f(c), ...(collect ? { collect: true } : {}) } } })
+        if (collect) yield* lookCall(call, Date.now() + CALL_KEPT, true)
+      }).pipe(Effect.orDie)
       return {
-        push: ({ value }: { value: string }) => Ref.update(st, (x) => ({ ...x, elements: [...x.elements, value] })),
+        push: ({ value }: { value: string }) => Ref.update(st, (x) => ({ ...x, elements: [...x.elements, value], ...(traced() ? { came: { polls: 0, ...x.came, pushes: [...x.came?.pushes ?? [], Date.now()] } } : {}) })),
         read: ({ from }: { from: number }) => Effect.map(Ref.get(st), (x) => x.elements.slice(from)),
         poll: ({ from, actor, key, router }: { from: number; actor: string; key: string; router: string }) => Effect.gen(function* () {
           const now = Date.now()
-          const before = yield* Ref.getAndUpdate(st, (x) => ({ ...x, lastPoll: now, watch: { actor, key, router }, armed: true }))
+          const before = yield* Ref.getAndUpdate(st, (x) => ({ ...x, lastPoll: now, watch: { actor, key, router }, armed: true, ...(traced() ? { came: { pushes: [], ...x.came, polls: (x.came?.polls ?? 0) + 1 } } : {}) }))
           if (!before.armed) yield* look(now + CALLER_GRACE)
           // (the end is in after every element: triggers from one sender arrive in order)
-          return { elements: before.elements.slice(from), end: before.end ?? null }
+          return { elements: before.elements.slice(from), end: before.end ?? null, ...(traced() ? { came: { ...before.came, polled: now } } : {}) }
         }).pipe(Effect.orDie),
         close: () => Ref.update(st, (x) => ({ ...x, closed: true })),
+        // a pool inbox's: each call's state by its handle, kept as a single call's inbox keeps it, and dropped where
+        // that inbox is deleted (no agent is deleted: the pool stays)
+        pushCall: ({ call, value }: { call: string; value: string }) => arrived(call, (c) => ({ ...c, elements: [...c.elements, value], ...(traced() ? { came: { polls: 0, ...c.came, pushes: [...c.came?.pushes ?? [], Date.now()] } } : {}) })),
+        finishCall: ({ call, value }: { call: string; value: string }) => arrived(call, (c) => c.end !== undefined ? c : { ...c, end: value, ...(traced() ? { came: { pushes: [], polls: 0, ...c.came, finish: Date.now() } } : {}) }),
+        pollCall: ({ call, from, actor, key, router }: { call: string; from: number; actor: string; key: string; router: string }) => Effect.gen(function* () {
+          const now = Date.now()
+          const x = yield* Ref.get(st)
+          const before = x.calls?.[call] ?? noCall
+          yield* Ref.set(st, { ...x, calls: { ...x.calls, [call]: { ...before, lastPoll: now, watch: { actor, key, router }, armed: true, ...(traced() ? { came: { pushes: [], ...before.came, polls: (before.came?.polls ?? 0) + 1 } } : {}) } } })
+          if (!before.armed) yield* lookCall(call, now + CALLER_GRACE, false)
+          return { elements: before.elements.slice(from), end: before.end ?? null, ...(traced() ? { came: { ...before.came, polled: now } } : {}) }
+        }).pipe(Effect.orDie),
+        closeCall: ({ call }: { call: string }) => Ref.update(st, (x) => x.calls?.[call] === undefined ? x : { ...x, calls: { ...x.calls, [call]: { ...x.calls[call]!, closed: true } } }),
+        checkCall: ({ call, collect }: { call: string; collect: boolean }) => Effect.gen(function* () {
+          const c = (yield* Ref.get(st)).calls?.[call]
+          if (c === undefined) return
+          // (a call no router polled, `CALL_KEPT` after it came: dropped; one a router polls has its own watch)
+          if (collect) { if (c.watch === null) yield* dropCall(call); return }
+          const now = Date.now()
+          const gone = now - c.lastPoll >= CALLER_GRACE
+          // over (its caller has the end, or is gone and its invocation was interrupted a look ago): dropped
+          if (c.watch === null || c.closed) return yield* dropCall(call)
+          if (c.interrupted || (gone && c.end !== undefined)) {
+            yield* dropCall(call)
+            // (a router gone without its finalizer is deleted, as a single call's inbox has it deleted)
+            if (c.watch.router !== "") yield* reap([c.watch.router])
+            return
+          }
+          if (gone && !c.interrupted) {
+            // the caller went away: its invocation is interrupted, as an aborted request's is
+            yield* Ref.update(st, (x) => ({ ...x, calls: { ...x.calls, [call]: { ...c, interrupted: true } } }))
+            yield* interrupt(c.watch.actor, c.watch.key, call)
+          }
+          yield* lookCall(call, now + CALLER_GRACE / 2, false)
+        }).pipe(Effect.orDie),
+        calls: () => Effect.map(Ref.get(st), (x) => Object.keys(x.calls ?? {})),
         // (a submitted invocation's record, made before its invocation is sent; its end, from its keeper, once it is in)
         keep: ({ actor, key, method: m }: { actor: string; key: string; method: string }) => Ref.update(st, (x) => x.kept ? x : { ...x, kept: { actor, key, method: m } }),
-        finish: ({ value }: { value: string }) => Ref.update(st, (x) => x.end ? x : { ...x, end: value }),
+        finish: ({ value }: { value: string }) => Ref.update(st, (x) => x.end ? x : { ...x, end: value, ...(traced() ? { came: { pushes: [], polls: 0, ...x.came, finish: Date.now() } } : {}) }),
         // (each look of a re-attached caller says it is still there: one gone, `check` interrupts its invocation, as a
         // caller re-attached by receipt that goes away interrupts it on memory)
         // (only a caller of the record's actor type and method is watched: another's is no caller of this invocation)
@@ -1203,8 +1333,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * mid-move (its caller gone) leaves the move to finish, not an agent interrupted.
    *
    * Every request is answered within Golem's 60 s, however many come at once. A router has `MOVE_BUDGET` from when its
-   * request began for all of it: reading another component's revision (bounded REST calls, or looks at a new agent's
-   * metadata, until the deadline: `revisionOf`) and the move (an awaited call raced against a timeout,
+   * request began for all of it: reading another component's revision (bounded REST calls, until the deadline:
+   * `revisionOf`) and the move (an awaited call raced against a timeout,
    * `Effect.timeout`, traps a Golem router: observed, 502; so the bound is the mover's). A move ends by its request's
    * deadline: each REST call is bounded by `REST_TIMEOUT` and by the time left, its steps end `RESUME_RESERVE` before
    * the deadline, and resuming an agent it interrupted is its last call, made by the deadline. A request that asked
@@ -1366,6 +1496,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           if (r.status !== 200) throw new Error(`${what}: ${r.status === 0 ? r.text : `${r.status} ${r.text.slice(0, 300)}`}`)
           return r.json
         }
+        /** Resumes it; one Golem has already set running is resumed (Golem refuses to resume a running agent, and the
+         *  update asked for just before can start it first: an automatic update of an interrupted agent re-instantiates
+         *  it, seen on the main server, 2026-12-12, between `update_worker` and `resume_worker`). */
+        const resumeIt = function* () {
+          const r = yield* golemRest(api, `${path}/resume`, { body: {}, until: stepsUntil })
+          if (r.status === 200) return
+          const x = yield* step("reading the agent", "")
+          if (x?.status === "Running") return
+          throw new Error(`resuming it: ${r.status === 0 ? r.text : `${r.status} ${r.text.slice(0, 300)}`} (now ${x?.status})`)
+        }
         const forTarget = (w: any) => ((w?.updates ?? []) as ReadonlyArray<{ readonly type?: string; readonly targetRevision?: number; readonly details?: string }>)
           .filter((u) => u.targetRevision === target)
         /** Whether an automatic update to the target is pending (Golem lists those; an update by snapshot is an
@@ -1434,11 +1574,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
               }
               yield* golemRest(api, `${path}/interrupt`, { body: {}, until: stepsUntil })   // (a revert resumes it; one that is not running is fine)
               if (!automaticPending(reverted)) yield* step("asking for its automatic update", "/update", { mode: "automatic", targetRevision: target })
-              yield* step("resuming it", "/resume", {})
+              yield* resumeIt()
               interrupted = false
             } else {
               if (meta.status === "failed") return failedWith(read)
-              if (interrupted) yield* step("resuming it", "/resume", {})
+              if (interrupted) yield* resumeIt()
               interrupted = false
               // (its update by snapshot asked for only once it is idle: never left pending behind a call that does not end)
               for (;;) {
@@ -1528,45 +1668,54 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   } as never)
   /**
    * The current revision of another component (what a new agent of it runs: its revision in the environment's current
-   * deployment), or why it could not be read, by `until`. Through Golem's REST API (`cleanup`): the component's
-   * environment, that environment's current deployment, and the component's revision in it, three calls each bounded by
-   * `REST_TIMEOUT` and by `until`; no agent is made. Without `cleanup`, or if those calls fail: `revision` is triggered
-   * on a new phantom of that component's reaper (Golem's host API gives no component's revision otherwise), and the
-   * revision that agent was made on is read from its metadata, looked at every 250 ms until `until` (a triggered call is
-   * not awaited: an awaited call cannot be bounded in a router). That agent deletes itself with `cleanup`; without, it
-   * stays, as every helper agent does.
+   * deployment), or why it could not be read, by `until`. Through Golem's REST API (`cleanup`): the environment's
+   * current deployment (the environment from this agent's metadata), and the component's revision in it, two calls each
+   * bounded by `REST_TIMEOUT` and by `until`; no agent is made, and if those calls fail it is not read (the request is refused,
+   * 503): a new agent of that component, which would run it, could be deleted only through that same REST API.
+   * Without `cleanup` (where no helper agent is ever deleted: the router's own ephemeral agent and each call's inbox
+   * stay too), Golem's host API gives no component's revision, so `revision` is triggered on a new phantom of that
+   * component's reaper, and the revision that agent was made on is read from its metadata, looked at every 250 ms until
+   * `until` (a triggered call is not awaited: an awaited call cannot be bounded in a router); that agent stays, as every
+   * helper does without `cleanup`.
    */
-  const revisionOf = (componentId: { readonly uuid: { readonly highBits: bigint; readonly lowBits: bigint } }, until: number): Effect.Effect<bigint | string> => Effect.gen(function* () {
+  const revisionOf = (componentId: { readonly uuid: { readonly highBits: bigint; readonly lowBits: bigint } }, until: number): Effect.Effect<bigint | string> =>
+    Effect.map(deployed(componentId, until), (d) => typeof d === "string" ? d : d.target)
+  /**
+   * `revisionOf`, and, through the REST API, the revision of this router's own component in that same deployment
+   * (`own`: `undefined` without `cleanup`, where it is not read).
+   */
+  const deployed = (componentId: { readonly uuid: { readonly highBits: bigint; readonly lowBits: bigint } }, until: number): Effect.Effect<{ readonly target: bigint; readonly own: bigint | undefined } | string> => Effect.gen(function* () {
     const component = uuidText(componentId.uuid)
-    let why = "Golem's REST API is not given (cleanup)"
     const api = options.cleanup?.()
-    if (api !== undefined) {
-      const said = (r: { readonly status: number; readonly text: string }) => r.status === 0 ? r.text : `${r.status} ${r.text.slice(0, 200)}`
-      const c = yield* golemRest(api, component, { until })
-      const env = c.json?.environmentId, name = c.json?.componentName
-      const e = c.status === 200 && typeof env === "string" ? yield* golemRest(api, `/envs/${env}`, { until }) : undefined
-      const d = e?.json?.currentDeployment?.deploymentRevision
-      const listed = typeof d === "number" ? yield* golemRest(api, `/envs/${env}/deployments/${d}/components`, { until }) : undefined
-      const revision = ((listed?.json?.values ?? []) as ReadonlyArray<{ readonly componentName?: unknown; readonly revision?: unknown }>)
-        .find((x) => x.componentName === name)?.revision
-      if (typeof revision === "number") return BigInt(revision)
-      why = `Golem's REST API did not say (${listed !== undefined ? `its deployment's components: ${said(listed)}` : e !== undefined ? `its environment: ${said(e)}` : `the component: ${said(c)}`})`
+    if (api === undefined) {
+      // (that component's reaper: the ephemeral agent type it implements with both `reap` and `revision`, a Shem helper)
+      const types = yield* Reflection.getAllAgentTypes
+      const reaper = types.find((t) => t.mode === "ephemeral" && uuidText(t.implementedBy.uuid) === component
+        && t.methods.some((m) => m.name === "reap") && t.methods.some((m) => m.name === "revision"))
+      if (reaper === undefined || reaper.mode !== "ephemeral") return "Golem's REST API is not given (cleanup), and the component has no Shem reaper that tells its revision"
+      const sent = yield* Effect.exit(Effect.scoped(Effect.flatMap(Effect.flatMap(reaper.client.newPhantom({}), (c) => c.method("revision")), (m) => m.trigger({}))))
+      if (Exit.isFailure(sent)) return `its reaper could not be asked: ${Cause.pretty(sent.cause).split("\n")[0]}`
+      const probe = { componentId, agentId: sent.value.agentId }
+      while (Date.now() < until) {
+        const meta = yield* Agents.getAgentMetadata(probe as never)
+        if (meta !== undefined) return { target: meta.componentRevision, own: undefined }
+        yield* Effect.sleep("250 millis")
+      }
+      return `its reaper ${sent.value.agentId} was not made by the request's deadline`
     }
-    // (that component's reaper: the ephemeral agent type it implements with both `reap` and `revision`, a Shem helper)
-    const types = yield* Reflection.getAllAgentTypes
-    const reaper = types.find((t) => t.mode === "ephemeral" && uuidText(t.implementedBy.uuid) === component
-      && t.methods.some((m) => m.name === "reap") && t.methods.some((m) => m.name === "revision"))
-    if (reaper === undefined || reaper.mode !== "ephemeral") return `${why}, and it has no Shem reaper that tells its revision`
-    const sent = yield* Effect.exit(Effect.scoped(Effect.flatMap(Effect.flatMap(reaper.client.newPhantom({}), (c) => c.method("revision")), (m) => m.trigger({}))))
-    if (Exit.isFailure(sent)) return `${why}, and its reaper could not be asked: ${Cause.pretty(sent.cause).split("\n")[0]}`
-    const probe = { componentId, agentId: sent.value.agentId }
-    while (Date.now() < until) {
-      const meta = yield* Agents.getAgentMetadata(probe as never)
-      if (meta !== undefined) return meta.componentRevision
-      yield* Effect.sleep("250 millis")
-    }
-    return `${why}, and its reaper ${sent.value.agentId} was not made by the request's deadline`
-  }).pipe(Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause).split("\n")[0]!))) as Effect.Effect<bigint | string>
+    const said = (r: { readonly status: number; readonly text: string }) => r.status === 0 ? r.text : `${r.status} ${r.text.slice(0, 200)}`
+    // (two calls: the environment, this agent's own, from its metadata, and its current deployment's components, each
+    // found by its id: every component of an application is in its environment)
+    const env = uuidText((yield* Agents.getSelfMetadata).environmentId.uuid)
+    const e = yield* golemRest(api, `/envs/${env}`, { until })
+    const d = e.json?.currentDeployment?.deploymentRevision
+    const listed = typeof d === "number" ? yield* golemRest(api, `/envs/${env}/deployments/${d}/components`, { until }) : undefined
+    const values = (listed?.json?.values ?? []) as ReadonlyArray<{ readonly id?: unknown; readonly revision?: unknown }>
+    const revision = values.find((x) => x.id === component)?.revision
+    const own = values.find((x) => x.id === process.env.GOLEM_COMPONENT_ID)?.revision
+    if (typeof revision === "number") return { target: BigInt(revision), own: typeof own === "number" ? BigInt(own) : undefined }
+    return `Golem's REST API did not say (${listed !== undefined ? `its deployment's components: ${said(listed)}` : `its environment: ${said(e)}`})`
+  }).pipe(Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause).split("\n")[0]!))) as Effect.Effect<{ readonly target: bigint; readonly own: bigint | undefined } | string>
   /**
    * Why the agent of an actor cannot be addressed, or `undefined` if it can: moved to its component's current revision
    * if an earlier one made it (by its `ShemMover`), by `until` (its request's start and `MOVE_BUDGET`). The current
@@ -1574,7 +1723,28 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * current one (`revisionOf`), and an agent of a component whose revision cannot be read is refused (503), never sent
    * the request.
    */
-  const current = (actor: string, key: string, until: number): Effect.Effect<string | undefined> => Effect.gen(function* () {
+  const current = (actor: string, key: string, until: number, mark: Mark = noMark, seen: { pooled?: boolean } = {}): Effect.Effect<string | undefined> => Effect.gen(function* () {
+    const at: { rev?: bigint; componentId?: ComponentIdOf } = {}
+    const why = yield* moved(actor, key, until, mark, seen, at)
+    // (an actor's agent left on a revision that is not this router's nor known to be past it, as when this router runs a
+    // revision its environment's current deployment does not (made just before a switch): whether that revision's code
+    // answers a pool inbox, read from its component revision's metadata through the REST API, one call bounded by `until`:
+    // it does if its inbox type has `pushCall`. Without `cleanup`, or if it cannot be read, the call gets an inbox of its
+    // own, as for earlier code)
+    if (why === undefined && seen.pooled !== true && at.rev !== undefined && at.componentId !== undefined) {
+      const api = options.cleanup?.()
+      if (api !== undefined) {
+        const r = yield* golemRest(api, `/components/${uuidText(at.componentId.uuid)}/revisions/${at.rev}`, { until })
+        const streams = (r.json?.metadata?.agentMethodStreams ?? {}) as Record<string, Record<string, unknown>>
+        seen.pooled = Object.values(streams).some((methods) => methods !== null && typeof methods === "object" && "pushCall" in methods && "pollCall" in methods)
+        mark(`pool: revision ${at.rev} ${seen.pooled ? "answers" : "does not answer"} a pool inbox (${r.status})`)
+      }
+    }
+    return why
+  })
+  type ComponentIdOf = { readonly uuid: { readonly highBits: bigint; readonly lowBits: bigint } }
+  /** `current`'s move: why the actor's agent cannot be addressed, or `undefined`; `at` the revision it is left on. */
+  const moved = (actor: string, key: string, until: number, mark: Mark, seen: { pooled?: boolean }, at: { rev?: bigint; componentId?: ComponentIdOf }): Effect.Effect<string | undefined> => Effect.gen(function* () {
     const self = yield* Agents.getSelfMetadata
     let componentId = self.agentId.componentId
     let target = self.componentRevision
@@ -1582,14 +1752,41 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const registered = yield* Reflection.getAgentType(agentName(actor))
       if (registered === undefined) return undefined
       componentId = registered.implementedBy
-      const latest = yield* revisionOf(componentId, until)
-      if (typeof latest === "string") return `the revision of ${actor}'s component could not be read: ${latest}`
-      target = latest
     }
     const name = agentIdText(agentName(actor), agentKey(actor, key))
     const agentId = { componentId, agentId: name }
     const meta = yield* Agents.getAgentMetadata(agentId)
-    if (meta === undefined || meta.componentRevision >= target) return undefined
+    // (an agent not yet made is made on the current revision: nothing to move, and another component's revision is not
+    // read)
+    mark(`actor-metadata rev ${meta?.componentRevision} router rev ${self.componentRevision}`)
+    if (meta === undefined) return undefined
+    at.rev = meta.componentRevision
+    at.componentId = componentId
+    // (an actor this component hosts already on this router's revision, or past it: nothing to read, nothing to move)
+    // (`seen.pooled`: the actor's agent runs this router's code or later, so it answers a pool inbox, INBOX_POOL; one
+    // that runs earlier code, or another component's not read to be on its current deployment, gets an inbox of its own)
+    if (hosted.has(actor) && meta.componentRevision >= target) return (seen.pooled = true, mark("move: none (hosted, current)"), undefined)
+    // the actor is never moved ahead of its component's current deployment, and only by a router of that deployment:
+    // during a deploy (`npm run deploy` switches back to the earlier deployment while it loads the new code), a router
+    // made on the new revision, or one that reads the environment in the moment the new deployment is current, would
+    // otherwise move the actor to code not yet loaded, and it and every request to it would wait for the load. With
+    // `cleanup`, the current deployment's revisions of the actor's component and of this router's are read through the
+    // REST API (bounded by `until`); a router whose own revision is not its component's there (it runs code that
+    // deployment does not, newer or older) moves nothing, and the actor is served where it is, as is one of this
+    // component whose deployment cannot be read. Without `cleanup` the deployment is not read for this component's
+    // actors (they move to this router's revision), and another component's is read through its reaper (`revisionOf`).
+    if (!hosted.has(actor) || options.cleanup?.() !== undefined) {
+      mark("deployment-read: start")
+      const d = yield* deployed(componentId, until)
+      mark(`deployment-read: end ${typeof d === "string" ? d.slice(0, 80) : `target ${d.target} own ${d.own}`}`)
+      if (typeof d === "string") return hosted.has(actor) ? undefined : `the revision of ${actor}'s component could not be read: ${d}`
+      if (d.own !== undefined && d.own !== self.componentRevision) return undefined
+      target = d.target
+      if (!hosted.has(actor) && d.own === self.componentRevision) seen.pooled = meta.componentRevision >= target
+    }
+    if (hosted.has(actor)) seen.pooled = meta.componentRevision >= self.componentRevision
+    if (meta.componentRevision >= target) return (mark("move: none"), undefined)
+    mark(`move: asked, ${meta.componentRevision} to ${target}`)
     const ask = JSON.stringify({ component: uuidText(componentId.uuid), name, target: Number(target), asked: Date.now(), until } satisfies MoveAsk)
     const move = Effect.scoped(Effect.flatMap(Mover.client.get({ agent: sha256(`${uuidText(componentId.uuid)}/${name}`) }),
       (m: any) => m.move({ ask }) as Effect.Effect<string>)).pipe(
@@ -1603,6 +1800,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       got = yield* move
     }
     const after = yield* Agents.getAgentMetadata(agentId)
+    mark(`move: ended, on ${after?.componentRevision}`)
+    at.rev = after?.componentRevision
+    if (after !== undefined) seen.pooled = hosted.has(actor) ? after.componentRevision >= self.componentRevision : (seen.pooled !== undefined && after.componentRevision >= target)
     if (after === undefined || after.componentRevision >= target) return undefined
     const why = "lost" in got ? got.lost : got.why
     return `${name} runs revision ${after.componentRevision}, earlier than the current ${target}, and could not be moved to it: ${why ?? "it was not moved"}`
@@ -1774,7 +1974,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       readonly close: Effect.Effect<void>
       readonly stop: Effect.Effect<void>
       readonly streams: boolean
-    }) => Effect.gen(function* () {
+    }, mark: Mark = noMark) => Effect.gen(function* () {
       const poll = o.poll
       const endOf = (end: string) => httpEnd((fromJson(end) as Extract<Wire, { t: "end" }>).exit ?? { _tag: "Interrupt" })
       // polled every 25 ms while things arrive, backing off to `POLL_MAX` when nothing does
@@ -1788,7 +1988,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         wait = next(wait, false)
       }
       if (!o.streams && first.elements.length === 0 && first.end !== null) {
+        mark("router: has the end")
         yield* o.close
+        mark("router: inbox closed")
         const end = endOf(first.end)
         return "result" in end ? respond(200, end.result ?? null) : "error" in end ? respond(422, end) : respond(409, end)
       }
@@ -1850,25 +2052,45 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // returns, so an actor completing it hung for good, ticket 26. The reply-to still carries a promise, marked
     // `endTo: "inbox"`, for an actor agent made by an earlier revision of this code, which completes it: Golem keeps an
     // agent on the revision it was made with, and such an agent cannot write an end to the inbox)
-    const following = (promise: unknown, handle: string, actor: string, key: string, router: string) => Effect.gen(function* () {
+    const following = (promise: unknown, handle: string, actor: string, key: string, router: string, mark: Mark = noMark, pool?: string) => Effect.gen(function* () {
       const theEnd = yield* Deferred.make<string>()
-      yield* Effect.forkScoped(Effect.flatMap(Agents.Promises.await(promise as never), (b) => Deferred.succeed(theEnd, text(b as Uint8Array))))
+      yield* Effect.forkScoped(Effect.flatMap(Agents.Promises.await(promise as never), (b) => Effect.andThen(Effect.sync(() => mark("promise: awaited, completed")), Deferred.succeed(theEnd, text(b as Uint8Array)))))
+      let polls = 0
       return (from: number) => Effect.gen(function* () {
         // (the promise looked at before the inbox: a poll after its end sees every element, pushed before it)
         const done = yield* Deferred.isDone(theEnd)
-        const got = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) =>
-          c.poll({ from, actor, key, router })))) as { readonly elements: ReadonlyArray<string>; readonly end: string | null }
+        const asked = Date.now()
+        const got = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: pool ?? handle }), (c: any) =>
+          pool !== undefined ? c.pollCall({ call: handle, from, actor, key, router }) : c.poll({ from, actor, key, router })))) as { readonly elements: ReadonlyArray<string>; readonly end: string | null; readonly came?: { readonly pushes?: ReadonlyArray<number>; readonly finish?: number; readonly polls?: number; readonly polled?: number } }
+        // (traced: every poll that took over 100 ms, the first, and the one with the end; with the inbox's times)
+        polls++
+        if (polls === 1 || got.end !== null || Date.now() - asked > 100) {
+          mark(`poll ${polls}: asked`, asked)
+          if (got.came?.polled !== undefined) mark(`poll ${polls}: inbox ran it (its poll ${got.came.polls})`, got.came.polled)
+          mark(`poll ${polls}: answered${got.end !== null ? " with the end" : ""}`)
+        }
+        if (got.end !== null) {
+          for (const [i, t] of (got.came?.pushes ?? []).entries()) mark(`inbox: element ${i} came`, t)
+          if (got.came?.finish !== undefined) mark("inbox: the end came", got.came.finish)
+        }
         // (an end from the inbox completes the router's own promise, which it still awaits aside: a Golem promise awaited
         // and never completed holds the router's invocation open, and its response was cut off)
-        if (got.end !== null && !done) yield* Effect.ignore(Agents.Promises.complete(promise as never, bytes(got.end)))
+        if (got.end !== null && !done) {
+          mark("promise: completing")
+          yield* Effect.ignore(Agents.Promises.complete(promise as never, bytes(got.end)))
+          mark("promise: completed")
+        }
         return { elements: got.elements, end: got.end ?? (done ? yield* Deferred.await(theEnd) : null) }
       }) as Effect.Effect<{ readonly elements: ReadonlyArray<string>; readonly end: string | null }>
     })
     /** The reply-to of a router's call: its inbox, which keeps its elements and its end. */
     const inboxReply = (promise: unknown, handle: string): Address => ({ kind: "client", id: toJson({ promise, inbox: handle, inboxType: helper.inbox, endTo: "inbox" }) })
+    /** The reply-to of a router's call collected in a pool inbox (INBOX_POOL), by its handle. */
+    const poolReply = (promise: unknown, handle: string): Address => ({ kind: "client", id: toJson({ promise, inbox: poolSlot(handle), inboxType: helper.inbox, endTo: "inbox", call: handle }) })
     /** The inbox of a call whose caller has the end, closed (one gone is not closed: the inbox keeps watching, and is
      *  deleted once the interrupted call's end is in). */
     const closeInbox = (handle: string) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) => c.close.trigger({}))).pipe(Effect.ignore) as Effect.Effect<void>
+    const closeCall = (handle: string) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: poolSlot(handle) }), (c: any) => c.closeCall.trigger({ call: handle }))).pipe(Effect.ignore) as Effect.Effect<void>
     /**
      * `POST /fn/<name>`: a call of a function this component serves (its `functions`), run in a worker agent as an
      * actor's call of it is, answered as Http.handler answers (ticket 18): JSON, or NDJSON for a function that streams or
@@ -1940,6 +2162,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       return header === undefined ? undefined : rfc3339(header)
     }
     const route = Effect.gen(function* () {
+      if (!traced()) return yield* routed(noMark)
+      const t0 = Date.now(), steps: Array<[string, number]> = [["received", 0]]
+      const response = yield* routed((step, at = Date.now()) => { steps.push([step, at - t0]) })
+      steps.push(["response returned", Date.now() - t0])
+      return HttpServerResponse.setHeaders(response as HttpServerResponse.HttpServerResponse, { "x-shem-trace": JSON.stringify(steps), "x-shem-trace-t0": String(t0),
+        // (the router agent's own id, as Golem's server log names it: scripts/deploy-check.mjs finds its creation there)
+        ...(process.env.GOLEM_AGENT_ID === undefined ? {} : { "x-shem-trace-agent": process.env.GOLEM_AGENT_ID }) })
+    })
+    const routed = (mark: Mark) => Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       // (by when its actor's agent is made addressable, or the request refused: within Golem's 60 s for the request)
       const deadline = Date.now() + MOVE_BUDGET
@@ -1997,7 +2228,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const streams = streaming.get(actor)?.has(m) ?? false
       /** The actor an id names is there, as Http.handler starts it: an argument id always, a created id once created. */
       // (the actor's agent moved to this revision first, if an earlier one made it: `current`)
-      const missing = (k: string) => Effect.flatMap(current(actor, k, deadline), (stale) => stale !== undefined ? Effect.succeed(respond(503, { error: stale }))
+      const seen: { pooled?: boolean } = {}
+      const missing = (k: string) => Effect.flatMap(current(actor, k, deadline, mark, seen), (stale) => stale !== undefined ? Effect.succeed(respond(503, { error: stale }))
         : Effect.map(exists(actor, k), (there) => there ? undefined : respond(404, { error: "no such actor" })))
       /** An invocation Golem could not send: of an actor type this component does not host, 404, as Http.handler answers
        *  an actor it cannot start; of one it hosts, a defect. */
@@ -2082,16 +2314,21 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // the invocation: its elements and its end go to the call's inbox, which this request polls (a durable agent's
       // stream does not pass to a router; no promise, ticket 26); the caller's
       // idempotency key becomes the invocation's (with none, a fresh one), as Http.handler has it
+      mark("promise: creating")
       const promise = yield* Agents.Promises.create
-      const invoked = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: invocation.handle, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo: inboxReply(promise, invocation.handle) }))
+      mark("invoke: sending")
+      // (collected in a pool inbox when its actor's agent runs this code or later, INBOX_POOL; else an inbox of its own)
+      const pool = seen.pooled === true ? poolSlot(invocation.handle) : undefined
+      const invoked = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: invocation.handle, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo: pool !== undefined ? poolReply(promise, invocation.handle) : inboxReply(promise, invocation.handle) }))
+      mark(`invoke: sent (${invocation.handle}${pool !== undefined ? ` in ${pool}` : ", its own inbox"})`)
       if (invoked._tag === "Failure") return yield* unsent(invoked.cause)
       yield* Deferred.succeed(read.sent, undefined)
       return yield* answering({
-        poll: yield* following(promise, invocation.handle, actor, prepared.key, router ?? ""),
-        close: closeInbox(invocation.handle),
+        poll: yield* following(promise, invocation.handle, actor, prepared.key, router ?? "", mark, pool),
+        close: pool !== undefined ? closeCall(invocation.handle) : closeInbox(invocation.handle),
         stop: interrupt(actor, prepared.key, invocation.handle),
         streams: streams || receives
-      })
+      }, mark)
     }).pipe(Effect.orDie)   // in the request's scope, which lasts until the response (a stream) is consumed
     HttpRouter.define(`${prefix}Http`, { mount: Http.mount(options.http as string) }).implement(
       Routes.toHttpEffect(Routes.add("*", "/*", route) as never) as never)

@@ -9,8 +9,9 @@
  * snapshot reads both), invoke `deliver` on exactly the types it requests,
  * creates or is requested by (and itself, for timers), the function worker
  * and its input agent (what it sends a running call, and interruption) only
- * if it calls functions, the inboxes' push only if it streams, their finish (a
- * router's call's end goes to its inbox), the reaper (`reap`: an agent that
+ * if it calls functions, the inboxes' push and pushCall only if it streams, their
+ * finish and finishCall (a router's call's end goes to its inbox, its own or a
+ * pool inbox's), the reaper (`reap`: an agent that
  * holds no actor has itself deleted, ticket 24) and the settler (`settle`: an
  * earlier revision's router awaits its promise, which a settler completes). Helper
  * agents keep the default card. Pure: no Golem SDK, so it runs at build
@@ -61,9 +62,10 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       "agent(?agent) @ ?agent : view : *",
       ...peers.filter((p) => where.has(p)).map((p) => agent(where.get(p)!, "Shem" + pascal(p), "deliver")),
       ...(r.functions.length > 0 ? ["run", "push", "cancel"].map((v, i) => agent(c.component, `${prefix(c)}${i === 0 ? "Function" : "FunctionInput"}`, v)) : []),
-      ...(streams ? app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "push")) : []),
-      // (a router's call's end goes to its inbox, in whichever component the router is, ticket 26)
-      ...app.map((k) => agent(k.component, `${prefix(k)}Inbox`, "finish")),
+      ...(streams ? app.flatMap((k) => ["push", "pushCall"].map((v) => agent(k.component, `${prefix(k)}Inbox`, v))) : []),
+      // (a router's call's end goes to its inbox, in whichever component the router is, ticket 26: one of its own, or
+      // one of the router's component's pool, by the call's handle)
+      ...app.flatMap((k) => ["finish", "finishCall"].map((v) => agent(k.component, `${prefix(k)}Inbox`, v))),
       // (an agent that holds no actor, a created id never created, has itself deleted, ticket 24)
       agent(c.component, `${prefix(c)}Reaper`, "reap"),
       // (a router of an earlier revision awaits its promise: a settler, a durable helper, completes it, ticket 26)

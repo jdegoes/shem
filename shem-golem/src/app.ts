@@ -554,26 +554,43 @@ export const fnHang = Fn.implement(FnHang)(({ run }) => Effect.gen(function* () 
  *  key, its worker agent and when it ran; `marker.mark` calls it (its key derived from the invocation's: the first
  *  request's, `Idempotency.derive(key, "request", 0)`). */
 /** The one-run rule on Golem (`scripts/rerun-once.mjs`): a streaming function that emits its worker's agent id, then
- *  1..n, `wait` ms apart, then "done n"; and an actor that forwards its call of it. A test cuts the call off mid-stream
- *  (its worker or the actor crashed, or interrupted and resumed); its caller must hear one run. */
+ *  1..n, `wait` ms apart, then "done n"; one that receives; and an actor that forwards a call of the first. A test
+ *  interrupts the call's worker or the actor mid-stream, while that agent computes (`spinning`: Golem ignores an
+ *  interruption of an agent that is idle, as an actor's is between its turns), and resumes it; its caller must hear one
+ *  run. An agent spins once per instance (an actor's handlers run again in later turns), for about 3 s. */
+/** The spin: once per instance, `SPIN` rounds of computing (no host call, so nothing recorded), about 3 s in Golem's
+ *  JavaScript runtime. Its result is used by each caller (an element never emitted), or the bundler drops the call. */
+const SPIN = 30_000_000
+let spun = false
+const spinning = () => {
+  if (spun) return false
+  spun = true
+  let x = 0
+  for (let k = 0; k < SPIN; k++) x = (x * 31 + k) | 0
+  return x === 0.5
+}
+/** `paced`: a call of n = 7 spins before its element 4. */
 export const Paced = Fn.define("paced", { argument: { n: Schema.Number, wait: Schema.Number }, emits: Schema.String, result: Schema.String })
 export const paced = Fn.implement(Paced)(({ n, wait }) => Ch.fromTransform(() => Effect.sync(() => {
   let i = 0
   return Effect.suspend(() => i === 0 ? Effect.sync(() => { i++; return String(process.env.GOLEM_AGENT_ID) })
-    : i > n ? Cause.done(`done ${n}`) : Effect.as(Effect.sleep(Duration.millis(wait)), String(i++)))
+    : i > n ? Cause.done(`done ${n}`)
+    : Effect.as(Effect.sleep(Duration.millis(wait)), n === 7 && i === 4 && spinning() ? "unreachable" : String(i++)))
 })) as never)
 /** The same for a function that receives: for the first number it is sent it emits its worker's agent id, for each
- *  later one the running sum; 0 ends it with the sum. */
+ *  later one the running sum; 0 ends it with the sum. It spins on the number 3. */
 export const PacedIn = Fn.define("pacedin", { receives: Schema.Number, emits: Schema.String, result: Schema.Number })
 export const pacedIn = Fn.implement(PacedIn)(() => Ch.fromTransform((input: Pull.Pull<number, unknown, unknown>) => Effect.sync(() => {
   let sum = 0, first = true
   return Effect.flatMap(Effect.orDie(input), (n) => n === 0 ? Cause.done(sum) : Effect.sync(() => {
+    if (n === 3 && spinning()) return "unreachable"
     sum += n
     if (!first) return String(sum)
     first = false
     return String(process.env.GOLEM_AGENT_ID)
   }))
 })) as never)
+/** `pacer.relay`: forwards its call of `paced`, spinning in the turn that gets the element "8" (a call of 8 or more). */
 export const Pacer = Actor.define("pacer", { make: { run: Schema.String }, methods: { relay: { argument: { n: Schema.Number, wait: Schema.Number }, emits: Schema.String, result: Schema.String } } })
 export const pacer = Actor.implement(Pacer)({
   methods: {
@@ -581,7 +598,7 @@ export const pacer = Actor.implement(Pacer)({
       calls: { p: Call.one(Paced) },
       on: {
         start: ({ argument, request }) => [request.p(argument)],
-        emitted: { p: ({ element, emit }) => [emit(element)] },
+        emitted: { p: ({ element, emit }) => [emit(element === "8" && spinning() ? "unreachable" : element)] },
         response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "failed")] }
       }
     })

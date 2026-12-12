@@ -503,6 +503,11 @@ await check("old-agent-other-component", async () => {
 //   settler-watch-busy-kept: a function's worker running a 9 s call for a router that still waits (through the router,
 //     its promise read from the worker's oplog) is not deleted while the call goes on: the call ends with every
 //     element; once done, a later look deletes it
+//   settler-watch-unread-router-kept: the same, `watch` given a router whose metadata cannot be read (its component
+//     one Golem does not have, so the read fails): such a router may still wait, so the worker is kept, and the call
+//     ends with every element (before, a failed read counted as the router having ended, and the busy agent was
+//     deleted). A read that succeeds with no agent (an agent id of a known component that names none) is a router that
+//     has ended, and the worker is deleted, as it must be
 /** `watch` invoked on a reaper of the main component, at once: `name` looked at for the router `owner` (its agent id). */
 const watchNow = (name, owner, look = 0) => {
   // (the reaper deletes itself as `watch`'s last step, so the CLI, fetching its result, can be refused: "Worker is being
@@ -541,14 +546,19 @@ await check("settler-watch-hung-deleted", async () => {
   const gone = await goneWithin(name, 20000)
   assert.equal(gone, true, `the agent left in complete_promise was not deleted (${gone})`)
 })
-await check("settler-watch-busy-kept", async () => {
+/** A 9 s streaming call through the router whose worker `watch` looks at mid-call, for the router `owner(promise)` (the
+ *  router's agent id from the worker's oplog given): the call must end with every element. */
+const watchedBusy = async (owner) => {
   const r = fetch(`${base}/fn/paced`, { method: "POST", body: JSON.stringify({ n: 6, wait: 1500 }), signal: AbortSignal.timeout(60000) })
   const res = await r
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   const lines = []
-  let rest = "", watched = false
+  let rest = "", watched = false, watchMs
+  const began = Date.now()
   while (true) {
-    const { done, value } = await reader.read()
+    const { done, value } = await reader.read().catch((e) => {
+      throw new Error(`${e?.message ?? e} after ${Date.now() - began} ms (watch took ${watchMs} ms): ${JSON.stringify(lines)}`)
+    })
     if (done) break
     const parts = (rest + value).split("\n")
     rest = parts.pop()
@@ -558,14 +568,18 @@ await check("settler-watch-busy-kept", async () => {
       const worker = lines[0].element
       const promise = lastReplyPromise(await oplog(main, worker))
       assert.ok(promise !== undefined, "no router's promise in the worker's oplog")
-      watchNow(worker, promise.agentId)
+      const w = Date.now()
+      watchNow(worker, owner(promise.agentId))
+      watchMs = Date.now() - w
     }
   }
   const elements = lines.filter((l) => Object.hasOwn(l, "element")).map((l) => l.element)
   assert.ok(watched, `the call never began: ${JSON.stringify(lines)}`)
   assert.equal(elements.slice(1).join(","), "1,2,3,4,5,6", `the watched worker's call was cut off: ${JSON.stringify(lines)}`)
   assert.equal(lines[lines.length - 1].result, "done 6", JSON.stringify(lines))
-})
+}
+await check("settler-watch-busy-kept", () => watchedBusy((router) => router))
+await check("settler-watch-unread-router-kept", () => watchedBusy((router) => ({ ...router, componentId: { uuid: { highBits: { $bigint: "1" }, lowBits: { $bigint: "2" } } } })))
 // each REST call to Golem is bounded (10 s) in Golem's JavaScript runtime: a mover whose API URL (an agent's own
 // environment variable, SHEM_GOLEM_API_URL) is a port that accepts and never answers ends its move within the bound,
 // with the call's failure (without the bound, `fetch` waits for ever)

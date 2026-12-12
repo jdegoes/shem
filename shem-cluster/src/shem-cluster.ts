@@ -45,9 +45,12 @@
  *   persisted `Open` makes the call's record and then hands the invocation
  *   over, so what comes for a call with no record (collected) is dropped. A
  *   call's record goes once its caller is done with it (`Done`), or, its
- *   caller's process gone (its lease, `~owner/`, unrenewed for 10 s), once
- *   the end has come, unless it was submitted (a receipt's); a receipt
- *   never submitted ends interrupted.
+ *   caller's process taken as gone (its lease, `~owner/`, unrenewed for
+ *   10 s), at once, the invocation interrupted first unless its end had
+ *   come, as when a caller goes away (a process only stalled that long
+ *   hears interruption, and the invocation was interrupted too); unless it
+ *   was submitted (a receipt's); a receipt never submitted ends
+ *   interrupted.
  * - **Finished work is collected**: creation marks once the actor is saved,
  *   and the message storage's processed messages after `retention`.
  * - **No order between messages** (decision 293): each actor runs one
@@ -107,10 +110,11 @@ const Done = Rpc.make("Done", { payload: Envelope }).annotate(ClusterSchema.Pers
 /**
  * A call from Effect code, opened by its `ShemCall` entity: the entity saves the call's record, hands the invocation
  * to the actor, and then keeps the message unanswered while the caller's process lives (its lease, `~owner/`): once
- * that process is gone (killed, say, so it never said it was done), the record is marked left, and goes once its end
- * comes. Answered once the record is collected or marked left. (Ticket 29's fix kept only in the caller's memory what
- * it still had to tell the entity, so a process killed, or one whose stop took over two seconds, left the record for
- * good, its end kept; and a process killed between saving the record and sending the invocation left a record nothing
+ * that process is taken as gone (killed, say, so it never said it was done, or stalled past the lease), the call is
+ * fenced: the invocation is interrupted, unless its end came, and the record collected, as when a caller goes away.
+ * Answered once the record is collected or marked left (`Done` "left", a stopping provider's). (Ticket 29's fix kept
+ * only in the caller's memory what it still had to tell the entity, so a process killed, or one whose stop took over
+ * two seconds, left the record for good, its end kept; and a process killed between saving the record and sending the invocation left a record nothing
  * would ever end. Now one persisted message opens the record and sends the invocation, and guards the record.)
  */
 const Open = Rpc.make("Open", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
@@ -412,8 +416,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // ---- leases: whether the process of a call from Effect code is still there (its record's `Open` watches)
   /** The owner this process's calls from Effect code are opened under: a lease (`~owner/<owner>`, a number it changes
    *  every `LEASE_REFRESH`) kept while any of them waits, removed once none does. Found removed (taken as gone, by a
-   *  record whose `Open` saw it unchanged for `LEASE_TTL`: a process stalled that long), it is not written again: its
-   *  calls' records are marked left, and each of its callers hears interruption (`lost`); new calls take a new owner. */
+   *  record whose `Open` saw it unchanged for `LEASE_TTL`: a process stalled that long), it is not written again: each
+   *  record that took it as gone fenced its call (`fence`: the invocation interrupted, unless its end had come, and the
+   *  record collected), and its caller hears interruption (`lost`); new calls take a new owner. */
   let owner = `o-${Idempotency.fresh()}`
   const leases = new Map<string, { calls: number; value: number; lost?: true }>()
   const leaseKey = (o: string) => `~owner/${o}`
@@ -557,6 +562,23 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       wake()
       return Effect.void
     }
+    /**
+     * Its caller's process is taken as gone (its lease unrenewed for `LEASE_TTL`), which no runner can tell from a
+     * process only stalled that long (a GC pause, blocking work, SIGSTOP, a laptop's sleep): the call is fenced, treated
+     * as its caller going away (`Done` "interrupted"). The invocation, unless its end has come, is interrupted (handed to
+     * the actor, after the invocation), and the record collected, so a caller that was only stalled hears interruption
+     * (`lost`) of an invocation that was interrupted, or had ended before the interruption reached it, as any caller
+     * interrupted then does; never of one that runs on (the fifth audit: the record was only marked left, and the
+     * invocation ran to its end while its caller heard interruption, inviting a retry that ran it twice). A runner ending
+     * part-way leaves the `Open` unanswered: delivered again, it fences again, under the same ids.
+     */
+    const fence: Effect.Effect<void> = Effect.suspend(() => {
+      if (state === "closed") return whenClosed()
+      if (state !== "open") return Effect.void
+      const interrupt = head.end !== undefined || head.to === undefined ? Effect.void
+        : handedOut({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-")
+      return Effect.andThen(interrupt, Effect.suspend(() => stopped ? Effect.never : state === "closed" ? whenClosed() : state === "open" ? collect() : Effect.void))
+    })
     return {
       Open: ({ payload }: { payload: Envelope }) => {
         if (stopped) return Rpc.fork(Effect.never)
@@ -573,7 +595,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             Effect.raceFirst(Effect.as(Deferred.await(finished), false), Effect.as(ownerGone(owned), true)),
             (gone) => Effect.suspend(() => {
               if (stopped) return Effect.never
-              if (gone) return Effect.andThen(markLeft(), Effect.suspend(() => state === "closed" ? whenClosed() : Effect.void))
+              if (gone) return fence
               return state === "closed" ? whenClosed() : Effect.void
             }))
         })))
@@ -633,8 +655,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           return Effect.void
         }))
       },
-      // (`lost`: the record was collected, or marked left, while this caller still waits on it: its process was taken as
-      // gone, so it hears interruption)
+      // (`lost`: the record was collected (its call fenced, its process taken as gone: the invocation interrupted too,
+      // unless it had ended), or marked left, while this caller still waits on it: it hears interruption)
       Poll: ({ payload }: { payload: { from: number } }) => Rpc.fork(Effect.suspend(() => {
         const answer = Effect.sync(() => JSON.stringify(state === "closed" || head.left ? { elements: [], lost: true } : { elements: elementsFrom(payload.from), end: head.end }))
         if (state === "closed" || head.left || head.count > payload.from || head.end !== undefined) return answer
@@ -1360,7 +1382,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   // (and those whose caller is done, its `Done` not yet handed over: the stop cuts it off, so it goes again here, under
   // the same id; kept out, the record was never collected, one key per call, ticket 29)
   // (both only hasten it: a process killed, or a stop that takes longer, tells nothing, and each record's `Open` finds
-  // the process gone once its lease, removed here, has stayed absent for `LEASE_TTL`)
+  // the process gone once its lease, removed here, has stayed absent for `LEASE_TTL`, and fences its call: `fence`)
   const left = Effect.suspend(() => Effect.ignore(Effect.timeout(Effect.forEach([...waitingCalls], ([handle, why]) => Effect.ignore(
     callClient(handle).Done(new Envelope({ id: `done:${handle}`, wire: JSON.stringify(why) }), { discard: true })), { concurrency: 16, discard: true }), "2 seconds")))
   const release = Effect.sync(() => {

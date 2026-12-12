@@ -35,7 +35,9 @@ resourceDefaults:
       units: credits
 
 # Http.handler's routes (POST /shem/<actor>/<key>/<method>), served by the
-# main component's ShemHttp router, so Shem's Http.provider reaches them.
+# main component's ShemHttp router, so Shem's Http.provider reaches them;
+# and DeployProbe (POST /deploy-probe/ping, src/deploy-probe.ts), a test
+# agent with no Shem code that scripts/deploy-check.mjs times beside them.
 httpApi:
   deployments:
     local:
@@ -43,6 +45,7 @@ httpApi:
         scheme: http
         agents:
           ShemHttp: {}
+          DeployProbe: {}
 
 # Golem's REST API, for deleting each call's helper agents when it ends (host's `cleanup`, read by
 # cleanupFromEnv): here the local server and its well-known local admin token, which is public; on
@@ -54,6 +57,8 @@ components:
     env:
       SHEM_GOLEM_API_URL: http://localhost:9881
       SHEM_GOLEM_API_TOKEN: 5c832d93-ff85-4a8f-9803-513950fdfdb1
+      # (this test app's routers trace each request's steps in an x-shem-trace header, which deploy-check keeps)
+      SHEM_GOLEM_TRACE: "1"
   shemgolem:effect-other:
     dir: other
     templates: effect
@@ -74,7 +79,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFront(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-other/ShemRelay(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemDesk:
@@ -88,7 +95,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemFront:
@@ -100,7 +109,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemCounter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemFront(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemAlarm:
@@ -111,7 +122,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemAlarm(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemTicker:
@@ -122,9 +135,13 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemTicker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemMeter:
@@ -138,7 +155,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemShouter:
@@ -152,7 +171,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemHarness:
@@ -167,9 +188,13 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemScribe:
@@ -184,9 +209,13 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemWorkspace:
@@ -200,7 +229,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemScribe(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemWorkspace(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemRacer:
@@ -211,7 +242,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemRacer(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPairtwo:
@@ -222,7 +255,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemPairtwo(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPworker:
@@ -235,7 +270,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemPmaker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemPworker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPmaker:
@@ -247,7 +284,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemPmaker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemPworker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPcrash:
@@ -259,7 +298,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemPcrash(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemPworker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPtrio:
@@ -270,7 +311,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemPtrio(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemAlarmrun:
@@ -281,7 +324,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemAlarmrun(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemXorder:
@@ -292,7 +337,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemXorder(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemSelfy:
@@ -303,7 +350,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemSelfy(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemSpin:
@@ -314,7 +363,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemSpin(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemVoidarg:
@@ -325,7 +376,9 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemVoidarg(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemTarget83:
@@ -337,7 +390,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemCaller83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemTarget83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemCaller83:
@@ -349,7 +404,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemCaller83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemTarget83(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemGate:
@@ -363,7 +420,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemKeyer:
@@ -377,7 +436,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemHangs:
@@ -388,9 +449,13 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemHangs(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemSlow:
@@ -401,9 +466,13 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemSlow(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemEchoer:
@@ -414,9 +483,13 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemEchoer(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemWhom:
@@ -430,9 +503,13 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemLater:
@@ -446,7 +523,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemHrcounter:
@@ -457,9 +536,13 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-main/ShemHrcounter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemApiuser:
@@ -473,7 +556,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemMarker:
@@ -487,7 +572,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPacer:
@@ -501,9 +588,13 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
           - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemRelay:
@@ -515,7 +606,9 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemCounter(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-other/ShemRelay(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-other/ShemOtherSettler(*)) @ ?agent : invoke : settle"
   ShemPoker:
@@ -527,7 +620,9 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemPoker(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemWorkspace(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-other/ShemOtherSettler(*)) @ ?agent : invoke : settle"
   ShemOtick:
@@ -538,8 +633,12 @@ agents:
           - "agent(?agent) @ ?agent : view : *"
           - "agent(?env/shemgolem:effect-other/ShemOtick(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-other/ShemOtherSettler(*)) @ ?agent : invoke : settle"

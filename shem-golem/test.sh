@@ -23,7 +23,7 @@ run=$(date +%s)
 # on it (some hung, as they hung then), then build the current code, start a long call through the old router, deploy,
 # and move that call's actor at once; scripts/old-agents.mjs checks them at the end
 # (with its permission cards, 5f4810b's: the current ones without what tickets 20, 24 and 26 added, self-view, an
-# inbox's `finish`, the reaper's `reap` and the settler's `settle`)
+# inbox's `finish`, the reaper's `reap` and the settler's `settle`, and the pool inboxes' `finishCall` and `pushCall`)
 cp src/shem-golem.ts golem-temp/current-provider.ts && cp golem.yaml golem-temp/current-golem.yaml
 # the agents this run makes are deleted at its end (scripts/run-agents.mjs; on an early exit too): Golem keeps each,
 # and an idle one in memory for hours, so runs that left theirs filled the server's memory
@@ -41,7 +41,7 @@ early_sweep() {
 trap early_sweep EXIT
 old_phase() { # run, create mode: sets oldmade
   sed '1,2d' scripts/old-revision/shem-golem.ts > src/shem-golem.ts
-  grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' golem-temp/current-golem.yaml > golem.yaml
+  grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Inbox(\*)) @ ?agent : invoke : pushCall' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' golem-temp/current-golem.yaml > golem.yaml
   # (deployed with its code loaded, so that making the old agents does not wait for the load: see README, Deploy)
   golem build --force-build -Y >/dev/null && node scripts/deploy.mjs -L >/dev/null
   cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-golem.yaml golem.yaml
@@ -238,6 +238,10 @@ missing=""; for v in comp fh hh mh rh gh; do if [[ -z "${!v}" ]]; then missing+=
 gone=$(node scripts/helpers-gone.mjs "${comp:-none}" 40 "${helpers[@]}" 2>&1) || true
 if [[ -z "$missing" && "$gone" != *left* && "$gone" == *gone* ]]; then echo "ok - helpers-deleted"
 else echo "not ok - helpers-deleted:${missing:+ no handle for$missing;} $(echo "$gone" | grep -v '^gone' | tr '\n' ' ')"; fail=1; fi
+# a router call to an actor that exists is collected in a pool inbox (made once, kept): its state there is dropped once
+# it is over, the one read by the router and the one whose router's caller went away alike (README, Deploy)
+if pc=$(node scripts/pool-calls.mjs 40 "$rh" "$gh" 2>&1) && [[ -n "$rh" && -n "$gh" ]]; then echo "ok - pool-calls-dropped"
+else echo "not ok - pool-calls-dropped: $(echo "$pc" | tr '\n' ' ')"; fail=1; fi
 # a function's triggerAt, from a function in a worker agent, is a Golem scheduled invocation (ticket 14): it runs at its
 # time after its caller's agent is deleted, once, with its key; a run that crashes is carried on to its end
 ta=$(node scripts/trigger-at.mjs "$run" "${comp:-none}" 2>&1) || fail=1
@@ -267,16 +271,23 @@ if echo "$oldmade" | grep -qx "made old agents for $run"; then
   echo "$oa"
 else echo "not ok - old-agents: $oldmade"; fail=1; fi
 # one run heard: a streaming function call (and one that receives, and one an actor forwards) cut off mid-stream, its
-# worker or actor crashed or interrupted and resumed, is heard as one run: each element once, then its end (Golem
-# recovers an agent by replaying its oplog, so the call goes on and never runs again)
+# worker or the actor interrupted while it computes and resumed (each cut proven by its oplog), is heard as one run:
+# each element once, then its end (Golem recovers an agent by replaying its oplog, so the call goes on and never runs
+# again; a simulated crash is not used: it leaves no evidence that it ended anything)
 node scripts/rerun-once.mjs "$run" || fail=1
-# a deploy through `npm run deploy` (scripts/deploy.mjs) leaves no request waiting for a load after it: a request every
-# 200 ms through the router, to one of eight actors of either component, throughout the deploy, each answered, none
-# later than 5 s after it returns (Golem itself can hold requests while it compiles or loads, up to 31 s measured: see
-# README, Deploy), where a request held for the load after the switch waits 30 s to minutes (deploy-answers-by-its-end);
-# and the
-# first requests after it, to each component, answer within 60 s (deploy-loads; last, as it deploys a new revision)
+# a deploy through `npm run deploy` (scripts/deploy.mjs): every request answered; each request through the router during
+# it received within 3 s, or later only as Golem's server log proves Golem's creation of its router agent took that long
+# (deploy-router-within-golem-hold), and answered within Shem's own bound from there (deploy-router-shem-strict); every
+# changed revision loaded before its deployment became current (deploy-loaded-before-current); none held after it returns (deploy-nothing-held-after);
+# invocations of existing agents never held (deploy-existing-unheld); the first requests after it, to each component,
+# answered within 60 s (deploy-loads); and a deploy that fails, is signalled, or cannot delete its mover switches
+# forward first, within its bounds (last, as it deploys new revisions; see README, Deploy)
 node scripts/deploy-check.mjs || fail=1
+# a router never moves an actor ahead of its component's current deployment, and only a router of that deployment moves
+# one: one made on the newer deployment's revision while the earlier is current, and one of the earlier deployment that
+# reads the newer as current, each leave their actor where it is and serve it (the two latest deployments, which
+# deploy-check has just made, switched between through Golem's REST API; left on the newer)
+node scripts/move-guard.mjs "$run" || fail=1
 # (it must find agents the run is known to have made and left: a counter here, a relay in the other component)
 if sw=$(node scripts/run-agents.mjs sweep "$D/golem-temp/agents-before.json" "shemgolem:effect-main/ShemCounter(\"arg:{\\\"start\\\":$run}\")" "shemgolem:effect-other/ShemRelay(\"arg:{\\\"run\\\":$run}\")"); then echo "ok - run-agents-deleted: ${sw#\# }"
 else echo "not ok - run-agents-deleted: ${sw#\# }"; fail=1; fi

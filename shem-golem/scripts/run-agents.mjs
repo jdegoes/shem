@@ -15,6 +15,9 @@
 // The agents are found without listing them through Golem: the local server keeps one oplog database per agent in
 // its data directory (kv-store/durable-oplog-<hash>.db), keyed by the agent's full id, `<component id>:<name>`. Only
 // this app's components (shemgolem:effect-main and shemgolem:effect-other) are looked at.
+// The router component's pool of inbox agents (`Shem…Inbox("pool-1-<n>")`, at most 16 of each inbox type: INBOX_POOL in
+// src/shem-golem.ts) is kept: it is made once and reused by every call, so it is not swept, only counted, and a sweep
+// that finds more of them than the pool holds fails.
 // SHEM_GOLEM_DATA: the server's data directory (by default macOS's, ~/Library/Application Support/golem).
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -72,7 +75,8 @@ if (mode === "snapshot") {
   process.exit(0)
 }
 if (!existsSync(file)) fail(`${file} does not exist: no snapshot of the agents before the run`)
-const before = new Set(JSON.parse(readFileSync(file, "utf8")))
+const pooled = (id) => /:Shem[A-Za-z]*Inbox\("pool-1-\d+"\)$/.test(id)
+const before = new Set([...JSON.parse(readFileSync(file, "utf8")), ...[...agents()].filter(pooled)])
 const del = async (id) => {
   const c = id.slice(0, id.indexOf(":")), name = id.slice(id.indexOf(":") + 1)
   const r = await fetch(`${api}/v1/components/${c}/workers/${encodeURIComponent(name)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) })
@@ -98,5 +102,10 @@ for (let look = 1; look <= 5; look++) {
   await new Promise((r) => setTimeout(r, 10_000))
 }
 const left = [...agents()].filter((id) => !before.has(id))
-console.log(`# agents the run made: ${made.length} found${expected.length > 0 ? ` (${expected.length} named among them)` : ""}, deleted: ${deleted}; left: ${left.length}${left.length ? ` (${left.slice(0, 5).map((id) => id.slice(id.indexOf(":") + 1)).join(", ")})` : ""}${failed.length ? `; not deleted: ${failed.slice(0, 5).join(", ")}` : ""}`)
+const pool = [...agents()].filter(pooled)
+const byType = new Map()
+for (const id of pool) { const t = id.replace(/\("pool.*$/, ""); byType.set(t, (byType.get(t) ?? 0) + 1) }
+const over = [...byType].filter(([, n]) => n > 16)
+if (over.length > 0) { console.log(`# more pool inboxes than the pool holds: ${over.map(([t, n]) => `${t.slice(t.indexOf(":") + 1)} ${n}`).join(", ")}`); process.exit(1) }
+console.log(`# agents the run made: ${made.length} found${expected.length > 0 ? ` (${expected.length} named among them)` : ""}, deleted: ${deleted}; left: ${left.length}${left.length ? ` (${left.slice(0, 5).map((id) => id.slice(id.indexOf(":") + 1)).join(", ")})` : ""}${failed.length ? `; not deleted: ${failed.slice(0, 5).join(", ")}` : ""}; kept: ${pool.length} pool inboxes`)
 process.exit(left.length === 0 ? 0 : 1)

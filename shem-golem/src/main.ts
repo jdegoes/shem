@@ -3,6 +3,7 @@ import { Model } from "shem"
 import { budget, cleanupFromEnv, host } from "./shem-golem.js"
 import { charge, clientApi, fnHang, paced, pacedIn, gateCheck, gateShow, hrTotal, keyOf, plan, price, stamp, TriggerLog, upper, whoAmI, whoHears } from "./app.js"
 import { mainActors } from "./actors.js"
+import "./deploy-probe.js" // deploy-check's measure of Golem's agent creation (scripts/deploy-check.mjs)
 import { OTick } from "../other/src/otick.js"
 import { Poker } from "../other/src/poker.js"
 import { Relay } from "../other/src/relay.js"

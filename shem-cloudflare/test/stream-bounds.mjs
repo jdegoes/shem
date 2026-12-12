@@ -7,7 +7,9 @@
 // is given every element, each once; one away past 15 minutes (past the longest a caller keeps reconnecting) is let go,
 // and the run goes on to its end. (A run held every element it had answered until it ended: an endless stream grew
 // without bound. Then it held up to one element past 8,000,000 characters: it checked for room before an element, not
-// with it.) An actor's object, whose turns cannot wait, is checked in `actor-stream-bounds.mjs`.
+// with it. And a run waiting for room for a long element after a few short ones, fewer than the caller acknowledges at
+// a time, waited for ever with its caller attached: now it asks the caller to acknowledge, `{"ack": true}`, audit 5.)
+// An actor's object, whose turns wait for room too, is checked in `actor-stream-bounds.mjs` and `actor-backpressure.mjs`.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
@@ -18,7 +20,7 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 
 const source = `
-import { Effect, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method, Timer } from "shem"
 import { host } from "./shem-cloudflare.js"
@@ -35,6 +37,12 @@ const many = Fn.implement(Many)(({ id, count, size, every, first }) => Ch.suspen
     return count
   })(), (e) => e)
 }))
+// (an element of each size in \`sizes\`, in order, then how many)
+const Sized = Fn.define("sizedsb", { argument: { sizes: Schema.Array(Schema.Number) }, emits: Schema.String, result: Schema.Number })
+const sized = Fn.implement(Sized)(({ sizes }) => Ch.suspend(() => Ch.fromAsyncIterable((async function* () {
+  for (const [i, size] of sizes.entries()) yield String(i).padStart(8, "0") + "x".repeat(Math.max(0, size - 8))
+  return sizes.length
+})(), (e) => e)))
 // (an actor's stream: one element a turn, each after a timer of 0 ms, \`to\` of them, then its end)
 const Ticker = Actor.define("tickersb", { make: { n: Schema.String }, methods: {
   ticks: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String } } })
@@ -52,7 +60,7 @@ const ticker = Actor.implement(Ticker)({
     })
   }
 })
-const hosted = host({ actors: [ticker], functions: many })
+const hosted = host({ actors: [ticker], functions: Layer.mergeAll(many, sized) })
 const objects = (globalThis.__objectsSb ??= new Map())
 const handles = (globalThis.__handlesSb ??= new Map())
 const refused = (globalThis.__refusedSb ??= new Map())
@@ -112,9 +120,16 @@ const report = (name, e) => {
   else { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// (the whole answer, its body too, within `ms`, or a failure: a body that hangs fails its check, never the run)
 const post = async (path, body = "", ms = 10000) => {
-  const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
-  return { status: r.status, text: await r.text() }
+  let timer
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no whole answer to ${path} in ${ms / 1000} s`)), ms) })
+  const answer = (async () => {
+    const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
+    return { status: r.status, text: await r.text() }
+  })()
+  answer.catch(() => {})
+  try { return await Promise.race([answer, late]) } finally { clearTimeout(timer) }
 }
 /** The most `probe` reports while `work` runs, polled every `ms`. */
 const peakWhile = async (work, probe, ms = 25) => {
@@ -180,6 +195,14 @@ try {
       assert.equal(lines.length, 4)
       lines.slice(0, 3).forEach((l, i) => assert.equal(JSON.parse(l).element.slice(0, 8), String(i).padStart(8, "0"), `element ${i}`))
       assert.equal(lines[3], '{"result":3}')
+    }],
+    ["SB-CF6 a run waiting for room for a long element after two short ones, fewer than its connected caller acknowledges at a time (two of 300,000 characters held, then one of 7,800,000): it asks the caller to acknowledge, and goes on to its end", async () => {
+      const sizes = [300_000, 300_000, 7_800_000, 10]
+      const got = await post("/fn/sizedsb", JSON.stringify({ sizes }), 30000)
+      assert.equal(got.status, 200, got.text.slice(-200))
+      const lines = got.text.trim().split("\n").map((l) => JSON.parse(l))
+      assert.deepEqual(lines.slice(0, -1).map((l) => [l.element.slice(0, 8), l.element.length]), sizes.map((size, i) => [String(i).padStart(8, "0"), size]))
+      assert.deepEqual(lines.at(-1), { result: sizes.length })
     }]
   ]
   await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))

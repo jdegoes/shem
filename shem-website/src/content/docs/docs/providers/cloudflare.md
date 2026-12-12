@@ -177,7 +177,12 @@ elements, each once, then that run's end; or, where the run it had
 elements from was lost and the call ran again (a run again need not
 yield the same elements; a model's stream does not), it hears
 interruption, and the call is interrupted, so the later run stops at
-once and no run goes on unheard. The caller of an actor's
+once and no run goes on unheard. The Worker sends that interruption,
+and a caller's going away, again until the object takes it, however
+long it refuses; the object takes it by applying it or, if the storage
+refuses that write, by keeping it in a small write of its own, applied
+as the call would next run or from its alarm, after an eviction too. So
+this holds with or without the `enable_request_signal` flag. The caller of an actor's
 method whose object is evicted mid-call hears the invocation's real end
 too: the actor, restored from its snapshot, goes on with it, and the
 caller is given the elements it answered meanwhile, so it hears the one
@@ -190,11 +195,15 @@ call ends, and a caller that reconnects acknowledges again what it
 already had, so no run waits on a lost one. What is held for a caller
 is at most 10,000 elements and at most 8,000,000 characters of their
 JSON, except that one element is always held, so one longer than that
-is held alone. A function call's run that would hold more waits for the
-caller to come back and acknowledge some, as a stream on memory waits
-for its consumer. An actor's turns cannot wait: a turn that would keep
-more lets the caller go, and the caller, if it comes back having missed
-elements, hears interruption. A caller is let go, too, once it has been
+is held alone. A function call's run, or an actor's turn, that would
+hold more waits for the caller to acknowledge some, as a stream on
+memory waits for its consumer: the object asks the caller to, and the
+caller, attached or back from a cut, is given every element, in order.
+An actor's turn waits before it is applied, and is applied whole: a
+request from outside waits on its request; a turn begun in the object
+(its timers, its outbox, a trigger) is held and tried again as room
+comes. A turn waiting for a caller that is away marks it away, so it is
+let go as below. A caller is let go once it has been
 away 15 minutes, past the longest it keeps reconnecting, counted from
 when its object first found it away (kept in storage, so an eviction
 does not restart it); an actor's object checks from its alarm too, so

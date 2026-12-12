@@ -58,12 +58,22 @@ await check("trigger-at-kept", async () => {
   if (!es[0].agent.startsWith("ShemFunction(") || es[0].agent === caller) throw new Error(`ran in ${es[0].agent}, its caller's agent ${caller}`)
 })
 
-// a run that crashes is carried on (Golem recovers its worker), to its end, with its key, once
+/** How many agents the server has stopped to restart them (its /metrics, server-wide): a simulated crash that lands
+ *  adds one; one Golem ignores (it does so for an idle agent) adds none. The agent's oplog records neither. */
+const restarts = async () => {
+  const m = await (await fetch(`${api}/metrics`, { signal: AbortSignal.timeout(10_000) })).text()
+  return Number(/^golem_agent_resource_release_seconds_count\{cause="restart",origin="accepted_stop",outcome="released",stage="primary_execution_stopped"\} (\d+)/m.exec(m)?.[1] ?? 0)
+}
+
+// a run that crashes is carried on (Golem recovers its worker), to its end, with its key, once; the crash lands while
+// the run waits (4 s) inside its invocation, and is seen to have stopped an agent (the server's restart count)
 await check("trigger-at-crash", async () => {
   await plan("b", 2, 500, 4000)
   await until("it did not start", 20000, async () => log("b").length > 0)
   const [first] = log("b")
+  const before = await restarts()
   execFileSync("golem", ["agent", "simulate-crash", "-L", first.agent], { encoding: "utf8" })
+  await until("the crash stopped no agent (the server's restart count did not move)", 5000, async () => (await restarts()) > before)
   await until("it did not end after a crash", 30000, async () => log("b").some((e) => e.done))
   await sleep(3000)
   const es = log("b")

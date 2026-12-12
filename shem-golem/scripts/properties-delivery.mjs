@@ -9,9 +9,13 @@
 //   C=<scratch>/golem-copy; rsync -a --exclude golem-temp --exclude other ./ $C/; cd $C
 //   rm -f "$C"/src/host*-types.ts "$C"/src/app.ts "$C"/package-lock.json
 //   # package.json: "shem": "file:<abs>/code/shem", and the cards script's esbuild path made absolute
+//   # src/delivery-defs.ts: delivery.ts's makeDefinitions (verbatim, exported)
 //   # src/ordering.ts: `import { Schema } from "effect"; import { Actor, Call, Method, Mode, Timer } from "shem"`, then
-//   #   delivery.ts's makeDefinitions (verbatim), then
-//   #   export const orderingActors = [d.recv, d.send, d.backRecv, d.backer] where d = makeDefinitions(Schema, Actor, Call, Method, Mode, Timer)
+//   #   export const orderingActors = [d.recv, d.send, d.backRecv, d.backer] where d = makeDefinitions(Schema, Actor, Call, Method, Mode, Timer),
+//   #   with Actor and Method given as wrappers whose `implement` makes every handler (its `methods`' functions and its
+//   #   `on` handlers) first spin a million loop steps (about 0.4 s), changing nothing but a global it writes the
+//   #   result to (without one the bundler drops the loop): each turn is then a Golem invocation long enough for the
+//   #   restart part's crash or interrupt to land in (see restarts)
 //   # src/actors.ts: export { orderingActors as mainActors } from "./ordering.js"
 //   # src/main.ts:   (host as any)({ actors: mainActors, http: "/shem" })   (the definitions are untyped)
 //   # scripts/cards.ts: cards([{ component: "shemgolem108:effect-main", actors: mainActors }])
@@ -20,6 +24,8 @@
 //   rm -rf "$C/node_modules/shem" && npm install && golem build --force-build -Y && golem deploy -Y -L
 //
 // then run (from anywhere): SHEM_GOLEM_ORDERING_APP=$C/golem.yaml node scripts/properties-delivery.mjs
+// (on another server: SHEM_GOLEM_ORDERING_ENV, the CLI's environment flags, default -L, and SHEM_GOLEM_API_URL and
+// SHEM_GOLEM_API_TOKEN, its REST API, default the local server's)
 //
 // What it checks, per (sender, receiver) pair, by delivery.ts's rules, in any order:
 //
@@ -31,9 +37,16 @@
 // - callee: `ordback.ask` makes `ordcallee.back` send its caller triggered requests, requests and elements in the
 //   turns its plan lists, then a reply or a failure; the caller's log must hold each of those once;
 // - restart (properties-restarts.mjs, or SHEM_GOLEM_ORDERING_PART=restart): the same two, with the sender, the
-//   receiver, the callee or the caller agent crashed (`golem agent simulate-crash`) or interrupted and resumed
-//   (`golem agent interrupt`/`resume`) mid-run; then a send may apply more than once (decision 286), never not at all
-//   (duplicates are printed as `# note`).
+//   receiver, the callee or the caller agent crashed or interrupted and resumed mid-run, in one of its turns; then a
+//   send may apply more than once (decision 286), never not at all (duplicates are printed as `# note`). Golem ignores
+//   a crash or an interrupt of an agent with no invocation running ("Attempted interrupting worker which is idle", in
+//   its log; nothing in the oplog), so each restart is made only once the agent is seen running a turn, through the
+//   REST API (`interrupt`, with `recovery-immediately` for a crash), and is proven to have landed: an interrupt by an
+//   `Interrupted` entry in the agent's oplog from then on, a crash by the server's restart count (its /metrics:
+//   `golem_agent_resource_release_seconds_count{cause="restart",...}`) rising within 5 s (the restarts of all cases
+//   are made one at a time, so each rise is one case's). One that does not land (its turn ended first) is made again
+//   at the agent's next turn, until the case's work is done; a case whose restart never landed fails (run again, as
+//   every failing case is).
 //
 // Generation (decision 289): each part's dimensions list their shapes; rows cover every pair of shapes of every two
 // dimensions (greedy pairwise, as shapes.ts), randomness only picks a representative (a tail of further sends, the
@@ -76,9 +89,10 @@ class Coverage extends CoreCoverage { constructor(suite, dims) { super(suite, di
 
 const base = Date.now()
 let calls = 0
+const where = (process.env.SHEM_GOLEM_ORDERING_ENV ?? "-L").split(" ").filter(Boolean)
 const cli = (args, timeout = 120000) => new Promise((resolve) => {
   const t0 = Date.now()
-  execFile("golem", [...args.slice(0, 2), "-A", app, "-L", ...args.slice(2)], { encoding: "utf8", timeout }, (err, stdout, stderr) => {
+  execFile("golem", [...args.slice(0, 2), "-A", app, ...where, ...args.slice(2)], { encoding: "utf8", timeout }, (err, stdout, stderr) => {
     const out = `${stdout ?? ""}${err ? stderr ?? "" : ""}`.trim()
     resolve({ ok: !err, text: out.split("\n").pop() ?? "", all: out, ms: Date.now() - t0 })
   })
@@ -117,19 +131,71 @@ const show = (x) => JSON.stringify(x)
 // ---------------------------------------------------------------- restarts
 
 const RESTARTS = ["none", "crash receiver", "crash sender", "interrupt receiver", "interrupt sender"]
-/** Crash or interrupt-and-resume one agent after a delay (a representative); what the CLI answered. */
-const restart = async (how, receiver, sender) => {
-  if (how === "none") return []
-  await sleep(Math.floor(r() * 1200))
-  const id = how.endsWith("receiver") ? receiver : sender
-  // (`at`: when the crash or the interrupt was done, to tell whether it landed while the case ran)
-  if (how.startsWith("crash")) { const x = await cli(["agent", "simulate-crash", id]); const at = Date.now(); return Object.assign([`simulate-crash ${id}: ${x.ok ? "ok" : x.all.slice(-200)}`], { when: at }) }
-  const a = await cli(["agent", "interrupt", id])
-  const at = Date.now()
-  await sleep(200 + Math.floor(r() * 800))
-  const b = await cli(["agent", "resume", id])
-  return Object.assign([`interrupt ${id}: ${a.ok ? "ok" : a.all.slice(-200)}`, `resume: ${b.ok ? "ok" : b.all.slice(-200)}`], { when: at })
+const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const auth = { authorization: `Bearer ${process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }
+const componentName = /^\s{2}(\S+:effect-main):/m.exec(manifest)?.[1]
+let componentId
+const workers = async (agent, rest = "", o = {}) => {
+  componentId ??= await new Promise((resolve) => execFile("golem", ["component", "get", "-A", app, ...where, componentName, "--format", "json"], { encoding: "utf8" },
+    (err, out) => resolve(err ? undefined : JSON.parse(out.slice(out.indexOf("{"))).componentId)))
+  return await fetch(`${api}/v1/components/${componentId}/workers/${encodeURIComponent(agent)}${rest}`, { ...o, headers: auth, signal: AbortSignal.timeout(10_000) })
 }
+const statusOf = async (agent) => { const m = await workers(agent).catch(() => undefined); return m?.status === 200 ? (await m.json()).status : undefined }
+/** The server's restart count (agents stopped to be restarted: a crash that landed). */
+const restartCount = async () => {
+  const m = await (await fetch(`${api}/metrics`, { signal: AbortSignal.timeout(10_000) })).text()
+  return Number(/^golem_agent_resource_release_seconds_count\{cause="restart",origin="accepted_stop",outcome="released",stage="primary_execution_stopped"\} (\d+)/m.exec(m)?.[1] ?? 0)
+}
+/** Whether the agent's oplog holds an `Interrupted` entry at or after `since` (this machine's clock, the server's). */
+const interruptedSince = async (agent, since) => {
+  for (let from = 1; ;) {
+    const r = await workers(agent, `/oplog?count=200&from=${from}`).catch(() => undefined)
+    if (r?.status !== 200) return false
+    const j = await r.json()
+    if (j.entries.some((e) => e.entry.type === "Interrupted" && Date.parse(e.entry.timestamp) >= since)) return true
+    if (!j.next || j.entries.length === 0) return false
+    from = j.next.nextOplogIndex
+  }
+}
+// (restarts are made one at a time, across the cases running at once: a rise in the server's count is then this one's)
+let lane = Promise.resolve()
+const oneAtATime = (f) => { const p = lane.then(f); lane = p.catch(() => {}); return p }
+/** Crash or interrupt-and-resume one agent in one of its turns (see the top): it is watched (every 20 ms) until it
+ *  runs an invocation, then the restart is made and its landing checked, again at a later turn if it did not land,
+ *  until `done()`. What was done; `landed` (when, this clock) once one landed. */
+const restart = async (how, receiver, sender, done) => {
+  if (how === "none") return { lines: [] }
+  const id = how.endsWith("receiver") ? receiver : sender
+  const crash = how.startsWith("crash")
+  const lines = []
+  for (let attempts = 0; !done();) {
+    if ((await statusOf(id)) !== "Running") { await sleep(20); continue }
+    const got = await oneAtATime(async () => {
+      const before = crash ? await restartCount() : 0
+      const at = Date.now()
+      const res = await workers(id, `/interrupt${crash ? "?recovery-immediately=true" : ""}`, { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
+      const said = res.status === 200 ? "ok" : `${res.status} ${(await res.text()).slice(0, 200)}`
+      attempts++
+      if (crash) {
+        for (const until = Date.now() + 5000; Date.now() < until; await sleep(100)) if ((await restartCount()) > before) return { at, said }
+        return { said }
+      }
+      const landed = await interruptedSince(id, at - 50)
+      await sleep(200 + Math.floor(r() * 800))
+      const back = await workers(id, "/resume", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
+      const resumed = back.status === 200 ? "resumed" : `resume ${back.status} ${(await back.text()).slice(0, 160)}`
+      return landed ? { at, said: `${said}, ${resumed}` } : { said: `${said}, ${resumed}` }
+    })
+    if (got.at !== undefined) {
+      lines.push(`${crash ? "crash" : "interrupt"} ${id} landed on attempt ${attempts} (${crash ? "the server's restart count rose" : "an Interrupted oplog entry"}): ${got.said}`)
+      return { lines, landed: got.at }
+    }
+    lines.push(`${crash ? "crash" : "interrupt"} ${id} attempt ${attempts} did not land (${got.said})`)
+  }
+  lines.push(`${how}: never landed (${id} was not seen running a turn that a restart landed in before the case's work was done)`)
+  return { lines }
+}
+const unlanded = (c, x) => c.restart !== "none" && x.restart.landed === undefined ? `the restart never landed: ${x.restart.lines.join("; ")}` : undefined
 
 // ---------------------------------------------------------------- main: the handler sender and Effect code to one receiver
 
@@ -144,7 +210,8 @@ const runMain = async (c) => {
   // (both agents exist before the case starts, so a restart finds them)
   await Promise.all([ask(Send, rid, "report"), ask(Recv, rid, "log")])
   const go = invoke("ordsend", key, "go", JSON.stringify({ plan: c.plan }))
-  const restarted = restart(c.restart, agentId("ordrecv", key), agentId("ordsend", key))
+  let done = false
+  const restarted = restart(c.restart, agentId("ordrecv", key), agentId("ordsend", key), () => done)
   const fx = [], troubles = []
   for (const [seq, kind] of c.fx.entries()) {
     const issued = Date.now()
@@ -158,8 +225,6 @@ const runMain = async (c) => {
   }
   const goOut = await go
   const goEnd = Date.now()
-  const restartOut = await restarted
-  if (restartOut.when !== undefined) { restartsDone++; if (restartOut.when < goEnd) restartsMidRun++ }
   const want = c.plan.flat().length
   let hosted = [], log = []
   for (const t0 = Date.now(); Date.now() - t0 < 90000;) {
@@ -167,6 +232,9 @@ const runMain = async (c) => {
     if (Array.isArray(hosted) && hosted.length > 0 && Array.isArray(log) && log.filter((l) => l.startsWith("fx:")).length >= c.fx.length && log.filter((l) => l.startsWith("snd:")).length >= want) break
     await sleep(300)
   }
+  done = true
+  const restartOut = await restarted
+  if (restartOut.landed !== undefined) { restartsDone++; if (restartOut.landed < goEnd) restartsMidRun++ }
   await sleep(1500)   // (a little longer: a send applied twice shows)
   hosted = await ask(Send, rid, "report"); log = await ask(Recv, rid, "log")
   if (!Array.isArray(hosted)) { troubles.push(`report: ${hosted.error}`); hosted = [] }
@@ -179,6 +247,8 @@ const runMain = async (c) => {
 /** delivery.ts's judge, plus the count the plan makes (memory's: every planned send, timers' at their end). */
 const judge = (c, run, atLeastOnce) => {
   const t = run.troubles.length > 0 ? `; troubles: ${run.troubles.join("; ")}` : ""
+  const missed = unlanded(c, run)
+  if (missed) return missed
   if (typeof run.report === "string") return `the handler sender: ${run.report}${t}`
   const rep = run.report
   const planned = c.plan.flat().length
@@ -212,7 +282,7 @@ const judge = (c, run, atLeastOnce) => {
 }
 const duplicates = (log) => log.filter((l, i) => log.indexOf(l) !== i)
 const showMain = (c) => `turns ${c.plan.map((s) => `[${s.join(" ")}]`).join(" ")}; Effect code: ${c.fx.join(", ") || "nothing"}; restart: ${c.restart}\n    as JSON: ${JSON.stringify(c)}`
-const showMainRun = (x) => `run ${x.rid}: go answered (${x.goMs} ms) ${x.go}\n      restart: ${x.restart.join("; ") || "none"}\n      receiver's log: ${show(x.log)}\n      sender's report: ${show(x.report)}${x.troubles.length ? `\n      troubles: ${x.troubles.join("; ")}` : ""}`
+const showMainRun = (x) => `run ${x.rid}: go answered (${x.goMs} ms) ${x.go}\n      restart: ${x.restart.lines.join("; ") || "none"}\n      receiver's log: ${show(x.log)}\n      sender's report: ${show(x.report)}${x.troubles.length ? `\n      troubles: ${x.troubles.join("; ")}` : ""}`
 const mainCase = (row, restartShape) => {
   const a = row["first handler send"], b = row["second handler send"]
   const tail = Array.from({ length: Math.floor(r() * 3) }, () => [pick(HKINDS), ...(r() < 0.4 ? [pick(HKINDS)] : [])])
@@ -238,14 +308,17 @@ const runBack = async (c) => {
   await ask(Back, rid, "log")
   const started = invoke("ordback", key, "ask", JSON.stringify({ plan: c.plan, end: c.end }))
   const how = c.restart.replace("callee", "receiver").replace("caller", "sender")
-  const restarted = restart(how, agentId("ordcallee", key), agentId("ordback", key))
-  const a = await started, rs = await restarted
+  let done = false
+  const restarted = restart(how, agentId("ordcallee", key), agentId("ordback", key), () => done)
+  const a = await started
   let log = []
   for (const t0 = Date.now(); Date.now() - t0 < 90000;) {
     log = await ask(Back, rid, "log")
     if (Array.isArray(log) && log.some((l) => l.startsWith("end:"))) break
     await sleep(300)
   }
+  done = true
+  const rs = await restarted
   await sleep(1500)
   log = await ask(Back, rid, "log")
   return { rid, ask: a.text, restart: rs, log: Array.isArray(log) ? log : [`(no log: ${log.error})`] }
@@ -258,7 +331,7 @@ const backCase = (row) => {
   return { plan, end: row["end"], restart: row["restart"] ?? "none" }
 }
 const showBack = (c) => `the callee's turns ${c.plan.map((t) => `[${t.join(" ")}]`).join(" ")}, then a ${c.end}; restart: ${c.restart}\n    as JSON: ${JSON.stringify(c)}`
-const showBackRun = (x) => `run ${x.rid}: ask answered ${x.ask}\n      restart: ${x.restart.join("; ") || "none"}\n      caller's log: ${show(x.log)}`
+const showBackRun = (x) => `run ${x.rid}: ask answered ${x.ask}\n      restart: ${x.restart.lines.join("; ") || "none"}\n      caller's log: ${show(x.log)}`
 
 // ---------------------------------------------------------------- the passes
 
@@ -323,7 +396,7 @@ if (parts.includes("restart")) {
     new Coverage("golem delivery across a restart", rDims), pairwise(rDims), (row) => mainCase(row), runMain, (c, x) => judge(c, x, true), showMain, showMainRun, (x) => duplicates(x.log))
   const rbDims = [...backDims, dimension("restart", CRESTARTS.slice(1))]
   await pass("Golem callee to caller across a crash or an interrupt (callee or caller agent): triggers, requests, elements and the end each at least once",
-    new Coverage("golem callee to caller across a restart", rbDims), pairwise(rbDims), backCase, runBack, (c, x) => judgeBack(c, x.log, true), showBack, showBackRun, (x) => duplicates(x.log))
+    new Coverage("golem callee to caller across a restart", rbDims), pairwise(rbDims), backCase, runBack, (c, x) => unlanded(c, x) ?? judgeBack(c, x.log, true), showBack, showBackRun, (x) => duplicates(x.log))
 }
 if (restartsDone > 0) console.log(`# ${restartsMidRun} of ${restartsDone} handler-sender restarts landed before \`go\` answered (the rest after its end, while late sends and Effect code's may still be in flight)`)
 console.log(`# parts ${parts.join(",")} on ${app} (${domain}); ran in ${Math.round((Date.now() - started) / 1000)} s`)

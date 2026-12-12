@@ -181,12 +181,15 @@ const replayKey = (handle: string, n: number): string => `${replayPrefix(handle)
 /** What a caller attaching to a call or invocation is given first: its run (a function call's), and the elements it has
  *  answered and the caller has not acknowledged (those before, acknowledged, let go), each with its number; `holding`,
  *  what was answered between reading them and attaching the caller, given after them. */
-type Attached = { readonly run?: string; readonly replay: ReadonlyArray<{ readonly n: number; readonly value: unknown }>; readonly holding?: Holding }
-/** What waits on a call or invocation over a request: told each element (with its number) and its end. */
-type Waiter = { readonly element: (value: unknown, n?: number) => void; readonly end: (end: Wire) => void }
+// (`ask`: a run or turn waits for room for this caller: it is asked to acknowledge what it has had once given these)
+type Attached = { readonly run?: string; readonly replay: ReadonlyArray<{ readonly n: number; readonly value: unknown }>; readonly holding?: Holding; readonly ask?: boolean }
+/** What waits on a call or invocation over a request: told each element (with its number) and its end; `ask`ed to
+ *  acknowledge what it has had, by a run or turn waiting for room (the caller acknowledges only every `ACK_EVERY`
+ *  otherwise, and one waiting for fewer would wait for ever). */
+type Waiter = { readonly element: (value: unknown, n?: number) => void; readonly end: (end: Wire) => void; readonly ask?: () => void }
 /** A waiter that holds what it is told until its caller is attached (`answering`): registered in the same step that
  *  reads what was kept for the caller, so nothing answered after that read is lost (adversarial audit 4, finding 17). */
-type Holding = { readonly items: Array<{ readonly value: unknown; readonly n?: number | undefined }>; end?: Wire; readonly waiter: Waiter }
+type Holding = { readonly items: Array<{ readonly value: unknown; readonly n?: number | undefined }>; end?: Wire; asked?: boolean; readonly waiter: Waiter }
 /** A request answered with an error, so its caller (the Worker's port) reconnects, rather than an end: what keeping its
  *  attachment needed could not be stored. */
 class TryAgain extends Error {
@@ -199,15 +202,27 @@ const ACK_EVERY = 32
 const ACK_CHARS = 1_000_000
 /** The most unacknowledged elements held for a caller over a request (and at most `MAX_REPLAY_CHARS` characters of
  *  their JSON), except that an element is always held when none is (so one longer than `MAX_REPLAY_CHARS` is held
- *  alone). Only a caller cut off stops acknowledging (a connected one acknowledges every `ACK_EVERY`). A function call's
- *  run holds them in memory: one that would hold more waits, its next element not yet taken, until the caller
- *  acknowledges some, as a stream on memory waits for its consumer to pull. An actor's object keeps them in storage, and
- *  its turns cannot wait: a turn that would keep more lets the caller go (nothing more is kept for it, and what was kept
- *  is deleted). Either lets go of a caller away `END_HOLD`, past the longest a caller keeps reconnecting, so it can no
- *  longer come back: the run then holds nothing more for it and goes on. (Unbounded, an endless stream to a caller cut
- *  off grew until the object ran out of memory, or its storage grew without end.) */
+ *  alone). A connected caller acknowledges every `ACK_EVERY`, and at once when asked (`{"ack": true}`, sent it by an
+ *  object waiting for room). A function call's run holds them in memory: one that would hold more waits, its next
+ *  element not yet taken, until the caller acknowledges some, as a stream on memory waits for its consumer to pull. An
+ *  actor's object keeps them in storage, and its turn that would keep more waits too, before it is applied (the actor
+ *  goes back to its stored snapshot, and the wire is tried again once there is room, `ShemActor.deliver`): all of one
+ *  turn's elements are kept where none is. Either lets go of a caller away `END_HOLD`, past the longest a caller keeps
+ *  reconnecting, so it can no longer come back: nothing more is then held for it, and the run or the turn goes on.
+ *  (Unbounded, an endless stream to a caller cut off grew until the object ran out of memory, or its storage grew
+ *  without end. An actor's turn that would keep more once let its caller go, attached or not, and a caller whose
+ *  acknowledgements lagged, reconnecting, missed elements and heard interruption: audit 5, finding 6.) */
 const MAX_REPLAY = 10_000
 const MAX_REPLAY_CHARS = 8_000_000
+/** A turn refused because it would keep more for a caller than `MAX_REPLAY` or `MAX_REPLAY_CHARS` allow: its sender
+ *  holds it and sends it again (an outbox's numbered send, as one its receiver refused; a function call's answer and a
+ *  request from outside wait for room instead). */
+const NO_ROOM = "no room for a caller's elements"
+class NoRoom extends Error { constructor() { super(NO_ROOM) } }
+/** Whether `e` (here, or from another object's `fetch`) is a `NoRoom`. */
+const isNoRoom = (e: unknown): boolean => e instanceof Error && e.message.includes(NO_ROOM)
+/** What a turn waiting for room needs, by caller: its elements' count and characters. */
+type Need = ReadonlyArray<{ readonly handle: string; readonly count: number; readonly chars: number }>
 /** An acknowledgement from the Worker (`/ack`): see `ShemActor.ack`. */
 type Ack = { readonly handle: string; readonly n?: number; readonly run?: string; readonly end?: boolean }
 /** A function call's run's elements answered its caller over a request: `next`, how many so far; `items`, those numbered
@@ -273,9 +288,21 @@ const END_HOLD = 15 * 60_000
  *  (shem/src/shem/internal/local.ts), and deleted with the snapshot that applies it; a turn of it the storage refuses
  *  is retried from the alarm (`TRIGGER_RETRY` on), so its caller, answered once it is kept, never loses it. */
 const keptTriggerKey = (handle: string): string => `ktrig:${handle}`
+/** In an actor's or a function object: the interruption of a call or invocation its caller sent (a caller going away,
+ *  or one that heard interruption, `torn`) whose applying the storage refused, kept (a small write of its own) until it
+ *  is applied, so that no run of it goes on unheard: an actor's object applies it from its alarm (`retryStops`), a
+ *  function object forgets the call instead of running it, whenever it next would (`fnStart`: from its alarm, a
+ *  reconnect, or a restored caller asking again). Deleted with the write that applies it. (A stop refused was dropped
+ *  by the object, and the Worker gave up after 5 tries: without the request-signal flag the later run went on unheard,
+ *  audit 5, finding 7.) */
+const stopKey = (handle: string): string => `cstop:${handle}`
 /** How soon a kept trigger whose turn the storage refused is tried again (memory and SQLite retry such a turn every
  *  200 ms). */
 const TRIGGER_RETRY = 200
+/** How soon the alarm looks again at a kept trigger whose turn waits for room for a caller's elements (it is tried at
+ *  once as room may have come, `roomChanged`; the alarm is for an object evicted meanwhile), as a turn waiting for room
+ *  looks again every 5 s. */
+const ROOM_RETRY = 5_000
 /** A submitted invocation's answers go to a client address of this form. */
 const isReceipt = (to: Address): boolean => to.kind === "client" && to.id.startsWith("rcpt-")
 /** A record (any JSON value) as a stored wire-carrying value is (`storeWire`: in parts past a chunk); read back with
@@ -484,7 +511,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // (once per load: ends an earlier deploy kept unmarked are collected from the alarm, `scanEnds`)
       if (!this.scanChecked) { this.scanChecked = true; void this.checkScan().catch((e) => { this.scanChecked = false; console.error(e) }) }
       const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number; numbered?: boolean }
-      if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined); return new Response("ok") }
+      // (a turn without room for a caller's elements waits for it where its sender may wait, a function call's answer,
+      // `hold`; else it is refused, `NoRoom`, and its sender, an outbox, holds it and sends it again)
+      if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined, undefined, undefined, (body as { hold?: unknown }).hold === true); return new Response("ok") }
       if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle, body.numbered === true)
       if (url.pathname === "/fn") { await this.fnReceive(body.wire!, typeof body.seq === "number" ? body.seq : undefined); return new Response("ok") }
       // a function object's calls from the Worker's `/fn/<name>` routes (ticket 23): a call whose answers stream back to
@@ -559,7 +588,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             if (keys.length > 0 || purging) await this.commit(puts, keys)
           } else if (typeof a.n === "number") await this.ackBelow(a.handle, a.n)
         }
-      })
+      }).finally(() => this.roomChanged())
       if (purging) this.collectEndsAt(Date.now() + 1)
     }
     /** Whether any key is kept under `prefix`. */
@@ -620,10 +649,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const fcalls = await this.state.storage.list({ prefix: "fcall:", limit: 1 })
       const ftrigs = await this.state.storage.list({ prefix: "ftrig:", limit: 1 })
       if (fcalls.size > 0 || ftrigs.size > 0) return this.fnAlarm()
-      // (kept triggers tried again first; while any is refused, the alarm comes back for them)
+      // (kept interruptions applied first, and kept triggers tried again; while any is refused, the alarm comes back)
+      if ((await this.state.storage.list({ prefix: "cstop:", limit: 1 })).size > 0 && (await this.retryStops())) await this.alarmAtMost(Date.now() + TRIGGER_RETRY)
       if ((await this.state.storage.list({ prefix: "ktrig:", limit: 1 })).size > 0) {
         const left = await this.retryTriggers()
-        if (left) await this.alarmAtMost(Date.now() + TRIGGER_RETRY)
+        if (left !== false) await this.alarmAtMost(Date.now() + (left === "room" ? ROOM_RETRY : TRIGGER_RETRY))
       }
       this.alarming = true
       try {
@@ -808,11 +838,25 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (n !== undefined) {
         const parts = await this.getAll(Array.from({ length: n }, (_, i) => hostKey(i)))
         this.hostParts = n; this.legacyHost = false
-        return JSON.parse(parts.join("")) as HostSnapshot
+        this.committed = parts.join("")
+        return JSON.parse(this.committed) as HostSnapshot
       }
       const old = await this.state.storage.get<HostSnapshot>("host")
       this.hostParts = 0; this.legacyHost = old !== undefined
+      this.committed = old === undefined ? undefined : JSON.stringify(old)
       return old
+    }
+    /** The snapshot stored last, as JSON (read, or written by the last turn): what a turn waiting for room goes back to. */
+    private committed: string | undefined
+    /** The actor as stored last (`committed`), its turn under way undone: a turn waiting for room is applied later, as if
+     *  its wire came then. (None stored: the actor is loaded again by the next wire.) */
+    private rewind(name: string): void {
+      const [actor, ...rest] = name.split("/")
+      const impl = impls.get(actor!)
+      this.host = impl !== undefined && this.committed !== undefined
+        ? ActorHost.restore(impl as never, { actor: actor!, key: rest.join("/") } as never, this.transport, JSON.parse(this.committed) as HostSnapshot)
+        : undefined
+      this.outbox = []; this.timersSet = []
     }
     /** A stored wire-carrying value with its wire (read back from its parts, if it has them). */
     private async withWire<T extends WithWire>(key: string, value: StoredWire<T>): Promise<T> {
@@ -875,9 +919,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // applied, and not if it is refused, which fails the submission, ticket 15)
     // (`kept`: the key of a kept trigger this wire is, `ktrig:`: applied only while it is still kept, and deleted with the
     // snapshot that applies it, so a retry racing the first try applies it once)
-    private async deliver(name: string, wire: Wire, sent?: Sent, receipt?: { readonly handle: string; readonly method: string }, kept?: string): Promise<void> {
+    // (`wait`: a turn that would keep more for a caller than it may waits for room, and is then tried again; else it is
+    // refused, `NoRoom`, to a sender that holds it and sends it again: an outbox's sends, and the alarm's, never wait, so
+    // what goes after them (a caller's elements among them) is never held behind a turn waiting for that caller)
+    private async deliver(name: string, wire: Wire, sent?: Sent, receipt?: { readonly handle: string; readonly method: string }, kept?: string, wait = true): Promise<void> {
+      for (;;) {
+        const need = await this.deliverOnce(name, wire, sent, receipt, kept)
+        if (need === undefined) return
+        if (!wait) { this.roomAwaited = true; throw new NoRoom() }
+        await this.roomFor(need)
+      }
+    }
+    /** One try of `deliver`: the turn applied, or, where it would keep more for a caller than `MAX_REPLAY` or
+     *  `MAX_REPLAY_CHARS` allow (while some is kept for it, and it is not to be let go), undone before anything of it is
+     *  stored, with what it needs. */
+    private async deliverOnce(name: string, wire: Wire, sent?: Sent, receipt?: { readonly handle: string; readonly method: string }, kept?: string): Promise<Need | undefined> {
       this.named ??= name
-      const out = await this.serial(async (): Promise<ReadonlyArray<PendingSend | { readonly seq?: undefined; readonly to: Address; readonly wire: Wire }>> => {
+      const out = await this.serial(async (): Promise<ReadonlyArray<PendingSend | { readonly seq?: undefined; readonly to: Address; readonly wire: Wire }> | { readonly need: Need }> => {
         const keptStored = kept === undefined ? undefined : await this.state.storage.get<object>(kept)
         if (kept !== undefined && keptStored === undefined) return []   // (applied already)
         const keptKeys = kept === undefined || keptStored === undefined ? [] : [kept, ...partKeysOf(kept, keptStored)]
@@ -934,6 +992,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         if (caller !== undefined && isReceipt(caller)) this.outbox.push({ to: caller, wire: { t: "end", handle: (wire as { handle: string }).handle, exit: INTERRUPT, toCaller: true } })
         const sends = this.outbox, timers = this.timersSet
         this.outbox = []; this.timersSet = []
+        // (a turn that would keep more for a caller than it may waits for room: undone, before any of it is stored, and
+        // tried again once there is room; its sender meanwhile waits, or holds it and sends it again)
+        const need = await this.roomNeeded(sends)
+        if (need !== undefined) { this.rewind(name); return { need } }
         // (a write the storage refuses, anywhere from here to the snapshot: the actor goes back to what is stored, below)
         let seq: number, out: Array<PendingSend | { readonly seq?: undefined; readonly to: Address; readonly wire: Wire }>, snapshot: Array<string>
         let heard: ReadonlyArray<Heard> = []
@@ -956,7 +1018,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           storeName(entries, name)
           snapshot.forEach((c, i) => { entries[hostKey(i)] = c })
           const stale: Array<string> = [...(this.legacyHost ? ["host"] : []), ...Array.from({ length: Math.max(0, this.hostParts - snapshot.length) }, (_, i) => hostKey(snapshot.length + i)),
-            ...(oldApplied !== undefined ? [oldFrom!] : []), ...keptKeys]
+            ...(oldApplied !== undefined ? [oldFrom!] : []), ...keptKeys,
+            // (an interruption's turn: the stop kept for it, if any, `cstop:`)
+            ...(wire.t === "end" && !wire.toCaller ? [stopKey(wire.handle)] : [])]
           if (sent) entries[fromKey!] = sent.seq
           seq = (await this.state.storage.get<number>("outSeq")) ?? 0
           // (and to its function object: a call, the elements it sends the call, its interruption, kept until gone, so
@@ -992,10 +1056,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                 if (!attached && known === undefined) { entries[awayKey(h)] = keptAt; stamps.set(h, keptAt) }
                 if (attached && known !== undefined) { stale.push(awayKey(h)); stamps.set(h, null) }
                 const size = sizeOf(o.wire.value)
-                // (let go once away past `END_HOLD`, or where keeping this element would keep more than `MAX_REPLAY` or
-                // `MAX_REPLAY_CHARS`: a turn cannot wait for room. Nothing more is kept, and what was is deleted, a batch
-                // at a time, from the alarm, `purge`)
-                if ((away !== undefined && keptAt - away >= END_HOLD) || noRoomFor(c.held, c.chars, size)) {
+                // (let go once away past `END_HOLD`: nothing more is kept, and what was is deleted, a batch at a time,
+                // from the alarm, `purge`. A turn that would keep more than `MAX_REPLAY` or `MAX_REPLAY_CHARS` for a
+                // caller not to be let go waited for room before it was applied, `roomNeeded`)
+                if (away !== undefined && keptAt - away >= END_HOLD) {
                   for (const k of written.get(h) ?? []) delete entries[k]
                   written.delete(h)
                   if (c.check !== undefined) stale.push(releaseKey(c.check, h))
@@ -1069,16 +1133,101 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           throw e
         }
         this.hostParts = snapshot.length; this.legacyHost = false
+        this.committed = snapshot.join("")
         for (const [h, c] of counts) { if (c === undefined) this.elementCounts.delete(h); else this.elementCounts.set(h, c) }
         for (const [h, at] of stamps) this.awayStamps.set(h, at)
         if (purging) this.collectEndsAt(Date.now() + 1)
+        if (counts.size > 0) this.roomChanged()
         this.tell(heard)
         return out
       })
+      if ("need" in out) return out.need
       // sends leave in order (one wire's after the previous wire's), outside the lock;
       // not awaited here, or two actors answering each other would wait on each other
       // (one send that fails is logged; the sends after it still leave)
       this.flushing = this.flushing.then(() => this.sendAll(out))
+      return undefined
+    }
+    /** What a turn's `sends` need that its callers over a request do not have room for: for each caller some is kept for
+     *  (and not to be let go: attached, or away less than `END_HOLD`), whose elements kept with this turn's would be more
+     *  than `MAX_REPLAY` or `MAX_REPLAY_CHARS`, this turn's count and characters; none, if every one has room. (All of
+     *  one turn's elements are kept where none is: a turn is applied whole or not at all, and one larger than the bounds
+     *  still goes on.) */
+    private async roomNeeded(sends: ReadonlyArray<{ readonly to: Address; readonly wire: Wire }>): Promise<Need | undefined> {
+      const per = new Map<string, { count: number; chars: number }>()
+      for (const o of sends) {
+        if (o.to.kind !== "client" || isReceipt(o.to) || !reconnects(o.to.id) || o.wire.t !== "element") continue
+        const p = per.get(o.to.id) ?? { count: 0, chars: 0 }
+        p.count++; p.chars += sizeOf(o.wire.value)
+        per.set(o.to.id, p)
+      }
+      const need: Array<{ readonly handle: string; readonly count: number; readonly chars: number }> = []
+      for (const [handle, p] of per) if (!(await this.hasRoom(handle, p.count, p.chars))) need.push({ handle, ...p })
+      return need.length > 0 ? need : undefined
+    }
+    /** Whether the caller of `handle` has room for `count` more elements of `chars` characters, or is to be let go
+     *  (away `END_HOLD`), or none is kept for it. */
+    private async hasRoom(handle: string, count: number, chars: number): Promise<boolean> {
+      const c = await this.readCount(handle)
+      if (c === undefined || c.off || c.held === 0 || (c.held + count <= MAX_REPLAY && c.chars + chars <= MAX_REPLAY_CHARS)) return true
+      if (this.waiters.has(handle)) return false
+      const since = await this.awayStamp(handle)
+      return since !== undefined && Date.now() - since >= END_HOLD
+    }
+    /** Turns waiting for room, woken as it may have come (`roomChanged`); and whether a numbered send of this object's
+     *  to itself was refused for room (then sent again from the alarm at once, once room may have come). */
+    private roomWake: Array<() => void> = []
+    private roomAwaited = false
+    /** What is kept for callers changed (acknowledged, let go, an invocation ended): turns waiting for room look again. */
+    private roomChanged(): void {
+      const w = this.roomWake
+      this.roomWake = []
+      for (const f of w) f()
+      if (this.roomAwaited && this.retryAt !== undefined) {
+        this.roomAwaited = false
+        this.retryAt = Date.now()
+        if (!this.alarming) this.armAtMost(Date.now() + 1)
+      }
+      if (this.triggersAwaitRoom) { this.triggersAwaitRoom = false; this.retryTriggersSoon() }
+    }
+    /** Wait until every caller a turn needs room for has it (`hasRoom`): woken as acknowledgements come or a caller is let
+     *  go, and looking again every 5 s besides. A caller attached is asked to acknowledge what it has had (it otherwise
+     *  does every `ACK_EVERY` elements, and a turn waiting for room for fewer would wait for ever). A caller away is
+     *  marked away from when it is first found so (`awayKey`, kept, so an eviction does not restart it), and let go, by
+     *  the turn tried again, once it has been away `END_HOLD`, as the alarm's check lets a caller go. */
+    private async roomFor(need: Need): Promise<void> {
+      for (const n of need) this.awaitingRoom.set(n.handle, (this.awaitingRoom.get(n.handle) ?? 0) + 1)
+      try {
+        for (;;) {
+          let room = true
+          for (const n of need) {
+            if (await this.hasRoom(n.handle, n.count, n.chars)) continue
+            room = false
+            const w = this.waiters.get(n.handle)
+            if (w !== undefined) w.ask?.()
+            else await this.markAway(n.handle).catch((e) => { console.error(e) })
+          }
+          if (room) return
+          await new Promise<void>((resume) => { this.roomWake.push(resume); setTimeout(resume, 5_000) })
+        }
+      } finally {
+        for (const n of need) { const k = (this.awaitingRoom.get(n.handle) ?? 1) - 1; if (k > 0) this.awaitingRoom.set(n.handle, k); else this.awaitingRoom.delete(n.handle) }
+      }
+    }
+    /** By caller: how many turns wait for room for it (`roomFor`); a caller reconnecting is asked at once to acknowledge
+     *  what it is given. */
+    private readonly awaitingRoom = new Map<string, number>()
+    /** The caller of invocation `handle` found away now, the first time (under the lock: one still counted, not let go,
+     *  and still away), kept (`awayKey`). */
+    private async markAway(handle: string): Promise<void> {
+      if ((await this.awayStamp(handle)) !== undefined) return
+      await this.serial(async () => {
+        const c = await this.readCount(handle)
+        if (c === undefined || c.off || this.waiters.has(handle) || (await this.awayStamp(handle)) !== undefined) return
+        const now = Date.now()
+        await this.state.storage.put(awayKey(handle), now)
+        this.awayStamps.set(handle, now)
+      })
     }
     /** Destinations (actor names) with a numbered send that failed, waiting for its retry: their later numbered sends
      *  wait in the outbox behind it, in every `sendAll`, until the retry sends the outbox in order. Not for order between
@@ -1098,12 +1247,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const dest = o.seq === undefined ? undefined : o.to.kind === "actor" ? `${o.to.actor}/${respelled(impls.get(o.to.actor)?.definition, o.to.key)}` : o.to.kind === "function" ? "shem.fn" : undefined
         if (dest !== undefined && this.held.has(dest)) continue
         try { await this.send(o.to, o.wire, o.seq) } catch (e) {
-          console.error(e)
+          // (a receiver without room for a caller's elements, `NoRoom`, is held and sent again as one that refused it)
+          if (!isNoRoom(e)) console.error(e)
           if (dest !== undefined) { this.held.add(dest); await this.retryLater() }
           // (an unnumbered send to an actor, the interruption answering an invocation whose turn this object's storage
           // refused, say, is kept in memory and sent again, backing off, while its receiver refuses it too: sent once,
           // a caller whose storage refused the answer waited for ever, adversarial pass 108)
-          else if (o.to.kind === "actor" || o.to.kind === "function") this.resendLater(o, 1)
+          else if (o.to.kind === "actor" || o.to.kind === "function") { if (isNoRoom(e)) this.resendLater(o, 0, 1); else this.resendLater(o, 1) }
           continue
         }
         if (o.seq !== undefined) { try { await this.commit({}, [outKey(o.seq), ...partKeysOf(outKey(o.seq), o)]) } catch (e) { console.error(e) } }
@@ -1111,14 +1261,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (this.held.size === 0 && this.retryAt === undefined) this.retryDelay = 0
     }
     private flushing: Promise<void> = Promise.resolve()
-    /** An unnumbered send to an actor that failed, sent again after a while (in memory: up to 40 tries, about 3 min). */
-    private resendLater(o: { readonly to: Address; readonly wire: Wire }, tries: number): void {
+    /** An unnumbered send to an actor that failed, sent again after a while (in memory: up to 40 tries, about 3 min; a
+     *  receiver without room for a caller's elements, `NoRoom`, counts no try: it has not failed, and has room later). */
+    // (`waited`: how many times it found no room, which backs off as tries do)
+    private resendLater(o: { readonly to: Address; readonly wire: Wire }, tries: number, waited = 0): void {
       if (tries > 40) { console.error(`a ${o.wire.t} to ${JSON.stringify(o.to)} was refused 40 times: dropped`); return }
       setTimeout(() => {
         this.flushing = this.flushing.then(async () => {
-          try { await this.send(o.to, o.wire) } catch (e) { console.error(e); this.resendLater(o, tries + 1) }
+          try { await this.send(o.to, o.wire) } catch (e) { if (isNoRoom(e)) return this.resendLater(o, tries, waited + 1); console.error(e); this.resendLater(o, tries + 1, waited) }
         })
-      }, Math.min(5000, 50 * 2 ** Math.min(tries, 7)))
+      }, Math.min(5000, 50 * 2 ** Math.min(tries + waited, 7)))
     }
     /** This object's actor, once a wire has named it. */
     private named: string | undefined
@@ -1140,7 +1292,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (!this.alarming && (alarm === null || due < alarm)) await this.state.storage.setAlarm(due)
     }
     // (`seq`: a numbered send of this object's outbox, which its receiver applies once)
-    private async send(to: Address, wire: Wire, seq?: number): Promise<void> {
+    // (`hold`: a function call's answer to an actor, whose run waits while the actor has no room for a caller's elements;
+    // anything else is refused then, `NoRoom`, and held by its sender: this object's own wires, sent from its outbox or its
+    // alarm, never wait for room, so nothing sent after them waits behind a turn that waits for a caller)
+    private async send(to: Address, wire: Wire, seq?: number, hold = false): Promise<void> {
       switch (to.kind) {
         case "actor": {
           // the key respelled through its definition (an id may come in an argument, spelled as its sender spelled it)
@@ -1148,8 +1303,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // a wire to this actor itself is delivered here, after a macrotask: requests that came meanwhile take the
           // lock first (by fetch, an actor driving itself held its object, and no caller reached it, decision 246)
           const sent = seq !== undefined && this.named !== undefined ? { from: this.named, seq } : undefined
-          if (name === this.named) { await new Promise((r) => setTimeout(r, 0)); return this.deliver(name, wire, sent) }
-          await this.env.SHEM.get(this.env.SHEM.idFromName(name)).fetch("https://shem/deliver", { method: "POST", body: JSON.stringify({ name, wire, ...(sent ?? {}) }) })
+          if (name === this.named) { await new Promise((r) => setTimeout(r, 0)); return this.deliver(name, wire, sent, undefined, undefined, false) }
+          await this.env.SHEM.get(this.env.SHEM.idFromName(name)).fetch("https://shem/deliver", { method: "POST", body: JSON.stringify({ name, wire, ...(sent ?? {}), ...(hold ? { hold: true } : {}) }) })
           return
         }
         case "client": {
@@ -1218,6 +1373,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     private async fnReceive(wire: Wire, seq?: number): Promise<void> {
       await this.serial(async () => {
         if (wire.t === "call") {
+          // (one its caller stopped, whose forgetting is still to be stored, is not run again)
+          if (await this.isStopped(wire.handle)) return
           // kept before it runs, with a watchdog alarm (stored first: an eviction loses the call's run with this
           // object's memory, and the alarm runs it again, adversarial pass 103); a call it already holds is not stored
           // twice, and runs again only if it no longer runs (its caller, restored, asking again after an eviction here)
@@ -1253,12 +1410,30 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           this.runs.delete(wire.handle)
           this.lostTries.delete(wire.handle)
           if (run?.fiber) Effect.runFork(Fiber.interrupt(run.fiber))
-          await this.fnForget(wire.handle)
+          // (stopped at once in memory, so nothing here runs it again; a forgetting the storage refuses is kept to do,
+          // `cstop:`, so no run of it begins after an eviction either: done as it would next run, from the alarm, soon.
+          // Only a stop that cannot be kept either is refused to its sender, which sends it again until it is taken)
+          this.stopped.add(wire.handle)
+          try { await this.fnForget(wire.handle) } catch (e) {
+            try { await this.state.storage.put(stopKey(wire.handle), 1) } catch { throw e }
+            console.error(`forgetting a call its caller stopped was refused; kept to do: ${e instanceof Error ? e.message : String(e)}`)
+            if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY)
+            return
+          }
+          this.stopped.delete(wire.handle)
         }
       })
     }
-    /** Run a call this object keeps (under the lock): fed the elements kept for it, in the order sent, then what comes. */
+    /** Calls their callers stopped whose forgetting is still to be stored (in memory; `cstop:`, in storage). */
+    private readonly stopped = new Set<string>()
+    /** Whether call `handle`'s caller stopped it, and it is still to be forgotten. */
+    private async isStopped(handle: string): Promise<boolean> {
+      return this.stopped.has(handle) || (await this.state.storage.get(stopKey(handle))) !== undefined
+    }
+    /** Run a call this object keeps (under the lock): fed the elements kept for it, in the order sent, then what comes.
+     *  One its caller stopped is forgotten instead (`cstop:`). */
     private async fnStart(handle: string): Promise<void> {
+      if (await this.isStopped(handle)) { await this.fnForget(handle); this.stopped.delete(handle); return }
       const stored = await this.state.storage.get<StoredWire<{ readonly wire: Wire }>>(fnCallKey(handle))
       if (stored === undefined) return
       const { wire } = await this.withWire<{ readonly wire: Wire }>(fnCallKey(handle), stored)
@@ -1353,7 +1528,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  has been away past `END_HOLD` (then `r` lets it go), or the run is no longer current. */
     private async roomIn(handle: string, r: Replay, size: number, current: () => boolean): Promise<void> {
       while (current() && !r.off && noRoomFor(r.items.length, r.chars, size)) {
-        if (!this.waiters.has(handle)) {
+        // (its caller attached is asked to acknowledge what it has had: it does only every `ACK_EVERY` elements or
+        // `ACK_CHARS` otherwise, and a run waiting for fewer, a long element after short ones, waited for ever)
+        const w = this.waiters.get(handle)
+        if (w !== undefined) w.ask?.()
+        else {
           const since = await this.awaySince(handle, current).catch((e) => { console.error(e); return undefined })
           if (since !== undefined && Date.now() - since >= END_HOLD) { released(r); return }
         }
@@ -1380,7 +1559,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     private async fnAnswer(to: Address, wire: Wire, current: () => boolean): Promise<void> {
       for (let tries = 0; ; tries++) {
         if (!current()) return
-        try { await this.send(to, wire); return } catch (e) {
+        // (an actor without room for its caller's elements holds this answer, and the run with it, until it has room)
+        try { await this.send(to, wire, undefined, true); return } catch (e) {
           if (tries >= 40) throw e
           console.error(e)
           await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries, 7))))
@@ -1416,7 +1596,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     private async fnForget(handle: string, f?: Forgetting): Promise<void> {
       const k = fnCallKey(handle)
       const stored = await this.state.storage.get<object>(k)
-      const keys = stored === undefined ? [] : [k, ...partKeysOf(k, stored), awayKey(handle)]
+      // (and the stop kept for it, if any, `cstop:`)
+      const keys = [...(stored === undefined ? [] : [k, ...partKeysOf(k, stored), awayKey(handle)]), ...((await this.isStopped(handle)) ? [stopKey(handle)] : [])]
       const entries: Record<string, unknown> = {}
       if (f?.end !== undefined && !f.taken && stored !== undefined) {
         if (!f.cleared) { await this.deleteUnder(replayPrefix(handle)); f.cleared = true }
@@ -1459,15 +1640,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** The alarm set to try kept triggers again (`TRIGGER_RETRY` on), unless one is due sooner. */
     private retryTriggersSoon(): void { if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY) }
     /** Each kept trigger tried again (its turn refused before, or an eviction cut it); one refused again stays kept.
-     *  Whether any is still kept. */
-    private async retryTriggers(): Promise<boolean> {
-      let left = false
+     *  Whether any is still kept: `true`, one refused (tried again `TRIGGER_RETRY` on); `"room"`, only ones waiting for
+     *  room for a caller's elements (tried again as room may have come, `roomChanged`, and from the alarm `ROOM_RETRY`
+     *  on, should this object be evicted meanwhile). */
+    private async retryTriggers(): Promise<boolean | "room"> {
+      let left = false, room = false
       for (const [k, v] of await this.state.storage.list<StoredWire<{ readonly name: string; readonly wire: Wire }>>({ prefix: "ktrig:" })) {
         const { name, wire } = await this.withWire<{ readonly name: string; readonly wire: Wire }>(k, v)
-        try { await this.deliver(name, wire, undefined, undefined, k) } catch (e) { left = true; console.error(`${name}: a kept trigger's turn was refused again: ${e instanceof Error ? e.message : String(e)}`) }
+        // (from the alarm, which waits for no room: one without it is tried again later)
+        try { await this.deliver(name, wire, undefined, undefined, k, false) } catch (e) {
+          if (isNoRoom(e)) { room = true; this.triggersAwaitRoom = true; continue }
+          left = true; console.error(`${name}: a kept trigger's turn was refused again: ${e instanceof Error ? e.message : String(e)}`)
+        }
       }
-      return left
+      return left ? true : room ? "room" : false
     }
+    /** Whether a kept trigger waits for room for a caller's elements: tried again as room may have come. */
+    private triggersAwaitRoom = false
     /** The alarm set for when a kept end is to be collected (unless one is due sooner). */
     private collectEndsAt(due: number): void { if (!this.alarming) this.armAtMost(due) }
     /** What the alarm tidies, under the lock: kept ends past `END_HOLD` no caller took (`collectEnds`), the checks on the
@@ -1530,6 +1719,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           await this.commit(puts, dels.filter((d) => !(d in puts)))
           if (next !== undefined) this.elementCounts.set(h, next)
           if (stamp !== undefined) this.awayStamps.set(h, stamp)
+          if (next?.off === true) this.roomChanged()
         }
       }
     }
@@ -1643,7 +1833,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  request going away (aborted, its body cancelled) interrupts it; so does an `end` sent by `/fn`. */
     private fnCall(wire: Extract<Wire, { t: "call" }>, signal: AbortSignal): Response {
       const handle = wire.handle
-      return this.answering(handle, signal, () => { void this.fnReceive({ t: "end", handle, toCaller: false }).catch((e) => console.error(e)) },
+      return this.answering(handle, signal, () => { this.stopPersistently(() => this.fnReceive({ t: "end", handle, toCaller: false })) },
         // (a call this object could not keep is answered interrupted, as a turn its storage refuses)
         async () => { await this.fnReceive(wire); return this.attachRun(handle) })
     }
@@ -1655,7 +1845,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const entry = this.runs.get(handle)
         if (entry === undefined || entry.ended !== undefined || this.unclaimed.has(handle)) return undefined
         const r = entry.replay
-        return { run: entry.id, replay: r.off ? [] : r.items.map((value, i) => ({ n: r.from + i, value })) }
+        // (a run waiting for room asks its caller to acknowledge what it is given)
+        return { run: entry.id, replay: r.off ? [] : r.items.map((value, i) => ({ n: r.from + i, value })), ask: !r.off && r.wake.length > 0 }
       }
     }
     /** The caller of `handle` attached again: the mark of when it was found away (`awayKey`) deleted, in storage first,
@@ -1672,7 +1863,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  had. A call this object no longer keeps (ended, or interrupted) is answered its end if this object still holds it,
      *  else interrupted. */
     private fnAttach(handle: string, signal: AbortSignal): Response {
-      return this.answering(handle, signal, () => { void this.fnReceive({ t: "end", handle, toCaller: false }).catch((e) => console.error(e)) },
+      return this.answering(handle, signal, () => { this.stopPersistently(() => this.fnReceive({ t: "end", handle, toCaller: false })) },
         () => this.serial(async () => {
           if (this.unclaimed.has(handle) || (await this.state.storage.get(fnCallKey(handle))) === undefined) return undefined
           await this.backFrom(handle)
@@ -1686,7 +1877,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  interrupted. */
     private reattach(name: string, handle: string, signal: AbortSignal): Response {
       this.named ??= name
-      return this.answering(handle, signal, () => { void this.deliver(name, { t: "end", handle, toCaller: false }).catch((e) => console.error(e)) },
+      return this.answering(handle, signal, () => { this.stopPersistently(() => this.stopInvocation(name, handle)) },
         async () => {
           await this.restore()
           // (its elements come numbered from the invocation's start, those it has not acknowledged given first, read under
@@ -1698,13 +1889,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             const kept = c?.off === true ? [] : await this.keptElements(handle)
             await this.backFrom(handle)
             const holding = this.holdFor(handle)
-            return () => ({ replay: kept, holding })
+            return () => ({ replay: kept, holding, ask: this.awaitingRoom.has(handle) })
           })
         })
     }
     /** A waiter for `handle` that holds what it is told until its caller is attached (`answering`). */
     private holdFor(handle: string): Holding {
-      const h: Holding = { items: [], waiter: { element: (value, n) => { h.items.push({ value, n }) }, end: (w) => { h.end = w } } }
+      const h: Holding = { items: [], waiter: { element: (value, n) => { h.items.push({ value, n }) }, end: (w) => { h.end = w }, ask: () => { h.asked = true } } }
       this.waiters.set(handle, h.waiter)
       return h
     }
@@ -1769,9 +1960,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             if (at.holding?.end !== undefined) return finish(at.holding.end)
             // (a later request attached in its place: this one is answered an error, so a caller still reading it reconnects)
             if (at.holding !== undefined && this.waiters.get(handle) !== at.holding.waiter && this.waiters.has(handle)) { try { c.error(new Error("another request attached")) } catch { /* gone */ } return }
+            // (asked to acknowledge, by a run or turn waiting for room: a line of its own, `{"ack": true}`)
+            if (at.ask === true || at.holding?.asked === true) { try { c.enqueue(line({ ack: true })) } catch { unhold(); gone(); return } }
             mine = {
               element: (v, n) => { try { c.enqueue(line(n === undefined ? { element: v } : { element: v, n })) } catch { goneAway() } },
-              end: (w) => finish(w)
+              end: (w) => finish(w),
+              ask: () => { try { c.enqueue(line({ ack: true })) } catch { goneAway() } }
             }
             waiting = true
             this.waiters.set(handle, mine)
@@ -1883,9 +2077,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const entries: Record<string, unknown> = {}
         storeWire(entries, k, { name, wire })
         await this.commit(entries)
-        try { await this.deliver(name, wire, undefined, undefined, k) } catch (e) {
-          console.error(`${name}: a trigger's turn was refused; it is kept and tried again: ${e instanceof Error ? e.message : String(e)}`)
-          this.retryTriggersSoon()
+        // (one waiting for room for a caller's elements is kept too, and tried again as room may come)
+        try { await this.deliver(name, wire, undefined, undefined, k, false) } catch (e) {
+          if (isNoRoom(e)) { this.triggersAwaitRoom = true; if (!this.alarming) this.armAtMost(Date.now() + ROOM_RETRY) }
+          else { console.error(`${name}: a trigger's turn was refused; it is kept and tried again: ${e instanceof Error ? e.message : String(e)}`); this.retryTriggersSoon() }
         }
         return new Response("null", { status: 202, headers: { "content-type": "application/json" } })
       }
@@ -1893,17 +2088,19 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // the exit as it travels: encoded through the method's Schemas (as the elements are)
       const exitOf = (end: Wire) => ({ ...(end.t === "end" ? end.exit ?? { _tag: "Interrupt" } : { _tag: "Interrupt" }), ...(numbered && typeof (end as { n?: unknown }).n === "number" ? { n: (end as unknown as { n: number }).n } : {}) })
       // a caller that goes away (cancels the body, aborts the request) interrupts the invocation
-      const goneAway = () => { if (this.waiters.delete(handle)) void this.deliver(name, { t: "end", handle, toCaller: false }) }
+      const goneAway = () => { if (this.waiters.delete(handle)) this.stopPersistently(() => this.stopInvocation(name, handle)) }
       signal?.addEventListener("abort", goneAway)
-      const open = (element: (v: unknown, n?: number) => void, end: (w: Wire) => void) => {
-        this.waiters.set(handle, { element, end })
+      const open = (element: (v: unknown, n?: number) => void, end: (w: Wire) => void, ask?: () => void) => {
+        this.waiters.set(handle, { element, end, ...(ask !== undefined ? { ask } : {}) })
         if (signal?.aborted) queueMicrotask(goneAway)   // gone before it began
         void this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
       }
       if (!streams) return new Response(new ReadableStream({ start: (c) => open(() => {}, (end) => { c.enqueue(line(exitOf(end))); c.close() }), cancel: goneAway }))
       // elements arrive encoded (the wire carries them so); they are passed on as they are
       return new Response(new ReadableStream({
-        start: (c) => open((v, n) => c.enqueue(line(n === undefined || !numbered ? { element: v } : { element: v, n })), (end) => { c.enqueue(line(exitOf(end))); c.close() }),
+        // (a numbered caller, the Worker's port, is asked to acknowledge what it has had by a turn waiting for room)
+        start: (c) => open((v, n) => c.enqueue(line(n === undefined || !numbered ? { element: v } : { element: v, n })), (end) => { c.enqueue(line(exitOf(end))); c.close() },
+          numbered ? () => { try { c.enqueue(line({ ack: true })) } catch { goneAway() } } : undefined),
         cancel: goneAway
       }), { headers: { "content-type": "application/x-ndjson" } })
     }
@@ -1977,7 +2174,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const line = (v: unknown) => new TextEncoder().encode(JSON.stringify(v) + "\n")
       let listener: { readonly element: (v: unknown) => void; readonly end: (exit: WireExit) => void } | undefined
       const forget = () => { if (listener) this.attached.get(handle)?.delete(listener) }
-      signal.addEventListener("abort", () => { forget(); void this.interrupt(name, handle).catch((e) => console.error(e)) })
+      signal.addEventListener("abort", () => { forget(); this.stopPersistently(() => this.interrupt(name, handle)) })
       return new Response(new ReadableStream<Uint8Array>({
         start: (c) => this.serial(async () => {
           const r = await this.readReceipt(handle)
@@ -2013,17 +2210,51 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     }
     /** An invocation a caller outside interrupts (a call it awaits, or a submitted one not yet ended): its actor is sent
      *  the end, as a caller going away sends it. */
-    private async interrupt(name: string, handle: string): Promise<void> { 
+    private async interrupt(name: string, handle: string): Promise<void> {
+      this.named ??= name
       if (handle.startsWith("rcpt-")) {
         const r = await this.readReceipt(handle)
-        if (r !== undefined && r.end === undefined) await this.deliver(name, { t: "end", handle, toCaller: false })
+        if (r !== undefined && r.end === undefined) await this.stopInvocation(name, handle)
         return
       }
       // (an invocation this object still has, attached or not: a caller that heard interruption, its object lost and
       // restored meanwhile, interrupts it too, rather than leave it running unheard)
-      this.named ??= name
       if (!this.waiters.has(handle)) { await this.restore(); if (this.host?.callerOf(handle) === undefined) return }
-      await this.deliver(name, { t: "end", handle, toCaller: false })
+      await this.stopInvocation(name, handle)
+    }
+    /** An invocation its caller stops: its end delivered, or, where the storage refuses that turn, the stop kept
+     *  (`cstop:`, a small write of its own) and applied from the alarm, soon, and after an eviction too (`retryStops`).
+     *  Only a stop that cannot be kept either fails, so its sender sends it again. */
+    private async stopInvocation(name: string, handle: string): Promise<void> {
+      try { await this.deliver(name, { t: "end", handle, toCaller: false }) } catch (e) {
+        try { await this.state.storage.put(stopKey(handle), 1) } catch { throw e }
+        console.error(`${name}: an interruption's turn was refused; kept, and applied from the alarm: ${e instanceof Error ? e.message : String(e)}`)
+        if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY)
+      }
+    }
+    /** The stops kept (`cstop:`) applied, each by its end's turn (one this actor no longer serves is dropped). Whether any
+     *  is still kept (refused again, or waiting for room). */
+    private async retryStops(): Promise<boolean> {
+      let left = false
+      this.named ??= await this.readName()
+      const name = this.named
+      for (const k of (await this.state.storage.list({ prefix: "cstop:" })).keys()) {
+        const handle = k.slice("cstop:".length)
+        try {
+          await this.restore()
+          if (name === undefined || this.host?.callerOf(handle) === undefined) { await this.state.storage.delete(k); continue }
+          await this.deliver(name, { t: "end", handle, toCaller: false }, undefined, undefined, undefined, false)
+        } catch (e) { left = true; if (!isNoRoom(e)) console.error(`${name}: a kept interruption was refused again: ${e instanceof Error ? e.message : String(e)}`) }
+      }
+      return left
+    }
+    /** `stop` (an interruption from a caller going away, which nothing sends again) tried again from memory, backing off
+     *  from 50 ms to 5 s, while the object refuses even to keep it (`cstop:`). */
+    private stopPersistently(stop: () => Promise<void>, tries = 0): void {
+      void stop().catch((e) => {
+        console.error(e)
+        setTimeout(() => this.stopPersistently(stop, tries + 1), Math.min(5000, 50 * 2 ** Math.min(tries, 7)))
+      })
     }
   }
 
@@ -2125,6 +2356,20 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       let sent: Promise<unknown> = Promise.resolve()
       /** Its caller has heard its end (the call's, or interruption once torn): an interruption after is moot. */
       let finished = false
+      /** The call's interruption sent where it runs (`stop`), and sent again, backing off from 100 ms to 5 s, however
+       *  long the object refuses it, until the object takes it: applied, or kept to apply (`cstop:`, from its alarm, or
+       *  as the call would next run), so no run of it goes on unheard once its object has it; the Worker's request is
+       *  kept alive meanwhile (`sendAck`). (It was sent 5 times, about 1.5 s, then given up: an object refusing those,
+       *  without the request-signal flag, left the later run going on unheard, audit 5, finding 7.) */
+      const stopped = (): void => {
+        void sendAck(async () => {
+          for (let attempt = 0; ; attempt++) {
+            const ok = await ops.stop().then((r) => { const res = r as Response | undefined; void res?.body?.cancel(); return res === undefined || res.ok }, () => false)
+            if (ok) return true
+            await new Promise((r) => setTimeout(r, Math.min(5000, 100 * 2 ** Math.min(attempt, 6))))
+          }
+        })
+      }
       return {
         start: (events, key) => {
           let ended = false
@@ -2143,19 +2388,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           /** The caller cannot be given one run's elements, each once, then its end: it missed one, or the run it heard
            *  from was lost and another ran. Its call ends interrupted, as a caller's whose call was lost, and the call is
            *  interrupted where it runs, as by a caller going away (its request to the object aborted, and its
-           *  interruption sent, again while the object refuses it, up to 5 tries, the Worker's request kept alive until
-           *  it is answered): no run goes on unheard. */
+           *  interruption sent, `stopped`): no run goes on unheard. */
           const torn = (why: string) => {
             console.error(`${name}: ${method}'s caller ends interrupted, and so is the call: ${why}`)
             finished = true
             controller.abort()
-            void sendAck(async () => {
-              for (let attempt = 0; ; attempt++) {
-                const ok = await ops.stop().then((r) => { const res = r as Response | undefined; void res?.body?.cancel(); return res === undefined || res.ok }, () => false)
-                if (ok || attempt >= 4) return ok
-                await new Promise((r) => setTimeout(r, 100 * 2 ** attempt))
-              }
-            })
+            stopped()
             end(INTERRUPT)
           }
           /** What the object has taken acknowledgement of (`acked`, elements below it), and what the caller has had that
@@ -2213,7 +2451,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
               for (const l of lines) {
                 if (l.trim() === "") continue
                 const o = JSON.parse(l) as { element?: unknown; n?: number; run?: string } & WireExit
-                const header = o as { readonly run?: unknown; readonly _tag?: unknown }
+                const header = o as { readonly run?: unknown; readonly _tag?: unknown; readonly ack?: unknown }
+                // (asked by a run or turn waiting for room: what the caller has had acknowledged now)
+                if (header.ack === true && header._tag === undefined && !("element" in o)) { unacked = 0; wanted = delivered; acknowledge(); continue }
                 if (typeof header.run === "string" && header._tag === undefined) {
                   // (another run than the one whose elements the caller has: only if it has none yet)
                   if (run !== undefined && header.run !== run && delivered > 0) return torn(`its run was lost after ${delivered} element(s), and it ran again`)
@@ -2259,11 +2499,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           sent = sent.then(() => opened).then(() => ops.feed(value)).catch((e) => console.error(e))
         },
         // (its request to the object aborted at once, which the object takes for the interruption: once the caller
-        // outside has gone away the runtime may cancel what the Worker sends after; and, while it does not, sent too)
+        // outside has gone away the runtime may cancel what the Worker sends after; and, while it does not, sent too,
+        // until the object takes it, `stopped`)
         interrupt: () => {
           if (finished) return
           controller.abort()
-          void sent.then(() => opened).then(() => ops.stop()).catch((e) => console.error(e))
+          void sent.then(() => opened).then(stopped, stopped)
         }
       }
     }

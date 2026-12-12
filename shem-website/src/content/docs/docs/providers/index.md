@@ -107,6 +107,14 @@ what you get.
   filesystem SQLite trusts) and host the same actor types; a killed
   runner's actors resume once its shard locks expire (five seconds by
   default).
+- Effect Cluster takes a process whose calls from Effect code wait as
+  gone once it has not renewed its lease for ten seconds, and no runner
+  can tell a process gone from one only stalled that long (a GC pause,
+  blocking work, `SIGSTOP`, a laptop's sleep). So a process stalled that
+  long has those calls interrupted, as if their callers had gone away:
+  each caller hears interruption, and each invocation is interrupted,
+  unless it had ended first. On memory and SQLite, one process, a stall
+  interrupts nothing.
 - Golem compares agent names in kebab-case, hashes keys that would make
   an agent id over 512 bytes, and pins `effect` to its SDK's version.
 - Cloudflare stores large snapshots and wires in chunks of at most 60,000
@@ -115,6 +123,11 @@ what you get.
   SQLite); its alarms end at the start of 2189; a caller's going
   away reaches the actor only under the `enable_request_signal`
   compatibility flag (on by default from compatibility date 2026-11-17).
+  An interruption the Worker sends (a caller going away, or one that
+  hears interruption because its run was lost) is sent until the object
+  applies it or keeps it to apply; it is lost only if the object's
+  storage refuses every write for as long as the runtime keeps the
+  Worker's request alive, since there is then nowhere to keep it.
 - A Cloudflare Worker builds its `functions` Layer as its module loads,
   so a Layer that fails or names a missing remote function stops the
   Worker from starting, as elsewhere; but a Worker may not wait on I/O
@@ -151,14 +164,23 @@ what you get.
   answered 503 while it goes on), and interrupts an
   invocation that agent is running. An agent it cannot move is answered
   503.
-- Golem loads a deployment's new code at its first use, after traffic has
-  switched to it, and that load has held the first request after a
+- Golem loads a deployment's new code at its first use, after traffic
+  has switched to it, and that load has held the first request after a
   deploy for 30 s to over two minutes (Golem 1.6.1 on macOS; longer the
-  more code the server holds loaded). The Golem
-  provider's `npm run deploy` switches traffic back to the earlier
-  deployment within milliseconds, loads the new code, then switches
-  forward, so requests during the deploy are served by the earlier code
-  (only one in the few milliseconds before the switch back can wait).
+  more code the server holds loaded). The Golem provider's `npm run
+  deploy` holds the new deployment back until its code is loaded
+  (through a local proxy in front of Golem's REST API, loading each new
+  revision with a throwaway agent), so requests during the deploy are
+  served by the earlier code and none waits for the load (a router never
+  moves an actor ahead of the current deployment, which before let some
+  requests on an aged server wait 10 s to 22 s).
+  Requests during a deploy can also wait for Golem itself: once its
+  executor's component cache is full, Golem holds the creation of
+  agents, which every request through the router makes (its own
+  ephemeral agent, and a new actor's), while the server compiles or
+  loads code (up to 31 s measured; a server restart or a larger cache
+  removes it). A call's inbox is one of a fixed pool made at deploy,
+  so it adds no second wait.
 
 **Known bugs:** what happens to work in flight when new code is deployed
 is designed (decision 409) but not yet built on any provider

@@ -757,7 +757,11 @@ so a run again gets all of it, however its runner died; a later run
 heard as interruption is stopped; each call numbers its own runs, so the
 store needs no atomic increment; and a process stopped or killed before
 it tells its calls' records it went away is noticed by its lease, ten
-seconds after it stopped renewing it (`ShemCluster.provider` needs the
+seconds after it stopped renewing it, and its calls are then treated as
+if their callers had gone away: each invocation interrupted unless it
+had ended, so a process only stalled that long hears interruption of
+invocations that were interrupted, never of ones that run on
+(`ShemCluster.provider` needs the
 cluster's `MessageStorage` for this, as well as `Sharding`). A function's
 `triggerAt` is a persisted message too, kept until the call has ended,
 so it runs after a restart (at least once, with its idempotency key),

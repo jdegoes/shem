@@ -1,10 +1,11 @@
 // What an actor's object keeps for a streaming caller over HTTP is bounded, on Miniflare, as a function call's run is:
-// at most 10,000 elements and 8,000,000 characters of their JSON (one element alone however long). An actor's turns
-// cannot wait for room, so a turn that would keep more lets the caller go: what was kept for it goes, in batches, and
-// nothing more is kept (a caller that missed elements and reconnects hears interruption). A caller away 15 minutes is
-// let go too, by the clock: the object marks when it first found the caller away, in storage, so an eviction does not
-// restart the clock, and its alarm checks while elements are kept, so an invocation gone quiet is let go as well. What
-// is kept goes in batches of at most 128 keys, each its own write, so a refused write repeats one batch, not all. A
+// at most 10,000 elements and 8,000,000 characters of their JSON (one element alone however long). A turn that would
+// keep more waits for room, before it is applied, as a run waits: its sender (here, a feed) waits until the caller
+// acknowledges what it has had, and the caller, attached, is asked to (`{"ack": true}`). A caller away 15 minutes is let
+// go, by the clock: the object marks when it first found the caller away, in storage, so an eviction does not restart
+// the clock, and its alarm checks while elements are kept, so an invocation gone quiet is let go as well; a turn waiting
+// for room for a caller away lets it go too, once it has been away 15 minutes, and goes on. What was kept for a caller
+// let go goes in batches of at most 128 keys, each its own write, so a refused write repeats one batch, not all. A
 // caller reconnecting (`/reattach`) is attached in the same step that reads what is kept for it, so an element answered
 // meanwhile is not lost.
 //
@@ -12,7 +13,8 @@
 // the first element after a load, so each eviction restarted them; they were checked only by a turn that answered
 // another element, so a quiet invocation kept its elements for ever; letting go deleted every element in one write,
 // which a storage refusing large writes refused for ever, and the turn with it; and a reattach registered its caller
-// after reading what was kept, so an element answered between was dropped, and the caller heard interruption.)
+// after reading what was kept, so an element answered between was dropped, and the caller heard interruption. Then a
+// turn that would keep more let its caller go, attached or not, audit 5, finding 6: see test/actor-backpressure.mjs.)
 //
 // The calls go straight to the actor's object (`/call`, `/feed`, `/reattach`), as the Worker's port makes them, so each
 // check controls when its caller is attached, cut off and back. The clock is moved on (`/skew`) for the 15 minutes,
@@ -117,6 +119,7 @@ export default {
     if (url.pathname === "/hooks") { Object.assign(hooks, JSON.parse(await request.text())); return new Response("hooked") }
     if (url.pathname === "/call") return to(env, q.name, "/call", { method: "echo", argument: { burst: Number(q.burst), size: Number(q.size) }, handle: q.handle, numbered: true })
     if (url.pathname === "/reattach") return to(env, q.name, "/reattach", { handle: q.handle })
+    if (url.pathname === "/ack") return to(env, q.name, "/ack", { acks: [{ handle: q.handle, n: Number(q.n) }] })
     if (url.pathname === "/feed") return to(env, q.name, "/feed", { handle: q.handle, value: { tag: q.tag, size: Number(q.size ?? 10) } })
     if (["/evict", "/alarm", "/stats"].includes(url.pathname)) { try { return await to(env, q.name, url.pathname, { handle: q.handle }) } catch (e) { return new Response(String(e)) } }
     return new Response("not found", { status: 404 })
@@ -190,38 +193,83 @@ const alarmUntilRan = async (name, tries = 10) => {
 const saved = console.error
 try {
   console.error = () => {}
-  await check("ASB-CF1 an actor's caller that does not acknowledge (attached, its acknowledgements lost): the object keeps at most 8,000,000 characters of elements for it, then lets it go and keeps nothing more; the caller still hears every element, each once, then the end", async () => {
+  /** A feed that has not been answered within `ms` (its turn waits for room): its answer, to await later. */
+  const stuck = async (name, handle, tag, size, ms = 1500) => {
+    const p = post("/feed", { name, handle, tag, size })
+    const first = await Promise.race([p.then(() => "answered"), sleep(ms).then(() => "waiting")])
+    assert.equal(first, "waiting", `a feed past the bound was answered at once, ${tag}`)
+    return { answer: p }
+  }
+  const elementsOf = (lines) => lines.filter((l) => "element" in l)
+  const ackLines = (lines) => lines.filter((l) => l.ack === true).length
+  await check("ASB-CF1 an actor's attached caller that does not acknowledge: the object keeps at most 8,000,000 characters of elements for it, and the turn that would keep more waits, the caller asked to acknowledge; acknowledged, it goes on; the caller is never let go, and hears every element, each once, then the end", async () => {
     const name = "echoasb/arg:" + JSON.stringify({ n: "bound" }), handle = "ext-bound"
     const s = await listen("/call", { name, handle, burst: 0, size: 0 })
-    let peak = 0
+    let peak = 0, waited = 0
     for (let i = 0; i < 100; i++) {
-      await feed(name, handle, `e${i}:`, 100_000)
+      // (an element of 100,000 characters is 100,002 of JSON: 79 of them fit in 8,000,000, 80 do not)
+      if ((await stats(name, handle)).kept === 79) {
+        const waiting = await stuck(name, handle, `e${i}:`, 100_000)
+        waited++
+        assert.equal((await stats(name, handle)).kept, 79, "kept more while the turn waited")
+        assert.ok(ackLines(s.lines) >= 1, "the caller was not asked to acknowledge")
+        await s.until(i)
+        assert.equal((await post("/ack", { name, handle, n: i })).status, 200)
+        const r = await waiting.answer
+        assert.equal(r.status, 200, r.text)
+      } else await feed(name, handle, `e${i}:`, 100_000)
       peak = Math.max(peak, (await stats(name, handle)).kept)
     }
-    // (an element of 100,000 characters is 100,002 of JSON: 79 of them fit in 8,000,000, 80 do not)
-    console.log(`  (the object kept ${peak} element(s) at its peak)`)
-    assert.ok(peak > 0 && peak <= 79, `the object kept ${peak} elements of 100,002 characters at its peak`)
-    await alarmUntilRan(name)
+    console.log(`  (the object kept ${peak} element(s) at its peak; ${waited} turn(s) waited)`)
+    assert.ok(peak === 79 && waited >= 1, `the object kept ${peak} elements of 100,002 characters at its peak, ${waited} turn(s) waited`)
     const after = await stats(name, handle)
-    assert.equal(after.kept, 0, `still kept once let go: ${after.kept}`)
-    assert.deepEqual(after.purges, [])
-    assert.equal(after.count?.off, true, JSON.stringify(after.count))
+    assert.notEqual(after.count?.off, true, `the caller was let go: ${JSON.stringify(after.count)}`)
     await feed(name, handle, "stop")
-    const lines = await s.until(101)
-    lines.slice(0, 100).forEach((l, i) => { assert.equal(l.n, i); assert.equal(l.element.slice(0, String(i).length + 2), `e${i}:`) })
-    assert.deepEqual(lines[100], { _tag: "Success", value: "stopped", n: 100 })
+    await s.reading
+    const els = elementsOf(s.lines)
+    assert.equal(els.length, 100)
+    els.forEach((l, i) => { assert.equal(l.n, i); assert.equal(l.element.slice(0, String(i).length + 2), `e${i}:`) })
+    assert.deepEqual(s.lines.at(-1), { _tag: "Success", value: "stopped", n: 100 })
   })
-  await check("ASB-CF2 an element longer than 8,000,000 characters is kept alone; the next lets the caller go", async () => {
+  await check("ASB-CF2 an element longer than 8,000,000 characters is kept alone; the next waits until it is acknowledged", async () => {
     const name = "echoasb/arg:" + JSON.stringify({ n: "alone" }), handle = "ext-alone"
     const s = await listen("/call", { name, handle, burst: 0, size: 0 })
     await feed(name, handle, "big:", 9_000_000)
     assert.equal((await stats(name, handle)).kept, 1)
-    await feed(name, handle, "small:", 10)
-    await alarmUntilRan(name)
-    assert.equal((await stats(name, handle)).kept, 0)
+    const waiting = await stuck(name, handle, "small:", 10)
+    assert.equal((await stats(name, handle)).kept, 1)
+    await s.until(1)
+    assert.ok(ackLines(s.lines) >= 1, "the caller was not asked to acknowledge")
+    assert.equal((await post("/ack", { name, handle, n: 1 })).status, 200)
+    assert.equal((await waiting.answer).status, 200)
+    assert.deepEqual((await stats(name, handle)).ns, [1])
     await feed(name, handle, "stop")
-    const lines = await s.until(3)
-    assert.deepEqual(lines.map((l) => l.n), [0, 1, 2])
+    await s.reading
+    assert.deepEqual(elementsOf(s.lines).map((l) => l.n), [0, 1])
+    assert.deepEqual(s.lines.at(-1), { _tag: "Success", value: "stopped", n: 2 })
+  })
+  await check("ASB-CF7 a turn waiting for room for a caller cut off: it marks the caller away, and once it has been away 15 minutes lets it go and goes on (what was kept deleted, from the alarm); the caller, back, hears interruption", async () => {
+    const name = "echoasb/arg:" + JSON.stringify({ n: "away" }), handle = "ext-away"
+    const s = await listen("/call", { name, handle, burst: 0, size: 0 })
+    await feed(name, handle, "big:", 9_000_000)
+    await s.until(1)
+    await evict(name)   // (the caller cut off)
+    const waiting = await stuck(name, handle, "next:", 10)
+    const marked = await stats(name, handle)
+    assert.ok(marked.away !== null, `the waiting turn did not mark the caller away: ${JSON.stringify(marked)}`)
+    await skew(16 * MIN)
+    // (the turn looks again every 5 s)
+    const r = await Promise.race([waiting.answer, sleep(12_000).then(() => ({ status: 0, text: "still waiting 12 s after the caller had been away 16 minutes" }))])
+    assert.equal(r.status, 200, r.text)
+    await alarmUntilRan(name)
+    const after = await stats(name, handle)
+    assert.equal(after.count?.off, true, JSON.stringify(after.count))
+    assert.equal(after.kept, 0)
+    const back = await listen("/reattach", { name, handle })
+    await feed(name, handle, "stop")
+    await back.reading
+    assert.ok(elementsOf(back.lines).length === 0, `given elements kept for a caller let go: ${JSON.stringify(back.lines).slice(0, 200)}`)
+    assert.equal(back.lines.at(-1)?.n, 2, JSON.stringify(back.lines.at(-1)))
   })
   await check("ASB-CF3 the 15 minutes a caller may be away run from when the object first found it away, kept in storage: evicted again at 10 minutes, the object still lets it go at 16", async () => {
     const name = "echoasb/arg:" + JSON.stringify({ n: "clock" }), handle = "ext-clock"

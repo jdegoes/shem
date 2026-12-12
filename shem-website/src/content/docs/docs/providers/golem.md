@@ -29,7 +29,7 @@ Golem runs one invocation per agent at a time and recovers agents itself:
 | a timer (`Timer.Sleep`) | a scheduled `deliver` (ties kept in order) |
 | a call from outside | a `ShemCall` waiter agent awaiting a Golem promise |
 | a streaming method, from outside | `ShemCall.stream`, live |
-| a call through the HTTP router | a `ShemInbox`: its elements and end, polled |
+| a call through the HTTP router | a pool `ShemInbox`, keyed by call, polled |
 | a submitted call (its receipt) | a kept `ShemInbox`: its elements and end |
 | a function's `triggerAt` | a scheduled invocation of a new `ShemFunction` |
 | a helper agent whose call ended | deleted through Golem's REST API |
@@ -80,7 +80,7 @@ invocation of a new worker agent, which runs the call at its time
 through the implementation the caller saw (built in the same Layer,
 intercepted or not), with the caller's idempotency key. Golem keeps the
 schedule and the worker until the call has ended, so the caller's agent
-being deleted, or the worker crashing mid-run, loses nothing.
+being deleted, or the worker interrupted mid-run, loses nothing.
 
 ```ts
 const plan = Fn.implement(Plan)(({ at, n }) =>
@@ -115,7 +115,13 @@ The router answers as `Http.handler` does:
 - An `Idempotency-Key` header becomes the invocation's key.
 - A streaming method's elements arrive as NDJSON, each as it is emitted.
   A durable agent's stream does not pass to a router, so the router polls
-  the call's inbox agent for them.
+  an inbox agent for them: one of a fixed pool of 16 per component,
+  made by `npm run deploy`, chosen by a hash of the call's handle, which
+  keeps each call's elements, end and polls by that handle, so calls
+  that share it never mix. No agent is made for the call itself, so
+  Golem's hold on agent creation during a deploy (below) does not hold
+  a request to an existing actor twice. An actor on code from before
+  the pool, and a submitted call, get an inbox of their own.
 - A caller that goes away interrupts the invocation. A dropped stream
   interrupts it at once. A request awaiting its answer ends without
   telling the router, so the call's inbox notices that the router stopped
@@ -195,7 +201,9 @@ EOF
 ## Deleting helper agents
 
 Each call leaves Golem agents behind: its `ShemCall` waiter, its
-`ShemInbox`, a function call's `ShemFunction` worker and
+`ShemInbox` (a router call through a pool inbox leaves only an entry
+there, dropped when the call ends; the 16 pool agents stay), a function
+call's `ShemFunction` worker and
 `ShemFunctionInput` agent, and each router request's own agent (Golem
 keeps a record of an ephemeral agent too). A submitted call's
 `ShemInbox` is its receipt's record, and stays. Golem has no host call that
@@ -315,32 +323,59 @@ says which.
   `golem deploy` alone. Golem switches traffic to new code at once and
   loads it at its first use, and on Golem 1.6.1 on macOS that load has
   held requests for 30 s to over two minutes, before any of Shem's code
-  runs: it waits for a lock that unloading other code holds. The load
-  grows with the code the server holds loaded (up to 32 revisions, kept
-  until idle for 12 hours): on a server that had taken about 150
-  deployments it took 97 s to 138 s, on a freshly started one 0.5 s to
-  5.5 s, so a server deployed to many times a day can see it.
-  `npm run deploy` runs `golem deploy`, switches the environment back
-  to the earlier deployment within milliseconds (Golem's rollback, which
-  loads nothing), loads the new code by updating a throwaway agent to
-  the new revision, and then switches forward. A failure after the
-  switch back (each REST call is bounded), or SIGINT, SIGTERM or SIGHUP,
-  still switches forward before it exits, and deletes the throwaway
-  agent. Requests during it are
-  served by the earlier code: in the provider's test, a request every
-  200 ms throughout answered within 2.5 s to 6.3 s on a freshly started
-  server (slowest while the server compiles the upload), where with
-  traffic switched first 171 of 178 waited about 40 s. Only a request in
-  the few milliseconds before the switch back (2 to 4 ms measured) can
-  still wait for the load. On a server that has run for hours, Golem
-  itself stalls agent creation while it compiles the upload or loads a
-  revision, and every request through the router creates one (an
-  ephemeral router), so requests during the deploy waited up to 31 s;
-  all were answered, the last within 4.3 s after the deploy returned.
-  Invocations of existing agents are not held. The router stays
-  ephemeral anyway: Golem's HTTP gateway reaches a durable agent only
-  through identity in the URL, and a durable router would queue
-  requests behind each other past the 60 s cut-off.
+  runs: it waits for a lock that unloading other code holds.
+`npm run deploy` runs `golem deploy` through a local proxy in front of
+  Golem's REST API, which holds the deploy's last call (the one that
+  makes the uploaded revisions a deployment, current at once) while a
+  throwaway agent updated to each new, not yet deployed revision loads
+  its code; then the deployment becomes current already loaded, and the
+  throwaway agents are deleted. If that cannot be done (another server's
+  environment, or a revision it cannot load so), it switches the
+  environment back to the earlier deployment within milliseconds
+  (Golem's rollback, which loads nothing), loads the new code the same
+  way, and switches forward. Each step is bounded; a failure after the
+  switch back, or SIGINT, SIGTERM or SIGHUP (acted on at once, `golem
+  deploy` included), switches forward before anything else. No request
+  waits for the load. Before the proxy, a request in the few
+  milliseconds before the switch back got a router on the new code,
+  which waited for its load (20 s, once, in a test run). A router never
+  moves an actor ahead of its component's current deployment, and only a
+  router of that deployment moves one: before, on an aged server,
+  routers that read the deployment in that window, or that Golem made on
+  the new revision in the seconds after it, moved actors to the new
+  code, and requests to them waited 10 s to 22 s (in four of seven
+  checked deploys).
+- Golem itself holds the creation of agents while its server compiles
+  an uploaded revision or loads one, once its executor's component cache
+  is full (32 entries by default; each deploy of a two-component app
+  adds two). Every request through the router creates an agent (the
+  router is an ephemeral agent), so requests during such a deploy can
+  wait: up to 31 s measured; invocations of existing agents are not
+  held. A request that creates its actor waits for that creation too.
+  Golem releases held creations in batches, not in the order asked: one
+  request's router was released 7 s after the requests sent with it. The
+  provider's test therefore accepts a request received more than 3 s
+  after its send only when Golem's own server log shows that wait: the
+  one creation logged for that request's router agent, begun as it was
+  sent and ended just before the router received it, on the revision
+  then current.
+  Each call used to make its own inbox agent, held the same way: a call
+  whose actor had answered at 4.7 s into a deploy waited until 20.6 s
+  for it. The pool inboxes removed that wait; from its receipt to its
+  answer, a request to an existing actor now takes at most 3.3 s during
+  a deploy, and the provider's test holds each to 5 s. Once, Golem
+  paused one actor's invocation for 14 s during a load, with nothing
+  recorded in its oplog; the test fails on that. On a
+  second server: 2.7 s at most when freshly started, 21.8 s after 32
+  revisions, 3.4 s after a restart on the same data, and 3.0 s after 32
+  revisions with the cache raised to 1,024 (at 9.4 GB of memory). A
+  restart or a larger cache
+  (`GOLEM__WORKER_EXECUTOR__COMPONENT_CACHE__MAX_CAPACITY`) is the
+  operator's remedy. The router cannot avoid it: Golem refuses a durable
+  HTTP router ("HTTP router agents must be ephemeral"), and an ordinary
+  durable agent's fixed HTTP responses cannot carry Shem's 503s or
+  streamed calls. The provider's test holds each router request to
+  Golem's own hold, measured beside it by an agent with no Shem code.
 - Golem keeps every agent, and an idle one in memory for 8 hours, and
   admits a new agent only while the server's memory is under 0.8 of the
   machine's: thousands of agents filled a 512 GiB machine's, new agents

@@ -156,11 +156,27 @@ end, and where it cannot (the run it had elements from was lost and
 another ran: a run again need not yield the same elements; or it missed
 an element, held for it no longer) its caller hears interruption, never
 two runs spliced or a stream with a hole, and the call is interrupted:
-the Worker aborts its request to the object and sends the interruption
-(again while the object refuses it, up to 5 tries), so no run goes on
-unheard (`test/reconnect-streams.mjs`; `test/stream-runs.mjs`'s SR-CF3:
-the later run stops at once, its call forgotten, and no further run
-begins). The caller of an actor's method whose
+the Worker aborts its request to the object and sends the interruption,
+again, backing off from 100 ms to 5 s, however long the object refuses
+it, until the object takes it, the Worker's request kept alive
+meanwhile (`ctx.waitUntil`); a caller going away sends its interruption
+so too. The object takes an interruption by applying it or, where the
+storage refuses that write, by keeping it (`cstop:<handle>`, a small
+write of its own): a function object stops the run at once and forgets
+the call instead of running it again, after an eviction too (as its
+alarm, or a caller asking again, would run it); an actor's object
+applies it from its alarm, 200 ms on, until a turn applying it is
+written. A going away the object hears itself (the request-signal flag)
+is sent so from its memory. So no run goes on unheard, with or without
+the request-signal flag (`test/reconnect-streams.mjs`;
+`test/stream-runs.mjs`'s SR-CF3: the later run stops at once, its call
+forgotten, and no further run begins; `test/torn-stop.mjs`: without the
+flag, stops refused for 4 s are sent until taken, a stop whose
+forgetting the storage refuses is kept and survives an eviction, and an
+actor's interruption refused, or whose turn the storage refuses, still
+stops its stream). Only an interruption the object can neither apply
+nor keep, while every write is refused, for as long as the Worker's
+request may be kept alive, is lost. The caller of an actor's method whose
 object is evicted mid-call is reconnected too (`/reattach`): the actor
 restored from its snapshot goes on with the invocation, and the caller
 is given what it answered meanwhile, then the rest, so it hears the one
@@ -185,8 +201,24 @@ element is always held when none is, so one longer than 8,000,000
 characters is held alone. A function call's run that would hold more
 waits, its next element not taken, until the caller, back, acknowledges
 some, as a stream on memory waits for its consumer to pull. An actor's
-turns cannot wait: a turn that would keep more lets the caller go, as
-below. A caller is let go, too, once it has been away 15 minutes
+turn that would keep more waits too, as on memory, its caller attached
+or not (audit 5, finding 6: it let an attached caller go): the turn is
+undone (the actor restored to its last snapshot written), and applied
+whole once there is room, so all of one turn's elements are kept where
+none are. A request from outside the object (a client's call, element,
+interruption, submission or creation; a function's answer) waits on its
+request, its caller asked to acknowledge what it has (an `{"ack":true}`
+line, which the Worker answers at once, so a caller that had fewer than
+32 elements unacknowledged is not left waiting on itself; a function
+call's run asks so too). A turn begun inside the object (its own sends,
+its outbox, its alarm, a trigger) is not held there, where it would
+hold the object's send chain: it is refused for want of room, kept
+where it was (an outbox send, a trigger), and tried again as an
+acknowledgement makes room, and from the alarm every 5 s
+(`ROOM_RETRY`); an unnumbered send is sent again, its tries not
+counted. A turn waiting for a caller that is away marks it away, so
+the release below lets it go, and the turn goes on. A caller is let
+go, too, once it has been away 15 minutes
 (`END_HOLD`, past the longest a caller keeps reconnecting, so it can no
 longer come back), counted from when its object first found it away
 (no request attached), a time kept in storage (`caway:<handle>`) so an
@@ -206,11 +238,20 @@ caller let go that reconnects and missed elements hears interruption
 dozen; 12,000,000 characters streamed to a caller cut off for 15 seconds
 held at most 8,000,000, and the caller heard every element; a 9,000,000
 character element was held alone; a caller away 15 minutes let the run
-go on. `test/actor-stream-bounds.mjs`: an actor's object kept at most 79
-elements of 100,002 characters, then let its caller go and deleted
-them; its 15 minutes outlast evictions; a quiet invocation's caller was
-let go by the alarm; 1,500 elements were deleted in batches through a
-storage refusing writes over 300 keys, and one batch besides). An end
+go on; a run with fewer than 32 elements unacknowledged asks for them.
+`test/actor-stream-bounds.mjs`: an actor's object kept at most 79
+elements of 100,002 characters, the next turn waiting until they were
+acknowledged, the caller never let go and given all 100 and the end; a
+9,000,000-character element was kept alone; a turn waiting for a caller
+away marked it away, and let it go 15 minutes on; its 15 minutes
+outlast evictions; a quiet invocation's caller was let go by the alarm;
+1,500 elements were deleted in batches through a storage refusing
+writes over 300 keys, and one batch besides. `test/actor-backpressure.mjs`:
+a caller attached whose acknowledgements are refused for 3 s, then cut
+off and reconnected, given 100 elements of 100,000 characters, from a
+client's elements and from a timer's turns, every one in order, without
+interruption; a caller asked to acknowledge fewer than 32 elements
+does). An end
 answered while no caller is attached is
 not lost: the end of every call or invocation a caller waits on through
 these routes is kept in its object's storage (`cend:<handle>`; not
