@@ -146,8 +146,29 @@ const ENDS_SCANNED = "cendScanned"
 const SCAN_BATCH = 128
 /** In an actor's object: how many elements an invocation a caller waits on over a request (`ext-...`) has answered so
  *  far, written with each snapshot that answers one, so every element is numbered from the invocation's start across
- *  evictions, and a reconnecting caller can tell whether it missed any. Deleted with the snapshot that answers its end. */
+ *  evictions, and a reconnecting caller can tell whether it missed any; with how many of them, and how many characters
+ *  of their JSON, are kept for the caller (`replayKey`), and when the object next checks on them (`releaseKey`).
+ *  Deleted with the snapshot that answers its end. */
 const elementCountKey = (handle: string): string => `cel:${handle}`
+/** In an actor's or a function object: when it first found the caller of `handle` away (no request attached to the call
+ *  or invocation), kept so an eviction does not restart the `END_HOLD` a caller may be away; deleted as the caller
+ *  attaches again, and with the call. */
+const awayKey = (handle: string): string => `caway:${handle}`
+/** In an actor's object: the next check on the elements kept for a caller (`replayKey`), keyed by when it is due
+ *  (zero-padded, so keys sort by it): what the alarm lists to let a caller away `END_HOLD` go, with or without another
+ *  element (`tidy`). */
+const releaseKey = (due: number, handle: string): string => `crel:${String(due).padStart(15, "0")}:${handle}`
+/** In an actor's or a function object: keys under `prefix` (with their parts) to delete, a batch at a time, each batch
+ *  its own write (`tidy`): what a caller let go, an end collected, or a call forgotten leaves, however much it is. */
+const purgeKey = (prefix: string): string => `purge:${prefix}`
+/** The most entries one batch of a deletion lists (`purge`, `ackBelow`): it then takes elements until it has
+ *  `MAX_KEYS` keys, their parts included, and one element at least. */
+const PURGE_LIST = 64
+/** The most keys one run of the alarm deletes (`purge`): then it comes back at once for the rest. */
+const PURGE_BUDGET = 4096
+/** The most characters one write of a forgotten call's elements carries (`fnForget`): at most `MAX_KEYS` keys too, each
+ *  at most `CHUNK` characters. */
+const FORGET_CHARS = 1_000_000
 /** What a kept end is: the end (its elements' count in `n`), the run it ends (a function call's), and when it goes. */
 type KeptEnd = { readonly at: number; readonly due: number; readonly wire: Wire; readonly run?: string }
 /** In an actor's or a function object: an element answered a caller over a request (`ext-...`, `hf-...`) that the caller
@@ -158,53 +179,84 @@ type KeptEnd = { readonly at: number; readonly due: number; readonly wire: Wire;
 const replayPrefix = (handle: string): string => `cout:${handle}:`
 const replayKey = (handle: string, n: number): string => `${replayPrefix(handle)}${String(n).padStart(15, "0")}`
 /** What a caller attaching to a call or invocation is given first: its run (a function call's), and the elements it has
- *  answered from number `from` on (those before, acknowledged by the caller, let go). */
-type Attached = { readonly run?: string; readonly from: number; readonly replay: ReadonlyArray<unknown> }
+ *  answered and the caller has not acknowledged (those before, acknowledged, let go), each with its number; `holding`,
+ *  what was answered between reading them and attaching the caller, given after them. */
+type Attached = { readonly run?: string; readonly replay: ReadonlyArray<{ readonly n: number; readonly value: unknown }>; readonly holding?: Holding }
+/** What waits on a call or invocation over a request: told each element (with its number) and its end. */
+type Waiter = { readonly element: (value: unknown, n?: number) => void; readonly end: (end: Wire) => void }
+/** A waiter that holds what it is told until its caller is attached (`answering`): registered in the same step that
+ *  reads what was kept for the caller, so nothing answered after that read is lost (adversarial audit 4, finding 17). */
+type Holding = { readonly items: Array<{ readonly value: unknown; readonly n?: number | undefined }>; end?: Wire; readonly waiter: Waiter }
+/** A request answered with an error, so its caller (the Worker's port) reconnects, rather than an end: what keeping its
+ *  attachment needed could not be stored. */
+class TryAgain extends Error {
+  constructor(readonly reason: unknown) { super(`try again: ${reason instanceof Error ? reason.message : String(reason)}`) }
+}
 /** How many elements, or characters of their JSON, the Worker passes on before it acknowledges them to the object that
  *  answered them (in one batched request per object, with any ends it has read): what an object holds for a connected
  *  caller is about this much. */
 const ACK_EVERY = 32
 const ACK_CHARS = 1_000_000
-/** The most unacknowledged elements a function call's run holds in memory for its caller (and at most
- *  `MAX_REPLAY_CHARS` of their JSON): there the run waits, its next element not yet taken, until the caller
- *  acknowledges some, as a stream on memory waits for its consumer to pull. Only a caller cut off stops acknowledging
- *  (a connected one acknowledges every `ACK_EVERY`); once it has been away `END_HOLD`, past the longest a caller keeps
- *  reconnecting, it can no longer come back, and the run holds nothing more for it and goes on. (Unbounded, an endless
- *  stream to a caller cut off grew until the object ran out of memory.) An actor's elements, which no turn can wait on,
- *  are kept in its storage, the same `END_HOLD` at most after its caller was last attached. */
+/** The most unacknowledged elements held for a caller over a request (and at most `MAX_REPLAY_CHARS` characters of
+ *  their JSON), except that an element is always held when none is (so one longer than `MAX_REPLAY_CHARS` is held
+ *  alone). Only a caller cut off stops acknowledging (a connected one acknowledges every `ACK_EVERY`). A function call's
+ *  run holds them in memory: one that would hold more waits, its next element not yet taken, until the caller
+ *  acknowledges some, as a stream on memory waits for its consumer to pull. An actor's object keeps them in storage, and
+ *  its turns cannot wait: a turn that would keep more lets the caller go (nothing more is kept for it, and what was kept
+ *  is deleted). Either lets go of a caller away `END_HOLD`, past the longest a caller keeps reconnecting, so it can no
+ *  longer come back: the run then holds nothing more for it and goes on. (Unbounded, an endless stream to a caller cut
+ *  off grew until the object ran out of memory, or its storage grew without end.) */
 const MAX_REPLAY = 10_000
 const MAX_REPLAY_CHARS = 8_000_000
 /** An acknowledgement from the Worker (`/ack`): see `ShemActor.ack`. */
-type Ack = { readonly handle: string; readonly n?: number; readonly run?: string; readonly end?: boolean; readonly detach?: boolean }
+type Ack = { readonly handle: string; readonly n?: number; readonly run?: string; readonly end?: boolean }
 /** A function call's run's elements answered its caller over a request: `next`, how many so far; `items`, those numbered
- *  from `from` on, not yet acknowledged (at most `MAX_REPLAY`, of at most `MAX_REPLAY_CHARS` of JSON, `chars`); `off`,
- *  once the caller has detached, when none is held. */
+ *  from `from` on, not yet acknowledged (within `MAX_REPLAY` and `MAX_REPLAY_CHARS` of JSON, `chars`); `off`, once the
+ *  caller is let go, when none is held. */
 // (`wake`: a run waiting for room, woken as elements are acknowledged or the caller is let go)
 type Replay = { next: number; from: number; items: Array<unknown>; sizes: Array<number>; chars: number; off: boolean; wake: Array<() => void> }
-/** An element held in `r` (none once off). */
-const held = (r: Replay, value: unknown): void => {
+/** How many characters an element held for a caller counts: those of its JSON. */
+const sizeOf = (value: unknown): number => JSON.stringify(value ?? null).length
+/** An element of `size` characters held in `r` (none once off). */
+const held = (r: Replay, value: unknown, size: number): void => {
   if (r.off) { r.from = r.next; return }
-  r.items.push(value)
-  const size = JSON.stringify(value ?? null).length; r.sizes.push(size); r.chars += size
+  r.items.push(value); r.sizes.push(size); r.chars += size
 }
-/** Whether `r` holds as much as it may (`MAX_REPLAY`, `MAX_REPLAY_CHARS`): its run waits for room. */
-const full = (r: Replay): boolean => !r.off && (r.items.length >= MAX_REPLAY || r.chars >= MAX_REPLAY_CHARS)
+/** Whether elements `held` (of `chars` characters) leave no room for one more of `size`: with it, more than `MAX_REPLAY`
+ *  elements or `MAX_REPLAY_CHARS` characters would be held. One is always held where none is. */
+const noRoomFor = (count: number, chars: number, size: number): boolean => count > 0 && (count + 1 > MAX_REPLAY || chars + size > MAX_REPLAY_CHARS)
 const woken = (r: Replay): void => { const w = r.wake; r.wake = []; for (const f of w) f() }
 /** The elements of `r` its caller has acknowledged (those numbered below `n`) let go. */
 const acknowledged = (r: Replay, n: number): void => {
   while (r.from < n && r.items.length > 0) { r.items.shift(); r.chars -= r.sizes.shift() ?? 0; r.from++ }
   woken(r)
 }
-/** `r` let go of its caller (detached, or away past `END_HOLD`): it holds nothing more, and its run goes on. */
+/** `r` let go of its caller (away past `END_HOLD`): it holds nothing more, and its run goes on. */
 const released = (r: Replay): void => { r.off = true; r.items = []; r.sizes = []; r.chars = 0; r.from = r.next; woken(r) }
 /** A function call's run in a function object: what feeds it, its fiber, the numbers of the elements fed (`seen`), its
- *  id (fresh each time the call runs), and what it answered its caller over a request (`replay`). */
-type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly replay: Replay }
-/** An element count as kept (`elementCountKey`): a number, or, once its caller has detached (it heard interruption and
- *  will not reconnect), that count marked `off`, after which no element is kept for it. */
-type ElementCount = number | { readonly n: number; readonly off: true }
-const countOf = (c: ElementCount | undefined): { readonly n: number; readonly off: boolean } =>
-  c === undefined ? { n: 0, off: false } : typeof c === "number" ? { n: c, off: false } : { n: c.n, off: true }
+ *  id (fresh each time the call runs), and what it answered its caller over a request (`replay`). `ended`: the run has
+ *  answered its end, and its call is being forgotten (`forgetRun`): it is not run again, and a caller attaching is given
+ *  that end. */
+type Run = { readonly feed: CallInput; fiber?: Fiber.Fiber<void>; readonly seen: Set<number>; readonly id: string; readonly replay: Replay; ended?: Forgetting }
+/** A run's call being forgotten (`fnForget`): the end its caller over a request waits on, if any, with the run's elements
+ *  the caller has not acknowledged, as writes of bounded size (`FORGET_CHARS`, `MAX_KEYS`; an element's parts before
+ *  it), and how many of them are stored so far (`written`), so a write the storage refuses is tried again from there;
+ *  `taken`, once its caller has acknowledged the end (`ack`): then it is not kept. */
+type Forgetting = { readonly end?: { readonly wire: Wire; readonly run: string }; readonly writes: ReadonlyArray<Record<string, unknown>>; written: number; cleared: boolean; tries: number; taken: boolean }
+/** An element count as kept (`elementCountKey`): how many elements the invocation has answered (`n`); how many are kept
+ *  for its caller (`held`) and their characters (`chars`); when the object next checks on them (`check`); and `off`
+ *  once the caller is let go, after which none is kept for it. (Kept before as a number alone, or `{ n, off }`.) */
+type ElementCount = number | { readonly n: number; readonly off?: true; readonly held?: number; readonly chars?: number; readonly check?: number }
+type Count = { readonly n: number; readonly off: boolean; readonly held: number; readonly chars: number; readonly check?: number | undefined }
+/** A count as written (`elementCountKey`). */
+const storeCount = (entries: Record<string, unknown>, handle: string, c: Count): void => {
+  entries[elementCountKey(handle)] = { n: c.n, held: c.held, chars: c.chars, ...(c.off ? { off: true } : {}), ...(c.check !== undefined ? { check: c.check } : {}) }
+}
+/** The characters an element kept in storage counts (`size`, kept with it; one kept before without it, from its form). */
+const storedSize = (v: unknown): number => {
+  const o = (v ?? {}) as { readonly size?: unknown; readonly text?: unknown; readonly parts?: unknown }
+  return typeof o.size === "number" ? o.size : typeof o.text === "string" ? o.text.length : typeof o.parts === "number" ? o.parts * CHUNK : 0
+}
 /** Whether answers to this client are numbered and kept for a reconnecting caller: a call the Worker's provider opened
  *  (`ext-...`); not the Worker's own `POST /call` route's (`xc-...`), whose answer is passed on as it is. */
 const reconnects = (id: string): boolean => id.startsWith("ext-") || id.startsWith("hf-")
@@ -229,6 +281,15 @@ const isReceipt = (to: Address): boolean => to.kind === "client" && to.id.starts
 /** A record (any JSON value) as a stored wire-carrying value is (`storeWire`: in parts past a chunk); read back with
  *  `withWire`'s `wire`. */
 const storeRecord = (entries: Record<string, unknown>, key: string, value: unknown): void => storeWire(entries, key, { wire: value as Wire })
+/** An element kept for a caller over a request (`replayKey`), as `storeRecord` keeps a value (its JSON text, or in parts
+ *  past a chunk), with the characters it counts (`size`, `sizeOf`) beside it. */
+const storeKept = (entries: Record<string, unknown>, key: string, value: unknown, size: number): void => {
+  const text = JSON.stringify({ wire: value })
+  if (text.length <= CHUNK) { entries[key] = { size, text }; return }
+  const parts = chunks(text)
+  entries[key] = { size, parts: parts.length }
+  parts.forEach((part, i) => { entries[partKey(key, i)] = part })
+}
 /** What a submitted invocation answered, to tell those attached to it once it is stored. */
 type Heard = { readonly handle: string; readonly element?: unknown; readonly end?: WireExit }
 const INTERRUPT: WireExit = { _tag: "Interrupt" }
@@ -414,7 +475,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   class ShemActor {
     private host: ActorHost | undefined
     // (`n`: an element's number from the start of its run, where its sender numbers them: a caller over a request's)
-    private readonly waiters = new Map<string, { readonly element: (value: unknown, n?: number) => void; readonly end: (end: Wire) => void }>()
+    private readonly waiters = new Map<string, Waiter>()
     private chain: Promise<void> = Promise.resolve()
     constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
 
@@ -461,7 +522,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // due timers a refused write had kept from moving waiting that long, a program hung)
       let refused = false
       try { await this.alarmFor() } catch (e) { refused = true; throw e } finally {
-        const nextEnd = await this.serial(() => this.collectEnds()).catch((e) => { console.error(e); refused = true; return undefined })
+        const nextEnd = await this.serial(() => this.tidy()).catch((e) => { console.error(e); refused = true; return undefined })
         const retry = refused ? Date.now() + (this.alarmRetryDelay = Math.min(Math.max(50, this.alarmRetryDelay * 2), 5000)) : undefined
         if (!refused) this.alarmRetryDelay = 0
         const next = Math.min(nextEnd ?? Infinity, retry ?? Infinity)
@@ -469,47 +530,90 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       }
     }
     /** What the Worker acknowledges (`/ack`, several in one request, batched by object): elements its caller has had
-     *  (those numbered below `n`, of run `run`), let go; an end its caller has taken (`end`), deleted with the elements
-     *  kept for it; or a caller that stops listening before the end (`detach`: it heard interruption, torn), detached, so
-     *  its request ending does not interrupt the call, which goes on, holding no more elements for it, its end kept for
-     *  no one until collected. Not under the actor's lock (only `detach`, which changes the count a turn writes): an ack
-     *  waits behind no turn, and deletes only what no turn writes again. */
+     *  (those numbered below `n`, of run `run`), let go; or an end its caller has taken (`end`), deleted, and the elements
+     *  kept with it after (`purge`). A function call's run lets go at once of what its caller had (a run waiting for room
+     *  goes on whatever the storage does); what is kept in storage is deleted under the lock, a batch at a time with the
+     *  count it changes (`ackBelow`). (A `detach` an earlier Worker sent is ignored: a caller that hears interruption now
+     *  interrupts its call.) */
     private async ack(acks: ReadonlyArray<Ack>): Promise<void> {
-      const keys: Array<string> = []
       for (const a of acks) {
-        if (a.detach === true) {
-          this.waiters.delete(a.handle)
-          const r = this.runs.get(a.handle)
-          if (r !== undefined) released(r.replay)
-          await this.serial(async () => {
-            const stored = await this.state.storage.get<ElementCount>(elementCountKey(a.handle))
-            const c = this.elementCounts.get(a.handle) ?? countOf(stored)
-            if (stored !== undefined || this.elementCounts.has(a.handle)) {
-              await this.commit({ [elementCountKey(a.handle)]: { n: c.n, off: true } }, await this.keptElementKeys(a.handle))
-              this.elementCounts.set(a.handle, { n: c.n, off: true })
-            } else await this.commit({}, await this.keptElementKeys(a.handle))
-          })
-          continue
-        }
-        if (a.end === true) {
-          this.waiters.delete(a.handle)
-          this.unclaimed.delete(a.handle)
-          const stored = await this.state.storage.get<StoredWire<KeptEnd>>(endKey(a.handle))
-          if (stored !== undefined) {
-            const due = (await this.withWire<KeptEnd>(endKey(a.handle), stored)).due
-            keys.push(endKey(a.handle), ...partKeysOf(endKey(a.handle), stored), ...(due === undefined ? [] : [endDueKey(due, a.handle)]))
-          }
-          keys.push(...await this.keptElementKeys(a.handle))
-          continue
-        }
-        if (typeof a.n === "number") {
-          const r = this.runs.get(a.handle)
-          if (r !== undefined && (a.run === undefined || a.run === r.id)) acknowledged(r.replay, a.n)
-          keys.push(...await this.keptElementKeys(a.handle, a.n))
-        }
+        if (typeof a.n !== "number") continue
+        const r = this.runs.get(a.handle)
+        if (r !== undefined && (a.run === undefined || a.run === r.id)) acknowledged(r.replay, a.n)
       }
-      if (keys.length > 0) await this.commit({}, [...new Set(keys)])
+      // (an end taken while its call is still being forgotten: the forgetting no longer keeps it)
+      for (const a of acks) { const f = a.end === true ? this.runs.get(a.handle)?.ended : undefined; if (f !== undefined) f.taken = true }
+      let purging = false
+      await this.serial(async () => {
+        for (const a of acks) {
+          if (a.end === true) {
+            this.waiters.delete(a.handle)
+            this.unclaimed.delete(a.handle)
+            const keys: Array<string> = [], puts: Record<string, unknown> = {}
+            const stored = await this.state.storage.get<StoredWire<KeptEnd>>(endKey(a.handle))
+            if (stored !== undefined) {
+              const due = (await this.withWire<KeptEnd>(endKey(a.handle), stored)).due
+              keys.push(endKey(a.handle), ...partKeysOf(endKey(a.handle), stored), ...(due === undefined ? [] : [endDueKey(due, a.handle)]))
+            }
+            if (await this.anyUnder(replayPrefix(a.handle))) { puts[purgeKey(replayPrefix(a.handle))] = 1; purging = true }
+            if (keys.length > 0 || purging) await this.commit(puts, keys)
+          } else if (typeof a.n === "number") await this.ackBelow(a.handle, a.n)
+        }
+      })
+      if (purging) this.collectEndsAt(Date.now() + 1)
     }
+    /** Whether any key is kept under `prefix`. */
+    private async anyUnder(prefix: string): Promise<boolean> { return (await this.state.storage.list({ prefix, limit: 1 })).size > 0 }
+    /** The elements kept for `handle` numbered below `n` deleted (under the lock), a batch at a time, each with the count
+     *  it changes (`held`, `chars`; the check on them dropped once none is held): a write the storage refuses repeats
+     *  one batch, and the ones before it stay done. */
+    private async ackBelow(handle: string, n: number): Promise<void> {
+      for (;;) {
+        const batch = await this.state.storage.list<object>({ prefix: replayPrefix(handle), end: replayKey(handle, n), limit: PURGE_LIST })
+        if (batch.size === 0) return
+        const keys: Array<string> = []
+        let count = 0, chars = 0
+        for (const [k, v] of batch) {
+          if (count > 0 && keys.length >= MAX_KEYS) break
+          keys.push(k, ...partKeysOf(k, v)); count++; chars += storedSize(v)
+        }
+        const puts: Record<string, unknown> = {}
+        const c = await this.readCount(handle)
+        let next: Count | undefined
+        if (c !== undefined && !c.off) {
+          next = { ...c, held: Math.max(0, c.held - count), chars: Math.max(0, c.chars - chars) }
+          if (next.held === 0 && c.check !== undefined) { keys.push(releaseKey(c.check, handle)); next = { ...next, check: undefined } }
+          storeCount(puts, handle, next)
+        }
+        await this.commit(puts, keys)
+        if (next !== undefined) this.elementCounts.set(handle, next)
+        if (count === batch.size && batch.size < PURGE_LIST) return
+      }
+    }
+    /** The count kept for an invocation `handle` (`elementCountKey`), if any: in memory, else read (one kept before it
+     *  held `held` and `chars` has them counted from what is kept). */
+    private async readCount(handle: string): Promise<Count | undefined> {
+      const mem = this.elementCounts.get(handle)
+      if (mem !== undefined) return mem
+      const s = await this.state.storage.get<ElementCount>(elementCountKey(handle))
+      if (s === undefined) return undefined
+      if (typeof s === "object" && (s.off === true || typeof s.held === "number"))
+        return { n: s.n, off: s.off === true, held: s.held ?? 0, chars: s.chars ?? 0, check: s.check }
+      let held = 0, chars = 0
+      for (const v of (await this.state.storage.list<object>({ prefix: replayPrefix(handle) })).values()) { held++; chars += storedSize(v) }
+      return { n: typeof s === "number" ? s : s.n, off: false, held, chars }
+    }
+    /** When the object first found the caller of `handle` away (`awayKey`), if it has: in memory, else read. */
+    private async awayStamp(handle: string): Promise<number | undefined> {
+      const mem = this.awayStamps.get(handle)
+      if (mem !== undefined) return mem ?? undefined
+      const s = await this.state.storage.get<number>(awayKey(handle))
+      this.awayStamps.set(handle, s ?? null)
+      return s
+    }
+    /** By handle: when the object first found its caller away (`awayKey`), or `null`, none, as far as this object has
+     *  read or written. */
+    private readonly awayStamps = new Map<string, number | null>()
     private async alarmFor(): Promise<void> {
       // a function object's alarm: the calls it keeps and no longer runs (lost with an evicted object's memory) run again
       // (and the function calls triggered at a time it keeps, ticket 14)
@@ -834,7 +938,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         let seq: number, out: Array<PendingSend | { readonly seq?: undefined; readonly to: Address; readonly wire: Wire }>, snapshot: Array<string>
         let heard: ReadonlyArray<Heard> = []
         /** The element counts this turn leaves (undefined: its invocation ended), set in memory once it is stored. */
-        const counts = new Map<string, { readonly n: number; readonly off: boolean } | undefined>()
+        const counts = new Map<string, Count | undefined>()
+        /** The away marks this turn leaves (`awayKey`; `null`, none), the checks and ends it sets the alarm for, and
+         *  whether it lets a caller go (whose kept elements the alarm then deletes, `purge`). */
+        const stamps = new Map<string, number | null>()
+        const checks: Array<number> = []
+        let purging = false
         try {
           // the timers it set, stored before its snapshot (one stored for a snapshot never saved fires into nothing)
           for (const t of timers) await this.schedule(t.to, t.wire, t.at)
@@ -863,31 +972,67 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // its elements from the same count, where a count left ahead made a gap, and its caller heard interruption)
           const keptAt = Date.now()
           const numbered: Array<{ readonly to: Address; readonly wire: Wire }> = []
+          /** By handle: the keys this turn writes for its caller's kept elements and their check (dropped if it lets the
+           *  caller go); where it was found away; and whether its caller is let go. */
+          const written = new Map<string, Array<string>>()
+          const writtenFor = (h: string): Array<string> => { let ks = written.get(h); if (ks === undefined) written.set(h, ks = []); return ks }
           for (const o of sends) {
             if (o.to.kind !== "client" || isReceipt(o.to) || !reconnects(o.to.id) || (o.wire.t !== "element" && o.wire.t !== "end")) { numbered.push(o); continue }
             const h = o.to.id
-            const c = counts.has(h) ? counts.get(h) ?? { n: 0, off: false } : this.elementCounts.get(h) ?? countOf(await this.state.storage.get<ElementCount>(elementCountKey(h)))
+            const c: Count = (counts.has(h) ? counts.get(h) : await this.readCount(h)) ?? { n: 0, off: false, held: 0, chars: 0 }
             if (o.wire.t === "element") {
               numbered.push({ to: o.to, wire: { ...o.wire, n: c.n } as Wire })
-              counts.set(h, { n: c.n + 1, off: c.off })
-              entries[elementCountKey(h)] = c.off ? { n: c.n + 1, off: true } : c.n + 1
-              // (kept, unless its caller has been away past `END_HOLD`, past the longest it keeps reconnecting: then
-              // what was kept for it goes, and nothing more is)
-              if (!c.off && this.awayFor(h) >= END_HOLD) {
-                counts.set(h, { n: c.n + 1, off: true })
-                entries[elementCountKey(h)] = { n: c.n + 1, off: true }
-                for (const k of await this.keptElementKeys(h)) if (!(k in entries)) stale.push(k)
-              } else if (!c.off) storeRecord(entries, replayKey(h, c.n), o.wire.value)
+              let next: Count = { ...c, n: c.n + 1 }
+              if (!c.off) {
+                // (where no request is attached, its caller is away: from when the object first found it so, kept, so an
+                // eviction does not restart the time; a caller attached again has it deleted, `reattach`)
+                const attached = this.waiters.has(h)
+                const known = stamps.has(h) ? stamps.get(h) ?? undefined : await this.awayStamp(h)
+                const away = attached ? undefined : known ?? keptAt
+                if (!attached && known === undefined) { entries[awayKey(h)] = keptAt; stamps.set(h, keptAt) }
+                if (attached && known !== undefined) { stale.push(awayKey(h)); stamps.set(h, null) }
+                const size = sizeOf(o.wire.value)
+                // (let go once away past `END_HOLD`, or where keeping this element would keep more than `MAX_REPLAY` or
+                // `MAX_REPLAY_CHARS`: a turn cannot wait for room. Nothing more is kept, and what was is deleted, a batch
+                // at a time, from the alarm, `purge`)
+                if ((away !== undefined && keptAt - away >= END_HOLD) || noRoomFor(c.held, c.chars, size)) {
+                  for (const k of written.get(h) ?? []) delete entries[k]
+                  written.delete(h)
+                  if (c.check !== undefined) stale.push(releaseKey(c.check, h))
+                  delete entries[awayKey(h)]; stale.push(awayKey(h)); stamps.set(h, null)
+                  entries[purgeKey(replayPrefix(h))] = 1
+                  purging = true
+                  next = { n: c.n + 1, off: true, held: 0, chars: 0 }
+                } else {
+                  const ks = writtenFor(h)
+                  const before = new Set(Object.keys(entries))
+                  storeKept(entries, replayKey(h, c.n), o.wire.value, size)
+                  for (const k of Object.keys(entries)) if (!before.has(k)) ks.push(k)
+                  next = { ...next, held: c.held + 1, chars: c.chars + size }
+                  // (a check on them, `END_HOLD` on, while any is kept: it lets the caller go once it has been away that
+                  // long, whether or not the invocation answers another element)
+                  if (c.check === undefined) {
+                    const check = (away ?? keptAt) + END_HOLD
+                    entries[releaseKey(check, h)] = 1; ks.push(releaseKey(check, h))
+                    next = { ...next, check }
+                    checks.push(check)
+                  }
+                }
+              }
+              counts.set(h, next)
+              storeCount(entries, h, next)
             } else {
               const end = { ...o.wire, n: c.n } as Wire
               numbered.push({ to: o.to, wire: end })
               counts.set(h, undefined)
-              this.awayFrom.delete(h)
-              if (c.n > 0 || c.off) { delete entries[elementCountKey(h)]; stale.push(elementCountKey(h)) }
+              // (its count, its check and its away mark go; the elements kept for its caller stay, with its end)
+              delete entries[elementCountKey(h)]; stale.push(elementCountKey(h))
+              if (c.check !== undefined) { delete entries[releaseKey(c.check, h)]; stale.push(releaseKey(c.check, h)) }
+              delete entries[awayKey(h)]; stale.push(awayKey(h)); stamps.set(h, null)
               const due = keptAt + END_HOLD
               storeWire(entries, endKey(h), { at: keptAt, due, wire: end } satisfies KeptEnd)
               entries[endDueKey(due, h)] = 1
-              this.collectEndsAt(due)
+              checks.push(due)
             }
           }
           out = numbered.filter((o) => !isReceipt(o.to)).map((o) => {
@@ -904,7 +1049,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // refused, adversarial pass 110). (During an alarm, its end sets it.)
           const watch = !this.alarming && out.some((o) => o.seq !== undefined) ? Date.now() + OUTBOX_WATCH : undefined
           if (watch !== undefined) await this.alarmAtMost(watch).catch(() => { this.armAtMost(watch) })
-          await this.commit(entries, stale)
+          // (the alarm for the checks and ends it keeps, set before them: one set for nothing finds nothing to do)
+          if (checks.length > 0) this.collectEndsAt(Math.min(...checks))
+          await this.commit(entries, [...new Set(stale)].filter((k) => !(k in entries)))
         } catch (e) {
           // a write the storage refuses (still too large, full, busy): the actor goes back to what is stored (restored by
           // the next wire, as after an eviction), so its memory never runs ahead of its storage; an invocation a caller
@@ -923,6 +1070,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         }
         this.hostParts = snapshot.length; this.legacyHost = false
         for (const [h, c] of counts) { if (c === undefined) this.elementCounts.delete(h); else this.elementCounts.set(h, c) }
+        for (const [h, at] of stamps) this.awayStamps.set(h, at)
+        if (purging) this.collectEndsAt(Date.now() + 1)
         this.tell(heard)
         return out
       })
@@ -1034,7 +1183,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             const r = this.runs.get(to.id)
             const held = { wire, run: r?.id, ...(r !== undefined && !r.replay.off ? { replay: r.replay.items.map((value, i) => ({ n: r.replay.from + i, value })) } : {}) }
             this.unclaimed.set(to.id, held)
-            setTimeout(() => { if (this.unclaimed.get(to.id) === held) this.unclaimed.delete(to.id) }, 60_000)
+            // (a function call's until its call is forgotten, which keeps it; an actor's snapshot kept it already)
+            if (r === undefined) setTimeout(() => { if (this.unclaimed.get(to.id) === held) this.unclaimed.delete(to.id) }, 60_000)
           }
           return
         }
@@ -1060,7 +1210,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** Elements answered so far, by the handle of an invocation a caller waits on over a request (`elementCountKey`). */
     /** By client (`ext-...`): one past the highest element number this object has sent it since it started. */
     private readonly sentTo = new Map<string, number>()
-    private readonly elementCounts = new Map<string, { readonly n: number; readonly off: boolean }>()
+    private readonly elementCounts = new Map<string, Count>()
     /** How many times in a row a call's run was stopped because a provider operation of its implementation lost its
      *  object mid-answer (the pause before it runs again grows with it). */
     private readonly lostTries = new Map<string, number>()
@@ -1159,8 +1309,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       let ended: Wire | undefined
       const answer = async (w: Wire) => {
         // (a run holding all it may for a caller that has not acknowledged them waits for room first)
-        if (overRequest && w.t === "element") await this.roomIn(wire.handle, entry.replay, current)
-        if (overRequest && w.t === "element" && current()) { const n = entry.replay.next++; held(entry.replay, w.value); w = { ...w, n } as Wire }
+        if (overRequest && w.t === "element") {
+          const size = sizeOf(w.value)
+          await this.roomIn(wire.handle, entry.replay, size, current)
+          if (current()) { const n = entry.replay.next++; held(entry.replay, w.value, size); w = { ...w, n } as Wire }
+        }
         if (overRequest && w.t === "end") w = { ...w, n: entry.replay.next } as Wire
         if (w.t === "end") ended = w
         return this.fnAnswer(wire.replyTo, w, current)
@@ -1170,29 +1323,57 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         // its end delivered: forgotten (not when its answer could not be delivered: kept, it runs again from the alarm)
         (exit) => Effect.promise(async () => {
           if (!current()) return
-          this.runs.delete(wire.handle)
           this.lostTries.delete(wire.handle)
-          this.awayFrom.delete(wire.handle)
-          if (exit._tag === "Success") await this.serial(() => this.fnForget(wire.handle, overRequest && ended !== undefined ? { wire: ended, run: entry.id, replay: entry.replay } : undefined)).catch((e) => console.error(e))
+          if (exit._tag !== "Success") { this.runs.delete(wire.handle); return }
+          // (the run stays listed, ended, until its call is forgotten: tried again while the storage refuses it, it is
+          // never run again for that, nor from the alarm, after its caller had its end; and a caller reconnecting
+          // meanwhile is given that end, held in memory until it is kept)
+          const end = overRequest && ended !== undefined ? { wire: ended, run: entry.id } : undefined
+          if (end !== undefined && !this.unclaimed.has(wire.handle))
+            this.unclaimed.set(wire.handle, { ...end, ...(entry.replay.off ? {} : { replay: entry.replay.items.map((value, i) => ({ n: entry.replay.from + i, value })) }) })
+          entry.ended = { ...(end !== undefined ? { end } : {}), writes: end === undefined || entry.replay.off ? [] : this.keptWrites(wire.handle, entry.replay), written: 0, cleared: false, tries: 0, taken: false }
+          await this.forgetRun(wire.handle, entry)
         })))
     }
-    /** Wait until `r` has room for another element (its caller acknowledged some), or its caller has been away past
-     *  `END_HOLD` (then `r` lets it go), or the run is no longer current. */
-    private async roomIn(handle: string, r: Replay, current: () => boolean): Promise<void> {
-      while (current() && full(r)) {
-        if (this.awayFor(handle) >= END_HOLD) { released(r); return }
+    /** Forget the call of a run that has ended (`fnForget`, under the lock); while the storage refuses it, tried again,
+     *  backing off from 50 ms to 5 s, the run still listed (an eviction meanwhile loses it, and the call runs again from
+     *  the alarm, as any call cut off does). */
+    private async forgetRun(handle: string, entry: Run): Promise<void> {
+      const f = entry.ended
+      if (f === undefined) return
+      try { await this.serial(async () => { if (this.runs.get(handle) === entry) await this.fnForget(handle, f) }) } catch (e) {
+        console.error(`forgetting a call that has ended was refused; tried again: ${e instanceof Error ? e.message : String(e)}`)
+        const delay = Math.min(5000, 50 * 2 ** Math.min(f.tries++, 7))
+        setTimeout(() => { void this.forgetRun(handle, entry) }, delay)
+        return
+      }
+      if (this.runs.get(handle) === entry) this.runs.delete(handle)
+    }
+    /** Wait until `r` has room for another element of `size` characters (its caller acknowledged some), or its caller
+     *  has been away past `END_HOLD` (then `r` lets it go), or the run is no longer current. */
+    private async roomIn(handle: string, r: Replay, size: number, current: () => boolean): Promise<void> {
+      while (current() && !r.off && noRoomFor(r.items.length, r.chars, size)) {
+        if (!this.waiters.has(handle)) {
+          const since = await this.awaySince(handle, current).catch((e) => { console.error(e); return undefined })
+          if (since !== undefined && Date.now() - since >= END_HOLD) { released(r); return }
+        }
         await new Promise<void>((resume) => { r.wake.push(resume); setTimeout(resume, 5_000) })
       }
     }
-    /** Since when no caller has been attached to `handle` here, as far as this object has seen (from when it first
-     *  looked: an object restored after an eviction counts from then). */
-    private readonly awayFrom = new Map<string, number>()
-    /** How long no caller has been attached to `handle` here (0 while one is). */
-    private awayFor(handle: string): number {
-      if (this.waiters.has(handle)) { this.awayFrom.delete(handle); return 0 }
-      const since = this.awayFrom.get(handle) ?? Date.now()
-      this.awayFrom.set(handle, since)
-      return Date.now() - since
+    /** Since when the caller of call `handle` has been away (`awayKey`): as kept, or, the first time this object finds it
+     *  away, now, kept (under the lock, while the run is current: a call forgotten keeps no mark). */
+    private async awaySince(handle: string, current: () => boolean): Promise<number | undefined> {
+      const known = await this.awayStamp(handle)
+      if (known !== undefined) return known
+      return this.serial(async () => {
+        if (!current()) return undefined
+        const again = await this.awayStamp(handle)
+        if (again !== undefined) return again
+        const now = Date.now()
+        await this.state.storage.put(awayKey(handle), now)
+        this.awayStamps.set(handle, now)
+        return now
+      })
     }
     /** Deliver what a call answers to its caller, in order, trying again while the caller refuses it (evicted, its
      *  storage refusing the turn: up to 40 tries, about 3 min; then the run gives up, and the alarm runs it again). */
@@ -1206,24 +1387,60 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         }
       }
     }
-    /** A call's keys, and those of the elements kept for it, deleted; `end`, the end its caller waits on over a
-     *  request, kept in the same write (`endKey`). */
-    // (and the elements of that run its caller has not acknowledged, kept with it, `replayKey`: a caller cut off just
-    // before the end is given them, then the end)
-    private async fnForget(handle: string, end?: { readonly wire: Wire; readonly run: string; readonly replay: Replay }): Promise<void> {
+    /** The writes keeping a run's elements its caller has not acknowledged (`replayKey`), each at most `MAX_KEYS` keys and
+     *  `FORGET_CHARS` characters (one part at least), in order, an element's parts before it: one cut off leaves no
+     *  element without its parts. */
+    private keptWrites(handle: string, r: Replay): Array<Record<string, unknown>> {
+      const writes: Array<Record<string, unknown>> = []
+      let batch: Record<string, unknown> = {}, keys = 0, chars = 0
+      const add = (k: string, v: unknown) => {
+        const size = typeof v === "string" ? v.length : JSON.stringify(v).length
+        if (keys > 0 && (keys + 1 > MAX_KEYS || chars + size > FORGET_CHARS)) { writes.push(batch); batch = {}; keys = 0; chars = 0 }
+        batch[k] = v; keys++; chars += size
+      }
+      r.items.forEach((value, i) => {
+        const one: Record<string, unknown> = {}
+        const key = replayKey(handle, r.from + i)
+        storeKept(one, key, value, r.sizes[i] ?? sizeOf(value))
+        for (const [k, v] of Object.entries(one)) if (k !== key) add(k, v)
+        add(key, one[key])
+      })
+      if (keys > 0) writes.push(batch)
+      return writes
+    }
+    /** A call forgotten (under the lock): its keys deleted, and the elements its caller sent it after (`purge`). `f`: a
+     *  run that has ended, whose end (`end`, the one its caller waits on over a request) is kept as the call is
+     *  forgotten, in one small write (`endKey`), after the run's elements its caller has not acknowledged (`replayKey`:
+     *  a caller cut off just before the end is given them, then the end), written a bounded batch at a time, after any an
+     *  earlier forgetting cut off left were deleted. A write refused is tried again from where it stopped. */
+    private async fnForget(handle: string, f?: Forgetting): Promise<void> {
       const k = fnCallKey(handle)
       const stored = await this.state.storage.get<object>(k)
-      const keys = stored === undefined ? [] : [k, ...partKeysOf(k, stored)]
-      for (const [ek, v] of await this.state.storage.list<object>({ prefix: fnElPrefix(handle) })) keys.push(ek, ...partKeysOf(ek, v))
+      const keys = stored === undefined ? [] : [k, ...partKeysOf(k, stored), awayKey(handle)]
       const entries: Record<string, unknown> = {}
-      if (end !== undefined && stored !== undefined) {
+      if (f?.end !== undefined && !f.taken && stored !== undefined) {
+        if (!f.cleared) { await this.deleteUnder(replayPrefix(handle)); f.cleared = true }
+        for (; f.written < f.writes.length; f.written++) await this.commit(f.writes[f.written]!)
         const at = Date.now(), due = at + END_HOLD
-        storeWire(entries, endKey(handle), { at, due, wire: end.wire, run: end.run } satisfies KeptEnd)
+        storeWire(entries, endKey(handle), { at, due, wire: f.end.wire, run: f.end.run } satisfies KeptEnd)
         entries[endDueKey(due, handle)] = 1
-        if (!end.replay.off) end.replay.items.forEach((v, i) => storeRecord(entries, replayKey(handle, end.replay.from + i), v))
         this.collectEndsAt(due)
-      }
+      } else if (await this.anyUnder(replayPrefix(handle))) entries[purgeKey(replayPrefix(handle))] = 1
+      if (await this.anyUnder(fnElPrefix(handle))) entries[purgeKey(fnElPrefix(handle))] = 1
       if (keys.length > 0 || Object.keys(entries).length > 0) await this.commit(entries, keys)
+      this.awayStamps.delete(handle)
+      this.unclaimed.delete(handle)
+      if (Object.keys(entries).some((key) => key.startsWith("purge:"))) this.collectEndsAt(Date.now() + 1)
+    }
+    /** Every key under `prefix` (with its parts) deleted now, a batch at a time (each batch its own write). */
+    private async deleteUnder(prefix: string): Promise<void> {
+      for (;;) {
+        const batch = await this.state.storage.list<object>({ prefix, limit: PURGE_LIST })
+        if (batch.size === 0) return
+        const keys: Array<string> = []
+        for (const [k, v] of batch) { if (keys.length >= MAX_KEYS) break; keys.push(k, ...partKeysOf(k, v)) }
+        await this.commit({}, keys)
+      }
     }
     /** The end kept for a caller waiting over a request (`endKey`), if this object keeps one, with the run it ends. */
     private async keptEnd(handle: string): Promise<{ readonly wire: Wire; readonly run?: string } | undefined> {
@@ -1239,12 +1456,6 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         out.push({ n: Number(k.slice(replayPrefix(handle).length)), value: (await this.withWire<{ readonly wire: Wire }>(k, v)).wire })
       return out
     }
-    /** The keys of the elements kept for `handle` (with their parts) numbered below `below` (all, without it). */
-    private async keptElementKeys(handle: string, below?: number): Promise<Array<string>> {
-      const keys: Array<string> = []
-      for (const [k, v] of await this.state.storage.list<object>({ prefix: replayPrefix(handle), ...(below === undefined ? {} : { end: replayKey(handle, below) }) })) keys.push(k, ...partKeysOf(k, v))
-      return keys
-    }
     /** The alarm set to try kept triggers again (`TRIGGER_RETRY` on), unless one is due sooner. */
     private retryTriggersSoon(): void { if (!this.alarming) this.armAtMost(Date.now() + TRIGGER_RETRY) }
     /** Each kept trigger tried again (its turn refused before, or an eviction cut it); one refused again stays kept.
@@ -1259,32 +1470,97 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     }
     /** The alarm set for when a kept end is to be collected (unless one is due sooner). */
     private collectEndsAt(due: number): void { if (!this.alarming) this.armAtMost(due) }
-    /** Kept ends past `END_HOLD` no caller took deleted, with the elements kept for them, by their expiry marks (only
-     *  those due are listed, a batch at a time); when the next is due to go, if any. First, until it is done, a batch of
-     *  the scan that marks the ends an earlier deploy kept without a mark (`scanEnds`): due again at once while it is
-     *  not done. */
-    private async collectEnds(): Promise<number | undefined> {
+    /** What the alarm tidies, under the lock: kept ends past `END_HOLD` no caller took (`collectEnds`), the checks on the
+     *  elements kept for callers (`checkReleases`), and what is to be deleted (`purge`), each in writes of bounded size;
+     *  when the alarm is next due for them, if ever. First, until it is done, a batch of the scan that marks the ends an
+     *  earlier deploy kept without a mark (`scanEnds`): due again at once while it is not done, as while a deletion is. */
+    private async tidy(): Promise<number | undefined> {
       const scanning = !(await this.scanEnds())
       const now = Date.now()
+      await this.collectEnds(now)
+      await this.checkReleases(now)
+      const more = await this.purge()
+      const first = async (prefix: string) => {
+        const k = (await this.state.storage.list({ prefix, limit: 1 })).keys().next()
+        return k.done ? Infinity : Number(k.value.slice(prefix.length, prefix.length + 15))
+      }
+      const next = Math.min(await first("cexp:"), await first("crel:"), scanning || more ? Date.now() + 1 : Infinity)
+      return next === Infinity ? undefined : next
+    }
+    /** Kept ends past `END_HOLD` no caller took deleted, by their expiry marks (only those due are listed, a batch at a
+     *  time), the elements kept with them after (`purge`). */
+    private async collectEnds(now: number): Promise<void> {
       for (;;) {
         const due = await this.state.storage.list<number>({ prefix: "cexp:", end: `cexp:${String(now + 1).padStart(15, "0")}`, limit: 64 })
-        if (due.size === 0) break
-        const keys: Array<string> = []
+        if (due.size === 0) return
+        const keys: Array<string> = [], puts: Record<string, unknown> = {}
         for (const k of due.keys()) {
           const h = k.slice("cexp:".length + 16)
           const stored = await this.state.storage.get<object>(endKey(h))
-          keys.push(k, ...(stored === undefined ? [] : [endKey(h), ...partKeysOf(endKey(h), stored)]), ...await this.keptElementKeys(h))
+          keys.push(k, ...(stored === undefined ? [] : [endKey(h), ...partKeysOf(endKey(h), stored)]))
+          if (await this.anyUnder(replayPrefix(h))) puts[purgeKey(replayPrefix(h))] = 1
         }
-        await this.commit({}, keys)
+        await this.commit(puts, keys)
       }
-      const first = (await this.state.storage.list({ prefix: "cexp:", limit: 1 })).keys().next()
-      const next = first.done ? undefined : Number(first.value.slice("cexp:".length, "cexp:".length + 15))
-      return scanning ? Math.min(next ?? Infinity, Date.now() + 1) : next
+    }
+    /** The checks due on the elements kept for callers (`releaseKey`), each in a write of its own: a caller attached is
+     *  checked again `END_HOLD` on; one away is marked away from now, the first time it is found so (`awayKey`), and let
+     *  go once it has been away `END_HOLD` (its count marked `off`, its elements deleted after, `purge`), else checked
+     *  again then. A check whose invocation has ended, or let its caller go, is dropped. */
+    private async checkReleases(now: number): Promise<void> {
+      for (;;) {
+        const due = await this.state.storage.list({ prefix: "crel:", end: `crel:${String(now + 1).padStart(15, "0")}`, limit: 64 })
+        if (due.size === 0) return
+        for (const k of due.keys()) {
+          const at = Number(k.slice("crel:".length, "crel:".length + 15)), h = k.slice("crel:".length + 16)
+          const c = await this.readCount(h)
+          const puts: Record<string, unknown> = {}, dels = [k]
+          let next: Count | undefined, stamp: number | null | undefined
+          if (c === undefined || c.off || c.check !== at) { /* (dropped) */ }
+          else if (this.waiters.has(h)) {
+            next = { ...c, check: now + END_HOLD }
+            if ((await this.awayStamp(h)) !== undefined) { dels.push(awayKey(h)); stamp = null }
+          } else {
+            const since = await this.awayStamp(h)
+            if (since === undefined) { puts[awayKey(h)] = now; stamp = now; next = { ...c, check: now + END_HOLD } }
+            else if (now - since >= END_HOLD) { next = { n: c.n, off: true, held: 0, chars: 0 }; dels.push(awayKey(h)); stamp = null; puts[purgeKey(replayPrefix(h))] = 1 }
+            else next = { ...c, check: since + END_HOLD }
+          }
+          if (next !== undefined) { storeCount(puts, h, next); if (next.check !== undefined) puts[releaseKey(next.check, h)] = 1 }
+          await this.commit(puts, dels.filter((d) => !(d in puts)))
+          if (next !== undefined) this.elementCounts.set(h, next)
+          if (stamp !== undefined) this.awayStamps.set(h, stamp)
+        }
+      }
+    }
+    /** What is marked to be deleted (`purgeKey`) deleted, a batch at a time, each batch its own write (at most
+     *  `MAX_KEYS` keys, one element at least), the mark with the last: a write refused repeats one batch, and those
+     *  before it stay done. At most `PURGE_BUDGET` keys a run; whether any is left. */
+    private async purge(): Promise<boolean> {
+      let budget = PURGE_BUDGET
+      for (;;) {
+        const marks = await this.state.storage.list({ prefix: "purge:", limit: 16 })
+        if (marks.size === 0) return false
+        for (const m of marks.keys()) {
+          const prefix = m.slice("purge:".length)
+          for (;;) {
+            if (budget <= 0) return true
+            const batch = await this.state.storage.list<object>({ prefix, limit: PURGE_LIST })
+            const keys: Array<string> = []
+            let taken = 0
+            for (const [k, v] of batch) { if (taken > 0 && keys.length >= MAX_KEYS) break; keys.push(k, ...partKeysOf(k, v)); taken++ }
+            const last = taken === batch.size && batch.size < PURGE_LIST
+            await this.commit({}, last ? [...keys, m] : keys)
+            budget -= keys.length + 1
+            if (last) break
+          }
+        }
+      }
     }
     /** The one-time scan of the ends kept before they had expiry marks (an earlier deploy's, `cend:` alone, which
      *  `collectEnds`, reading only marks, would never reach): `SCAN_BATCH` of them at a time, in key order from where the
-     *  last batch stopped (`ENDS_SCANNED`), each past its hold deleted, each still held given its mark; once none is
-     *  left, the scan is marked done. Whether it is done. */
+     *  last batch stopped (`ENDS_SCANNED`), each past its hold deleted (the elements kept with it after, `purge`), each
+     *  still held given its mark; once none is left, the scan is marked done. Whether it is done. */
     private async scanEnds(): Promise<boolean> {
       const cursor = await this.state.storage.get<string | true>(ENDS_SCANNED)
       if (cursor === true) return true
@@ -1295,8 +1571,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       for (const [k, v] of batch) {
         last = k
         const h = k.slice("cend:".length), due = (typeof v?.at === "number" ? v.at : 0) + END_HOLD
-        if (due <= now) deletes.push(k, ...partKeysOf(k, v), endDueKey(due, h), ...await this.keptElementKeys(h))
-        else puts[endDueKey(due, h)] = 1
+        if (due <= now) {
+          deletes.push(k, ...partKeysOf(k, v), endDueKey(due, h))
+          if (await this.anyUnder(replayPrefix(h))) puts[purgeKey(replayPrefix(h))] = 1
+        } else puts[endDueKey(due, h)] = 1
       }
       const done = batch.size < SCAN_BATCH
       // (nothing kept, and no scan begun: nothing to write; the next load looks again, `checkScan`)
@@ -1305,14 +1583,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       await this.commit(puts, deletes)
       return done
     }
-    /** Whether this object has checked, since it was loaded, that the scan of earlier ends is done (`scanEnds`): checked
-     *  on its first request, which sets its alarm for the scan where an earlier deploy left ends unscanned. */
+    /** Whether this object has checked, since it was loaded, what its alarm has left to do from before (`checkScan`):
+     *  checked on its first request. */
     private scanChecked = false
+    /** On an object's first request: its alarm set at once where an earlier deploy left ends unscanned, or a deletion is
+     *  still to be done (one whose alarm an eviction lost before it was set). */
     private async checkScan(): Promise<void> {
-      if ((await this.state.storage.get(ENDS_SCANNED)) === true) return
-      // (none kept: nothing to scan, and nothing written; the next load looks again)
-      if ((await this.state.storage.list({ prefix: "cend:", limit: 1 })).size === 0) return
-      this.collectEndsAt(Date.now() + 1)
+      if ((await this.anyUnder("purge:")) || ((await this.state.storage.get(ENDS_SCANNED)) !== true && (await this.anyUnder("cend:")))) this.collectEndsAt(Date.now() + 1)
     }
     /** A function object's alarm: each call triggered at a time that is due becomes a call it keeps, and each call it
      *  keeps and does not run (lost with its memory) runs (again); while any is kept, the alarm is set again (the
@@ -1370,14 +1647,24 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         // (a call this object could not keep is answered interrupted, as a turn its storage refuses)
         async () => { await this.fnReceive(wire); return this.attachRun(handle) })
     }
-    /** Attaching to the run of call `handle` under way: its id, and the elements it has answered so far (numbered from
-     *  0), given first; read and attached at once, so no element falls between. Absent if none runs. */
+    /** Attaching to the run of call `handle` under way: its id, and the elements it has answered and its caller has not
+     *  acknowledged, given first; read and attached at once, so no element falls between. Absent if none runs (or the
+     *  one listed has ended: its end, held in memory until it is kept, is given instead). */
     private attachRun(handle: string): () => Attached | undefined {
-      // (a run that has answered its end already, before anyone attached, is answered that end, held in memory)
       return () => {
         const entry = this.runs.get(handle)
-        return entry === undefined || this.unclaimed.has(handle) ? undefined : { run: entry.id, from: entry.replay.off ? entry.replay.next : entry.replay.from, replay: entry.replay.off ? [] : entry.replay.items.slice() }
+        if (entry === undefined || entry.ended !== undefined || this.unclaimed.has(handle)) return undefined
+        const r = entry.replay
+        return { run: entry.id, replay: r.off ? [] : r.items.map((value, i) => ({ n: r.from + i, value })) }
       }
+    }
+    /** The caller of `handle` attached again: the mark of when it was found away (`awayKey`) deleted, in storage first,
+     *  so a later absence counts from when it is next found away. A write refused is the request answered with an error
+     *  (`TryAgain`): the caller reconnects, as when its object is lost. */
+    private async backFrom(handle: string): Promise<void> {
+      if ((await this.awayStamp(handle)) === undefined) return
+      try { await this.state.storage.delete(awayKey(handle)) } catch (e) { throw new TryAgain(e) }
+      this.awayStamps.set(handle, null)
     }
     /** A caller reconnected to a call from the Worker's `/fn/<name>` routes whose function object was lost mid-call
      *  (evicted, reset): the call this object keeps runs again now, from its start, with its key and what was sent it
@@ -1388,6 +1675,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       return this.answering(handle, signal, () => { void this.fnReceive({ t: "end", handle, toCaller: false }).catch((e) => console.error(e)) },
         () => this.serial(async () => {
           if (this.unclaimed.has(handle) || (await this.state.storage.get(fnCallKey(handle))) === undefined) return undefined
+          await this.backFrom(handle)
           if (!this.runs.has(handle)) await this.fnStart(handle)
           return this.attachRun(handle)
         }))
@@ -1402,18 +1690,28 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         async () => {
           await this.restore()
           // (its elements come numbered from the invocation's start, those it has not acknowledged given first, read under
-          // the lock, so none answered meanwhile falls between: the caller hears the one invocation, each element once)
+          // the lock, and its caller attached in the same step (`Holding`, until they are given), so none answered after
+          // the read is lost: the caller hears the one invocation, each element once; none, once it was let go)
           return this.serial(async () => {
             if (this.host?.callerOf(handle) === undefined) return undefined
-            const kept = await this.keptElements(handle)
-            const from = kept.length > 0 ? kept[0]!.n : (this.elementCounts.get(handle) ?? countOf(await this.state.storage.get<ElementCount>(elementCountKey(handle)))).n
-            return () => ({ from, replay: kept.map((k) => k.value) })
+            const c = await this.readCount(handle)
+            const kept = c?.off === true ? [] : await this.keptElements(handle)
+            await this.backFrom(handle)
+            const holding = this.holdFor(handle)
+            return () => ({ replay: kept, holding })
           })
         })
     }
+    /** A waiter for `handle` that holds what it is told until its caller is attached (`answering`). */
+    private holdFor(handle: string): Holding {
+      const h: Holding = { items: [], waiter: { element: (value, n) => { h.items.push({ value, n }) }, end: (w) => { h.end = w } } }
+      this.waiters.set(handle, h.waiter)
+      return h
+    }
     /** Ends answered to a caller this object no longer had a waiter for (lost with a request cut off mid-call), by handle,
      *  until they are kept in storage (`endKey`, with the snapshot or as the call is forgotten), which a caller
-     *  reconnecting reads after that: a minute, here. */
+     *  reconnecting reads after that: an actor's for a minute, here (its snapshot keeps it before it is answered); a
+     *  function call's until the call is forgotten (`fnForget`). */
     private readonly unclaimed = new Map<string, { readonly wire: Wire; readonly run?: string | undefined; readonly replay?: ReadonlyArray<{ readonly n: number; readonly value: unknown }> }>()
     /** Stream what an invocation or call `handle` answers back to a request, as NDJSON (elements, then the exit):
      *  `begin` makes it answer (false: it is not there to answer, so its end held in `unclaimed`, else interruption);
@@ -1421,15 +1719,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // (the lines: `{"run": id}` first where a run is named (a function call's), each element `{"element": v, "n": i}`
     // numbered from its run's start, and the exit with its run's element count, `n`; the Worker passes on exactly one
     // run's elements, each once, or, where it cannot (it missed one, or the run it heard from was lost and another
-    // ran), ends its caller's call interrupted)
-    // (`from`: the number of the first element replayed, those before it acknowledged by the caller and let go)
+    // ran), ends its caller's call interrupted, and interrupts the call)
     // (the request going away at any moment interrupts the call: before it is attached (while `begin` keeps or restores
     // it), once `begin` is done; an abort then found no waiter and was lost, and the call ran on to its end)
+    // (`begin` failing with `TryAgain` answers an error, so the caller reconnects; any other failure, interruption)
     private answering(handle: string, signal: AbortSignal, gone: () => void,
       begin: () => Promise<(() => Attached | undefined) | undefined>): Response {
       const line = (v: unknown) => new TextEncoder().encode(JSON.stringify(v) + "\n")
       let waiting = false, left = false
-      let mine: { readonly element: (value: unknown, n?: number) => void; readonly end: (end: Wire) => void } | undefined
+      let mine: Waiter | undefined
       const goneAway = () => {
         if (!waiting) { left = true; return }   // (not attached yet: interrupted once it is, below)
         if (this.waiters.get(handle) === mine) { this.waiters.delete(handle); gone() }
@@ -1457,22 +1755,31 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           }
           void begin().then(async (attach) => {
             const at = attach?.()
+            // (a waiter holding what came meanwhile is let go: this request's own replaces it, or none does)
+            const unhold = () => { if (at?.holding !== undefined && this.waiters.get(handle) === at.holding.waiter) this.waiters.delete(handle) }
             // (gone while it was kept or restored: the call there is interrupted now; one that has ended has nothing to stop)
-            if (left || signal.aborted) { if (at !== undefined) gone(); return }
+            if (left || signal.aborted) { if (at !== undefined) { unhold(); gone() } return }
             if (at === undefined) return fallback()
             // (attached in the same step that reads what the run answered so far, so nothing falls between)
             try {
               if (at.run !== undefined) c.enqueue(line({ run: at.run }))
-              at.replay.forEach((v, i) => c.enqueue(line({ element: v, n: at.from + i })))
-            } catch { gone(); return }
+              for (const k of at.replay) c.enqueue(line({ element: k.value, n: k.n }))
+              for (const k of at.holding?.items ?? []) c.enqueue(line(k.n === undefined ? { element: k.value } : { element: k.value, n: k.n }))
+            } catch { unhold(); gone(); return }
+            if (at.holding?.end !== undefined) return finish(at.holding.end)
+            // (a later request attached in its place: this one is answered an error, so a caller still reading it reconnects)
+            if (at.holding !== undefined && this.waiters.get(handle) !== at.holding.waiter && this.waiters.has(handle)) { try { c.error(new Error("another request attached")) } catch { /* gone */ } return }
             mine = {
               element: (v, n) => { try { c.enqueue(line(n === undefined ? { element: v } : { element: v, n })) } catch { goneAway() } },
               end: (w) => finish(w)
             }
             waiting = true
             this.waiters.set(handle, mine)
-            this.awayFrom.delete(handle)
-          }).catch((e) => { console.error(e); finish({ t: "end", handle, exit: INTERRUPT, toCaller: true }) })
+          }).catch((e) => {
+            console.error(e)
+            if (e instanceof TryAgain) { try { c.error(e) } catch { /* gone */ } return }
+            finish({ t: "end", handle, exit: INTERRUPT, toCaller: true })
+          })
         },
         cancel: goneAway
       }), { headers: { "content-type": "application/x-ndjson" } })
@@ -1712,7 +2019,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         if (r !== undefined && r.end === undefined) await this.deliver(name, { t: "end", handle, toCaller: false })
         return
       }
-      if (this.waiters.has(handle)) await this.deliver(name, { t: "end", handle, toCaller: false })
+      // (an invocation this object still has, attached or not: a caller that heard interruption, its object lost and
+      // restored meanwhile, interrupts it too, rather than leave it running unheard)
+      this.named ??= name
+      if (!this.waiters.has(handle)) { await this.restore(); if (this.host?.callerOf(handle) === undefined) return }
+      await this.deliver(name, { t: "end", handle, toCaller: false })
     }
   }
 
@@ -1751,27 +2062,28 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     }))
     /** Acks for objects, batched: those queued for one object in one turn of the event loop go in one request (`/ack`),
      *  sent before that turn ends (so before the end that prompted one reaches the caller, and the request can end),
-     *  each answered once it has; kept in `pendingAcks` from the moment they are queued, so the Worker's request is let
-     *  go only once they are answered (`keepAcks`). */
-    const queued = new Map<string, Array<{ readonly ack: Ack; readonly done: () => void }>>()
-    const acker = (name: string, ack: Ack): Promise<void> => sendAck(() => new Promise<void>((done) => {
+     *  each answered once it has, with whether the object took it; kept in `pendingAcks` from the moment they are
+     *  queued, so the Worker's request is let go only once they are answered (`keepAcks`). */
+    const queued = new Map<string, Array<{ readonly ack: Ack; readonly done: (ok: boolean) => void }>>()
+    const acker = (name: string, ack: Ack): Promise<boolean> => sendAck(() => new Promise<boolean>((done) => {
       let q = queued.get(name)
       if (q === undefined) {
-        const batch: Array<{ readonly ack: Ack; readonly done: () => void }> = []
+        const batch: Array<{ readonly ack: Ack; readonly done: (ok: boolean) => void }> = []
         q = batch
         queued.set(name, batch)
         queueMicrotask(() => {
           queued.delete(name)
-          // (one the storage refuses is sent again, backing off, up to 5 tries, about 1.5 s: then what it would have
-          // deleted waits for a later ack, or for its end's collection, `END_HOLD` on)
-          const send = async () => {
+          // (one the object refuses is sent again, backing off, up to 5 tries, about 1.5 s: then its port is told, and
+          // sends what its caller has had again later; an end's, lost, leaves what it would have deleted to its
+          // collection, `END_HOLD` on)
+          const send = async (): Promise<boolean> => {
             for (let tries = 0; ; tries++) {
               const ok = await post(name, "/ack", { name, acks: batch.map((b) => b.ack) }).then((r) => { void r.body?.cancel(); return r.ok }, () => false)
-              if (ok || tries >= 4) return
+              if (ok || tries >= 4) return ok
               await new Promise((r) => setTimeout(r, 100 * 2 ** tries))
             }
           }
-          void send().finally(() => { for (const b of batch) b.done() })
+          void send().catch(() => false).then((ok) => { for (const b of batch) b.done(ok) })
         })
       }
       q.push({ ack, done })
@@ -1787,7 +2099,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  ends interrupted. */
     // (`reopen`: how to reconnect once the actor's object is lost before the end, `replays` if from the start again)
     const port = (d: ActorDefinitionBase<any, any, any>, method: string, name: string, handle: string, open: (signal: AbortSignal, key: string | undefined) => Promise<Response>, lost: (() => void) | undefined,
-      reopen: { readonly reopen: (signal: AbortSignal) => Promise<Response>; readonly replays: boolean; readonly ack?: (a: Omit<Ack, "handle">) => Promise<unknown> }): InvocationPort =>
+      reopen: { readonly reopen: (signal: AbortSignal) => Promise<Response>; readonly replays: boolean; readonly ack?: (a: Omit<Ack, "handle">) => Promise<boolean> }): InvocationPort =>
       portOf(methodOf(d, method).schemas, method, name, open, lost, {
         feed: (value) => post(name, "/feed", { name, handle, value }),
         stop: () => post(name, "/interrupt", { name, handle }),
@@ -1804,9 +2116,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
          *  (or runs `lost`). */
         readonly reopen?: (signal: AbortSignal) => Promise<Response>; readonly replays?: boolean
         /** Tell the object (batched with others to it, `acker`) what its caller has had: elements (`n`, every
-         *  `ACK_EVERY`), so it no longer holds them for a reconnect; its end (`end`), so it no longer keeps it; or, before
-         *  the end, that its caller no longer listens (`detach`), so its request ending does not interrupt the call. */
-        readonly ack?: (a: Omit<Ack, "handle">) => Promise<unknown> }): InvocationPort => {
+         *  `ACK_EVERY`), so it no longer holds them for a reconnect; or its end (`end`), so it no longer keeps it.
+         *  Whether the object took it. */
+        readonly ack?: (a: Omit<Ack, "handle">) => Promise<boolean> }): InvocationPort => {
       const m = { schemas }
       const controller = new AbortController()
       let opened: Promise<unknown> = Promise.resolve()
@@ -1829,12 +2141,38 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           let delivered = 0, unacked = 0
           let run: string | undefined
           /** The caller cannot be given one run's elements, each once, then its end: it missed one, or the run it heard
-           *  from was lost and another ran. Its call ends interrupted, as a caller's whose call was lost; the call
-           *  itself goes on where it runs. */
+           *  from was lost and another ran. Its call ends interrupted, as a caller's whose call was lost, and the call is
+           *  interrupted where it runs, as by a caller going away (its request to the object aborted, and its
+           *  interruption sent, again while the object refuses it, up to 5 tries, the Worker's request kept alive until
+           *  it is answered): no run goes on unheard. */
           const torn = (why: string) => {
-            console.error(`${name}: ${method}'s caller ends interrupted: ${why}`)
-            finished = true   // (detached first, then ended: its request ending must not reach the call as an interruption)
-            void (ops.ack?.({ detach: true }) ?? Promise.resolve()).catch(() => undefined).finally(() => end(INTERRUPT))
+            console.error(`${name}: ${method}'s caller ends interrupted, and so is the call: ${why}`)
+            finished = true
+            controller.abort()
+            void sendAck(async () => {
+              for (let attempt = 0; ; attempt++) {
+                const ok = await ops.stop().then((r) => { const res = r as Response | undefined; void res?.body?.cancel(); return res === undefined || res.ok }, () => false)
+                if (ok || attempt >= 4) return ok
+                await new Promise((r) => setTimeout(r, 100 * 2 ** attempt))
+              }
+            })
+            end(INTERRUPT)
+          }
+          /** What the object has taken acknowledgement of (`acked`, elements below it), and what the caller has had that
+           *  is to be acknowledged (`wanted`): sent one at a time, and, refused or lost, sent again, backing off from
+           *  100 ms to 5 s, until the call ends (a run waiting for room with its caller attached waited for ever on one
+           *  lost). */
+          let acked = 0, wanted = 0, acking = false, ackDelay = 0
+          const acknowledge = (): void => {
+            if (ops.ack === undefined || acking || ended || wanted <= acked) return
+            acking = true
+            const n = wanted, of = run
+            void ops.ack({ n, ...(of !== undefined ? { run: of } : {}) }).then((ok) => {
+              acking = false
+              if (ok) { acked = Math.max(acked, n); ackDelay = 0; acknowledge(); return }
+              ackDelay = Math.min(5000, Math.max(100, ackDelay * 2))
+              setTimeout(acknowledge, ackDelay)
+            })
           }
           /** How many times in a row its object was lost and it reconnected, and since when. */
           let tries = 0
@@ -1884,7 +2222,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                 }
                 if ("element" in o) {
                   if (typeof o.n === "number") {
-                    if (o.n < delivered) continue                    // (had already)
+                    // (had already: the object still holds it, so it has not taken an acknowledgement of it; all the
+                    // caller has had is acknowledged again, so a run waiting for room goes on)
+                    if (o.n < delivered) { if (o.n < acked) acked = o.n; wanted = delivered; acknowledge(); continue }
                     if (o.n > delivered) return torn(`it missed element ${delivered}`)
                   } else if (skip > 0) { skip--; continue }
                   let v: unknown
@@ -1896,7 +2236,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                     unacked += l.length
                     if (typeof o.n === "number" && (delivered % ACK_EVERY === 0 || unacked >= ACK_CHARS)) {
                       unacked = 0
-                      void ops.ack?.({ n: delivered, ...(run !== undefined ? { run } : {}) }).catch(() => undefined)
+                      wanted = delivered
+                      acknowledge()
                     }
                   }
                 } else {
@@ -2081,15 +2422,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       return keepAcks(await serve(request, env), ctx)
     }
   }
-  /** Acks the Worker sends an object (`/ack`: elements passed on, an end read, a caller detached), until each
+  /** Acks the Worker sends an object (`/ack`: elements passed on, an end read), until each
    *  is answered: a request's response is let go (its `waitUntil`) only once those sent while it was served are done,
    *  so the runtime does not cancel an ack as the request ends (an ack lost leaves only what it would delete, kept until
    *  collected). */
   const pendingAcks = new Set<Promise<unknown>>()
-  const sendAck = (ack: () => Promise<unknown>): Promise<void> => {
-    const p: Promise<unknown> = Promise.resolve().then(ack).catch(() => undefined).finally(() => { pendingAcks.delete(p) })
+  const sendAck = (ack: () => Promise<boolean>): Promise<boolean> => {
+    const p: Promise<boolean> = Promise.resolve().then(ack).catch(() => false).finally(() => { pendingAcks.delete(p) })
     pendingAcks.add(p)
-    return p.then(() => undefined)
+    return p
   }
   /** `response`, with the request kept alive (`ctx.waitUntil`) until its body has ended and the acks pending then are
    *  answered. */

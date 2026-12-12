@@ -13,8 +13,13 @@
  *
  * With `T27_APP=t28` it hosts ticket 28's application (`ticket28-app.ts`) instead of ticket 27's.
  *
- * With `T27_KILL_AT_MARK=1` it kills itself between a receiver's two writes on hearing a later run of a call: its run
- * mark's removal and the save of the interruption it heard (`ticket31.ts`).
+ * With `T27_KILL_AFTER_LOST=1` it kills itself right after a receiver that heard a later run of a call saves its turn
+ * (the interruption it heard, and the stop of that run in its outbox), before the stop is handed over (`ticket31.ts`).
+ * (Ticket 31's window, between a run mark's removal and that save, is gone: the run heard is kept in the turn's own
+ * snapshot.)
+ *
+ * With `T27_KILL_BEFORE_END=1` it refuses to save a function call's run's end, and kills itself 1.5 s after the first
+ * refusal: the run's fiber has ended, and its end is never saved (`audit4-end-kill.ts`).
  */
 import { StatementSync } from "node:sqlite"
 import { Effect, Layer } from "effect"
@@ -34,6 +39,30 @@ if (process.env.T27_KILL_AT_END === "1") {
       if (runEnd(this.sourceSQL, params)) {
         console.log(`killed at a run's end: ${String(params.find((p) => typeof p === "string" && p.includes("#r"))).slice(0, 300)}`)
         process.kill(process.pid, "SIGKILL")
+      }
+      return original.apply(this, params)
+    }
+  }
+}
+
+if (process.env.T27_KILL_BEFORE_END === "1") {
+  // (the end of a function call's run is refused by the message storage (its insert fails, as a storage refusing it
+  // would), so its send is tried again and again, and the runner dies 1.5 s after the first refusal: long after the run's
+  // fiber ended and what that lets go was answered, with the end never saved: `audit4-end-kill.ts`)
+  const runEnd = (sql: string, params: ReadonlyArray<unknown>) => /^\s*insert\b[^(]*\binto\b/i.test(sql) && /_messages/.test(sql)
+    && params.some((p) => typeof p === "string" && /#r\d+#\d+"/.test(p) && p.includes(String.raw`\"t\":\"end\"`))
+  let dying = false
+  const proto = StatementSync.prototype as unknown as Record<"run" | "all" | "get", (...params: Array<unknown>) => unknown>
+  for (const method of ["run", "all", "get"] as const) {
+    const original = proto[method]!
+    proto[method] = function (this: StatementSync, ...params: Array<unknown>) {
+      if (runEnd(this.sourceSQL, params)) {
+        if (!dying) {
+          dying = true
+          console.log(`refusing a run's end, and dying in 1.5 s: ${String(params.find((p) => typeof p === "string" && p.includes("#r"))).slice(0, 200)}`)
+          setTimeout(() => process.kill(process.pid, "SIGKILL"), 1500)
+        }
+        throw new Error("refused (audit 4's test)")
       }
       return original.apply(this, params)
     }
@@ -64,33 +93,20 @@ if (process.env.T27_KILL_AFTER_REPLY === "1") {
   }
 }
 
-if (process.env.T27_KILL_AT_MARK === "1") {
-  // (a receiver that hears a later run of a call writes two things in one go: its run mark goes, and its turn (or its
-  // record's head) is saved with the interruption it heard instead. The runner dies between the two, whichever comes
-  // first: at the second of the pair within one task.)
-  let last: "mark" | "interruption" | undefined
-  let clearing = false
-  const kindOf = (sql: string, params: ReadonlyArray<unknown>): "mark" | "interruption" | "other" | undefined => {
-    if (!/shem_actors/.test(sql) || !/^\s*(insert|delete)\b/i.test(sql)) return undefined
-    const id = params[0]
-    if (/^\s*delete\b/i.test(sql)) return typeof id === "string" && id.startsWith("~run/") ? "mark" : "other"
-    if (typeof id === "string" && id.startsWith("~run/")) return "other"
-    return params.some((p) => typeof p === "string" && p.includes(`"_tag":"Interrupt"`)) ? "interruption" : "other"
-  }
+if (process.env.T27_KILL_AFTER_LOST === "1") {
+  // (a receiver that hears a later run of a call saves its turn, the interruption it heard, with the stop of that later
+  // run in its outbox, and then hands the stop over. The runner dies right after the save, the stop not handed over: the
+  // runner that holds the actor next must send it, and the caller still hears one run or interruption.)
   const proto = StatementSync.prototype as unknown as Record<"run" | "all" | "get", (...params: Array<unknown>) => unknown>
   for (const method of ["run", "all", "get"] as const) {
     const original = proto[method]!
     proto[method] = function (this: StatementSync, ...params: Array<unknown>) {
-      const kind = kindOf(this.sourceSQL, params)
-      if (kind !== undefined) {
-        if ((kind === "mark" && last === "interruption") || (kind === "interruption" && last === "mark")) {
-          console.log(`killed between a run's mark and the interruption it heard (${kind} second): ${String(params[0]).slice(0, 160)}`)
-          process.kill(process.pid, "SIGKILL")
-        }
-        last = kind === "other" ? undefined : kind
-        if (!clearing) { clearing = true; setImmediate(() => { last = undefined; clearing = false }) }
+      const result = original.apply(this, params)
+      if (/shem_actors/.test(this.sourceSQL) && /^\s*insert\b/i.test(this.sourceSQL) && params.some((p) => typeof p === "string" && /"t":"end","handle":"[^"]*","toCaller":false/.test(p))) {
+        console.log(`killed after saving a turn that stops a later run: ${String(params[0]).slice(0, 160)}`)
+        process.kill(process.pid, "SIGKILL")
       }
-      return original.apply(this, params)
+      return result
     }
   }
 }

@@ -122,9 +122,12 @@ delivers it to the runner that holds the actor's shard.
   sent again is dropped); each runner deletes those processed more than
   `retention` ago (default `"1 hour"`, any `Duration.Input`), with their
   replies, and never one not yet processed.
-- `provider`: the `ShemProvider`, needing `Sharding` and a `Store`. Over
-  Effect's in-process `TestRunner` it runs a program in one process, as
-  the tests do:
+- `provider`: the `ShemProvider`, needing `Sharding`, the cluster's
+  `MessageStorage` (it asks whether a call's `Run`, or a record's
+  `Open`, still waits for its reply) and a `Store`. The store needs no
+  atomic increment: each call numbers its own runs, in its own entity,
+  one turn at a time. Over Effect's in-process `TestRunner`, which gives
+  both, it runs a program in one process, as the tests do:
 
   ```ts
   const env = ShemProvider.host(counter).pipe(
@@ -204,8 +207,19 @@ its runner is killed partway through its input getting its whole input
 (28), a call's record collected whichever way a restart falls against
 its end and its caller (29), an actor whose runner is killed after
 answering a message, before its sends were saved, still sending them
-(30), and a receiver's runner killed between its run mark and the
-interruption it heard still hearing one run (31). A call in those
+(30), and a receiver's runner killed right after saving the interruption
+it heard, before the later run's stop is sent, still hearing one run
+(31). `test/audit4*.ts` holds the checks of the fourth audit's findings:
+a call sent 5,000 elements (more than an entity's mailbox holds), and
+one run again part-way through them; a later run its caller hears as
+interruption stopped; a store whose old run sequence is set back; a run
+mark an earlier version left, the later run it finds stopped; a run
+whose end is made but not saved when its runner stops (in process, and
+`audit4-end-kill.ts` over three runner processes); no run mark left after
+an actor interrupts a call; a caller stopped before its interruption is
+saved (in process), and one killed with its calls waiting
+(`audit4-killed.ts`); and an element that reaches a call over a minute
+before its `Run` (`audit4-orphan.ts`). A call in those
 three-runner checks that has not ended within 45 s prints its state
 (`test/ticket27-diagnose.ts`: its messages and replies, run marks, the
 shard's holder, the runners' logs).
@@ -241,26 +255,34 @@ HTTP, and removes everything after. It checks:
 - A function call cut off by its runner's end runs again from the start,
   with the same idempotency key (at least once, as on SQLite). A
   receiving function run again gets its whole input again, each element
-  once, from the first, as on memory and SQLite: an element sent to a
-  call is answered only once the call's run has ended, so the message
-  storage delivers every one again, in order, to the runner that runs it
-  next (ticket 28: answered as it came, a run again got none of the
-  elements its first run had been sent, and waited for ever). A run
-  again need not yield the same elements, so each run is numbered and
-  its receiver (an actor that called the function) hears
-  one run only: each element once, then that run's end; or, when the run
-  it was hearing is lost after it had an element and another has begun,
-  interruption, the call going on unheard (ticket 27, as on memory,
-  SQLite and Cloudflare).
-  Run numbers come from one sequence in the store, taken in one SQLite
-  statement and never reset, so a run again never repeats an earlier
-  run's number: not when its runner died between the run's last element
-  and its end, nor after the call ended or was interrupted. A receiver
-  keeps its run mark (`~run/`) only after it saved what it heard (its
-  turn, or its record), and a message is answered only after both, so a
-  runner killed between the two hears the same message again (ticket
-  31: marked first, it heard a later run's element as a new run's
-  first, two runs spliced).
+  once, from the first, as on memory and SQLite. Each element sent to a
+  call is answered as it comes, so an entity's mailbox (4,096 messages)
+  never fills, and kept in Shem's store (`~in/`), in order, until the
+  call's `Run` has its reply; the `Run` is answered only once the run's
+  end is handed over, so a runner that dies at any point before that,
+  even with the end made and not yet saved, leaves the next run all of
+  it (ticket 28 kept each element in the message storage until the run
+  ended, and a call sent over 4,095 waited for ever; the fourth audit).
+  An element that reaches the call before its `Run` is kept for as long
+  as the message storage holds the `Run` unanswered, however late the
+  `Run` comes; one that comes after the `Run` is answered (the call is
+  over) is dropped. A run again need not yield the same elements, so
+  each run is numbered and its receiver (an actor that called the
+  function, or Effect code) hears one run only: each element once, then
+  that run's end; or, when the run it was hearing is lost after it had
+  an element and another has begun, interruption (ticket 27, as on
+  memory, SQLite and Cloudflare). Hearing that, it stops the later run:
+  it sends the call an end, from its turn's outbox, so the call's entity
+  interrupts the run and keeps nothing of it once its `Run` is answered.
+  A call numbers its own runs, in its own entity, one turn at a time
+  (`~fnrun/`, never below the old shared sequence `~fnruns`, which is
+  only read), so a run again never repeats an earlier run's number and
+  the store needs no atomic increment. A receiver keeps the run it
+  hears in its turn's own save (an actor) or its record (Effect code),
+  one write, so a runner killed at any point hears the same message
+  again, not a new run (ticket 31: a separate run mark, `~run/`, written
+  first, spliced two runs; marks an earlier version left are read once,
+  then removed).
   Effect code's own calls of a function run in its process, so a
   runner's end does not run them again.
 - An entity drops a repeated id only among the last 64 it applied; the
@@ -268,12 +290,21 @@ HTTP, and removes everything after. It checks:
   them (`retention`, an hour by default, long past any redelivery).
 - What finished is collected: a call's record once its caller has the end
   or interrupts the call (or went away, once the end comes, or then if it
-  had come), however a restart falls against these (a caller's word that
-  a stop cut off goes again as the provider stops: ticket 29, a record
-  kept for good), a creation mark once the actor is saved, processed
-  messages after `retention`. Actors' records stay, and so do a
-  submitted call's records, which back its receipt (as on memory and
-  SQLite), and the one key of the run numbers' sequence (`~fnruns`).
+  had come), a function call's kept input, run count and tombstone once
+  its `Run` is answered, a creation mark once the actor is saved,
+  processed messages after `retention`. A call from Effect code opens its
+  record with a persisted `Open`, which hands over the invocation and
+  then what the caller sends, in order, and watches the caller's lease
+  (`~owner/`): a process writes it with its first call, renews it every
+  second while it has calls waiting, and removes it when it has none or
+  stops. A caller whose word never reached its record (a stop that cut
+  it off, or a process killed) leaves its lease unchanged, and ten
+  seconds on the record counts it gone: collected once the end comes, or
+  then if it had come (ticket 29 kept that word in the caller's memory
+  only, so a process killed left its records for good; the fourth
+  audit). Actors' records stay, and so do a submitted call's records,
+  which back its receipt (as on memory and SQLite), and the old run
+  sequence's one key (`~fnruns`), if an earlier version made it.
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
 - After a runner ends, its timers come from the cluster's poll for due

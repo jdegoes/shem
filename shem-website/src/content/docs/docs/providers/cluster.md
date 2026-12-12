@@ -91,8 +91,8 @@ invocation is sent, so a stream element that arrives after the record
 was collected, however late, is dropped rather than making a record
 that never ends. What finished is collected: a call's record once its
 caller has the end or interrupts the call (or went away, once the end
-comes, or then if it had come), however a restart falls against these,
-an actor's
+comes, or then if it had come), a function call's kept input once the
+call is over, an actor's
 creation mark once the actor is saved, and each processed message, with
 its reply, once it is older than `retention` (an hour by default, long
 past any redelivery; the message storage's ids catch a message sent
@@ -103,6 +103,13 @@ triggered for later, is never collected.
 ShemCluster.host({ actors: [counter], sqlite: "cluster.db",
   runner: { port: 34431 }, retention: "15 minutes" })
 ```
+
+A caller from Effect code whose word never reaches its call's record,
+because its process was stopped or killed first, is noticed by its
+lease: each process keeps one in the store while it has calls waiting,
+renewed every second. Once a caller's lease has stayed unchanged for ten
+seconds, its records count it gone, and each is collected once its end
+comes.
 
 ## Hosting
 
@@ -185,16 +192,19 @@ says which.
 - A function call cut off by its runner's end runs again from the start,
   with the same idempotency key (at least once). A function that
   receives, run again, gets its whole input again from the first
-  element, each once, as on memory and SQLite: what its caller sent it
-  stays in the message storage until the run has ended. Its receiver hears one
-  run only: each element once, then that run's end; or, when the run it
-  was hearing is lost after it had an element, interruption, rather than
-  elements of two runs (a run again need not yield the same elements).
-  Each run takes a new number from one sequence in the store, so a run
-  again never repeats an earlier run's number, even when its runner died
-  between the run's last element and its end. The receiver notes which
-  run it hears only after saving what it heard, so a receiver whose own
-  runner dies in between hears the same message again, not a new run.
+  element, each once, as on memory and SQLite: each element is answered
+  as it comes, so the entity's mailbox never fills, and kept in Shem's
+  store until the call is over, its end handed over. An element that
+  arrives before the call's run has begun is kept, however late the run
+  begins. Its receiver hears one run only: each element once, then that
+  run's end; or, when the run it was hearing is lost after it had an
+  element, interruption, rather than elements of two runs (a run again
+  need not yield the same elements), and the later run is then stopped.
+  Each call numbers its own runs, so a run again never repeats an
+  earlier run's number, and the store needs no atomic increment. The
+  receiver saves which run it hears with what it heard, in one write,
+  so a receiver whose own runner dies hears the same message again, not
+  a new run.
 - A killed runner's actors resume once its shard locks expire (five
   seconds with `shardingDefaults`).
 

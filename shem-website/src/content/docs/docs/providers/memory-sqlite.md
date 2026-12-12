@@ -56,7 +56,10 @@ first use, and hosting an actor type resumes its pending work: unfinished
 requests are re-sent at least once, with the same idempotency key. A
 function call sent again runs from the start, and its caller hears one
 run only: each element once and that run's end, or, when a later run
-begins after it had an element, interruption, once. See
+begins after it had an element, interruption, once. The caller then ends
+the later run as it ends any call it no longer waits on: the run is
+interrupted at once (a receiving function waits for no more input, a
+model's stream stops), and nothing of the call is kept. See
 [Durability](/docs/guides/durability/) for receipts, saved actor ids and
 what is kept.
 

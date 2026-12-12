@@ -1,9 +1,17 @@
 // The agents a test run makes, deleted at its end, so runs do not pile agents up on the server (Golem keeps each
 // agent, and an idle one in memory for 8 hours: thousands of them filled a server's memory).
 //   node scripts/run-agents.mjs snapshot <file>   notes this app's agents before the run
-//   node scripts/run-agents.mjs sweep <file>      deletes each of this app's agents not noted, by name, through Golem's
+//   node scripts/run-agents.mjs sweep <file> [<component>/<agent>...]
+//                                                 deletes each of this app's agents not noted, by name, through Golem's
 //                                                 REST API, until a look finds none left (at most five looks, 10 s apart:
-//                                                 a scheduled invocation, a reap say, can still make one)
+//                                                 a scheduled invocation, a reap say, can still make one). It fails
+//                                                 unless its first look finds agents the run made, each agent named
+//                                                 (component name, then agent id: agents the run is known to have
+//                                                 made and left) among them: a look that cannot see the agents (another
+//                                                 data directory, no sqlite3, a changed layout) is a failure, not a
+//                                                 clean sweep.
+// Each look fails, rather than seeing nothing, if a component cannot be resolved, the data directory has no
+// kv-store, sqlite3 cannot run, or a database that is still there cannot be read.
 // The agents are found without listing them through Golem: the local server keeps one oplog database per agent in
 // its data directory (kv-store/durable-oplog-<hash>.db), keyed by the agent's full id, `<component id>:<name>`. Only
 // this app's components (shemgolem:effect-main and shemgolem:effect-other) are looked at.
@@ -13,28 +21,45 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-const [mode, file] = process.argv.slice(2)
+const [mode, file, ...expected] = process.argv.slice(2)
 if (!["snapshot", "sweep"].includes(mode) || file === undefined) { console.error("usage: run-agents.mjs snapshot|sweep <file>"); process.exit(2) }
 const data = process.env.SHEM_GOLEM_DATA ?? join(homedir(), "Library", "Application Support", "golem")
 const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const kv = join(data, "kv-store")
 
+const fail = (why) => { console.log(`# ${why}`); process.exit(1) }
 const componentId = (name) => {
   try {
-    const out = execFileSync("golem", ["component", "get", "-L", name, "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const out = execFileSync("golem", ["component", "get", "-L", name, "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 })
     return JSON.parse(out.slice(out.indexOf("{"))).componentId
   } catch { return undefined }
 }
-const components = new Set(["shemgolem:effect-main", "shemgolem:effect-other"].map(componentId).filter(Boolean))
+const names = ["shemgolem:effect-main", "shemgolem:effect-other"]
+const ids = new Map(names.map((n) => [n, componentId(n)]))
+for (const [n, id] of ids) if (typeof id !== "string") fail(`the component ${n} could not be resolved: its agents cannot be found`)
+const components = new Set(ids.values())
+try { execFileSync("sqlite3", ["-version"], { stdio: "ignore", timeout: 10_000 }) } catch (e) { fail(`sqlite3 cannot run (${e.message.split("\n")[0]}): the agents cannot be found`) }
 const agents = () => {
   const ids = new Set()
-  if (!existsSync(kv)) return ids
+  if (!existsSync(kv)) fail(`${kv} does not exist: the agents cannot be found (SHEM_GOLEM_DATA: the server's data directory)`)
   for (const f of readdirSync(kv).filter((f) => /^durable-oplog-[0-9a-f]{64}\.db$/.test(f))) {
+    // (read-only; a database in WAL mode that the server has closed has no -wal or -shm file, which a read-only
+    // connection cannot make (SQLITE_CANTOPEN): with no -wal file, everything is in the database itself, so it is read
+    // as immutable)
+    const read = (how) => execFileSync("sqlite3", [`file:${join(kv, f)}?${how}`, "select distinct key from index_storage where namespace = 'durable-worker-oplog'"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 })
     let out = ""
-    try {
-      out = execFileSync("sqlite3", [`file:${join(kv, f)}?mode=ro`, "select distinct key from index_storage where namespace = 'durable-worker-oplog'"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-    } catch { continue }   // (deleted meanwhile)
+    try { out = read("mode=ro") } catch (e) {
+      if (!existsSync(join(kv, f))) continue   // (deleted meanwhile)
+      let why = String(e.stderr ?? e.message).split("\n")[0]
+      if (!existsSync(join(kv, `${f}-wal`))) {
+        try { out = read("immutable=1"); why = undefined } catch (e2) { why = `${why}; as immutable: ${String(e2.stderr ?? e2.message).split("\n")[0]}` }
+      }
+      if (why !== undefined) {
+        if (!existsSync(join(kv, f))) continue
+        fail(`${f} could not be read: ${why}`)
+      }
+    }
     for (const id of out.split("\n").filter(Boolean)) if (components.has(id.slice(0, id.indexOf(":")))) ids.add(id)
   }
   return ids
@@ -46,16 +71,22 @@ if (mode === "snapshot") {
   console.log(`# agents before the run: ${ids.size}`)
   process.exit(0)
 }
-const before = new Set(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [])
+if (!existsSync(file)) fail(`${file} does not exist: no snapshot of the agents before the run`)
+const before = new Set(JSON.parse(readFileSync(file, "utf8")))
 const del = async (id) => {
   const c = id.slice(0, id.indexOf(":")), name = id.slice(id.indexOf(":") + 1)
   const r = await fetch(`${api}/v1/components/${c}/workers/${encodeURIComponent(name)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) })
     .catch(() => ({ status: 0 }))
   return r.status
 }
+// (the run's own agents, as the first look finds them: some, and each one named)
+const made = [...agents()].filter((id) => !before.has(id))
+const missing = expected.map((e) => `${ids.get(e.slice(0, e.indexOf("/")))}:${e.slice(e.indexOf("/") + 1)}`).filter((id) => !made.includes(id))
+if (made.length === 0) fail("the first look found no agent the run made: the look cannot see them, or the run made none")
+if (missing.length > 0) fail(`the first look did not find agents the run made: ${missing.join(", ")} (found ${made.length})`)
 let deleted = 0, failed = []
 for (let look = 1; look <= 5; look++) {
-  const left = [...agents()].filter((id) => !before.has(id))
+  const left = look === 1 ? made : [...agents()].filter((id) => !before.has(id))
   if (left.length === 0) break
   failed = []
   for (let i = 0; i < left.length; i += 16)
@@ -67,5 +98,5 @@ for (let look = 1; look <= 5; look++) {
   await new Promise((r) => setTimeout(r, 10_000))
 }
 const left = [...agents()].filter((id) => !before.has(id))
-console.log(`# agents the run made, deleted: ${deleted}; left: ${left.length}${left.length ? ` (${left.slice(0, 5).map((id) => id.slice(id.indexOf(":") + 1)).join(", ")})` : ""}${failed.length ? `; not deleted: ${failed.slice(0, 5).join(", ")}` : ""}`)
+console.log(`# agents the run made: ${made.length} found${expected.length > 0 ? ` (${expected.length} named among them)` : ""}, deleted: ${deleted}; left: ${left.length}${left.length ? ` (${left.slice(0, 5).map((id) => id.slice(id.indexOf(":") + 1)).join(", ")})` : ""}${failed.length ? `; not deleted: ${failed.slice(0, 5).join(", ")}` : ""}`)
 process.exit(left.length === 0 ? 0 : 1)

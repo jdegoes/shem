@@ -17,6 +17,13 @@
 // still wait for the load. With no earlier deployment, or a component without a mover on both revisions (an earlier
 // provider's), or no access to Golem's REST API (`SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN`, by default the local
 // server's), that component is loaded at step 4 instead, after traffic has switched to it.
+//
+// Once it has switched back, every way out switches forward first: a failure (a REST call refused or timed out, each
+// bounded to `REST_BOUND`; a `golem` command that fails or runs past its bound) or SIGINT, SIGTERM or SIGHUP (each
+// handled between steps: a `golem` command running then is stopped by the signal too, or runs to its bound). The
+// throwaway mover is deleted on every way out too. The switch forward is tried three times; if Golem's REST API still
+// refuses it, the script says which deployment to switch to (`golem deploy --revision <n>`) and exits non-zero.
+// SIGKILL cannot be handled.
 import { spawn, spawnSync } from "node:child_process"
 
 const args = process.argv.slice(2)
@@ -29,22 +36,31 @@ for (let i = 0; i < args.length; i++) {
   else if (valued.has(args[i]) && i + 1 < args.length) where.push(args[i], args[++i])
   else if ([...valued].some((v) => args[i].startsWith(`${v}=`))) where.push(args[i])
 }
-const golem = (a, o = {}) => spawnSync("golem", a, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, ...o })
+/** How long one REST call, and one `golem` command (but the deploy itself, and the loads, bounded by `DEADLINE`), may take. */
+const REST_BOUND = 30_000, GOLEM_BOUND = 5 * 60_000
+const golem = (a, o = {}) => spawnSync("golem", a, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: GOLEM_BOUND, ...o })
 const json = (text) => JSON.parse(text.slice(text.search(/[[{]/)))
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const say = (s) => console.log(`shem-golem deploy: ${s}`)
 const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const rest = async (path, init = {}) => {
-  const r = await fetch(`${api}/v1/${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } })
+  const r = await fetch(`${api}/v1/${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(REST_BOUND) })
   const text = await r.text()
   if (!r.ok) throw new Error(`${init.method ?? "GET"} ${path}: ${r.status} ${text.slice(0, 300)}`)
   return text === "" ? undefined : JSON.parse(text)
 }
 const switchTo = async (env, deployment) => {
   const { currentDeployment } = await rest(`envs/${env}`)
+  if (currentDeployment.deploymentRevision === deployment) return
   await rest(`envs/${env}/current-deployment`, { method: "PUT", body: JSON.stringify({ currentRevision: currentDeployment.revision, deploymentRevision: deployment }) })
 }
+
+// (a signal, once it has switched back: handled between steps, by switching forward and exiting)
+let signalled
+class Stopped extends Error {}
+const stopIfSignalled = () => { if (signalled !== undefined) throw new Stopped(`stopped by ${signalled}`) }
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { signalled ??= signal })
 
 const started = Date.now()
 // (the environment and its current deployment, before the deploy)
@@ -61,64 +77,102 @@ const child = spawn("golem", ["deploy", "-Y", ...args], { stdio: "inherit" })
 const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code ?? 1)))
 let done = false
 exited.then(() => { done = true })
+let watchError
 if (before !== undefined) {
-  for (;;) {
-    const last = done
-    const current = (await rest(`envs/${env}`)).currentDeployment
-    if (current.deploymentRevision !== before) {
-      const seen = Date.now()
-      after = current.deploymentRevision
-      await rest(`envs/${env}/current-deployment`, { method: "PUT", body: JSON.stringify({ currentRevision: current.revision, deploymentRevision: before }) })
-      window = Date.now() - seen
-      break
+  try {
+    for (;;) {
+      const last = done
+      const current = (await rest(`envs/${env}`)).currentDeployment
+      if (current.deploymentRevision !== before) {
+        const seen = Date.now()
+        after = current.deploymentRevision
+        await rest(`envs/${env}/current-deployment`, { method: "PUT", body: JSON.stringify({ currentRevision: current.revision, deploymentRevision: before }) })
+        window = Date.now() - seen
+        break
+      }
+      if (last) break
+      await sleep(5)
     }
-    if (last) break
-    await sleep(5)
-  }
+  } catch (e) { watchError = e }   // (the deploy goes on: waited for below, then switched forward if it was switched back)
 }
 const code = await exited
-if (code !== 0) {
-  if (after !== undefined) await switchTo(env, after)
-  process.exit(code)
-}
 
-// (interrupted from here on, it switches forward before it exits, so as not to leave the earlier deployment current)
-if (after !== undefined) for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
-  say(`interrupted: switching to deployment ${after}`)
-  switchTo(env, after).finally(() => process.exit(130))
-})
+/** Switch forward to the new deployment, if it was switched back: three tries; `true` once it is current. */
+let switchedBack = after !== undefined
+const forward = async () => {
+  if (!switchedBack) return true
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const t = Date.now()
+      await switchTo(env, after)
+      switchedBack = false
+      say(`switched to deployment ${after} in ${Date.now() - t} ms`)
+      return true
+    } catch (e) {
+      say(`switching to deployment ${after} failed (try ${attempt} of 3): ${String(e?.message ?? e).split("\n")[0]}`)
+      if (attempt < 3) await sleep(2000)
+    }
+  }
+  console.error(`shem-golem deploy: deployment ${before} is still current: switch to the new one with golem deploy --revision ${after} -Y ${where.join(" ")}`)
+  return false
+}
+/** The throwaway mover not yet deleted, if any (deleted on every way out). */
+let mover
+const deleteMover = () => {
+  if (mover === undefined) return true
+  const gone = golem(["agent", "delete", ...where, mover])
+  if (gone.status === 0) { mover = undefined; return true }
+  console.error(`shem-golem deploy: could not delete the throwaway agent ${mover}: ${(gone.stderr || gone.stdout || String(gone.error ?? "")).slice(-300)}`)
+  return false
+}
 
 // 2. each changed component's new revision loaded by a throwaway mover updated to it, while the old deployment serves
 const loadedEarly = new Set()
-if (after !== undefined) {
-  say(`switched back to deployment ${before} ${window} ms after deployment ${after} became current`)
-  const components = async (d) => new Map((await rest(`envs/${env}/deployments/${d}/components`)).values.map((c) => [c.componentName, c.revision]))
-  const movers = async (d) => new Map((await rest(`envs/${env}/deployments/${d}/agent-types`)).values
-    .filter((t) => t.agentType.mode === "Durable" && t.agentType.description.startsWith("Moves a Shem actor's agent"))
-    .map((t) => [t.implementedBy.componentName, t.agentType.type_name]))
-  const [oldRevisions, newRevisions, oldMovers, newMovers] = await Promise.all([components(before), components(after), movers(before), movers(after)])
-  for (const [component, revision] of newRevisions) {
-    if (oldRevisions.get(component) === revision) { loadedEarly.add(component); continue }
-    const mover = oldMovers.get(component)
-    if (mover === undefined || newMovers.get(component) !== mover) { say(`${component}: no Shem mover on both revisions; loaded after the switch`); continue }
-    const t = Date.now()
-    const name = `${mover}("shem-golem-deploy-${t}")`
-    const made = golem(["agent", "new", ...where, name])
-    const updated = made.status === 0 && golem(["agent", "update", ...where, name, "automatic", String(revision)]).status === 0
-    let on
-    for (const deadline = t + 10 * 60_000; updated && Date.now() < deadline; await sleep(1000)) {
-      const got = golem(["agent", "get", ...where, name, "--format", "json"])
-      on = /"componentRevision":\s*(\d+)/.exec(got.stdout)?.[1]
-      if (on === String(revision) || /failed-?update/i.test(got.stdout)) break
+let failure
+try {
+  if (watchError !== undefined) throw watchError
+  if (code !== 0) throw new Error(`golem deploy exited with ${code}`)
+  if (after !== undefined) {
+    say(`switched back to deployment ${before} ${window} ms after deployment ${after} became current`)
+    const components = async (d) => new Map((await rest(`envs/${env}/deployments/${d}/components`)).values.map((c) => [c.componentName, c.revision]))
+    const movers = async (d) => new Map((await rest(`envs/${env}/deployments/${d}/agent-types`)).values
+      .filter((t) => t.agentType.mode === "Durable" && t.agentType.description.startsWith("Moves a Shem actor's agent"))
+      .map((t) => [t.implementedBy.componentName, t.agentType.type_name]))
+    const [oldRevisions, newRevisions, oldMovers, newMovers] = await Promise.all([components(before), components(after), movers(before), movers(after)])
+    for (const [component, revision] of newRevisions) {
+      stopIfSignalled()
+      if (oldRevisions.get(component) === revision) { loadedEarly.add(component); continue }
+      const type = oldMovers.get(component)
+      if (type === undefined || newMovers.get(component) !== type) { say(`${component}: no Shem mover on both revisions; loaded after the switch`); continue }
+      const t = Date.now()
+      mover = `${type}("shem-golem-deploy-${t}")`
+      say(`${component}: loading revision ${revision} with ${mover}`)
+      const made = golem(["agent", "new", ...where, mover])
+      stopIfSignalled()
+      const updated = made.status === 0 && golem(["agent", "update", ...where, mover, "automatic", String(revision)]).status === 0
+      let on
+      for (const deadline = t + 10 * 60_000; updated && Date.now() < deadline; await sleep(1000)) {
+        stopIfSignalled()
+        const got = golem(["agent", "get", ...where, mover, "--format", "json"])
+        on = /"componentRevision":\s*(\d+)/.exec(got.stdout)?.[1]
+        if (on === String(revision) || /failed-?update/i.test(got.stdout)) break
+      }
+      const shown = made.status !== 0 ? made.stderr.slice(-200) : `on ${on}`
+      if (!deleteMover()) throw new Error(`the throwaway agent of ${component} was not deleted`)
+      if (on === String(revision)) { loadedEarly.add(component); say(`${component}: revision ${revision} loaded in ${Date.now() - t} ms, before the switch`) }
+      else say(`${component}: revision ${revision} not loaded by its mover (${shown}); loaded after the switch`)
     }
-    golem(["agent", "delete", ...where, name])
-    if (on === String(revision)) { loadedEarly.add(component); say(`${component}: revision ${revision} loaded in ${Date.now() - t} ms, before the switch`) }
-    else say(`${component}: revision ${revision} not loaded by its mover (${made.status !== 0 ? made.stderr.slice(-200) : `on ${on}`}); loaded after the switch`)
+    stopIfSignalled()
   }
-  // 3. forward again
-  const t = Date.now()
-  await switchTo(env, after)
-  say(`switched to deployment ${after} in ${Date.now() - t} ms`)
+} catch (e) { failure = e }
+finally {
+  // (every way out from here: the throwaway mover deleted, traffic switched forward)
+  const moverGone = deleteMover()
+  const forwarded = await forward()
+  if (failure !== undefined || !moverGone || !forwarded) {
+    if (failure !== undefined) console.error(`shem-golem deploy: ${failure instanceof Stopped ? failure.message : `failed: ${String(failure?.message ?? failure).split("\n")[0]}`}`)
+    process.exit(failure instanceof Stopped ? 130 : code !== 0 ? code : 1)
+  }
 }
 
 // 4. each component's reaper answers with the deployed revision (and loads it, if step 2 did not)
@@ -139,8 +193,9 @@ if (reapers.size === 0) { console.error("shem-golem deploy: no component has a S
 const DEADLINE = Date.now() + 10 * 60_000
 const load = async (component, { type, revision, probe }) => {
   for (;;) {
+    if (signalled !== undefined) throw new Error(`stopped by ${signalled}, with ${component} not yet answering`)
     const t = Date.now()
-    const r = golem(["agent", "invoke", ...where, "--format", "json", `${type}()`, ...(probe ? ["revision"] : ["reap", "[]", "0"])])
+    const r = golem(["agent", "invoke", ...where, "--format", "json", `${type}()`, ...(probe ? ["revision"] : ["reap", "[]", "0"])], { timeout: Math.max(1000, DEADLINE - Date.now()) })
     let answered
     try {
       // (a new agent runs its component's current revision, so a `reap` that finished says it is loaded: the CLI then

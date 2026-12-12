@@ -71,3 +71,17 @@ bookkeeping property passes 30 runs in a row.
   come. All five pass, and the full bookkeeping property
   (`test/properties-bookkeeping.ts`) passed 30 runs in a row (seeds
   `bkk-final-1` to `bkk-final-30`), after merging main.
+- 2026-12-11: the fourth audit found that "however a restart and an
+  interrupt fall" overclaimed this fix: what a record still had to be
+  told lived only in the caller's memory, sent by its stop's finalizer
+  within 2 s, so a process killed (SIGKILL), or one whose stop took
+  longer, left its records for good. Now a call from Effect code opens
+  its record with a persisted `Open`, which hands the invocation over
+  and watches the caller's lease (`~owner/<process>`): written with the
+  process's first call, renewed every second, removed when it has no
+  calls waiting or stops. A lease unchanged for 10 s counts its process
+  gone, and the record is collected once its end comes. `test/audit4.ts`
+  (a caller interrupting its calls and stopping before any `Done` is
+  saved) and `test/audit4-killed.ts` (a runner process SIGKILLed with
+  six calls waiting) failed before and pass after: no `~call/` or
+  `~owner/` key remains.

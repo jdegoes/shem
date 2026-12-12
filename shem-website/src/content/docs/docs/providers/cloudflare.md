@@ -176,7 +176,8 @@ would. A caller never hears a wrong answer: it hears exactly one run's
 elements, each once, then that run's end; or, where the run it had
 elements from was lost and the call ran again (a run again need not
 yield the same elements; a model's stream does not), it hears
-interruption, and the call goes on to its end. The caller of an actor's
+interruption, and the call is interrupted, so the later run stops at
+once and no run goes on unheard. The caller of an actor's
 method whose object is evicted mid-call hears the invocation's real end
 too: the actor, restored from its snapshot, goes on with it, and the
 caller is given the elements it answered meanwhile, so it hears the one
@@ -184,23 +185,37 @@ invocation, each element once; so does an attach to a receipt. The
 Worker acknowledges the elements it has passed on, every 32, and an
 object holds only those not yet acknowledged (an actor's in its
 storage, written with each snapshot; a function call's in its run's
-memory). A run holding 10,000 elements, or 8,000,000 characters of
-JSON, for a caller cut off waits for it to come back and acknowledge
-some, as a stream on memory waits for its consumer; once the caller has
-been away 15 minutes, past the longest it keeps reconnecting, nothing is
-held for it any more, and the run goes on to its end. An end
+memory). An acknowledgement refused or lost is sent again until the
+call ends, and a caller that reconnects acknowledges again what it
+already had, so no run waits on a lost one. What is held for a caller
+is at most 10,000 elements and at most 8,000,000 characters of their
+JSON, except that one element is always held, so one longer than that
+is held alone. A function call's run that would hold more waits for the
+caller to come back and acknowledge some, as a stream on memory waits
+for its consumer. An actor's turns cannot wait: a turn that would keep
+more lets the caller go, and the caller, if it comes back having missed
+elements, hears interruption. A caller is let go, too, once it has been
+away 15 minutes, past the longest it keeps reconnecting, counted from
+when its object first found it away (kept in storage, so an eviction
+does not restart it); an actor's object checks from its alarm too, so
+an invocation gone quiet lets its caller go 15 to 30 minutes after it
+was cut off. Then nothing more is held for it, what was kept is deleted
+in batches of at most 128 keys, each its own write, and the run goes on
+to its end. An end
 answered while no caller is connected is kept in its object's storage
 for 15 minutes, longer than a caller keeps reconnecting, so a late
 reconnect, or one after another eviction, still hears it; an end a
-caller took is not kept. The Worker's acknowledgements go in one request
-per object, sent again while the storage refuses them, and its `fetch`
-keeps the request alive (`ctx.waitUntil`) until they are answered, so
-pass `ctx` on if you wrap it. Ends an earlier deploy kept without an
-expiry mark are collected once, by a scan from the object's alarm. A
-caller that cannot reach its object for 40
+caller took is not kept. A function call that has ended is forgotten in
+writes of bounded size, tried again while the storage refuses them, and
+is never run again for that. The Worker's acknowledgements go in one
+request per object, sent again while the storage refuses them, and its
+`fetch` keeps the request alive (`ctx.waitUntil`) until they are
+answered, so pass `ctx` on if you wrap it. Ends an earlier deploy kept
+without an expiry mark are collected once, by a scan from the object's
+alarm. A caller that cannot reach its object for 40
 tries or 10 minutes (about three minutes at least) hears interruption,
-as on Golem; the call is not stopped: it goes on to its end, as on
-memory, SQLite and Cluster.
+as on Golem; the call, which it cannot reach to stop, goes on to its
+end, as on memory, SQLite and Cluster.
 `Prefer: respond-async` with a `Trigger-At` header (alone, now)
 hands the call to a function object, which keeps it in its storage with
 its alarm and answers 202, so `Fn.client(F).triggerAt` through

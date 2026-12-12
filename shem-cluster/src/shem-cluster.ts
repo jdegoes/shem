@@ -26,7 +26,10 @@
  * - **Functions run in a `ShemFn` entity** per call. Elements and
  *   interruption reach the call wherever it runs. A call cut off by its
  *   runner's end runs again, with the same key, where the cluster sends it
- *   next (at least once, as on SQLite). A function's `triggerAt` from
+ *   next (at least once, as on SQLite). Its input is answered as it comes
+ *   and kept in the `Store` until its `Run` is answered, after its end is
+ *   handed over, so a run again gets all of it; the call numbers its own
+ *   runs, and a run its receiver hears as interruption is stopped. A function's `triggerAt` from
  *   Effect code is a persisted `RunAt` to its call's entity, delivered at
  *   its time and answered once the call has ended, so it survives a
  *   restart; with no implementation of the function yet, it waits.
@@ -38,11 +41,13 @@
  *   keeps the call's elements and end in the `Store` as they arrive. The
  *   caller polls for them, so a streaming method's elements reach it as
  *   they are yielded. A receipt lasts as long as the store, and a caller
- *   whose `ShemCall` moves to another runner polls it there. The caller
- *   opens the call's record before it sends the invocation, so what comes
- *   for a call with no record (collected) is dropped. A call's
- *   record goes once its caller is done with it (`Done`), unless it was
- *   submitted (a receipt's); a receipt never submitted ends interrupted.
+ *   whose `ShemCall` moves to another runner polls it there. The caller's
+ *   persisted `Open` makes the call's record and then hands the invocation
+ *   over, so what comes for a call with no record (collected) is dropped. A
+ *   call's record goes once its caller is done with it (`Done`), or, its
+ *   caller's process gone (its lease, `~owner/`, unrenewed for 10 s), once
+ *   the end has come, unless it was submitted (a receipt's); a receipt
+ *   never submitted ends interrupted.
  * - **Finished work is collected**: creation marks once the actor is saved,
  *   and the message storage's processed messages after `retention`.
  * - **No order between messages** (decision 293): each actor runs one
@@ -65,7 +70,7 @@ import { Cause, DateTime, Deferred, Duration, Effect, Fiber, Layer, Option, Prim
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
-import { ClusterSchema, DeliverAt, Entity, RunnerAddress, ShardId, Sharding, ShardingConfig, Snowflake } from "effect/cluster"
+import { ClusterSchema, DeliverAt, Entity, EntityAddress, MessageStorage, RunnerAddress, ShardId, Sharding, ShardingConfig, Snowflake } from "effect/cluster"
 import { Rpc } from "effect/rpc"
 import { createServer } from "node:http"
 import type { Server } from "node:http"
@@ -94,18 +99,37 @@ const DeliverLater = Rpc.make("DeliverLater", { payload: Later }).annotate(Clust
  *  messages); the entity fires each timer once, whichever arrives first. */
 const Fire = Rpc.make("Fire", { payload: { id: Schema.String, wire: Schema.String, at: Schema.optionalKey(Schema.Number) } })
 /** An external call's element or end, for its `ShemCall` entity. */
-const Complete = Rpc.make("Complete", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+const Complete = Rpc.make("Complete", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
 /** The caller is done with an external call (it has the end, or went away): unless the call was submitted (its record
- *  backs a receipt), its record goes from the store, now or once its end comes. */
-const Done = Rpc.make("Done", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+ *  backs a receipt), its record goes from the store, now or once its end comes. "interrupted": the entity first tells
+ *  the actor, after the invocation it handed over (`Open`). */
+const Done = Rpc.make("Done", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
+/**
+ * A call from Effect code, opened by its `ShemCall` entity: the entity saves the call's record, hands the invocation
+ * to the actor, and then keeps the message unanswered while the caller's process lives (its lease, `~owner/`): once
+ * that process is gone (killed, say, so it never said it was done), the record is marked left, and goes once its end
+ * comes. Answered once the record is collected or marked left. (Ticket 29's fix kept only in the caller's memory what
+ * it still had to tell the entity, so a process killed, or one whose stop took over two seconds, left the record for
+ * good, its end kept; and a process killed between saving the record and sending the invocation left a record nothing
+ * would ever end. Now one persisted message opens the record and sends the invocation, and guards the record.)
+ */
+const Open = Rpc.make("Open", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
+/** An element a caller from Effect code sends its call (a method that receives): handed to the actor by the call's
+ *  `ShemCall` entity, after the invocation (`Open`), in the order sent. */
+const Send = Rpc.make("Send", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
+/** An entity's tombstone goes (a `ShemFn`'s, `~fnend/`; a `ShemCall`'s closed record), with what it still kept, once
+ *  the message whose life the tombstone outlasts (`Run`, `Open`) has its reply in the message storage: delivered again
+ *  before that, the message finds the tombstone and is answered at once, rather than starting over. */
+const Settle = Rpc.make("Settle", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
 /** What an external call has received from the `from`-th element on, once there is something (or after a while). */
 // (interrupted when the runner stops, at once: not after the cluster's termination timeout; the caller polls again)
 const Poll = Rpc.make("Poll", { payload: { from: Schema.Number }, success: Schema.String }).annotate(ClusterSchema.InterruptOnTermination, true)
 /** A function call, run in its `ShemFn` entity; answered once the call has ended. A runner stopping interrupts it
  *  at once, unanswered: the cluster sends it again to the runner that holds the entity next. */
 const Run = Rpc.make("Run", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
-/** An element sent to a running function call, or its interruption. */
-const Input = Rpc.make("Input", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+/** An element sent to a function call, or its interruption: saved in the store (`~in/`) and answered at once, so a
+ *  call's run again reads its whole input from there, however much it was sent. */
+const Input = Rpc.make("Input", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
 /** A function call triggered at a time from Effect code (`Fn.client(F).triggerAt`): persisted, delivered at its time
  *  (Cluster's `DeliverAt`), and answered once the call has ended, so a runner ending before then, or while it runs,
  *  leaves it for the runner that holds its entity next (ticket 14: it ran in its caller's process, and a restart before
@@ -114,8 +138,8 @@ const RunAt = Rpc.make("RunAt", { payload: Later }).annotate(ClusterSchema.Persi
 /** Sent at a triggered call's time by the runner that set it: the runner holding the call's entity reads its due
  *  messages now, rather than at its next poll, so the call starts on time (as a timer's on-time `Fire` does). */
 const Due = Rpc.make("Due", { payload: { at: Schema.Number } })
-const CallEntity = Entity.make("ShemCall", [Complete, Poll, Done])
-const FnEntity = Entity.make("ShemFn", [Run, Input, RunAt, Due])
+const CallEntity = Entity.make("ShemCall", [Complete, Poll, Done, Open, Send, Settle])
+const FnEntity = Entity.make("ShemFn", [Run, Input, RunAt, Due, Settle])
 /** Restore a stored actor whose outbox holds sends, so it sends them again (hosting its type sends it, adversarial pass
  *  123); its id is its outbox's first send's, so runners hosting the type at once wake it once. */
 // (answered once what the woken actor sends again is handed over; a runner stopping first leaves it unanswered, so the
@@ -129,11 +153,13 @@ const SEEN = 64
 /** The store's key under which an earlier version listed the last 64 calls whose records were collected: removed as
  *  the provider starts (ticket 16: a call's record now opens it, so a call with no record has ended). */
 const ENDED_CALLS = "~ended-calls"
-/** The store's key of the sequence function calls' runs are numbered by (ticket 27). */
+/** The store's key of the sequence an earlier version numbered every function call's runs by: read only, as the
+ *  number a call's own count of runs (`~fnrun/`) starts past, so a call begun under it is numbered past its runs. */
 const RUNS = "~fnruns"
-/** A store's way to take the next number of a sequence it keeps under a key, past `floor`, in one step several processes
- *  sharing it cannot interleave (`sqliteStore`'s): the provider's run numbers. */
-const NEXT_RUN = Symbol.for("shem/cluster/nextRun")
+/** How often a process with calls from Effect code waiting renews its lease (`~owner/`), and how long a lease must
+ *  stay unchanged (or absent) before its process is taken as gone. */
+const LEASE_REFRESH = 1_000
+const LEASE_TTL = 10_000
 /** How long a poll waits for news before answering nothing new, and how long a caller waits for that answer. */
 const POLL_WAIT = 10_000
 const POLL_GIVE_UP = POLL_WAIT + 5_000
@@ -154,9 +180,17 @@ type Saved = { readonly v: 2; readonly host: HostSnapshot; readonly seen: Readon
 type Fired = { readonly id: string; readonly by: "F" | "L"; readonly at: number }
 /** How late after its time an on-time `Fire` is still applied (later, it is dropped: the persisted copy delivers it). */
 const FIRE_WINDOW = 60_000
-/** What a `ShemCall` entity stores (its elements under keys of their own); `left`: its caller's provider stopped while
- *  the invocation went on, so the end, when it comes, collects the record rather than keeping it. */
-type CallHead = { readonly count: number; readonly end?: Wire; readonly seen: ReadonlyArray<string>; readonly left?: true }
+/**
+ * What a `ShemCall` entity stores (its elements under keys of their own); `left`: its caller's provider stopped, or its
+ * process is gone, while the invocation went on, so the end, when it comes, collects the record rather than keeping it.
+ * A record its `Open` made (a call from Effect code) holds its caller's process (`owner`), the actor (`to`), and `inv`
+ * once the invocation is handed over; collected, it is a tombstone (`closed`) until `Settle`. `heard`: the run of a
+ * function call whose answers it hears (ticket 27, kept with the record rather than under a key of its own).
+ */
+type CallHead = {
+  readonly count: number; readonly end?: Wire; readonly seen: ReadonlyArray<string>; readonly left?: true
+  readonly owner?: string; readonly to?: Address; readonly inv?: true; readonly closed?: true; readonly heard?: number
+}
 
 /** A sleep on the real clock (a test clock does not move a caller's polls). */
 const realSleep = (ms: number): Effect.Effect<void> => Effect.callback<void>((resume) => {
@@ -169,9 +203,11 @@ const decode = fromJson
 /** A method that is a Channel for its caller: it emits, or it receives. */
 const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
 
-/** The Effect Cluster provider: requires `Sharding` (a runner layer) and a `Store`. */
-export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sharding | ShemProvider.Store> = Layer.effect(ShemProvider.ShemProvider, Effect.gen(function* () {
+/** The Effect Cluster provider: requires `Sharding` and its `MessageStorage` (a runner layer gives both) and a `Store`.
+ *  (The message storage says whether a message has its reply: an entity's tombstone goes once it has, `Settle`.) */
+export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sharding | MessageStorage.MessageStorage | ShemProvider.Store> = Layer.effect(ShemProvider.ShemProvider, Effect.gen(function* () {
   const sharding = yield* Sharding.Sharding
+  const messages = yield* MessageStorage.MessageStorage
   const store = yield* ShemProvider.Store
   // (an earlier version's list of collected calls, no longer read: ticket 16)
   if (store.remove && store.load(ENDED_CALLS) !== undefined) store.remove(ENDED_CALLS)
@@ -189,53 +225,29 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   }
   const defect = (message: string) => { run(Effect.logError(message)) }
   /**
-   * The next run's number: one sequence for every function call (`~fnruns`), never reset, so a run of a call is always
-   * numbered past every earlier run of it, wherever and whenever each ran (a SQLite store counts in one statement, so
-   * runners sharing it never take the same number or set it back; another store counts in this process). `floor`: a
-   * number it must pass (an earlier version's count of the call's runs).
-   * (Ticket 27's second audit: a count per call, removed as the run's end was made, before the end was handed to the
-   * message storage, began again at `r1` when the runner died between the two: the run again answered under the first
-   * run's ids, the storage dropped as many of its elements as the first had delivered, and its end passed as the end of
-   * the run the receiver was hearing, two runs spliced. A count per call kept until its end was handed over still
-   * began again for a run after that, the runner dying before the call was answered, and after its caller interrupted
-   * it; and one kept for good stayed in the store, one per call.)
-   */
-  const counter = (store as { readonly [NEXT_RUN]?: (key: string, floor: number) => number })[NEXT_RUN]
-  const nextRun = (floor: number): number => {
-    if (counter) return counter(RUNS, floor)
-    const r = Math.max(Number(store.load(RUNS) ?? "0") || 0, floor) + 1
-    store.save(RUNS, String(r))
-    return r
-  }
-  /**
    * One run of a function call at a time, heard by its receiver (ticket 27). A call whose runner ends mid-run runs again
-   * elsewhere, and a run again need not answer the same (an LLM's stream does not): each run is numbered (`nextRun`) and
-   * its answers carry `#r<run>#<n>` in their ids, so the message storage keeps each run's apart. The receiver (an actor,
-   * or a caller's record) passes on the first run it hears of a call (`~run/`, by the call's entity, read from the id:
-   * gone at the run's end, or when its caller interrupts it); one of an earlier run is dropped (a lost run's answer
-   * arriving late); one of a later run means the run it was hearing is lost and another has begun: the receiver hears
-   * interruption instead, once, and the call goes on, its answers no longer heard. (Before, a run again answered under the same ids, so the storage dropped as
-   * many of its elements as the first run had delivered and passed the rest: two runs spliced into one answer.)
-   * An id without a run (an older runner's) passes as before. `undefined`: drop it.
-   *
-   * It only decides: `mark` keeps what it heard, and the receiver calls it once the wire's effect is saved (the actor's
-   * turn, the record's head), or once it finds the wire applied already. Marked first, a runner killed between the two
-   * saves left the mark gone and the interruption unsaved; the later run's wire, delivered again, then passed as the
-   * first of a run, and the receiver heard two runs spliced. Marked after, a wire saved and not yet marked is delivered
-   * again (it is answered only after both), found applied, and marked then.
+   * elsewhere, and a run again need not answer the same (an LLM's stream does not): each run is numbered, by the call's
+   * own count (`~fnrun/<entity>`, kept until its `Run` is answered for good, `Settle`, so a run again is always numbered
+   * past every earlier run of it; past an earlier version's sequence, `~fnruns`, too). Its answers carry `#r<run>#<n>`
+   * in their ids, so the message storage keeps each run's apart, and the run in the wire. The receiver passes on the
+   * first run it hears of a call, kept with its own state, saved in the same write as the wire's effect: an actor's
+   * host keeps it with the request it made (`Outgoing.heard`), a caller's record in its head (`CallHead.heard`). One of
+   * an earlier run is dropped (a lost run's answer arriving late); one of a later run means the run it was hearing is
+   * lost and another has begun: the receiver hears interruption instead, once, and the later run is stopped (an `Input`
+   * end to the call, sent by the receiver once its interruption is saved: in the actor's outbox, or before the record's
+   * head is saved), so nothing of it runs on unheard. (Ticket 27's marks under `~run/`, written apart from the
+   * receiver's state, could be left for good, written by a late element after the receiver was done with the call, and
+   * a store shared across processes could set the one sequence of run numbers back; an earlier version's mark is still
+   * read, and removed.)
    */
-  const admitRun = (id: string, w: Wire): { readonly wire: Wire; readonly mark: () => void } | undefined => {
+  const runOf = (id: string): { readonly run: number; readonly fn: string } | undefined => {
     const tag = /#r(\d+)#\d+$/.exec(id)
-    if (tag === null || (w.t !== "element" && w.t !== "end") || !w.toCaller) return { wire: w, mark: () => {} }
-    const run = Number(tag[1])
-    const key = `~run/${id.slice(0, tag.index)}`
-    const heard = store.load(key)
-    const forget = () => { if (store.remove) store.remove(key); else store.save(key, "0") }
-    if (heard === undefined || heard === "0") return { wire: w, mark: w.t === "element" ? () => store.save(key, String(run)) : () => {} }
-    const was = Number(heard)
-    if (run < was) return undefined
-    if (run === was) return { wire: w, mark: w.t === "end" ? forget : () => {} }
-    return { wire: { t: "end", handle: w.handle, exit: { _tag: "Interrupt" }, toCaller: true } as Wire, mark: forget }
+    return tag === null ? undefined : { run: Number(tag[1]), fn: id.slice(0, tag.index) }
+  }
+  /** An earlier version's run mark for the call `fn` (`~run/`): the run its receiver heard, if any. */
+  const legacyRun = (fn: string): number | undefined => {
+    const heard = store.load(`~run/${fn}`)
+    return heard === undefined || heard === "0" ? undefined : Number(heard)
   }
   const hosted = new Map<string, { impl: ActorImpl<any, any, any, any>; functions: ReadonlyMap<string, FunctionService> }>()
   const registered = new Map<string, FunctionService>()
@@ -367,76 +379,298 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     return Effect.andThen(f ? Effect.asVoid(Fiber.await(f)) : after(), Effect.suspend(() => ok ? Effect.void : Effect.interrupt))
   })
 
-  /** The `ShemCall` entity: an external call's elements and end, kept in the store as they arrive. */
+  /** Hand a send to the cluster after what this process sent to `to` before: done once it is handed over; never, once
+   *  the provider stops (the send was cut off, or will be). */
+  const handover = (to: string, send: Effect.Effect<void, unknown>): Effect.Effect<void> => Effect.suspend(() => {
+    if (stopped) return Effect.never
+    const d = Deferred.makeUnsafe<void>()
+    ordered(to, send, () => { Deferred.doneUnsafe(d, Effect.void) })
+    return Effect.andThen(Deferred.await(d), Effect.suspend(() => stopped ? Effect.never : Effect.void))
+  })
+  /** `dispatch`, done once the wire is handed over (never, once the provider stops). */
+  const handedOut = (o: Out, from: string): Effect.Effect<void> => Effect.suspend(() => {
+    if (stopped) return Effect.never
+    const d = Deferred.makeUnsafe<void>()
+    dispatch(o, from, () => { Deferred.doneUnsafe(d, Effect.void) })
+    return Effect.andThen(Deferred.await(d), Effect.suspend(() => stopped ? Effect.never : Effect.void))
+  })
+  type Status = "pending" | "answered" | "absent"
+  /** Where a message to an entity stands in the message storage: still to be answered, answered (its reply saved), or
+   *  absent (never sent, or collected `retention` after it was answered). Asked again while the storage fails. */
+  const statusOf = (address: EntityAddress.EntityAddress, tag: string, id: string, delay = 50): Effect.Effect<Status> => Effect.suspend(() => {
+    if (stopped) return Effect.never
+    const once = Effect.flatMap(messages.requestIdForPrimaryKey({ address, tag, id }), (rid) => Option.isNone(rid) ? Effect.succeed<Status>("absent")
+      : Effect.map(messages.repliesForUnfiltered([rid.value]), (rs): Status => rs.some((r) => r._tag === "WithExit") ? "answered" : "pending"))
+    return Effect.catchCause(once, (cause) => Cause.hasInterruptsOnly(cause) ? Effect.interrupt
+      : Effect.andThen(realSleep(delay), statusOf(address, tag, id, Math.min(delay * 2, 5_000))))
+  })
+  /** Once a message is no longer to be answered: its handler, here or on the runner that holds its entity next, answers
+   *  it (each waits on this only once its handler has nothing left to do but answer). */
+  const untilAnswered = (address: EntityAddress.EntityAddress, tag: string, id: string, delay = 20): Effect.Effect<void> =>
+    Effect.flatMap(statusOf(address, tag, id), (s) => s !== "pending" ? Effect.void : Effect.andThen(realSleep(delay), untilAnswered(address, tag, id, Math.min(delay * 2, 1_000))))
+
+  // ---- leases: whether the process of a call from Effect code is still there (its record's `Open` watches)
+  /** The owner this process's calls from Effect code are opened under: a lease (`~owner/<owner>`, a number it changes
+   *  every `LEASE_REFRESH`) kept while any of them waits, removed once none does. Found removed (taken as gone, by a
+   *  record whose `Open` saw it unchanged for `LEASE_TTL`: a process stalled that long), it is not written again: its
+   *  calls' records are marked left, and each of its callers hears interruption (`lost`); new calls take a new owner. */
+  let owner = `o-${Idempotency.fresh()}`
+  const leases = new Map<string, { calls: number; value: number; lost?: true }>()
+  const leaseKey = (o: string) => `~owner/${o}`
+  /** A call opened under `o` (its `Open` handed over): the lease is written with the first. */
+  const own = (o: string) => {
+    let l = leases.get(o)
+    if (l === undefined) { l = { calls: 0, value: 0 }; leases.set(o, l) }
+    if (l.calls++ === 0 && !l.lost && !stopped) store.save(leaseKey(o), String(++l.value))
+  }
+  /** A call opened under `o` whose caller is done: the lease goes with the last. */
+  const unown = (o: string) => {
+    const l = leases.get(o)
+    if (l === undefined || --l.calls > 0) return
+    leases.delete(o)
+    if (!l.lost && !stopped && store.remove) store.remove(leaseKey(o))
+  }
+  const renew = Effect.sync(() => {
+    if (stopped) return
+    for (const [o, l] of leases) {
+      if (l.lost || l.calls === 0) continue
+      if (store.load(leaseKey(o)) !== String(l.value)) { l.lost = true; if (o === owner) owner = `o-${Idempotency.fresh()}` }
+      else store.save(leaseKey(o), String(++l.value))
+    }
+  })
+  // (a fiber of its own, not among `fibers`, which hold what is under way; stopped with the provider)
+  const renewing = Effect.runForkWith(services)(Effect.forever(Effect.andThen(realSleep(LEASE_REFRESH), renew)))
+  /** Done once the process that owns `o` is gone: its lease absent, or unchanged, for `LEASE_TTL` (on this runner's
+   *  clock). One watch per owner on this runner, however many of its records wait on it. */
+  const watchers = new Map<string, { readonly gone: Deferred.Deferred<void>; refs: number; fiber?: Fiber.Fiber<void> }>()
+  const watchLease = (o: string, gone: Deferred.Deferred<void>): Effect.Effect<void> => Effect.suspend(() => {
+    let last = store.load(leaseKey(o))
+    let since = Date.now()
+    const look: Effect.Effect<void> = Effect.suspend(() => {
+      if (stopped) return Effect.never
+      const v = store.load(leaseKey(o))
+      if (v !== last) { last = v; since = Date.now() }
+      if (Date.now() - since < LEASE_TTL) return Effect.andThen(realSleep(LEASE_REFRESH), look)
+      if (v !== undefined && store.remove) store.remove(leaseKey(o))
+      Deferred.doneUnsafe(gone, Effect.void)
+      return Effect.void
+    })
+    return look
+  })
+  const ownerGone = (o: string): Effect.Effect<void> => Effect.acquireUseRelease(
+    Effect.sync(() => {
+      let w = watchers.get(o)
+      if (w === undefined) { const g = Deferred.makeUnsafe<void>(); w = { gone: g, refs: 0 }; watchers.set(o, w); w.fiber = run(watchLease(o, g)) }
+      w.refs++
+      return w
+    }),
+    (w) => Deferred.await(w.gone),
+    (w) => Effect.sync(() => { if (--w.refs === 0 && watchers.get(o) === w) { watchers.delete(o); if (w.fiber) run(Fiber.interrupt(w.fiber)) } }))
+
+  /**
+   * The `ShemCall` entity: an external call's elements and end, kept in the store as they arrive.
+   *
+   * A call from Effect code is opened here (`Open`): the entity saves its record, hands its invocation to the actor,
+   * and hands over after it what the caller sends (`Send`) and the caller's interruption (`Done`), in order. The `Open`
+   * stays unanswered, watching the caller's process (its lease), until the record is collected, or marked left once
+   * that process is gone, so the record goes whenever and however the caller went. A collected record is a tombstone
+   * (`closed`) until its `Open` is answered (`Settle`): an `Open` delivered again finds it, and opens nothing again.
+   * A submitted call's record (a receipt's) is saved by its caller (`submit`), and kept.
+   */
   yield* sharding.registerEntity(CallEntity, Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
-    const headKey = `~call/${address.entityId}`
+    const handle = address.entityId
+    const headKey = `~call/${handle}`
+    const openId = `open:${handle}`
     const saved = store.load(headKey)
     let head: CallHead = saved !== undefined ? JSON.parse(saved) as CallHead : { count: 0, seen: [] }
+    const receipt = () => store.load(`~callee/${handle}`) !== undefined
+    // A record is there before anything can come for its call: a submitted call's caller saves it before it sends the
+    // invocation (`invoke`), and a call from Effect code's `Open` saves it before it hands the invocation over. So an
+    // entity with no record ("absent") has a call not opened yet (its `Open` still to come) or ended and collected, and
+    // what an actor still sends it (an element its end overtook, arriving after this entity restarted, decision 307,
+    // however late) is not kept. (Ticket 16: an element opened the record, so one arriving after the record was
+    // collected made a new record that never ended; a list of the last 64 collected guarded only against those.)
+    // (a submitted call's record is never collected, so one whose callee is recorded is open: a receipt submitted before
+    // records were opened first still gets its elements)
+    let state: "absent" | "open" | "closed" = head.closed ? "closed" : saved === undefined && !receipt() ? "absent" : "open"
+    /** A tombstone is saved (to go at `Settle`). */
+    let tomb = head.closed === true
     let changed = Deferred.makeUnsafe<void>()
+    const wake = () => { const d = changed; changed = Deferred.makeUnsafe<void>(); Deferred.doneUnsafe(d, Effect.void) }
+    /** Done once the record is collected or marked left (its `Open` is answered then). */
+    const finished = Deferred.makeUnsafe<void>()
+    if (state === "closed" || head.left) Deferred.doneUnsafe(finished, Effect.void)
+    /** The invocation is handed over (a record no `Open` made: its caller sent it): what follows it goes now. */
+    let opened = state === "open" && (head.inv === true || head.owner === undefined)
+    const waiting: Array<(ok: boolean) => void> = []
+    let probing = false
+    /** Run `go` once the invocation is handed over, in the order asked (`ok`), or at once if it never will be (`!ok`: a
+     *  record collected, or never to be opened, its `Open` answered or gone from the message storage). */
+    const afterOpen = (go: (ok: boolean) => void): void => {
+      if (opened) return go(true)
+      if (state === "closed") return go(false)
+      waiting.push(go)
+      if (state !== "absent" || probing) return
+      probing = true
+      run(Effect.flatMap(statusOf(address, "Open", openId), (s) => Effect.sync(() => {
+        probing = false
+        if (s !== "pending" && state === "absent") for (const g of waiting.splice(0)) g(false)
+      })))
+    }
+    const settleRecord: Effect.Effect<void> = handover(`s:${handle}`, callClient(handle).Settle(new Envelope({ id: `settle:${handle}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>)
+    /** What a handler finding the record collected does: its tombstone, if any, is settled (the handler that collected it
+     *  may have been cut off before handing `Settle` over, and is delivered again). */
+    const whenClosed = (): Effect.Effect<void> => tomb ? settleRecord : Effect.void
+    const save = () => { store.save(headKey, JSON.stringify(head)) }
     const elementsFrom = (from: number) => {
       const out: Array<unknown> = []
       for (let i = Math.max(0, from); i < head.count; i++) out.push(JSON.parse(store.load(`${headKey}/${i}`) ?? "null"))
       return out
     }
-    // A call's record is opened by its caller, saved before its invocation is sent (`invoke`), so it is there before
-    // anything can come for the call: an entity that finds no record is one whose call has ended and been collected,
-    // and what still comes for it (an element its end overtook, arriving after this entity restarted, decision 307,
-    // however late) is not kept. (Ticket 16: an element opened the record, so one arriving after the record was
-    // collected made a new record that never ended; a list of the last 64 collected guarded only against those.)
-    // (a submitted call's record is never collected, so one whose callee is recorded is open: a receipt submitted before
-    // records were opened first still gets its elements)
-    let gone = saved === undefined && store.load(`~callee/${address.entityId}`) === undefined
-    /** The record's keys gone (a call nobody will ask about again); what still comes for it is not kept. */
-    const collect = () => {
-      gone = true
-      if (!store.remove) return
+    /** The record's keys gone (a call nobody will ask about again); what still comes for it is not kept. A record its
+     *  `Open` made stays a tombstone until `Settle`, handed over before this is answered. */
+    const collect = (): Effect.Effect<void> => {
+      const made = head.owner !== undefined
+      state = "closed"
+      Deferred.doneUnsafe(finished, Effect.void)
+      for (const g of waiting.splice(0)) g(false)
+      wake()
+      if (!store.remove) return Effect.void
       for (let i = 0; i < head.count; i++) store.remove(`${headKey}/${i}`)
-      store.remove(headKey)
+      if (!made) { store.remove(headKey); return Effect.void }
+      head = { count: 0, seen: [], closed: true }
+      save()
+      tomb = true
+      return settleRecord
+    }
+    /** Its caller is gone (its provider stopped, or its process is gone) while the invocation goes on: the record goes
+     *  now if its end has come, else once it comes; what it kept goes now. */
+    const markLeft = (): Effect.Effect<void> => {
+      if (state !== "open") return Effect.void
+      if (head.end !== undefined) return collect()
+      if (head.left) return Effect.void
+      for (let i = 0; i < head.count; i++) store.remove?.(`${headKey}/${i}`)
+      head = { ...head, count: 0, left: true }
+      save()
+      Deferred.doneUnsafe(finished, Effect.void)
+      wake()
+      return Effect.void
     }
     return {
-      Complete: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
-        if (gone) return
-        // (one run of a function call at a time: ticket 27; marked once the head is saved, or for a wire applied already)
-        const admitted = admitRun(payload.id, JSON.parse(payload.wire) as Wire)
-        if (head.end !== undefined || head.seen.includes(payload.id)) { if (head.seen.includes(payload.id)) admitted?.mark(); return }
-        if (admitted === undefined) return
-        const w = admitted.wire
-        if (w.t !== "element" && w.t !== "end") return
-        const seen = [...head.seen, payload.id].slice(-SEEN)
-        if (head.left) {
-          if (w.t === "end") { head = { ...head, end: w, seen }; collect() }
-          else { head = { ...head, seen }; store.save(headKey, JSON.stringify(head)) }
-          admitted.mark()
-          return
+      Open: ({ payload }: { payload: Envelope }) => {
+        if (stopped) return Rpc.fork(Effect.never)
+        if (state === "closed") return Rpc.fork(whenClosed())
+        const o = JSON.parse(payload.wire) as { readonly owner: string; readonly to: Address; readonly invoke: Wire }
+        if (state === "absent") { head = { count: 0, seen: [], owner: o.owner, to: o.to }; save(); state = "open" }
+        const owned = head.owner ?? o.owner
+        const forward = head.inv ? Effect.void : Effect.andThen(handedOut({ id: `inv:${handle}`, to: o.to, wire: o.invoke }, "-"),
+          Effect.sync(() => { if (state === "open" && !head.inv) { head = { ...head, inv: true }; save() } }))
+        return Rpc.fork(Effect.andThen(forward, Effect.suspend(() => {
+          opened = true
+          for (const g of waiting.splice(0)) g(true)
+          return Effect.andThen(
+            Effect.raceFirst(Effect.as(Deferred.await(finished), false), Effect.as(ownerGone(owned), true)),
+            (gone) => Effect.suspend(() => {
+              if (stopped) return Effect.never
+              if (gone) return Effect.andThen(markLeft(), Effect.suspend(() => state === "closed" ? whenClosed() : Effect.void))
+              return state === "closed" ? whenClosed() : Effect.void
+            }))
+        })))
+      },
+      Send: ({ payload }: { payload: Envelope }) => {
+        if (stopped) return Rpc.fork(Effect.never)
+        if (state === "closed") return Effect.void
+        const d = Deferred.makeUnsafe<void>()
+        const w = JSON.parse(payload.wire) as Wire
+        afterOpen((ok) => {
+          if (!ok || state !== "open" || head.to === undefined) return Deferred.doneUnsafe(d, Effect.void)
+          // (under the `Send`'s own id: delivered again, it is the same message)
+          dispatch({ id: payload.id, to: head.to, wire: w }, "-", () => { Deferred.doneUnsafe(d, Effect.void) })
+        })
+        return Rpc.fork(Effect.andThen(Deferred.await(d), Effect.suspend(() => stopped ? Effect.never : Effect.void)))
+      },
+      Complete: ({ payload }: { payload: Envelope }) => {
+        if (stopped) return Rpc.fork(Effect.never)
+        if (state === "closed") return whenClosed()
+        if (state === "absent") return Effect.void
+        const parsed = JSON.parse(payload.wire) as Wire
+        if (head.end !== undefined || head.seen.includes(payload.id)) return Effect.void
+        if (parsed.t !== "element" && parsed.t !== "end") return Effect.void
+        // (one run of a function call at a time: ticket 27, `runOf`; the later run is stopped before the interruption
+        // it brings is saved, so a runner ending between the two sends the stop again)
+        let w: Wire = parsed
+        let heard = head.heard
+        let stop: Effect.Effect<void> = Effect.void
+        const r = parsed.toCaller ? runOf(payload.id) : undefined
+        const legacy = r !== undefined && head.heard === undefined ? legacyRun(r.fn) : undefined
+        if (r !== undefined) {
+          const was = head.heard ?? legacy
+          if (was !== undefined && r.run < was) return Effect.void
+          if (was !== undefined && r.run > was) {
+            w = { t: "end", handle: parsed.handle, exit: { _tag: "Interrupt" }, toCaller: true }
+            heard = undefined
+            if (parsed.t === "element") stop = handover(`f:${r.fn}`, fnClient(r.fn).Input(new Envelope({ id: `stop:${r.fn}#r${r.run}`, wire: JSON.stringify({ t: "end", handle: parsed.handle, toCaller: false } satisfies Wire) }), { discard: true }) as Effect.Effect<void, unknown>)
+          } else if (parsed.t === "element") heard = r.run
         }
-        if (w.t === "element") { store.save(`${headKey}/${head.count}`, JSON.stringify(w.value ?? null)); head = { ...head, count: head.count + 1, seen } }
-        else head = { ...head, end: w, seen }
-        store.save(headKey, JSON.stringify(head))
-        admitted.mark()
-        const d = changed
-        changed = Deferred.makeUnsafe<void>()
-        Deferred.doneUnsafe(d, Effect.void)
-      }),
+        return Effect.andThen(stop, Effect.suspend(() => {
+          if (stopped) return Effect.never
+          if (state !== "open" || head.end !== undefined || head.seen.includes(payload.id)) return Effect.void
+          const seen = [...head.seen, payload.id].slice(-SEEN)
+          const fix = { ...(heard !== undefined ? { heard } : {}) }
+          const strip = ({ heard: _h, ...rest }: CallHead) => rest
+          if (legacy !== undefined && store.remove && r !== undefined) store.remove(`~run/${r.fn}`)
+          if (head.left) {
+            if (w.t === "end") { head = { ...strip(head), end: w, seen }; return collect() }
+            head = { ...strip(head), seen, ...fix }
+            save()
+            return Effect.void
+          }
+          if (w.t === "element") { store.save(`${headKey}/${head.count}`, JSON.stringify((w as { value?: unknown }).value ?? null)); head = { ...strip(head), count: head.count + 1, seen, ...fix } }
+          else head = { ...strip(head), end: w, seen }
+          save()
+          wake()
+          return Effect.void
+        }))
+      },
+      // (`lost`: the record was collected, or marked left, while this caller still waits on it: its process was taken as
+      // gone, so it hears interruption)
       Poll: ({ payload }: { payload: { from: number } }) => Rpc.fork(Effect.suspend(() => {
-        const answer = Effect.sync(() => JSON.stringify({ elements: elementsFrom(payload.from), end: head.end }))
-        if (head.count > payload.from || head.end !== undefined) return answer
-        return Effect.andThen(Effect.raceFirst(Deferred.await(changed), realSleep(POLL_WAIT)), answer)
+        const answer = Effect.sync(() => JSON.stringify(state === "closed" || head.left ? { elements: [], lost: true } : { elements: elementsFrom(payload.from), end: head.end }))
+        if (state === "closed" || head.left || head.count > payload.from || head.end !== undefined) return answer
+        const wait = Effect.andThen(Effect.raceFirst(Deferred.await(changed), realSleep(POLL_WAIT)), answer)
+        if (state !== "absent") return wait
+        // (no record: its `Open` still to come, or it was collected and settled)
+        return Effect.flatMap(statusOf(address, "Open", openId), (s) => s === "pending" ? wait : Effect.succeed(JSON.stringify({ elements: [], lost: true })))
       })),
       // (its caller has the end, or interrupted the call, after which the actor sends it nothing more: the record goes,
       // and what was already on its way is not kept; or its caller's provider stopped while the invocation goes on: the
-      // record is marked, and goes when the end comes, or now if its end came already (kept, holding the end, for an
-      // element the end overtook, decision 307, it stayed for good, ticket 29: an entity with no record drops what
-      // still comes, ticket 16); a submitted call's record backs its receipt, attached any time later, as on memory and
-      // SQLite: kept)
-      Done: ({ payload }: { payload: Envelope }) => Effect.sync(() => {
-        if (gone || store.load(`~callee/${address.entityId}`) !== undefined) return
-        if (JSON.parse(payload.wire) !== "left" || head.end !== undefined) return collect()
-        if (head.left) return
-        for (let i = 0; i < head.count; i++) store.remove?.(`${headKey}/${i}`)
-        head = { ...head, count: 0, left: true }
-        store.save(headKey, JSON.stringify(head))
-      })
+      // record is marked, and goes when the end comes, or now if its end came already (ticket 29: an entity with no
+      // record drops what still comes, ticket 16); a submitted call's record backs its receipt, attached any time later,
+      // as on memory and SQLite: kept. An interruption is handed to the actor first, after the invocation.)
+      Done: ({ payload }: { payload: Envelope }) => {
+        if (stopped) return Rpc.fork(Effect.never)
+        if (state === "closed") return whenClosed()
+        if (receipt()) return Effect.void
+        const why = JSON.parse(payload.wire) as "ended" | "interrupted" | "left"
+        const d = Deferred.makeUnsafe<void>()
+        afterOpen((ok) => {
+          if (!ok || state !== "open" || why !== "interrupted" || head.to === undefined) return Deferred.doneUnsafe(d, Effect.void)
+          dispatch({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-", () => { Deferred.doneUnsafe(d, Effect.void) })
+        })
+        return Rpc.fork(Effect.andThen(Deferred.await(d), Effect.suspend(() => {
+          if (stopped) return Effect.never
+          if (state === "closed") return whenClosed()
+          if (state !== "open") return Effect.void
+          return why === "left" ? markLeft() : collect()
+        })))
+      },
+      // (the tombstone goes once the record's `Open` has its reply: it is never delivered again)
+      Settle: () => Rpc.fork(Effect.andThen(untilAnswered(address, "Open", openId), Effect.suspend(() => {
+        if (stopped) return Effect.never
+        if (tomb && store.remove) { store.remove(headKey); tomb = false }
+        return Effect.void
+      })))
     } as never
   }) as never, { maxIdleTime: "10 minutes" })
 
@@ -453,52 +687,100 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     return Effect.andThen(Deferred.await(next), implementationFor(wire, true))
   })
 
-  /** The `ShemFn` entity: one function call (keyed by its caller and handle), wherever the cluster places it. */
+  /**
+   * The `ShemFn` entity: one function call (keyed by its caller and handle), wherever the cluster places it.
+   *
+   * Its input is kept in the store (`~in/<entity>/<n>`, each element with the id of the `Input` that brought it, so one
+   * delivered again is kept once), and each `Input` is answered once its element is saved: the call's mailbox never
+   * fills (Effect Cluster refuses a message to an entity holding 4,096 unanswered ones), and a run again, its runner
+   * having ended, reads its whole input from the first element. (Ticket 28's fix kept each `Input` unanswered until the
+   * run ended, so a call sent over 4,095 elements waited for ever; an element was answered as the run's fiber ended,
+   * before its end was handed over, so a runner dying between the two left a `Run` delivered again with no input, which
+   * waited for ever; and an element whose `Run` had not begun within a minute was answered, and lost to a run again.)
+   *
+   * Once the call is over (its run's end is handed over, or its caller interrupted it), the entity saves a tombstone
+   * (`~fnend/`) before its `Run` is answered: a `Run` delivered again (its runner died before the cluster saved its
+   * reply) finds it and is answered at once, rather than running again on input that is gone. A `Settle` removes the
+   * tombstone, the input and the count of runs once the `Run`'s reply is in the message storage, so nothing stays.
+   */
   yield* sharding.registerEntity(FnEntity, Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
+    const entity = address.entityId
+    const runId = `call:${entity}`
+    const endKey = `~fnend/${entity}`
+    const countKey = `~fnrun/${entity}`
+    const slot = (n: number) => `~in/${entity}/${n}`
     const input: CallInput = callInput()
+    /** The call is over (its tombstone saved): what still comes for it is dropped, and its `Run` answered at once. */
+    let over = store.load(endKey) !== undefined
+    /** The ids of the `Input`s whose elements are kept, and how many there are. */
+    const inputIds = new Set<string>()
+    let count = 0
+    for (;;) {
+      const raw = store.load(slot(count))
+      if (raw === undefined) break
+      const s = JSON.parse(raw) as { readonly id: string; readonly v?: unknown }
+      inputIds.add(s.id)
+      if (!over) input.offer(s.v)
+      count++
+    }
     let fiber: Fiber.Fiber<void> | undefined
     let started = false
-    let interrupted = false
-    /** Done once this call's run here has ended, or its caller interrupted it: what it was sent is answered then. */
-    const over = Deferred.makeUnsafe<void>()
+    /** Known (from the message storage) that this call's `Run` is still to be answered here. */
+    let runPending = false
+    const settled: Effect.Effect<void> = handover(`s:${entity}`, fnClient(entity).Settle(new Envelope({ id: `settle:${entity}`, wire: "{}" }), { discard: true }) as Effect.Effect<void, unknown>)
+    /** The call is over: its tombstone saved (before its `Run` is answered, or anything else that ends it). */
+    const close = () => { if (!over) { store.save(endKey, "1"); over = true } }
     // what it answers carries ids of its own, numbered by run (a call run again after its runner ended is another run,
-    // its answers kept apart from the first's, and its receiver hears one run only: `admitRun`, ticket 27)
-    const begin = (wire: Extract<Wire, { t: "call" }>, f: FunctionService | undefined, told: (w: Wire) => void = () => {}): Fiber.Fiber<void> => {
+    // its answers kept apart from the first's, and its receiver hears one run only, ticket 27)
+    const begin = (wire: Extract<Wire, { t: "call" }>, f: FunctionService | undefined, numbered: boolean, told: (w: Wire) => void = () => {}): Fiber.Fiber<void> => {
       started = true
-      // (an earlier version's count of this call's runs, removed as its end was made: still there, the run that wrote it
-      // was cut off, and this run is numbered past it)
-      const legacy = `~fnrun/${address.entityId}`
-      const before = store.load(legacy)
-      const r = nextRun(before === undefined ? 0 : Number(before) || 0)
-      if (before !== undefined && store.remove) store.remove(legacy)
+      let r = 0
+      if (numbered) {
+        r = Math.max(Number(store.load(countKey) ?? "0") || 0, Number(store.load(RUNS) ?? "0") || 0) + 1
+        store.save(countKey, String(r))
+      }
       let n = 0
-      const f0 = run(executeCall(f, wire, (w) => Effect.sync(() => { told(w); dispatch({ id: `${address.entityId}#r${r}#${++n}`, to: wire.replyTo, wire: w }, address.entityId) }), defect, input))
+      const f0 = run(executeCall(f, wire, (w) => Effect.sync(() => {
+        told(w)
+        dispatch({ id: `${entity}#r${r}#${++n}`, to: wire.replyTo, wire: (numbered && (w.t === "element" || w.t === "end") ? { ...w, run: r } : w) as Wire }, entity)
+      }), defect, input))
       fiber = f0
-      f0.addObserver(() => { Deferred.doneUnsafe(over, Effect.void) })
       return f0
+    }
+    /** Keep an element of the call's input (saved, then offered to its run). */
+    const keep = (id: string, value: unknown) => {
+      store.save(slot(count), JSON.stringify({ id, v: value }))
+      inputIds.add(id)
+      count++
+      input.offer(value)
     }
     return {
       Run: ({ payload }: { payload: Envelope }) => {
         // (a provider stopping starts nothing more: the call is left for the runner that holds its entity next)
         if (stopped) return Rpc.fork(Effect.never)
-        if (started || interrupted) return Effect.void   // (sent again while it runs, or interrupted before it began)
+        if (over) return Rpc.fork(settled)   // (over already: its end was handed over, or its caller interrupted it)
+        if (started) return Effect.void   // (sent again while it runs)
         const wire = JSON.parse(payload.wire) as Extract<Wire, { t: "call" }>
         const type = wire.by ?? (wire.replyTo.kind === "actor" ? wire.replyTo.actor : "")
         const f = core.get(wire.name) ?? hosted.get(type)?.functions.get(wire.name) ?? registered.get(wire.name)
         const place = wire.replyTo.kind === "actor" ? actorPlace(wire.replyTo.actor, wire.replyTo.key) : wire.replyTo.kind === "client" ? `c:${wire.replyTo.id}` : ""
-        const running = begin(wire, f)
-        // answered once its end is handed over; a provider stopping leaves it unanswered, for another runner to run
-        // (checked again after: a stop interrupting the end's send ends that wait too, pass 124)
+        const running = begin(wire, f, true)
+        // answered once its end is handed over and its tombstone saved; a provider stopping leaves it unanswered, for
+        // another runner to run (checked again after: a stop interrupting the end's send ends that wait too, pass 124)
         return Rpc.fork(Effect.andThen(Fiber.await(running), Effect.suspend(() => stopped ? Effect.never
-          : Effect.andThen(handedOverTo(place), Effect.suspend(() => stopped ? Effect.never : Effect.void)))))
+          : Effect.andThen(handedOverTo(place), Effect.suspend(() => {
+            if (stopped) return Effect.never
+            close()
+            return settled
+          })))))
       },
       // A call triggered at a time from Effect code, due: run through the implementation its caller saw (if it was made
       // in this process) or this runner's, waiting for one if there is none yet; answered once it has ended, so until
       // then the message storage keeps it, and a runner ending first leaves it to the next (at least once, with its key)
+      // (it has no caller to hear it, nor input: its runs are not numbered)
       RunAt: ({ payload }: { payload: Later }) => {
         if (stopped) return Rpc.fork(Effect.never)
-        if (interrupted) return Effect.void
         const wire = JSON.parse(payload.wire) as Extract<Wire, { t: "call" }>
         const ended = (f: Fiber.Fiber<void>) => Effect.andThen(Fiber.await(f), Effect.suspend(() => stopped ? Effect.never : Effect.void))
         if (started) return fiber ? Rpc.fork(ended(fiber)) : Effect.void
@@ -506,37 +788,55 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           if (started) return fiber ? ended(fiber) : Effect.void   // (another delivery of it began meanwhile)
           triggeredWith.delete(wire.handle)
           // (one that fails is logged, as a triggered call run in its caller's process was, and as on memory)
-          return ended(begin(wire, f, (w) => { if (w.t === "end" && w.exit?._tag === "Failure") run(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)) }))
+          return ended(begin(wire, f, false, (w) => { if (w.t === "end" && w.exit?._tag === "Failure") run(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)) }))
         }))
       },
       Due: () => sharding.pollStorage,
       Input: ({ payload }: { payload: Envelope }) => {
+        if (stopped) return Rpc.fork(Effect.never)
         const w = JSON.parse(payload.wire) as Wire
-        // (an element is answered only once the run has ended: answered as it came, the message storage held it
-        // processed, and a run again after its runner ended, sent only what was not, missed the elements the first run
-        // had been sent, and waited for ever for the rest, ticket 28. Unanswered, each is delivered again, in order, to
-        // the entity's next runner, so a run again gets its whole input from the first; a provider stopping leaves them
-        // for it too.)
-        // (offered as the entity takes it, so its elements reach the run in the order sent)
-        // (one that reaches an entity no run began on within a minute is answered then: a call's `Run` is saved before
-        // anything sent to it, so that call ended long ago, and its element, unanswered, kept the entity for good)
         if (w.t === "element") {
-          input.offer(w.value)
-          const orphan = Effect.andThen(realSleep(60_000), Effect.suspend(() => started ? Deferred.await(over) : Effect.void))
-          return Rpc.fork(Effect.andThen(Effect.raceFirst(Deferred.await(over), orphan), Effect.suspend(() => stopped ? Effect.never : Effect.void)))
+          if (over || inputIds.has(payload.id)) return Effect.void
+          if (started || runPending) { keep(payload.id, w.value); return Effect.void }
+          // (no run here yet: kept if the call's `Run` is still to come, which a caller sends before anything else; a
+          // call long over, its `Run` answered or collected, keeps nothing more)
+          return Effect.flatMap(statusOf(address, "Run", runId), (s) => Effect.sync(() => {
+            if (s !== "pending" || over || inputIds.has(payload.id)) return
+            runPending = true
+            keep(payload.id, w.value)
+          }))
         }
         if (w.t === "end") {
-          Deferred.doneUnsafe(over, Effect.void)
-          interrupted = true
-          if (fiber) run(Fiber.interrupt(fiber))
-          // (its caller interrupted it: no run of it goes on, and its receiver hears no more, so the receiver's mark goes,
-          // and an earlier version's count of its runs; run numbers come from the store's one sequence, `nextRun`, so a
-          // run again after this, its runner ending before the call was answered, is still numbered past every earlier
-          // run, ticket 27)
-          if (store.remove) { store.remove(`~fnrun/${address.entityId}`); store.remove(`~run/${address.entityId}`) }
+          // its caller interrupted it, or heard another run of it (`runOf`): no run of it goes on
+          if (over) return Effect.void
+          if (started) {
+            close()
+            if (fiber) run(Fiber.interrupt(fiber))
+            return Effect.void
+          }
+          // (not begun here: over only if its `Run` is still to come, which then finds the tombstone)
+          return Effect.flatMap(statusOf(address, "Run", runId), (s) => {
+            if (s !== "pending" || over) return Effect.void
+            close()
+            return settled
+          })
         }
         return Effect.void
-      }
+      },
+      // (the tombstone goes, with the input and the count of runs, once the `Run` has its reply: it is never delivered
+      // again. The input goes from its last element down, so a stop part-way leaves a prefix, found again.)
+      Settle: () => Rpc.fork(Effect.andThen(untilAnswered(address, "Run", runId), Effect.suspend(() => {
+        if (stopped) return Effect.never
+        if (!store.remove) return Effect.void
+        let last = count
+        while (store.load(slot(last)) !== undefined) last++
+        for (let i = last - 1; i >= 0; i--) store.remove(slot(i))
+        count = 0
+        inputIds.clear()
+        store.remove(countKey)
+        store.remove(endKey)
+        return Effect.void
+      })))
     } as never
   }) as never, { maxIdleTime: "1 minute" })
 
@@ -652,21 +952,32 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         // (`wake`: no wire, only the restore, so a stored actor sends again what its outbox holds; one running, or never
         // stored, has nothing to send again)
         const deliver = (did: string, json0: string, timer?: { readonly id: string; readonly by: "F" | "L"; readonly at: number }, wake = false): Effect.Effect<void> => Effect.suspend(() => {
-          // (one run of each function call it made at a time: an answer of a lost run is dropped, a later run's is heard
-          // as interruption, ticket 27)
+          // (one run of each function call it made at a time, ticket 27: the run goes in the wire, and the host keeps the
+          // run it heard with the request, `Outgoing.heard`, in the snapshot this turn saves. An earlier version's mark,
+          // `~run/`, decides as it did, and goes once the turn is saved.)
           let json = json0
-          let mark = () => {}
-          if (!wake && did.includes("#r")) {
+          let afterSave = () => {}
+          let lost: number | undefined
+          const r = wake ? undefined : runOf(did)
+          if (r !== undefined) {
             const parsed = JSON.parse(json0) as Wire
-            const admitted = admitRun(did, parsed)
-            if (admitted === undefined) return Effect.void
-            if (admitted.wire !== parsed) json = JSON.stringify(admitted.wire)
-            mark = admitted.mark
+            if ((parsed.t === "element" || parsed.t === "end") && parsed.toCaller) {
+              let w: Wire = parsed.run === undefined ? { ...parsed, run: r.run } : parsed
+              const was = legacyRun(r.fn)
+              if (was !== undefined) {
+                if (r.run < was) return Effect.void
+                if (r.run > was) {
+                  w = { t: "end", handle: parsed.handle, exit: { _tag: "Interrupt" }, toCaller: true }
+                  if (parsed.t === "element") lost = r.run
+                }
+                afterSave = () => { if (store.remove) store.remove(`~run/${r.fn}`) }
+              }
+              json = JSON.stringify(w)
+            }
           }
-          const made = turn(did, json, timer, wake)
-          // (marked once the turn is saved: `admitRun`)
-          if (made === undefined) return Effect.sync(mark)
-          const commit = { sent: made.sent, save: () => { made.save(); mark() } }
+          const made = turn(did, json, timer, wake, lost)
+          if (made === undefined) return Effect.sync(afterSave)
+          const commit = { sent: made.sent, save: () => { made.save(); afterSave() } }
           // (over a store that cannot list its ids, hosting the type cannot find an actor whose outbox holds sends, so a
           // runner ending between the save and the hand-over left them until a message next reached it: ticket 6. The
           // turn's sends are guarded first by a persisted `Wake` of this actor, answered only once its outbox is handed
@@ -680,7 +991,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         })
         /** Apply one wire (or, `wake`, only restore): the snapshot to save, and what to send once saved; nothing if there is
          *  no turn to save. */
-        const turn = (did: string, json: string, timer?: { readonly id: string; readonly by: "F" | "L"; readonly at: number }, wake = false): { readonly sent: ReadonlyArray<Out>; readonly save: () => void } | undefined => {
+        // (`lost`: the run of a function call whose element an earlier version's mark found later than the run heard,
+        // the wire now the request's interruption: that run is stopped)
+        const turn = (did: string, json: string, timer?: { readonly id: string; readonly by: "F" | "L"; readonly at: number }, wake = false, lost?: number): { readonly sent: ReadonlyArray<Out>; readonly save: () => void } | undefined => {
           if (wake && (host !== undefined || store.load(self) === undefined)) return
           const w = JSON.parse(json) as Wire
           collecting = []
@@ -753,7 +1066,16 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               // caller that ended it, so the record never got one, and every later attach of the receipt waited for ever
               // (ticket 20, as on memory and SQLite). One it no longer serves has ended already, and its record has that end.
               const caller = w.t === "end" && !w.toCaller ? host.callerOf(w.handle) : undefined
+              // (an answer of a later run of a function call ends the request interrupted, the run heard lost, and the host
+              // ends the later run at its callee, an end in this turn's outbox, saved with its snapshot, so a runner
+              // ending after the save sends it again: the call's entity interrupts the run, fourth audit. An element an
+              // earlier version's mark found later, `lost`, comes as an interrupting end instead, so the later run is
+              // ended here, the same way.)
+              const callee = lost !== undefined && w.t === "end" ? host.pendingCalls().find(([h]) => h === w.handle)?.[1].callee : undefined
               host.receive(w)
+              if (callee?.kind === "function" && !host.waits((w as { handle: string }).handle)
+                && !collecting.some((o) => o.wire.t === "end" && !o.wire.toCaller && o.wire.handle === (w as { handle: string }).handle))
+                collecting.push({ id: `stop:${self}|${(w as { handle: string }).handle}#r${lost}`, to: callee, wire: { t: "end", handle: (w as { handle: string }).handle, toCaller: false } })
               if (caller?.kind === "client" && store.load(`~callee/${caller.id}`) !== undefined)
                 transport.send(caller, { t: "end", handle: (w as { handle: string }).handle, exit: { _tag: "Interrupt" }, toCaller: true })
               seen.push(did)
@@ -898,42 +1220,82 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, undefined, true, done, true), () => handedOver(id.actor, id.key))   // (once applied, as above)
     })
   }
-  // (the call's record opened first, in the store every runner shares, so its `ShemCall` entity finds it whenever
+  // (a submitted call's record saved first, in the store every runner shares, so its `ShemCall` entity finds it whenever
   // anything comes for the call, and one that finds none knows the call has ended: ticket 16)
   const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false) => {
     if (!stopped) store.save(`~call/${handle}`, JSON.stringify({ count: 0, seen: [] } satisfies CallHead))
     return send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }, undefined, false, done, once)
   }
 
-  type Polled = { readonly elements: ReadonlyArray<unknown>; readonly end?: Extract<Wire, { t: "end" }> }
+  /** A call from Effect code (not a receipt's): `ready` once its `Open` is handed over; `told` once its caller is done
+   *  and its `ShemCall` entity is told so (`Done`). */
+  type OwnCall = { readonly handle: string; readonly owner: string; readonly ready: Deferred.Deferred<void>; handed: boolean; told: boolean; abandoned: boolean }
+  /** The caller of `c` is done with it ("ended": it has the end; "interrupted": it went away, and the entity tells the
+   *  actor): the entity is told, and the call no longer holds this process's lease. Before its `Open` is handed over,
+   *  once it is. (A provider stopping tells nothing here: `left`.) */
+  const tell = (c: OwnCall, why: "ended" | "interrupted") => {
+    if (c.told || stopped) return
+    if (!c.handed) { c.abandoned = true; return }
+    c.told = true
+    unown(c.owner)
+    waitingCalls.set(c.handle, why)
+    ordered(`c:${c.handle}`, callClient(c.handle).Done(new Envelope({ id: `done:${c.handle}`, wire: JSON.stringify(why) }), { discard: true }), () => { waitingCalls.delete(c.handle) })
+  }
+  /**
+   * Open a call from Effect code: its `Open` goes to its `ShemCall` entity, which saves the record and hands the
+   * invocation to the actor (one persisted message: a process killed at any point leaves both or neither), under this
+   * process's owner, whose lease the call holds once the `Open` is handed over; the caller polls only after that.
+   */
+  const openCall = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string): OwnCall => {
+    const handle = `c-${Idempotency.fresh()}`
+    const c: OwnCall = { handle, owner, ready: Deferred.makeUnsafe<void>(), handed: false, told: false, abandoned: false }
+    if (stopped) return c
+    const to: Address = { kind: "actor", actor: id.actor, key: id.key }
+    const wire: Wire = { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }
+    ordered(`c:${handle}`, callClient(handle).Open(new Envelope({ id: `open:${handle}`, wire: JSON.stringify({ owner: c.owner, to, invoke: wire }) }), { discard: true }), () => {
+      c.handed = true
+      own(c.owner)
+      waitingCalls.set(handle, "left")
+      if (c.abandoned) tell(c, "interrupted")
+      Deferred.doneUnsafe(c.ready, Effect.void)
+    })
+    return c
+  }
+  /** Once `c`'s `Open` is handed over (interrupted if the provider stops first). */
+  const opened = (c: OwnCall): Effect.Effect<void> => Effect.suspend(() => stopped && !c.handed ? Effect.interrupt
+    : Effect.andThen(Deferred.await(c.ready), Effect.suspend(() => stopped ? Effect.interrupt : Effect.void)))
+
+  type Polled = { readonly elements: ReadonlyArray<unknown>; readonly end?: Extract<Wire, { t: "end" }>; readonly lost?: true }
   /** What an external call received from the `from`-th element on: asked of its `ShemCall` entity wherever it
-   *  is, and asked again if that runner goes away (until this provider stops). */
+   *  is, and asked again if that runner goes away (until this provider stops). A record collected or marked left
+   *  while its caller waits (`lost`: its process was taken as gone) ends the call interrupted. */
   const poll = (handle: string, from: number): Effect.Effect<Polled> => Effect.suspend(() => {
     if (stopped) return Effect.interrupt
     return callClient(handle).Poll({ from }).pipe(
       Effect.raceFirst(Effect.andThen(realSleep(POLL_GIVE_UP), Effect.fail("no answer" as const))),
-      Effect.map((json) => JSON.parse(json) as Polled),
+      Effect.map((json) => {
+        const p = JSON.parse(json) as Polled
+        return p.lost ? { elements: [], end: { t: "end", handle, exit: { _tag: "Interrupt" }, toCaller: true } as Extract<Wire, { t: "end" }> } : p
+      }),
       Effect.catchCause(() => stopped ? Effect.interrupt : Effect.andThen(realSleep(200), poll(handle, from))))
   })
   /** An outside call's end (and its elements, as they arrive), from its `ShemCall` entity: an Effect, or a
    *  Channel yielding the elements if the method streams. */
   // (`own`: a call from Effect code, not a receipt's attachment: once its caller has the end, or goes away, it tells the
-  // `ShemCall` entity, which collects the call's record; kept, every call left its elements and end in the store for
-  // ever, ticket 10)
-  const awaitEnd = (m: Definition<Signature>, handle: string, callee?: Address, own = false): unknown => {
+  // `ShemCall` entity, which collects the call's record, and hands the interruption to the actor; kept, every call left
+  // its elements and end in the store for ever, ticket 10. A receipt's caller that goes away interrupts the invocation
+  // itself.)
+  const awaitEnd = (m: Definition<Signature>, handle: string, callee?: Address, own?: OwnCall): unknown => {
     let ended = false
-    let told = false
-    if (own) waitingCalls.set(handle, "left")
-    const done = (why: "ended" | "interrupted") => {
-      if (!own || told || stopped) return
-      told = true
-      waitingCalls.set(handle, why)
-      ordered(`c:${handle}`, callClient(handle).Done(new Envelope({ id: `done:${handle}`, wire: JSON.stringify(why) }), { discard: true }), () => { waitingCalls.delete(handle) })
+    const goneAway = () => {
+      if (ended || stopped) return
+      if (own) tell(own, "interrupted")
+      else if (callee) send(callee, { t: "end", handle, toCaller: false })
     }
     // interrupting the caller interrupts the invocation (re-attached by receipt too, decision 249)
     const polled = (from: number) => {
-      const p = Effect.tap(poll(handle, from), (r) => Effect.sync(() => { if (r.end) { ended = true; done("ended") } }))
-      return callee ? Effect.onInterrupt(p, () => Effect.sync(() => { if (!ended && !stopped) { send(callee, { t: "end", handle, toCaller: false }); done("interrupted") } })) : p
+      const p = Effect.tap(poll(handle, from), (r) => Effect.sync(() => { if (r.end) { ended = true; if (own) tell(own, "ended") } }))
+      return Effect.onInterrupt(p, () => Effect.sync(goneAway))
     }
     const exitOf = (end: Extract<Wire, { t: "end" }>) => mapExit(end.exit ?? { _tag: "Interrupt" }, m.schemas, decode) as WireExit
     const settle = (exit: WireExit) => exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : Effect.interrupt
@@ -945,7 +1307,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     // (a consumer that stops early, between polls, closes the channel: its scope's end interrupts the invocation,
     // as on memory, decision 248)
     return Ch.fromTransform((_upstream: Pull.Pull<unknown, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
-      if (callee) yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended && !stopped) { send(callee, { t: "end", handle, toCaller: false }); done("interrupted") } }))
+      yield* Scope.addFinalizer(scope, Effect.sync(goneAway))
       let from = 0
       const buffer: Array<unknown> = []
       let end: Extract<Wire, { t: "end" }> | undefined
@@ -963,43 +1325,49 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     }))
   }
   /** A call of a method that receives, opened: what the caller pipes in goes to the actor as elements (no end of
-   *  input is sent, spec §4.3); what it emits and its end come back. */
-  const receiving = (m: Definition<Signature>, handle: string, actor: Address, own = false) =>
+   *  input is sent, spec §4.3); what it emits and its end come back. A call from Effect code sends them through its
+   *  `ShemCall` entity (`Send`), which hands them to the actor after the invocation, in order. */
+  const receiving = (m: Definition<Signature>, handle: string, actor: Address, own?: OwnCall) =>
     Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope) => Effect.gen(function* () {
-      const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() =>
-        send(actor, { t: "element", handle, value: encode(m.schemas.receives, v), toCaller: false }))))
+      const forward = Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => {
+        const element: Wire = { t: "element", handle, value: encode(m.schemas.receives, v), toCaller: false }
+        if (own) ordered(`c:${handle}`, callClient(handle).Send(new Envelope({ id: Idempotency.fresh(), wire: JSON.stringify(element) }), { discard: true }))
+        else send(actor, element)
+      })))
       yield* Effect.forkIn(Effect.ignore(forward), scope)
       return yield* Ch.toTransform(awaitEnd(m, handle, actor, own) as Channel.Channel<unknown, unknown, unknown>)(Effect.never, scope)
     }))
-  /** A call from Effect code: an Effect, or a Channel if the method streams. */
+  /** A call from Effect code: an Effect, or a Channel if the method streams. (Interrupted before its `Open` is handed
+   *  over, it is let go once it is: `tell`.) */
   const call = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown): unknown => {
     const m = methodOf(d, method)
     const actor: Address = { kind: "actor", actor: id.actor, key: id.key }
+    const start = Effect.flatMap(Effect.service(Idempotency.IdempotencyKey), (key) => Effect.suspend(() => {
+      const c = openCall(d, id, method, argument, key ?? Idempotency.fresh())
+      return Effect.as(Effect.onInterrupt(opened(c), () => Effect.sync(() => tell(c, "interrupted"))), c)
+    }))
     if (m.schemas.receives.ast._tag !== "Never") {
       // a method that receives: what the caller pipes in goes to the actor as elements
       // (no end of input is sent, spec §4.3); what it emits and its end come back
-      return Ch.unwrap(Effect.map(Effect.service(Idempotency.IdempotencyKey), (key) => {
-        const handle = `c-${Idempotency.fresh()}`
-        invoke(d, id, method, argument, handle, key ?? Idempotency.fresh())
-        return receiving(m, handle, actor, true)
-      }))
+      return Ch.unwrap(Effect.map(start, (c) => receiving(m, c.handle, actor, c)))
     }
-    const start = Effect.map(Effect.service(Idempotency.IdempotencyKey), (key) => {
-      const handle = `c-${Idempotency.fresh()}`
-      invoke(d, id, method, argument, handle, key ?? Idempotency.fresh())
-      return awaitEnd(m, handle, actor, true)
-    })
     return m.schemas.emits.ast._tag === "Never"
-      ? Effect.flatMap(start, (e) => e as Effect.Effect<unknown, unknown>)
-      : Ch.unwrap(start as Effect.Effect<never>)
+      ? Effect.flatMap(start, (c) => Effect.onInterrupt(awaitEnd(m, c.handle, actor, c) as Effect.Effect<unknown, unknown>, () => Effect.sync(() => tell(c, "interrupted"))))
+      : Ch.unwrap(Effect.map(start, (c) => awaitEnd(m, c.handle, actor, c)) as Effect.Effect<never>)
   }
   // (the calls from Effect code still waiting when it stops: their invocations go on, and their ends will come to records
   // nobody will read, so each `ShemCall` entity is told its caller left, and collects the record once the end comes)
   // (and those whose caller is done, its `Done` not yet handed over: the stop cuts it off, so it goes again here, under
   // the same id; kept out, the record was never collected, one key per call, ticket 29)
+  // (both only hasten it: a process killed, or a stop that takes longer, tells nothing, and each record's `Open` finds
+  // the process gone once its lease, removed here, has stayed absent for `LEASE_TTL`)
   const left = Effect.suspend(() => Effect.ignore(Effect.timeout(Effect.forEach([...waitingCalls], ([handle, why]) => Effect.ignore(
     callClient(handle).Done(new Envelope({ id: `done:${handle}`, wire: JSON.stringify(why) }), { discard: true })), { concurrency: 16, discard: true }), "2 seconds")))
-  yield* Effect.addFinalizer(() => Effect.andThen(left, Effect.suspend(() => { stopped = true; triggeredWith.clear(); return Fiber.interruptAll([...fibers, watching]) })))
+  const release = Effect.sync(() => {
+    for (const [o, l] of leases) if (!l.lost && store.remove) store.remove(leaseKey(o))
+    leases.clear()
+  })
+  yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(left, release), Effect.suspend(() => { stopped = true; triggeredWith.clear(); return Fiber.interruptAll([...fibers, watching, renewing]) })))
   // (what it keeps in memory, for the bookkeeping property, pass 109: not API)
   Object.defineProperty(provider, Symbol.for("shem/internal/system"), { value: { tails, fibers, createdHere, timerFibers, waitingCalls }, enumerable: false })
   return provider
@@ -1057,13 +1425,9 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
   const del = db.prepare("delete from shem_actors where id = ?")
   const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
   const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
-  // (one statement, so two runners taking a number at once never take the same one, nor set the sequence back: read in
-  // one statement and written in another, a runner could write back a number below one another had taken since)
-  const next = db.prepare("insert into shem_actors (id, snapshot) values (?, cast(? + 1 as text)) on conflict(id) do update set snapshot = cast(max(cast(snapshot as integer), ?) + 1 as text) returning snapshot")
   return {
     db,
     store: {
-      [NEXT_RUN]: (key: string, floor: number) => Number((next.get(key, floor, floor) as { snapshot: string }).snapshot),
       save: (id: string, snap: string) => { put.run(id, snap) },
       remove: (id: string) => { del.run(id) },
       load: (id: string) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
@@ -1135,7 +1499,7 @@ const collector = (path: string, retention: number): Layer.Layer<never> => Layer
   return { db, timer }
 }), ({ db, timer }) => Effect.sync(() => { clearInterval(timer); db.close() })))
 
-export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | ShemProvider.Store, unknown> => {
+export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | MessageStorage.MessageStorage | ShemProvider.Store, unknown> => {
   refuseNonObject("runner", options)
   refuseRunner("runner", (options ?? {}) as never)
   const retention = retentionOf("runner", options.retention)
@@ -1240,6 +1604,6 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // an actor type listed twice (only one would run): the result is not the Layer (checked in the result, not the
   // arguments, so a generic helper's names, not known there, still serve; it throws, too)
   // (with the hosted actors' evidence, as `host` gives it: Effect code on this runner uses them, decision 248)
-  return layer as unknown as [TwiceHosted<As>] extends [never] ? Layer.Layer<Hosted<As> | ShemProvider.ShemProvider | Sharding.Sharding | ShemProvider.Store, unknown>
+  return layer as unknown as [TwiceHosted<As>] extends [never] ? Layer.Layer<Hosted<As> | ShemProvider.ShemProvider | Sharding.Sharding | MessageStorage.MessageStorage | ShemProvider.Store, unknown>
     : { readonly "an actor type is listed twice": TwiceHosted<As> }
 }

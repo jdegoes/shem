@@ -66,3 +66,22 @@ whole input; Cluster's README and the website say so.
   the fix every call answers `w1` to `w8`, those cut off from a run
   again (5 runs cut off in the first passing run). Cluster's README
   and the website's cluster page say a run again gets its whole input.
+- 2026-12-11: the fourth audit found that this fix's claim, a run again
+  gets its whole input, held only in part. (1) An element stayed
+  unanswered until the run ended, and Effect Cluster refuses messages to
+  an entity holding 4,096 unanswered requests, so a call sent over
+  4,095 elements waited for ever. (2) Each element was answered as the
+  run's fiber ended, before its end was saved: a runner dying between
+  the two left a `Run` delivered again with none of its input, waiting
+  for ever. (3) An element reaching an entity whose `Run` had not begun
+  within a minute was answered, and lost to the run that came later.
+  Now each element is answered as it comes and kept in Shem's store
+  (`~in/<entity>/<n>`) until the call's `Run` has its reply, which comes
+  only once the run's end is handed over and the call's tombstone is
+  saved; an element arriving before any run is kept while the message
+  storage holds the `Run` unanswered. `test/audit4.ts` (5,000 elements;
+  a run again part-way through 5,000; a run whose end is held unsaved
+  across a stop), `test/audit4-end-kill.ts` (three runner processes, the
+  children refusing to save a run's end and dying) and
+  `test/audit4-orphan.ts` (a `Run` due 70 s after its elements) each
+  failed before the change and pass after.

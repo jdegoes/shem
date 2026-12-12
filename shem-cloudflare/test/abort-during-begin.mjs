@@ -40,9 +40,12 @@ const slow = (storage) => new Proxy(storage, { get: (t, k) => {
   return v.bind(t)
 } })
 export class ShemActor extends hosted.ShemActor {
-  constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? slow(t.storage) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
+  constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? slow(t.storage) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env); this.raw = state }
   async fetch(request) {
     const url = new URL(request.url)
+    // (evicted: its memory, the calls it runs with it, lost; what it keeps stays)
+    if (url.pathname === "/evict") { this.raw.abort("evicted"); return new Response("evicted") }
+    if (url.pathname === "/keys") return Response.json([...(await this.raw.storage.list()).keys()])
     // (the object's own /fncall or /fnattach, its signal aborted \`abort\` ms on (-1: before it begins); its answer read
     // until then)
     if (url.pathname === "/selftest") {
@@ -72,16 +75,20 @@ export default {
     if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runsAdb ?? {}))
     if (url.pathname === "/plan") { plan.put = Number(url.searchParams.get("put") ?? 0); plan.get = Number(url.searchParams.get("get") ?? 0); return new Response("planned") }
     if (url.pathname === "/selftest") return object(env).fetch("https://shem/selftest", { method: "POST", body: await request.text() })
-    // (a call kept in the object whose caller went away without interrupting it, as one an eviction cut off)
+    // (a call kept in the object whose caller was cut off by an eviction: begun, its run under way, then the object
+    // evicted, which loses the run and the request attached to it, so nothing interrupts the call; it stays kept, to run
+    // again, here from the /fnattach a check makes, before the watchdog alarm 10 s on. Answered "kept" once the object,
+    // back, still keeps the call, and the run was not interrupted)
     if (url.pathname === "/keep") {
       const { id, millis, handle } = await request.json()
       const r = await object(env).fetch("https://shem/fncall", { method: "POST", body: JSON.stringify({ wire: { t: "call", handle, name: "napadb", argument: { id, millis }, key: "k-" + id, replyTo: { kind: "client", id: handle } } }) })
       const reader = r.body.getReader()
       await reader.read()
-      // (detached, as a caller cut off is: its answer ending interrupts nothing; \`/ackend\` before the batched \`/ack\`)
-      await object(env).fetch("https://shem/ack", { method: "POST", body: JSON.stringify({ acks: [{ handle, detach: true }] }) })
-      await object(env).fetch("https://shem/ackend", { method: "POST", body: JSON.stringify({ handle }) })
+      try { await object(env).fetch("https://shem/evict", { method: "POST", body: "{}" }) } catch {}
       await reader.cancel().catch(() => {})
+      const keys = await (await object(env).fetch("https://shem/keys", { method: "POST", body: "{}" })).json()
+      const run = (globalThis.__runsAdb ?? {})[id]
+      if (!keys.includes("fcall:" + handle) || run === undefined || run.interrupted) return new Response("not kept: " + JSON.stringify({ keys, run }))
       return new Response("kept")
     }
     return hosted.worker.fetch(request, env)

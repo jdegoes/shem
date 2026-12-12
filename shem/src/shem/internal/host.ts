@@ -79,8 +79,8 @@ interface Outgoing {
    * `runs`: the runs this request has had sent, counted by `resend(handle, true)` (none: one), kept with the request in
    * the actor's snapshot, so it only grows until the request's end is applied; `heard`: the run whose element this
    * actor heard first. An answer of an earlier run is dropped (a lost run's), one of a later run means the run it was
-   * hearing is lost: the request ends interrupted, once, and the later run goes on unheard. An answer with no run passes
-   * as before. (Before, the local providers' answers carried no run, and a caller heard two runs spliced.)
+   * hearing is lost: the request ends interrupted, once, and the later run is interrupted (`lost`). An answer with no
+   * run passes as before. (Before, the local providers' answers carried no run, and a caller heard two runs spliced.)
    */
   readonly runs?: number
   readonly heard?: number
@@ -210,6 +210,17 @@ export class ActorHost {
     }
     return run === o.heard ? "pass" : run < o.heard ? "drop" : "lost"
   }
+  /** The run request `handle` was hearing is lost, and a later one has begun: the request ends interrupted, once, and
+   *  the later run is ended at its callee, as a request this actor no longer waits on (`release`), so it is interrupted
+   *  and its executor's bookkeeping goes. (Before, the later run went on unheard, a receiving function waiting for input
+   *  for ever and a model's stream running with nobody listening, until the provider stopped: adversarial audit 4.) An
+   *  end of the later run (it ended before any element) is answered so too: the run is over, and its callee ignores an
+   *  end for a call it no longer runs. */
+  private lost(handle: string, o: Outgoing): void {
+    delete this.outgoing[handle]
+    this.release(handle, o)
+    return this.process({ _tag: "Closed", path: o.path, exit: INTERRUPT })
+  }
 
   /** Whether this actor waits on the request `handle` (a sleep's timer is one it may wait on). */
   waits(handle: string): boolean { return own(this.outgoing, handle) !== undefined }
@@ -245,7 +256,7 @@ export class ActorHost {
           if (!o) return
           const admitted = this.admitRun(wire.handle, o, wire)
           if (admitted === "drop") return
-          if (admitted === "lost") { delete this.outgoing[wire.handle]; return this.process({ _tag: "Closed", path: o.path, exit: INTERRUPT }) }
+          if (admitted === "lost") return this.lost(wire.handle, o)
           const value = this.decoded(() => decodeWith(this.target(o).schemas.emits, wire.value), `an element of ${o.request.name}`)
           return value === BAD ? undefined : this.process({ _tag: "Element", path: o.path, value: value })
         }
@@ -260,8 +271,8 @@ export class ActorHost {
           if (!o) return
           const admitted = this.admitRun(wire.handle, o, wire)
           if (admitted === "drop") return
+          if (admitted === "lost") return this.lost(wire.handle, o)
           delete this.outgoing[wire.handle]
-          if (admitted === "lost") return this.process({ _tag: "Closed", path: o.path, exit: INTERRUPT })
           // an end that does not decode (another revision's definition, say) ends the request as interrupted
           const exit = this.decoded(() => mapExit(wire.exit ?? INTERRUPT, this.target(o).schemas, decodeWith), `the end of ${o.request.name}`)
           return this.process({ _tag: "Closed", path: o.path, exit: exit === BAD ? INTERRUPT : exit as Exit })

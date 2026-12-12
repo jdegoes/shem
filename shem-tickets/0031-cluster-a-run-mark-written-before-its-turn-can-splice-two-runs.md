@@ -56,3 +56,11 @@ interruption, by its deadline.
   with a spliced call (for example `Fwd a20.relay spliced runs
   r1:d2fac25f and r2:bb31ae8d`). After, it passed 7 of 7, its control
   (a runner killed between the two writes) holding in each.
+- 2026-12-11: the fourth audit's fixes removed run marks: a receiver
+  keeps the run it hears in its turn's own save (the host's request) or
+  its record, one write, and stops a later run it hears as
+  interruption, sending the call an end from its turn's outbox (marks
+  also leaked when an actor interrupted a call; `test/audit4.ts` checks
+  none remain). `ticket31.ts` now kills each child runner right after it
+  saves such a turn, before the stop is handed over
+  (`T27_KILL_AFTER_LOST=1`), and checks the same rule.

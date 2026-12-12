@@ -128,4 +128,28 @@ await check("router-caller-gone-then-end", async () => {
   if (r !== '200 "rang"') throw new Error(`a later call answered ${r} after ${Date.now() - started} ms`)
   if (Date.now() - started > 10000) throw new Error(`a later call took ${Date.now() - started} ms`)
 })
+// a request to another component's actor makes no agent beyond one to this component's: the router reads that
+// component's revision through Golem's REST API (before, it invoked a new phantom of that component's reaper, which then
+// had another reaper delete it: two agents for each request, kept for ever without `cleanup`). Counted by the server's
+// fresh ephemeral invocations (`ephemeral_invocation_attempt_total{disposition="known-fresh"}`: each new phantom
+// invoked; the router's own request is one), the fewest over six requests of each kind, as other traffic only adds
+await check("other-component-no-helper-agents", async () => {
+  const fresh = async () => Number(/^ephemeral_invocation_attempt_total\{disposition="known-fresh"\} (\d+)/m
+    .exec(await (await fetch("http://localhost:9881/metrics", { signal: AbortSignal.timeout(10000) })).text())?.[1] ?? NaN)
+  const made = async (url) => {
+    const before = await fresh()
+    const r = await fetch(url, { method: "POST", body: JSON.stringify({ to: 1 }), signal: AbortSignal.timeout(60000) })
+    const text = await r.text()
+    if (r.status !== 200 || !text.includes('"result"')) throw new Error(`${url}: ${r.status} ${text.slice(0, 200)}`)
+    return (await fresh()) - before
+  }
+  const other = [], here = []
+  for (let i = 0; i < 6; i++) {
+    other.push(await made(`${base}/otick/${encodeURIComponent(`arg:{"run":"h${run}-${i}"}`)}/count`))
+    here.push(await made(`${base}/ticker/${encodeURIComponent("arg:")}/count`))
+  }
+  if (Number.isNaN(Math.min(...other, ...here))) throw new Error("the server's metrics have no ephemeral_invocation_attempt_total")
+  if (Math.min(...here) < 1) throw new Error(`a request made no fresh ephemeral invocation: ${here.join(", ")}`)
+  if (Math.min(...other) !== Math.min(...here)) throw new Error(`fresh ephemeral invocations for a request to another component's actor: ${other.join(", ")}; to this component's: ${here.join(", ")}`)
+})
 process.exit(failed ? 1 : 0)

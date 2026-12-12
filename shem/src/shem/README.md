@@ -621,11 +621,18 @@ same elements (a model's stream does not), so its caller hears one run
 only: each run is numbered, the count kept with the request in the
 caller's snapshot, and the caller hears the first run it has an element
 of, each element once and then that run's end; or, when a later run
-begins after it had an element, interruption, once, the later run going
-on unheard. This is ticket 27's rule, kept on memory and SQLite as on
-Effect Cluster, Golem and Cloudflare (Golem never runs a call again: it
-recovers a cut-off call's agent by replaying its oplog, and the call goes
-on). A `trigger` is kept
+begins after it had an element, interruption, once. The caller then
+ends the later run as it ends any call it no longer waits on: the run is
+interrupted at once (a receiving function waits for no more input, a
+model's stream stops), and nothing of the call is kept. This is ticket
+27's rule, kept on memory and SQLite as on Effect Cluster, Golem and
+Cloudflare, and every provider that runs a call again (memory, SQLite,
+Effect Cluster, Cloudflare) interrupts the later run so (on Cloudflare a
+caller over HTTP that hears that interruption interrupts the call; on
+Cluster the caller sends the call's entity an end, which interrupts the
+run, and its kept input goes once the call is over). Golem never runs a
+call again: it recovers a cut-off call's agent by replaying its oplog,
+and the call goes on. A `trigger` is kept
 in the store until its actor has applied it, as a triggered request is,
 so one acknowledged before a restart is applied after it. Timers and
 calls sent with `triggerAt`, an actor's and a function's
@@ -743,7 +750,15 @@ wire as a persisted cluster message, so actors, function calls and
 timers move to another runner when theirs ends; every runner hosts the
 same actor types and functions, and each collects what finished (a
 call's record once its caller has the end, processed messages after its
-`retention`; `code/shem-cluster/README.md` has the rest). A function's
+`retention`; `code/shem-cluster/README.md` has the rest). There, what a
+caller sends a function call is answered as it comes, so an entity's
+mailbox never fills, and kept in Shem's store until the call is over,
+so a run again gets all of it, however its runner died; a later run
+heard as interruption is stopped; each call numbers its own runs, so the
+store needs no atomic increment; and a process stopped or killed before
+it tells its calls' records it went away is noticed by its lease, ten
+seconds after it stopped renewing it (`ShemCluster.provider` needs the
+cluster's `MessageStorage` for this, as well as `Sharding`). A function's
 `triggerAt` is a persisted message too, kept until the call has ended,
 so it runs after a restart (at least once, with its idempotency key),
 through the function's implementation there, waiting until there is

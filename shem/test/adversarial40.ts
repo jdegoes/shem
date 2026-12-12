@@ -22,7 +22,12 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // ClaudeAgent.run falls back to *every* send so far instead, so a result that names only the prompt
 // (`user_message_uuid`) while steering waits in the queue ends the run: the SDK's next turn, which answers
 // the steering, is never read, and the prompt's reply is the earlier turn's.
+// Two handshakes, so the order does not hang on timing: the test steers only once the SDK is waiting
+// (`waiting`), and the SDK goes on only once the steering is sent (`steered`), however late either comes.
 let steered = (): void => {}
+let steeredP = Promise.resolve()
+let waiting = (): void => {}
+let waitingP = Promise.resolve()
 const olderProducer: ClaudeAgent.QueryFunction = ({ prompt }) => {
   const input = prompt[Symbol.asyncIterator]()
   async function* run(): AsyncGenerator<ClaudeAgent.SdkMessage> {
@@ -30,7 +35,8 @@ const olderProducer: ClaudeAgent.QueryFunction = ({ prompt }) => {
     if (first.done) return
     const say = (text: string): ClaudeAgent.SdkMessage => ({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text }] } })
     yield say("thinking")
-    await new Promise<void>((resolve) => { steered = resolve })
+    waiting()
+    await steeredP
     yield say("still thinking")                        // the harness forwards the steering on this event
     const steer = await input.next()                   // queued: a turn of its own follows
     if (steer.done) return
@@ -47,10 +53,12 @@ const adv401 = check("ADV40-1 ClaudeAgent: a result naming only `user_message_uu
     Layer.provide(ClaudeAgent.run),
     Layer.provide(Layer.merge(ClaudeAgent.layer(olderProducer), ClaudeAgent.memorySessions)),
     Layer.provideMerge(ShemProvider.memory))
+  steeredP = new Promise<void>((resolve) => { steered = resolve })
+  waitingP = new Promise<void>((resolve) => { waiting = resolve })
   const text = yield* (Effect.gen(function* () {
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     const running = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "go" })))
-    yield* Effect.sleep(50)
+    yield* Effect.promise(() => waitingP)
     yield* h.steer({ text: "metric" })
     steered()
     return (yield* Fiber.join(running) as Effect.Effect<Harness.Reply, unknown>).text

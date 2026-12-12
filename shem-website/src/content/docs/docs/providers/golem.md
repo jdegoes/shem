@@ -163,11 +163,16 @@ The router answers as `Http.handler` does:
   a host call that never returns (an earlier revision's answer to a
   caller that had gone), by reverting that call and updating it
   automatically, so its invocation finishes on the new code; an
-  invocation queued to it meanwhile still runs. A request waits at most
-  40 s for the move, and one that asked while a move was under way hears
-  that move's outcome, so every request is answered within Golem's 60 s
-  however many arrive at once. An agent it cannot move, of this
-  component or another, is answered 503, never sent the request. An
+  invocation queued to it meanwhile still runs. A request has at most
+  40 s from its start for the move, and for reading another component's
+  revision first (bounded calls to Golem's REST API, which make no
+  agent), and one that asked while a move was under way hears that
+  move's outcome, so every request is answered within Golem's 60 s
+  however many arrive at once (the provider's tests send fifty at once
+  and over 35 s). An agent a move interrupted is resumed before the move
+  ends, and again later by its mover if Golem refuses that. An agent it
+  cannot move, of this component or another, is answered 503, never
+  sent the request. An
   earlier revision's calls are answered as the current code answers
   them, and a router of the earlier revision still hears its call's end.
 - The statuses are `Http.handler`'s for every actor type the component
@@ -212,11 +217,17 @@ well-known local admin token, which is public.
 A `ShemReaper` agent deletes each call's helpers about two seconds after
 the call ends, once their last invocation has returned, and then deletes
 itself. The router's `ShemMover` (one per agent it moves to new code)
-deletes itself once it has had no move for two seconds and none is
-queued, never during a move. A `ShemSettler` (one per call of an earlier
-revision's router that the new code ends) is deleted ten seconds after
-it starts, even if it is left waiting on a router that ended. Without
-`cleanup`, helper agents stay.
+deletes itself once it has had no move for two seconds, none is queued
+and it has no resume left to make, never during a move (if Golem's REST
+API refuses the deletion five times, it logs that and stays). A
+`ShemSettler` (one per call of an earlier revision's router that the
+new code ends) is looked at every 10 s and deleted once it is done, or
+once that router has ended, even if it is left waiting on it; never
+while it is busy and the router still waits. Without `cleanup`, helper
+agents stay, a settler left waiting on a router that ended included
+(nothing waits for it), and a request to another component's actor
+leaves one more: the reaper the router asks that component's revision
+of.
 
 Golem makes an agent to address any id, so looking up or calling an id
 never created makes an empty actor agent. That agent has itself deleted
@@ -312,12 +323,24 @@ says which.
   `npm run deploy` runs `golem deploy`, switches the environment back
   to the earlier deployment within milliseconds (Golem's rollback, which
   loads nothing), loads the new code by updating a throwaway agent to
-  the new revision, and then switches forward. Requests during it are
+  the new revision, and then switches forward. A failure after the
+  switch back (each REST call is bounded), or SIGINT, SIGTERM or SIGHUP,
+  still switches forward before it exits, and deletes the throwaway
+  agent. Requests during it are
   served by the earlier code: in the provider's test, a request every
-  200 ms throughout answered within 2.5 s to 6.3 s (slowest while the
-  server compiles the upload), where with traffic switched first 171 of
-  178 waited about 40 s. Only a request in the few milliseconds before
-  the switch back (2 to 4 ms measured) can still wait for the load.
+  200 ms throughout answered within 2.5 s to 6.3 s on a freshly started
+  server (slowest while the server compiles the upload), where with
+  traffic switched first 171 of 178 waited about 40 s. Only a request in
+  the few milliseconds before the switch back (2 to 4 ms measured) can
+  still wait for the load. On a server that has run for hours, Golem
+  itself stalls agent creation while it compiles the upload or loads a
+  revision, and every request through the router creates one (an
+  ephemeral router), so requests during the deploy waited up to 31 s;
+  all were answered, the last within 4.3 s after the deploy returned.
+  Invocations of existing agents are not held. The router stays
+  ephemeral anyway: Golem's HTTP gateway reaches a durable agent only
+  through identity in the URL, and a durable router would queue
+  requests behind each other past the 60 s cut-off.
 - Golem keeps every agent, and an idle one in memory for 8 hours, and
   admits a new agent only while the server's memory is under 0.8 of the
   machine's: thousands of agents filled a 512 GiB machine's, new agents

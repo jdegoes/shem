@@ -2,10 +2,12 @@
 // it has passed on, every 32 (`ACK_EVERY`) or 1,000,000 characters, in one request per object with any ends it has
 // read, and the object lets them go: a function call's run holds in memory only the elements its caller may yet miss,
 // an actor's invocation keeps in storage only those, so a long stream holds a few dozen, not all it has yielded. A run
-// whose caller is cut off, holding 10,000 elements or 8,000,000 characters of JSON for it, waits for room, as a stream
-// on memory waits for its consumer: the caller, back, is given every element, each once; one away past 15 minutes (past
-// the longest a caller keeps reconnecting) is let go, and the run goes on to its end. (A run held every element it had
-// answered until it ended: an endless stream grew without bound.)
+// whose caller is cut off holds at most 10,000 elements and 8,000,000 characters of their JSON for it, one element alone
+// however long; one that would hold more waits for room, as a stream on memory waits for its consumer: the caller, back,
+// is given every element, each once; one away past 15 minutes (past the longest a caller keeps reconnecting) is let go,
+// and the run goes on to its end. (A run held every element it had answered until it ended: an endless stream grew
+// without bound. Then it held up to one element past 8,000,000 characters: it checked for room before an element, not
+// with it.) An actor's object, whose turns cannot wait, is checked in `actor-stream-bounds.mjs`.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
@@ -67,7 +69,7 @@ export class ShemActor extends hosted.ShemActor {
     // (what its runs hold for their callers: elements, and characters of JSON)
     if (url.pathname === "/held") {
       let count = 0, chars = 0
-      for (const r of this.runs.values()) { const items = r.replay?.items ?? r.out ?? []; count += items.length; chars += r.replay?.chars ?? items.reduce((n, v) => n + JSON.stringify(v).length, 0) }
+      for (const r of this.runs.values()) { const items = r.replay?.items ?? r.out ?? []; count += items.length; chars += items.reduce((n, v) => n + JSON.stringify(v).length, 0) }
       return Response.json({ count, chars })
     }
     if (url.pathname === "/fncall") { const w = (await request.clone().json()).wire; objects.set(w.argument.id, this.cut.id.toString()); handles.set(w.handle, w.argument.id) }
@@ -157,7 +159,7 @@ try {
       // (run again from the alarm about 10 s in, it streams while its caller is away)
       const { result, peak } = await peakWhile(answer, () => held("cap"), 100)
       console.log(`  (the run held ${peak.chars} characters at its peak)`)
-      assert.ok(peak.chars > 0 && peak.chars < 8_000_000 + 100_100, `the run held ${peak.chars} characters at its peak`)
+      assert.ok(peak.chars > 0 && peak.chars <= 8_000_000, `the run held ${peak.chars} characters at its peak`)
       assert.equal(result.status, 200)
       const lines = result.text.trim().split("\n")
       assert.equal(lines.length, 121, result.text.slice(-200))
@@ -165,6 +167,19 @@ try {
       assert.equal(lines[120], '{"result":120}')
       const runs = JSON.parse((await post("/runs")).text).filter((r) => r.id === "cap")
       assert.deepEqual(runs.map((r) => r.done), [false, true], "the call did not go on to its end")
+    }],
+    ["SB-CF5 an element longer than 8,000,000 characters, to a caller cut off: the run holds it alone and waits for room for the next; the caller, back, hears every element once, then the end", async () => {
+      const answer = post("/fn/manysb", JSON.stringify({ id: "alone", count: 3, size: 9000000, every: 1, first: 1000 }), 120000)
+      await sleep(300)
+      assert.equal((await post("/refuse/alone/15000")).text, "refused")
+      assert.equal((await post("/evictfn/alone")).text, "evicted")
+      const { result, peak } = await peakWhile(answer, () => held("alone"), 100)
+      assert.equal(peak.count, 1, `the run held ${peak.count} element(s) at its peak`)
+      assert.equal(result.status, 200)
+      const lines = result.text.trim().split("\n")
+      assert.equal(lines.length, 4)
+      lines.slice(0, 3).forEach((l, i) => assert.equal(JSON.parse(l).element.slice(0, 8), String(i).padStart(8, "0"), `element ${i}`))
+      assert.equal(lines[3], '{"result":3}')
     }]
   ]
   await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))
@@ -180,7 +195,7 @@ try {
     const waiting = JSON.parse((await post("/runs")).text).filter((r) => r.id === "gone")
     assert.equal(waiting.length, 2, JSON.stringify(waiting))
     assert.ok(!waiting[1].done && waiting[1].yielded < 120, `the run did not wait for room: ${JSON.stringify(waiting[1])}`)
-    assert.ok((await held("gone")).chars < 8_000_000 + 100_100)
+    assert.ok((await held("gone")).chars <= 8_000_000)
     assert.equal((await post("/skew/960000")).text, "skewed")
     const got = await answer
     assert.match(got.text, /\{"interrupted":true\}\n$/)

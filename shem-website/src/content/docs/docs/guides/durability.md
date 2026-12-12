@@ -47,9 +47,13 @@ A function call sent again runs from the start, and a run again need not
 yield the same elements (a model's stream does not). So its caller hears
 one run only: each element once, then that run's end; or, when a later
 run begins after it had an element, interruption, once, never elements
-of two runs. Effect Cluster and Cloudflare keep the same rule, and
-Golem keeps it by never running a call again: it recovers a cut-off
-call's agent by replaying its oplog, and the call goes on.
+of two runs. The later run is then interrupted at once, as any call its
+caller no longer waits on is (a receiving function waits for no more
+input, a model's stream stops), and nothing of the call is kept.
+Effect Cluster and Cloudflare keep the same rule, the later run
+interrupted there too. Golem keeps the rule by never running a call
+again: it recovers a cut-off call's agent by replaying its oplog, and
+the call goes on.
 
 ## Triggers and timers
 

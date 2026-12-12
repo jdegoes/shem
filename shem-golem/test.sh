@@ -29,7 +29,16 @@ cp src/shem-golem.ts golem-temp/current-provider.ts && cp golem.yaml golem-temp/
 # and an idle one in memory for hours, so runs that left theirs filled the server's memory
 node scripts/run-agents.mjs snapshot "$D/golem-temp/agents-before.json"
 swept=0
-trap 'cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"; [[ $swept == 1 ]] || node "$D/scripts/run-agents.mjs" sweep "$D/golem-temp/agents-before.json" >/dev/null || true' EXIT
+# (on an early exit the sweep's outcome is shown, and a failed sweep fails the run too)
+early_sweep() {
+  local s=$? out
+  cp "$D/golem-temp/current-provider.ts" "$D/src/shem-golem.ts"; cp "$D/golem-temp/current-golem.yaml" "$D/golem.yaml"
+  [[ $swept == 1 ]] && exit $s
+  if out=$(node "$D/scripts/run-agents.mjs" sweep "$D/golem-temp/agents-before.json"); then echo "ok - run-agents-deleted (after an early exit): ${out#\# }"
+  else echo "not ok - run-agents-deleted (after an early exit): ${out#\# }"; (( s != 0 )) || s=1; fi
+  exit $s
+}
+trap early_sweep EXIT
 old_phase() { # run, create mode: sets oldmade
   sed '1,2d' scripts/old-revision/shem-golem.ts > src/shem-golem.ts
   grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' golem-temp/current-golem.yaml > golem.yaml
@@ -41,13 +50,14 @@ old_phase() { # run, create mode: sets oldmade
   golem build --force-build -Y >/dev/null   # the Shem copy changes without the components' sources changing
   # the current code deployed and loaded first (its first load can take minutes, longer than a router's call: see
   # README, Deploy), then traffic rolled back to the old deployment, whose code is loaded too, for the old router's
-  # call, and forward again 3 s into it: rolling back or forward re-activates those revisions, loads nothing, and takes
-  # well under a second, so the move comes within the call
+  # call, and forward again once that call is in its actor's agent, sent by the old router (old-agents.mjs long-seen
+  # watches the agent's oplog for it, at most 60 s; old-router-end-after-move fails if it was not seen): rolling back or
+  # forward re-activates those revisions, loads nothing, and takes well under a second, so the move comes within the call
   node scripts/deploy.mjs -L >/dev/null
   new=$(node scripts/deployment.mjs)
   golem deploy --revision "$old" -Y -L >/dev/null
   node scripts/old-agents.mjs long "$1" >/dev/null 2>&1 &
-  sleep 3
+  node scripts/old-agents.mjs long-seen "$1" >/dev/null 2>&1 || true
   golem deploy --revision "$new" -Y -L >/dev/null
   node scripts/old-agents.mjs move-long "$1" >/dev/null 2>&1 || true
 }
@@ -260,12 +270,15 @@ else echo "not ok - old-agents: $oldmade"; fail=1; fi
 # worker or actor crashed or interrupted and resumed, is heard as one run: each element once, then its end (Golem
 # recovers an agent by replaying its oplog, so the call goes on and never runs again)
 node scripts/rerun-once.mjs "$run" || fail=1
-# a deploy through `npm run deploy` (scripts/deploy.mjs) holds no request: a request every 200 ms through the router,
-# to one of eight actors of either component, throughout the deploy, each answers within 15 s, where a request held for
-# the load waits 30 s to minutes (deploy-holds-nothing); and the
+# a deploy through `npm run deploy` (scripts/deploy.mjs) leaves no request waiting for a load after it: a request every
+# 200 ms through the router, to one of eight actors of either component, throughout the deploy, each answered, none
+# later than 5 s after it returns (Golem itself can hold requests while it compiles or loads, up to 31 s measured: see
+# README, Deploy), where a request held for the load after the switch waits 30 s to minutes (deploy-answers-by-its-end);
+# and the
 # first requests after it, to each component, answer within 60 s (deploy-loads; last, as it deploys a new revision)
 node scripts/deploy-check.mjs || fail=1
-if sw=$(node scripts/run-agents.mjs sweep "$D/golem-temp/agents-before.json"); then echo "ok - run-agents-deleted: ${sw#\# }"
+# (it must find agents the run is known to have made and left: a counter here, a relay in the other component)
+if sw=$(node scripts/run-agents.mjs sweep "$D/golem-temp/agents-before.json" "shemgolem:effect-main/ShemCounter(\"arg:{\\\"start\\\":$run}\")" "shemgolem:effect-other/ShemRelay(\"arg:{\\\"run\\\":$run}\")"); then echo "ok - run-agents-deleted: ${sw#\# }"
 else echo "not ok - run-agents-deleted: ${sw#\# }"; fail=1; fi
 swept=1
 exit $fail

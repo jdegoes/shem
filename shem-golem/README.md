@@ -207,8 +207,9 @@ the resource in `golem.yaml` (`resourceDefaults`; this app declares
 npm run deploy -- -L   # deploy, loading the new code before traffic reaches it
 ```
 
-Deploy with `scripts/deploy.mjs`, not with `golem deploy` alone: it
-holds no caller's request for the new code's load. It runs
+Deploy with `scripts/deploy.mjs`, not with `golem deploy` alone: no
+caller's request waits for a load after it (one can wait while the
+server compiles or loads, see below). It runs
 `golem deploy` (its arguments passed on) and then:
 
 1. The moment the environment's current deployment changes, it switches
@@ -220,7 +221,8 @@ holds no caller's request for the new code's load. It runs
    component's Shem mover (a durable agent type each Shem host has, with
    nothing in its constructor) on the earlier revision, updates it to
    the new one (`golem agent update ... automatic <revision>`), which
-   loads the new code, waits until it is there, and deletes it.
+   loads the new code, waits until it is there (at most ten minutes),
+   and deletes it.
 3. It switches forward to the new deployment, which loads nothing.
 4. It invokes `revision` on a new phantom of each component's
    `ShemReaper` and returns once each answers with the deployed
@@ -234,19 +236,121 @@ without a mover on both revisions (an earlier provider's), a first
 deploy, or no access to the REST API (`SHEM_GOLEM_API_URL` and
 `SHEM_GOLEM_API_TOKEN`, by default the local server's) loads at step 4
 instead, after traffic has switched to it, as `golem deploy` alone
-would. Interrupted after step 1, the script switches forward before it
-exits.
+would.
 
-`deploy-holds-nothing` checks it: one request every 200 ms through the
-router, from before the deploy to its end, to one of eight actors of one
-component or the other (made before the deploy, so moved to the new
-revision after it, as a user's agents are), each answered within 15 s.
-On a freshly started server, in four full test runs, 37 to 49 requests
-came during each 7.4 s to 9.7 s deploy, and all answered; the longest
-took 2.5 s, 2.8 s, 2.9 s and 6.3 s. The 6.3 s one, and two others over 5
-s, came while `golem deploy` uploaded, before any switch: the server
-compiles the new code then, and requests to the earlier code slow down
-meanwhile, which is why the bound is 15 s. A request held for the load
+Once it has switched back, every way out of the script switches
+forward first and deletes the throwaway mover: a failure (each REST call
+is bounded to 30 s, each `golem` command to 5 minutes, the deploy and
+the loads to ten minutes) and SIGINT, SIGTERM or SIGHUP, which it
+handles between steps (a `golem` command running then gets the signal
+too, or runs to its bound). It tries the switch three times; if Golem's
+REST API still refuses it, it prints the `golem deploy --revision`
+command that switches forward and exits non-zero. SIGKILL cannot be
+handled, so a script killed so leaves the earlier deployment current.
+`deploy-fails-forward` (the REST API, behind a proxy, refusing the
+deployment's agent types after the switch back), `deploy-rest-bounded`
+(that call never answered) and `deploy-signal-forward` (SIGTERM while a
+mover loads a revision) check it: each leaves the new deployment
+current and no mover behind. Before, the first two left the earlier
+deployment current (the second waited for ever), and the third left
+the mover.
+
+`deploy-answers-by-its-end` checks it: one request every 200 ms
+through the router, from before the deploy to its end, to one of eight
+actors of one component or the other (made before the deploy, so moved
+to the new revision after it, as a user's agents are), each answered,
+and none later than 5 s after the script returns. On a freshly started
+server, in four full test runs, 37 to 49 requests came during each 7.4 s
+to 9.7 s deploy, and all answered; the longest took 2.5 s, 2.8 s, 2.9 s
+and 6.3 s, the slowest while the server compiled the upload.
+
+Golem itself holds requests during a deploy on a server that has run
+for hours (its executor's component cache full: 32 compiled revisions
+by default, kept until idle for 12 hours, two a deploy of this app).
+While the server compiles an uploaded revision or loads one into the
+executor, agent creation can stall: `create_worker` calls wait until
+that compile or load ends. Every request through the router creates an
+agent (the router is an ephemeral one), so every request in that time
+can wait, to either component, though the earlier deployment serves it
+and its actor is loaded. Measured on 2026-12-12, on a server that had run
+for about five hours (68 to 76 revisions of each component), in nine
+deploys of about 200 requests each, 36 s to 39 s long:
+
+- each deploy did the same work: the upload's compile (main 1.0 s to
+  1.6 s, the other component 4.2 s to 16.6 s, both started by
+  `golem deploy`'s upload), then the main component's load by its mover
+  (15.8 s to 21.3 s), then the other's (9.7 s to 15.9 s);
+- the server's log shows only `create_worker` slow (up to 16 s; agent
+  invocations, metadata reads and deletions all under 3 s), and the slow
+  calls ended together, within 0.1 s after the other component's compile
+  ended, or in the second before the script saw a mover's load done (it
+  looks once a second);
+- in six deploys the longest request took 3.2 s to 11.9 s; in three,
+  18.7 s, 31.1 s (a request held through a compile and a load) and
+  22.4 s, with 22 to 35 requests over 15 s each. Their compiles took
+  14.9 s to 15.1 s; three that held nothing over 11.0 s had compiles of
+  16.4 s to 16.6 s, and the three with compiles of 4.2 s to 5.8 s held
+  nothing over 12 s, so how long a request waits is not the compile's
+  length alone. Requests sent right after the switch back waited for the
+  compile, as did those during a load;
+- all 1,811 requests answered 200, and the last answer of each deploy
+  came 1.3 s to 3.1 s after the script returned (1.2 s to 4.3 s over
+  six more deploys in full test runs). A request sent in the deploy's
+  last moments takes the server's usual time (up to 2.7 s here before
+  any upload) and its actor's move to the new revision.
+
+What makes compiling and loading slow, and creation wait for it, is
+inside the server. On macOS, Wasmtime registers and unregisters each
+compiled function's unwind information with the system unwinder, one
+call each, under one process-wide lock. Samples of the server (macOS's
+`sample`, taken during held requests) show its runtime's threads waiting
+for that lock (`__psynch_rw_wrlock` under `__register_frame` and
+`__deregister_frame`): the compile service publishing and dropping
+compiled code, and the executor dropping the revision its component
+cache evicts, least recently used, when a load overfills it (Golem
+1.6.1's source: the eviction runs in the lookup that inserted the new
+revision). Which lock or queue the stalled `create_worker` calls wait in
+is not visible (an awaiting task leaves no stack to sample); the timing
+ties them to these compiles and loads. The cost grows with the code
+loaded: the other component's compile took 1.0 s to 1.3 s for its first
+five revisions, and 4.2 s to 24.4 s (15 s typically) from revision 16,
+by when the cache of 32 was full. Nothing in a deploy avoids it: waiting
+for the compile to end before loading (tried in four deploys) did not,
+as the upload's compile held requests by itself for 22 s in one;
+throttling cannot split one compile or load; and the upload's compile is
+`golem deploy`'s own. A freshly started server held requests for at most
+the 6.3 s above; a larger cache (`component_cache.max_capacity` in the
+executor's configuration) is untried. So `deploy-answers-by-its-end`
+asserts what the script promises: every request answered, none waiting
+for a load after the deploy.
+
+Existing agents are not held. In four more deploys (2026-12-12), four
+loops invoked `exists` on two existing durable actors through Golem's
+REST API (`golem agent invoke`, which creates no agent) alongside the
+router's stream. Of the 3,056 invocations, all answered within 0.44 s,
+including the 903 made while a router request was held for 5 s to
+25.7 s. So only a router path that creates no agent could avoid the
+hold, and Golem 1.6.1's HTTP gateway allows none that keeps the router's
+guarantees:
+
+- An HTTP mount reaches a durable agent only through identity fields in
+  its path (`Http.mount("/x/{id}")`); otherwise it makes a new instance
+  per request (ephemeral, or `phantomAgent`). A pool of durable routers
+  would put a slot in every URL, chosen by the client.
+- A durable agent runs one invocation at a time. A router keyed by
+  actor and key would queue a second request behind the first until it
+  ends, past the 60 s cut-off that the router's 503 now beats. A router
+  keyed by function would queue every call to that function.
+- Routing straight to the actor agents would skip what the router does
+  before and around a call: the Trigger-At check first, the move of an
+  agent on an earlier revision, the 503 within 60 s, and the watch on a
+  caller that goes away.
+- A request to an actor not yet made creates its agent anyway, and is
+  held as before.
+
+So the router stays ephemeral, and the hold stays Golem's.
+
+A request held for the load
 waits 30 s to minutes: with the script before this one (which loaded the
 code only after `golem deploy` had switched traffic), 171 of 178
 requests waited 38 to 40 s, on a server with many revisions loaded (a
@@ -324,13 +428,27 @@ Each run deletes the agents it made (`run-agents-deleted`;
 this app's agents before the run and deletes, by name through the REST
 API, each one there afterwards that was not, looking again until none is
 left. It finds them without listing them through Golem: the local
-server keeps one oplog database per agent in its data directory, keyed
-by the agent's full id. Golem keeps every agent, and an idle one in
-memory for 8 hours, so runs that left theirs filled the server's memory
-(see Behaviour worth knowing). A full run makes about 143 agents (121
-actors and 19 receipt records, among others); after it, none of them is
-left. `scripts/server-stats.mjs` prints the server's resident memory and
-its agents by type, counted the same way.
+server keeps one oplog database per durable agent in its data
+directory, keyed by the agent's full id. A look that cannot see them
+fails rather than finding nothing: both components must resolve,
+`sqlite3` must run, the data directory (`SHEM_GOLEM_DATA`) must have a
+`kv-store`, and each database still there must read (one in WAL mode
+that the server has closed has no `-wal` file, and a read-only
+connection cannot make the `-shm` file it needs, so it is read as
+immutable: everything is in the database file; the first strict sweep
+found such a database, which the earlier one skipped). The sweep fails
+unless its first look finds agents the run made, among them those
+`test.sh` names as made and left by the run (a counter of this
+component and a relay of the other); before, a wrong data directory, no
+`sqlite3` or a changed layout read as "deleted: 0; left: 0" and passed.
+On an early exit `test.sh` sweeps too, prints the outcome, and fails
+the run if the sweep fails (before, that outcome was discarded). Golem
+keeps every agent, and an idle one in memory for 8 hours, so runs that
+left theirs filled the server's memory (see Behaviour worth knowing). A
+full run makes about 143 agents (121 actors and 19 receipt records,
+among others); after it, none of them is left.
+`scripts/server-stats.mjs` prints the server's resident memory and its
+agents by type, counted the same way.
 
 ```sh
 golem agent invoke -L 'ShemCall("c1")' \
@@ -386,20 +504,29 @@ The router sends each invocation itself, as `Http.handler` does
   and a router whose caller goes mid-move leaves the move to finish.
   Every request gets its answer, 200 after a move or 503, within Golem's
   60 s, however many come at once:
-  - a router gives the move 40 s from when it asks, and the move ends by
-    then: each REST call is bounded to 10 s and to the time left (an
-    awaited call raced against a timeout traps a Golem router, so the
-    bound is the mover's);
+  - a router has 40 s from when its request began for all of it:
+    reading another component's revision (below) and the move. The move
+    ends by then: each REST call is bounded to 10 s and to the time
+    left, its steps end 5 s before the deadline, and resuming an agent
+    it interrupted is its last call, made by the deadline (an awaited
+    call raced against a timeout traps a Golem router, so the bound is
+    the mover's);
   - a request that asked while an earlier move was under way learns that
     move's outcome when its turn comes, instead of making the move again,
     so each waits at most for the move under way when it asked; one that
     asks after a failed move ended makes a move of its own;
   - a mover is deleted only by itself, in its own `retire` invocation
     (scheduled two seconds after each move, so run between moves, never
-    during one), and only if no move came since and none is queued. A
-    request that reaches a mover being deleted (Golem refuses it: "Worker
-    is being deleted") asks a new one, up to three times, while its time
-    lasts.
+    during one), and only if no move came since, none is queued and it
+    has no resume left to make (below). A request queued to a mover in
+    the instant it is deleted is lost with it, or Golem refuses it while
+    the deletion goes on ("Worker is being deleted"): its router asks a
+    new mover again, a second apart, at most three more times, while at
+    least 5 s of its time is left. A `retire` that Golem's REST API
+    refuses is tried again, five times in all (2 s, 4 s, ... apart), and
+    then logged; the mover then stays. `movers-deleted` checks that
+    every mover the old-agent checks used has deleted itself before the
+    run's final sweep.
 
   Through the REST API (`cleanup`), each step checked, the mover:
   - updates an idle agent by snapshot (`manual`: the earlier revision
@@ -441,9 +568,20 @@ The router sends each invocation itself, as `Http.handler` does
     snapshot only once it is idle, so no update is left pending behind a
     call that never ends (Golem queues an update by snapshot as an
     invocation, and refuses one to an agent hung in a host call: 500);
-  - waits for the update's outcome until the request's 40 s are up; any
-    failure ends the move with its reason (an agent it interrupted is
-    resumed first), and the router answers 503 with it.
+  - waits for the update's outcome until 5 s before the request's 40 s
+    are up; any failure ends the move with its reason, and the router
+    answers 503 with it;
+  - resumes an agent it interrupted before the move ends, whatever the
+    outcome, as its last REST call, by the deadline. If that call fails,
+    the mover tries again by a scheduled invocation of its own
+    (`resume`, five times in all, 2 s, 4 s, ... apart), which resumes
+    the agent if it is still interrupted, and logs if it could not; the
+    agent's next move resumes it too (`old-agent-resume-retried`: a
+    hung agent the move interrupts and cannot move, the REST API
+    refusing the first two resumes, is resumed 2 s later; before, the
+    one resume's failure was ignored and the agent stayed interrupted.
+    An agent that is reverted and updated is resumed by Golem's update
+    itself, so a refused resume leaves nothing interrupted then).
 
   The revert is checked, then made. Golem's revert takes the index to
   keep (`RevertToOplogIndex`) or a count of invocations
@@ -461,12 +599,24 @@ The router sends each invocation itself, as `Http.handler` does
   host API (asked for once by its mover, when the agent is idle), and a
   running one is not interrupted: its request waits for it to be idle
   within its 40 s, else is answered 503. For an actor type of another
-  component, the router asks that component's latest revision of a new
-  phantom of its `ShemReaper` (`revision`: a new agent runs its
-  component's latest revision, and Golem's host API gives no component's
-  revision otherwise), or else reads it with one bounded REST GET; an
-  agent whose component's revision can be read neither way is answered
-  503, not sent the request. The first request to an old agent after a
+  component, the router reads that component's current revision (what a
+  new agent of it runs: its revision in the environment's current
+  deployment) within the same 40 s. With `cleanup` it reads it through
+  the REST API: the component's environment, that environment's current
+  deployment, and the component's revision in it, three calls each
+  bounded to 10 s and to the time left, making no agent
+  (`other-component-no-helper-agents` counts the server's fresh
+  ephemeral invocations: a request to another component's actor makes
+  as many as one to this component's; before, it invoked a new phantom
+  of that component's `ShemReaper`, outside the 40 s and unbounded, and
+  had another reaper delete it). Without `cleanup`, or if those calls
+  fail, it triggers `revision` on a new phantom of that component's
+  reaper (Golem's host API gives no component's revision otherwise) and
+  reads the revision that agent was made on from its metadata, every
+  250 ms until the deadline; that agent deletes itself with `cleanup`
+  and stays without it, as every helper does. An agent whose component's
+  revision cannot be read by the deadline is answered 503, not sent the
+  request. The first request to an old agent after a
   deploy waits for the move (a few seconds; on a revision Golem has not
   yet started, up to about 50 s observed, which is then answered 503
   while the update goes on; after `golem deploy` alone, Golem has held
@@ -482,11 +632,24 @@ The router sends each invocation itself, as `Http.handler` does
   router's agent is running or suspended, so an actor never waits in
   `complete_promise`. The router can still end between that check and
   the completion, and Golem has no completion conditional on its owner,
-  so the settler's own deletion is scheduled first, ten seconds after it
-  starts: a settler left waiting in `complete_promise` is deleted then
-  (`settler-hung-deleted` builds that race, with a test-only pause,
-  `SHEM_GOLEM_TEST_SETTLE_PAUSE_MS`, between the check and the
-  completion). The settler is durable, one per promise (its id the
+  so before it completes, the settler has a reaper look at it (`watch`)
+  every 10 s. The reaper deletes it once it is done (idle, failed or
+  exited), or once that router is neither running nor suspended (a
+  completion under way then never returns), and never while it is busy
+  and the router still waits; after 60 looks (ten minutes) it deletes
+  it all the same, and logs that. A settler whose router has already
+  ended completes nothing and has itself deleted two seconds later.
+  This needs `cleanup`: without it nothing deletes a settler, which
+  stays, as every helper agent does, and one left waiting in
+  `complete_promise` waits there, holding up nothing (actors trigger
+  it, nothing awaits it). `settler-watch-hung-deleted` has `watch` look
+  at an agent of the earlier revision left in `complete_promise` by a
+  router that ended, which it deletes at once; `settler-watch-busy-kept`
+  at a function's worker in the middle of a 9 s call for a router that
+  waits, which it leaves, the call ending with every element. Before,
+  the settler was deleted ten seconds after it started, done or not, and
+  the race was built with a pause the provider read from a test-only
+  variable. The settler is durable, one per promise (its id the
   promise's hash), so not a phantom (an ephemeral agent always is): Golem
   matches a card's type pattern (`ShemSettler(*)`) only to a name that
   ends with the constructor's arguments, never a phantom's `…()[uuid]`
@@ -496,35 +659,50 @@ The router sends each invocation itself, as `Http.handler` does
   `rc-` (a record's keeper) its interrupted end.
   `scripts/old-agents.mjs` checks it: `test.sh` deploys the provider from
   before tickets 20 and 26 (`scripts/old-revision/shem-golem.ts`, with its
-  cards), makes agents on it, builds the current code, starts a 50 s call
-  through the old router, deploys, and moves that call's actor at once;
-  at the end it checks that a hung agent, interrupted and sent an
+  cards), makes agents on it, builds and deploys the current code, rolls
+  traffic back to the old deployment, starts a 50 s call through the old
+  router, waits until that call's invocation is in its actor's oplog
+  (`long-seen`, at most 60 s), rolls forward, and moves that call's actor
+  at once; at the end it checks that a hung agent, interrupted and sent an
   invocation (so it failed), answers after one revert and one update,
   snapshot-assisted (`old-agent-hung-recovers`), and runs that invocation
   after the revert (`old-agent-queued-invocation-kept`), that a call left
-  by its caller no longer hangs an idle one
-  (`old-agent-caller-gone-then-end`), that a re-attached receipt ends
-  interrupted (`old-receipt-reattach-interrupted`), that another
-  component's agent is moved (`old-agent-other-component`), that twelve
-  requests to a hung agent (four at once, eight more every 250 ms) all
-  answer after one revert and one update, none failed
+  by its caller no longer hangs an idle one, which one update by
+  snapshot moved (`old-agent-caller-gone-then-end`), that a re-attached
+  receipt ends interrupted (`old-receipt-reattach-interrupted`), that
+  another component's agent is moved (`old-agent-other-component`), that
+  twelve requests to a hung agent (four at once, eight more every
+  250 ms) all answer after one revert and one update, none failed
   (`old-agent-concurrent-move`), that an agent a dead router left
   interrupted, then a request whose caller goes mid-move, leave it moved
-  and idle (`old-agent-router-gone-mid-move`), that eight requests to an
-  agent that cannot be moved (four at once, four more over 25 s), its
+  and idle (`old-agent-router-gone-mid-move`), that fifty requests to an
+  agent that cannot be moved (forty at once, ten more over 35 s), its
   mover's REST API answering each call 8 s late, are all answered 503
-  within 60 s (`old-agent-unmovable-503`; before, they waited for each
-  other's moves and for movers deleted under them, up to 66 s), that
-  requests just after a failed move, and one during the next move, hear
-  that move's own outcome, not a mover's deletion
-  (`old-agent-move-after-failed-move`), that the old router's call ends
-  after its actor was moved (`old-router-end-after-move`; tried once
-  more, with an old revision deployed again, if the move came after that
-  call's end because Golem held the first request), that a settler left
-  in `complete_promise` is deleted (`settler-hung-deleted`), and that a
+  within 60 s (`old-agent-unmovable-503`; before decision 412's fix,
+  eight such requests waited for each other's moves and for movers
+  deleted under them, up to 66 s), and fifty to another component's such
+  agent, its mover's REST API answering past the 10 s bound
+  (`old-agent-other-component-unmovable-503`), that requests just after
+  a failed move, and one during the next move, hear that move's own
+  outcome, not a mover's deletion, and that those moves asked no update
+  of the agent, which can be neither reverted nor made idle
+  (`old-agent-move-after-failed-move`, its mover made anew once the
+  earlier one has deleted itself, so no move is under way), that an
+  agent a move interrupted, whose resumes the REST API refused (the
+  move's, and its last call's), is resumed by its mover
+  (`old-agent-resume-retried`),
+  that the old router's call ends after its actor was moved
+  (`old-router-end-after-move`: the call's invocation came from the old
+  router, whose reply-to has no `endTo` as the current router's has, the
+  update came after it began and before its timer's end, the old router
+  answered, and the call's settler is deleted), that `watch` deletes an
+  agent left in `complete_promise` and leaves a busy one whose router
+  waits (`settler-watch-hung-deleted`, `settler-watch-busy-kept`), that a
   REST call to an API that never answers ends within its 10 s bound in
   Golem's JavaScript runtime (`rest-call-bounded`: a mover whose own
-  `SHEM_GOLEM_API_URL` is a port that accepts and never answers).
+  `SHEM_GOLEM_API_URL` is a port that accepts and never answers), and
+  that every mover used has deleted itself (`movers-deleted`, and the
+  slow-API checks' own movers once their API answers again).
 - A caller that goes away interrupts the invocation: a dropped stream at
   once; a request awaiting its answer ends the router's invocation
   without a finalizer, so each poll tells the inbox the caller is there,
@@ -632,10 +810,13 @@ deletes itself. The worker has itself and its input agent deleted once it
 has answered; the waiter, itself and its inbox; the router, its own agent
 (when its request's scope closes) and its inbox (when it has the end; its
 caller gone, once the invocation is interrupted). A `ShemMover` deletes
-itself (`retire`) once it has had no move for two seconds and none is
-queued; a `ShemSettler` is deleted ten seconds after it starts, even
-left waiting in `complete_promise`. A reaper probed for its component's
-revision (`revision`) is deleted once it has answered. The
+itself (`retire`) once it has had no move for two seconds, none is
+queued and it has no resume left to make (five tries, then logged); a
+`ShemSettler` is deleted once it is done, or once the router whose
+promise it completes has ended, even left waiting in
+`complete_promise` (a reaper's `watch`, every 10 s). A reaper asked
+for its component's revision (`revision`: by a router without
+`cleanup`, and by `npm run deploy`) is deleted once it has answered. The
 `helpers-deleted` check (`scripts/helpers-gone.mjs`) asks the REST API
 for each.
 
@@ -678,10 +859,21 @@ and another component's actor type).
   off mid-stream a streaming call through the router (`paced`), one that
   receives (`pacedin`, its input sent a number at a time), and one an actor
   forwards (`pacer.relay`), crashing its worker or the actor's agent
-  (`golem agent simulate-crash`) or interrupting and resuming it; each
-  caller hears each element once, in order, then the one end. A worker's
-  oplog shows the interruption inside its one invocation (`Interrupted`,
-  `Resumed`), and no second one.
+  (`golem agent simulate-crash`), or interrupting and resuming the
+  worker; each caller hears each element once, in order, then the one
+  end. The script reads the worker's oplog through the REST API when the
+  end arrives (the worker is deleted two seconds after it answers): it holds one
+  method invocation (`run`), which started before the cut began and
+  finished after it was made (the entries' timestamps; the server runs on
+  the same machine), so the cut landed mid-call and the call ran once;
+  an interruption is in the interrupted worker's oplog inside that
+  invocation (`Interrupted`, `Resumed`, made during the cut). From the
+  stream, at least two elements, a pause apart, were still to come when
+  the cut had been made. A simulated crash leaves no entry: the oplog
+  is the same as a call's never cut. The actor's agent is idle between
+  its turns (`deliver` never blocks), so interrupting it finds nothing
+  running and does nothing (no oplog entry, its status Idle); only a
+  crash cuts it, and that case is not run with an interruption.
 - A wire an actor agent cannot handle is a defect: it is logged and
   dropped, and the agent keeps its state and callers (the `bad-wire`
   check).

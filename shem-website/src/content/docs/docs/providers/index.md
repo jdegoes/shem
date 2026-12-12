@@ -49,7 +49,9 @@ or, when a later run begins after it had an element, interruption, once,
 never elements of two runs. Memory, SQLite, Effect Cluster, Golem and
 Cloudflare all keep this rule (Golem by never running a call again: it
 recovers a cut-off call's agent by replaying its oplog, and the call goes
-on).
+on). On every provider that runs a call again (memory, SQLite, Effect
+Cluster and Cloudflare) the later run is then interrupted at once and
+nothing of the call is kept.
 
 ## What runs where
 
@@ -132,7 +134,8 @@ what you get.
   memory, SQLite and Cluster it would go on waiting; the call itself is
   not stopped: it goes on to its end, as it would there. A streaming
   caller whose run was lost after it had an element hears interruption
-  as on every provider (above). A caller cut off is given, as it
+  as on every provider (above); on Cloudflare that interrupts the call,
+  so its later run stops at once. A caller cut off is given, as it
   reconnects, the elements answered while it was away, each once.
 - Latency differs: a Golem receiving function polls every 50 ms, backing
   off to a second; Golem's router polls a stream's elements every 25 ms,

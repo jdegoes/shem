@@ -1,14 +1,17 @@
 /**
  * Ticket 31: a receiver of a function call's answers (an actor that called it) that hears a later run, the run it was
- * hearing lost, writes two things: its run mark goes (`~run/`), and its turn is saved with the interruption it heard
+ * hearing lost, wrote two things: its run mark went (`~run/`), and its turn was saved with the interruption it heard
  * instead. They were written mark first: a runner killed between the two left the mark gone and the interruption
  * unsaved, so the later run's element, delivered again, passed as the first of a run, and the caller heard two runs
- * spliced. The mark is now written after the turn, and a wire found applied already marks it then.
+ * spliced. Since the fourth audit the run heard is kept in the turn's own snapshot (the host's request), so there is
+ * one write; and the later run is stopped, the stop sent from the turn's outbox. The window left is between that save
+ * and the stop's hand-over: a runner killed there must still leave the caller one run or interruption, and the stop is
+ * sent by the runner that holds the actor next.
  *
  * Ticket 27's cluster (`ticket27.ts`): two runner processes (`ticket27-runner.ts`) and one in this process, on one
  * SQLite file; many calls of an actor's method that forwards a function's stream; once each has an element, the child
- * running the most of the function's runs is killed, and its runs run again. Both children kill themselves between a
- * receiver's two writes on hearing a later run (`T27_KILL_AT_MARK=1`), so the one left dies there. Every call must be
+ * running the most of the function's runs is killed, and its runs run again. Both children kill themselves right
+ * after saving a turn that heard a later run (`T27_KILL_AFTER_LOST=1`), so the one left dies there. Every call must be
  * heard as one run (each element once, then its end) or interruption, by its deadline. Prints `ok - <name>` or
  * `not ok - <name>`; any failure exits non-zero.
  */
@@ -34,7 +37,7 @@ process.on("exit", () => { for (const c of children) if (c.proc.exitCode === nul
 const here = dirname(fileURLToPath(import.meta.url))
 for (const [i, name] of ["r1", "r2"].entries()) {
   const log = join(dir, `${name}.log`)
-  const proc = spawn(process.execPath, [join(here, "ticket27-runner.js"), sqlite, String(base + 1 + i)], { env: { ...process.env, T27_NAME: name, T27_KILL_AT_MARK: "1" }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")] })
+  const proc = spawn(process.execPath, [join(here, "ticket27-runner.js"), sqlite, String(base + 1 + i)], { env: { ...process.env, T27_NAME: name, T27_KILL_AFTER_LOST: "1" }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")] })
   children.push({ name, proc, log })
 }
 
@@ -80,13 +83,13 @@ const body = Effect.gen(function* () {
     } else if (h.end !== "interrupted") wrong.push(`${h.what} ended ${h.end}`)
   }
   assert.deepEqual(wrong, [], wrong.join("\n"))
-  // (the control: the runner left died between a receiver's two writes)
+  // (the control: the runner left died right after saving a turn that heard a later run)
   const other = children.find((c) => c !== victim)!
-  assert.ok(readFileSync(other.log, "utf8").includes("killed between a run's mark"), `the control: ${other.name} never died between a receiver's two writes`)
+  assert.ok(readFileSync(other.log, "utf8").includes("killed after saving a turn that stops a later run"), `the control: ${other.name} never died after saving a turn that heard a later run`)
 }) as unknown as Effect.Effect<void, unknown, never>
 
 const exit = await Effect.runPromise(Effect.exit(Effect.timeout(body, "180 seconds")))
-const name = "ticket 31: a receiver's runner killed between its run mark and the interruption it heard (a later run) still hears one run or interruption, never two runs spliced"
+const name = "ticket 31: a receiver's runner killed right after saving the interruption it heard (a later run), before the run's stop is sent, still hears one run or interruption, never two runs spliced"
 if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
 else {
   failed = true
