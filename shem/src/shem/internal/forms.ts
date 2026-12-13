@@ -133,6 +133,9 @@ export interface InvocationPort {
   readonly send: (v: unknown) => void
   /** Interrupt the invocation. */
   readonly interrupt: () => void
+  /** (a streaming call) Its caller read an element, the oldest it held: the provider's count of what its caller holds
+   *  unread, which bounds the producer (`bounds.ts`), goes down by one. */
+  readonly read?: () => void
 }
 
 /** A non-streaming call: the invocation's Exit is the Effect's. Interrupting
@@ -173,5 +176,7 @@ const channelOf = (port: InvocationPort, key: string | undefined): Channel.Chann
       Effect.forever(Effect.flatMap(upstream, (v) => Effect.sync(() => port.send(v)))).pipe(Effect.catchCause(() => Effect.void)),
       scope
     )
-    return Queue.take(out) as Pull.Pull<unknown, unknown, unknown>
+    // (each element taken is one its caller has read: the provider's producer may go on, `InvocationPort.read`)
+    const read = port.read
+    return (read === undefined ? Queue.take(out) : Effect.tap(Queue.take(out), () => Effect.sync(read))) as Pull.Pull<unknown, unknown, unknown>
   }))

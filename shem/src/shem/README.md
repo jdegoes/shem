@@ -251,6 +251,29 @@ const program = Effect.gen(function* () {
   is its message form.
 - Streaming calls are Channels: run them with `effect/Channel`
   (`Ch.runForEach(c.watch(), show)`, `Ch.runCollect`, `Ch.runDrain`).
+- **What a caller holds is bounded.** An element answered and not yet
+  read (taken from the Channel) is held for its caller. While a caller
+  holds 10,000 elements, or 8,000,000 characters of their JSON, the
+  producer waits until it reads: a function run holds its next element;
+  an actor's turn that would leave the caller holding more is not
+  applied, and its message waits, with the later messages of the same
+  invocation behind it, until there is room, while the actor's other
+  messages go on. Where the caller holds nothing, one element, or a
+  whole turn's elements, is admitted however large. A caller that goes
+  away holds nothing, so the producer goes on at once. One rule lets a
+  caller go everywhere: when its provider takes it as gone, at once
+  where it is told (an interruption, a Channel closed early), otherwise
+  once the caller can no longer come back (Cluster: its runner's lease
+  lapsing, 10 s, which fences the call; Cloudflare: 15 minutes after a
+  Worker was cut off, past the longest it keeps reconnecting, since no
+  object can read a Worker's liveness). A function called through the
+  provider (`ShemProvider.remote`) runs ahead of its caller within the
+  bound. Over HTTP, `Http.handler` takes an element only as the
+  response's body is read, so a slow HTTP client holds the producer back
+  too. Receipts are not bounded: a submitted invocation's record keeps
+  every element. The constants live in `internal/bounds.ts`. Memory,
+  SQLite, Cloudflare and Effect Cluster keep the bound; Golem does not
+  yet bound an actor method's caller (see Providers).
 
 | I want | Call | Gives |
 | --- | --- | --- |
@@ -681,7 +704,11 @@ The same actors and functions run on every provider. Each runs actors
 through the same host and function calls through the same executor
 (`executeCall` in `shem/provider`): Effects and streaming Channels alike,
 so harnesses run everywhere; a crashed implementation is reported as a
-defect and its call ends as interrupted.
+defect and its call ends as interrupted. What a streaming call's caller
+holds unread is bounded the same way on memory, SQLite, Cloudflare and
+Effect Cluster (`internal/bounds.ts`, see Clients); on Golem an actor's
+streaming method does not yet wait for its caller (a known bug: the
+call's inbox agent keeps every element).
 
 | Provider | Program side | Callers outside |
 | --- | --- | --- |
@@ -757,10 +784,13 @@ so a run again gets all of it, however its runner died; a later run
 heard as interruption is stopped; each call numbers its own runs, so the
 store needs no atomic increment; and a process stopped or killed before
 it tells its calls' records it went away is noticed by its lease, ten
-seconds after it stopped renewing it, and its calls are then treated as
-if their callers had gone away: each invocation interrupted unless it
-had ended, so a process only stalled that long hears interruption of
-invocations that were interrupted, never of ones that run on
+seconds after it stopped renewing it, and its calls still running are
+then treated as if their callers had gone away: each invocation
+interrupted, so a process only stalled that long hears interruption of
+invocations that were interrupted, never of ones that run on; a call
+that had ended keeps its record, end and all, for 15 minutes (as
+Cloudflare keeps an end for a caller away), so a stalled process that
+resumes hears its end, as on memory and SQLite
 (`ShemCluster.provider` needs the
 cluster's `MessageStorage` for this, as well as `Sharding`). A function's
 `triggerAt` is a persisted message too, kept until the call has ended,
@@ -1691,6 +1721,7 @@ The names follow a few rules, so one can be guessed from another:
 | `internal/implement.ts` | the handler API |
 | `internal/engine.ts` | the pure engine and the log's Schema codecs |
 | `internal/forms.ts` | message and method forms, calls |
+| `internal/bounds.ts` | the bound on what a caller holds unread |
 | `internal/runtime.ts` | the deterministic runtime (`TestRuntime`) |
 | `internal/launch.ts` | availability, hosting, remote, clients |
 | `internal/requirements.ts` | requirements computed from implementation types |

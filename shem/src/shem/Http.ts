@@ -324,21 +324,33 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         // a client that goes away (cancels the body, or aborts the request) interrupts the invocation
         let fiber: Fiber.Fiber<unknown, unknown> | undefined
         let cancelled = false
+        // (an element is taken from the call only once the body has room for it: the body holds one line, and asks for
+        // the next as its reader, the HTTP client through the server, takes it, so a slow client holds the call back,
+        // and what its caller holds unread is bounded as for any caller, `internal/bounds.ts`; taken eagerly, a client
+        // that did not read let the producer run on without bound)
+        let wanted: (() => void) | undefined
         const body = new ReadableStream<Uint8Array>({
-          start: async (controller) => {
+          start: (controller) => {
             const line = (v: unknown) => controller.enqueue(new TextEncoder().encode(JSON.stringify(v) + "\n"))
-            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.sync(() => line({ element: encode(m.schemas.emits, e) }))) as Effect.Effect<unknown, unknown>)
+            const room = Effect.callback<void>((resume) => {
+              if ((controller.desiredSize ?? 1) > 0) return resume(Effect.void)
+              wanted = () => { wanted = undefined; resume(Effect.void) }
+            })
+            fiber = Effect.runFork(Ch.runForEach(call as never, (e: unknown) => Effect.andThen(room, Effect.sync(() => line({ element: encode(m.schemas.emits, e) })))) as Effect.Effect<unknown, unknown>)
             stop = () => { if (fiber) Effect.runFork(Fiber.interrupt(fiber)) }
             if (bad !== undefined) stop()
             request.signal.addEventListener("abort", () => { if (fiber) Effect.runFork(Fiber.interrupt(fiber)) })
             if (request.signal.aborted) Effect.runFork(Fiber.interrupt(fiber))   // gone before it started
-            const exit = await Effect.runPromise(Fiber.await(fiber))
-            if (request.signal.aborted || cancelled) return
-            line(bad !== undefined ? { defect: bad } : finished(exit))
-            controller.close()
+            // (not awaited here: the body asks for more, `pull`, only once `start` has returned)
+            void Effect.runPromise(Fiber.await(fiber)).then((exit) => {
+              if (request.signal.aborted || cancelled) return
+              line(bad !== undefined ? { defect: bad } : finished(exit))
+              controller.close()
+            })
           },
+          pull: () => { wanted?.() },
           cancel: async () => { cancelled = true; if (fiber) await Effect.runPromise(Fiber.interrupt(fiber)) }
-        })
+        }, { highWaterMark: 1 })
         return new Response(body, { status: 200, headers: { "content-type": "application/x-ndjson" } })
       }
       const fiber = Effect.runFork(call as Effect.Effect<unknown, unknown>)

@@ -1,7 +1,7 @@
 // Ticket 14: a function's `triggerAt` (`Fn.client(F).triggerAt`), called from a function running in a worker agent,
 // is kept as a Golem scheduled invocation, as memory and SQLite keep it in their store: it runs at its time after its
 // caller's agent has gone (deleted once it answered), once, with its key, through the function's implementation (one
-// built only inside the caller's Layer); and a run that crashes is carried on by Golem until it ends, with its key.
+// built only inside the caller's Layer); and a run whose worker loses its instance mid-run (interrupted and resumed, proven by its own oplog) is carried on by Golem until it ends, with its key.
 // Before the fix it ran in its caller's agent, a fiber sleeping there, and was lost with it.
 // Run by test.sh: node scripts/trigger-at.mjs <run> <component id>. Prints `ok - <name>` or `not ok - <name>: ...`.
 import { execFileSync } from "node:child_process"
@@ -58,23 +58,38 @@ await check("trigger-at-kept", async () => {
   if (!es[0].agent.startsWith("ShemFunction(") || es[0].agent === caller) throw new Error(`ran in ${es[0].agent}, its caller's agent ${caller}`)
 })
 
-/** How many agents the server has stopped to restart them (its /metrics, server-wide): a simulated crash that lands
- *  adds one; one Golem ignores (it does so for an idle agent) adds none. The agent's oplog records neither. */
-const restarts = async () => {
-  const m = await (await fetch(`${api}/metrics`, { signal: AbortSignal.timeout(10_000) })).text()
-  return Number(/^golem_agent_resource_release_seconds_count\{cause="restart",origin="accepted_stop",outcome="released",stage="primary_execution_stopped"\} (\d+)/m.exec(m)?.[1] ?? 0)
+/** The worker agent's REST path. */
+const workerPath = (agent) => `${api}/v1/components/${component}/workers/${encodeURIComponent(agent)}`
+const auth = { authorization: `Bearer ${token}` }
+/** Whether the agent's own oplog holds an `Interrupted` entry at or after `since`. */
+const interruptedSince = async (agent, since) => {
+  for (let from = 1; ;) {
+    const r = await fetch(`${workerPath(agent)}/oplog?count=200&from=${from}`, { headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
+    if (r?.status !== 200) return false
+    const j = await r.json()
+    if (j.entries.some((e) => e.entry.type === "Interrupted" && Date.parse(e.entry.timestamp) >= since)) return true
+    if (!j.next || j.entries.length === 0) return false
+    from = j.next.nextOplogIndex
+  }
 }
 
-// a run that crashes is carried on (Golem recovers its worker), to its end, with its key, once; the crash lands while
-// the run waits (4 s) inside its invocation, and is seen to have stopped an agent (the server's restart count)
+// a run whose worker loses its instance mid-run is carried on (Golem recovers it from its oplog), to its end, with its
+// key, once. The worker is interrupted while the run waits (4 s) inside its invocation, proven by an `Interrupted`
+// entry in its own oplog, and resumed at once: Golem drops the agent's instance and recovers it as after a crash. A
+// simulated crash (`golem agent simulate-crash`) is not used: it leaves nothing on the agent that shows it landed (its
+// oplog and metadata are the same with and without one, and Golem ignores one on an idle agent), and the server's
+// restart count it was proven by before is the whole server's, not this agent's (the fifth audit)
 await check("trigger-at-crash", async () => {
   await plan("b", 2, 500, 4000)
   await until("it did not start", 20000, async () => log("b").length > 0)
   const [first] = log("b")
-  const before = await restarts()
-  execFileSync("golem", ["agent", "simulate-crash", "-L", first.agent], { encoding: "utf8" })
-  await until("the crash stopped no agent (the server's restart count did not move)", 5000, async () => (await restarts()) > before)
-  await until("it did not end after a crash", 30000, async () => log("b").some((e) => e.done))
+  const at = Date.now()
+  const hit = await fetch(`${workerPath(first.agent)}/interrupt`, { method: "POST", headers: auth, signal: AbortSignal.timeout(10_000) })
+  if (hit.status !== 200) throw new Error(`its interrupt answered ${hit.status}: ${(await hit.text()).slice(0, 200)}`)
+  await until("the interrupt did not land on the worker (no Interrupted entry in its oplog)", 5000, () => interruptedSince(first.agent, at - 50))
+  const back = await fetch(`${workerPath(first.agent)}/resume`, { method: "POST", headers: auth, signal: AbortSignal.timeout(10_000) })
+  if (back.status !== 200) throw new Error(`its resume answered ${back.status}: ${(await back.text()).slice(0, 200)}`)
+  await until("it did not end after its worker was interrupted and resumed", 30000, async () => log("b").some((e) => e.done))
   await sleep(3000)
   const es = log("b")
   const done = es.filter((e) => e.done)

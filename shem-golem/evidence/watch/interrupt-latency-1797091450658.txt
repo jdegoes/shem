@@ -1,0 +1,7 @@
+68 calls; end wire after the caller went: min 4785, median 6064, max 20106; over 6 s: 33
+http-bf2846e3-126f-5c65-4189-cfc73d2fb93d pool-2-10 sent 2026-12-12T16:05:15.069Z delay undefined
+  its polls: 0 last undefined; sweeps queued: 
+http-cee50d40-a60a-5ff2-6502-7534220848aa pool-2-0 sent 2026-12-12T16:05:22.214Z delay undefined
+  its polls: 0 last undefined; sweeps queued: 
+http-0a984d0e-edd5-5bfc-1044-6ff2154663e4 pool-2-6 sent 2026-12-12T16:05:13.053Z delay 20106
+  its polls: 16 last 16:05:16.394; sweeps queued: 16:05:16.724 16:05:19.121 16:05:34.647

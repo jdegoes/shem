@@ -43,3 +43,6 @@ export type { FunctionService, Relabelled, ActorsRequired, ActorTypesCalled, Dec
 export type { ActorImpl, AnyActorImpl } from "./internal/implement.js"
 /** Whether a value is an implementation `Actor.implement` made, of the definition it names (for `host`). */
 export { isImplementation } from "./internal/implement.js"
+/** The bound on what a caller holds unread, the same on every provider: its constants, how an element is measured,
+ *  whether there is room, and a function run's Channel run ahead of its caller within it. */
+export { AWAY_RELEASE, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"

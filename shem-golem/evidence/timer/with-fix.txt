@@ -1,0 +1,1 @@
+ok - timer-prompt: 24 requests with a 100 ms timer, each answered (441 ms at most); wake-up late 2 to 76 ms (median 25)

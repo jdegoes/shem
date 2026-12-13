@@ -51,6 +51,7 @@ const many = Fn.implement(Many)(({ id, count }) => Ch.suspend(() => {
 }))
 const hosted = host({ actors: [ticker], functions: Layer.mergeAll(many, drive) })
 const objects = (globalThis.__objectsTs ??= new Map())
+const actors = (globalThis.__actorsTs ??= new Map())
 // (until when the object refuses a stop sent by \`/fn\` or \`/interrupt\` (500), the storage refuses to forget a call (any
 // write deleting a call's \`fcall:\` key), and refuses an actor's turns (any write of its snapshot); how many of each it
 // refused)
@@ -80,6 +81,8 @@ export class ShemActor extends hosted.ShemActor {
     if (url.pathname === "/evict") { this.raw.abort("evicted"); return new Response("evicted") }
     if (url.pathname === "/keys") return Response.json([...(await this.raw.storage.list()).keys()])
     if (url.pathname === "/fncall") { const w = (await request.clone().json()).wire; objects.set(w.argument.id, this.raw.id.toString()) }
+    // (a ticker's object, by the \`n\` its name holds, for its keys)
+    if (url.pathname === "/call" || url.pathname === "/deliver") { const name = (await request.clone().json()).name; if (typeof name === "string" && name.startsWith("tickerts/")) actors.set(JSON.parse(name.slice(name.indexOf("{"))).n, this.raw.id.toString()) }
     if (url.pathname === "/fn" && Date.now() < plan.stopsUntil && (await request.clone().json()).wire?.t === "end") { plan.stops++; return new Response("busy", { status: 500 }) }
     if (url.pathname === "/interrupt" && Date.now() < plan.stopsUntil) { plan.stops++; return new Response("busy", { status: 500 }) }
     return super.fetch(request)
@@ -100,6 +103,7 @@ export default {
     }
     if (url.pathname.startsWith("/evictfn/")) { try { await toObject(env, url.pathname.slice("/evictfn/".length), "/evict") } catch {} return new Response("evicted") }
     if (url.pathname.startsWith("/fnkeys/")) return toObject(env, url.pathname.slice("/fnkeys/".length), "/keys")
+    if (url.pathname.startsWith("/actorkeys/")) { const id = actors.get(url.pathname.slice("/actorkeys/".length)); return id === undefined ? Response.json(null) : env.SHEM.get(env.SHEM.idFromString(id)).fetch("https://shem/keys", { method: "POST", body: "{}" }) }
     return hosted.worker.fetch(request, env, ctx)
   }
 }
@@ -136,6 +140,7 @@ const post = async (path, body = "", ms = 10000) => {
 const runs = async (id) => JSON.parse((await post("/runs")).text).filter((r) => r.id === id)
 const plan = async (p) => JSON.parse((await post("/plan", JSON.stringify(p))).text)
 const fnKeys = async (id) => JSON.parse((await post(`/fnkeys/${id}`)).text)
+const actorKeys = async (n) => JSON.parse((await post(`/actorkeys/${n}`)).text)
 const saved = console.error
 try {
   console.error = () => {}
@@ -207,7 +212,7 @@ try {
     assert.ok(s.stopped, `the actor's stream went on after its caller interrupted it: ${s.a} then ${s.b} turns`)
     report(actorStop)
   } catch (e) { report(actorStop, e) }
-  const actorKept = "TS-CF4 an actor's interruption whose turn the storage refuses (every write of its snapshot refused for 3 s): the stop is kept (cstop:) and applied from the actor's alarm once the storage takes it, and the actor's stream stops"
+  const actorKept = "TS-CF4 an actor's interruption whose turn the storage refuses (every write of its snapshot refused for 3 s): the stop is kept (cstop:) and applied from the actor's alarm once the storage takes it, then no longer kept, and the actor's stream stops"
   try {
     const got = (async () => {
       // (the turns refused from 400 ms in, as the function's timeout, 600 ms in, interrupts the stream)
@@ -217,10 +222,17 @@ try {
     const r = await post("/fn/drivets", JSON.stringify({ n: "turns", ms: 600 }), 30000)
     await got
     assert.equal(r.text, '"stopped"')
+    // (the stop kept while the storage refuses the turn: looked for until the refusals end)
+    const stops = (keys) => (keys ?? []).filter((k) => k.startsWith("cstop:"))
+    let kept = []
+    while (kept.length === 0 && Date.now() < (await plan({})).turnsUntil) { kept = stops(await actorKeys("turns")); if (kept.length === 0) await sleep(50) }
+    assert.ok(kept.length > 0, `no stop was kept while the turns were refused: ${JSON.stringify(await actorKeys("turns"))}`)
     assert.ok((await plan({})).turns >= 1, "no turn was refused")
     await sleep(9000)
     const s = await still(2000)
     assert.ok(s.stopped, `the actor's stream went on after its caller interrupted it: ${s.a} then ${s.b} turns`)
+    // (and the stop, applied, is no longer kept)
+    assert.deepEqual(stops(await actorKeys("turns")), [], "the stop applied is still kept")
     report(actorKept)
   } catch (e) { report(actorKept, e) }
 } finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }

@@ -17,12 +17,14 @@
  * 6. An actor that interrupts a function call whose elements are still arriving leaves no run mark (`~run/`): late
  *    elements wrote one nothing removed.
  * 7. A caller from Effect code that interrupts its call and stops before telling the call's record (every `Done` held,
- *    its stop's too): the record still goes. Before, it stayed, and with it one key per call.
+ *    its stop's too): the record still goes. Before, it stayed, and with it one key per call. (Its interruption never
+ *    reached the actor, so the call ran to its end: an ended call fenced keeps its record for a hold, 15 minutes,
+ *    audit 6, shortened here to 2 s through the provider's test hook.)
  *
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
-import { Effect, Exit, Fiber, Scope } from "effect"
-import { Actor } from "shem"
+import { Context, Effect, Exit, Fiber, Scope } from "effect"
+import { Actor, ShemProvider } from "shem"
 import { Cut, Hear, log, pace, Sender, Slow } from "./audit4-app.js"
 import { hold, until, world } from "./audit4-world.js"
 
@@ -169,7 +171,9 @@ const ownerGone = Effect.gen(function* () {
   if (hold.held === 0) wrong.push("the control: no Done was held")
   hold.what = () => false
   scope = yield* Scope.make()
-  yield* w.start(scope)
+  const next = yield* w.start(scope)
+  const internals = (Context.get(next as Context.Context<any>, ShemProvider.ShemProvider as any) as unknown as Record<symbol, { testing: { hold: number } }>)[Symbol.for("shem/internal/system")]!
+  internals.testing.hold = 2_000
   if (!(yield* until(() => w.keys("~call/", "~owner/").length === 0, 30_000))) wrong.push(`the store keeps ${w.keys("~call/", "~owner/").join(", ")}`)
   yield* Effect.ignore(Effect.timeout(Scope.close(scope, Exit.void), "10 seconds"))
   yield* w.close

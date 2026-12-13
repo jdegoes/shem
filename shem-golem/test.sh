@@ -23,7 +23,8 @@ run=$(date +%s)
 # on it (some hung, as they hung then), then build the current code, start a long call through the old router, deploy,
 # and move that call's actor at once; scripts/old-agents.mjs checks them at the end
 # (with its permission cards, 5f4810b's: the current ones without what tickets 20, 24 and 26 added, self-view, an
-# inbox's `finish`, the reaper's `reap` and the settler's `settle`, and the pool inboxes' `finishCall` and `pushCall`)
+# inbox's `finish`, the reaper's `reap`, the settler's `settle` and the waker's `wake`, and the pool inboxes' `finishCall`
+# and `pushCall`)
 cp src/shem-golem.ts golem-temp/current-provider.ts && cp golem.yaml golem-temp/current-golem.yaml
 # the agents this run makes are deleted at its end (scripts/run-agents.mjs; on an early exit too): Golem keeps each,
 # and an idle one in memory for hours, so runs that left theirs filled the server's memory
@@ -41,7 +42,7 @@ early_sweep() {
 trap early_sweep EXIT
 old_phase() { # run, create mode: sets oldmade
   sed '1,2d' scripts/old-revision/shem-golem.ts > src/shem-golem.ts
-  grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Inbox(\*)) @ ?agent : invoke : pushCall' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' golem-temp/current-golem.yaml > golem.yaml
+  grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Inbox(\*)) @ ?agent : invoke : pushCall' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' -e 'Waker(\*)) @ ?agent : invoke : wake' golem-temp/current-golem.yaml > golem.yaml
   # (deployed with its code loaded, so that making the old agents does not wait for the load: see README, Deploy)
   golem build --force-build -Y >/dev/null && node scripts/deploy.mjs -L >/dev/null
   cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-golem.yaml golem.yaml
@@ -75,7 +76,8 @@ check counter-2 "\\\"value\\\":$((run + 2))" counter "$key" next ''         # st
 # a wire the actor cannot handle is a defect, not the end of the actor: it keeps its state and callers
 golem agent invoke -L "ShemCounter(\"${key//\"/\\\"}\")" deliver '"not json"' >/dev/null 2>&1 || true
 check bad-wire "\\\"value\\\":$((run + 3))" counter "$key" next ''
-check function "tea: 300" desk 'arg:' quote '{"item":"tea","waitMillis":50}' # a function worker agent
+check function "tea: 300" desk 'arg:' quote '{"item":"tea","waitMillis":10000}' # a function worker agent
+check function-timeout "timed out" desk 'arg:' quote '{"item":"tea","waitMillis":1}' # its timeout, when it ends first
 check actor-to-actor "_tag\\\":\\\"Success" front 'arg:' bump ''        # triggers between agents
 check timer "rang" alarm 'arg:' ring '{"millis":500}'                     # a scheduled delivery
 # a timeout lost (its sleep interrupted, no call to cancel) leaves the actor working (decision 235)
@@ -242,6 +244,12 @@ else echo "not ok - helpers-deleted:${missing:+ no handle for$missing;} $(echo "
 # it is over, the one read by the router and the one whose router's caller went away alike (README, Deploy)
 if pc=$(node scripts/pool-calls.mjs 40 "$rh" "$gh" 2>&1) && [[ -n "$rh" && -n "$gh" ]]; then echo "ok - pool-calls-dropped"
 else echo "not ok - pool-calls-dropped: $(echo "$pc" | tr '\n' ' ')"; fail=1; fi
+# a caller still there is not taken for gone while Golem holds its pool inbox, its poll queued behind the watch's
+# sweep (README, Deploy)
+wh=$(node scripts/watch-held.mjs "$run" 2>&1) || fail=1
+echo "$wh"
+# a timer ends when it is due, not when Golem's scheduler next looks (every 2 s): a waker brings its wake-up
+node scripts/timer-prompt.mjs "$run" || fail=1
 # a function's triggerAt, from a function in a worker agent, is a Golem scheduled invocation (ticket 14): it runs at its
 # time after its caller's agent is deleted, once, with its key; a run that crashes is carried on to its end
 ta=$(node scripts/trigger-at.mjs "$run" "${comp:-none}" 2>&1) || fail=1

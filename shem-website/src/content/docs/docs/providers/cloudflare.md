@@ -58,8 +58,12 @@ digest of the actor's name), which keeps a call, and the elements its
 caller sends it, until the call's end is delivered. A long call outlives
 an eviction of its caller's object; its answer wakes the caller, restored.
 A function object evicted mid-call re-runs the call from the start, from
-its alarm or when the restored caller asks again: at least once, with the
-same idempotency key. Each function object builds the `functions` Layer
+its alarm or when the restored caller asks again (also when the turn
+that restored it waits for room): at least once, with the same
+idempotency key. A call's runs are numbered, and its answers carry the
+number, so the actor hears one run, as on every provider: a later run
+after an element ends its request interrupted, and stops. Each function
+object builds the `functions` Layer
 once, so a stateful service is shared by one actor's calls.
 
 A function's implementation may trigger another function at a time
@@ -187,24 +191,35 @@ method whose object is evicted mid-call hears the invocation's real end
 too: the actor, restored from its snapshot, goes on with it, and the
 caller is given the elements it answered meanwhile, so it hears the one
 invocation, each element once; so does an attach to a receipt. The
-Worker acknowledges the elements it has passed on, every 32, and an
-object holds only those not yet acknowledged (an actor's in its
+Worker acknowledges the elements its caller has read (taken from the
+call's Channel), every 32 and at once when asked, and an object holds
+only those not yet acknowledged (an actor's in its
 storage, written with each snapshot; a function call's in its run's
 memory). An acknowledgement refused or lost is sent again until the
 call ends, and a caller that reconnects acknowledges again what it
 already had, so no run waits on a lost one. What is held for a caller
 is at most 10,000 elements and at most 8,000,000 characters of their
-JSON, except that one element is always held, so one longer than that
-is held alone. A function call's run, or an actor's turn, that would
-hold more waits for the caller to acknowledge some, as a stream on
-memory waits for its consumer: the object asks the caller to, and the
-caller, attached or back from a cut, is given every element, in order.
+JSON, except that when nothing is held for a caller, what comes next is
+held whole (a function call's next element, or all of an actor's turn's
+elements for that caller), so one element longer than that, or a turn
+whose elements together exceed it, is held alone: the bound every
+provider keeps (see
+[What a caller holds](/docs/guides/streaming/#what-a-caller-holds)). A
+function call's run, or an actor's turn, that would hold more waits for
+the caller to read and acknowledge some: the object asks the caller to,
+and the caller, attached or back from a cut, is given every element, in
+order.
 An actor's turn waits before it is applied, and is applied whole: a
 request from outside waits on its request; a turn begun in the object
-(its timers, its outbox, a trigger) is held and tried again as room
-comes. A turn waiting for a caller that is away marks it away, so it is
-let go as below. A caller is let go once it has been
-away 15 minutes, past the longest it keeps reconnecting, counted from
+(its timers, its outbox, a trigger, a kept interruption) is held and
+tried again once the caller's acknowledgement makes room, not on a
+timer. What a caller sends an invocation whose invoke is waiting (its
+elements, its interruption) is applied after the invoke, as on memory. A
+turn waiting for a caller that is away marks it away, so it is
+let go as below. A caller that stops its invocation (interrupts it, or
+goes away, its request aborted) reads nothing more, so it is let go at
+once, as on memory and SQLite. A caller cut off is let go once it has
+been away 15 minutes, past the longest it keeps reconnecting, counted from
 when its object first found it away (kept in storage, so an eviction
 does not restart it); an actor's object checks from its alarm too, so
 an invocation gone quiet lets its caller go 15 to 30 minutes after it

@@ -49,6 +49,13 @@ durable provider for one machine.
 With `ShemProvider.memory`, timers go with the provider: when its scope
 ends, so do they.
 
+A streaming call's caller holds at most 10,000 unread elements or
+8,000,000 characters before its producer waits, as on Cloudflare and
+Effect Cluster: an actor's turn that would leave it holding more is not
+applied (the actor goes back to what it was, or, with a store, to its
+last snapshot) and its message waits until the caller reads; see
+[What a caller holds](/docs/guides/streaming/#what-a-caller-holds).
+
 ## Durability
 
 On `persistent`, a new provider over the same store restores actors on

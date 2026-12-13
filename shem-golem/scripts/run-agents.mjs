@@ -15,9 +15,10 @@
 // The agents are found without listing them through Golem: the local server keeps one oplog database per agent in
 // its data directory (kv-store/durable-oplog-<hash>.db), keyed by the agent's full id, `<component id>:<name>`. Only
 // this app's components (shemgolem:effect-main and shemgolem:effect-other) are looked at.
-// The router component's pool of inbox agents (`Shem…Inbox("pool-1-<n>")`, at most 16 of each inbox type: INBOX_POOL in
+// The router component's pool of inbox agents (`Shem…Inbox("pool-2-<n>")`, at most 16 of each inbox type: INBOX_POOL and POOL in
 // src/shem-golem.ts) is kept: it is made once and reused by every call, so it is not swept, only counted, and a sweep
-// that finds more of them than the pool holds fails.
+// that finds more of them than the pool holds fails. An earlier pool's inbox (`pool-1-<n>`, which the reaper's `pool`
+// deletes once it holds no call) is not kept: one the run made is swept as any other agent.
 // SHEM_GOLEM_DATA: the server's data directory (by default macOS's, ~/Library/Application Support/golem).
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -75,7 +76,7 @@ if (mode === "snapshot") {
   process.exit(0)
 }
 if (!existsSync(file)) fail(`${file} does not exist: no snapshot of the agents before the run`)
-const pooled = (id) => /:Shem[A-Za-z]*Inbox\("pool-1-\d+"\)$/.test(id)
+const pooled = (id) => /:Shem[A-Za-z]*Inbox\("pool-2-\d+"\)$/.test(id)
 const before = new Set([...JSON.parse(readFileSync(file, "utf8")), ...[...agents()].filter(pooled)])
 const del = async (id) => {
   const c = id.slice(0, id.indexOf(":")), name = id.slice(id.indexOf(":") + 1)

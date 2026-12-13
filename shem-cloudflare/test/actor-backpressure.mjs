@@ -52,19 +52,36 @@ const echo = Actor.implement(Echo)({
 })
 const hosted = host({ actors: [echo] })
 // (\`acksFor\`: how long after a call opens its object refuses acknowledgements; \`cutAfter\`: after how many lines its
-// first answer is cut off, the object's turns going on, unread; \`peak\`: the most elements its object has kept)
+// first answer is cut off, the object's turns going on, unread; \`peak\`: the most elements its object has kept, counted
+// at every write and deletion of its storage, so a turn from its alarm or its outbox counts as one from a request does)
 const plan = (globalThis.__planAb ??= { acksFor: 0, acksUntil: 0, cutAfter: 0, cuts: 0, peak: 0, refusedAcks: 0, asked: 0 })
+// (the elements kept, \`cout:<handle>:<n>\` without their parts, as the storage holds them after each write)
+const counted = (storage, kept) => new Proxy(storage, { get: (t, k) => {
+  const v = Reflect.get(t, k, t)
+  if (typeof v !== "function") return v
+  if (k === "put") return async (a, ...r) => {
+    const out = await v.call(t, a, ...r)
+    for (const key of typeof a === "string" ? [a] : Object.keys(a)) if (key.startsWith("cout:")) kept.add(key)
+    plan.peak = Math.max(plan.peak, kept.size)
+    return out
+  }
+  if (k === "delete") return async (a, ...r) => {
+    const out = await v.call(t, a, ...r)
+    for (const key of Array.isArray(a) ? a : [a]) kept.delete(key)
+    return out
+  }
+  if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(counted(txn, kept)), ...r)
+  return v.bind(t)
+} })
 export class ShemActor extends hosted.ShemActor {
-  constructor(state, env) { super(state, env); this.raw = state }
+  constructor(state, env) {
+    const kept = new Set()
+    super(new Proxy(state, { get: (t, k) => k === "storage" ? counted(t.storage, kept) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env)
+    this.raw = state
+  }
   async fetch(request) {
     const url = new URL(request.url)
     if (url.pathname === "/ack" && Date.now() < plan.acksUntil) { plan.refusedAcks++; return new Response("busy", { status: 500 }) }
-    if (url.pathname === "/feed") {
-      const r = await super.fetch(request)
-      const kept = [...(await this.raw.storage.list({ prefix: "cout:" })).keys()].length
-      plan.peak = Math.max(plan.peak, kept)
-      return r
-    }
     if (url.pathname === "/call") {
       plan.acksUntil = Date.now() + plan.acksFor
       const r = await super.fetch(request)
@@ -173,7 +190,7 @@ try {
     assert.deepEqual(answered.at(-1), { result: sizes.length }, `the caller did not hear the end: ${got.text.slice(-200)}`)
     assert.deepEqual(answered.slice(0, -1).map((l) => [l.element.slice(0, 3), l.element.length]), sizes.map((size, i) => [`a${i}:`, size]))
   })
-  await check("AB-CF3 an actor streaming from its own timers (each turn from its object's alarm), its caller's acknowledgements refused for 3 s and its answer cut off after 85 elements: the timer's turn without room is held and sent again once there is room, and the caller hears all 100 elements, each once, in order, then the end", async () => {
+  await check("AB-CF3 an actor streaming from its own timers (each turn from its object's alarm), its caller's acknowledgements refused for 3 s and its answer cut off after 85 elements: its object keeps at most 8,000,000 characters for it, the timer's turn without room is held and sent again once there is room, and the caller hears all 100 elements, each once, in order, then the end", async () => {
     const made = await post("/echoab", JSON.stringify({ n: "ticks" }))
     const key = encodeURIComponent(JSON.parse(made.text).key)
     await plan({ acksFor: 3000, cutAfter: 85, cuts: 0, peak: 0, refusedAcks: 0, asked: 0 })
@@ -186,6 +203,9 @@ try {
     assert.equal(answered.length, count + 1, `the caller heard ${answered.length - 1} element(s), not ${count}`)
     answered.slice(0, count).forEach((l, i) => assert.equal(l.element.slice(0, `t${i}:`.length + 1), `t${i}:x`, `element ${i} out of order`))
     assert.ok(after.refusedAcks > 0 && after.cuts === 1, JSON.stringify(after))
+    console.log(`  (the object kept at most ${after.peak} element(s); ${after.refusedAcks} acknowledgement(s) refused)`)
+    // (79 elements of 100,002 characters fit in 8,000,000, 80 do not)
+    assert.ok(after.peak <= 79, `the object kept ${after.peak} elements of 100,002 characters`)
   })
 } finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

@@ -1,0 +1,2 @@
+not ok - deploy-disconnect-interrupted: 68 callers gone 1500 ms after their request (63 during the deploy), every invocation interrupted (its end wire at most 20106 ms after its caller went); 3 wrong: 2 still open 15 s after the last caller went away, http-bf2846e3-126f-5c65-4189-cfc73d2fb93d in pool-2-10, sent at +57700 ms: no end wire, http-cee50d40-a60a-5ff2-6502-7534220848aa in pool-2-0, sent at +64845 ms: no end wire
+exit 1

@@ -1,0 +1,3 @@
+ok - watch-held-slot: 6 calls under way while their pool inboxes were held 5000 ms 4 times, each answered (42727 ms, 42742 ms, 42737 ms, 42730 ms, 42740 ms, 42722 ms); 20 times a sweep was queued before a caller's next poll
+ok - watch-held-slot: 6 calls under way while their pool inboxes were held 5000 ms 4 times, each answered (41045 ms, 41245 ms, 41160 ms, 41117 ms, 40966 ms, 41200 ms); 18 times a sweep was queued before a caller's next poll
+ok - watch-held-slot: 6 calls under way while their pool inboxes were held 5000 ms 4 times, each answered (41189 ms, 41202 ms, 41201 ms, 41201 ms, 41203 ms, 41205 ms); 23 times a sweep was queued before a caller's next poll

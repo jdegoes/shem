@@ -117,6 +117,64 @@ their results) and ends with a `Harness.Reply`. Model steps are streaming
 function calls too, so harnesses run on every provider. See
 [Harnesses](/docs/guides/harnesses/).
 
+## What a caller holds
+
+A stream's producer runs ahead of its caller, but not without bound. An
+element answered and not yet read (taken from the Channel) is held for
+its caller. While a caller holds 10,000 elements, or 8,000,000
+characters of their JSON, the producer waits until it reads:
+
+- a function run holds its next element until there is room for it;
+- an actor's turn that would leave its caller holding more is not
+  applied: the actor stays as it was, and the message waits, with the
+  later messages of the same invocation behind it, until the caller has
+  read enough. The actor's other messages go on meanwhile.
+
+Where a caller holds nothing, one element, or a whole turn's elements,
+is admitted however large: one element longer than 8,000,000
+characters, or a turn of 12,000 elements, still goes on, held alone.
+
+```ts
+// the caller reads one element at a time: the stream's producer
+// never gets more than 10,000 elements ahead of it
+yield* Ch.runForEach(feed.watch(), (e) => slowly(e))
+```
+
+A caller that goes away holds nothing from then on, so a producer
+waiting on it goes on at once; its call is interrupted as usual. One
+rule says when, on every provider: a caller is let go when its provider
+takes it as gone.
+
+- When the provider is told (the caller interrupts its call, or closes
+  the Channel early), that is at once.
+- When it is not told, that is once the caller can no longer come back.
+  Each provider knows that only from what it has of the caller's life.
+  On Effect Cluster, a caller's runner whose lease goes unrenewed for
+  10 seconds has its calls fenced, so nothing it reads can come after.
+  On Cloudflare, no object can read a Worker's liveness, and a Worker
+  cut off from its Durable Object keeps reconnecting for up to 10
+  minutes, so it is let go 15 minutes after it was cut off. On memory
+  and SQLite the caller shares the provider's process, so it is never
+  cut off.
+
+A function called through the provider (`ShemProvider.remote`) runs
+ahead of its caller within the same bound. A submitted invocation's
+receipt is not bounded: its record keeps every element for whoever
+attaches.
+
+Over HTTP the caller is `Http.handler`. It takes an element from the
+call only as the response's body is read, and the servers Shem runs
+(a Cluster runner's HTTP port, the Cloudflare Worker) write the body
+only as the client takes it. So a slow HTTP client holds the producer
+back just as a slow caller in Effect code does. To keep that, serve
+`Http.handler` from a server that reads the body only as its socket
+drains (on Node, await `drain` whenever `res.write` returns `false`, as
+a Cluster runner's port does).
+
+Memory, SQLite, Cloudflare and Effect Cluster keep this bound. Golem
+does not yet bound the caller of an actor's streaming method (a known
+bug: see [What differs between providers](/docs/providers/#what-differs-between-providers)).
+
 ## Limits
 
 - A stream's elements and its end are messages like any other: Shem keeps

@@ -19,6 +19,7 @@ import type { Address, HostSnapshot, Transport, Wire } from "./host.js"
 import { ActorHost, mapExit, methodOf } from "./host.js"
 import { Schema } from "effect"
 import { fresh } from "../Idempotency.js"
+import { hasRoom, sizeOf } from "./bounds.js"
 
 /** The store key of a created actor's recorded init (before the actor's own snapshot exists). */
 const INIT = "shem-init:"
@@ -46,8 +47,15 @@ interface ClientRecord {
 }
 type Impl = AnyDef & { readonly definition: ActorDefinitionBase<any, any, any> }
 export interface Events { readonly element: (v: unknown) => void; readonly end: (exit: Exit) => void }
-/** How a provider executes a function call: the call's wire, and where answers go. */
-export type Executor = (wire: Extract<Wire, { t: "call" }>, answer: (wire: Wire) => void) => { readonly send: (v: unknown) => void; readonly interrupt: () => void } | undefined
+/** How a provider executes a function call: the call's wire, and where answers go (an answer's promise, if any, settles
+ *  once it is applied: an element whose actor's turn waits for room for a caller's elements holds its run until then,
+ *  `bounds.ts`). */
+export type Executor = (wire: Extract<Wire, { t: "call" }>, answer: (wire: Wire) => Promise<void> | void) => { readonly send: (v: unknown) => void; readonly interrupt: () => void } | undefined
+/** A delivery: where, the wire, and the id under which the store keeps it until applied. */
+type Delivery = readonly [Address, Wire, string?]
+/** A message whose turn waits for room for a caller's elements (`bounds.ts`), with the later messages of its own
+ *  invocation (by handle) behind it, in order; `need`: by caller, the turn's elements and their characters. */
+type RoomWait = { readonly need: ReadonlyMap<string, { readonly count: number; readonly chars: number }>; readonly wires: Array<Delivery> }
 
 const encode = toJson
 const decode = fromJson
@@ -101,6 +109,17 @@ export class LocalSystem {
   /** A defect: kept (for tests and tools) and logged, as every provider logs them. */
   defect(message: string): void { this.defects.push(message); Effect.runFork(Effect.logError(message)) }
   private draining = false
+  /** By call from Effect code that streams (its handle; not a receipt's): the elements its caller holds unread (their
+   *  sizes, oldest first, and characters in all), which bound the turns of the actor serving it (`bounds.ts`). Gone
+   *  once the call has ended. */
+  private readonly unread = new Map<string, { readonly sizes: Array<number>; chars: number }>()
+  /** Messages waiting for room for a caller's elements, by actor and handle (`RoomWait`). */
+  private readonly roomWaits = new Map<string, RoomWait>()
+  /** The delivery `run` is making now; and whether `deliver` left it waiting for room. */
+  private delivering: Delivery | undefined
+  private roomParked = false
+  /** Deliveries whose sender waits until each is applied (a function run's elements, `Executor`). */
+  private readonly whenApplied = new WeakMap<Delivery, () => void>()
   executor?: Executor
   /** Whether a function call can run here now (an implementation of it is known): a call kept in the store waits for one
    *  rather than ending, so a restart that has not built the function's implementation yet does not lose it. */
@@ -269,6 +288,8 @@ export class LocalSystem {
     if (this.dropRetry !== undefined) { clearTimeout(this.dropRetry); this.dropRetry = undefined }
     if (this.clientsRetry !== undefined) { clearTimeout(this.clientsRetry); this.clientsRetry = undefined }
     this.blocked.clear()
+    this.roomWaits.clear()
+    this.unread.clear()
     this.parkedCalls.length = 0
     for (const port of this.functionPorts.values()) port.interrupt()
     this.functionPorts.clear()
@@ -344,6 +365,22 @@ export class LocalSystem {
         e.wires.push(numbered)
         this.sent.set(wire.handle, e)
         return later(undefined, () => { this.queue.push([to, numbered]) })
+      }
+      // an element to a call from Effect code that streams: counted for the turn (whose caller must have room for all it
+      // answers, `deliver`), and held by its caller, unread, once the turn is saved (`bounds.ts`)
+      if (wire.t === "element" && wire.toCaller && to.kind === "client" && this.unread.has(to.id)) {
+        const size = sizeOf(wire.value)
+        if (held) {
+          const room = held.room ??= new Map()
+          const r = room.get(to.id) ?? { count: 0, chars: 0 }
+          r.count++; r.chars += size
+          room.set(to.id, r)
+        }
+        return later(undefined, () => {
+          const u = this.unread.get(to.id)
+          if (u !== undefined) { u.sizes.push(size); u.chars += size }
+          this.queue.push([to, wire])
+        })
       }
       // (a request its caller ends itself: its element count goes once the turn is saved; kept, every request a
       // long-running provider ever made stayed in memory, adversarial pass 108)
@@ -493,7 +530,8 @@ export class LocalSystem {
   /** A turn's effects, held while it runs: its store writes, made just before its snapshot is saved, and its sends,
    *  made once it is. A store that refuses any of it refuses the turn (adversarial pass 107: the caller heard success
    *  of a turn whose snapshot the store refused, the running actor kept it, and a restart lost it). */
-  private holding: { readonly writes: Array<() => void>; readonly sends: Array<() => void>; readonly undo: Array<string>; readonly undoFns: Array<() => void>; readonly timers: Array<Timer>; meta?: { readonly sender: string; readonly turn: number } } | undefined
+  // (`room`: by call from Effect code, the elements the turn answers it and their characters, `bounds.ts`)
+  private holding: { readonly writes: Array<() => void>; readonly sends: Array<() => void>; readonly undo: Array<string>; readonly undoFns: Array<() => void>; readonly timers: Array<Timer>; meta?: { readonly sender: string; readonly turn: number }; room?: Map<string, { count: number; chars: number }> } | undefined
   /** The actor whose turn is running (the sender of what it sends). */
   private current: string | undefined
   /** Whether the last start was refused by the store (its delivery is refused, not taken for a missing actor). */
@@ -514,16 +552,64 @@ export class LocalSystem {
     } catch (e) {
       for (const k of held.undo) { try { if (this.store?.remove) this.store.remove(k); else this.store?.save(k, "") } catch { /* left: applied at least once */ } }
       for (const f of held.undoFns) { try { f() } catch { /* left: applied at least once */ } }
-      this.hosts.delete(keyOf(h.id))
-      // (the elements it numbered go with it: the actor, reloaded, sends them again)
-      for (const [hd, e] of this.emitted) if (e.callee === keyOf(h.id)) this.emitted.delete(hd)
-      for (const [hd, e] of this.sent) if (e.caller === keyOf(h.id)) this.sent.delete(hd)
-      for (const [hd, e] of this.toClients) if (e.callee === keyOf(h.id)) this.toClients.delete(hd)
+      this.forget(keyOf(h.id))
       this.defect(`the store refused a turn of ${keyOf(h.id)} (the turn is not applied): ${e instanceof Error ? e.message : String(e)}`)
       return false
     }
     for (const s of held.sends) s()
     return true
+  }
+  /** An actor let go of in memory, to be reloaded from the store by its next wire: with what the system kept for it
+   *  (the elements it numbered go with it: the actor, reloaded, sends them again). */
+  private forget(k: string): void {
+    this.hosts.delete(k)
+    for (const [hd, e] of this.emitted) if (e.callee === k) this.emitted.delete(hd)
+    for (const [hd, e] of this.sent) if (e.caller === k) this.sent.delete(hd)
+    for (const [hd, e] of this.toClients) if (e.callee === k) this.toClients.delete(hd)
+  }
+  /** Deliveries tried again after waiting for room, observed already. */
+  private readonly observed = new WeakSet<Delivery>()
+  /** `h`'s snapshot, apart from the running actor, where a caller from Effect code of an invocation it serves holds
+   *  elements unread (a turn of it may then wait for room); else none. */
+  private beforeTurn(h: ActorHost): HostSnapshot | undefined {
+    for (const [hd, u] of this.unread) if (u.sizes.length > 0 && h.serves(hd)) return JSON.parse(JSON.stringify(h.snapshot())) as HostSnapshot
+    return undefined
+  }
+  /** What a turn answers callers from Effect code that they have no room for (`bounds.ts`): by caller, its elements and
+   *  their characters; none, if every one has room. (All of a turn's elements are held where none is.) */
+  private roomNeeded(held: NonNullable<LocalSystem["holding"]>): ReadonlyMap<string, { readonly count: number; readonly chars: number }> | undefined {
+    if (held.room === undefined) return undefined
+    for (const [hd, r] of held.room) {
+      const u = this.unread.get(hd)
+      if (u !== undefined && !hasRoom(u.sizes.length, u.chars, r.count, r.chars)) return held.room
+    }
+    return undefined
+  }
+  /** What the caller of call `handle` holds changed (it read an element, or the call ended): the messages waiting for
+   *  room for it that now have room for all they need are tried again. */
+  private roomChanged(handle: string): void {
+    let woke = false
+    for (const [key, w] of this.roomWaits) {
+      if (!w.need.has(handle)) continue
+      let room = true
+      for (const [hd, n] of w.need) { const u = this.unread.get(hd); if (u !== undefined && !hasRoom(u.sizes.length, u.chars, n.count, n.chars)) { room = false; break } }
+      if (!room) continue
+      this.roomWaits.delete(key)
+      this.queue.unshift(...w.wires)
+      woke = true
+    }
+    if (woke) this.run()
+  }
+  /** The caller of call `handle` read the oldest element it held (`InvocationPort.read`). */
+  read(handle: string): void {
+    const u = this.unread.get(handle)
+    if (u === undefined || u.sizes.length === 0) return
+    u.chars -= u.sizes.shift()!
+    this.roomChanged(handle)
+  }
+  /** Call `handle` has ended: its caller holds nothing more that bounds a turn. */
+  private unheld(handle: string): void {
+    if (this.unread.delete(handle)) this.roomChanged(handle)
   }
   private save(h: ActorHost, snap: HostSnapshot = h.snapshot()): void {
     if (this.stopped || !this.store) return
@@ -628,11 +714,17 @@ export class LocalSystem {
       while (this.queue.length > 0 && !this.stopped) {
         // a long burst yields to the event loop (and says so), rather than starving it
         if (++delivered > 100_000) { this.defect("100000 deliveries without a pause: continuing later"); setTimeout(() => this.run(), 0); break }
-        const [to, wire, timer] = this.queue.shift()!
+        const next = this.queue.shift()!
+        const [to, wire, timer] = next
         // whatever goes wrong delivering one wire is a defect, never the problem of whoever started this drain
         const began = Date.now()
         let parked = false
+        this.delivering = next; this.roomParked = false
         try { parked = this.deliver(to, wire, timer) } catch (e) { this.defect(`delivering ${wire.t} to ${JSON.stringify(to)}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`) }
+        finally { this.delivering = undefined }
+        // (one whose sender waits on it, a function run's element: told once it is applied, or once it is held for
+        // anything but room, as before; one waiting for room tells it when it is applied in the end)
+        if (!this.roomParked) { const f = this.whenApplied.get(next); if (f !== undefined) { this.whenApplied.delete(next); f() } }
         // (a fired timer, or a triggered request, leaves the store once its wire is applied, its receiver saved)
         if (timer !== undefined && !parked) this.release(timer)
         // (a delivery that took real time moves the burst's clock on: what is set after it counts from now)
@@ -684,6 +776,12 @@ export class LocalSystem {
         // (behind a delivery the store refused: held, in order, until it is retried)
         const blocked = this.blocked.get(k)
         if (blocked) { blocked.push([to, wire, kept]); return true }
+        // (behind a message of its own invocation whose turn waits for room for a caller's elements: waits too, in
+        // order, `bounds.ts`; the actor's other messages go on, decision 293; an interruption from the caller does not
+        // wait, as on Cloudflare: the message waiting is applied after it, to an invocation that has ended)
+        const waitKey = `${k}\u0000${"handle" in wire ? wire.handle : ""}`
+        const waiting = wire.t === "end" && !wire.toCaller ? undefined : this.roomWaits.get(waitKey)
+        if (waiting) { waiting.wires.push(this.delivering ?? [to, wire, kept]); this.roomParked = true; return true }
         /** A delivery whose turn the store refused: a call's caller hears interruption; anything else (an element, an
          *  end, a timer, a triggered request) is held and retried, the actor reloaded from what the store holds. */
         // (an invoke re-sent after a restart for an invocation the actor already serves is held and retried too, not
@@ -713,7 +811,8 @@ export class LocalSystem {
           if (wire.t === "invoke") this.queue.push([wire.replyTo, { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true }])
           return false
         }
-        this.observer?.({ actor: keyOf(id), wire: wire.t, ...("handle" in wire ? { handle: wire.handle } : {}), ...(wire.t === "invoke" ? { method: wire.method } : {}) })
+        // (once: not again when a message that waited for room is tried again)
+        if (this.delivering === undefined || !this.observed.has(this.delivering)) this.observer?.({ actor: keyOf(id), wire: wire.t, ...("handle" in wire ? { handle: wire.handle } : {}), ...(wire.t === "invoke" ? { method: wire.method } : {}) })
         // a request re-sent (a restart) that this actor still serves: the elements it sent and its caller's snapshot
         // does not hold are sent again (the caller drops those it has, by number)
         served = wire.t === "invoke" && h.serves(wire.handle)
@@ -743,11 +842,31 @@ export class LocalSystem {
             this.gotIn.set(wire.handle, { callee: k, n: n + 1 })
           }
         }
+        // (without a store, what a turn that waits for room goes back to: taken only where a caller of this actor holds
+        // elements unread, the only case a turn can wait; with one, the actor is reloaded from what it holds)
+        const before = this.store ? undefined : this.beforeTurn(h)
         const held = this.hold(k)
         try { h.receive(wire) } finally { this.holding = undefined; this.current = undefined }
-        if (!this.commit(h, held)) {
+        const counts = () => {
           if (wire.t === "element" || wire.t === "end") { if (gotBefore === undefined) this.got.delete(wire.handle); else this.got.set(wire.handle, gotBefore) }
           if (wire.t === "element" && !wire.toCaller) { if (gotInBefore === undefined) this.gotIn.delete(wire.handle); else this.gotIn.set(wire.handle, gotInBefore) }
+        }
+        // a turn that would leave a caller from Effect code holding more than it may is not applied: the actor goes back
+        // to what it was, and the message waits, with the later ones of its own invocation, until the caller has read
+        // enough (`bounds.ts`; as on Cloudflare, `ShemActor.deliver`)
+        const need = this.roomNeeded(held)
+        if (need !== undefined && (this.store !== undefined || before !== undefined)) {
+          counts()
+          if (this.store) this.forget(k)
+          else this.hosts.set(k, ActorHost.restore(this.impls.get(id.actor)!, id, this.transport, before!))
+          const parked = this.delivering ?? [to, wire, kept]
+          this.observed.add(parked)
+          this.roomWaits.set(waitKey, { need, wires: [parked] })
+          this.roomParked = true
+          return true
+        }
+        if (!this.commit(h, held)) {
+          counts()
           return refuse()
         }
         // a submitted invocation's invoke has reached its actor (now in the actor's snapshot): no more to re-send
@@ -781,7 +900,12 @@ export class LocalSystem {
             if (this.draining) this.burstNow = Date.now()
             // the call is over (one kept in the store leaves it now: kept until then, a restart while it ran ran it again)
             if (answer.t === "end") { over = true; this.functionPorts.delete(wire.handle); if (kept !== undefined) this.release(kept) }
-            this.queue.push([wire.replyTo, answer]); this.run()
+            const d: Delivery = [wire.replyTo, answer]
+            // (an element to an actor: the run waits until it is applied, so a run whose actor's turn waits for room for a
+            // caller's elements waits too, as on Cloudflare, `bounds.ts`)
+            const applied = answer.t === "element" && wire.replyTo.kind === "actor" ? new Promise<void>((resolve) => { this.whenApplied.set(d, resolve) }) : undefined
+            this.queue.push(d); this.run()
+            return applied
           })
           // (one that ended before its executor returned, failing or dying at once, is not kept: kept, its port stayed
           // in memory for good, one per such call, pass 109)
@@ -819,6 +943,7 @@ export class LocalSystem {
           const l = this.listeners.get(to.id)
           this.listeners.delete(to.id)
           if (l) this.notices.push(() => l.end(outcome))
+          this.unheld(to.id)
         }
         return false
       }
@@ -915,6 +1040,8 @@ export class LocalSystem {
     // (a submitted one keeps its invoke with its record, durably, until its actor has it: a restart re-sends it)
     this.clients.set(handle, { actor: keyOf(id), method, durable, elements: [], ...(durable ? { invoke: { to, wire } } : {}) })
     if (events) this.listeners.set(handle, this.decoding(m, events))
+    // (a call that streams, not a receipt's: what its caller holds unread bounds the actor's turns, `bounds.ts`)
+    if (events && !durable && m.schemas.emits.ast._tag !== "Never") this.unread.set(handle, { sizes: [], chars: 0 })
     // (a submission whose record the store refuses fails, and is dropped: kept in memory, the next record saved held
     // it, and a restart applied the invocation its caller had heard fail, adversarial pass 111)
     if (durable) {
@@ -986,6 +1113,7 @@ export class LocalSystem {
     const l = this.listeners.get(handle)
     this.listeners.delete(handle)
     if (l) this.notices.push(() => l.end(outcome))
+    this.unheld(handle)
     this.notify()
   }
 
@@ -997,7 +1125,8 @@ export class LocalSystem {
       const port: InvocationPort = {
         start: (events, key) => { handle = this.open(d, id, m._tag, m.argument, key ?? fresh(), false, events) },
         send: (v) => { if (handle) this.send(d, handle, v) },
-        interrupt: () => { if (handle) this.interrupt(handle) }
+        interrupt: () => { if (handle) this.interrupt(handle) },
+        read: () => { if (handle) this.read(handle) }
       }
       const streams = method.schemas.emits.ast._tag !== "Never" || method.schemas.receives.ast._tag !== "Never"   // (by the AST: an annotated Schema.Never is another object)
       return streams ? channelCall(port) : effectCall(port)

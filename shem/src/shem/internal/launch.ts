@@ -39,6 +39,7 @@ import type { SystemStore } from "./local.js"
 import { mapExit } from "./host.js"
 import type { Wire } from "./host.js"
 import { callInput, callJson, executeCall, viaJson } from "./execute.js"
+import { runAhead } from "./bounds.js"
 import type { InvocationPort } from "./forms.js"
 import { channelCall, effectCall } from "./forms.js"
 import type { Registry } from "./registry.js"
@@ -388,8 +389,9 @@ const makeProvider = (store?: StoreService): Provider => {
     const fromEffect = triggeredWith.delete(wire.handle)
     const input = callInput()
     // (a call triggered from Effect code that fails is logged, as a triggered call run in its caller's process was)
-    const told = fromEffect ? (w: Wire) => { if (w.t === "end" && w.exit?._tag === "Failure") Effect.runFork(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)); answer(w) } : answer
-    const fiber = Effect.runFork(executeCall(f, wire, (w) => Effect.sync(() => told(w)), (m) => { sys.defect(m) }, input))
+    const told = fromEffect ? (w: Wire) => { if (w.t === "end" && w.exit?._tag === "Failure") Effect.runFork(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)); return answer(w) } : answer
+    // (an answer the system says to wait on, an element whose actor's turn waits for room: the run waits, `bounds.ts`)
+    const fiber = Effect.runFork(executeCall(f, wire, (w) => Effect.suspend(() => { const applied = told(w); return applied === undefined ? Effect.void : Effect.promise(() => applied) }), (m) => { sys.defect(m) }, input))
     return { send: (v) => input.offer(v), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
   }
   const portFor = (d: ActorDefinitionBase<any, any, any>, method: string, handle: string): unknown => {
@@ -441,7 +443,10 @@ const makeProvider = (store?: StoreService): Provider => {
     client: (d, id) => sys.messageClient(d, id),
     call: (name, argument) => {
       const f = registered.get(name)
-      return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is registered`))  // JSON in, JSON out
+      // (a streaming one run ahead of its caller, within the bound every provider keeps, `bounds.ts`)
+      if (!f) return Effect.die(new Error(`no implementation of ${name} is registered`))
+      const c = callJson(f, argument)   // JSON in, JSON out
+      return Effect.isEffect(c) ? c : runAhead(c)
     },
     registry: Effect.sync(() => makeRegistry(provider, [...registered.values()], [...hosted.values()].map((h) => h.impl.definition))),
     resolve: (r) => {

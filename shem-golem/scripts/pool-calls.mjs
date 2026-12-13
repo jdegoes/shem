@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 
 const [bound, ...handles] = process.argv.slice(2)
-const slot = (h) => `pool-1-${parseInt(createHash("sha256").update(h).digest("hex").slice(0, 8), 16) % 16}`
+const slot = (h) => `pool-2-${parseInt(createHash("sha256").update(h).digest("hex").slice(0, 8), 16) % 16}`
 const calls = (s) => {
   const out = execFileSync("golem", ["agent", "invoke", "-L", "--format", "json", `ShemInbox("${s}")`, "calls"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
   const line = out.split("\n").filter((l) => l.includes('"agent.invoke"')).pop()

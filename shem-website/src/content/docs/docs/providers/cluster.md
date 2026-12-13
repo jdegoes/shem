@@ -111,14 +111,18 @@ lease: each process keeps one in the store while it has calls waiting,
 renewed every second. Once a caller's lease has stayed unchanged for ten
 seconds, its records count it gone. No runner can tell a process gone
 from one only stalled that long (a GC pause, blocking work, `SIGSTOP`, a
-laptop's sleep), so each record then treats its call as if its caller
-had gone away: the invocation is interrupted, unless its end had come,
-and the record is collected. A stalled caller that resumes hears
-interruption, and the invocation was interrupted too, or had ended
-before the interruption reached it, as for any caller interrupted then;
-it never hears interruption of an invocation that runs on to its end.
-Its other waiting calls go the same way, and its new calls take a new
-lease.
+laptop's sleep), so each record then treats a call still running as if
+its caller had gone away: the invocation is interrupted, and the record
+is collected. A stalled caller that resumes hears interruption, and the
+invocation was interrupted too, or had ended before the interruption
+reached it, as for any caller interrupted then; it never hears
+interruption of an invocation that runs on to its end. A call that had
+ended is not interrupted: its record, end and all, is kept for 15
+minutes from then (as Cloudflare keeps an end for a caller away), so a
+stalled caller that resumes hears the end, as on memory and SQLite, and
+one that never resumes leaves the record collected once the 15 minutes
+are over. Its other waiting calls go the same way, and its new calls
+take a new lease.
 
 ## Hosting
 
@@ -196,6 +200,16 @@ fixed. [What differs between providers](/docs/providers/#what-differs-between-pr
 says which.
 
 - Every runner hosts the same actor types and functions.
+- A caller holds at most 10,000 unread elements or 8,000,000
+  characters, as on every provider
+  ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)):
+  the caller saves what it has read in the shared store, an actor's
+  turn that would leave it holding more is undone and its message
+  waits, and the caller's reads send the actor a persisted message
+  once there is room. A caller whose runner's lease lapses is let go
+  with its fenced call. A runner's HTTP port writes the answer only as
+  the client takes it, so an HTTP client that does not read holds the
+  actor back too.
 - Shem's `Store` is synchronous, so it is a SQLite file the runners share:
   one machine, or a shared filesystem SQLite trusts.
 - A function call cut off by its runner's end runs again from the start,

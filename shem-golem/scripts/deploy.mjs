@@ -28,12 +28,15 @@
 // Every step is bounded: each REST call by `REST_BOUND`, each `golem` command by `GOLEM_BOUND`, `golem deploy` (step 0's
 // loads within it) and the loads of step 2 by `LOAD_BOUND` each, step 4 by `LOAD_BOUND` in all. SIGINT, SIGTERM and
 // SIGHUP are acted on at once: the `golem` command running then is stopped (SIGTERM), a wait is cut short, and the script
-// exits 130; a signal during step 0 leaves the earlier deployment current (the held call is refused), and deletes the
-// throwaway movers. Once it has
-// switched back, every way out (a failure, a bound reached, a signal) switches forward first, then deletes the throwaway
-// movers (through the REST API, each call bounded by `REST_BOUND`). The switch forward is tried three times; if
-// Golem's REST API still refuses it, the script says which deployment to switch to (`golem deploy --revision <n>`) and
-// exits non-zero. SIGKILL cannot be handled.
+// exits 130; but a REST call already sent is let finish (each bounded by `REST_BOUND`, the proxy's by `LOAD_BOUND`), so
+// that nothing it started changes anything after it has said where things are: a mover being made is made, then
+// deleted with the others, and a held call already sent on is answered. A signal during step 0 before the held call is
+// sent on leaves the earlier deployment current (the call is refused). Once it has switched back, every way out (a
+// failure, a bound reached, a signal) switches forward first, then deletes the throwaway movers (through the REST API,
+// each call bounded by `REST_BOUND`). The switch forward is tried three times; if Golem's REST API still refuses it, the
+// script says which deployment to switch to (`golem deploy --revision <n>`) and exits non-zero. Every way out after a
+// signal or a failure then reads the current deployment again and says which it is, and whether its new revisions were
+// loaded before it. SIGKILL cannot be handled.
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
 
@@ -104,18 +107,25 @@ const switchTo = async (env, deployment) => {
 
 /** The throwaway movers made, `{ component, name }`, each deleted on every way out, after the switch forward, through
  *  the REST API (each call bounded by `REST_BOUND`): `true` once none is left. */
-const movers = []
+const movers = [], allMovers = []
+/** A REST call that does not throw: `{ ok, why }`. */
+const tryRest = async (path, init) => { try { await rest(path, init); return { ok: true } } catch (e) { return { ok: false, why: String(e?.message ?? e).split("\n")[0] } } }
 /** Loads a component's revision `revision` (made, or staged and not yet deployed) by a throwaway agent of its Shem mover
- *  `type`, made on the component's current revision and updated to that one (`golem agent update ... automatic`), which
- *  loads its code; waits until the agent runs it, at most `LOAD_BOUND`: whether it does. */
+ *  `type`, made on the component's current revision and updated to that one (automatically), which loads its code;
+ *  waits until the agent runs it, at most `LOAD_BOUND`: whether it does. The mover is made by this script's own REST
+ *  call, whose answer is always awaited, a signal's too (at most `REST_BOUND`): a `golem agent new` stopped by a signal
+ *  after its request reached Golem left a mover made after its deletion was asked for (the fifth audit). */
 const loadWithMover = async (component, id, type, revision) => {
   const t = Date.now()
   const name = `${type}("shem-golem-deploy-${t}")`
-  movers.push({ component: id, name })
+  movers.push({ component: id, name }); allMovers.push(movers.at(-1))
   say(`${component}: loading revision ${revision} with ${name}`)
-  const made = await golem(["agent", "new", ...where, name])
+  const made = await tryRest(`components/${id}/workers`, { method: "POST", body: JSON.stringify({ name, env: {} }) })
+  // (a creation cut off by its bound may still be made: said, as the mover may then be left)
+  if (!made.ok) allMovers.find((m) => m.name === name).unsure = /abort|timeout/i.test(made.why)
+  say(`${component}: ${name} ${made.ok ? "made" : `not made (${made.why})`} in ${Date.now() - t} ms`)
   stopIfSignalled()
-  const updated = made.status === 0 && (await golem(["agent", "update", ...where, name, "automatic", String(revision)])).status === 0
+  const updated = made.ok && (await tryRest(`components/${id}/workers/${encodeURIComponent(name)}/update`, { method: "POST", body: JSON.stringify({ mode: "automatic", targetRevision: Number(revision) }) })).ok
   let on
   for (const deadline = t + LOAD_BOUND; updated && Date.now() < deadline; await sleep(1000)) {
     stopIfSignalled()
@@ -125,7 +135,39 @@ const loadWithMover = async (component, id, type, revision) => {
     if (on === String(revision) || /failed-?update/i.test(got.stdout)) break
   }
   if (on === String(revision)) return { loaded: true, ms: Date.now() - t }
-  return { loaded: false, shown: made.status !== 0 ? made.stderr.slice(-200) : `on ${on}` }
+  return { loaded: false, shown: !made.ok ? made.why : !updated ? "its update was refused" : `on ${on}` }
+}
+/** Moves a component's pool inboxes (`<inbox type>("pool-2-<n>")`, n < 16: INBOX_POOL and POOL in src/shem-golem.ts;
+ *  its inbox type is its mover type's name with `Inbox` for `Mover`) to `revision`, once that revision is loaded and
+ *  before its deployment is current: each one that exists on an earlier revision is updated (manually: by its snapshot)
+ *  and waited for, at most POOL_BOUND, all at once. An update stops its inbox for as long as it takes: made by the
+ *  reaper's `pool` after the deployment had become current, one took 13.4 s, every call of its pool slot behind it (the
+ *  second server, 2026-12-12, while the deploy still ran). Made here, this deploy's own loads are over and the inbox's
+ *  new code is loaded. Says how long it took; an inbox it could not move is said, and moved by the reaper's `pool`. */
+const POOL_BOUND = 60_000
+const movePool = async (component, id, moverType, revision) => {
+  const t = Date.now(), type = moverType.replace(/Mover$/, "Inbox")
+  // (only onto a revision whose inbox is this pool's: its methods include `sweep`; an earlier provider's is not moved)
+  const meta = await rest(`components/${id}/revisions/${revision}`).catch(() => undefined)
+  if (meta?.metadata?.agentMethodStreams?.[type]?.sweep === undefined) { say(`${component}: revision ${revision} has no pool inbox of this provider's; its pool inboxes not moved`); return }
+  const names = Array.from({ length: 16 }, (_, n) => `${type}("pool-2-${n}")`)
+  const read = (name) => rest(`components/${id}/workers/${encodeURIComponent(name)}`).catch(() => undefined)
+  const results = await Promise.all(names.map(async (name) => {
+    const was = (await read(name))?.componentRevision
+    if (was === undefined || Number(was) >= Number(revision)) return "kept"
+    const asked = await tryRest(`components/${id}/workers/${encodeURIComponent(name)}/update`, { method: "POST", body: JSON.stringify({ mode: "manual", targetRevision: Number(revision) }) })
+    if (!asked.ok) return `${name}: ${asked.why}`
+    for (const deadline = t + POOL_BOUND; Date.now() < deadline; await sleep(100)) {
+      stopIfSignalled()
+      const m = await read(name)
+      if (Number(m?.componentRevision) === Number(revision)) return "moved"
+      const failed = (m?.updates ?? []).find((u) => /fail/i.test(u.type) && Number(u.targetRevision) === Number(revision) && Date.parse(u.timestamp) >= t)
+      if (failed !== undefined) return `${name}: its update failed (${String(failed.details ?? "").split("\n")[0].slice(0, 120)})`
+    }
+    return `${name}: not on ${revision} within ${POOL_BOUND} ms`
+  }))
+  const moved = results.filter((r) => r === "moved").length, wrong = results.filter((r) => r !== "moved" && r !== "kept")
+  say(`${component}: ${moved} pool inboxes moved to revision ${revision} in ${Date.now() - t} ms${wrong.length > 0 ? `; not moved: ${wrong.join("; ")}` : ""}`)
 }
 /** Each component's Shem mover type in a deployment (a durable agent type whose description says so). */
 const moverTypes = async (env, d) => new Map((await rest(`envs/${env}/deployments/${d}/agent-types`)).values
@@ -176,15 +218,23 @@ const preload = async (envId) => {
     staged.add(c.componentName)
     say(`${c.componentName}: revision ${c.revision} loaded in ${r.ms} ms, before its deployment`)
   }
+  for (const c of changed) await movePool(c.componentName, c.id, oldMovers.get(c.componentName), c.revision)
   preloaded = true
 }
 // (the proxy sends the CLI's calls where the CLI would have: its local server, by default the local server's URL)
 const cliTarget = (process.env.GOLEM_BUILTIN_LOCAL_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+/** The proxy's calls under way: each sent on to Golem, if it was, and answered, or cut off at `LOAD_BOUND`. */
+const forwarding = new Set()
 const proxy = await new Promise((resolve) => {
   const server = createServer((req, res) => {
     const chunks = []
     req.on("data", (c) => chunks.push(c))
-    req.on("end", async () => {
+    req.on("end", () => {
+      const job = forward1()
+      forwarding.add(job)
+      job.finally(() => forwarding.delete(job))
+    })
+    const forward1 = async () => {
       try {
         const deploying = req.method === "POST" && /^\/v1\/envs\/([^/]+)\/deployments$/.exec(req.url ?? "")
         if (deploying) {
@@ -208,7 +258,7 @@ const proxy = await new Promise((resolve) => {
         if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" })
         res.end(`shem-golem deploy proxy: ${String(e?.message ?? e)}${e?.cause ? ` (${String(e.cause?.message ?? e.cause)})` : ""}`)
       }
-    })
+    }
   })
   server.listen(0, "127.0.0.1", () => resolve(server))
 })
@@ -247,7 +297,9 @@ if (before !== undefined) {
         say(`switched back to deployment ${before} ${window} ms after deployment ${after} became current`)
         break
       }
-      // (a signal before the deploy made a deployment current: the deploy is stopped, and looked at once more below)
+      // (a signal before the deploy made a deployment current: the watch stops, and `golem deploy` is stopped; a held
+      // call the proxy had already sent on can still make one current, so every way out after a signal reads the
+      // current deployment again once the proxy's calls have their answers, and says which it is, `sayCurrent`)
       if (last || signalled !== undefined) break
       // (while a held deploy loads its revisions, nothing can become current: looked at less often)
       await sleep(preloading ? 250 : 5)
@@ -256,6 +308,9 @@ if (before !== undefined) {
 }
 const { status: code, timedOut: deployTimedOut } = await deployed
 proxy.close()
+// (a call `golem deploy` sent through the proxy goes on after the CLI is stopped: its answer awaited, at most
+// `LOAD_BOUND`, so that nothing this script started can change the current deployment after it has said which it is)
+await Promise.allSettled([...forwarding])
 
 /** Switch forward to the new deployment, if it was switched back: three tries; `true` once it is current. */
 let switchedBack = after !== undefined
@@ -276,6 +331,19 @@ const forward = async () => {
   }
   console.error(`shem-golem deploy: deployment ${before} is still current: switch to the new one with golem deploy --revision ${after} -Y ${where.join(" ")}`)
   return false
+}
+/** Says which deployment is current, read again (every way out after a signal or a failure: the fifth audit found a
+ *  signal at the moment the held call was sent on leaving a deployment current that nothing read or said), and
+ *  whether its new revisions were loaded before it. */
+const sayCurrent = async () => {
+  if (env === undefined || before === undefined) return
+  try {
+    const now = (await rest(`envs/${env}`)).currentDeployment?.deploymentRevision
+    if (now === before) return say(`deployment ${before}, the one before the deploy, is still the current one`)
+    const [made, old] = await Promise.all([componentsOf(env, now), componentsOf(env, before)])
+    const unloaded = [...made].filter(([name, { revision }]) => old.get(name)?.revision !== revision && !loadedEarly.has(name) && !(staged.has(name) && expected.get(name) === revision))
+    say(`deployment ${now} is current${unloaded.length === 0 ? ", its new revisions loaded before it" : ` with revisions not loaded before it (${unloaded.map(([n, { revision }]) => `${n} ${revision}`).join(", ")})`}`)
+  } catch (e) { console.error(`shem-golem deploy: which deployment is current could not be read: ${String(e?.message ?? e).split("\n")[0]}`) }
 }
 /** Deletes the throwaway movers, after the switch forward. */
 const deleteMovers = async () => {
@@ -308,6 +376,8 @@ try {
       if (r.loaded) { loadedEarly.add(component); say(`${component}: revision ${revision} loaded in ${r.ms} ms, before the switch`) }
       else say(`${component}: revision ${revision} not loaded by its mover (${r.shown}); loaded after the switch`)
     }
+    for (const [component, { revision, id }] of newRevisions)
+      if (loadedEarly.has(component) && !staged.has(component) && oldRevisions.get(component)?.revision !== revision) await movePool(component, id, oldMovers.get(component), revision)
     stopIfSignalled()
   }
 } catch (e) { failure = e }
@@ -315,8 +385,11 @@ finally {
   // (every way out from here: traffic switched forward first, then the throwaway movers deleted)
   const forwarded = await forward()
   const moverGone = await deleteMovers()
-  if (failure !== undefined || !moverGone || !forwarded) {
+  const unsure = movers.length === 0 ? allMovers.filter((m) => m.unsure) : []
+  if (failure !== undefined || !moverGone || !forwarded || unsure.length > 0) {
     if (!moverGone) console.error(`shem-golem deploy: the throwaway agents ${movers.map((m) => m.name).join(", ")} are left`)
+    if (unsure.length > 0) console.error(`shem-golem deploy: the creation of ${unsure.map((m) => m.name).join(", ")} had no answer within ${REST_BOUND} ms: deleted, but Golem may still make it`)
+    await sayCurrent()
     if (failure !== undefined) console.error(`shem-golem deploy: ${failure instanceof Stopped ? failure.message : `failed: ${String(failure?.message ?? failure).split("\n")[0]}`}`)
     process.exit(failure instanceof Stopped ? 130 : code !== 0 ? code : 1)
   }

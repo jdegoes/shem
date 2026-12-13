@@ -41,7 +41,21 @@ and its elements until the call's end is delivered to the caller (by
 `/deliver`, tried again while refused), keeps a watchdog alarm while it
 holds any, and re-runs from the start, fed the stored elements, a call an
 eviction lost. A restored actor asks again for the calls it waits on: the
-function object ignores one it still runs. The
+function object ignores one it still runs. The asks go with the first
+turn the restored actor stores, so a turn undone (one waiting for room
+for a caller's elements, below) asks again as it is applied (audit 6,
+finding 13: the turn undone dropped them, and a call whose function
+object had lost its run waited on that object's 10 s watchdog;
+`test/room-waits.mjs`'s RW-CF4). A function object numbers each run of a
+call (`frun:<handle>`, written as the run begins, deleted with the call)
+and its answers to an actor carry that number, so the actor hears one
+run of a call it waits on, as on every provider: an answer of an earlier
+run is dropped, and a later run's after it had an element ends its
+request interrupted and stops the later run (audit 6, finding 16: an
+actor heard the first run's elements, then the second's from its start;
+`test/held-answer.mjs`'s HA-CF2). An answer the actor holds open while it
+has no room, the request dropped (an eviction), is sent again and the
+call runs once (HA-CF1). The
 snapshot, and any large wire, is stored in chunks of at most 60,000
 characters (under a value's 128 KiB limit), all in that one write; a
 write the storage still refuses drops the wire (its caller hears
@@ -166,7 +180,9 @@ write of its own): a function object stops the run at once and forgets
 the call instead of running it again, after an eviction too (as its
 alarm, or a caller asking again, would run it); an actor's object
 applies it from its alarm, 200 ms on, until a turn applying it is
-written. A going away the object hears itself (the request-signal flag)
+written (a turn applying it that has no room for a caller's elements is
+tried again as room comes, below, not every 200 ms). A going away the
+object hears itself (the request-signal flag)
 is sent so from its memory. So no run goes on unheard, with or without
 the request-signal flag (`test/reconnect-streams.mjs`;
 `test/stream-runs.mjs`'s SR-CF3: the later run stops at once, its call
@@ -185,9 +201,13 @@ it is attached in the same step that reads what is kept for it (what is
 answered between is held for it, then given after), so an element
 answered meanwhile is never lost (`test/actor-stream-bounds.mjs`'s
 ASB-CF6). An attach to a receipt cut off is attached again. The Worker
-acknowledges the elements it has passed on every 32 (`ACK_EVERY`) or
-1,000,000 characters, and the object holds only those not yet
-acknowledged: an actor's are kept in its storage (`cout:<handle>:<n>`),
+acknowledges the elements its caller has read (taken from the call's
+Channel, not merely passed on to it), every 32 (`ACK_EVERY`) or
+1,000,000 characters, and at once when the object asks, so the object
+holds what its caller holds unread, as on every provider
+(`shem/internal/bounds.ts`, exported from `shem/provider`), and only
+those not yet acknowledged: an
+actor's are kept in its storage (`cout:<handle>:<n>`),
 written with the snapshot that answers each, a function call's in its
 run's memory, written with its end. An acknowledgement the object
 refuses or that is lost is sent again, backing off from 100 ms to 5 s,
@@ -195,14 +215,19 @@ until the call ends, and a caller that reconnects and is given elements
 it already had acknowledges them again, so a run waiting for room never
 waits on a lost acknowledgement (`test/stream-runs.mjs`'s SR-CF1 and
 SR-CF2). A caller cut off cannot acknowledge. What is held for a caller
-is at most 10,000 elements (`MAX_REPLAY`) and at most 8,000,000
-characters of their JSON (`MAX_REPLAY_CHARS`), exactly, except that an
-element is always held when none is, so one longer than 8,000,000
-characters is held alone. A function call's run that would hold more
-waits, its next element not taken, until the caller, back, acknowledges
-some, as a stream on memory waits for its consumer to pull. An actor's
-turn that would keep more waits too, as on memory, its caller attached
-or not (audit 5, finding 6: it let an attached caller go): the turn is
+is at most 10,000 elements (`MAX_REPLAY`, the core's `HELD_ELEMENTS`)
+and at most 8,000,000 characters of their JSON (`MAX_REPLAY_CHARS`,
+`HELD_CHARS`), exactly, except that
+when nothing is held for a caller, what comes next is held whole: a
+function call's next element, or all of an actor's turn's elements for
+that caller, so one element longer than 8,000,000 characters, or a turn
+whose elements together exceed either bound, is held alone (memory holds
+every element, so a turn that could never fit is applied, not left
+waiting for ever). A function call's run that would hold more
+waits, its next element not taken, until the caller reads and
+acknowledges some, as on every provider. An actor's turn that would
+keep more waits too, as on memory and SQLite, its caller attached or
+not (audit 5, finding 6: it let an attached caller go): the turn is
 undone (the actor restored to its last snapshot written), and applied
 whole once there is room, so all of one turn's elements are kept where
 none are. A request from outside the object (a client's call, element,
@@ -213,11 +238,26 @@ line, which the Worker answers at once, so a caller that had fewer than
 call's run asks so too). A turn begun inside the object (its own sends,
 its outbox, its alarm, a trigger) is not held there, where it would
 hold the object's send chain: it is refused for want of room, kept
-where it was (an outbox send, a trigger), and tried again as an
-acknowledgement makes room, and from the alarm every 5 s
-(`ROOM_RETRY`); an unnumbered send is sent again, its tries not
-counted. A turn waiting for a caller that is away marks it away, so
-the release below lets it go, and the turn goes on. A caller is let
+where it was (an outbox send, a trigger, a kept interruption), and
+tried again once an acknowledgement makes room for it, not on a timer
+(audit 6, finding 14: a kept interruption was tried from the alarm every
+200 ms, each try restoring the actor and undoing the turn); after an
+eviction, which forgets what waited, the object's next load arms its
+alarm to try what it keeps again, once. A send another object refuses
+for room is tried again after 5 s (`ROOM_RETRY`), that object asking its
+own caller; an unnumbered send is sent again, its tries not counted.
+What a caller sends an invocation whose invoke waits for room (its
+elements, its interruption) is applied after the invoke, as on memory,
+where the invoke is applied first (audit 6, finding 16: it went ahead,
+the actor dropped it, and the invocation waited for ever for the
+elements, or ran on unheard; `test/room-waits.mjs`'s RW-CF2 and
+RW-CF3). A turn waiting for a caller that is away marks it away, so
+the release below lets it go, and the turn goes on. A caller that
+stops its invocation (interrupts it, or goes away, its request aborted)
+reads nothing more, so it is let go at once (`letGoStopped`), as on
+memory and SQLite: what was kept for it is deleted and a turn waiting
+for room for it goes on (`test/held-bound.mjs`'s CF-HB4; before, it
+waited the 15 minutes). A caller cut off is let
 go, too, once it has been away 15 minutes
 (`END_HOLD`, past the longest a caller keeps reconnecting, so it can no
 longer come back), counted from when its object first found it away
@@ -250,8 +290,20 @@ writes over 300 keys, and one batch besides. `test/actor-backpressure.mjs`:
 a caller attached whose acknowledgements are refused for 3 s, then cut
 off and reconnected, given 100 elements of 100,000 characters, from a
 client's elements and from a timer's turns, every one in order, without
-interruption; a caller asked to acknowledge fewer than 32 elements
-does). An end
+interruption, the object keeping at most 79 for it either way; a caller
+asked to acknowledge fewer than 32 elements does.
+`test/room-waits.mjs`: a kept interruption waiting for room is not
+tried by the alarm while it waits, is applied once the caller
+acknowledges, after an eviction too, and is then no longer kept.
+`test/held-bound.mjs`, the checks `code/shem/test/held-bound.ts`
+makes on memory and SQLite: a caller in a function object that does not
+read holds the actor's turn back at 10,000 elements and at 8,000,000
+characters, a turn of 2 waiting for room for both, a whole turn and a
+single 9,000,000-character element admitted where nothing is held, the
+actor's other messages going on, a caller that goes away letting
+the actor go at once, and a client of the Worker's HTTP route that does
+not read holding the turn back, CF-HB5, which failed while
+`Http.handler` took every element as it came). An end
 answered while no caller is attached is
 not lost: the end of every call or invocation a caller waits on through
 these routes is kept in its object's storage (`cend:<handle>`; not

@@ -1,0 +1,3 @@
+crashed ShemFunction("ft-9cf4e0d2-2208-59fc-c1a8-a6dee489d7e4"); not crashed ShemFunction("ft-bbfb8ebd-58fc-50f3-8113-56d92d5642db")
+server restart count 73 -> 74: the old proof holds for the crashed run: true; for the run not crashed: true
+Interrupted entry in its own oplog: crashed run false, run not crashed false

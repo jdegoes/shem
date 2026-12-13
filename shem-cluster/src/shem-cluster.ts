@@ -46,11 +46,19 @@
  *   over, so what comes for a call with no record (collected) is dropped. A
  *   call's record goes once its caller is done with it (`Done`), or, its
  *   caller's process taken as gone (its lease, `~owner/`, unrenewed for
- *   10 s), at once, the invocation interrupted first unless its end had
- *   come, as when a caller goes away (a process only stalled that long
- *   hears interruption, and the invocation was interrupted too); unless it
- *   was submitted (a receipt's); a receipt never submitted ends
- *   interrupted.
+ *   10 s), at once if the call still runs, the invocation interrupted
+ *   first, as when a caller goes away (a process only stalled that long
+ *   hears interruption, and the invocation was interrupted too), or, if
+ *   its end had come, 15 minutes on, so a process only stalled hears the
+ *   end when it resumes; unless it was submitted (a receipt's); a receipt
+ *   never submitted ends interrupted.
+ * - **What a caller holds is bounded** (`shem/internal/bounds.ts`, as on
+ *   every provider): the caller saves what it has read (`~read/<handle>`);
+ *   an actor's turn that would leave its caller from Effect code holding
+ *   more is undone from a snapshot and its message parked by handle, in
+ *   the actor's snapshot, with the later messages of its invocation behind
+ *   it (an interruption skips the queue), marked (`~roomwait/<handle>`)
+ *   until the caller's reads make room and it sends a persisted `Room`.
  * - **Finished work is collected**: creation marks once the actor is saved,
  *   and the message storage's processed messages after `retention`.
  * - **No order between messages** (decision 293): each actor runs one
@@ -81,7 +89,7 @@ import { Readable } from "node:stream"
 import * as NodeClusterSocket from "@effect/platform-node/NodeClusterSocket"
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
-import { ActorHost, callInput, callJson, executeCall, fingerprint, fromJson, isImplementation, makeRegistry, mapExit, methodOf, respelled, toJson } from "shem/provider"
+import { ActorHost, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, toJson } from "shem/provider"
 import type {
   ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
   Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
@@ -111,7 +119,8 @@ const Done = Rpc.make("Done", { payload: Envelope }).annotate(ClusterSchema.Pers
  * A call from Effect code, opened by its `ShemCall` entity: the entity saves the call's record, hands the invocation
  * to the actor, and then keeps the message unanswered while the caller's process lives (its lease, `~owner/`): once
  * that process is taken as gone (killed, say, so it never said it was done, or stalled past the lease), the call is
- * fenced: the invocation is interrupted, unless its end came, and the record collected, as when a caller goes away.
+ * fenced (`fence`): a call still running is interrupted and its record collected, as when a caller goes away; an ended
+ * call's record is kept `END_HOLD` for a caller that was only stalled, then collected.
  * Answered once the record is collected or marked left (`Done` "left", a stopping provider's). (Ticket 29's fix kept
  * only in the caller's memory what it still had to tell the entity, so a process killed, or one whose stop took over
  * two seconds, left the record for good, its end kept; and a process killed between saving the record and sending the invocation left a record nothing
@@ -150,7 +159,13 @@ const FnEntity = Entity.make("ShemFn", [Run, Input, RunAt, Due, Settle])
 // cluster sends it again to the runner that holds the entity next: answered at once, a stop cutting off the wake's own
 // sends left the outbox, with its first id, to a wake of the same id the message storage dropped, adversarial pass 124)
 const Wake = Rpc.make("Wake", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
-const entityOf = (actor: string) => Entity.make(`Shem/${actor}`, [Deliver, DeliverLater, Fire, Wake])
+/**
+ * Room may have come for what an actor's caller holds (`shem/internal/bounds.ts`): its caller read elements, or went
+ * away, while a message of the actor waited for room (`Parked`). Persisted, under one id per wait (`~roomwait/`), so a
+ * runner's end does not lose it; the actor tries its waiting messages again.
+ */
+const Room = Rpc.make("Room", { payload: Envelope }).annotate(ClusterSchema.Persisted, true)
+const entityOf = (actor: string) => Entity.make(`Shem/${actor}`, [Deliver, DeliverLater, Fire, Wake, Room])
 
 /** How many applied ids an entity remembers (a message delivered again comes right after its first delivery). */
 const SEEN = 64
@@ -164,6 +179,10 @@ const RUNS = "~fnruns"
  *  stay unchanged (or absent) before its process is taken as gone. */
 const LEASE_REFRESH = 1_000
 const LEASE_TTL = 10_000
+/** How long a call's record whose end had come when its caller's process was taken as gone (`fence`) is kept, so a
+ *  caller that was only stalled hears its end when it resumes: as long as Cloudflare keeps an end for a caller away
+ *  (its `END_HOLD`), counted from the fence (`CallHead.fenced`), so a runner's restart does not start it over. */
+const END_HOLD = 15 * 60_000
 /** How long a poll waits for news before answering nothing new, and how long a caller waits for that answer. */
 const POLL_WAIT = 10_000
 const POLL_GIVE_UP = POLL_WAIT + 5_000
@@ -173,7 +192,26 @@ const MAX_DATE = 8.64e15
 /** A wire an actor sent: kept with its snapshot until handed to the cluster. */
 type Out = { readonly id: string; readonly to: Address; readonly wire: Wire; readonly at?: number }
 /** What an actor entity stores: its host, the ids it applied lately, and its outbox. */
-type Saved = { readonly v: 2; readonly host: HostSnapshot; readonly seen: ReadonlyArray<string>; readonly out: ReadonlyArray<Out>; readonly fired?: ReadonlyArray<Fired> }
+type Saved = {
+  readonly v: 2; readonly host: HostSnapshot; readonly seen: ReadonlyArray<string>; readonly out: ReadonlyArray<Out>; readonly fired?: ReadonlyArray<Fired>
+  readonly parked?: ReadonlyArray<Parked>; readonly bound?: Readonly<Record<string, Held>>
+}
+/** What an actor has answered a caller from Effect code (by the call's handle): elements, and characters of their JSON.
+ *  What the caller holds is this less what it has read (`~read/<handle>`, which the caller saves as it reads). */
+type Held = { readonly n: number; readonly chars: number }
+/**
+ * A message of the actor waiting, unapplied, for room for what a caller holds (`shem/internal/bounds.ts`): its turn would
+ * leave a caller holding more than 10,000 elements or 8,000,000 characters (`need`: by caller, the turn's elements and
+ * characters), or it comes behind such a message of the same invocation (`key`: the wire's handle; `need` empty). Kept
+ * with the snapshot, in order, and applied once there is room, as on memory, SQLite and Cloudflare.
+ */
+type Parked = {
+  readonly did: string; readonly json: string; readonly key?: string
+  readonly timer?: { readonly id: string; readonly by: "F" | "L"; readonly at: number }
+  readonly need: Readonly<Record<string, { readonly count: number; readonly chars: number }>>
+}
+/** What a caller from Effect code has read of a call's elements (`~read/<handle>`); `gone`: it never reads again. */
+type ReadMark = { readonly n: number; readonly chars: number; readonly gone?: true }
 /**
  * A timer one of whose two copies has been applied (`by`: `F`, its on-time `Fire`; `L`, its persisted `DeliverLater`),
  * kept with the actor's snapshot until the other copy comes (pass 109: a mark per timer under `~fired/` was never
@@ -189,11 +227,13 @@ const FIRE_WINDOW = 60_000
  * process is gone, while the invocation went on, so the end, when it comes, collects the record rather than keeping it.
  * A record its `Open` made (a call from Effect code) holds its caller's process (`owner`), the actor (`to`), and `inv`
  * once the invocation is handed over; collected, it is a tombstone (`closed`) until `Settle`. `heard`: the run of a
- * function call whose answers it hears (ticket 27, kept with the record rather than under a key of its own).
+ * function call whose answers it hears (ticket 27, kept with the record rather than under a key of its own). `fenced`:
+ * when its caller's process was taken as gone after its end had come (the record is kept `END_HOLD` from then).
  */
 type CallHead = {
   readonly count: number; readonly end?: Wire; readonly seen: ReadonlyArray<string>; readonly left?: true
   readonly owner?: string; readonly to?: Address; readonly inv?: true; readonly closed?: true; readonly heard?: number
+  readonly fenced?: number
 }
 
 /** A sleep on the real clock (a test clock does not move a caller's polls). */
@@ -228,6 +268,11 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     return f
   }
   const defect = (message: string) => { run(Effect.logError(message)) }
+  /** For tests only (`shem/internal/system`, not API): how long an ended call that is fenced is kept (`END_HOLD`), how
+   *  long a poll waits for news here (`POLL_WAIT`), and, once `polls` is set, each call's polls answered here: how many
+   *  wait, how many were answered, and how many of those carried its end. */
+  // (`parked`: by actor, how many of its messages wait for room for a caller's elements, for tests' handshakes)
+  const testing: { hold: number; pollWait: number; polls?: Map<string, { waiting: number; answered: number; ended: number }>; parked: Map<string, number> } = { hold: END_HOLD, pollWait: POLL_WAIT, parked: new Map() }
   /**
    * One run of a function call at a time, heard by its receiver (ticket 27). A call whose runner ends mid-run runs again
    * elsewhere, and a run again need not answer the same (an LLM's stream does not): each run is numbered, by the call's
@@ -302,6 +347,17 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     // one per destination, pass 109)
     if (!holder.over) tails.set(to, holder.fiber)
     else if (tails.get(to) === previous && previous !== undefined) tails.delete(to)
+  }
+  /** Clients of actor entities this process does not host (to wake one whose wire waits for room, `Room`). */
+  const roomClients = new Map<string, (key: string) => { readonly Room: Sender }>()
+  /** Tell the actor `actor`/`key` that room may have come for a caller (`token`: the wait, its `Room`'s id). */
+  const wakeRoom = (actor: string, key: string, token: string): void => {
+    const hostedClient = clients.get(actor)
+    const send = (c: (key: string) => { readonly Room: Sender }) => ordered(`a:${actor}/${key}`, c(key).Room(new Envelope({ id: `room:${token}`, wire: "{}" }) as never, { discard: true } as never) as Effect.Effect<void, unknown>)
+    if (hostedClient !== undefined) return send(hostedClient as never)
+    const known = roomClients.get(actor)
+    if (known !== undefined) return send(known)
+    run(Effect.flatMap(sharding.makeClient(entityOf(actor)), (c) => Effect.sync(() => { roomClients.set(actor, c as never); send(c as never) })))
   }
   /** Once what was sent to a destination so far is handed to the cluster. */
   const handedOverTo = (to: string): Effect.Effect<void> => {
@@ -417,8 +473,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   /** The owner this process's calls from Effect code are opened under: a lease (`~owner/<owner>`, a number it changes
    *  every `LEASE_REFRESH`) kept while any of them waits, removed once none does. Found removed (taken as gone, by a
    *  record whose `Open` saw it unchanged for `LEASE_TTL`: a process stalled that long), it is not written again: each
-   *  record that took it as gone fenced its call (`fence`: the invocation interrupted, unless its end had come, and the
-   *  record collected), and its caller hears interruption (`lost`); new calls take a new owner. */
+   *  record that took it as gone fenced its call (`fence`: a call still running interrupted and its record collected, so
+   *  its caller hears interruption, `lost`; an ended call's record kept `END_HOLD`, so its caller hears the end); new
+   *  calls take a new owner. */
   let owner = `o-${Idempotency.fresh()}`
   const leases = new Map<string, { calls: number; value: number; lost?: true }>()
   const leaseKey = (o: string) => `~owner/${o}`
@@ -543,6 +600,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       wake()
       if (!store.remove) return Effect.void
       for (let i = 0; i < head.count; i++) store.remove(`${headKey}/${i}`)
+      // (what its caller read, and its actor's mark of a wait on it: the actor holds nothing for it once the invocation
+      // has ended or been interrupted, the interruption handed to it first)
+      store.remove(`~read/${handle}`); store.remove(`~roomwait/${handle}`)
       if (!made) { store.remove(headKey); return Effect.void }
       head = { count: 0, seen: [], closed: true }
       save()
@@ -558,24 +618,41 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       for (let i = 0; i < head.count; i++) store.remove?.(`${headKey}/${i}`)
       head = { ...head, count: 0, left: true }
       save()
+      // (it reads nothing more, so it holds nothing: a wire of its actor waiting for room for it goes on, as when a
+      // caller goes away on every provider)
+      store.save(`~read/${handle}`, JSON.stringify({ n: 0, chars: 0, gone: true } satisfies ReadMark))
+      const mark = store.load(`~roomwait/${handle}`)
+      if (mark !== undefined) { const w = JSON.parse(mark) as { readonly actor: string; readonly key: string; readonly token: string }; wakeRoom(w.actor, w.key, w.token) }
       Deferred.doneUnsafe(finished, Effect.void)
       wake()
       return Effect.void
     }
     /**
      * Its caller's process is taken as gone (its lease unrenewed for `LEASE_TTL`), which no runner can tell from a
-     * process only stalled that long (a GC pause, blocking work, SIGSTOP, a laptop's sleep): the call is fenced, treated
-     * as its caller going away (`Done` "interrupted"). The invocation, unless its end has come, is interrupted (handed to
-     * the actor, after the invocation), and the record collected, so a caller that was only stalled hears interruption
-     * (`lost`) of an invocation that was interrupted, or had ended before the interruption reached it, as any caller
-     * interrupted then does; never of one that runs on (the fifth audit: the record was only marked left, and the
-     * invocation ran to its end while its caller heard interruption, inviting a retry that ran it twice). A runner ending
-     * part-way leaves the `Open` unanswered: delivered again, it fences again, under the same ids.
+     * process only stalled that long (a GC pause, blocking work, SIGSTOP, a laptop's sleep): the call is fenced.
+     * - **Still running**: it is treated as its caller going away (`Done` "interrupted"). The invocation is interrupted
+     *   (handed to the actor, after the invocation), and the record collected, so a caller that was only stalled hears
+     *   interruption (`lost`) of an invocation that was interrupted, or had ended before the interruption reached it, as
+     *   any caller interrupted then does; never of one that runs on (the fifth audit: the record was only marked left,
+     *   and the invocation ran to its end while its caller heard interruption, inviting a retry that ran it twice).
+     * - **Ended** (its end in the record): nothing is interrupted, and the record is kept `END_HOLD` from the fence
+     *   (`fenced`, saved), so a caller that was only stalled hears the end when it resumes, as on memory and SQLite, and
+     *   then collects the record (`Done` "ended"); one that never resumes leaves it collected once the hold is over (the
+     *   sixth audit: the record was collected at once, and a resumed caller heard interruption of an invocation that had
+     *   completed, the retry-runs-it-twice hazard the fence is there to prevent).
+     * A runner ending part-way leaves the `Open` unanswered: delivered again, it fences again, under the same ids, and a
+     * hold goes on from its saved start.
      */
     const fence: Effect.Effect<void> = Effect.suspend(() => {
       if (state === "closed") return whenClosed()
       if (state !== "open") return Effect.void
-      const interrupt = head.end !== undefined || head.to === undefined ? Effect.void
+      if (head.end !== undefined) {
+        if (head.fenced === undefined) { head = { ...head, fenced: Date.now() }; save() }
+        const rest = Math.max(0, (head.fenced ?? 0) + testing.hold - Date.now())
+        return Effect.andThen(Effect.raceFirst(Deferred.await(finished), realSleep(rest)),
+          Effect.suspend(() => stopped ? Effect.never : state === "closed" ? whenClosed() : state === "open" ? collect() : Effect.void))
+      }
+      const interrupt = head.to === undefined ? Effect.void
         : handedOut({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-")
       return Effect.andThen(interrupt, Effect.suspend(() => stopped ? Effect.never : state === "closed" ? whenClosed() : state === "open" ? collect() : Effect.void))
     })
@@ -591,6 +668,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         return Rpc.fork(Effect.andThen(forward, Effect.suspend(() => {
           opened = true
           for (const g of waiting.splice(0)) g(true)
+          // (fenced already, its end come, before a runner's end: its process is gone, its lease never written again, so
+          // the hold goes on)
+          if (head.fenced !== undefined && head.end !== undefined && state === "open") return fence
           return Effect.andThen(
             Effect.raceFirst(Effect.as(Deferred.await(finished), false), Effect.as(ownerGone(owned), true)),
             (gone) => Effect.suspend(() => {
@@ -655,15 +735,26 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           return Effect.void
         }))
       },
-      // (`lost`: the record was collected (its call fenced, its process taken as gone: the invocation interrupted too,
-      // unless it had ended), or marked left, while this caller still waits on it: it hears interruption)
+      // (`lost`: the record was collected (its call fenced while it ran, its process taken as gone: the invocation
+      // interrupted too; or an ended call's, `END_HOLD` after the fence), or marked left, while this caller still waits
+      // on it: it hears interruption)
       Poll: ({ payload }: { payload: { from: number } }) => Rpc.fork(Effect.suspend(() => {
-        const answer = Effect.sync(() => JSON.stringify(state === "closed" || head.left ? { elements: [], lost: true } : { elements: elementsFrom(payload.from), end: head.end }))
+        const watched = testing.polls === undefined ? undefined
+          : testing.polls.get(handle) ?? testing.polls.set(handle, { waiting: 0, answered: 0, ended: 0 }).get(handle)!
+        if (watched !== undefined) watched.waiting++
+        const answer = Effect.sync(() => {
+          const lost = state === "closed" || head.left
+          if (watched !== undefined) { watched.waiting--; watched.answered++; if (!lost && head.end !== undefined) watched.ended++ }
+          return JSON.stringify(lost ? { elements: [], lost: true } : { elements: elementsFrom(payload.from), end: head.end })
+        })
         if (state === "closed" || head.left || head.count > payload.from || head.end !== undefined) return answer
-        const wait = Effect.andThen(Effect.raceFirst(Deferred.await(changed), realSleep(POLL_WAIT)), answer)
+        const wait = Effect.andThen(Effect.raceFirst(Deferred.await(changed), realSleep(testing.pollWait)), answer)
         if (state !== "absent") return wait
         // (no record: its `Open` still to come, or it was collected and settled)
-        return Effect.flatMap(statusOf(address, "Open", openId), (s) => s === "pending" ? wait : Effect.succeed(JSON.stringify({ elements: [], lost: true })))
+        return Effect.flatMap(statusOf(address, "Open", openId), (s) => s === "pending" ? wait : Effect.sync(() => {
+          if (watched !== undefined) { watched.waiting--; watched.answered++ }
+          return JSON.stringify({ elements: [], lost: true })
+        }))
       })),
       // (its caller has the end, or interrupted the call, after which the actor sends it nothing more: the record goes,
       // and what was already on its way is not kept; or its caller's provider stopped while the invocation goes on: the
@@ -935,6 +1026,41 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         let fired: Array<Fired> = []
         /** Sent and not yet known handed over (kept with the snapshot). */
         let out: Array<Out> = []
+        /** Messages waiting for room for a caller's elements, in order, and what it has answered each caller from Effect
+         *  code (kept with the snapshot: `Parked`, `Held`). */
+        let parked: Array<Parked> = []
+        let bound: Record<string, Held> = {}
+        /** A waiting message being tried again: if it waits again, it keeps its place, first of its invocation's. */
+        let retried: string | undefined
+        const counted = () => { if (parked.length > 0) testing.parked.set(self, parked.length); else testing.parked.delete(self) }
+        const readOf = (h: string): ReadMark => { const r = store.load(`~read/${h}`); return r === undefined ? { n: 0, chars: 0 } : JSON.parse(r) as ReadMark }
+        /** Whether the caller of `h` has room for `count` more elements of `chars` characters (a caller gone has). */
+        const roomFor = (h: string, count: number, chars: number): boolean => {
+          const b = bound[h]
+          if (b === undefined) return true
+          const r = readOf(h)
+          return r.gone === true || hasRoom(b.n - r.n, b.chars - r.chars, count, chars)
+        }
+        const roomForAll = (need: Parked["need"]) => Object.entries(need).every(([h, n]) => roomFor(h, n.count, n.chars))
+        /**
+         * Each caller a waiting wire waits on, marked (`~roomwait/<h>`) with what it would take: the first such wire's
+         * need, and what the actor has answered it (`sent`), so the caller, reading, wakes the actor (`Room`) once it
+         * has read enough (`readSome`), once per mark (`token`, new whenever the mark changes). A caller none waits on
+         * is unmarked. After each turn is saved; the actor then looks again itself (`retryParked`), so a read saved
+         * before the mark is not missed.
+         */
+        const markWaits = (): void => {
+          const first = new Map<string, { readonly count: number; readonly chars: number }>()
+          for (const p of parked) for (const [h, n] of Object.entries(p.need)) if (!first.has(h)) first.set(h, n)
+          for (const [h, n] of first) {
+            const was = store.load(`~roomwait/${h}`)
+            const body = { actor: name, key: id.key, sent: bound[h] ?? { n: 0, chars: 0 }, need: n }
+            if (was !== undefined) { const { token: _t, ...rest } = JSON.parse(was) as { token: string }; if (JSON.stringify(rest) === JSON.stringify(body)) continue }
+            store.save(`~roomwait/${h}`, JSON.stringify({ ...body, token: Idempotency.fresh() }))
+          }
+        }
+        /** A caller holds some of what this actor answered it: a turn may then wait for room. */
+        const holdsAny = () => Object.keys(bound).some((h) => { const r = readOf(h); return r.gone !== true && bound[h]!.n > r.n })
         const handed = new Set<string>()
         /** What the wire being applied sends: saved with its snapshot, then sent. */
         let collecting: Array<Out> | undefined
@@ -1057,9 +1183,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 collecting = []
                 return absent(`it could not start: ${e instanceof Error ? e.message : String(e)}`)
               }
+              parked = []; bound = {}
               if (saved !== undefined) {
                 seen = [...saved.seen]
                 fired = [...(saved.fired ?? [])]
+                parked = [...(saved.parked ?? [])]
+                bound = { ...(saved.bound ?? {}) }
+                counted()
                 // recovery: what the actor sent and the cluster may not have taken goes again, under its ids (the
                 // message storage drops what it already has); its function calls are sent again too (a call
                 // running, or answered, is the same message, and is dropped)
@@ -1071,6 +1201,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             // removed) if the other copy was applied; dropped if it is an on-time copy come too late (its persisted
             // copy delivers it); marks waiting for an on-time copy that can no longer come go
             let apply = true
+            const firedBefore = fired
             if (timer !== undefined) {
               const now = Date.now()
               const mark = fired.find((f) => f.id === timer.id)
@@ -1081,8 +1212,25 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               else if (timer.by === "F" || now <= timer.at + FIRE_WINDOW) fired = [...fired, timer]
               fired = fired.filter((f) => f.by === "F" || now <= f.at + FIRE_WINDOW)
             }
+            // what a caller holds is bounded (`shem/internal/bounds.ts`): a wire waiting for room already (delivered
+            // again) is left waiting; one behind a waiting wire of the same invocation (its handle) waits behind it, in
+            // order, but an interruption goes on (as on memory and SQLite)
+            const key = "handle" in w && typeof w.handle === "string" ? w.handle : undefined
+            const park = (need: Parked["need"]) => {
+              fired = firedBefore
+              const p: Parked = { did, json, ...(key !== undefined ? { key } : {}), ...(timer !== undefined ? { timer } : {}), need }
+              if (retried === did) parked.unshift(p); else parked.push(p)
+            }
+            if (apply && !wake && retried !== did && parked.some((p) => p.did === did)) { apply = false; fired = firedBefore }
+            else if (apply && !wake && !seen.includes(did) && !(w.t === "end" && !w.toCaller) && key !== undefined && retried !== did && parked.some((p) => p.key === key)) {
+              apply = false
+              park({})
+            }
             // a wire applied already (delivered again: its runner ended before the cluster heard it was done)
             if (apply && !wake && !seen.includes(did) && !(w.t === "init" && exists)) {
+              /** The actor before this turn, where it may wait for room (a caller holds some of what it answered). */
+              const before = holdsAny() ? JSON.parse(JSON.stringify(host.snapshot())) as HostSnapshot : undefined
+              const mark = collecting.length
               // a submitted invocation its caller interrupts (a re-attached caller going away) ends interrupted, and its
               // record (its `ShemCall`) is told so, after whatever the actor sent it before: the actor answers no end to the
               // caller that ended it, so the record never got one, and every later attach of the receipt waited for ever
@@ -1100,9 +1248,30 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 collecting.push({ id: `stop:${self}|${(w as { handle: string }).handle}#r${lost}`, to: callee, wire: { t: "end", handle: (w as { handle: string }).handle, toCaller: false } })
               if (caller?.kind === "client" && store.load(`~callee/${caller.id}`) !== undefined)
                 transport.send(caller, { t: "end", handle: (w as { handle: string }).handle, exit: { _tag: "Interrupt" }, toCaller: true })
-              seen.push(did)
-              if (seen.length > SEEN) seen = seen.slice(-SEEN)
+              // what this turn answers each caller from Effect code (a receipt's record keeps every element: unbounded)
+              const need: Record<string, { count: number; chars: number }> = {}
+              for (const o of collecting.slice(mark)) {
+                if (o.at !== undefined || o.to.kind !== "client" || o.wire.t !== "element" || !o.wire.toCaller) continue
+                const h = o.to.id
+                if (bound[h] === undefined && (store.load(`~callee/${h}`) !== undefined || store.load(`~call/${h}`) === undefined)) continue
+                const n = need[h] ?? (need[h] = { count: 0, chars: 0 })
+                n.count++; n.chars += sizeOf(o.wire.value)
+              }
+              if (before !== undefined && !roomForAll(need)) {
+                // not applied: the actor as it was, and the wire waits, kept with the snapshot, until there is room
+                host = ActorHost.restore(impl as never, id, transport, before)
+                collecting.length = mark
+                park(need)
+              } else {
+                for (const [h, n] of Object.entries(need)) bound[h] = { n: (bound[h]?.n ?? 0) + n.count, chars: (bound[h]?.chars ?? 0) + n.chars }
+                // (an invocation ended, or its caller interrupted it: nothing more is answered it, and it holds nothing)
+                for (const o of collecting.slice(mark)) if (o.to.kind === "client" && o.wire.t === "end") delete bound[o.to.id]
+                if (w.t === "end" && !w.toCaller) delete bound[w.handle]
+                seen.push(did)
+                if (seen.length > SEEN) seen = seen.slice(-SEEN)
+              }
             }
+            counted()
             const sent = collecting
             // the actors this wire creates are marked created, with their constructors, before anything is sent: a
             // caller told of one, through another runner, reaches it before its creation does (decision 249)
@@ -1113,12 +1282,17 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
             }
             out = [...out.filter((o) => !handed.has(o.id)), ...sent]
             handed.clear()
-            const snapshot = JSON.stringify({ v: 2, host: host.snapshot(), seen, out, ...(fired.length > 0 ? { fired } : {}) } satisfies Saved)
+            const snapshot = JSON.stringify({ v: 2, host: host.snapshot(), seen, out, ...(fired.length > 0 ? { fired } : {}),
+              ...(parked.length > 0 ? { parked } : {}), ...(Object.keys(bound).length > 0 ? { bound } : {}) } satisfies Saved)
             const live = host
             return {
               sent,
               save: () => {
                 store.save(self, snapshot)
+                // (a wire waiting for room: each caller it waits on is marked, with a token of this wait, so the caller,
+                // reading, wakes this actor (`Room`); the actor then looks again itself, `retryParked`, in case the caller
+                // read before it saw the mark)
+                markWaits()
                 // (its creation mark, needed only until the actor is saved: kept, one per actor created, for ever, ticket 10;
                 // one whose start failed has no snapshot, and keeps its mark)
                 if (fresh && store.remove) store.remove(`~created/${self}`)
@@ -1136,11 +1310,35 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
          *  copy comes (pass 109: a mark per timer under `~fired/` in the store was never removed). */
         const fireOnce = (by: "F" | "L") => ({ payload }: { payload: { id: string; wire: string; at?: number | DateTime.Utc } }) =>
           deliver(`t:${payload.id}`, payload.wire, { id: payload.id, by, at: typeof payload.at === "number" ? payload.at : payload.at !== undefined ? DateTime.toEpochMillis(payload.at) : Date.now() })
+        /**
+         * The wires waiting for room tried again, in order, each first of its invocation's (`key`) once every caller it
+         * waits on has room (a caller read, went away, or its invocation ended): each applied as it would have been, or
+         * waiting again, in its place. After every message this actor handles, and on `Room`.
+         */
+        const retryParked: Effect.Effect<void> = Effect.suspend(() => {
+          const tried = new Set<string>()
+          const next = (): Effect.Effect<void> => Effect.suspend(() => {
+            if (stopped) return Effect.void
+            const ready = parked.find((p, i) => !tried.has(p.did) && !parked.slice(0, i).some((q) => q.key !== undefined && q.key === p.key) && roomForAll(p.need))
+            if (ready === undefined) {
+              // (a caller none waits on any more is unmarked)
+              for (const h of Object.keys(bound)) if (!parked.some((p) => h in p.need) && store.load(`~roomwait/${h}`) !== undefined) store.remove?.(`~roomwait/${h}`)
+              return Effect.void
+            }
+            tried.add(ready.did)
+            parked = parked.filter((p) => p !== ready)
+            retried = ready.did
+            return Effect.andThen(Effect.ensuring(deliver(ready.did, ready.json, ready.timer), Effect.sync(() => { retried = undefined })), next())
+          })
+          return host === undefined && parked.length === 0 ? Effect.void : next()
+        })
         return {
-          Deliver: ({ payload }: { payload: Envelope }) => deliver(payload.id, payload.wire),
-          DeliverLater: fireOnce("L"),
-          Fire: fireOnce("F"),
-          Wake: ({ payload }: { payload: Envelope }) => Rpc.fork(Effect.andThen(deliver(payload.id, payload.wire, undefined, true), handedAll))
+          Deliver: ({ payload }: { payload: Envelope }) => Effect.andThen(deliver(payload.id, payload.wire), retryParked),
+          DeliverLater: (m: { payload: Later }) => Effect.andThen(fireOnce("L")(m as never), retryParked),
+          Fire: (m: { payload: { id: string; wire: string; at?: number } }) => Effect.andThen(fireOnce("F")(m as never), retryParked),
+          Wake: ({ payload }: { payload: Envelope }) => Rpc.fork(Effect.andThen(deliver(payload.id, payload.wire, undefined, true), handedAll)),
+          // (its caller read, or went away: the actor restored if it is not running, and its waiting wires tried again)
+          Room: ({ payload }: { payload: Envelope }) => Effect.andThen(deliver(payload.id, "{}", undefined, true), retryParked)
         } as never
       }) as never, { maxIdleTime: "5 minutes" })
       clients.set(name, (yield* sharding.makeClient(entity)) as never)
@@ -1196,7 +1394,10 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     client: (d, id) => ((m: AnyMessage) => call(d, id, m._tag, m.argument)) as never,
     call: (name, argument) => {
       const f = registered.get(name)
-      return f ? callJson(f, argument) : Effect.die(new Error(`no implementation of ${name} is registered`))  // JSON in, JSON out
+      if (!f) return Effect.die(new Error(`no implementation of ${name} is registered`))
+      // JSON in, JSON out; a streaming one run ahead of its caller, within the bound every provider keeps (`runAhead`)
+      const c = callJson(f, argument)
+      return Effect.isEffect(c) ? c : runAhead(c)
     },
     registry: Effect.sync(() => makeRegistry(provider, [...registered.values()], [...hosted.values()].map((h) => h.impl.definition))),
     resolve: (r) => {
@@ -1301,13 +1502,30 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       }),
       Effect.catchCause(() => stopped ? Effect.interrupt : Effect.andThen(realSleep(200), poll(handle, from))))
   })
+  /**
+   * A caller from Effect code read elements of call `h` (`read`: all it has read): saved where its actor reads it
+   * (`~read/<h>`, the store every runner shares), and, if a wire of the actor waits for room for this caller
+   * (`~roomwait/<h>`, marked after the wire was kept) and the caller now has room for it, the actor woken, once per
+   * mark (`woke`: the last mark woken).
+   * The actor looks again after marking, so a read saved before the mark is seen either way.
+   */
+  const readSome = (h: string, read: { readonly n: number; readonly chars: number }, woke: string | undefined): string | undefined => {
+    if (stopped) return woke
+    store.save(`~read/${h}`, JSON.stringify(read satisfies ReadMark))
+    const mark = store.load(`~roomwait/${h}`)
+    if (mark === undefined) return woke
+    const w = JSON.parse(mark) as { readonly actor: string; readonly key: string; readonly token: string; readonly sent: Held; readonly need: { readonly count: number; readonly chars: number } }
+    if (w.token === woke || !hasRoom(w.sent.n - read.n, w.sent.chars - read.chars, w.need.count, w.need.chars)) return woke
+    wakeRoom(w.actor, w.key, w.token)
+    return w.token
+  }
   /** An outside call's end (and its elements, as they arrive), from its `ShemCall` entity: an Effect, or a
    *  Channel yielding the elements if the method streams. */
   // (`own`: a call from Effect code, not a receipt's attachment: once its caller has the end, or goes away, it tells the
   // `ShemCall` entity, which collects the call's record, and hands the interruption to the actor; kept, every call left
   // its elements and end in the store for ever, ticket 10. A receipt's caller that goes away interrupts the invocation
   // itself.)
-  const awaitEnd = (m: Definition<Signature>, handle: string, callee?: Address, own?: OwnCall): unknown => {
+  const awaitEnd =(m: Definition<Signature>, handle: string, callee?: Address, own?: OwnCall): unknown => {
     let ended = false
     const goneAway = () => {
       if (ended || stopped) return
@@ -1332,13 +1550,24 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       yield* Scope.addFinalizer(scope, Effect.sync(goneAway))
       let from = 0
       const buffer: Array<unknown> = []
+      /** Each buffered element's characters of JSON; what this caller has read (taken from the channel). */
+      const sizes: Array<number> = []
+      let read = { n: 0, chars: 0 }
+      /** The last wait of its actor this caller woke (`readSome`). */
+      let woke: string | undefined
       let end: Extract<Wire, { t: "end" }> | undefined
       const pull: Effect.Effect<unknown, unknown> = Effect.suspend(() => {
-        if (buffer.length > 0) return Effect.succeed(buffer.shift())
+        if (buffer.length > 0) {
+          const v = buffer.shift()
+          read = { n: read.n + 1, chars: read.chars + (sizes.shift() ?? 0) }
+          // (a call from Effect code: what it has read bounds what its actor answers it, `shem/internal/bounds.ts`)
+          if (own !== undefined) woke = readSome(handle, read, woke)
+          return Effect.succeed(v)
+        }
         if (end) { const exit = exitOf(end); return exit._tag === "Success" ? Cause.done(exit.value) : settle(exit) }
         return Effect.flatMap(polled(from), (r) => {
           from += r.elements.length
-          for (const e of r.elements) buffer.push(decode(m.schemas.emits, e))
+          for (const e of r.elements) { buffer.push(decode(m.schemas.emits, e)); sizes.push(sizeOf(e)) }
           if (r.end) end = r.end
           return pull
         })
@@ -1391,7 +1620,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   })
   yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(left, release), Effect.suspend(() => { stopped = true; triggeredWith.clear(); return Fiber.interruptAll([...fibers, watching, renewing]) })))
   // (what it keeps in memory, for the bookkeeping property, pass 109: not API)
-  Object.defineProperty(provider, Symbol.for("shem/internal/system"), { value: { tails, fibers, createdHere, timerFibers, waitingCalls }, enumerable: false })
+  Object.defineProperty(provider, Symbol.for("shem/internal/system"), { value: { tails, fibers, createdHere, timerFibers, waitingCalls, testing }, enumerable: false })
   return provider
 })) as never
 
@@ -1557,7 +1786,13 @@ const listen = (handle: (request: Request) => Promise<Response>, options: HttpOp
     catch { res.writeHead(400).end(); return }
     handle(request).then(async (response) => {
       res.writeHead(response.status, Object.fromEntries(response.headers))
-      if (response.body) for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) res.write(chunk)
+      // (written as the client takes it: the next chunk is read from the body only once the socket has drained, so a
+      // slow client holds the stream back, as `Http.handler` takes an element only as its body is read; written at once,
+      // Node buffered without bound what the client had not taken, and the call's producer never waited)
+      if (response.body) for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        if (res.destroyed) break
+        if (!res.write(chunk)) await new Promise<void>((resume) => { const go = () => { res.off("drain", go); res.off("close", go); resume() }; res.on("drain", go); res.on("close", go) })
+      }
       res.end()
     }).catch((e) => { if (!res.headersSent) res.writeHead(500); res.end(String(e)) })
   })

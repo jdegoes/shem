@@ -1,0 +1,107 @@
+/**
+ * What a caller may hold unread, on every provider: the one bound a
+ * streaming function run or actor method keeps for a caller from Effect
+ * code (or over HTTP).
+ *
+ * A caller holds an element from when the call answers it until the
+ * caller reads it (its Channel's consumer takes it). While a caller holds
+ * `HELD_ELEMENTS` elements, or `HELD_CHARS` characters of their JSON, the
+ * producer waits for it to read:
+ *
+ * - a function run waits before it answers its next element, the element
+ *   held by the run (not counted) until there is room for it;
+ * - an actor's turn that would leave its caller holding more is not
+ *   applied: the actor stays as it was, and the message waits, with the
+ *   messages of its own invocation behind it, until there is room; the
+ *   actor's other messages go on meanwhile (no order between messages is
+ *   kept, decision 293).
+ *
+ * Where a caller holds nothing, one element (a function run's) or one
+ * turn's elements (an actor's) is always admitted, however large: a
+ * single element longer than `HELD_CHARS`, or a turn emitting more than
+ * `HELD_ELEMENTS`, still goes on, held alone.
+ *
+ * One rule lets a caller go, on every provider: a caller holds nothing
+ * from when its provider takes it as gone. That is at once where the
+ * provider is told (the caller interrupts its call, closes its Channel
+ * early, or its process ends in a way the provider hears); where it is not
+ * told, it is once the caller can no longer come back, which each provider
+ * knows only through what it has of the caller's life:
+ *
+ * - memory and SQLite: never needed, the caller is in the provider's own
+ *   process, so it is either there or known gone;
+ * - Effect Cluster: its runner's lease, unrenewed for 10 s: the call is
+ *   then fenced (interrupted), so no read can come after it;
+ * - Cloudflare: a Worker has no liveness record any object can read, and
+ *   its only sign of life once cut off is its reconnecting, which goes on
+ *   up to 10 minutes while its object is unreachable; so it is let go
+ *   `AWAY_RELEASE` after it was cut off. Letting it go sooner deletes
+ *   elements a live caller then misses; waiting on Cluster past its fence
+ *   holds a producer for a caller that cannot read.
+ *
+ * Over HTTP the caller is `Http.handler`: it takes an element from the call
+ * only as the response's body is read, and a server that writes the body
+ * through the socket's backpressure (Node's, the Worker runtime's) reads
+ * it only as the client takes it, so a slow HTTP client holds its producer
+ * back as a slow caller in Effect code does.
+ *
+ * Receipts are not bounded: a submitted invocation's record keeps every
+ * element for whoever attaches.
+ */
+import { Effect, Exit } from "effect"
+import type { Cause, Channel, Pull } from "effect"
+import * as Ch from "effect/Channel"
+
+/** The most elements a caller holds unread before its producer waits. */
+export const HELD_ELEMENTS = 10_000
+/** The most characters of JSON a caller holds unread before its producer waits. */
+export const HELD_CHARS = 8_000_000
+/** How long a caller cut off, that may come back, is waited for before it is let go (Cloudflare's Worker). */
+export const AWAY_RELEASE = 15 * 60_000
+/** How many characters an element counts: those of its JSON (as on the wire). */
+export const sizeOf = (json: unknown): number => JSON.stringify(json ?? null).length
+/** Whether a caller holding `held` elements of `chars` characters has room for `count` more of `size` characters in
+ *  all: it has where it holds none, whatever they are. */
+export const hasRoom = (held: number, chars: number, count: number, size: number): boolean =>
+  held === 0 || (held + count <= HELD_ELEMENTS && chars + size <= HELD_CHARS)
+
+/**
+ * A function run's Channel (its elements JSON, as a provider's `call` answers them) run ahead of its caller, within
+ * the bound: the run goes on while its caller holds room, each element held by the run until there is room for it,
+ * and the caller reads what it holds. What the caller sends goes to the run as it is sent. Closing the Channel
+ * interrupts the run.
+ */
+export const runAhead = (c: Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>
+  Ch.fromTransform((upstream: Pull.Pull<unknown, unknown, unknown>, scope) => Effect.gen(function* () {
+    const pull = yield* Ch.toTransform(c)(upstream, scope)
+    const items: Array<unknown> = []
+    const sizes: Array<number> = []
+    let chars = 0
+    let end: Cause.Cause<unknown> | undefined
+    let reader: (() => void) | undefined
+    let runner: (() => void) | undefined
+    const wakeReader = () => { const r = reader; reader = undefined; r?.() }
+    const wakeRunner = () => { const r = runner; runner = undefined; r?.() }
+    const run = Effect.gen(function* () {
+      while (true) {
+        const got = yield* Effect.exit(pull)
+        if (Exit.isFailure(got)) { end = got.cause; wakeReader(); return }
+        const size = sizeOf(got.value)
+        while (!hasRoom(items.length, chars, 1, size)) yield* Effect.callback<void>((resume) => { runner = () => resume(Effect.void) })
+        items.push(got.value); sizes.push(size); chars += size
+        wakeReader()
+      }
+    })
+    yield* Effect.forkIn(run, scope)
+    const read: Pull.Pull<unknown, unknown, unknown> = Effect.suspend(() => {
+      if (items.length > 0) {
+        const v = items.shift()
+        chars -= sizes.shift() ?? 0
+        wakeRunner()
+        return Effect.succeed(v)
+      }
+      if (end !== undefined) return Effect.failCause(end) as never
+      return Effect.flatMap(Effect.callback<void>((resume) => { reader = () => resume(Effect.void) }), () => read)
+    })
+    return read
+  }))

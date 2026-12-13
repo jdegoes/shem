@@ -7,7 +7,8 @@
  * A real cluster on one SQLite file: this process, and one runner process (`audit4-runner.ts`) that calls an actor's
  * method (`a4slow.go`, answering after 4 s) six times from Effect code. Once the six records are saved, and before any
  * is answered, the child is killed. The calls go on (their actors on this process, or moved here) and end; then, once
- * the child's lease has stayed unchanged for its time to live, every record must be gone, and its lease too. Prints
+ * the child's lease has stayed unchanged for its time to live, and the hold of an ended call's record is over (3 s
+ * here, through the provider's test hook; 15 minutes by default, audit 6), every record must be gone, and its lease too. Prints
  * `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -17,7 +18,8 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { Effect, Exit, Layer, Scope } from "effect"
+import { Context, Effect, Exit, Layer, Scope } from "effect"
+import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { burst, cut, hear, once, recv, sender, slow } from "./audit4-app.js"
 
@@ -42,7 +44,11 @@ const keys = (prefix: string): Array<string> => {
 
 const body = Effect.gen(function* () {
   const scope = yield* Scope.make()
-  yield* Layer.buildWithScope(ShemCluster.host({ actors: [sender, hear, cut, slow], functions: Layer.mergeAll(recv, once, burst), sqlite, runner: { port: base } }) as never, scope)
+  const ctx = yield* Layer.buildWithScope(ShemCluster.host({ actors: [sender, hear, cut, slow], functions: Layer.mergeAll(recv, once, burst), sqlite, runner: { port: base } }) as never, scope)
+  // (a call that ended before its caller was taken as gone keeps its record for a hold, 15 minutes, so a caller that was
+  // only stalled hears the end, audit 6: shortened here to 3 s, through the provider's test hook)
+  const internals = (Context.get(ctx as Context.Context<any>, ShemProvider.ShemProvider as any) as unknown as Record<symbol, { testing: { hold: number } }>)[Symbol.for("shem/internal/system")]!
+  internals.testing.hold = 3_000
   // (the child's six calls, their records saved)
   for (let i = 0; i < 400 && keys("~call/").length < CALLS; i++) yield* Effect.sleep(50)
   assert.equal(keys("~call/").length, CALLS, `the control: the child's ${CALLS} records were never saved (${keys("~call/").length}): ${readFileSync(log, "utf8").slice(-400)}`)

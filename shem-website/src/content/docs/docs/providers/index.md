@@ -111,10 +111,12 @@ what you get.
   gone once it has not renewed its lease for ten seconds, and no runner
   can tell a process gone from one only stalled that long (a GC pause,
   blocking work, `SIGSTOP`, a laptop's sleep). So a process stalled that
-  long has those calls interrupted, as if their callers had gone away:
-  each caller hears interruption, and each invocation is interrupted,
-  unless it had ended first. On memory and SQLite, one process, a stall
-  interrupts nothing.
+  long has those calls still running interrupted, as if their callers
+  had gone away: each caller hears interruption, and each invocation is
+  interrupted. On memory and SQLite, one process, a stall interrupts
+  nothing. A call that had ended before is not affected: its record
+  keeps the end 15 minutes, as Cloudflare keeps an end for a caller
+  away, and a caller that resumes within that hears it.
 - Golem compares agent names in kebab-case, hashes keys that would make
   an agent id over 512 bytes, and pins `effect` to its SDK's version.
 - Cloudflare stores large snapshots and wires in chunks of at most 60,000
@@ -128,6 +130,15 @@ what you get.
   applies it or keeps it to apply; it is lost only if the object's
   storage refuses every write for as long as the runtime keeps the
   Worker's request alive, since there is then nowhere to keep it.
+- Cloudflare keeps the elements an actor or a function call has for a
+  caller over HTTP in the object's storage until the caller
+  acknowledges them, and keeps at most 10,000 elements and 8,000,000
+  characters for one caller (when nothing is held, what comes next is
+  held whole: one longer element, or all of one turn's elements); a
+  call or a turn that would keep more waits for the caller to
+  acknowledge, as a stream on memory waits for its consumer to pull,
+  and a caller away 15 minutes is let go. On memory, an actor's caller
+  is sent every element as it is answered, and no turn waits for it.
 - A Cloudflare Worker builds its `functions` Layer as its module loads,
   so a Layer that fails or names a missing remote function stops the
   Worker from starting, as elsewhere; but a Worker may not wait on I/O
@@ -191,6 +202,13 @@ code before it addresses it, so an agent that hung before tickets 20 and
 answered 503, never sent the call. Nothing yet updates an agent reached
 any other way (another actor's call, a scheduled call, or none at all);
 that is ticket 13's.
+
+What a caller holds unread is bounded on memory, SQLite, Cloudflare
+and Effect Cluster alike, over HTTP too (see
+[What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
+On Golem, an actor's streaming method does not yet wait for its caller:
+its elements are kept for the caller in the call's inbox agent however
+many it has not read.
 
 [t13]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md
 [global-scope]: https://github.com/cloudflare/workerd/blob/db9389200ce743c21176e2f6987a8740657a5bc0/src/workerd/io/io-context.h#L627-L633

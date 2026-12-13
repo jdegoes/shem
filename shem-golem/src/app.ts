@@ -38,7 +38,9 @@ export const desk = Actor.implement(Desk)({
       state: Schema.String,
       calls: { price: Call.one(Price), timer: Call.one(Timer.Sleep) },
       on: {
-        start: ({ argument, request }) => ({ state: argument.item, do: [request.price({ item: argument.item }), request.timer({ millis: 50 })] }),
+        // (the price raced against a timeout of `waitMillis`; a fixed 50 ms timer used to lose to Golem's scheduler, which
+        // ran it a second or two late, and now beats a function worker agent made for the call)
+        start: ({ argument, request }) => ({ state: argument.item, do: [request.price({ item: argument.item }), request.timer({ millis: argument.waitMillis })] }),
         response: {
           price: ({ state, response, succeed }) => [succeed(Exit.isSuccess(response) ? `${state}: ${response.value}` : "no price")],
           timer: ({ succeed }) => [succeed("timed out")]

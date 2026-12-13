@@ -37,7 +37,8 @@ resourceDefaults:
 # Http.handler's routes (POST /shem/<actor>/<key>/<method>), served by the
 # main component's ShemHttp router, so Shem's Http.provider reaches them;
 # and DeployProbe (POST /deploy-probe/ping, src/deploy-probe.ts), a test
-# agent with no Shem code that scripts/deploy-check.mjs times beside them.
+# agent whose method runs no Shem code (its creation loads this component's
+# module, Shem's included), which scripts/deploy-check.mjs times beside them.
 httpApi:
   deployments:
     local:
@@ -83,6 +84,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemDesk:
     initialCard:
@@ -99,6 +101,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemFront:
     initialCard:
@@ -113,6 +116,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemAlarm:
     initialCard:
@@ -126,6 +130,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemTicker:
     initialCard:
@@ -143,6 +148,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemMeter:
     initialCard:
@@ -159,6 +165,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemShouter:
     initialCard:
@@ -175,6 +182,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemHarness:
     initialCard:
@@ -196,6 +204,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemScribe:
     initialCard:
@@ -217,6 +226,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemWorkspace:
     initialCard:
@@ -233,6 +243,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemRacer:
     initialCard:
@@ -246,6 +257,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPairtwo:
     initialCard:
@@ -259,6 +271,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPworker:
     initialCard:
@@ -274,6 +287,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPmaker:
     initialCard:
@@ -288,6 +302,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPcrash:
     initialCard:
@@ -302,6 +317,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPtrio:
     initialCard:
@@ -315,6 +331,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemAlarmrun:
     initialCard:
@@ -328,6 +345,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemXorder:
     initialCard:
@@ -341,6 +359,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemSelfy:
     initialCard:
@@ -354,6 +373,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemSpin:
     initialCard:
@@ -367,6 +387,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemVoidarg:
     initialCard:
@@ -380,6 +401,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemTarget83:
     initialCard:
@@ -394,6 +416,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemCaller83:
     initialCard:
@@ -408,6 +431,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemGate:
     initialCard:
@@ -424,6 +448,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemKeyer:
     initialCard:
@@ -440,6 +465,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemHangs:
     initialCard:
@@ -457,6 +483,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemSlow:
     initialCard:
@@ -474,6 +501,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemEchoer:
     initialCard:
@@ -491,6 +519,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemWhom:
     initialCard:
@@ -511,6 +540,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemLater:
     initialCard:
@@ -527,6 +557,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemHrcounter:
     initialCard:
@@ -544,6 +575,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemApiuser:
     initialCard:
@@ -560,6 +592,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemMarker:
     initialCard:
@@ -576,6 +609,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemPacer:
     initialCard:
@@ -596,6 +630,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemRelay:
     initialCard:
@@ -610,6 +645,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-other/ShemOtherWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-other/ShemOtherSettler(*)) @ ?agent : invoke : settle"
   ShemPoker:
     initialCard:
@@ -624,6 +660,7 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-other/ShemOtherWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-other/ShemOtherSettler(*)) @ ?agent : invoke : settle"
   ShemOtick:
     initialCard:
@@ -641,4 +678,5 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-other/ShemOtherWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-other/ShemOtherSettler(*)) @ ?agent : invoke : settle"

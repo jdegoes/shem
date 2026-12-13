@@ -12,7 +12,8 @@
  * if it calls functions, the inboxes' push and pushCall only if it streams, their
  * finish and finishCall (a router's call's end goes to its inbox, its own or a
  * pool inbox's), the reaper (`reap`: an agent that
- * holds no actor has itself deleted, ticket 24) and the settler (`settle`: an
+ * holds no actor has itself deleted, ticket 24), the waker (`wake`: it brings
+ * a timer's wake-up when it is due) and the settler (`settle`: an
  * earlier revision's router awaits its promise, which a settler completes). Helper
  * agents keep the default card. Pure: no Golem SDK, so it runs at build
  * time. A handler's trigger (`trigger.<call>`) names a declared call, so it is
@@ -68,6 +69,9 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       ...app.flatMap((k) => ["finish", "finishCall"].map((v) => agent(k.component, `${prefix(k)}Inbox`, v))),
       // (an agent that holds no actor, a created id never created, has itself deleted, ticket 24)
       agent(c.component, `${prefix(c)}Reaper`, "reap"),
+      // (a timer's wake-up is brought by a waker that sleeps until it is due, as Golem's scheduler runs a scheduled one
+      // up to 2 s late or more; and an agent cannot call itself)
+      agent(c.component, `${prefix(c)}Waker`, "wake"),
       // (a router of an earlier revision awaits its promise: a settler, a durable helper, completes it, ticket 26)
       agent(c.component, `${prefix(c)}Settler`, "settle")
     ]

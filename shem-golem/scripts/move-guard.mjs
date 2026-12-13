@@ -14,8 +14,10 @@
 //   move-guard-old-router-reads-new: the earlier deployment current when the router is made, the newer one when it
 //     looks; its actor, of the other component, on the earlier revision, must not be moved (the case of a router that
 //     read the other component's deployment in the switch window).
-// Each request must still be answered (200, its answer), its actor served where it is. The environment is left on the
-// newer deployment.
+// Each request must still be answered (200, its answer), its actor served where it is. Each case is checked to have
+// been made, from the router's trace: the router ran on the revision the case names, received the request before the
+// switch, and looked at its actor and read the deployment only after it (its body streamed across the switch). The
+// environment is left on the newer deployment.
 //   node scripts/move-guard.mjs <run>
 // SHEM_GOLEM_HTTP, SHEM_GOLEM_API_URL, SHEM_GOLEM_API_TOKEN and SHEM_GOLEM_DEPLOY_ARGS point it at another server.
 import { execFileSync } from "node:child_process"
@@ -53,19 +55,36 @@ const revisionOf = async (componentId, agent) => {
   const r = await fetch(`${api}/v1/components/${componentId}/workers/${encodeURIComponent(agent)}`, { headers: auth, signal: AbortSignal.timeout(10_000) })
   return r.status === 200 ? (await r.json()).componentRevision : `status ${r.status}`
 }
-/** A request whose body comes in two parts, `gap` ms apart; `between` runs in the gap. */
+/** A request whose body comes in two parts, `gap` ms apart; `between` runs in the gap. Its answer, when the switch in
+ *  the gap was made (`switched`, this clock), and the router's trace (SHEM_GOLEM_TRACE=1 in golem.yaml): when the
+ *  router received the request (`t0`, the server's clock, this machine's) and its steps, ms from then. */
 const slowly = async (path, body, between, gap = 2000) => {
   const bytes = new TextEncoder().encode(body)
-  let sent = false
+  let sent = false, switched
   const stream = new ReadableStream({
     async pull(c) {
       if (!sent) { sent = true; c.enqueue(bytes.slice(0, 1)); return }
-      await sleep(gap / 2); await between(); await sleep(gap / 2)
+      await sleep(gap / 2); await between(); switched = Date.now(); await sleep(gap / 2)
       c.enqueue(bytes.slice(1)); c.close()
     }
   })
   const r = await fetch(`${http}/shem/${path}`, { method: "POST", body: stream, duplex: "half", signal: AbortSignal.timeout(60_000) })
-  return { status: r.status, text: await r.text() }
+  const trace = r.headers.get("x-shem-trace")
+  return { status: r.status, text: await r.text(), switched, t0: Number(r.headers.get("x-shem-trace-t0")), trace: trace === null ? undefined : JSON.parse(trace) }
+}
+/** That the router of `got` ran on revision `router` (its trace's "actor-metadata rev <a> router rev <r>"), received
+ *  its request before the switch, and looked at its actor and read the deployment only after it (so its body streamed
+ *  across the switch): why not, or `undefined`. */
+const placed = (got, router) => {
+  if (got.trace === undefined) return `no x-shem-trace header (is SHEM_GOLEM_TRACE "1" in golem.yaml?)`
+  const step = (prefix) => got.trace.find(([s]) => s.startsWith(prefix))
+  const meta = step("actor-metadata rev "), read = step("deployment-read: end")
+  const rev = /router rev (\d+)/.exec(meta?.[0] ?? "")?.[1]
+  if (rev !== String(router)) return `its router ran on revision ${rev}, not ${router} (${meta?.[0]})`
+  if (!(got.t0 < got.switched)) return `its router received it ${got.t0 - got.switched} ms after the switch, not before`
+  if (!(got.t0 + meta[1] > got.switched)) return `its router looked at its actor ${got.switched - got.t0 - meta[1]} ms before the switch: its body did not stream across it`
+  if (read === undefined || !(got.t0 + read[1] > got.switched)) return `its router read no deployment after the switch (${read?.[0]})`
+  return undefined
 }
 const answer = async (path, body) => { const r = await fetch(`${http}/shem/${path}`, { method: "POST", body, signal: AbortSignal.timeout(60_000) }); return { status: r.status, text: await r.text() } }
 
@@ -90,6 +109,8 @@ try {
     const got = await slowly(a.path, a.body, () => switchTo(earlier))
     const after = await revisionOf(main.componentId, a.agent)
     if (got.status !== 200 || !a.ok(got.text)) throw new Error(`the request answered ${got.status} ${got.text.slice(0, 200)}`)
+    const off = placed(got, rn[main.componentId])
+    if (off !== undefined) throw new Error(`the case was not made: ${off}`)
     if (before !== re[main.componentId] || after !== before) throw new Error(`the actor was on revision ${before} (the earlier deployment's ${re[main.componentId]}) and is on ${after} after a router of revision ${rn[main.componentId]} served it while deployment ${earlier} was current`)
   })
   await check("move-guard-old-router-reads-new", async () => {
@@ -101,6 +122,8 @@ try {
     const got = await slowly(o.path, o.body, () => switchTo(newer))
     const after = await revisionOf(other.componentId, o.agent)
     if (got.status !== 200 || !o.ok(got.text)) throw new Error(`the request answered ${got.status} ${got.text.slice(0, 200)}`)
+    const off = placed(got, re[main.componentId])
+    if (off !== undefined) throw new Error(`the case was not made: ${off}`)
     if (before !== re[other.componentId] || after !== before) throw new Error(`the actor was on revision ${before} (the earlier deployment's ${re[other.componentId]}) and is on ${after} after a router of deployment ${earlier} read deployment ${newer} as current`)
   })
 } finally {

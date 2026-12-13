@@ -37,21 +37,21 @@
 // - callee: `ordback.ask` makes `ordcallee.back` send its caller triggered requests, requests and elements in the
 //   turns its plan lists, then a reply or a failure; the caller's log must hold each of those once;
 // - restart (properties-restarts.mjs, or SHEM_GOLEM_ORDERING_PART=restart): the same two, with the sender, the
-//   receiver, the callee or the caller agent crashed or interrupted and resumed mid-run, in one of its turns; then a
-//   send may apply more than once (decision 286), never not at all (duplicates are printed as `# note`). Golem ignores
-//   a crash or an interrupt of an agent with no invocation running ("Attempted interrupting worker which is idle", in
-//   its log; nothing in the oplog), so each restart is made only once the agent is seen running a turn, through the
-//   REST API (`interrupt`, with `recovery-immediately` for a crash), and is proven to have landed: an interrupt by an
-//   `Interrupted` entry in the agent's oplog from then on, a crash by the server's restart count (its /metrics:
-//   `golem_agent_resource_release_seconds_count{cause="restart",...}`) rising within 5 s (the restarts of all cases
-//   are made one at a time, so each rise is one case's). One that does not land (its turn ended first) is made again
-//   at the agent's next turn, until the case's work is done; a case whose restart never landed fails (run again, as
-//   every failing case is).
+//   receiver, the callee or the caller agent losing its instance mid-run, in one of its turns, and recovered from its
+//   oplog: a "crash" (interrupted and resumed at once) or an "interrupt" (resumed 0.2 s to 1 s later); then a send may
+//   apply more than once (decision 286), never not at all (duplicates are printed as `# note`). Golem ignores an
+//   interrupt of an agent with no invocation running ("Attempted interrupting worker which is idle", in its log;
+//   nothing in the oplog), so each restart is made only once the agent is seen running a turn, through the REST API
+//   (`interrupt`), and is proven to have landed on that agent by an `Interrupted` entry in its own oplog from then on.
+//   Golem's simulated crash (`recovery-immediately`) is not used: nothing on the agent shows that one landed (its oplog
+//   and metadata are the same with and without one), and the server's restart count it was proven by before is the
+//   whole server's, not the agent's (the fifth audit). One that does not land (its turn ended first) is made again at
+//   the agent's next turn, until the case's work is done; a case whose restart never landed fails.
 //
 // Generation (decision 289): each part's dimensions list their shapes; rows cover every pair of shapes of every two
 // dimensions (greedy pairwise, as shapes.ts), randomness only picks a representative (a tail of further sends, the
-// restart's delay); coverage is printed per shape and a shape never generated fails the file. A failing case is run
-// again (fresh keys) and reported only if it fails again; both runs are printed.
+// restart's delay); coverage is printed per shape and a shape never generated fails the file. A failing case fails:
+// it is not run again (before, one that held on a second run passed).
 //
 // Environment: SHEM_GOLEM_ORDERING_APP (the copy's golem.yaml, required), SHEM_GOLEM_ORDERING_PART (main, callee,
 // restart; comma-separated; default main,callee), SHEM_GOLEM_ORDERING_PARALLEL (cases at once, default 4),
@@ -141,11 +141,6 @@ const workers = async (agent, rest = "", o = {}) => {
   return await fetch(`${api}/v1/components/${componentId}/workers/${encodeURIComponent(agent)}${rest}`, { ...o, headers: auth, signal: AbortSignal.timeout(10_000) })
 }
 const statusOf = async (agent) => { const m = await workers(agent).catch(() => undefined); return m?.status === 200 ? (await m.json()).status : undefined }
-/** The server's restart count (agents stopped to be restarted: a crash that landed). */
-const restartCount = async () => {
-  const m = await (await fetch(`${api}/metrics`, { signal: AbortSignal.timeout(10_000) })).text()
-  return Number(/^golem_agent_resource_release_seconds_count\{cause="restart",origin="accepted_stop",outcome="released",stage="primary_execution_stopped"\} (\d+)/m.exec(m)?.[1] ?? 0)
-}
 /** Whether the agent's oplog holds an `Interrupted` entry at or after `since` (this machine's clock, the server's). */
 const interruptedSince = async (agent, since) => {
   for (let from = 1; ;) {
@@ -157,7 +152,7 @@ const interruptedSince = async (agent, since) => {
     from = j.next.nextOplogIndex
   }
 }
-// (restarts are made one at a time, across the cases running at once: a rise in the server's count is then this one's)
+// (restarts are made one at a time, across the cases running at once)
 let lane = Promise.resolve()
 const oneAtATime = (f) => { const p = lane.then(f); lane = p.catch(() => {}); return p }
 /** Crash or interrupt-and-resume one agent in one of its turns (see the top): it is watched (every 20 ms) until it
@@ -171,23 +166,19 @@ const restart = async (how, receiver, sender, done) => {
   for (let attempts = 0; !done();) {
     if ((await statusOf(id)) !== "Running") { await sleep(20); continue }
     const got = await oneAtATime(async () => {
-      const before = crash ? await restartCount() : 0
       const at = Date.now()
-      const res = await workers(id, `/interrupt${crash ? "?recovery-immediately=true" : ""}`, { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
+      const res = await workers(id, "/interrupt", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
       const said = res.status === 200 ? "ok" : `${res.status} ${(await res.text()).slice(0, 200)}`
       attempts++
-      if (crash) {
-        for (const until = Date.now() + 5000; Date.now() < until; await sleep(100)) if ((await restartCount()) > before) return { at, said }
-        return { said }
-      }
       const landed = await interruptedSince(id, at - 50)
-      await sleep(200 + Math.floor(r() * 800))
+      // (a crash: resumed at once; an interrupt: after a pause)
+      if (!crash) await sleep(200 + Math.floor(r() * 800))
       const back = await workers(id, "/resume", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
       const resumed = back.status === 200 ? "resumed" : `resume ${back.status} ${(await back.text()).slice(0, 160)}`
       return landed ? { at, said: `${said}, ${resumed}` } : { said: `${said}, ${resumed}` }
     })
     if (got.at !== undefined) {
-      lines.push(`${crash ? "crash" : "interrupt"} ${id} landed on attempt ${attempts} (${crash ? "the server's restart count rose" : "an Interrupted oplog entry"}): ${got.said}`)
+      lines.push(`${crash ? "crash" : "interrupt"} ${id} landed on attempt ${attempts} (an Interrupted entry in its oplog): ${got.said}`)
       return { lines, landed: got.at }
     }
     lines.push(`${crash ? "crash" : "interrupt"} ${id} attempt ${attempts} did not land (${got.said})`)
@@ -335,7 +326,7 @@ const showBackRun = (x) => `run ${x.rid}: ask answered ${x.ask}\n      restart: 
 
 // ---------------------------------------------------------------- the passes
 
-/** Runs `rows` `parallel` at a time; each case checked, a failing one run again; prints ok / not ok. */
+/** Runs `rows` `parallel` at a time; each case checked once; prints ok / not ok. */
 const pass = async (name, coverage, rows, toCase, runCase, judgeRun, showCase, showRun, dupsOf) => {
   const cs = rows.map((row) => { coverage.saw(row); return toCase(row) })
   const fails = [], notes = []
@@ -349,10 +340,8 @@ const pass = async (name, coverage, rows, toCase, runCase, judgeRun, showCase, s
       if (d.length > 0) notes.push(`${showCase(c).split("\n")[0]}: applied again ${show(d)}`)
       const why = judgeRun(c, x)
       if (why === undefined) continue
-      const y = await runCase(c)
-      const again = judgeRun(c, y)
-      if (again === undefined) { notes.push(`${showCase(c).split("\n")[0]}: failed once (${why}), held on a second run`); continue }
-      fails.push(`${showCase(c)}\n    why: ${why}\n    ${showRun(x)}\n    again: ${again}\n    ${showRun(y)}`)
+      // (a failing case fails: it is not run again, and so never passed by a second run that held)
+      fails.push(`${showCase(c)}\n    why: ${why}\n    ${showRun(x)}`)
     }
   }
   await Promise.all(Array.from({ length: parallel }, worker))

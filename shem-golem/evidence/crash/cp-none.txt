@@ -1,0 +1,251 @@
+{
+ "worker": "ShemFunction(\"ft-f3a39926-ee12-5b04-6aec-ba7a3539844c\")",
+ "at": "2026-12-12T13:28:31.774Z",
+ "how": "none",
+ "restarts": [
+  14,
+  14
+ ],
+ "before": {
+  "status": "Running",
+  "fp": "01a26a70-d5d5-7f61-a17c-606b8e2f5293",
+  "retry": 0,
+  "last": 68,
+  "mem": 43319296,
+  "lastError": null,
+  "skipped": [],
+  "deleted": [],
+  "exported": []
+ },
+ "after": {
+  "status": "Running",
+  "fp": "01a26a70-d5d5-7f61-a17c-606b8e2f5293",
+  "retry": 0,
+  "last": 122,
+  "mem": 43319296,
+  "lastError": null,
+  "skipped": [],
+  "deleted": [],
+  "exported": []
+ },
+ "end": {
+  "status": "Idle",
+  "fp": "01a26a70-d5d5-7f61-a17c-606b8e2f5293",
+  "retry": 0,
+  "last": 209,
+  "mem": 43319296,
+  "lastError": null,
+  "skipped": [],
+  "deleted": [],
+  "exported": []
+ }
+}
+1 13:28:29.397 Create 
+2 13:28:29.410 PendingAgentInvocation 
+3 13:28:31.619 PendingAgentInvocation 
+4 13:28:31.632 AgentInvocationStarted 
+5 13:28:31.633 Start random::get_random_u64
+6 13:28:31.633 End 
+7 13:28:31.633 Start random::get_random_u64
+8 13:28:31.633 End 
+9 13:28:31.634 Start random::get_random_u64
+10 13:28:31.634 End 
+11 13:28:31.634 Start random::get_random_u64
+12 13:28:31.634 End 
+13 13:28:31.634 Start random::get_random_u64
+14 13:28:31.634 End 
+15 13:28:31.634 Start random::get_random_u64
+16 13:28:31.634 End 
+17 13:28:31.634 Start random::get_random_u64
+18 13:28:31.634 End 
+19 13:28:31.634 Start random::get_random_u64
+20 13:28:31.634 End 
+21 13:28:31.634 Start wall_clock::now
+22 13:28:31.634 End 
+23 13:28:31.634 Start clocks::monotonic-clock::now
+24 13:28:31.634 End 
+25 13:28:31.634 Start cli::environment::get-environment
+26 13:28:31.634 End 
+27 13:28:31.637 AgentInvocationFinished 
+28 13:28:31.640 AgentInvocationStarted 
+29 13:28:31.655 Start clocks::monotonic-clock::wait-for
+30 13:28:31.655 Start clocks::monotonic-clock::now
+31 13:28:31.655 End 
+32 13:28:31.656 End 
+33 13:28:31.657 CompletionDelivered 
+34 13:28:31.657 Start clocks::monotonic-clock::now
+35 13:28:31.657 End 
+36 13:28:31.657 Start wall_clock::now
+37 13:28:31.657 End 
+38 13:28:31.657 Start golem::api::context::start-span
+39 13:28:31.657 End 
+40 13:28:31.660 Start cli::environment::get-environment
+41 13:28:31.660 End 
+42 13:28:31.660 Start golem::agent::get_agent_type
+43 13:28:31.660 End 
+44 13:28:31.660 Start golem::rpc::wasm-rpc::new
+45 13:28:31.660 End 
+46 13:28:31.661 Start golem::rpc::wasm-rpc::activate
+47 13:28:31.661 End 
+48 13:28:31.661 Start golem::rpc::wasm-rpc::invoke_and_await
+49 13:28:31.662 Start clocks::monotonic-clock::wait-for
+50 13:28:31.662 Start clocks::monotonic-clock::now
+51 13:28:31.662 End 
+52 13:28:31.664 End 
+53 13:28:31.664 CompletionDelivered 
+54 13:28:31.664 Start clocks::monotonic-clock::wait-for
+55 13:28:31.664 Start clocks::monotonic-clock::now
+56 13:28:31.664 End 
+57 13:28:31.714 End 
+58 13:28:31.714 CompletionDelivered 
+59 13:28:31.718 Start cli::environment::get-environment
+60 13:28:31.718 End 
+61 13:28:31.718 Start golem::agent::get_agent_type
+62 13:28:31.718 End 
+63 13:28:31.718 Start golem::rpc::wasm-rpc::new
+64 13:28:31.718 End 
+65 13:28:31.719 Start golem::rpc::wasm-rpc::activate
+66 13:28:31.740 End 
+67 13:28:31.740 Start golem::rpc::wasm-rpc::invoke_and_await
+68 13:28:31.749 End 
+69 13:28:31.750 CompletionDelivered 
+70 13:28:31.750 Start golem::rpc::wasm-rpc::drop
+71 13:28:31.750 End 
+72 13:28:31.750 Start clocks::monotonic-clock::wait-for
+73 13:28:31.750 Start clocks::monotonic-clock::now
+74 13:28:31.750 End 
+75 13:28:31.852 End 
+76 13:28:31.852 CompletionDelivered 
+77 13:28:31.853 Start cli::environment::get-environment
+78 13:28:31.853 End 
+79 13:28:31.853 Start golem::agent::get_agent_type
+80 13:28:31.853 End 
+81 13:28:31.853 Start golem::rpc::wasm-rpc::new
+82 13:28:31.853 End 
+83 13:28:31.854 Start golem::rpc::wasm-rpc::activate
+84 13:28:31.854 End 
+85 13:28:31.854 Start golem::rpc::wasm-rpc::invoke_and_await
+86 13:28:31.857 End 
+87 13:28:31.857 CompletionDelivered 
+88 13:28:31.857 Start golem::rpc::wasm-rpc::drop
+89 13:28:31.857 End 
+90 13:28:31.858 Start clocks::monotonic-clock::wait-for
+91 13:28:31.858 Start clocks::monotonic-clock::now
+92 13:28:31.858 End 
+93 13:28:32.061 End 
+94 13:28:32.061 CompletionDelivered 
+95 13:28:32.061 Start cli::environment::get-environment
+96 13:28:32.061 End 
+97 13:28:32.061 Start golem::agent::get_agent_type
+98 13:28:32.061 End 
+99 13:28:32.062 Start golem::rpc::wasm-rpc::new
+100 13:28:32.062 End 
+101 13:28:32.063 Start golem::rpc::wasm-rpc::activate
+102 13:28:32.063 End 
+103 13:28:32.063 Start golem::rpc::wasm-rpc::invoke_and_await
+104 13:28:32.066 End 
+105 13:28:32.066 CompletionDelivered 
+106 13:28:32.066 Start golem::rpc::wasm-rpc::drop
+107 13:28:32.066 End 
+108 13:28:32.066 Start clocks::monotonic-clock::wait-for
+109 13:28:32.066 Start clocks::monotonic-clock::now
+110 13:28:32.066 End 
+111 13:28:32.470 End 
+112 13:28:32.470 CompletionDelivered 
+113 13:28:32.471 Start cli::environment::get-environment
+114 13:28:32.471 End 
+115 13:28:32.471 Start golem::agent::get_agent_type
+116 13:28:32.471 End 
+117 13:28:32.471 Start golem::rpc::wasm-rpc::new
+118 13:28:32.471 End 
+119 13:28:32.473 Start golem::rpc::wasm-rpc::activate
+120 13:28:32.473 End 
+121 13:28:32.473 Start golem::rpc::wasm-rpc::invoke_and_await
+122 13:28:32.479 End 
+123 13:28:32.479 CompletionDelivered 
+124 13:28:32.480 Start golem::rpc::wasm-rpc::drop
+125 13:28:32.480 End 
+126 13:28:32.480 Start clocks::monotonic-clock::wait-for
+127 13:28:32.480 Start clocks::monotonic-clock::now
+128 13:28:32.480 End 
+129 13:28:33.287 End 
+130 13:28:33.287 CompletionDelivered 
+131 13:28:33.288 Start cli::environment::get-environment
+132 13:28:33.288 End 
+133 13:28:33.288 Start golem::agent::get_agent_type
+134 13:28:33.288 End 
+135 13:28:33.288 Start golem::rpc::wasm-rpc::new
+136 13:28:33.288 End 
+137 13:28:33.291 Start golem::rpc::wasm-rpc::activate
+138 13:28:33.292 End 
+139 13:28:33.293 Start golem::rpc::wasm-rpc::invoke_and_await
+140 13:28:33.298 End 
+141 13:28:33.298 CompletionDelivered 
+142 13:28:33.299 Start golem::rpc::wasm-rpc::drop
+143 13:28:33.299 End 
+144 13:28:33.299 Start clocks::monotonic-clock::wait-for
+145 13:28:33.299 Start clocks::monotonic-clock::now
+146 13:28:33.299 End 
+147 13:28:34.300 End 
+148 13:28:34.300 CompletionDelivered 
+149 13:28:34.300 Start cli::environment::get-environment
+150 13:28:34.300 End 
+151 13:28:34.300 Start golem::agent::get_agent_type
+152 13:28:34.301 End 
+153 13:28:34.301 Start golem::rpc::wasm-rpc::new
+154 13:28:34.301 End 
+155 13:28:34.301 Start golem::rpc::wasm-rpc::activate
+156 13:28:34.301 End 
+157 13:28:34.301 Start golem::rpc::wasm-rpc::invoke_and_await
+158 13:28:34.303 End 
+159 13:28:34.303 CompletionDelivered 
+160 13:28:34.304 Start golem::rpc::wasm-rpc::drop
+161 13:28:34.304 End 
+162 13:28:34.304 Start clocks::monotonic-clock::wait-for
+163 13:28:34.304 Start clocks::monotonic-clock::now
+164 13:28:34.304 End 
+165 13:28:35.304 End 
+166 13:28:35.304 CompletionDelivered 
+167 13:28:35.304 Start cli::environment::get-environment
+168 13:28:35.304 End 
+169 13:28:35.304 Start golem::agent::get_agent_type
+170 13:28:35.304 End 
+171 13:28:35.305 Start golem::rpc::wasm-rpc::new
+172 13:28:35.305 End 
+173 13:28:35.305 Start golem::rpc::wasm-rpc::activate
+174 13:28:35.305 End 
+175 13:28:35.305 Start golem::rpc::wasm-rpc::invoke_and_await
+176 13:28:35.307 End 
+177 13:28:35.307 CompletionDelivered 
+178 13:28:35.308 Start golem::rpc::wasm-rpc::drop
+179 13:28:35.308 End 
+180 13:28:35.308 Start clocks::monotonic-clock::wait-for
+181 13:28:35.308 Start clocks::monotonic-clock::now
+182 13:28:35.308 End 
+183 13:28:35.665 End 
+184 13:28:35.666 CompletionDelivered 
+185 13:28:35.666 Start golem::rpc::wasm-rpc::invoke_and_await
+186 13:28:35.668 End 
+187 13:28:35.668 CompletionDelivered 
+188 13:28:35.669 Start golem::rpc::wasm-rpc::drop
+189 13:28:35.669 End 
+190 13:28:35.669 Start clocks::monotonic-clock::now
+191 13:28:35.669 End 
+192 13:28:35.669 Start wall_clock::now
+193 13:28:35.669 End 
+194 13:28:35.669 Start golem::api::context::span::finish
+195 13:28:35.669 End 
+196 13:28:35.674 Start cli::environment::get-environment
+197 13:28:35.674 End 
+198 13:28:35.674 Start golem::agent::get_agent_type
+199 13:28:35.674 End 
+200 13:28:35.674 Start golem::rpc::wasm-rpc::new
+201 13:28:35.674 End 
+202 13:28:35.674 Start wall_clock::now
+203 13:28:35.674 End 
+204 13:28:35.674 Start golem::rpc::wasm-rpc::schedule_invocation
+205 13:28:35.674 End 
+206 13:28:35.675 Start golem::rpc::wasm-rpc::drop
+207 13:28:35.675 End 
+208 13:28:35.676 Cancelled 
+209 13:28:35.676 AgentInvocationFinished run

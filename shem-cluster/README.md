@@ -224,7 +224,17 @@ saved (in process), and one killed with its calls waiting
 before its `Run` (`audit4-orphan.ts`). `test/audit5-stall.ts` holds
 the fifth audit's: a caller process stopped (`SIGSTOP`) past its lease
 and resumed hears interruption, its invocation interrupted too, never
-run to its end, and nothing of the call kept. A call in those
+run to its end, and nothing of the call kept. `test/audit6-stall.ts`
+holds the sixth audit's: a caller process stopped past its lease after
+its call ended (a function the test lets answer once the caller's
+waiting poll has been answered, so no poll carries the end to it) hears
+the end when it resumes, not interruption, and the record is collected
+once it has; one killed instead leaves the record, end and all, kept
+until the hold is over, then collected. Tests shorten the hold, and how
+long a poll waits for news, through the provider's internal test hook
+(`testing`, under `Symbol.for("shem/internal/system")`, not API):
+`test/audit4-killed.ts` sets a 3 s hold, and `test/audit4.ts` a 2 s
+one for its caller whose `Done` never arrives. A call in those
 three-runner checks that has not ended within 45 s prints its state
 (`test/ticket27-diagnose.ts`: its messages and replies, run marks, the
 shard's holder, the runners' logs).
@@ -247,6 +257,53 @@ HTTP, and removes everything after. It checks:
 - a restart of every runner (`SIGTERM`, then all three again): actor
   state survives, and timers pending across the restart fire exactly
   once.
+
+## What a caller holds
+
+A streaming call's caller holds at most 10,000 unread elements or
+8,000,000 characters of their JSON (`shem/internal/bounds.ts`), as on
+memory, SQLite and Cloudflare. A function called through this provider
+(`call`) runs ahead of its caller within the bound (`runAhead`). An
+actor's streaming method waits for its caller:
+
+- the caller (its `awaitEnd`) saves how many elements it has read, and
+  their characters, under `~read/<handle>` in the shared store as it
+  takes each;
+- an actor's entity counts what each turn answers a caller from Effect
+  code. A turn that would leave a caller holding more is not applied:
+  the actor is restored from a snapshot taken before it, and the message
+  waits, parked in the actor's snapshot by its handle, with the later
+  messages of its invocation behind it. The actor's other messages go
+  on. An interruption skips the queue;
+- a parked message is marked under `~roomwait/<handle>` with what the
+  caller had been sent and what the turn needs. The caller, once its
+  reads make room, sends the entity a persisted `Room` message (one per
+  mark, by its token), and the entity tries its waiting messages again,
+  in order; any message it handles tries them too;
+- a caller that goes away holds nothing: its interruption skips the
+  queue, and its record, marked left, saves a read mark that has room
+  for anything and wakes the actor.
+
+A caller is let go when the provider takes it as gone: at once when it
+interrupts or closes its Channel, or when its runner's lease lapses
+(10 s), since its call is then fenced and no read can come after it.
+
+A runner's HTTP port (`http` in `host`) writes each answer's chunk only
+once the socket has drained, and `Http.handler` takes an element from
+the call only as its body is read, so an HTTP client that does not read
+holds the actor back too.
+
+`test/held-bound.ts` makes the checks `code/shem/test/held-bound.ts`
+makes on memory and SQLite: a function run waiting once its caller holds
+10,000 and interrupted once its caller goes away (HB-C1, HB-C2); an
+actor's turn waiting at 10,000 elements while other messages go on and
+applied once the caller reads, a whole turn and a single element
+admitted where nothing is held, the 8,000,000-character bound, and a
+caller that goes away letting the actor go at once (HB-C3 to HB-C6, each
+of which timed out before). `test/held-bound-http.ts` (HB-CH1): a client
+of the HTTP port that does not read holds an actor's turn back, and
+lets it go on as it reads; it failed while the port wrote each chunk at
+once.
 
 ## Limits
 
@@ -295,12 +352,13 @@ HTTP, and removes everything after. It checks:
   them (`retention`, an hour by default, long past any redelivery).
 - What finished is collected: a call's record once its caller has the end
   or interrupts the call (or its provider stopped, once the end comes,
-  or then if it had come; or its process was taken as gone, below, at
-  once), a function call's kept input, run count and tombstone once
-  its `Run` is answered, a creation mark once the actor is saved,
-  processed messages after `retention`. A call from Effect code opens its
-  record with a persisted `Open`, which hands over the invocation and
-  then what the caller sends, in order, and watches the caller's lease
+  or then if it had come; or its process was taken as gone, below: at
+  once if the call still ran, else after a hold), a function call's
+  kept input, run count and tombstone once its `Run` is answered, a
+  creation mark once the actor is saved, processed messages after
+  `retention`. A call from Effect code opens its record with a
+  persisted `Open`, which hands over the invocation and then what the
+  caller sends, in order, and watches the caller's lease
   (`~owner/`): a process writes it with its first call, renews it every
   second while it has calls waiting, and removes it when it has none or
   stops. A caller whose word never reached its record (a stop that cut
@@ -309,14 +367,23 @@ HTTP, and removes everything after. It checks:
   caller's memory only, so a process killed left its records for good;
   the fourth audit). No runner can tell a process gone from one only
   stalled that long (a GC pause, blocking work, `SIGSTOP`, a laptop's
-  sleep), so the record fences the call, as if its caller had gone away:
-  the invocation is interrupted, unless its end had come, and the record
-  collected. A stalled caller that resumes hears interruption, and the
-  invocation was interrupted, or had ended before the interruption
-  reached it, as with any caller interrupted then; it never hears
-  interruption of an invocation that runs on (the fifth audit: the
+  sleep), so the record fences the call. A call still running is treated
+  as if its caller had gone away: the invocation is interrupted and the
+  record collected. A stalled caller that resumes hears interruption,
+  and the invocation was interrupted, or had ended before the
+  interruption reached it, as with any caller interrupted then; it never
+  hears interruption of an invocation that runs on (the fifth audit: the
   record was only marked left, and the invocation ran to its end while
   its caller heard interruption, inviting a retry that ran it twice). A
+  call whose end had come is not interrupted, and its record, end and
+  all, is kept 15 minutes from the fence (`fenced`, saved in the record,
+  so a runner's restart does not start the hold over), as long as
+  Cloudflare keeps an end for a caller away: a stalled caller that
+  resumes within that hears the end, as on memory and SQLite, and then
+  collects the record; one that never resumes leaves it collected once
+  the hold is over (the sixth audit: the record was collected at the
+  fence, and a resumed caller heard interruption of an invocation that
+  had completed, the hazard the fence is there to prevent). A
   process that finds its lease taken writes it no more; its other calls
   are fenced the same way once their records see it gone, and its new
   calls take a new lease. Actors' records stay, and so do a submitted call's records,
