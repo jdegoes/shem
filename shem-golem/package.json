@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
-    "@golemcloud/effect-golem": "2.0.1",
+    "@golemcloud/effect-golem": "2.0.4",
     "effect": "4.0.0",
     "shem": "file:../shem"
   },
