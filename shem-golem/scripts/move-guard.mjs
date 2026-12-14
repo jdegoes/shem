@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process"
 
 const run = process.argv[2] ?? String(Date.now())
-const http = (process.env.SHEM_GOLEM_HTTP ?? "http://localhost:9006").replace(/\/+$/, "")
+const http = (process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")
 const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boolean)
@@ -86,6 +86,29 @@ const placed = (got, router) => {
   if (read === undefined || !(got.t0 + read[1] > got.switched)) return `its router read no deployment after the switch (${read?.[0]})`
   return undefined
 }
+/** `agent`, just made, on `revision` (the earlier deployment's, current when it was made). Golem makes a new agent on
+ *  the revision it takes for its component's current one, and on the main server it once made one on the newer
+ *  deployment's revision 3 s after the switch back to the earlier one (2026-12-13, run 1797204847: its registry looked
+ *  up the component as it made the agent, no update or move of it logged; move-guard-old-router-reads-new then read
+ *  as a move it was not). So the case puts it there with Golem's automatic update when Golem did not, and says so;
+ *  `placedBy` notes that, or why it could not. */
+const notes = []
+const placeOn = async (componentId, agent, revision) => {
+  const made = await revisionOf(componentId, agent)
+  if (made === revision) return made
+  const r = await fetch(`${api}/v1/components/${componentId}/workers/${encodeURIComponent(agent)}/update`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ mode: "automatic", targetRevision: revision }), signal: AbortSignal.timeout(10_000) })
+  if (r.status !== 200) throw new Error(`Golem made the actor on revision ${made}, not ${revision}, and refused its update there: ${r.status} ${(await r.text()).slice(0, 200)}`)
+  for (const until = Date.now() + 30_000; Date.now() < until; await sleep(250)) {
+    const now = await revisionOf(componentId, agent)
+    if (now === revision) { notes.push(`Golem made ${agent} on revision ${made}, put on ${revision} by Golem's update`); return now }
+  }
+  throw new Error(`Golem made the actor on revision ${made}, not ${revision}, and its update there did not land in 30 s`)
+}
+/** That `agent` is not there yet, so that the case makes it. */
+const fresh = async (componentId, agent) => {
+  const r = await revisionOf(componentId, agent)
+  if (r !== "status 404") throw new Error(`its actor ${agent} is there before the case (${typeof r === "number" ? `revision ${r}` : r}): the case would not make it`)
+}
 const answer = async (path, body) => { const r = await fetch(`${http}/shem/${path}`, { method: "POST", body, signal: AbortSignal.timeout(60_000) }); return { status: r.status, text: await r.text() } }
 
 const newer = (await current()).deploymentRevision, earlier = newer - 1
@@ -99,12 +122,15 @@ const otick = (k) => ({ path: `otick/${encodeURIComponent(`arg:{"run":"${k}"}`)}
 
 try {
   await check("move-guard-new-router", async () => {
-    const a = alarm(Number(run) * 10 + 1)
+    // (a key of its own: `run * 10 + 1` was also one of watch-held.mjs's actors, made earlier in the run on an earlier
+    // revision, so that this case's actor was not made here, 2026-12-13)
+    const a = alarm(Number(run) * 1000 + 901)
+    await fresh(main.componentId, a.agent)
     // (the actor made on the earlier revision, while that deployment is current)
     await switchTo(earlier)
     const made = await answer(a.path, a.body)
     if (made.status !== 200 || !a.ok(made.text)) throw new Error(`making the actor: ${made.status} ${made.text}`)
-    const before = await revisionOf(main.componentId, a.agent)
+    const before = await placeOn(main.componentId, a.agent, re[main.componentId])
     await switchTo(newer)
     const got = await slowly(a.path, a.body, () => switchTo(earlier))
     const after = await revisionOf(main.componentId, a.agent)
@@ -115,10 +141,11 @@ try {
   })
   await check("move-guard-old-router-reads-new", async () => {
     const o = otick(`${run}-mg`)
+    await fresh(other.componentId, o.agent)
     await switchTo(earlier)
     const made = await answer(o.path, o.body)
     if (made.status !== 200 || !o.ok(made.text)) throw new Error(`making the actor: ${made.status} ${made.text}`)
-    const before = await revisionOf(other.componentId, o.agent)
+    const before = await placeOn(other.componentId, o.agent, re[other.componentId])
     const got = await slowly(o.path, o.body, () => switchTo(newer))
     const after = await revisionOf(other.componentId, o.agent)
     if (got.status !== 200 || !o.ok(got.text)) throw new Error(`the request answered ${got.status} ${got.text.slice(0, 200)}`)
@@ -129,4 +156,5 @@ try {
 } finally {
   await switchTo(newer)
 }
+for (const n of notes) console.log(`# move-guard: ${n}`)
 process.exit(failed ? 1 : 0)

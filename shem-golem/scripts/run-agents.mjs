@@ -41,10 +41,19 @@ const componentId = (name) => {
 }
 const names = ["shemgolem:effect-main", "shemgolem:effect-other"]
 const ids = new Map(names.map((n) => [n, componentId(n)]))
+try { execFileSync("sqlite3", ["-version"], { stdio: "ignore", timeout: 10_000 }) } catch (e) { fail(`sqlite3 cannot run (${e.message.split("\n")[0]}): the agents cannot be found`) }
+// (a snapshot on a server where this app is not deployed yet, as npm test's fresh one: it has none of this app's
+// agents, which is shown, not assumed: the server has no agent at all)
+if (mode === "snapshot" && [...ids.values()].some((id) => typeof id !== "string")) {
+  const all = agents(() => true)
+  if (all.size > 0) fail(`a component of this app could not be resolved, and the server has ${all.size} agents: its agents cannot be told`)
+  writeFileSync(file, "[]")
+  console.log("# agents before the run: 0 (this app not deployed, the server without agents)")
+  process.exit(0)
+}
 for (const [n, id] of ids) if (typeof id !== "string") fail(`the component ${n} could not be resolved: its agents cannot be found`)
 const components = new Set(ids.values())
-try { execFileSync("sqlite3", ["-version"], { stdio: "ignore", timeout: 10_000 }) } catch (e) { fail(`sqlite3 cannot run (${e.message.split("\n")[0]}): the agents cannot be found`) }
-const agents = () => {
+function agents(ours = (id) => components.has(id.slice(0, id.indexOf(":")))) {
   const ids = new Set()
   if (!existsSync(kv)) fail(`${kv} does not exist: the agents cannot be found (SHEM_GOLEM_DATA: the server's data directory)`)
   for (const f of readdirSync(kv).filter((f) => /^durable-oplog-[0-9a-f]{64}\.db$/.test(f))) {
@@ -64,7 +73,7 @@ const agents = () => {
         fail(`${f} could not be read: ${why}`)
       }
     }
-    for (const id of out.split("\n").filter(Boolean)) if (components.has(id.slice(0, id.indexOf(":")))) ids.add(id)
+    for (const id of out.split("\n").filter(Boolean)) if (ours(id)) ids.add(id)
   }
   return ids
 }
@@ -76,7 +85,7 @@ if (mode === "snapshot") {
   process.exit(0)
 }
 if (!existsSync(file)) fail(`${file} does not exist: no snapshot of the agents before the run`)
-const pooled = (id) => /:Shem[A-Za-z]*Inbox\("pool-2-\d+"\)$/.test(id)
+const pooled = (id) => /:Shem[A-Za-z]*(Inbox|Watcher)\("pool-2-\d+"\)$/.test(id)
 const before = new Set([...JSON.parse(readFileSync(file, "utf8")), ...[...agents()].filter(pooled)])
 const del = async (id) => {
   const c = id.slice(0, id.indexOf(":")), name = id.slice(id.indexOf(":") + 1)

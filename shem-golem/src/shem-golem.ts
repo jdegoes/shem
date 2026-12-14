@@ -218,7 +218,7 @@ const inboxAgent = (typeName: string) => defineAgent({
     pushCall: method({ input: { call: Schema.String, value: Schema.String }, success: Schema.Void, description: "An element of a call this pool inbox collects" }),
     finishCall: method({ input: { call: Schema.String, value: Schema.String }, success: Schema.Void, description: "The end of a call this pool inbox collects" }),
     pollCall: method({
-      input: { call: Schema.String, from: Schema.Number, actor: Schema.String, key: Schema.String, router: Schema.String },
+      input: { call: Schema.String, from: Schema.Number, actor: Schema.String, key: Schema.String, router: Schema.String, sending: Schema.optional(Schema.Boolean) },
       success: Schema.Struct({ elements: Schema.Array(Schema.String), end: Schema.NullOr(Schema.String),
         came: Schema.optional(Schema.Struct({ pushes: Schema.optional(Schema.Array(Schema.Number)), finish: Schema.optional(Schema.Number), polls: Schema.optional(Schema.Number), polled: Schema.optional(Schema.Number) })),
         // (`arm`: no watch on this pool inbox's callers is under way, and the poller is to start one, a reaper's
@@ -229,8 +229,8 @@ const inboxAgent = (typeName: string) => defineAgent({
     closeCall: method({ input: { call: Schema.String }, success: Schema.Void, description: "A call's router's caller has the end" }),
     checkCall: method({ input: { call: Schema.String, collect: Schema.Boolean }, success: Schema.Void, description: "An earlier pool's watch on a call's caller (scheduled): now only drops what is over" }),
     sweep: method({
-      input: { at: Schema.Number, id: Schema.String },
-      success: Schema.Struct({ interrupt: Schema.Array(Schema.Struct({ actor: Schema.String, key: Schema.String, call: Schema.String })), reap: Schema.Array(Schema.String), watching: Schema.Boolean, backstop: Schema.Boolean }),
+      input: { at: Schema.Number, id: Schema.String, gone: Schema.optional(Schema.Array(Schema.String)) },
+      success: Schema.Struct({ interrupt: Schema.Array(Schema.Struct({ actor: Schema.String, key: Schema.String, call: Schema.String })), reap: Schema.Array(Schema.String), watching: Schema.Boolean, backstop: Schema.Boolean, routers: Schema.optional(Schema.Array(Schema.Struct({ call: Schema.String, router: Schema.String, lastPoll: Schema.Number }))) }),
       description: "A pool inbox's watch, for its watcher: drops the calls that are over, marks those whose caller is gone, and answers whose invocations to interrupt and which routers to delete"
     }),
     calls: method({ input: {}, success: Schema.Array(Schema.String), description: "The calls this pool inbox holds, by handle" }),
@@ -247,7 +247,13 @@ const inboxAgent = (typeName: string) => defineAgent({
       success: Schema.Struct({ kept: Schema.NullOr(Kept), elements: Schema.Array(Schema.String), end: Schema.NullOr(Schema.String) }),
       description: "A submitted invocation's record and its elements from an offset, for a router's re-attached caller; each look says it is still there"
     }),
-    leave: method({ input: { router: Schema.String }, success: Schema.Void, description: "A re-attached caller has the end" })
+    leave: method({ input: { router: Schema.String }, success: Schema.Void, description: "A re-attached caller has the end" }),
+    watchers: method({ input: {}, success: Schema.Array(Schema.String), description: "The routers of the re-attached callers this inbox watches" }),
+    release: method({
+      input: { routers: Schema.Array(Schema.String) },
+      success: Schema.NullOr(Schema.Struct({ actor: Schema.String, key: Schema.String })),
+      description: "Re-attached callers whose routers Golem has ended: no longer watched; answers the invocation to interrupt, if any was"
+    })
   }
 })
 /** A submitted invocation's record (an inbox kept for its receipt): its actor and method. */
@@ -266,6 +272,9 @@ interface CallState {
   /** when it is dropped if no router has polled it by then (`CALL_KEPT` after its first element or end came) */
   readonly collectAt?: number
   readonly came?: { readonly pushes: ReadonlyArray<number>; readonly finish?: number; readonly polls: number }
+  /** watched before its invocation is sent: gone only once Golem ends its router, not for want of polls (the send may
+   *  wait seconds on Golem's creation hold), until its first poll after the send */
+  readonly sending?: boolean
 }
 const noCall: CallState = { elements: [], lastPoll: 0, watch: null, armed: false, interrupted: false, closed: false }
 /** An inbox's state: the elements, and the watch on a router's caller (its last poll, the actor to interrupt if it
@@ -306,7 +315,7 @@ const InboxStateSchema = Schema.Struct({
   calls: Schema.optional(Schema.Record(Schema.String, Schema.Struct({
     elements: Schema.Array(Schema.String), end: Schema.optional(Schema.String), lastPoll: Schema.Number, watch: Watch,
     armed: Schema.Boolean, interrupted: Schema.Boolean, closed: Schema.Boolean, collect: Schema.optional(Schema.Boolean),
-    collectAt: Schema.optional(Schema.Number), came: Schema.optional(Came)
+    collectAt: Schema.optional(Schema.Number), came: Schema.optional(Came), sending: Schema.optional(Schema.Boolean)
   }))),
   watchDue: Schema.optional(Schema.Number), lookDue: Schema.optional(Schema.Number), watchId: Schema.optional(Schema.String), backstopDue: Schema.optional(Schema.Number),
   came: Schema.optional(Came),
@@ -344,6 +353,15 @@ const CALL_KEPT = 60_000
  *  replaces, if it runs after all (its reaper held by a deploy, say), sweeps once and stops, and its sweep drops or
  *  interrupts nothing twice. */
 const WATCH_DUE = 2 * CALLER_GRACE
+/** How often a pool inbox's watch looks at its watched calls' routers between two sweeps (`watchCallers`). */
+const ROUTER_LOOK = 100
+/** How often a pool inbox's watch sweeps (`watchCallers`), which is also how soon it learns the routers of calls that
+ *  came since its last sweep: at `CALLER_GRACE / 2` (1.5 s), a call that came just after a sweep had its router ended
+ *  by Golem 1,642 ms before its invocation was interrupted (deploy-check-1797186833680). */
+const ROUTER_SWEEP = 500
+/** How long a watched call's router may go without polling before the watch looks at it (`routersEnded`): a router
+ *  polls at least every `POLL_MAX` and its poll's run, so one that has not for longer may have been ended by Golem. */
+const ROUTER_STALE = 300
 /** How often, while a pool inbox watches a call, a scheduled watch (`poolWatch` on a new phantom, which Golem keeps
  *  through a deploy) is asked for beside the one under way, which sleeps between sweeps in one invocation that a deploy
  *  may end: each sweeps, so a gone caller is found within it of Golem's running it, and one that finds the watch
@@ -405,7 +423,8 @@ type Outbox = Array<{ readonly to: Address; readonly wire: Wire; readonly at?: n
 const PendingTimer = Schema.Struct({ at: Schema.Number, seq: Schema.Number, wire: Schema.String })
 // (`local`: wires the agent sent itself still to deliver, left by an invocation that delivered its share)
 // (`created`: a created id's creation (its `init`) has come, even if its actor could not start: it exists, as on memory)
-const State = Schema.Struct({ key: Schema.String, host: Schema.NullOr(Schema.String), timers: Schema.optional(Schema.Array(PendingTimer)), seq: Schema.optional(Schema.Number), local: Schema.optional(Schema.Array(Schema.String)), created: Schema.optional(Schema.Boolean) })
+// (`wakers`: until when each of the agent's wakers is asked to sleep, by its index: `Waker`)
+const State = Schema.Struct({ key: Schema.String, host: Schema.NullOr(Schema.String), timers: Schema.optional(Schema.Array(PendingTimer)), seq: Schema.optional(Schema.Number), local: Schema.optional(Schema.Array(Schema.String)), created: Schema.optional(Schema.Boolean), wakers: Schema.optional(Schema.Array(Schema.Number)) })
 /** How many wires an agent sent itself one invocation delivers: the rest wait for a wake-up, behind what others sent
  *  meanwhile (an actor driving itself would otherwise hold its agent, and no caller nor timer would reach it). */
 const LOCAL_BATCH = 1000
@@ -459,7 +478,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   refuseUnknownKeys("host", options, ["actors", "functions", "scope", "http", "cleanup", "remote"])
   if (options.cleanup !== undefined && typeof options.cleanup !== "function") throw new Error("host: cleanup is not a function giving Golem's REST API URL and token")
   const prefix = "Shem" + pascal(options.scope ?? "")
-  const helper = { call: `${prefix}Call`, fn: `${prefix}Function`, inbox: `${prefix}Inbox`, input: `${prefix}FunctionInput`, reaper: `${prefix}Reaper`, mover: `${prefix}Mover`, settler: `${prefix}Settler`, waker: `${prefix}Waker` }
+  const helper = { call: `${prefix}Call`, fn: `${prefix}Function`, inbox: `${prefix}Inbox`, input: `${prefix}FunctionInput`, reaper: `${prefix}Reaper`, mover: `${prefix}Mover`, settler: `${prefix}Settler`, waker: `${prefix}Waker`, watcher: `${prefix}Watcher` }
   const agents = new Map<string, any>()
   /** An actor type's agent: implemented here, or another component's,
    *  reached by its name (every Shem actor agent has the same shape, so ids
@@ -491,7 +510,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   // (counter and Counter, abc and ABC or a-b-c), and an actor type may not take a helper agent's name (call, function,
   // inbox, function-input, http: `Shem<Scope>Call` and the others; adversarial pass 83, Golem refused the component)
   const agentNames = new Map<string, string>()
-  for (const h of [helper.call, helper.fn, helper.inbox, helper.input, helper.reaper, helper.mover, helper.settler, helper.waker, `${prefix}Http`]) agentNames.set(kebabName(h), `Shem's helper agent ${h}`)
+  for (const h of [helper.call, helper.fn, helper.inbox, helper.input, helper.reaper, helper.mover, helper.settler, helper.waker, helper.watcher, `${prefix}Http`]) agentNames.set(kebabName(h), `Shem's helper agent ${h}`)
   for (const name of known.keys()) {
     const other = agentNames.get(kebabName(agentName(name)))
     if (other !== undefined) throw new Error(`host: the actor type ${name} has the Golem agent name of ${other.startsWith("Shem's") ? other : `the actor type ${other}`} (${agentName(name)}: Golem compares agent names in kebab-case, ${kebabName(agentName(name))})`)
@@ -607,13 +626,20 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // waker that sleeps until then (`Waker`), as Golem's scheduler looks for due invocations only every 2 s and ran
       // a 100 ms timer's up to 4.1 s late; and scheduled too, which Golem keeps through a deploy that may end the
       // waker's sleep: whichever comes second finds nothing due and fires nothing (an agent cannot call itself)
+      // (the agent's own wakers, made once, on its first timer, and kept: none is made on a later request's path, where
+      // Golem holds an agent's creation while it loads a revision, 0.3 s to 0.7 s for each per-wake-up waker made by an
+      // actor's invocation in a deploy check's deploy, its requests queued behind it. A waker sleeps for one wake-up at
+      // a time, in order: a wake-up goes to the first whose last is due no later than it, so none waits behind a later
+      // one; one more is made only when every one is asked to sleep past it, a sooner timer set after a later one)
       const wake = (at: number) => Effect.scoped(Effect.gen(function* () {
         const s0 = yield* Ref.get(state)
         const key = agentKey(name, s0.key), due = Math.max(Math.ceil(at), 0)
         const me = yield* agentOf(name)!.client.get({ key })
         yield* me.deliver.schedule(due, { wire: JSON.stringify({ t: "~tick", at: due }) })
-        // (a waker per wake-up, named by its actor's agent, its time and this moment: one sleeps for one)
-        const waker = yield* Waker.client.get({ wake: sha256(JSON.stringify([name, key, due, s0.seq ?? 0, Date.now()])) })
+        const busy = s0.wakers ?? [], free = busy.findIndex((until) => until <= due)
+        const i = free >= 0 ? free : busy.length
+        yield* Ref.update(state, (s) => ({ ...s, wakers: Object.assign([...(s.wakers ?? [])], { [i]: due }) }))
+        const waker = yield* Waker.client.get({ wake: sha256(JSON.stringify([name, key, i])) })
         yield* waker.wake.trigger({ actor: name, key, at: due })
       }))
       const send = (outbox: Outbox, local: Array<string>): Effect.Effect<void, any, any> => Effect.gen(function* () {
@@ -796,6 +822,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       }),
       revision: method({ input: {}, success: Schema.String, description: "The revision this agent runs: its component's latest, for a new one" }),
       pool: method({ input: {}, success: Schema.Number, description: "Makes this component's pool of inbox agents (any not made yet), updates each to this revision, deletes an earlier pool's that hold no call, and answers how many there are" }),
+      attachWatch: method({ input: { handle: Schema.String }, success: Schema.Void, description: "The watch on a submitted invocation's re-attached callers: one whose router Golem has ended has the invocation interrupted" }),
       poolWatch: method({ input: { slot: Schema.String, id: Schema.String }, success: Schema.Void, description: "The watch on a pool inbox's callers: its sweep, and what that asks for done; again every 1.5 s while the inbox watches a call" }),
       hold: method({
         input: { slots: Schema.Array(Schema.String), millis: Schema.Number },
@@ -872,24 +899,32 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const slots = Array.from({ length: INBOX_POOL }, (_, i) => `${POOL}-${i}`)
         for (const slot of slots) yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: slot }), (c: any) => c.calls({})))
         const api = options.cleanup?.()
+        // (each slot's watcher made, kept, never deleted: one deleted and made again in a deploy was made by the next
+        // router's trigger, held by Golem's creation hold, 7.9 s in deploy-check-1797185648574; updated below, as the
+        // inboxes are)
+        for (const slot of slots) yield* Effect.scoped(Effect.flatMap(Watcher.client.get({ slot }), (c: any) => c.ready({})))
         if (api !== undefined) {
           const component = process.env.GOLEM_COMPONENT_ID
           const target = Number((yield* Agents.getSelfMetadata).componentRevision)
           const until = Date.now() + POOL_UPDATE_BOUND
-          const path = (handle: string) => `${component}/workers/${encodeURIComponent(agentIdText(helper.inbox, handle))}`
-          const revisionOf = (handle: string) => Effect.map(golemRest(api, path(handle), { until }), (r) => r.status === 200 ? Number(r.json?.componentRevision) : undefined)
-          for (const slot of slots) {
-            const rev = yield* revisionOf(slot)
+          const pathOf = (type: string, handle: string) => `${component}/workers/${encodeURIComponent(agentIdText(type, handle))}`
+          const path = (handle: string) => pathOf(helper.inbox, handle)
+          const revisionAt = (at: string) => Effect.map(golemRest(api, at, { until }), (r) => r.status === 200 ? Number(r.json?.componentRevision) : undefined)
+          const revisionOf = (handle: string) => revisionAt(path(handle))
+          // (each slot's inbox and its watcher)
+          const agents = slots.flatMap((slot) => [[slot, path(slot)], [`${slot}'s watcher`, pathOf(helper.watcher, slot)]] as const)
+          for (const [what, at] of agents) {
+            const rev = yield* revisionAt(at)
             if (rev !== undefined && rev < target) {
-              const asked = yield* golemRest(api, `${path(slot)}/update`, { body: { mode: "manual", targetRevision: target }, until })
-              if (asked.status !== 200) return yield* Effect.die(new Error(`${slot} could not be updated to revision ${target}: ${asked.status} ${asked.text.slice(0, 300)}`))
+              const asked = yield* golemRest(api, `${at}/update`, { body: { mode: "manual", targetRevision: target }, until })
+              if (asked.status !== 200) return yield* Effect.die(new Error(`${what} could not be updated to revision ${target}: ${asked.status} ${asked.text.slice(0, 300)}`))
             }
           }
-          for (const slot of slots) {
+          for (const [what, at] of agents) {
             for (;;) {
-              const rev = yield* revisionOf(slot)
+              const rev = yield* revisionAt(at)
               if (rev === target) break
-              if (Date.now() >= until) return yield* Effect.die(new Error(`${slot} is on revision ${rev}, not ${target}, ${POOL_UPDATE_BOUND} ms after its update was asked for`))
+              if (Date.now() >= until) return yield* Effect.die(new Error(`${what} is on revision ${rev}, not ${target}, ${POOL_UPDATE_BOUND} ms after its update was asked for`))
               yield* Effect.sleep("200 millis")
             }
           }
@@ -903,11 +938,28 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         if (self !== undefined) yield* reap([self])
         return INBOX_POOL
       }).pipe(Effect.orDie),
+      // (every `ROUTER_LOOK`, the re-attached callers' routers, while it has any: the inbox's own `check`, scheduled,
+      // stays for a caller whose router is not ended but stopped looking)
+      attachWatch: ({ handle }: { handle: string }) => Effect.gen(function* () {
+        const self = process.env.GOLEM_AGENT_ID
+        for (;;) {
+          const routers = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) => c.watchers({})))) as ReadonlyArray<string>
+          if (routers.length === 0) break
+          const gone = yield* routersEnded(routers.map((router) => ({ call: router, router, lastPoll: 0 })))
+          if (gone.length > 0) {
+            const kept = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) => c.release({ routers: gone })))) as { actor: string; key: string } | null
+            if (kept !== null) yield* interrupt(kept.actor, kept.key, handle)
+            yield* reap(gone)
+          }
+          yield* Effect.sleep(ROUTER_LOOK)
+        }
+        if (self !== undefined) yield* reap([self])
+      }).pipe(Effect.orDie),
       // (one invocation, a sweep every `CALLER_GRACE / 2` while the inbox watches a call: the time between two is this
       // agent's sleep, not Golem's scheduler, which looks for due invocations every 2 s and was seen 10 s late in a deploy)
       poolWatch: ({ slot, id }: { slot: string; id: string }) => Effect.gen(function* () {
         const self = process.env.GOLEM_AGENT_ID
-        while (yield* sweepPool(slot, id)) yield* Effect.sleep(CALLER_GRACE / 2)
+        yield* watchCallers(slot, id)
         if (self !== undefined) yield* reap([self])
       }).pipe(Effect.orDie),
       // (for tests, traced only: each slot's inbox held `millis`, as Golem held one 16.1 s on a snapshot's status
@@ -917,7 +969,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const self = process.env.GOLEM_AGENT_ID
         yield* Effect.forEach(slots, (slot) => Effect.gen(function* () {
           yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: slot }), (c: any) => c.hold.trigger({ millis })))
-          while (yield* sweepPool(slot, `hold-${slot}`)) yield* Effect.sleep(CALLER_GRACE / 2)
+          yield* watchCallers(slot, `hold-${slot}`)
         }), { concurrency: "unbounded", discard: true })
         if (self !== undefined) yield* reap([self])
       }).pipe(Effect.orDie)
@@ -939,9 +991,35 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * never a phantom's `…()[uuid]` (golem-common's `AgentOwnerLeafPattern`; a trigger to a phantom reaper was denied,
    * observed on Golem 1.6.1).
    */
+  /** The watch on one pool inbox's callers (`watchCallers`), made with the pool (`pool`, by the deploy) and kept, so
+   *  that a router starts it by invoking an agent that exists: a watch on a phantom made at its time waited for Golem's
+   *  creation hold in a deploy (11 s in deploy-check-1797185007851, a gone caller's invocation interrupted 9.7 s after
+   *  it went). One watch at a time: a router's trigger queued behind a watch under way finds it the inbox's watch
+   *  still, sweeps and stops. */
+  const Watcher: any = defineAgent({
+    name: helper.watcher,
+    description: "Watches a Shem pool inbox's callers",
+    mode: "durable",
+    id: { slot: Schema.String },
+    // (never deleted: updated to its component's current revision by snapshot, as a pool inbox is, so that a router's
+    // trigger never makes one in a deploy, when Golem holds the making of agents)
+    snapshotting: Snapshot.define({ schema: Schema.Struct({ slot: Schema.String }), policy: Snapshot.policy.everyN(1) }),
+    methods: {
+      ready: method({ input: {}, success: Schema.Void, description: "Nothing: makes this agent, with the pool" }),
+      watch: method({ input: { id: Schema.String }, success: Schema.Void, description: "Watch the pool inbox's callers while it has a call to watch" })
+    }
+  }).implement({
+    init: ({ slot }: { slot: string }) => Ref.make<{ readonly slot: string }>({ slot }),
+    methods: (st: Ref.Ref<{ readonly slot: string }>) => ({
+      ready: () => Effect.void,
+      watch: ({ id }: { id: string }) => Effect.flatMap(Ref.get(st), ({ slot }) => watchCallers(slot, id)).pipe(Effect.orDie)
+    }),
+    snapshot: Snapshot.ref<{ readonly slot: string }>()
+  } as never)
   /** Brings an actor's agent a timer's wake-up when it is due: it sleeps until then, in one invocation (not Golem's
    *  scheduler, which looks for due invocations every 2 s), never early by this host's clock, which the actor reads
-   *  too; then has itself deleted. A wake-up is scheduled as well, which a deploy that ends this sleep does not lose. */
+   *  too. One of an actor's own, kept with it (its id the hash of the actor's agent and its index); a wake-up is
+   *  scheduled as well, which a deploy that ends this sleep does not lose. */
   const Waker: any = defineAgent({
     name: helper.waker,
     description: "Sleeps until a Shem actor's timer is due, then sends its agent a wake-up",
@@ -954,10 +1032,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     init: () => Effect.void,
     methods: () => ({
       wake: ({ actor, key, at }: { actor: string; key: string; at: number }) => Effect.gen(function* () {
-        const self = process.env.GOLEM_AGENT_ID
         for (let left = at - Date.now(); left > 0; left = at - Date.now()) yield* Effect.sleep(left)
         yield* Effect.scoped(Effect.flatMap(agentOf(actor)!.client.get({ key }), (c: any) => c.deliver.trigger({ wire: JSON.stringify({ t: "~tick", at }) })))
-        if (self !== undefined) yield* reap([self])
       }).pipe(Effect.orDie)
     })
   } as never)
@@ -996,14 +1072,52 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   /** A pool inbox's sweep for watch `id`, as of now, and what it asks for done: the invocations of callers gone
    *  interrupted, their routers' agents deleted; answers whether the watch goes on (the inbox watches a call, and `id`
    *  is its watch). */
-  const sweepPool = (slot: string, id: string): Effect.Effect<boolean, unknown> => Effect.gen(function* () {
+  type Swept = { readonly watching: boolean; readonly routers: ReadonlyArray<{ readonly call: string; readonly router: string; readonly lastPoll: number }> }
+  const sweepPool = (slot: string, id: string, gone: ReadonlyArray<string> = []): Effect.Effect<Swept, unknown> => Effect.gen(function* () {
     const at = Date.now()
-    const r = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: slot }), (c: any) => c.sweep({ at, id })))) as { readonly interrupt: ReadonlyArray<{ actor: string; key: string; call: string }>; readonly reap: ReadonlyArray<string>; readonly watching: boolean; readonly backstop: boolean }
+    const r = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: slot }), (c: any) => c.sweep({ at, id, gone })))) as { readonly interrupt: ReadonlyArray<{ actor: string; key: string; call: string }>; readonly reap: ReadonlyArray<string>; readonly watching: boolean; readonly backstop: boolean; readonly routers?: Swept["routers"] }
     for (const i of r.interrupt) yield* interrupt(i.actor, i.key, i.call)
     if (r.reap.length > 0) yield* reap(r.reap)
     if (r.backstop) yield* watchPool(slot, `${slot}@${at}`, BACKSTOP)
-    return r.watching
-  }) as Effect.Effect<boolean, unknown>
+    return { watching: r.watching, routers: r.routers ?? [] }
+  }) as Effect.Effect<Swept, unknown>
+  /** The calls among these whose router agent Golem has ended (interrupted, failed or done, or deleted), read from
+   *  Golem's host API (the routers are this component's agents): Golem interrupts a router whose caller went away,
+   *  `cleanup_timeout` (2 s by default) after, and nothing reaches the router before that (README, Disconnects). Not
+   *  through the REST API, which took up to 2.1 s to answer in a deploy's switch window. */
+  // (only the routers that have not polled for `ROUTER_STALE`, the stalest first, up to the first Golem has ended: each
+  // look is a host call, one at a time, and in a deploy Golem took 300 ms to 850 ms for each, so a watch that looked at
+  // every router in turn found one ended 3,545 ms after Golem's interrupt of it, deploy-check-1797189110404; a router
+  // that polls is there, and one Golem has ended polls no more)
+  const routersEnded = (routers: Swept["routers"]): Effect.Effect<ReadonlyArray<string>> => {
+    const now = Date.now()
+    const stale = routers.filter((r) => now - r.lastPoll >= ROUTER_STALE).sort((a, b) => a.lastPoll - b.lastPoll)
+    return stale.length === 0 ? Effect.succeed([]) : Effect.flatMap(Agents.getSelfMetadata, (self) => Effect.gen(function* () {
+      for (const { call, router } of stale) {
+        const meta = yield* Agents.getAgentMetadata({ componentId: self.agentId.componentId, agentId: router } as never)
+        if (meta === undefined || ["interrupted", "failed", "exited", "idle"].includes(meta.status)) return [call]
+      }
+      return []
+    })).pipe(Effect.catchCause(() => Effect.succeed([]))) as unknown as Effect.Effect<ReadonlyArray<string>>
+  }
+  /** A watch on a pool inbox's callers, in one invocation: a sweep every `ROUTER_SWEEP` while it watches a call, and
+   *  between two, every `ROUTER_LOOK`, a look at the watched calls' routers: one Golem has ended is swept as gone at
+   *  once. */
+  const watchCallers = (slot: string, id: string): Effect.Effect<void, unknown> => Effect.gen(function* () {
+    let r = yield* sweepPool(slot, id)
+    while (r.watching) {
+      const next = Date.now() + ROUTER_SWEEP
+      let gone: ReadonlyArray<string> = []
+      while (gone.length === 0 && Date.now() < next) {
+        yield* Effect.sleep(Math.max(0, Math.min(ROUTER_LOOK, next - Date.now())))
+        gone = yield* routersEnded(r.routers)
+      }
+      r = yield* sweepPool(slot, id, gone)
+    }
+  }) as Effect.Effect<void, unknown>
+  const watchAttached = (handle: string): Effect.Effect<void> =>
+    Effect.scoped(Effect.flatMap(Reaper.client.newPhantom({}), (c: any) => c.attachWatch.schedule(Date.now(), { handle }))).pipe(
+      Effect.catchCause((cause) => Effect.logError(`could not schedule the watch on ${handle}'s re-attached callers: ${Cause.pretty(cause)}`))) as Effect.Effect<void>
   /** Have a reaper watch a pool inbox's callers (`poolWatch`), its first sweep `CALLER_GRACE / 2` from now. Scheduled on
    *  a new phantom, which Golem makes only when the time comes: nothing is made on the caller's path (a router's), so
    *  no deploy holds it. */
@@ -1398,12 +1512,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // (`arm` when no watch is under way, `watchDue` past, whichever call polls: the router starts one, its id this
         // call's handle, and until `watchDue` no other poll is asked to; a watch that stopped without its last sweep,
         // its reaper lost, is so started again by the next poll)
-        pollCall: ({ call, from, actor, key, router }: { call: string; from: number; actor: string; key: string; router: string }) => Effect.gen(function* () {
+        pollCall: ({ call, from, actor, key, router, sending }: { call: string; from: number; actor: string; key: string; router: string; sending?: boolean }) => Effect.gen(function* () {
           const now = Date.now()
           const x = yield* Ref.get(st)
           const before = x.calls?.[call] ?? noCall
           const arm = (x.watchDue ?? 0) <= now
-          yield* Ref.set(st, { ...x, ...(arm ? { watchDue: now + WATCH_DUE, watchId: call } : {}), calls: { ...pruned(x.calls, now), [call]: { ...before, lastPoll: now, watch: { actor, key, router }, armed: true, ...(traced() ? { came: { pushes: [], ...before.came, polls: (before.came?.polls ?? 0) + 1 } } : {}) } } })
+          yield* Ref.set(st, { ...x, ...(arm ? { watchDue: now + WATCH_DUE, watchId: call } : {}), calls: { ...pruned(x.calls, now), [call]: { ...before, lastPoll: now, watch: { actor, key, router }, armed: true, sending: sending === true, ...(traced() ? { came: { pushes: [], ...before.came, polls: (before.came?.polls ?? 0) + 1 } } : {}) } } })
           return { elements: before.elements.slice(from), end: before.end ?? null, ...(arm ? { arm: true } : {}), ...(traced() ? { came: { ...before.came, polled: now } } : {}) }
         }).pipe(Effect.orDie),
         // (its caller has the end: nothing more to keep)
@@ -1419,24 +1533,27 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         // poll waited behind it while Golem held this inbox, as it may for seconds (README, Pool), is not taken for gone
         // (a watch whose id is not the current one, `watchId`, sweeps and is told to stop, one watch per inbox, unless the
         // current one has lapsed, when it becomes the current one; `backstop`: ask for a scheduled watch, `BACKSTOP` on)
-        sweep: ({ at, id }: { at: number; id: string }) => Ref.modify(st, (x) => {
-          const now = Date.now(), asOf = Math.min(at, now)
+        // (`gone`: calls whose router Golem has ended, its caller gone, as the watcher read from Golem: taken for gone at
+        // once; `routers`: each call still watched, with its router, for the watcher to look at)
+        sweep: ({ at, id, gone: ended }: { at: number; id: string; gone?: ReadonlyArray<string> }) => Ref.modify(st, (x) => {
+          const now = Date.now(), asOf = Math.min(at, now), endedNow = new Set(ended ?? [])
           const interrupt: Array<{ actor: string; key: string; call: string }> = []
           const reapThem: Array<string> = []
           const calls: Record<string, CallState> = {}
           for (const [call, c] of Object.entries(pruned(x.calls, now))) {
             if (c.watch === null) { calls[call] = c; continue }
-            const gone = asOf - c.lastPoll >= CALLER_GRACE
+            const gone = endedNow.has(call) || (c.sending !== true && asOf - c.lastPoll >= CALLER_GRACE)
             if (c.interrupted || (gone && c.end !== undefined)) { if (c.watch.router !== "") reapThem.push(c.watch.router); continue }
             if (gone) { interrupt.push({ actor: c.watch.actor, key: c.watch.key, call }); calls[call] = { ...c, interrupted: true }; continue }
             calls[call] = c
           }
           const watching = Object.values(calls).some((c) => c.watch !== null)
+          const routers = Object.entries(calls).flatMap(([call, c]) => c.watch !== null && !c.interrupted && c.watch.router !== "" ? [{ call, router: c.watch.router, lastPoll: c.lastPoll }] : [])
           const backstop = watching && (x.backstopDue ?? 0) <= now
           const next = { ...x, calls, ...(backstop ? { backstopDue: now + BACKSTOP } : {}) }
-          if (x.watchId !== undefined && x.watchId !== id && (x.watchDue ?? 0) > now) return [{ interrupt, reap: reapThem, watching: false, backstop }, next] as const
+          if (x.watchId !== undefined && x.watchId !== id && (x.watchDue ?? 0) > now) return [{ interrupt, reap: reapThem, watching: false as boolean, backstop, routers: [] as Array<{ call: string; router: string; lastPoll: number }> }, next] as const
           const { watchDue: _, watchId: __, ...rest } = next
-          return [{ interrupt, reap: reapThem, watching, backstop }, { ...rest, ...(watching ? { watchDue: now + WATCH_DUE, watchId: id } : {}) }] as const
+          return [{ interrupt, reap: reapThem, watching, backstop, routers }, { ...rest, ...(watching ? { watchDue: now + WATCH_DUE, watchId: id } : {}) }] as const
         }),
         calls: () => Effect.map(Ref.get(st), (x) => Object.keys(x.calls ?? {})),
         // (for tests, traced only: holds this inbox's queue `millis`; a reaper's `hold` asks for it)
@@ -1455,6 +1572,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           return { kept: before.kept ?? null, elements: before.elements.slice(from), end: before.end ?? null }
         }).pipe(Effect.orDie),
         leave: ({ router }: { router: string }) => Ref.update(st, (x) => ({ ...x, watchers: Object.fromEntries(Object.entries(x.watchers ?? {}).filter(([r]) => r !== router)) })),
+        watchers: () => Effect.map(Ref.get(st), (x) => Object.keys(x.watchers ?? {})),
+        // (as `check` does for callers that stopped looking, at once: their invocation is interrupted by the watcher)
+        release: ({ routers }: { routers: ReadonlyArray<string> }) => Ref.modify(st, (x) => {
+          const were = Object.keys(x.watchers ?? {}).filter((r) => routers.includes(r))
+          const watchers = Object.fromEntries(Object.entries(x.watchers ?? {}).filter(([r]) => !routers.includes(r)))
+          return [were.length > 0 && x.kept ? { actor: x.kept.actor, key: x.kept.key } : null, { ...x, watchers, armed: Object.keys(watchers).length > 0 }] as const
+        }),
         // (judged as of when it was due, as `sweep` is as of when it was asked for)
         check: () => Effect.gen(function* () {
           const x = yield* Ref.updateAndGet(st, (y) => ({ ...y, checks: y.checks + 1 }))
@@ -1959,6 +2083,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // component whose deployment cannot be read. Without `cleanup` the deployment is not read for this component's
     // actors (they move to this router's revision), and another component's is read through its reaper (`revisionOf`).
     if (!hosted.has(actor) || options.cleanup?.() !== undefined) {
+      // (Golem's REST API took 1.1 s to 2.1 s for these reads in a deploy's switch window, deploy-check-1797185007851 and
+      // -1797185648574: on the path of a request to an actor of this component only when the actor is behind its router,
+      // the first after a deploy. Not replaced by the pool inboxes' revision, which says a revision is loaded, not that
+      // it is current: a router across a rollback would move the actor ahead of its deployment, move-guard-new-router)
       mark("deployment-read: start")
       const d = yield* deployed(componentId, until)
       mark(`deployment-read: end ${typeof d === "string" ? d.slice(0, 80) : `target ${d.target} own ${d.own}`}`)
@@ -2239,15 +2367,19 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const theEnd = yield* Deferred.make<string>()
       yield* Effect.forkScoped(Effect.flatMap(Agents.Promises.await(promise as never), (b) => Effect.andThen(Effect.sync(() => mark("promise: awaited, completed")), Deferred.succeed(theEnd, text(b as Uint8Array)))))
       let polls = 0
-      return (from: number) => Effect.gen(function* () {
+      return (from: number, sending = false) => Effect.gen(function* () {
         // (the promise looked at before the inbox: a poll after its end sees every element, pushed before it)
         const done = yield* Deferred.isDone(theEnd)
         const asked = Date.now()
         const got = (yield* Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle: pool ?? handle }), (c: any) =>
-          pool !== undefined ? c.pollCall({ call: handle, from, actor, key, router }) : c.poll({ from, actor, key, router })))) as { readonly elements: ReadonlyArray<string>; readonly end: string | null; readonly arm?: boolean; readonly came?: { readonly pushes?: ReadonlyArray<number>; readonly finish?: number; readonly polls?: number; readonly polled?: number } }
+          pool !== undefined ? c.pollCall({ call: handle, from, actor, key, router, sending }) : c.poll({ from, actor, key, router })))) as { readonly elements: ReadonlyArray<string>; readonly end: string | null; readonly arm?: boolean; readonly came?: { readonly pushes?: ReadonlyArray<number>; readonly finish?: number; readonly polls?: number; readonly polled?: number } }
         // (no watch on the pool inbox's callers under way: this router starts one, a reaper's sweep scheduled, as the
         // inbox itself calls nothing)
-        if (pool !== undefined && got.arm === true) { yield* watchPool(pool, handle); mark(`pool: watch on ${pool} started`) }
+        if (pool !== undefined && got.arm === true) {
+          yield* Effect.scoped(Effect.flatMap(Watcher.client.get({ slot: pool }), (c: any) => c.watch.trigger({ id: handle }))).pipe(
+            Effect.catchCause(() => watchPool(pool, handle, 0)))
+          mark(`pool: watch on ${pool} started`)
+        }
         // (traced: every poll that took over 100 ms, the first, and the one with the end; with the inbox's times)
         polls++
         if (polls === 1 || got.end !== null || Date.now() - asked > 100) {
@@ -2461,6 +2593,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           if (record === null) yield* reap([agentIdText(helper.inbox, h)])
           return interrupted(streams || receives)
         }
+        // (a reaper watches this caller's router, as a pool inbox's watch does: one Golem ends, its caller gone, has the
+        // invocation interrupted at once; scheduled, so nothing is made on this path)
+        if (router !== undefined && first.end === null) yield* watchAttached(h)
         // what the re-attached caller sends goes to the invocation, in order
         if (receives) yield* pumpLines(request, (o, line) => Object.hasOwn(o, "element")
           ? Effect.orDie(sendWire(record.actor, record.key, { t: "element", handle: h, value: o.element, toCaller: false }))
@@ -2505,12 +2640,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       mark("invoke: sending")
       // (collected in a pool inbox when its actor's agent runs this code or later, INBOX_POOL; else an inbox of its own)
       const pool = seen.pooled === true ? poolSlot(invocation.handle) : undefined
+      // (a pool inbox's call is watched from a poll made before the invocation is sent (`sending`), so that a router
+      // Golem ends between the send and its first poll, its caller gone, still has the invocation interrupted: watched
+      // only from that first poll, such a call was never watched and never ended, deploy-check-1797189110404. Its
+      // interrupt reaches the actor after the invocation: the watcher sends it only once Golem has ended the router, so
+      // after the router's send, if it made one, is in the actor's queue)
+      const poll = yield* following(promise, invocation.handle, actor, prepared.key, router ?? "", mark, pool)
+      if (pool !== undefined) yield* poll(0, true)
       const invoked = yield* Effect.exit(sendWire(actor, prepared.key, { t: "invoke", handle: invocation.handle, method: m, argument: prepared.argument, key: invocation.idempotencyKey, replyTo: pool !== undefined ? poolReply(promise, invocation.handle) : inboxReply(promise, invocation.handle) }))
       mark(`invoke: sent (${invocation.handle}${pool !== undefined ? ` in ${pool}` : ", its own inbox"})`)
-      if (invoked._tag === "Failure") return yield* unsent(invoked.cause)
+      if (invoked._tag === "Failure") return yield* Effect.andThen(pool !== undefined ? closeCall(invocation.handle) : Effect.void, unsent(invoked.cause))
       yield* Deferred.succeed(read.sent, undefined)
+      // (for tests, traced only: the router waits `x-shem-test-unpolled` ms between the send and its first poll, so that
+      // Golem ends it there, its caller gone: interrupt-prompt)
+      const unpolled = traced() ? Number(request.headers["x-shem-test-unpolled"] ?? 0) : 0
+      if (unpolled > 0) yield* Effect.sleep(unpolled)
       return yield* answering({
-        poll: yield* following(promise, invocation.handle, actor, prepared.key, router ?? "", mark, pool),
+        poll,
         close: pool !== undefined ? closeCall(invocation.handle) : closeInbox(invocation.handle),
         stop: interrupt(actor, prepared.key, invocation.handle),
         streams: streams || receives

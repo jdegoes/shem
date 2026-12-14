@@ -24,7 +24,7 @@ import { Actor, Http, Invocation, ShemProvider } from "shem"
 
 const [mode, runText, main, otherComponent] = process.argv.slice(2)
 const run = Number(runText)
-const base = "http://localhost:9006/shem"
+const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
 const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const notes = new URL(`../golem-temp/old-agents-${run}.json`, import.meta.url)

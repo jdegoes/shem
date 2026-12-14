@@ -1,0 +1,14 @@
+scripts/interrupt-prompt.mjs on the main server, 2026-12-13, with `routersEnded` made to return nothing (the watch's
+look at the routers disabled; revision 89):
+not ok - interrupt-prompt: http-0c069c0f-f1ec-59e1-f22d-e2736c14f4b9: its end wire 3317 ms after Golem interrupted its router; http-a1997b92-f5e6-5224-fac4-7506d08602ec: its end wire 3311 ms after Golem interrupted its router; http-de479622-249e-555c-441b-3f9656041ec4: its end wire 3324 ms after Golem interrupted its router; http-867d8fe5-3910-538f-64a5-63c154cd76f7: its end wire 3342 ms after Golem interrupted its router; http-828bf95c-e8db-558a-84f6-a2089bce20f2: its end wire 3403 ms after Golem interrupted its router
+
+The same with the code as committed (revision 90):
+ok - interrupt-prompt: 5 callers gone, each invocation's end wire 37 ms to 64 ms after Golem's logged interrupt of its router (bound 1000 ms)
+
+With a sixth call whose router waits 6 s between sending the invocation and its first poll (`x-shem-test-unpolled`),
+so Golem ends it there (the case of http-1a717ac2 in deploy-check-1797189110404, never ended), 2026-12-13, without the
+poll made before the send (`poll(0, true)` removed; run 1797190600):
+not ok - interrupt-prompt: 1 still open 15 s after the last caller went
+
+The same with it (run 1797190700):
+ok - interrupt-prompt: 6 callers gone (the last one's router ended before its first poll), each invocation's end wire 49 ms to 101 ms after Golem's logged interrupt of its router (bound 1000 ms)

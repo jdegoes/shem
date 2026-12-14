@@ -1,0 +1,8 @@
+  2026-12-13T23:48:51.618604Z  INFO golem_worker_service::service::worker::routing_logic: Call to executor succeeded, duration_ms: 2692, pod: "Some(Pod { ip: 127.0.0.1, port: 50191 })", op: "create_worker"
+  2026-12-13T23:48:52.261842Z  INFO golem_worker_service::service::worker::routing_logic: Call to executor succeeded, duration_ms: 643, pod: "Some(Pod { ip: 127.0.0.1, port: 50191 })", op: "invoke_agent_session"
+  2026-12-13T23:48:52.427608Z  WARN golem_worker_executor::worker::lifecycle: Attempted interrupting worker which is idle
+  2026-12-13T23:48:52.427786Z  INFO golem_worker_service::service::worker::routing_logic: Call to executor succeeded, duration_ms: 2, pod: "Some(Pod { ip: 127.0.0.1, port: 50191 })", op: "interrupt_worker"
+  2026-12-13T23:48:52.448811Z  INFO golem_worker_service::service::worker::routing_logic: Call to executor succeeded, duration_ms: 23, pod: "Some(Pod { ip: 127.0.0.1, port: 50191 })", op: "cancel_invocation"
+  2026-12-13T23:49:52.977781Z  INFO golem_worker_executor::services::oplog::ephemeral: Transferring oplog entries up to index 5097 of ephemeral oplog layer 0 to the next layer
+  2026-12-13T23:49:58.573047Z  INFO golem_worker_service::service::worker::routing_logic: Call to executor succeeded, duration_ms: 220, pod: "Some(Pod { ip: 127.0.0.1, port: 50191 })", op: "get_metadata"
+  2026-12-13T23:49:58.820062Z  INFO golem_worker_service::service::worker::routing_logic: Call to executor succeeded, duration_ms: 246, pod: "Some(Pod { ip: 127.0.0.1, port: 50191 })", op: "delete_worker"

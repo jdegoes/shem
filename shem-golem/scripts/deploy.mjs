@@ -59,6 +59,10 @@ for (let i = 0; i < args.length; i++) {
 const REST_BOUND = 30_000, GOLEM_BOUND = 5 * 60_000, LOAD_BOUND = 10 * 60_000
 const json = (text) => JSON.parse(text.slice(text.search(/[[{]/)))
 const say = (s) => console.log(`shem-golem deploy: ${s}`)
+// (golem.yaml gives the agents SHEM_GOLEM_AGENT_API_URL as their REST API's URL: by default the main local server's; npm
+// test and npm run properties set their throwaway server's, scripts/golem-server.mjs. Not SHEM_GOLEM_API_URL, this
+// script's own, which deploy-check points at proxies of its own)
+process.env.SHEM_GOLEM_AGENT_API_URL ??= "http://localhost:9881"
 const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 
@@ -94,7 +98,7 @@ const golem = (a, { bound = GOLEM_BOUND, inherit = false, env } = {}) => new Pro
   child.on("close", (code) => done(code ?? 1))
 })
 const rest = async (path, init = {}) => {
-  const r = await fetch(`${api}/v1/${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(REST_BOUND) })
+  const r = await fetch(`${api}/v1/${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: init.signal ?? AbortSignal.timeout(REST_BOUND) })
   const text = await r.text()
   if (!r.ok) throw new Error(`${init.method ?? "GET"} ${path}: ${r.status} ${text.slice(0, 300)}`)
   return text === "" ? undefined : JSON.parse(text)
@@ -120,7 +124,15 @@ const loadWithMover = async (component, id, type, revision) => {
   const name = `${type}("shem-golem-deploy-${t}")`
   movers.push({ component: id, name }); allMovers.push(movers.at(-1))
   say(`${component}: loading revision ${revision} with ${name}`)
-  const made = await tryRest(`components/${id}/workers`, { method: "POST", body: JSON.stringify({ name, env: {} }) })
+  // (bounded as the load is, LOAD_BOUND, not as a REST call: Golem holds an agent's creation while it compiles a
+  // revision, and here held the mover's past 30 s, 2026-12-13 on the main server, which failed the deploy; after a
+  // signal, at most REST_BOUND more)
+  const creating = new AbortController()
+  let bound = setTimeout(() => creating.abort(new Error(`timeout: no answer within ${LOAD_BOUND} ms`)), signalled === undefined ? LOAD_BOUND : REST_BOUND)
+  const cut = () => { clearTimeout(bound); bound = setTimeout(() => creating.abort(new Error(`timeout: no answer within ${REST_BOUND} ms of the signal`)), REST_BOUND) }
+  waking.add(cut)
+  const made = await tryRest(`components/${id}/workers`, { method: "POST", body: JSON.stringify({ name, env: {} }), signal: creating.signal })
+  clearTimeout(bound); waking.delete(cut)
   // (a creation cut off by its bound may still be made: said, as the mover may then be left)
   if (!made.ok) allMovers.find((m) => m.name === name).unsure = /abort|timeout/i.test(made.why)
   say(`${component}: ${name} ${made.ok ? "made" : `not made (${made.why})`} in ${Date.now() - t} ms`)
@@ -388,7 +400,7 @@ finally {
   const unsure = movers.length === 0 ? allMovers.filter((m) => m.unsure) : []
   if (failure !== undefined || !moverGone || !forwarded || unsure.length > 0) {
     if (!moverGone) console.error(`shem-golem deploy: the throwaway agents ${movers.map((m) => m.name).join(", ")} are left`)
-    if (unsure.length > 0) console.error(`shem-golem deploy: the creation of ${unsure.map((m) => m.name).join(", ")} had no answer within ${REST_BOUND} ms: deleted, but Golem may still make it`)
+    if (unsure.length > 0) console.error(`shem-golem deploy: the creation of ${unsure.map((m) => m.name).join(", ")} had no answer within its bound: deleted, but Golem may still make it`)
     await sayCurrent()
     if (failure !== undefined) console.error(`shem-golem deploy: ${failure instanceof Stopped ? failure.message : `failed: ${String(failure?.message ?? failure).split("\n")[0]}`}`)
     process.exit(failure instanceof Stopped ? 130 : code !== 0 ? code : 1)

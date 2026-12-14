@@ -1,0 +1,14 @@
+shem-golem deploy: shemgolem:effect-main: loading revision 152 with ShemMover("shem-golem-deploy-1797194858833")
+shem-golem deploy: shemgolem:effect-main: ShemMover("shem-golem-deploy-1797194858833") not made (The operation was aborted due to timeout) in 30003 ms
+shem-golem deploy: shemgolem:effect-main: staged revision 152 not loaded by its mover (The operation was aborted due to timeout)
+shem-golem deploy: switched back to deployment 125 4 ms after deployment 126 became current
+shem-golem deploy: shemgolem:effect-main: loading revision 152 with ShemMover("shem-golem-deploy-1797194889032")
+shem-golem deploy: shemgolem:effect-main: ShemMover("shem-golem-deploy-1797194889032") not made (The operation was aborted due to timeout) in 30002 ms
+shem-golem deploy: shemgolem:effect-main: revision 152 not loaded by its mover (The operation was aborted due to timeout); loaded after the switch
+shem-golem deploy: shemgolem:effect-other: loading revision 152 with ShemOtherMover("shem-golem-deploy-1797194919034")
+shem-golem deploy: shemgolem:effect-other: ShemOtherMover("shem-golem-deploy-1797194919034") not made (The operation was aborted due to timeout) in 30002 ms
+shem-golem deploy: shemgolem:effect-other: revision 152 not loaded by its mover (The operation was aborted due to timeout); loaded after the switch
+shem-golem deploy: switched to deployment 126 in 18 ms
+shem-golem deploy: the creation of ShemMover("shem-golem-deploy-1797194858833"), ShemMover("shem-golem-deploy-1797194889032"), ShemOtherMover("shem-golem-deploy-1797194919034") had no answer within 30000 ms: deleted, but Golem may still make it
+shem-golem deploy: deployment 126 is current with revisions not loaded before it (shemgolem:effect-main 152, shemgolem:effect-other 152)
+exit 1; 3 mover creations held 35000 ms

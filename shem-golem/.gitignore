@@ -6,3 +6,4 @@ AGENTS.md
 golem-temp/
 node_modules/
 .claude
+/golem-server-ports*.yaml

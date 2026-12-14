@@ -1,0 +1,14 @@
+shem-golem deploy: shemgolem:effect-main: loading revision 153 with ShemMover("shem-golem-deploy-1797194972271")
+shem-golem deploy: shemgolem:effect-main: ShemMover("shem-golem-deploy-1797194972271") made in 50558 ms
+shem-golem deploy: shemgolem:effect-main: revision 153 loaded in 66184 ms, before its deployment
+shem-golem deploy: shemgolem:effect-other: loading revision 153 with ShemOtherMover("shem-golem-deploy-1797195038457")
+shem-golem deploy: shemgolem:effect-other: ShemOtherMover("shem-golem-deploy-1797195038457") made in 35062 ms
+shem-golem deploy: shemgolem:effect-other: revision 153 loaded in 50629 ms, before its deployment
+shem-golem deploy: shemgolem:effect-main: 16 pool inboxes moved to revision 153 in 364 ms
+shem-golem deploy: shemgolem:effect-other: 0 pool inboxes moved to revision 153 in 31 ms
+shem-golem deploy: deployment 127 is current, its new revisions loaded before it
+shem-golem deploy: shemgolem:effect-other: revision 153 answered in 81 ms
+shem-golem deploy: shemgolem:effect-main: revision 153 answered in 89 ms
+shem-golem deploy: shemgolem:effect-main: its 16 pool inboxes are there
+shem-golem deploy: deployed and loaded in 119022 ms
+exit 0; 2 mover creations held 35000 ms

@@ -4,26 +4,11 @@
 //
 // The actors are delivery.ts's `makeDefinitions` (`ordrecv`, `ordsend`, `ordcallee`, `ordback`), which the repo's
 // app does not host (test.sh's app stays as it is): they are hosted by a COPY of this app, deployed under another
-// app name and HTTP domain. To deploy it (from code/shem-golem; minutes):
-//
-//   C=<scratch>/golem-copy; rsync -a --exclude golem-temp --exclude other ./ $C/; cd $C
-//   rm -f "$C"/src/host*-types.ts "$C"/src/app.ts "$C"/package-lock.json
-//   # package.json: "shem": "file:<abs>/code/shem", and the cards script's esbuild path made absolute
-//   # src/delivery-defs.ts: delivery.ts's makeDefinitions (verbatim, exported)
-//   # src/ordering.ts: `import { Schema } from "effect"; import { Actor, Call, Method, Mode, Timer } from "shem"`, then
-//   #   export const orderingActors = [d.recv, d.send, d.backRecv, d.backer] where d = makeDefinitions(Schema, Actor, Call, Method, Mode, Timer),
-//   #   with Actor and Method given as wrappers whose `implement` makes every handler (its `methods`' functions and its
-//   #   `on` handlers) first spin a million loop steps (about 0.4 s), changing nothing but a global it writes the
-//   #   result to (without one the bundler drops the loop): each turn is then a Golem invocation long enough for the
-//   #   restart part's crash or interrupt to land in (see restarts)
-//   # src/actors.ts: export { orderingActors as mainActors } from "./ordering.js"
-//   # src/main.ts:   (host as any)({ actors: mainActors, http: "/shem" })   (the definitions are untyped)
-//   # scripts/cards.ts: cards([{ component: "shemgolem108:effect-main", actors: mainActors }])
-//   # golem.yaml: app: shemgolem108; one component shemgolem108:effect-main (dir ""); httpApi domain
-//   #   shem108.localhost:9006; `agents:` replaced by `npm run cards`'s output
-//   rm -rf "$C/node_modules/shem" && npm install && golem build --force-build -Y && golem deploy -Y -L
-//
-// then run (from anywhere): SHEM_GOLEM_ORDERING_APP=$C/golem.yaml node scripts/properties-delivery.mjs
+// app name and HTTP domain (`shemgolem108`, `shem108.localhost`). `npm run properties:delivery` starts a Golem server
+// of its own and has scripts/golem-server.mjs (`--ordering`) build and deploy the copy there with
+// scripts/ordering-copy.mjs (its header says how: delivery.ts's `makeDefinitions`, given wrappers whose handlers each
+// first spin about 0.4 s, ordering/ordering.ts, so that each turn is a Golem invocation long enough for the restart
+// part's crash or interrupt to land in), then runs this with SHEM_GOLEM_ORDERING_APP set to the copy's golem.yaml.
 // (on another server: SHEM_GOLEM_ORDERING_ENV, the CLI's environment flags, default -L, and SHEM_GOLEM_API_URL and
 // SHEM_GOLEM_API_TOKEN, its REST API, default the local server's)
 //
@@ -58,7 +43,8 @@
 // SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG (each run on stderr), SHEM_GOLEM_ORDERING_CASE (one main case's JSON, as a
 // failure prints it, run SHEM_PROPERTY_RUNS times).
 import { execFile } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import http from "node:http"
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Http, ShemProvider } from "shem"
@@ -67,8 +53,13 @@ import * as shapes from "shem/test-properties/shapes"
 const app = process.env.SHEM_GOLEM_ORDERING_APP
 if (!app) { console.log("not ok - SHEM_GOLEM_ORDERING_APP: the copy's golem.yaml (see the top of this file)"); process.exit(1) }
 const manifest = readFileSync(app, "utf8")
-const domain = /^\s*-\s*domain:\s*(\S+)/m.exec(manifest)?.[1]
-if (!domain) { console.log(`not ok - ${app} declares no httpApi domain`); process.exit(1) }
+// (a `domain`, or a `subdomain` of the local server's HTTP port, `localServer.customRequestPort` in the manifest
+// golem-server.mjs writes beside it, golem-server-ports.yaml)
+const subdomain = /^\s*-\s*subdomain:\s*(\S+)/m.exec(manifest)?.[1]
+const portsFile = join(dirname(app), "golem-server-ports.yaml")
+const localPort = existsSync(portsFile) ? JSON.parse(readFileSync(portsFile, "utf8")).localServer?.customRequestPort : undefined
+const domain = /^\s*-\s*domain:\s*(\S+)/m.exec(manifest)?.[1] ?? (subdomain !== undefined && localPort !== undefined ? `${subdomain}.localhost:${localPort}` : undefined)
+if (!domain) { console.log(`not ok - ${app} declares no httpApi domain (nor a subdomain with ${portsFile})`); process.exit(1) }
 const parts = (process.env.SHEM_GOLEM_ORDERING_PART ?? "main,callee").split(",").map((s) => s.trim())
 const parallel = Math.max(1, Number(process.env.SHEM_GOLEM_ORDERING_PARALLEL ?? 4) || 4)
 const debug = !!process.env.SHEM_PROPERTY_DEBUG

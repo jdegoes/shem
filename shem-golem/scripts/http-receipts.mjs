@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process"
 import { Actor, Fn, Http, Idempotency, Invocation, ShemProvider } from "shem"
 
 const run = Number(process.argv[2])
-const base = "http://localhost:9006/shem"
+const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
 const Counter = Actor.define("hrcounter", {
   make: { start: Schema.Number },
   methods: {

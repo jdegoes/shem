@@ -127,11 +127,21 @@ The router answers as `Http.handler` does:
   a request to an existing actor twice. An actor on code from before
   the pool, and a submitted call, get an inbox of their own.
 - A caller that goes away interrupts the invocation. A dropped stream
-  interrupts it at once. A request awaiting its answer ends without
-  telling the router, so a watch on the call's inbox (a reaper agent
-  Golem makes only when it runs, scheduled by the router) notices that
-  the router stopped polling, and interrupts the invocation within about
-  three seconds.
+  interrupts it at once. For a request awaiting a non-streamed answer,
+  Golem tells the router nothing until its HTTP session's cleanup
+  timeout, 2 s by default and a server setting. At that point Golem
+  interrupts the router agent. Each pool inbox's watcher reads, every
+  100 ms, the status of the routers that have stopped polling, the
+  stalest first. It watches a call from before its invocation is sent,
+  and interrupts the invocation once Golem ends the router. During a
+  deploy, Golem itself can take over a second to answer one status
+  read. The provider's test takes that time off, as Golem's oplogs
+  record it, and holds the rest to 1 s. In the provider's passing
+  tests, that rest was 13 ms to 960 ms during a deploy, and the
+  invocation ended at most 2.8 s after the caller went. Without that
+  look it was about 3.3 s after Golem's interrupt. One case is open. A
+  router that Golem reported as idle when it interrupted it left its
+  invocation running for 60 s, and the test failed on it.
 - A method that receives takes an NDJSON body, read as it arrives: a
   first line `{"argument": ...}` (left out when there is none), then a
   line `{"element": ...}` for each element. Send it streamed, with
@@ -195,7 +205,7 @@ The router answers as `Http.handler` does:
 
 ```sh
 curl -N -H 'content-type: application/x-ndjson' --data-binary @- \
-  "http://localhost:9006/shem/echoer/arg%3A%7B%22run%22%3A1%7D/talk" <<'EOF'
+  "http://shem.localhost:9006/shem/echoer/arg%3A%7B%22run%22%3A1%7D/talk" <<'EOF'
 {"argument": {"prefix": ">"}}
 {"element": "hi"}
 {"element": "."}
@@ -237,8 +247,11 @@ API refuses the deletion five times, it logs that and stays). A
 `ShemSettler` (one per call of an earlier revision's router that the
 new code ends) is looked at every 10 s and deleted once it is done, or
 once that router has ended, even if it is left waiting on it; never
-while it is busy and the router still waits. A `ShemWaker` (one per
-timer wake-up) has itself deleted once it has delivered it. Without
+while it is busy and the router still waits. An actor's `ShemWaker`
+agents (as many as it has had timers at once) are its own and kept,
+so none is made on a later request's path. So are the 16 pool inboxes
+and their 16 `ShemWatcher` agents, which `npm run deploy` updates to
+each new revision. Without
 `cleanup`, helper
 agents stay, a settler left waiting on a router that ended included
 (nothing waits for it), and a request to another component's actor
@@ -329,8 +342,10 @@ says which.
 - Helper agents are deleted only through Golem's REST API, so `host`
   needs `cleanup`: a URL and a token.
 - A router's caller that goes away while awaiting an answer is noticed
-  within about three seconds, by the watch on the call's inbox agent.
-  The three seconds are counted to when the watch was asked for, not to
+  once Golem ends the router, 2 s after the caller went (Golem's
+  cleanup timeout, which no Shem code can shorten), and in any case
+  after three seconds without a poll. Those three seconds are counted
+  to when the watch was asked for, not to
   when it runs, so a caller still polling is never taken for gone while
   Golem holds its inbox (a test holds every pool inbox 5 s, four
   times, with six calls under way).
@@ -349,7 +364,10 @@ says which.
   environment, or a revision it cannot load so), it switches the
   environment back to the earlier deployment within milliseconds
   (Golem's rollback, which loads nothing), loads the new code the same
-  way, and switches forward. Each step is bounded; a failure after the
+  way, and switches forward. Each step is bounded. A throwaway agent's
+  creation has its load's bound, because Golem holds a creation while
+  it compiles a revision (past 30 s on a server with many revisions). A
+  failure after the
   switch back, or SIGINT, SIGTERM or SIGHUP (acted on at once, `golem
   deploy` included), switches forward before anything else. No request
   waits for the load. Before the proxy, a request in the few
@@ -371,10 +389,15 @@ says which.
   Golem releases held creations in batches, not in the order asked: one
   request's router was released 7 s after the requests sent with it. The
   provider's test therefore accepts a request received more than 3 s
-  after its send only when Golem's own server log shows that wait: the
-  one creation logged for that request's router agent, begun as it was
-  sent and ended just before the router received it, on the revision
-  then current.
+  after its send only when Golem's own server log shows that wait:
+  Golem's receipt of the request, the creation of its router agent, and
+  Golem's pickup of the request's invocation on that agent, in that
+  order; the time from Golem's receipt to its pickup is Golem's, and
+  what is left must be under 3 s. Before, it held the creation's start
+  to within 60 ms of the send, and failed once at 73 ms: that margin
+  measured the network and Golem's own queueing, which the log now
+  shows. The provider's tests run on a fresh Golem server of their own,
+  at its DEBUG log level, started and deleted by each run.
   Each call used to make its own inbox agent, held the same way: a call
   whose actor had answered at 4.7 s into a deploy waited until 20.6 s
   for it. The pool inboxes removed that wait; from its receipt to its
@@ -383,7 +406,11 @@ says which.
   to 5 s. In the nineteenth, Golem paused one actor's invocation for
   14.2 s during a load, between two host calls of one call to another
   agent, and seven requests took up to 15.3 s; the test fails on that
-  (the data is in the provider's `evidence/` folder). Most of that
+  (the data is in the provider's `evidence/` folder): that server's log,
+  at Golem's default level, recorded nothing of the pause. At DEBUG,
+  Golem logs when an agent waits for room to run and when its instance
+  is made (its component compiled for an update included), and the test
+  now takes those times off too, while the agent had work. Most of that
   time was the method's own 100 ms timer: Shem ran a timer on Golem
   only as a scheduled invocation, and Golem's scheduler looks for due
   ones every 2 s, so a timer ended a median 1.1 s late (up to 4.1 s in

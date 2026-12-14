@@ -1,0 +1,36 @@
+  2026-12-14T00:13:28.290418Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 182, component_name: shemgolem:effect-other
+  2026-12-14T00:13:28.305675Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:28.724266Z  INFO golem_registry_service::services::component: Get deployment components, environment_id: ENV, deployment_revision: 183
+  2026-12-14T00:13:28.731192Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:28.736235Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:28.752399Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:28.754079Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:28.818365Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-other
+  2026-12-14T00:13:28.901365Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-main
+  2026-12-14T00:13:28.987032Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-other
+  2026-12-14T00:13:29.065483Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-main
+  2026-12-14T00:13:29.121927Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:30.000013Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-main
+  2026-12-14T00:13:30.028970Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-other
+  2026-12-14T00:13:30.079214Z  INFO golem_registry_service::services::component: Get deployment components, environment_id: ENV, deployment_revision: 183
+  2026-12-14T00:13:30.083515Z  INFO golem_registry_service::services::component: Get deployment components, environment_id: ENV, deployment_revision: 182
+  2026-12-14T00:13:30.111198Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:30.113964Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:30.161411Z  INFO golem_registry_service::services::component: Get deployment components, environment_id: ENV, deployment_revision: 182
+  2026-12-14T00:13:30.965701Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:30.968258Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:31.965907Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:31.967560Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:31.993842Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:31.993858Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:31.996325Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:32.988235Z  INFO golem_registry_service::services::component: Get deployment components, environment_id: ENV, deployment_revision: 182
+  2026-12-14T00:13:33.173705Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:35.340866Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:35.360662Z  INFO golem_registry_service::services::component: Get deployment components, environment_id: ENV, deployment_revision: 183
+  2026-12-14T00:13:35.406795Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:35.500926Z  INFO golem_registry_service::services::component: Get deployed component, component_id: OTHER
+  2026-12-14T00:13:35.595829Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-main
+  2026-12-14T00:13:35.628558Z  INFO golem_registry_service::services::component: Get deployed component, environment_id: ENV, deployment_revision: 183, component_name: shemgolem:effect-other
+  2026-12-14T00:13:36.044133Z  INFO golem_registry_service::services::component: Get deployed component, component_id: 01a27046-4301-7011-bf39-fb8726ee387f
+  2026-12-14T00:13:57.605395Z  INFO golem_worker_executor::worker::lifecycle::deletion: Fencing worker execution for deletion, agent_id: ENV/OTHER/ShemOtick("arg:{\"run\":\"1797204847-mg\"}")

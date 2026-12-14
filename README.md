@@ -47,9 +47,11 @@ for p in shem shem-cluster shem-cloudflare shem-golem; do
 done
 ```
 
-Golem's tests and properties need a local Golem server
-(`golem server run --clean -Y`) and the Cloudflare package's
-dependencies (for `esbuild`). The website's `npm test` builds the site
+Golem's tests and properties need the `golem` CLI: each run starts a
+fresh Golem server of its own on free ports, under `/private/tmp`, and
+deletes it at the end (`shem-golem/scripts/golem-server.mjs`), leaving
+any server on the default ports alone. They also need the Cloudflare
+package's dependencies (for `esbuild`). The website's `npm test` builds the site
 and checks its links.
 
 ## Where this repository comes from

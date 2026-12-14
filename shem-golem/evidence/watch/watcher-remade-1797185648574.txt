@@ -1,0 +1,20 @@
+ShemWatcher("pool-2-15"), main server, deploy-check-1797185648574 (2026-12-13, UTC), read through Golem's REST API
+(/oplog) by a scratch script after the check, before these watchers were deleted for the snapshot-updated ones. At
+that revision the reaper's `pool` deleted a watcher of an earlier revision and made it again. The call
+http-c64cb5b9-aec3-5c9f-67b0-b3dd064321a7 (pool-2-15) was sent at 18:14:51.280 and its caller went 1.5 s later; its
+router's poll triggered this watcher's `watch` at about 18:14:51.3. The watcher did not exist then (deleted): Golem
+made it at 18:14:54.151 and ran the `watch` at 18:14:59.175, 7.9 s later. The call's end wire came 6,429 ms after its
+caller went.
+
+18:14:54.151 Create
+18:14:54.195 PendingAgentInvocation
+18:14:54.195 PendingAgentInvocation ready
+18:14:54.200 AgentInvocationStarted
+18:14:54.202 AgentInvocationFinished
+18:14:54.202 AgentInvocationStarted ready
+18:14:54.203 AgentInvocationFinished
+18:14:59.175 PendingAgentInvocation watch
+18:14:59.176 AgentInvocationStarted watch
+18:14:59.199 call golem::rpc::wasm-rpc::new 0 ms
+18:14:59.200 call golem::rpc::wasm-rpc::activate 0 ms
+18:14:59.200 call golem::rpc::wasm-rpc::invoke_and_await 5 ms

@@ -1,0 +1,11 @@
+deploy-signal-while-loading in a test run on the main server, 2026-12-13 (before the check took Golem's logged calls on
+the deploy's movers off the time after the signal):
+not ok - deploy-signal-while-loading: it exited 9928 ms after SIGTERM, over 3000 ms: shemgolem:effect-main: loading revision 201 with ShemMover("shem-golem-deploy-1797204121146"); shemgolem:effect-main: ShemMover("shem-golem-deploy-1797204121146") not made (timeout: no answer within 30000 ms of the signal) in 30003 ms; the creation of ShemMover("shem-golem-deploy-1797204121146") had no answer within its bound: deleted, but Golem may still make it; deployment 168, the one before the deploy, is still the current one; stopped by SIGTERM
+
+Golem's server log then (the mover's deletion, which the script waits for after the creation's answer, and the
+compilation that held its creation):
+  2026-12-13T23:22:41.071588Z  INFO golem_worker_service::service::worker::routing_logic: Call to executor succeeded, duration_ms: 9914, pod: "Some(Pod { ip: 127.0.0.1, port: 50191 })", op: "delete_worker"
+    in golem_worker_service::api::worker::HTTP delete_worker with api: "delete_worker", api_type: "http", otel.kind: "server", agent_id: "01a27046-4301-7011-bf39-fb8726ee387f/ShemMover(\"shem-golem-deploy-1797204121146\")"
+  2026-12-13T23:22:41.108810Z  INFO golem_component_compilation_service::service::compile_worker: Compiled component, component_id: "01a27046-4452-7592-8219-89f94ae3b89e", component_revision: "201", compilation_time_ms: 33143
+
+So 9,928 ms less Golem's 9,914 ms deletion: 14 ms of the script's own after the creation's answer.

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url"
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
 
-const base = "http://localhost:9006/shem"
+const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
 const Stamp = Fn.define("stamp", { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number })
 const Marker = Actor.define("marker", { methods: { mark: { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number } } })
 

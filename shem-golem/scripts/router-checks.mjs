@@ -7,7 +7,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Http, Idempotency, ShemProvider } from "shem"
 
 const run = Number(process.argv[2])
-const base = "http://localhost:9006/shem"
+const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
 const Keyer = Actor.define("keyer", { make: { run: Schema.Number }, methods: { go: { result: Schema.String } } })
 const Hangs = Actor.define("hangs", { make: { run: Schema.Number }, methods: { hang: { result: Schema.Number }, drip: { emits: Schema.Number }, open: { result: Schema.Number } } })
 const Slow = Actor.define("slow", { make: { run: Schema.Number }, methods: { go: { emits: Schema.Number, result: Schema.String } } })
@@ -135,7 +135,7 @@ await check("router-caller-gone-then-end", async () => {
 // invoked; the router's own request is one), the fewest over six requests of each kind, as other traffic only adds
 await check("other-component-no-helper-agents", async () => {
   const fresh = async () => Number(/^ephemeral_invocation_attempt_total\{disposition="known-fresh"\} (\d+)/m
-    .exec(await (await fetch("http://localhost:9881/metrics", { signal: AbortSignal.timeout(10000) })).text())?.[1] ?? NaN)
+    .exec(await (await fetch(`${(process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")}/metrics`, { signal: AbortSignal.timeout(10000) })).text())?.[1] ?? NaN)
   const made = async (url) => {
     const before = await fresh()
     const r = await fetch(url, { method: "POST", body: JSON.stringify({ to: 1 }), signal: AbortSignal.timeout(60000) })

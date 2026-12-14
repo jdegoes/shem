@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# End-to-end test of Shem on Golem: build, deploy to the local server, and
+# End-to-end test of Shem on Golem: build, deploy to a Golem server, and
 # check each mapping (actor state, function workers, actor-to-actor
-# triggers, scheduled timers). Needs a running local server:
-#   golem server run --clean -Y
+# triggers, scheduled timers). Run it with `npm test`, which starts a fresh
+# throwaway server of its own for it and stops it at the end
+# (scripts/golem-server.mjs), never the main local server.
 set -euo pipefail
+# (on the throwaway server npm test starts, scripts/golem-server.mjs: its HTTP API's base)
+H="${SHEM_GOLEM_HTTP:?run through npm test, which starts a Golem server of its own (scripts/golem-server.mjs)}"
 cd "$(dirname "$0")"
 D=$(pwd -P)
 # Shem is copied at install time (install-links): refresh the copy first.
@@ -131,18 +134,18 @@ hc=$(node scripts/http-client.mjs $((run + 20)) 2>&1) || true
 if [[ "$hc" == *"\"next\":$((run + 21))"*'"ticks":[1,2]'* ]]; then echo "ok - http-client"; else echo "not ok - http-client: $hc"; fail=1; fi
 # the router answers as Http.handler does: 405, 404 for Object's names, 400 for an argument where none is taken
 st() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-codes="$(st -X GET "http://localhost:9006/shem/counter/arg%3A%7B%22start%22%3A1%7D/next") $(st -X POST "http://localhost:9006/shem/counter/arg%3A%7B%22start%22%3A1%7D/constructor") $(st -X POST -d 5 "http://localhost:9006/shem/counter/arg%3A%7B%22start%22%3A1%7D/next")"
+codes="$(st -X GET "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/next") $(st -X POST "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/constructor") $(st -X POST -d 5 "$H/shem/counter/arg%3A%7B%22start%22%3A1%7D/next")"
 if [[ "$codes" == "405 404 400" ]]; then echo "ok - http-statuses"; else echo "not ok - http-statuses: $codes"; fail=1; fi
 # a created id never created does not come into existence: its caller hears interruption (decision 184)
 check never-created "Interrupt" workspace "create:never-made-$run" read '{"path":"x.md"}'
 # through the router, as Http.handler answers an id it cannot start: 404, for a call, a submission and a re-attachment
 # (ticket 19: it answered 409, a submission 202)
-nc="$(st -X POST -d '{"path":"a","content":"b"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/write") $(st -X POST -d '{"path":"a"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/read") $(st -X POST -d '{"path":"a"}' "http://localhost:9006/shem/workspace/create%3Anever-http-$run/read/receipts") $(st -X POST "http://localhost:9006/shem/workspace/create%3Anever-http-$run/read/receipts/never-$run")"
+nc="$(st -X POST -d '{"path":"a","content":"b"}' "$H/shem/workspace/create%3Anever-http-$run/write") $(st -X POST -d '{"path":"a"}' "$H/shem/workspace/create%3Anever-http-$run/read") $(st -X POST -d '{"path":"a"}' "$H/shem/workspace/create%3Anever-http-$run/read/receipts") $(st -X POST "$H/shem/workspace/create%3Anever-http-$run/read/receipts/never-$run")"
 if [[ "$nc" == "404 404 404 404" ]]; then echo "ok - never-created-http"; else echo "not ok - never-created-http: $nc"; fail=1; fi
 # another component's actor type (listed in host's remote) answered as Http.handler answers: a method it does not
 # declare 404, an argument its Schema refuses 400, a key that is not its constructor's 400, a creation's argument that
 # is not 400, an id never created 404 (ticket 19: each answered 409, but the creation 200 and the submission 202)
-ok="http://localhost:9006/shem/otick"; okey="arg%3A%7B%22run%22%3A%22s$run%22%7D"
+ok="$H/shem/otick"; okey="arg%3A%7B%22run%22%3A%22s$run%22%7D"
 oc="$(st -X POST -d '{"to":3}' "$ok/$okey/nope") $(st -X POST -d '{"to":"x"}' "$ok/$okey/count") $(st -X POST -d '{"to":3}' "$ok/arg%3A%7B%22run%22%3A5%7D/count") $(st -X POST -d '{"run":5}' "$ok") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count/receipts")"
 if [[ "$oc" == "404 400 400 400 404 404" ]]; then echo "ok - http-statuses-other-component"; else echo "not ok - http-statuses-other-component: $oc"; fail=1; fi
 # an id created through the router is there: called, it answers (its creation came before the call)
@@ -153,7 +156,7 @@ if [[ "$occ" == *'{"element":2}'*'"result":"done"'* ]]; then echo "ok - created-
 # it failed): called by an actor, and through the router's /fn/ route (ticket 18)
 api="called=$((run + 1)) created=101 streamed=1,2,3 fed=10,20:3 attached=102 triggered=104 function=true heard=true ghost=true never=true"
 check client-api "$api" apiuser "arg:{\"run\":$run}" go "{\"start\":$run}"
-fa=$(curl -s -m 120 -X POST -d "{\"start\":$((run + 500))}" "http://localhost:9006/shem/fn/clientapi")
+fa=$(curl -s -m 120 -X POST -d "{\"start\":$((run + 500))}" "$H/shem/fn/clientapi")
 if [[ "$fa" == "\"called=$((run + 501)) ${api#* }\"" ]]; then echo "ok - client-api-http"; else echo "not ok - client-api-http: $fa"; fail=1; fi
 # a request to an actor that cannot start (its argument key does not decode as its constructor argument) ends,
 # failed (decision 185); the key is new each run (an agent keeps the revision it was created with)
@@ -171,22 +174,22 @@ check other-component-key "written" poker 'arg:' poke "{\"target\":{\"actor\":\"
 check other-component-read "poked" workspace "arg:{\"name\":\"p$run\",\"extra\":1}" read '{"path":"note.md"}'
 # the router streams another component's streaming method as NDJSON, elements and all (decision 201),
 # and answers 404 for an actor type no component hosts, as Http.handler does
-os=$(curl -s -m 60 -X POST -d '{"to":3}' "http://localhost:9006/shem/otick/arg%3A%7B%22run%22%3A%22r$run%22%7D/count")
+os=$(curl -s -m 60 -X POST -d '{"to":3}' "$H/shem/otick/arg%3A%7B%22run%22%3A%22r$run%22%7D/count")
 if [[ "$os" == *'{"element":1}'*'{"element":3}'*'"result":"done"'* ]]; then echo "ok - other-component-stream"; else echo "not ok - other-component-stream: $os"; fail=1; fi
 # an argument whose values include null and void, sent as no body, arrives as undefined, not null (decision 257)
-nv=$(curl -s -m 60 -X POST "http://localhost:9006/shem/voidarg/arg%3A%7B%22run%22%3A$run%7D/nv")
+nv=$(curl -s -m 60 -X POST "$H/shem/voidarg/arg%3A%7B%22run%22%3A$run%7D/nv")
 if [[ "$nv" == '"undefined"' ]]; then echo "ok - void-member-no-body"; else echo "not ok - void-member-no-body: $nv"; fail=1; fi
 # the same through the other component's waiter, which has not the definition (decision 258)
 nvo=$(perl -e 'alarm 60; exec @ARGV' golem agent invoke -L "ShemOtherCall(\"$run-nv-other\")" invoke voidarg "arg:{\"run\":$((run + 60))}" nv '' 2>&1 | tail -1) || true
 if [[ "$nvo" == *'\"value\":\"undefined\"'* ]]; then echo "ok - void-member-other-waiter"; else echo "not ok - void-member-other-waiter: $nvo"; fail=1; fi
-ns=$(st -X POST "http://localhost:9006/shem/nosuch$run/arg%3A/next")
+ns=$(st -X POST "$H/shem/nosuch$run/arg%3A/next")
 if [[ "$ns" == "404" ]]; then echo "ok - unknown-actor-type"; else echo "not ok - unknown-actor-type: $ns"; fail=1; fi
 # a 3 MB result through the router answers 200, in full: one 3 MB response element trapped the router, its host
 # fuel for copying to the host exhausted, after the invocation had run (adversarial pass 95)
 bigk="arg%3A%7B%22name%22%3A%22big$run%22%7D"
 python3 -c "import json; print(json.dumps({'path':'big.txt','content':'a'*(3*1024*1024)}))" > golem-temp/big-$run.json
-bw=$(curl -s -o /dev/null -w '%{http_code}' -m 300 -X POST --data-binary @golem-temp/big-$run.json "http://localhost:9006/shem/workspace/$bigk/write")
-br=$(curl -s -o golem-temp/big-$run.out -w '%{http_code}' -m 300 -X POST -d '{"path":"big.txt"}' "http://localhost:9006/shem/workspace/$bigk/read")
+bw=$(curl -s -o /dev/null -w '%{http_code}' -m 300 -X POST --data-binary @golem-temp/big-$run.json "$H/shem/workspace/$bigk/write")
+br=$(curl -s -o golem-temp/big-$run.out -w '%{http_code}' -m 300 -X POST -d '{"path":"big.txt"}' "$H/shem/workspace/$bigk/read")
 bl=$(wc -c < golem-temp/big-$run.out | tr -d ' '); rm -f "$D/golem-temp/big-$run.json" "$D/golem-temp/big-$run.out"
 if [[ "$bw $br $bl" == "200 200 $((3 * 1024 * 1024 + 2))" ]]; then echo "ok - http-big-result"; else echo "not ok - http-big-result: write $bw, read $br, $bl bytes"; fail=1; fi
 # a value holding an object key "$bigint" (a file so named) is the user's, not a bigint tag of the wire codec
@@ -195,7 +198,7 @@ bt=$(perl -e 'alarm 30; exec @ARGV' golem agent invoke -L "ShemCall(\"$run-bigin
 bn=$(perl -e 'alarm 30; exec @ARGV' golem agent invoke -L "ShemCall(\"$run-bigint-num\")" invoke workspace "arg:{\"name\":\"bn$run\"}" upload '{"files":{"$bigint":"5"}}' 2>&1 | tail -1) || true
 if [[ "$bt" == *'Success'* && "$bn" == *'Success'* ]]; then echo "ok - bigint-key"; else echo "not ok - bigint-key: ${bt:-no answer} / ${bn:-no answer}"; fail=1; fi
 # a name no component hosts that differs from a hosted one only in case reaches nothing (decision 202)
-nc2=$(st -X POST "http://localhost:9006/shem/Counter/arg%3A%7B%22start%22%3A$run%7D/next")
+nc2=$(st -X POST "$H/shem/Counter/arg%3A%7B%22start%22%3A$run%7D/next")
 if [[ "$nc2" == "404" ]]; then echo "ok - unknown-actor-type-case"; else echo "not ok - unknown-actor-type-case: $nc2"; fail=1; fi
 # a key holding "/" reaches its actor through Http.provider (it travels as ~base64url; decision 202)
 sl=$(node scripts/http-slash-key.mjs 2>&1) || true
@@ -209,8 +212,8 @@ check intercept-refused "unknown item" gate "arg:{\"run\":$run}" quote '{"item":
 check long-key "pong" caller83 "arg:{\"run\":$run}" go '{"len":600}'
 check long-key-alive "alive" caller83 "arg:{\"run\":$run}" alive ''
 lk=$(node -e 'console.log(encodeURIComponent("arg:"+JSON.stringify({name:"L"+process.argv[1]+"x".repeat(600)})))' "$run")
-lw=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -d '{"path":"a.md","content":"long"}' "http://localhost:9006/shem/workspace/$lk/write")
-lr=$(curl -s -m 60 -X POST -d '{"path":"a.md"}' "http://localhost:9006/shem/workspace/$lk/read")
+lw=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -d '{"path":"a.md","content":"long"}' "$H/shem/workspace/$lk/write")
+lr=$(curl -s -m 60 -X POST -d '{"path":"a.md"}' "$H/shem/workspace/$lk/read")
 if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "not ok - long-key-http: $lw $lr"; fail=1; fi
 # through the router as through Http.handler (tickets 2, 3): the caller's idempotency key reaches the actor, a caller
 # that goes away interrupts its invocation, a stream's elements arrive as they are emitted, a method that receives is
@@ -230,8 +233,8 @@ wk="arg:{\"run\":$run}"; wkp="arg%3A%7B%22run%22%3A$run%7D"
 fh=$(golem agent invoke -L "ShemCall(\"$run-whom-fn\")" invoke whom "$wk" fn '' 2>&1 | tail -1 | grep -o "$uuid" | head -1) || true
 hh=$(golem agent invoke -L "ShemCall(\"$run-whom-hears\")" invoke whom "$wk" hears '' 2>&1 | tail -1 | grep -o "$uuid" | head -1) || true
 mh=$(golem agent invoke -L "ShemCall(\"$run-whom-me\")" stream whom "$wk" me '' 2>&1 | grep -o "ext-$uuid" | head -1) || true
-rh=$(curl -s -m 30 -X POST "http://localhost:9006/shem/whom/$wkp/me" | grep -o "[a-z]*-$uuid" | head -1) || true
-gh=$(curl -s -m 3 -X POST "http://localhost:9006/shem/whom/$wkp/wait" | grep -o "[a-z]*-$uuid" | head -1) || true
+rh=$(curl -s -m 30 -X POST "$H/shem/whom/$wkp/me" | grep -o "[a-z]*-$uuid" | head -1) || true
+gh=$(curl -s -m 3 -X POST "$H/shem/whom/$wkp/wait" | grep -o "[a-z]*-$uuid" | head -1) || true
 # (each agent found is checked; a handle not found is a failure too)
 helpers=("ShemCall(\"$run-whom-fn\")" "ShemCall(\"$run-whom-hears\")" "ShemCall(\"$run-whom-me\")")
 for h in "$fh" "$hh"; do if [[ -n "$h" ]]; then helpers+=("ShemFunction(\"$h\")" "ShemFunctionInput(\"$h\")"); fi; done
@@ -250,6 +253,11 @@ wh=$(node scripts/watch-held.mjs "$run" 2>&1) || fail=1
 echo "$wh"
 # a timer ends when it is due, not when Golem's scheduler next looks (every 2 s): a waker brings its wake-up
 node scripts/timer-prompt.mjs "$run" || fail=1
+# deploy-check's proof of Golem's pauses on a request's path, on Golem's records kept in evidence/: proven with them,
+# not without, and not for a gap Golem's records do not attribute
+node scripts/golem-pauses-check.mjs || fail=1
+# a caller that goes away has its invocation interrupted as soon as Golem ends its router (README, Disconnects)
+node scripts/interrupt-prompt.mjs "$run" || fail=1
 # a function's triggerAt, from a function in a worker agent, is a Golem scheduled invocation (ticket 14): it runs at its
 # time after its caller's agent is deleted, once, with its key; a run that crashes is carried on to its end
 ta=$(node scripts/trigger-at.mjs "$run" "${comp:-none}" 2>&1) || fail=1

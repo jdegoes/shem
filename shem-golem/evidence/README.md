@@ -9,14 +9,14 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
 
 ## Data
 
-- `runs/deploy-check-<id>.json.gz`: the results of 33 runs of
+- `runs/deploy-check-<id>.json.gz`: the results of 54 runs of
   `scripts/deploy-check.mjs` (each request: its send, status, answer
   time, and for router requests the router's trace, its receipt time
   `t0`, its agent id once traces carried it, and the creation Golem
   logged for that agent). The runs span the fixes of the fifth audit,
   so earlier runs show the code before them (a call's own inbox, no
   agent id).
-- `runs/deploy-check-<id>-oplogs.json.gz`: for 31 of those runs, the
+- `runs/deploy-check-<id>-oplogs.json.gz`: for 51 of those runs, the
   oplogs of the check's actors and the trails of its slow requests.
 - `creations-main-2026-12-12.tsv.gz`: every router-agent creation
   (`ShemHttp(...)`) in the main server's log of that day, one per line
@@ -58,7 +58,43 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   server, with no code change between them: `npm test` twice
   (`final3-t1.log.gz`, `final3-t2.log.gz`) and `npm run properties`
   (`final3-p.log.gz`); their deploy checks are
-  `runs/deploy-check-1797182399635` and `-1797183494409`.
+  `runs/deploy-check-1797182399635` and `-1797183494409`. They are
+  from before the second round of fixes. For that round (the nine runs
+  `1797191520855` to `1797205646371`), no sequence passed in full.
+  `round2-*.log.gz` hold the last sequence with this provider code:
+  `npm test` passed (`round2-t1-1797202211441`), then failed only
+  `deploy-signal-while-loading` (`round2-t2-1797203705934`; the 9.9 s
+  were Golem's deletion, `deploy/`). `npm run properties` and both
+  separate suites passed. Then, after the check took that deletion off,
+  `npm test` failed (`round2-t1-1797205646371`) on a router creation
+  begun 73 ms after its send, a 60 s disconnect, and a move-guard case.
+  The provider's README (Disconnects, Deploy) says why for each.
+  `round3-*.log.gz`: the third round's sequence, 2026-12-14, each on a
+  fresh server of its own (`scripts/golem-server.mjs`), with no code
+  change between them: `npm test` twice (`round3-f-t1`, `round3-f-t2`,
+  160 checks each, all passed), `npm run properties` (`round3-f-p`),
+  and the two separate suites (`round3-f-pd`, `round3-f-pr`), all
+  passed; no server or directory was left behind.
+
+- `logged/`: Golem's own server-log records (round 3, 2026-12-14).
+  `mover-update-2026-12-14.log.gz`: the DEBUG records naming one
+  mover on an `npm test` server, its instance re-made for Golem's
+  automatic update and its component compiled for 5,015 ms; the
+  `shem-part-proof` check proves that pause from them.
+  `router-interrupt-dropped-2026-12-14.log.gz`: the DEBUG records of a
+  router on a throwaway server whose invocation Golem picked up, then
+  dropped its interrupt as "idle" 18 ms later, and whose code went on
+  running. `router-60s-main-2026-12-13.txt`: the main server's records
+  of the router behind the 60,650 ms disconnect (its oplog at 5,097
+  entries 60.5 s after the dropped interrupt). Each was found with
+  `scripts/golem-log.mjs`; the provider's README, Disconnects, has the
+  account. `move-guard-otick-main-2026-12-14.txt`: the main server's
+  registry lookups around run `1797204847`'s move-guard actor: it was
+  made at 00:13:33.17, about three seconds after the case before it
+  switched the environment back to deployment 182 (the switches show
+  as `Get deployment components` at 00:13:30.08 to 30.16), Golem
+  looking its component up by id as it made it, and was on the newer
+  deployment's revision (219, not 218); Golem logged no update of it.
 
 - `timer/`: `scripts/timer-prompt.mjs` on the main server,
   2026-12-13. `without-fix.txt`: the provider with each wake-up only
@@ -74,6 +110,33 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   ended (`deploy-check-1797091450658-failed.txt`), and
   `pool-2-10-1797091450658.txt` that inbox's oplog: its last sweep at
   16:05:19.149, the deploy's update at 19.229, no sweep after it.
+  `watcher-remade-1797185648574.txt`: a slot's watcher deleted and
+  made again for a new revision, its `watch` run 7.9 s after the
+  router triggered it (Golem's creation hold), the gone caller's
+  invocation ended 6,429 ms after it went; watchers are now updated by
+  snapshot, never deleted. `interrupt-prompt.txt`:
+  `scripts/interrupt-prompt.mjs` with the watch's look at the routers
+  disabled (end wires 3,311 ms to 3,403 ms after Golem's interrupt of
+  the router, failed) and with this code (37 ms to 64 ms); then with a
+  sixth call whose router Golem ends between its send and its first
+  poll, without the poll made before the send (one invocation still
+  open 15 s later, failed) and with it (49 ms to 101 ms).
+  `disconnect-prompt-proof.txt`: `deploy-disconnect-prompt` in run
+  `1797195895497` before it took Golem's proven part off (three end
+  wires 1,172 ms to 2,842 ms after Golem's interrupt, failed), and the
+  same three replayed with the proof (989 ms to 2,563 ms of each
+  Golem's, 168 ms to 279 ms left).
+
+- `deploy/`: `scripts/deploy.mjs` with each mover's creation held 35 s
+  by a proxy in front of Golem's REST API, on the main server,
+  2026-12-13: `mover-creation-held-before.txt` with the creation
+  bounded as a REST call (30 s: given up, exit 1) and
+  `mover-creation-held-after.txt` with the load's bound (every new
+  revision loaded before its deployment, exit 0).
+  `signal-while-loading-delete-held.txt`: `deploy-signal-while-loading`
+  failing at 9,928 ms after the signal, and the server log's 9,914 ms
+  `delete_worker` of that mover, whose creation Golem's 33 s
+  compilation held.
 
 ## Figures and their scripts
 

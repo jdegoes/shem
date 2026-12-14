@@ -11,7 +11,7 @@
 import { execFileSync } from "node:child_process"
 
 const dash = process.argv.indexOf("--")
-const [run, base = "http://localhost:9006/shem"] = process.argv.slice(2, dash < 0 ? undefined : dash)
+const [run, base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`] = process.argv.slice(2, dash < 0 ? undefined : dash)
 const golemArgs = dash < 0 ? ["-L"] : process.argv.slice(dash + 1)
 const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"

@@ -1,0 +1,12 @@
+deploy-check-1797195895497 on the main server, 2026-12-13, before deploy-disconnect-prompt took Golem's proven part off
+(its run in runs/):
+not ok - deploy-disconnect-prompt: 60 end wires 18 ms to 2842 ms after Golem's logged interrupt of their router (bound 1000 ms); 3 wrong: http-78e25046-327c-5588-b497-463a49c8f9a0 in pool-2-1: its end wire 2842 ms after Golem interrupted its router, http-bf9654c9-9320-5943-cf12-eb65984baddb in pool-2-8: its end wire 1779 ms after Golem interrupted its router, http-5dfff72a-bd5c-5be4-3356-a80ec1db934c in pool-2-13: its end wire 1172 ms after Golem interrupted its router
+
+The same three replayed with the check's proof (scripts/golem-pauses.mjs: the slot watcher's waits inside Golem's
+`get_agent_metadata` host calls and its queued pauses, and its pool inbox's queued pauses while the watcher waited on
+it in `invoke_and_await`), from the watcher's and inbox's oplogs and Golem's server log (its `interrupt_worker` of each
+router). "queued" and "status reads" are each alone; "proven" is their union, the inbox's pauses cut to the watcher's
+waits on it:
+http-78e25046 in pool-2-1: router ShemHttp()[a44fe829-422a-5223-b9dd-75685a0ea2b6], interrupted 2026-12-13T21:05:38.615Z, end wire 2842 ms after; proven Golem's 2563 ms (queued 2667 ms, status reads 2301 ms), 279 ms left
+http-bf9654c9 in pool-2-8: router ShemHttp()[cbf33df9-11c6-5e96-85e0-1e78759ed747], interrupted 2026-12-13T21:05:39.583Z, end wire 1779 ms after; proven Golem's 1611 ms (queued 1542 ms, status reads 1197 ms), 168 ms left
+http-5dfff72a in pool-2-13: router ShemHttp()[31e0f847-252c-589c-8d1e-3c82bf268a7d], interrupted 2026-12-13T21:05:40.616Z, end wire 1172 ms after; proven Golem's 989 ms (queued 1002 ms, status reads 809 ms), 183 ms left

@@ -305,9 +305,37 @@ an actor of its own component (another component's is answered 503, as
 before). `move-guard.mjs` puts a router in each of those two places on
 purpose (a request whose body arrives slowly, the environment switched
 under it); both cases failed before this guard (the actor was moved to
-the newer revision) and pass with it. Without `cleanup`, the deployment
+the newer revision) and pass with it. Once, on 2026-12-13, on a server
+of about 220 revisions, `move-guard-old-router-reads-new` failed
+before its case was made. The actor it made while the earlier
+deployment was current was already on the newer revision (219, not
+218) before the router saw it, and it stayed there; the check reported
+that as a move. Golem's log shows the cause: Golem made it so, three
+seconds after the switch back, looking its component up by id as it
+made it, with no update of it logged (`evidence/logged/`). So each case
+now puts its actor on the earlier deployment's revision with Golem's
+automatic update when Golem made it elsewhere, and prints that it did;
+an update Golem refuses, or that does not land in 30 s, fails the case.
+In the same run `move-guard-new-router` failed too, on its own
+mistake: its actor's key (`run * 10 + 1`) was one of
+`watch-held.mjs`'s actors, made earlier in the run on an earlier
+revision, so the case did not make it; each case now has a key of its
+own and fails if its actor is there before it. Without `cleanup`, the deployment
 is not read: an actor of the router's own component is moved to the
 router's revision, as before.
+
+That read is on the request's path: for an actor of the router's own
+component when the actor is behind the router (its first request after
+a deploy), and for every request to another component's actor. Golem's
+REST API took 1.1 s to 2.1 s to answer it in a deploy's switch window
+(`deploy-check-1797185007851`, `-1797185648574`), and it counts in
+Shem's part below. It cannot be replaced by the pool inboxes' revision,
+which `npm run deploy` moves forward once a revision is loaded: that
+says a revision is loaded, not that it is current, and a router across
+a rollback would then move the actor ahead of its deployment, which
+`move-guard-new-router` fails. Another component's pool inbox cannot be
+named without listing every agent type, which took Golem's registry
+2.3 s in a deploy (`deploy-check-1797186833680`).
 
 Each router request in `deploy-check.mjs` that is still unanswered after
 6 s has its trail kept in the same file (the tail of its actor's oplog,
@@ -329,7 +357,25 @@ would.
 
 Every step is bounded: each REST call to 30 s, each `golem` command to
 5 minutes, `golem deploy` and each load to ten minutes (the bounds'
-measured grounds are next to them in the script). SIGINT, SIGTERM and
+measured grounds are next to them in the script). A mover's creation is
+part of its load and has the load's bound, not a REST call's, because
+Golem holds an agent's creation while it compiles a revision. On
+2026-12-13, on the main server after about 150 revisions, Golem held
+two movers' creations past 30 s. Bounded as REST calls, they were given
+up, the new revisions were loaded only after the switch, and the deploy
+failed (`deploy-signal-when-current` failed on it twice).
+`deploy-mover-creation-held` (in `deploy-check.mjs`) holds each mover's
+creation 35 s in a proxy before it reaches Golem. Bounded as a REST
+call, all three creations were given up and the deploy exited 1. With
+the load's bound it loaded every new revision before its deployment and
+exited 0 (`evidence/deploy/`). After a signal, the creation is still
+awaited, but for at most 30 s. The signal checks hold the script to 3 s
+after the signal, or after a mover's creation was answered. They take
+off the time Golem's server log shows it creating or deleting one of
+the deploy's movers. Golem once took 9,914 ms to delete a mover whose
+creation its compilation was holding, and the script waits for that
+delete so that it leaves no mover behind. The script's own part was
+14 ms. SIGINT, SIGTERM and
 SIGHUP are acted on at once: the `golem` command running then, `golem
 deploy` included, gets SIGTERM, a wait is cut short, and the script
 exits 130; a signal while the deployment is held leaves the earlier
@@ -561,13 +607,22 @@ that exist before any request comes:
 - An inbox's methods each change its state and return, calling no other
   agent and scheduling nothing, so a call waits behind another only for
   those few map operations (a durable agent runs one invocation at a
-  time). The watch on its callers is a reaper's: the router whose poll
-  finds no watch under way schedules one (`poolWatch`, on a new phantom
-  reaper Golem makes only when it runs, so nothing is made on the
-  router's path), which asks the inbox for what to do (`sweep`, itself
-  only a state change), interrupts the invocations whose callers
-  stopped polling and deletes their call agents, and sweeps again every
-  1.5 s, sleeping in between, while the inbox has calls to watch. Each
+  time). The watch on its callers is its watcher's
+  (`ShemWatcher("pool-2-<n>")`, one per slot, a durable helper made with
+  the pool and, like the inboxes, never deleted but updated to each new
+  revision by snapshot): the router whose poll finds no watch under way
+  triggers its `watch`, which asks the inbox for what to do (`sweep`,
+  itself only a state change), interrupts the invocations whose callers
+  went away and deletes their call agents, and sweeps again every
+  500 ms while the inbox has calls to watch; between two sweeps, every
+  100 ms, it reads the status of the watched calls' routers through
+  Golem's host API, and sweeps at once with those Golem has ended (see
+  [Disconnects](#disconnects)). The watch used to run on a phantom
+  reaper scheduled by the router, which Golem made only when it ran,
+  so nothing was made on the router's path; but that making was held
+  by Golem's creation hold in a deploy (a first sweep 11 s late,
+  `deploy-check-1797185007851`), and so was a watcher deleted and made
+  again for each revision (7.9 s, `deploy-check-1797185648574`). Each
   sweep used to be a new scheduled invocation, and Golem's scheduler
   (it looks for due invocations every 2 s) ran them late, once 10.4 s
   late during a deploy check's deploy, so a gone caller's invocation was
@@ -697,9 +752,19 @@ That run failed `deploy-router-shem-strict` on it: Shem's part was
 ends about 100 ms later.
 
 Now each wake-up is also brought by a waker (`ShemWaker`, a durable
-helper keyed per wake-up): the actor triggers it, it sleeps in its own
-invocation until the time (never early by the host's clock, which the
-actor reads too), sends the actor the wake-up, and has itself deleted.
+helper): the actor triggers it, it sleeps in its own invocation until
+the time (never early by the host's clock, which the actor reads too),
+and sends the actor the wake-up. The wakers are the actor's own, kept
+(their ids the hash of the actor's agent and an index; the actor keeps
+until when each sleeps, and takes the first free one, or a new index
+when all are asleep): a waker made for each wake-up was made on the
+actor's path, and in a deploy Golem held each such creation (its
+`activate`) 300 ms to 720 ms, so the actor's queued requests waited one
+behind another; that was the 4,552 ms below (the oplog of
+`ShemAlarmrun(...002)` in `deploy-check-1797182399635`, kept in
+`evidence/runs/`). A new waker is still made the first time an actor
+needs one more than it has (its first timer, or more timers at once
+than ever before).
 The scheduled wake-up stays, so a deploy that ends the waker's sleep
 loses nothing; whichever comes second finds nothing due and fires
 nothing (an actor cannot call itself, so the waker is a separate
@@ -716,12 +781,38 @@ timers read) the median was 4 ms; one came 2,540 ms late, scheduled
 for 2 s (17:20:36.7 to 17:20:38.8), which held every request then. In
 that run Shem's part reached 4,552 ms for requests whose pool inbox
 answered polls 300 ms to 550 ms late in that deploy, under the
-check's 5 s bound. The test's `function` check
+check's 5 s bound: the polls were not late in the inbox but asked
+late, the actor's invocations having waited for the creation of their
+wakers (above). The test's `function` check
 had passed only because the timer came late: its actor (`desk`) raced
 the price function against a fixed 50 ms timer, which now ends before
 the function's worker agent is made and answers. Its timeout is now its
 argument's `waitMillis` (10 s there), and `function-timeout` checks the
 other side (1 ms).
+
+With the kept wakers and the pool watchers, over the nine deploy checks
+of 2026-12-13 kept in `evidence/runs/` (`deploy-check-1797191520855`
+to `-1797205646371`, 4,160 requests to existing actors, all through a
+pool inbox), Shem's part as measured, Golem's pauses included, was:
+
+- at most 550 ms to 943 ms in three checks;
+- 3,523 ms to 5,519 ms in four checks;
+- 6,489 ms in one check;
+- 31,023 ms in the check in which Golem failed router invocations with
+  `RecoveryRequired` (`-1797195895497`).
+
+The largest single part of the 3.5 s to 5.5 s requests was the
+router's REST read of the deployment in the switch window, 2.3 s in
+`-1797191520855`. The other large part was Golem's HTTP gateway, 1.7 s
+between the router's returned response and the caller's receipt of its
+end.
+
+Each check in which a request went over 5 s passed
+`deploy-router-shem-strict` only on Golem's proven pauses. In the
+checks whose output was kept, at most 673 ms was left. These figures
+come from a server that had about 220 revisions by the end of the day,
+whose loads took 50 s to 66 s and whose deploys took 35 s to 156 s.
+Recompute them with `evidence/scripts/shem-part.cjs`.
 
 `deploy-check.mjs` holds Shem to Golem's own hold. Three streams run,
 each a request every 200 ms, from before the deploy until 4 s after it
@@ -755,14 +846,40 @@ not hold the routers to it but to Golem's own server log (below).
   and the check reads the server log (`SHEM_GOLEM_SERVER_LOG`, or else
   the file the process on the REST API's port writes its output to,
   found with `lsof`) from where it was before the deploy. A request
-  received later than 3 s passes only if the log has exactly one
-  `create_worker` for its router agent, begun within 60 ms of the send
-  and ended within 1.25 s before the receipt, and its router was on the
-  revision current when Golem began it. It fails without the log,
-  without a match, when the logged duration does not account for the
-  wait, or when its router was on another revision, as a router made in
-  the switch window is (above). Measured over the 7 kept checks that
-  matched router agents in the log by id (`evidence/`, 1,268 requests,
+  received later than 3 s passes only if Golem's DEBUG log shows, in
+  order, Golem's receipt of the request ("Begin http request handling"
+  for its path, at or after the send), the creation of its router agent
+  (`create_worker`), and Golem's pickup of the request's invocation on
+  that agent (`invocation_queue_pickup`, before the router's receipt),
+  its router on the revision current when Golem began the creation; the
+  time from Golem's receipt to its pickup is Golem's, and what is left
+  must be under 3 s. In the first test run on a fresh server, 159 of 159
+  routers matched so: 1.0 ms to 20.2 ms from the send to Golem's receipt,
+  and 3.1 ms to 29.4 ms left in all. Before, the check held the
+  creation's start to within 60 ms of the send and its end to 1.25 s
+  before the receipt, and failed once at 73 ms
+  (`deploy-check-1797205646371`): that margin measured the network and
+  Golem's own queueing, which the DEBUG log now shows; the rest of this
+  paragraph is that earlier check's account. Golem's start of the request's
+  invocation on the agent it made (`invoke_agent_session`, logged with
+  its duration) counts with the creation when it began after the
+  creation's end and ended before the receipt, so before the router
+  runs a line of the request. Between the two, 0 ms to 72 ms
+  (`deploy-check-1797200306814`), Golem's worker service runs, and
+  nothing of the router runs, because that session starts its
+  invocation. In `deploy-check-1797189110404`, 13
+  routers whose creations Golem released 20.4 s to 25.0 s into the
+  deploy waited 970 ms to 1,056 ms more for that start (2 ms to 150 ms
+  outside a deploy), and received the request 250 ms to 315 ms after it.
+  On the creation alone they were not proven, and the check failed.
+  That start includes the agent's instantiation, which evaluates the
+  component's JavaScript, Shem's included. Outside a deploy all of it
+  takes at most 150 ms, so the rest of that second is Golem's. It
+  fails without the log, without a match, when the logged duration
+  does not account for the wait, or when its router was on another
+  revision, as a router made in the switch window is (above). Measured
+  over the 7 kept checks that matched router agents in the log by id
+  (`evidence/`, 1,268 requests,
   135 of them received over 3 s after their send): Golem began each
   creation 1.1 ms to 32.2 ms after the send, and the router received
   the request 9.6 ms to 684.7 ms after the creation's logged end (a
@@ -776,10 +893,37 @@ not hold the routers to it but to Golem's own server log (below).
   at most 2,977 ms after their send.
 - `deploy-router-shem-strict`: each router request to an existing actor,
   during the deploy and after, answered within 5 s of its router's
-  receipt of it, its actor's move apart (at most 3.28 s measured, but
-  for Golem's pause above). This is the bound a request that creates nothing is
-  held to; a request that creates its actor stays under Golem's hold
-  for that creation, as its router does.
+  receipt of it, its actor's move apart. This is the bound a request
+  that creates nothing is held to; a request that creates its actor
+  stays under Golem's hold for that creation, as its router does. A
+  request over 5 s passes only on Golem's own record of the rest
+  (`scripts/golem-pauses.mjs`): from the oplogs of its actor's agent
+  and its pool inbox, each time one of them had an invocation queued,
+  ran none, and Golem had not started the next (Golem's own steps
+  between two invocations, such as the 16.1 s snapshot checkpoint
+  above). Golem's DEBUG server log (the test's server runs at DEBUG)
+  adds, while one of those agents had work (an invocation queued or
+  under way, from its oplog), each time Golem logged it not running its
+  code: waiting for room to run ("Re-acquiring concurrent-agent permit"
+  to the agent's next record) and making its instance ("Creating the
+  worker instance" to "Starting prepare_instance", its component
+  compiled for an update included: 5.0 s once in a test run). Its
+  oplog's replay is not taken off: it runs the agent's code, and a
+  resumed invocation goes on live with no record of the switch
+  (`scripts/golem-log.mjs`, `pauseReader`). That time is taken off, and
+  what is left is held to 5 s. A gap between two host calls inside an
+  invocation, in which Golem logged none of these, is not taken off
+  (the 14.2 s pause of run `1797066607729` was on the main server, whose
+  log, at Golem's default level, has none of these records; no such gap
+  has been seen on the test's fresh servers), so a request behind one
+  fails. `shem-part-proof` (in `npm test`,
+  `scripts/golem-pauses-check.mjs`) runs the proof on kept records: a
+  request through the inbox held 16.1 s is proven with that inbox's
+  oplog and fails without it; the seven requests behind the 14.2 s gap
+  are not proven; and a mover's instance re-made for Golem's update, its
+  component compiled 5.0 s (`evidence/logged/`), is proven from the log
+  for an invocation under way across it, not without the log nor with
+  no work under way.
 - `deploy-router-pooled`: each of those answered through a pool inbox.
 - `deploy-disconnect-interrupted` and `deploy-disconnect-slot-unheld`:
   once a second, a router request to a method that never answers, its
@@ -789,6 +933,23 @@ not hold the routers to it but to Golem's own server log (below).
   5 s of Shem's part (each dropped call's inbox read from its wire in
   the actor's oplog). Before, the inbox interrupted the invocation
   itself, a call to another agent inside its own invocation.
+- `deploy-disconnect-prompt`: each of those invocations' end wire within
+  1 s of Golem's logged interrupt of its router (read from Golem's
+  server log after the last one ended; see
+  [Disconnects](#disconnects)). One later than that passes only on
+  Golem's own record of the rest, from the oplogs of its slot's watcher
+  and pool inbox. That record is the time the watcher waited inside
+  Golem's host call that reads a router's status, the time it had an
+  invocation queued and ran none, and the time the inbox did so while
+  the watcher waited on it, with the times Golem's DEBUG log shows
+  either not running its code while it had work (as for
+  `deploy-router-shem-strict`). What is left is held to 1 s. In
+  `deploy-check-1797195895497`, during a deploy in which Golem took up
+  to 1,620 ms to answer one status read, three end wires came 1,172 ms
+  to 2,842 ms after Golem's interrupt. That run's check, without this
+  proof, failed on them. Replayed with it, 989 ms to 2,563 ms of each
+  is Golem's and 168 ms to 279 ms is left
+  (`evidence/watch/disconnect-prompt-proof.txt`).
 - `deploy-nothing-held-after`: each request sent after the deploy
   returned answered within 5 s.
 - `deploy-existing-unheld`: each invocation of an existing actor
@@ -850,19 +1011,43 @@ Linux, whose unwinder registers frames differently, is not established.
 ## Test
 
 ```sh
-golem server run --clean -Y   # in another terminal
 npm test                      # build, deploy, and check each mapping (test.sh)
-npm run properties            # generated timer properties on the server
+npm run properties            # generated timer properties
+npm run properties:delivery   # the shared delivery properties (a copy of this app)
+npm run properties:restarts   # the same, each case's agent interrupted or crashed
 ```
+
+Each starts a Golem server of its own (`scripts/golem-server.mjs`) and
+never touches the one on the default ports (9881, 9006), which is left
+for manual use. The server runs fresh, `golem -vvv server run --clean`,
+with ports Golem picks (`--router-port 0` and the others, read from its
+`--ports-file`), its data directory and log under a new
+`/private/tmp/shem-golem-server-*` directory. Its HTTP API is reached at
+`shem.localhost:<port>`: the `httpApi` deployment names a `subdomain`,
+and `golem.yaml` includes `golem-server-ports.yaml`, written with the
+server's ports (`localServer`), so that Golem expands it to that port.
+The run's commands get the server through `GOLEM_BUILTIN_LOCAL_URL` (the
+CLI), `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_HTTP` (the scripts), and the
+agents through `SHEM_GOLEM_AGENT_API_URL`, which `golem.yaml` passes to
+them as their `SHEM_GOLEM_API_URL`. At the end, on failure or on a
+signal too, the command's processes are stopped, then the server
+(SIGTERM, and SIGKILL 5 s later: its data is thrown away), its port is
+checked free, and its directory deleted; a run that leaves any of these
+behind fails. The server logs at DEBUG (`-vvv`, about 600 MB a run):
+the records the deploy checks read to prove Golem's part of a request's
+time (`scripts/golem-log.mjs`). Set `SHEM_GOLEM_KEEP_LOG` to a path to
+keep that log.
+
+Before, the tests ran on the main server, whose state aged over days of
+runs: hundreds of deployments, and Golem's pauses (held inboxes,
+creations on revisions no deployment had current) that a fresh server
+does not show and its default log level did not record.
 
 `test.sh` needs the other packages' dependencies installed
 (`../shem-cloudflare` for the `esbuild` the cards
 script uses). It forces a full build (the copied Shem changes without the
-components' sources changing). Start the server with `--clean` after
-changing the application: an agent keeps the component revision it was
-created at, so a singleton (`arg:`) from an earlier run would keep
-running old code. Agents keyed by the run (counters, relays, harness
-sessions) are fresh every run.
+components' sources changing). Each run's server is fresh, so no agent
+from an earlier run keeps running old code.
 
 Each run deletes the agents it made (`run-agents-deleted`;
 `scripts/run-agents.mjs`, which `npm run properties` uses too). It notes
@@ -893,9 +1078,11 @@ agents by type, counted the same way.
 
 `scripts/properties-delivery.mjs` and `scripts/properties-restarts.mjs`
 check Shem's delivery rules on Golem with the shared property suite's
-actors, which a copy of this app hosts (its header says how to deploy
-it). The restart part interrupts one agent of each case in one of its
-turns and resumes it, at once ("crash" cases) or after 0.2 s to 1 s
+actors, which a copy of this app hosts (`scripts/ordering-copy.mjs`
+builds and deploys it on the run's own server, with the handlers in
+`ordering/ordering.ts`). The restart part interrupts one agent of
+each case in one of its turns and resumes it, at once ("crash"
+cases) or after 0.2 s to 1 s
 ("interrupt" cases). Golem ignores an interrupt for an agent with no
 invocation running (it logs "Attempted interrupting worker which is
 idle" and records nothing), so the copy's handlers each spin for about
@@ -928,10 +1115,11 @@ Shem's `Http.handler` routes (`POST /shem/<actor>/<key>/<method>`). A
 literal mount path is checked when compiled, as Golem's `Http.mount`
 checks it, without `{variable}` segments, which a router cannot mount; a
 `string` path (as a helper over paths takes) is checked when the
-component loads. This
-app deploys it at `localhost:9006` (`httpApi` in `golem.yaml`). Effect
-code anywhere then calls these actors with Shem's client API through
-`Http.provider("http://localhost:9006/shem")`; the `http-client` check
+component loads. This app deploys it at `shem.localhost:9006` on
+the default local server (`httpApi` in `golem.yaml`: the subdomain
+`shem` of its HTTP port). Effect code anywhere then calls these
+actors with Shem's client API through
+`Http.provider("http://shem.localhost:9006/shem")`; the `http-client` check
 runs `scripts/http-client.mjs` against it.
 
 The router sends each invocation itself, as `Http.handler` does
@@ -1182,10 +1370,10 @@ The router sends each invocation itself, as `Http.handler` does
   that every mover used has deleted itself (`movers-deleted`, and the
   slow-API checks' own movers once their API answers again).
 - A caller that goes away interrupts the invocation: a dropped stream at
-  once; a request awaiting its answer ends the router's invocation
-  without a finalizer, so each poll tells the inbox the caller is there,
-  and after three seconds without one the inbox interrupts the invocation
-  (`router-interrupt`, `router-interrupt-stream`).
+  once; a request awaiting its answer as soon as Golem ends its router
+  (see [Disconnects](#disconnects)), and in any case after three
+  seconds without a poll (`router-interrupt`, `router-interrupt-stream`,
+  `interrupt-prompt`).
 - A method that receives takes an NDJSON body read as it arrives: a first
   line `{"argument": ...}` (left out for none), then `{"element": ...}`
   lines, sent to the invocation in order (`router-receives`, which sends
@@ -1265,6 +1453,103 @@ The router sends each invocation itself, as `Http.handler` does
   `new Date` reads, sent no `Preference-Applied`, and answered 404 for an
   unknown method with `Trigger-At: soon`, and then for `/nosuch`, a
   receipts route or an over-long path with it.
+
+### Disconnects
+
+On memory, a caller that goes away has its call interrupted at once. On
+Golem, a caller that drops a streamed answer has its invocation
+interrupted at once too: Golem's HTTP session sends the router a
+`StreamCancel` the moment the connection closes. A caller that goes
+away while its router awaits a non-streamed answer is a different case,
+and Golem decides when the router hears of it. In Golem's source
+(`golem-worker-service`, `custom_api/http_session/mod.rs`), a closed
+connection cancels the session's `close_token`, and the session task
+then waits up to `cleanup_timeout` for the session to end on its own
+(`config.rs`: 2 s by default, a server setting). A session that awaits
+an invocation's result does not end on its own, so after those 2 s Golem
+asks the executor to cancel the invocation (`cancel_invocation`, which
+fails with "Invocation not found" for one already running) and to
+interrupt the router agent (`interrupt_worker`). Golem logs both, with
+the router agent named in the span. Nothing reaches the router's code
+before that, and no Shem code can shorten it.
+
+From Golem's interrupt on, the invocation is Shem's to end. Each pool
+inbox's watcher reads, every 100 ms through Golem's host API, the
+status of the routers of the calls it watches, and sweeps at once with
+any that Golem has ended (interrupted, failed, exited, idle or gone).
+The sweep interrupts that call's invocation. It reads only routers that
+have not polled for 300 ms (a router polls at least every 250 ms while
+it waits), the stalest first, and stops at the first one ended: each
+read is a host call, made one at a time, and Golem took 300 ms to
+850 ms for each during a deploy. Reading every router in turn, the
+watcher once found an ended router 3,545 ms after Golem's interrupt
+(`deploy-check-1797189110404`). A router of a re-attached receipt is
+watched the same way, by a reaper's `attachWatch`. Before this change
+the invocation was interrupted only after three seconds without a poll:
+about 3.3 s after Golem's interrupt, 5 s to 6 s after the caller went.
+
+A call is watched from a poll its router makes before it sends the
+invocation. Until its first poll after the send, missing polls do not
+count against it, because the send may wait seconds on Golem's creation
+hold; only Golem ending its router does. When the first poll came only
+after the send, a router that Golem interrupted between the two left
+its invocation unwatched, and it never ended (`http-1a717ac2` in
+`deploy-check-1797189110404`). The watcher sends the interrupt only
+after Golem has ended the router. So the router's send, if it made one,
+is already in the actor's queue, and the interrupt comes after it.
+
+`interrupt-prompt` (in `npm test`, `scripts/interrupt-prompt.mjs`)
+drops six callers 1.5 s into a request to a method that never answers.
+The sixth call's router waits 6 s between the send and its first poll
+(the traced-only `x-shem-test-unpolled` header), so Golem ends it
+there. The check reads each router from its wire in the actor's oplog
+and Golem's interrupt of it from the server log, and holds each end
+wire to 1 s after that interrupt. With the router watch the end wires
+came 12 ms to 113 ms after Golem's interrupts. With the watch's look at
+the routers disabled, they came 3,311 ms to 3,403 ms after, and the
+check failed. Without the poll before the send, the sixth invocation
+was still open 15 s later, and the check failed
+(`evidence/watch/interrupt-prompt.txt`).
+`deploy-disconnect-prompt` (`deploy-check.mjs`) checks the same during
+a deploy, once a second: 30 ms to 416 ms after Golem's interrupt, the
+end wire at most 2,333 ms after its caller went
+(`deploy-check-1797187728597`). At the earlier 1.5 s between sweeps, a
+call that came just after a sweep was missed by the watcher until the
+next one: 1,642 ms (`deploy-check-1797186833680`). So the watch now
+sweeps every 500 ms.
+
+With this code, in the deploy checks of 2026-12-13 that passed, the
+end wires came 13 ms to 960 ms after Golem's interrupt, with Golem's
+proven part taken off. The end wire came at most 2,773 ms after its
+caller went. One case is Golem's, and Shem cannot see it. In
+`deploy-check-1797205646371` (on the main server, at Golem's default
+log level), Golem logged its interrupt of router
+`ShemHttp()[e8e94185-...]` as "Attempted interrupting worker which is
+idle", 166 ms after it began the request's invocation on that router
+(`invoke_agent_session`, ended 23:48:52.262); it then cancelled the
+invocation (`cancel_invocation`, 23:48:52.449), and the call's end wire
+came 60,650 ms later. The router was not idle and was not stopped: when
+Golem moved its oplog out of its ephemeral layer, 60.5 s later, the
+oplog held 5,097 entries, a router polling its pool inbox every 250 ms
+for those 60 s (the inbox's oplog shows an invocation about every
+260 ms through them), so the watcher rightly took its caller for there.
+The earlier guess, that the call was left marked as sending, is wrong:
+the router's polls after its send clear that mark. On a throwaway
+server at DEBUG (`golem deploy` of a new revision, then 60 requests
+whose callers went 0 s to 2.5 s after sending them, 2026-12-14), Golem
+did the same once: it picked up the request's invocation on its router
+(`Re-acquiring concurrent-agent permit` at 01:34:10.948), dropped its
+interrupt 18 ms later as "idle" ("HTTP session terminated, category:
+cancelled", then the interrupt and the cancel, at 10.966), and the
+router's code went on running (its host calls from 11.013). Golem
+takes an agent whose invocation is picked up but still waiting for its
+permit for idle, drops the interrupt, and its cancel no longer stops an
+invocation already picked up; it records nothing in the router that the
+router's code or the watcher could read. Golem's own record of the
+caller going is in its server log only. That router had sent nothing
+yet, so nothing was left running; the main server's had, and its call
+ran until the router stopped, about 60 s on. The check fails on such a
+case.
 
 ## Deleting helper agents
 
