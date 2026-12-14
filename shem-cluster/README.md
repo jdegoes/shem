@@ -188,6 +188,11 @@ npm run properties        # the property suites
 npm run e2e               # three runner processes, failover, a restart
 ```
 
+`npm test` and `npm run properties` run their files through
+`test/run.mjs`, which fails a file that prints nothing past its deadline
+(Shem's `test/run-file.mjs`): a hang fails the suite, and the file is
+killed with every process it started.
+
 `npm test` runs the Effect Cluster checks that ran in Shem's core suite
 before the provider moved here, under the same names (`test/providers.ts`,
 `test/cluster-parity.ts` and the Cluster halves of `test/adversarial*.ts`;

@@ -18,6 +18,7 @@ import { Actor, Call, Http, Invocation, Method, Mode, ShemProvider } from "shem"
 import { toJson } from "shem/provider"
 import { agrees, makeValueActors, POSITIONS, probe, shapeOf, SHAPES } from "shem/test-properties/values"
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
+import { send } from "./send.mjs"
 
 let failures = 0
 const show = (v) => inspect(v, { depth: 8, breakLength: 160 })
@@ -50,7 +51,7 @@ const check = (shape, position, path) => quiet(async () => {
   const persist = mkdtempSync(join(dir, "persist-"))
   let mf = make(persist)
   const scope = Effect.runSync(Scope.make())
-  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [defs.V, defs.R] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (i, init) => mf.dispatchFetch(i, init) })), Layer.provide(Logger.layer([]))), scope))
+  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [defs.V, defs.R] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (i, init) => send(mf, i, init) })), Layer.provide(Logger.layer([]))), scope))
   const inCtx = (e) => Effect.suspend(() => Effect.provide(e, ctx))
   try {
     for (const value of [...values, ...(refused ?? [])]) {

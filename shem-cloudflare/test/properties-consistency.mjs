@@ -19,6 +19,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inspect } from "node:util"
 import { buildWorker } from "./consistency-worker.mjs"
+import { send } from "./send.mjs"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency, TURNS } from "shem/test-properties/consistency"
@@ -48,10 +49,10 @@ const onWorker = (where, c) => quiet(async () => {
   let mf = make(persist, { REFUSE: refuse, EVICT: where === "Cloudflare evicted" ? "1" : "0" })
   const r = `cf${++runs}-${Date.now()}`
   const scope = Effect.runSync(Scope.make())
-  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => mf.dispatchFetch(input, init) })), Layer.provide(Logger.layer([]))), scope))
+  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => send(mf, input, init) })), Layer.provide(Logger.layer([]))), scope))
   const inCtx = (e) => Effect.suspend(() => Effect.provide(e, ctx))
   const faults = { refused: [], restarted: false }
-  const readFaults = async () => { try { const x = await (await mf.dispatchFetch("http://shem/__faults")).json(); for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true } catch { /* gone */ } }
+  const readFaults = async () => { try { const x = await (await send(mf, "http://shem/__faults")).json(); for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true } catch { /* gone */ } }
   // (a restart: what the first Miniflare refused is read first; the next one refuses nothing more, and evicts nothing)
   const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0" }) })
   try {

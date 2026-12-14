@@ -47,6 +47,13 @@ for p in shem shem-cluster shem-cloudflare shem-golem; do
 done
 ```
 
+The core, Cluster and Cloudflare suites run each test file through
+`shem/test/run-file.mjs`, so a hang fails the suite instead of waiting
+for ever. A file that prints nothing for longer than its deadline is
+hung: a few times the longest it was measured silent, or 2 minutes. The
+runner prints the file, its last lines and what keeps it alive, kills it
+and every process it started, and fails the suite.
+
 Golem's tests and properties need the `golem` CLI: each run starts a
 fresh Golem server of its own on free ports, under `/private/tmp`, and
 deletes it at the end (`shem-golem/scripts/golem-server.mjs`), leaving

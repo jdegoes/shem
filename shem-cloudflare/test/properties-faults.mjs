@@ -22,6 +22,7 @@ import { Actor, Call, Fn, Http, Method, Mode, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency } from "shem/test-properties/consistency"
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
 import { buildWorker } from "./consistency-worker.mjs"
+import { send } from "./send.mjs"
 
 let failures = 0
 const show = (v) => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
@@ -54,16 +55,16 @@ const onWorker = (f) => quiet(async () => {
     if (net.fail > 0) {
       net.fail--
       if (Math.random() < 0.5) throw new TypeError("fetch failed (the request was lost)")
-      await mf.dispatchFetch(input, init)
+      await send(mf, input, init)
       throw new TypeError("fetch failed (the response was lost)")
     }
-    return mf.dispatchFetch(input, init)
+    return send(mf, input, init)
   }
   const scope = Effect.runSync(Scope.make())
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch })), Layer.provide(Logger.layer([]))), scope))
   const inCtx = (e) => Effect.suspend(() => Effect.provide(e, ctx))
   const faults = { refused: [], restarted: false, interrupted: [] }
-  const readFaults = async () => { try { const x = await (await mf.dispatchFetch("http://shem/__faults")).json(); for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true } catch { /* gone */ } }
+  const readFaults = async () => { try { const x = await (await send(mf, "http://shem/__faults")).json(); for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true } catch { /* gone */ } }
   const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0" }) })
   // (a failed send or a delay: the network's next requests; a lost request or answer makes its message a maybe)
   const schedule = kinds.flatMap((k, i) => k === "refuse" || k === "eviction" ? [] : [{ after: f.at[i], kind: k === "restart" ? "restart" : k,
@@ -75,7 +76,7 @@ const onWorker = (f) => quiet(async () => {
     await sleep(300)
     const leaks = []
     try {
-      const keys = await (await mf.dispatchFetch(`http://shem/__keys?name=${encodeURIComponent(`cnsact/arg:${JSON.stringify({ r })}`)}`)).json()
+      const keys = await (await send(mf, `http://shem/__keys?name=${encodeURIComponent(`cnsact/arg:${JSON.stringify({ r })}`)}`)).json()
       for (const k of keys) if (k.startsWith("out:") || k.startsWith("timer:")) leaks.push(`the actor's storage keeps ${k}`)
     } catch (e) { leaks.push(`its storage could not be listed: ${String(e).slice(0, 120)}`) }
     return { o: { ...o, refused: faults.refused, restarted: faults.restarted }, leaks }

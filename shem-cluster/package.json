@@ -9,7 +9,7 @@
     "build": "rm -rf \"${npm_config_local_prefix:?}/dist\" && tsc -p .",
     "typecheck": "tsc -p . --noEmit",
     "test": "npm run build && node test/run.mjs",
-    "properties": "npm run build && node dist/test/properties.js && node dist/test/properties-unhappy.js && node dist/test/properties-timers.js && node dist/test/properties-delivery.js && node dist/test/properties-limits.js && node dist/test/properties-consistency.js && node dist/test/properties-bookkeeping.js && node dist/test/properties-faults.js && node dist/test/properties-values.js",
+    "properties": "npm run build && node test/run.mjs properties",
     "e2e": "npm run build && node test/e2e.mjs"
   },
   "dependencies": {

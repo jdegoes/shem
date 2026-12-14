@@ -7,16 +7,23 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+// (requests over connections kept open, test/send.mjs; what an object has stored, by long poll, test/store-peek.mjs)
+import { send } from "./send.mjs"
+import { look, settle, until } from "./store-peek.mjs"
 
 const source = `
 import { Effect, Layer, Schema, Exit } from "effect"
 import { Actor, Fn, Timer, Call, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
+import { peekable, withStorePeek } from "../test/store-peek-worker.mjs"
 // ADV79-CF1: a timer is stored only when the object's outbox is flushed, after the snapshot that holds its sleep
 // (shem-cloudflare.ts: transport.schedule pushes onto \`outbox\`, flushed outside the lock behind the turn's other
 // sends). Here the turn also calls a function whose Layer takes 1.5 s to build (\`send\` awaits \`functionContext()\`),
 // so the sleep's timer waits behind it. An eviction then (the object reset; the snapshot already saved) loses the
 // timer: the restored object re-runs the function call, but its sleep never ends, and the invocation waits for ever.
+// (audit 6: the function call is held, below, not raced: in the first runtime a function object answers nothing, so
+// what the turn sent after its call waits behind it for as long as the test needs, and the cut comes once the turn is
+// stored; at fixed times, its sends had long gone, and the check passed with the bug put back)
 const Warm = Fn.define("warm79cf", { argument: Schema.Number, result: Schema.Number })
 const warm = Layer.unwrap(Effect.as(Effect.sleep("1500 millis"), Fn.implement(Warm)((n) => Effect.succeed(n))))
 const Napper = Actor.define("napper79cf", { methods: { go: { result: Schema.String }, peek: { result: Schema.String } } })
@@ -70,9 +77,25 @@ const bumper = Actor.implement(Bumper)({
     peek: ({ succeed }) => [succeed(0)]
   }
 })
-const { ShemActor, worker } = host({ actors: [napper, loop, tally, bumper], functions: warm })
-export { ShemActor }
-export default worker
+// (go started by another actor's trigger: no caller over a request waits on it, so none is gone when the runtime is
+// cut off and none fences it; started by the test's call, a loaded machine could let the call go before it ended)
+const Start = Actor.define("start79cf", { methods: { napper: {}, bumper: {} } })
+const start = Actor.implement(Start)({
+  calls: { nap: Call.one(Napper.methods.go), bump: Call.one(Bumper.methods.go) },
+  methods: { napper: ({ trigger }) => [trigger.nap(undefined, Actor.idFor(Napper)())], bumper: ({ trigger }) => [trigger.bump(undefined, Actor.idFor(Bumper)())] }
+})
+const hosted = host({ actors: [napper, loop, tally, bumper, start], functions: warm })
+// (in the first runtime a function object holds what it is sent, unanswered, until the runtime is cut off; the second,
+// \`OPEN\`, lets it through)
+class Holding extends hosted.ShemActor {
+  async fetch(request) {
+    if (!this.env.OPEN && new URL(request.url).pathname === "/fn") await new Promise(() => {})
+    return super.fetch(request)
+  }
+}
+// (what an object has stored, read without waking its actor: test/store-peek-worker.mjs)
+export const ShemActor = peekable(Holding)
+export default withStorePeek(hosted.worker)
 `
 const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv79-")), "worker.mjs")
 await build({
@@ -80,9 +103,9 @@ await build({
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
   outfile: out, external: ["cloudflare:*"], logLevel: "error"
 })
-const make = (persist) => new Miniflare({
+const make = (persist, open = true) => new Miniflare({
   modules: true, scriptPath: out, modulesRoot: join(out, ".."), compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
-  durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist
+  durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist, bindings: open ? { OPEN: "1" } : {}
 })
 let failed = false
 const check = async (name, f) => {
@@ -93,24 +116,30 @@ const post = async (mf, path, ms = 5000) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// (started by start79cf's trigger, which then leaves start79cf's outbox; cut once \`ready\` holds for what \`name\` has
+// stored, its function call held in its outbox)
+const cutOnce = async (mf, method, name, ready, what) => {
+  assert.equal(await post(mf, `/start79cf/${encodeURIComponent("arg:")}/${method}`, 60000), "200 null")
+  await until(mf, "start79cf/arg:", (s) => !s.keys.out, "start79cf's trigger sent")
+  return until(mf, name, ready, what)
+}
 
 await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is still building survives an eviction", async () => {
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
   const key = encodeURIComponent("arg:")
-  const first = make(dir)
-  // (the caller of go goes with the first process; `ended` records the invocation's end)
-  void post(first, `/napper79cf/${key}/go`, 4000)
-  await sleep(2200)   // (the Worker builds the 1.5 s Layer on its first request first, ticket 22; then the function object builds it again)
+  const first = make(dir, false)
+  // (\`ended\` records the invocation's end; cut once the turn that called the function and started the sleep is stored)
+  await cutOnce(first, "napper", "napper79cf/arg:", (s) => (s.outbox.function ?? 0) > 0, "napper's turn stored")
   await first.dispose()
   const second = make(dir)
   try {
     await post(second, `/napper79cf/${key}/peek`)   // the object is restored (it re-runs the function call)
-    await sleep(3500)
+    // (until its state holds "slept", or neither it nor anything napper has stored changes for 10 s)
+    await settle(second, ["napper79cf/arg:"], async () => { const s = await look(second, "napper79cf/arg:", ["slept"]); return { value: s.stamp, done: s.found.slept === true } })
     assert.equal(await post(second, `/napper79cf/${key}/peek`), `200 "[\\"slept\\"]"`, "the invocation's sleep never ended after the eviction")
   } finally { await second.dispose() }
 })
@@ -130,15 +159,20 @@ await check("ADV79-CF2 a loop of zero-length sleeps ends (each timer set as the 
 await check("ADV79-CF3 a request to another actor made in a turn whose function call's Layer is still building survives an eviction, and arrives once", async () => {
   const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
   const key = encodeURIComponent("arg:")
-  const first = make(dir)
-  void post(first, `/bumper79cf/${key}/go`, 4000)
-  await sleep(2200)   // (the Worker builds the 1.5 s Layer on its first request first, ticket 22; then the function object builds it again)
+  const first = make(dir, false)
+  // (cut once the turn that called the function and sent the bump is stored, the bump held behind the call)
+  await cutOnce(first, "bumper", "bumper79cf/arg:", (s) => (s.outbox.tally79cf ?? 0) > 0, "bumper's turn stored")
   await first.dispose()
   const second = make(dir)
   try {
     await post(second, `/bumper79cf/${key}/peek`)   // the object is restored (it sends again what had not gone)
-    await sleep(3000)
-    assert.equal(await post(second, `/tally79cf/${key}/count`), "200 1", "the bump was lost, or arrived twice")
+    // (until the bump has arrived, or nothing has moved for 10 s; then until nothing moves for 3 s, a second arrival
+    // given its time)
+    const count = async () => { const value = await post(second, `/tally79cf/${key}/count`); return { value, done: value === "200 1" } }
+    const arrived = await settle(second, ["bumper79cf/arg:"], count)
+    assert.equal(arrived, "200 1", "the bump was lost")
+    const after = await settle(second, ["bumper79cf/arg:"], async () => ({ ...(await count()), done: false }), { still: 3 })
+    assert.equal(after, "200 1", "the bump arrived twice")
   } finally { await second.dispose() }
 })
 await check("ADV79-CF4 a numbered wire sent again (a restored sender's outbox) is applied once", async () => {

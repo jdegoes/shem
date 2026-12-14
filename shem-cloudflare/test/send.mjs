@@ -19,7 +19,12 @@ export const send = async (mf, input, init = {}) => {
   if (options.body instanceof ReadableStream) options.duplex ??= "half"
   const target = new URL(input instanceof Request ? input.url : String(input))
   const headers = new Headers(options.headers)
-  headers.set("MF-Original-URL", target.href)
+  headers.set("MF-Original-URL", target.origin + target.pathname + target.search)
   headers.set("MF-Disable-Pretty-Error", "true")
-  return fetch(new URL(target.pathname + target.search, entry), { ...options, headers })
+  // (the URL as parsed, its origin the runtime's, as `dispatchFetch` does: a path that starts `//` stays a path)
+  const url = new URL(target)
+  url.protocol = entry.protocol
+  url.host = entry.host
+  url.hash = ""
+  return fetch(url, { ...options, headers })
 }

@@ -1735,4 +1735,6 @@ The names follow a few rules, so one can be guessed from another:
 | `internal/registry.ts` | the untyped registry |
 | `internal/path.ts` | actor keys as URL path segments; JSON Schema refs |
 
-Run `npm test` and `npm run properties` in `code/shem`.
+Run `npm test` and `npm run properties` in `code/shem`. Both run their
+files through `test/run.mjs`, which fails a file that prints nothing
+past its deadline (`test/run-file.mjs`): a hang fails the suite.

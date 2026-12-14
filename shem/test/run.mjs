@@ -4,7 +4,17 @@
 // runs out of work) exits zero, so only the plan catches it. The property
 // suites (test/properties/) print a known bug's check as `not ok - ... # TODO`:
 // it counts towards the plan and does not fail the run.
-import { spawnSync } from "node:child_process"
+//
+// A file that prints nothing for longer than its deadline (a few times the longest it was measured silent, `SILENT`,
+// or 2 minutes) is hung, and fails the run: test/run-file.mjs names it, shows its last lines and what keeps it alive,
+// and kills it with every process it started. `npm run properties` runs the property suites in full through it too.
+//
+//   node test/run.mjs [test|properties] [file ...]   the suite (`test` by default), or only the files named
+//   SHEM_RUN_TIMES=1                                 also print each file's time and its longest silence
+//   SHEM_RUN_SILENT_MS=<ms>                          one deadline for every file, in place of `SILENT`
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { deadline, runFile } from "./run-file.mjs"
 
 const plan = {
   shem: 9, compose: 8, "compose-more": 10, "compose-actors": 5, "compose-unions": 6, "tools-clients": 3, "intercept-clients": 7, "intercept-server": 17, park: 13, forms: 6, launch: 8, "by-name": 2, workspace: 6, harness: 6, model: 2,
@@ -22,22 +32,49 @@ const plan = {
   // (pass 118: TestRuntime refuses another definition of a registered actor type's name, every shape; pass 119: registered before or after the entry is taken, 42 cases; and a function provided from another definition, 42 cases; pass 120: an actor's request to, and creation through, another definition of a registered name, on memory and TestRuntime, 63 cases)
   "properties/runtime-definitions": 8
 }
+// (`npm run properties`: the property suites, each run in full)
+const properties = [ "properties/schemas", "properties/arrivals", "properties/providers", "properties/lifetimes",
+  "properties/lifetimes-values", "properties/names", "properties/harness", "properties/json-grammar",
+  "properties/structured", "properties/restarts", "properties/types-grammar", "properties/checkjson-sites",
+  "properties/unhappy", "properties/addresses", "properties/options", "properties/timers", "properties/workspace",
+  "properties/crashes", "properties/delivery", "properties/types-requirements", "properties/types-slots",
+  "properties/interrupts", "properties/limits", "properties/types-handlers", "properties/faults",
+  "properties/bookkeeping", "properties/policy", "properties/consistency", "properties/values", "properties/receipts",
+  "properties/counts", "properties/types-tools", "properties/receipt-parts", "properties/runtime-definitions",
+  "properties/twin-definitions", "properties/build-context", ]
+// How long a file may print nothing before it is hung, in seconds: 2 minutes, or a few times the longest silence
+// measured for it (SHEM_RUN_TIMES=1), where that is longer
+// (measured on 2026-12-14, one file at a time: its longest silence, then the deadline about three times that)
+const SILENT = {
+  // (npm test: silent 44.5 s and 65.2 s)
+  "properties/workspace": 150, "properties/faults:fast": 200,
+  // (npm run properties: silent 197 s, 325 s, 49 s, 48 s and 41 s)
+  "properties/interrupts": 600, "properties/faults": 1000, "properties/limits": 150, "properties/bookkeeping": 150,
+  "properties/counts": 150,
+}
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const [suite = "test", ...only] = process.argv.slice(2)
+if (suite !== "test" && suite !== "properties") { console.error("usage: node test/run.mjs [test|properties] [file ...]"); process.exit(2) }
+// (`npm run properties`: each property suite in full, stopping at the first that fails, as its chain of commands did)
+const entries = suite === "test" ? Object.entries(plan) : properties.map((file) => [file, undefined])
 let failed = false
 let total = 0
 let todo = 0
-for (const [file, expected] of Object.entries(plan)) {
+for (const [file, expected] of entries.filter(([file]) => only.length === 0 || only.includes(file))) {
   // (`<file>:fast`: the file's fast variant)
   const [path, variant] = file.split(":")
-  const r = spawnSync(process.execPath, [`dist/test/${path}.js`], { encoding: "utf8", env: variant === "fast" ? { ...process.env, SHEM_PROPERTY_FAST: "1" } : process.env })
-  process.stdout.write(r.stdout)
-  process.stderr.write(r.stderr)
+  const { result, output } = await runFile({ cwd: root, file: `dist/test/${path}.js`, env: variant === "fast" ? { SHEM_PROPERTY_FAST: "1" } : {}, silentMs: deadline(SILENT, file), name: file })
   // (a property suite's check of a known bug prints `not ok - ... # TODO`: planned, and not a failure)
-  const passed = r.stdout.split("\n").filter((l) => l.startsWith("ok - ") || (l.startsWith("not ok - ") && l.includes(" # TODO "))).length
-  const marked = r.stdout.split("\n").filter((l) => l.startsWith("not ok - ") && l.includes(" # TODO ")).length
+  const lines = output.split("\n")
+  const passed = lines.filter((l) => l.startsWith("ok - ") || (l.startsWith("not ok - ") && l.includes(" # TODO "))).length
+  const marked = lines.filter((l) => l.startsWith("not ok - ") && l.includes(" # TODO ")).length
   total += passed - marked
   todo += marked
-  if (r.status !== 0) { console.log(`not ok - ${file}: exited with ${r.status}`); failed = true }
-  else if (passed !== expected) { console.log(`not ok - ${file}: ${passed} passed, the plan is ${expected}`); failed = true }
+  if (result === "hung") { console.log(`not ok - ${file}: hung`); failed = true }
+  else if (result !== "passed") { console.log(`not ok - ${file}: exited with an error`); failed = true }
+  else if (expected !== undefined && passed !== expected) { console.log(`not ok - ${file}: ${passed} passed, the plan is ${expected}`); failed = true }
+  if (failed && suite === "properties") break
 }
 console.log(failed ? "FAILED" : `all ${total} passed${todo > 0 ? ` (and ${todo} checks of known bugs marked TODO)` : ""}`)
 process.exit(failed ? 1 : 0)

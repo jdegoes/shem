@@ -22,6 +22,7 @@ import { build } from "esbuild"
 import { Miniflare } from "miniflare"
 import { Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Http, ShemProvider } from "shem"
+import { send } from "./send.mjs"
 
 // ---------------------------------------------------------------- the definitions (the same source, in the Worker and here)
 
@@ -96,7 +97,7 @@ const mf = new Miniflare({ modules: true, scriptPath: workerOut, modulesRoot: di
 const viaHandler = async (path, init) => { const r = await handle(new Request(`http://shem${path}`, init)); return `${r.status} ${(await r.text()).trim().slice(0, 160)}` }
 const viaWorker = async (path, init) => { if (process.env.SHEM_PROPERTY_DEBUG) { const x = await viaWorker0(path, init); console.error("# worker", path.slice(0, 80), x.slice(0, 80)); return x } return viaWorker0(path, init) }
 const viaWorker0 = async (path, init) => {
-  try { const r = await mf.dispatchFetch(`http://shem${path}`, { ...init, signal: AbortSignal.timeout(20000) }); return `${r.status} ${(await r.text()).trim().slice(0, 160)}` }
+  try { const r = await send(mf, `http://shem${path}`, { ...init, signal: AbortSignal.timeout(20000) }); return `${r.status} ${(await r.text()).trim().slice(0, 160)}` }
   catch (e) { return `no answer: ${String(e).slice(0, 100)}` }
 }
 const status = (x) => x.split(" ")[0]

@@ -32,6 +32,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+import { send } from "./send.mjs"
 
 const source = `
 import { Schema } from "effect"
@@ -149,8 +150,9 @@ const check = async (name, f) => {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]))).toString()
+// (over connections kept open: test/send.mjs)
 const post = async (path, query, body = "") => {
-  const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body, signal: AbortSignal.timeout(30000) })
+  const r = await send(mf, `http://shem${path}?${qs(query)}`, { method: "POST", body, signal: AbortSignal.timeout(30000) })
   return { status: r.status, text: await r.text() }
 }
 const stats = async (name, handle) => JSON.parse((await post("/stats", { name, handle })).text)
@@ -158,7 +160,7 @@ const skew = (ms) => post("/skew", { by: ms })
 const plan = (p) => post("/plan", {}, JSON.stringify(p))
 /** A stream from the object (`/call` or `/reattach`): its lines as they come, parsed; `until(k)` waits for k of them. */
 const listen = async (path, query) => {
-  const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body: "" })
+  const r = await send(mf, `http://shem${path}?${qs(query)}`, { method: "POST", body: "" })
   const lines = []
   let ended = false, error
   const reading = (async () => {

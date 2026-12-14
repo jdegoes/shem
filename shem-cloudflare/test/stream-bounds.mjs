@@ -19,12 +19,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+import { dispatch, newPoll, pollWith } from "./long-poll.mjs"
 
 const source = `
 import { Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method, Timer } from "shem"
 import { host } from "./shem-cloudflare.js"
+import { withLongPoll } from "../test/long-poll-worker.mjs"
 // (\`count\` elements of \`size\` characters after \`first\` ms, a pause of 2 ms every \`every\`, then its end)
 const Many = Fn.define("manysb", { argument: { id: Schema.String, count: Schema.Number, size: Schema.Number, every: Schema.Number, first: Schema.optionalKey(Schema.Number) }, emits: Schema.String, result: Schema.Number })
 const many = Fn.implement(Many)(({ id, count, size, every, first }) => Ch.suspend(() => {
@@ -90,7 +92,8 @@ export class ShemActor extends hosted.ShemActor {
   }
 }
 const toObject = (env, id, path) => env.SHEM.get(env.SHEM.idFromString(objects.get(id))).fetch("https://shem" + path, { method: "POST", body: "{}" })
-export default {
+// (its looks at an object answered as they change: \`/__poll\`, test/long-poll.mjs)
+export default withLongPoll({
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runsSb ?? []))
@@ -102,7 +105,7 @@ export default {
     if (url.pathname.startsWith("/keys/")) return env.SHEM.get(env.SHEM.idFromName(decodeURIComponent(url.pathname.slice("/keys/".length)))).fetch("https://shem/keys", { method: "POST", body: "{}" })
     return hosted.worker.fetch(request, env, ctx)
   }
-}
+})
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-sb-"))
 const out = join(dir, "worker.mjs")
@@ -121,12 +124,13 @@ const report = (name, e) => {
   else { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-// (the whole answer, its body too, within `ms`, or a failure: a body that hangs fails its check, never the run)
+// (the whole answer, its body too, within `ms`, or a failure: a body that hangs fails its check, never the run; over a
+// connection kept open, and within a wait's look a long poll: test/long-poll.mjs)
 const post = async (path, body = "", ms = 10000) => {
   let timer
   const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no whole answer to ${path} in ${ms / 1000} s`)), ms) })
   const answer = (async () => {
-    const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
+    const r = await dispatch(mf, `http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
     return { status: r.status, text: await r.text() }
   })()
   answer.catch(() => {})
@@ -225,10 +229,10 @@ try {
     assert.match(got.text.slice(-400), /\{"interrupted":true\}\n$/, `${got.status}: ${got.text.slice(-400)}`)
     // (its lease, no longer renewed, lapses 10 s on: the call fenced, its run interrupted and the call forgotten)
     const deadline = Date.now() + 40_000
-    for (;;) {
-      if (!JSON.parse((await post("/fnkeys/gone")).text).some((k) => k.startsWith("fcall:"))) break
+    for (const heard = newPoll(); ;) {
+      // (each look a long poll, answered once what the object keeps changes)
+      if (!JSON.parse((await pollWith(heard, () => post("/fnkeys/gone"))).text).some((k) => k.startsWith("fcall:"))) break
       if (Date.now() > deadline) throw new Error("the call was never fenced")
-      await sleep(100)   // (a poll of the object's state, not a wait for it to happen)
     }
     const runs = JSON.parse((await post("/runs")).text).filter((r) => r.id === "gone")
     assert.deepEqual(runs.map((r) => r.done), [false, false], `the run was not interrupted: ${JSON.stringify(runs)}`)
