@@ -877,6 +877,14 @@ export type AnyClient = ((...argument: never) => unknown) & ClientSignature
 export const oneValueSchemas = (s: { readonly argument: Schema.Top; readonly result: Schema.Top; readonly error: Schema.Top }): Schemas =>
   ({ argument: s.argument, result: s.result, error: s.error, emits: Schema.Never, receives: Schema.Never }) as never
 /**
+ * Wait until the wall clock (`Date.now()`) reaches `at`: never before. (`Effect.sleep` counts on the timers'
+ * own clock, which may end a wait a millisecond before `Date.now()` reaches the time it was for, and a fractional
+ * time is reached only at the next whole millisecond: so the wait is made again for what is left, the properties
+ * found, timers.ts (c).)
+ */
+export const sleepUntil = (at: number): Effect.Effect<void> =>
+  Effect.suspend(() => { const left = at - Date.now(); return left > 0 ? Effect.andThen(Effect.sleep(left), sleepUntil(at)) : Effect.void })
+/**
  * A client of calls that answer one value (decision 340): `call` with its Schemas and description, and `trigger` and
  * `triggerAt`, which run a call detached in this process (not durably), with the caller's idempotency key (or a fresh
  * one, fixed now) and context; a failure is logged, not dropped.
@@ -884,9 +892,8 @@ export const oneValueSchemas = (s: { readonly argument: Schema.Top; readonly res
 export const oneValueClient = (what: string, call: (argument?: unknown) => Effect.Effect<unknown, unknown, any>, schemas: Schemas, description?: string): unknown => {
   const fire = (argument: unknown, at?: Date) => Effect.flatMap(Effect.context<never>(), (ctx) => Effect.flatMap(Effect.service(IdempotencyKey), (k) => Effect.sync(() => {
     const c = Effect.provideService(call(argument), IdempotencyKey, k ?? fresh())
-    const delay = at ? Math.max(0, at.getTime() - Date.now()) : 0
     const logged = Effect.ignore(Effect.tapCause(c, (cause) => Effect.logWarning(`a triggered call of ${what} failed`, cause)))
-    Effect.runFork(Effect.provide(delay > 0 ? Effect.andThen(Effect.sleep(delay), logged) : logged, ctx) as Effect.Effect<void>)
+    Effect.runFork(Effect.provide(at ? Effect.andThen(sleepUntil(at.getTime()), logged) : logged, ctx) as Effect.Effect<void>)
   })))
   return Object.assign(call, { schemas, description, trigger: (a?: unknown) => fire(a), triggerAt: (at: Date, a?: unknown) => Effect.andThen(whenOf(what, at), fire(a, at)) })
 }

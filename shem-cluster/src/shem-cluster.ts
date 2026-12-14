@@ -89,7 +89,7 @@ import { Readable } from "node:stream"
 import * as NodeClusterSocket from "@effect/platform-node/NodeClusterSocket"
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
-import { ActorHost, CALLER_LEASE, CALLER_RENEW, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, toJson } from "shem/provider"
+import { ActorHost, CALLER_LEASE, CALLER_RENEW, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, sleepUntil, toJson } from "shem/provider"
 import type {
   ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
   Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
@@ -368,9 +368,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const actorPlace = (actor: string, key: string) => `a:${actor}/${respelled(hosted.get(actor)?.impl.definition, key)}`
   const handedOver = (actor: string, key: string) => handedOverTo(actorPlace(actor, key))
 
-  /** A timer's on-time send, once due (Effect's sleep waits past 2^31 ms in steps, so a far-off one too). */
-  const onTime = (at: number, fire: Effect.Effect<void>): Fiber.Fiber<void> =>
-    run(Effect.andThen(Effect.suspend(() => Effect.sleep(Math.max(0, at - Date.now()))), fire))
+  /** A timer's on-time send, once due by the wall clock, never before (Shem's `sleepUntil`; Effect's sleep waits past
+   *  2^31 ms in steps, so a far-off one too). */
+  const onTime = (at: number, fire: Effect.Effect<void>): Fiber.Fiber<void> => run(Effect.andThen(sleepUntil(at), fire))
   /** The on-time sends of actors' sleeps still waiting, by actor and the sleep's handle: an interrupted sleep's is
    *  stopped (`Transport.cancel`; kept, each interrupted sleep held a fiber until its time, pass 109). */
   const timerFibers = new Map<string, Fiber.Fiber<void>>()
@@ -386,7 +386,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const { to, wire } = o
     const json = JSON.stringify(wire)
     if (o.at !== undefined) {
-      const at = Math.min(o.at, MAX_DATE)
+      // (a whole millisecond, rounded up: the message storage keeps its time in whole milliseconds, and a sleep of
+      // 2.25 ms kept as 2 was delivered a quarter of a millisecond early, properties-timers (b) found)
+      const at = Math.min(Math.ceil(o.at), MAX_DATE)
       const c = to.kind === "actor" ? clients.get(to.actor) : undefined
       if (to.kind === "actor" && c) {
         const key = respelled(hosted.get(to.actor)?.impl.definition, to.key)
@@ -396,9 +398,14 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const later = c(key).DeliverLater(new Later({ id: o.id, wire: json, at: DateTime.makeUnsafe(at) }) as never, { discard: true }) as Effect.Effect<void, unknown>
         const persisted = run(Effect.ignore(Effect.tap(once ? later : retrying(later), () => Effect.sync(() => done?.()))))
         const sleep = wire.t === "end" && wire.toCaller ? `${to.actor}/${key}|${wire.handle}` : undefined
-        const f = onTime(at, Effect.ensuring(Effect.ignore(c(key).Fire({ id: o.id, wire: json, at } as never, { discard: true })),
-          Effect.sync(() => { if (sleep !== undefined && timerFibers.get(sleep) === f) timerFibers.delete(sleep) })))
-        if (sleep !== undefined) timerFibers.set(sleep, f)
+        // (kept by its sleep until it ends, so an interrupted sleep stops it; one already due may end before `onTime`
+        // returns, and is not kept: kept, it stayed for ever, the properties found once `sleepUntil` no longer
+        // waited a turn for a time already reached, properties-faults "once quiet")
+        let f: Fiber.Fiber<void> | undefined
+        let ended = false
+        f = onTime(at, Effect.ensuring(Effect.ignore(c(key).Fire({ id: o.id, wire: json, at } as never, { discard: true })),
+          Effect.sync(() => { ended = true; if (sleep !== undefined && f !== undefined && timerFibers.get(sleep) === f) timerFibers.delete(sleep) })))
+        if (sleep !== undefined && !ended) timerFibers.set(sleep, f)
         return persisted
       } else { onTime(at, Effect.sync(() => dispatch({ id: o.id, to, wire }, from))); done?.() }
       return

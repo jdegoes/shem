@@ -55,11 +55,15 @@
  *   (TestRuntime only for cases without S or W: its functions are
  *   synchronous stand-ins, as its header says); handles are compared by
  *   their order of first appearance. Memory and SQLite run on the wall
- *   clock: a case is compared only where each gives one trace in three runs
- *   (two events due within a millisecond may come in either order), and
- *   not where two timers fall due at one time on TestRuntime (the second
- *   races what the first one's end causes: either outcome is right,
- *   decisions 293 and 294).
+ *   clock, where two messages with no order between them (decision 293:
+ *   a timer's end and a caller's call, a forked call's turns and the
+ *   script's next step) come in whichever order the machine's speed gives:
+ *   so two providers are compared where their actors took their inputs in
+ *   one order (every provider decides through one engine, which reports
+ *   each input it is given: `decided`), and there they must agree
+ *   exactly. A case whose inputs came in another order on one of them ran
+ *   another schedule, not a disagreement: it is counted, and the counts
+ *   printed with the suite.
  *
  * Exclusions (behaviour DECISIONS or the model intend), each at its check:
  * a call its caller interrupted or stopped early (ended may hear the
@@ -86,6 +90,7 @@ import { join } from "node:path"
 import { Actor, Call, Fn, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, property, runs, show } from "./common.js"
+import { decided } from "../../src/shem/internal/engine.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -210,7 +215,7 @@ const showNode = (nd: Node, indent: string): string => {
   const slots = nd.slots.map((s, i) => `\n${indent}  s${i} ${s.op}${s.op === "linked" ? `(start ${s.x})` : ""}: ${s.children.map((c, j) => `${s.op === "modes" ? `m${j}=` : ""}${isNode(c) ? showNode(c, indent + "    ") : c.relay}`).join(", ")}`).join("")
   return `${head}${on ? ` {${on}}` : ""}${slots}`
 }
-const showCase = (c: Case) => `\nA.go/bg: ${showNode(c.a, "")}\nB.work: ${showNode(c.b, "")}${c.r && c.script.some((s) => s.s === "poke" && s.k === 7) ? `\nA's root request (poke 7): ${showNode(c.r, "")}` : ""}\nscript: ${c.script.map((s) => JSON.stringify(s)).join(", ")}`
+const showCase = (c: Case) => `\nA.go/bg: ${showNode(c.a, "")}\nB.work: ${showNode(c.b, "")}${c.r && c.script.some((s) => s.s === "poke" && s.k === 7) ? `\nA's root request (poke 7): ${showNode(c.r, "")}` : ""}\nscript: ${c.script.map((s) => JSON.stringify(s)).join(", ")}\nas JSON: ${JSON.stringify(c)}`
 
 const nodesOf = (c: Case): Array<Node> => {
   const out: Array<Node> = []
@@ -261,21 +266,11 @@ const code = (x: number) => ((x % 4) + 4) % 4
 /** W's wait, and the timers' durations (3 mod 4: none the script's 10 ms steps, nor W's): by the requester's
  *  argument too, so two requests of one program, made by invocations of other arguments, do not tie. */
 const W_MS = 25
-/**
- * The real-clock drivers' time scale: every planned duration (the timers, W's wait, the script's waits and its
- * settling) is multiplied by it, read when each is started. TestRuntime's runs keep 1. Set by `traceOf` for the run
- * it starts (runs are one at a time). A scaled run keeps the order of every planned event, and only makes the
- * providers' own time per step smaller beside the gaps between them.
- */
-let scale = 1
-/** The scale `parity` runs memory and SQLite at again, where each gives one trace but they differ: the smallest
- *  planned gap (1 ms, a timer of 3 mod 4 ms against the script's 10 ms steps) becomes 10 ms. */
-const DILATED = 10
-const timerMs = (x: number, arg: number) => scale * (11 + 4 * (((x + 7 * arg) % 9 + 9) % 9))
+const timerMs = (x: number, arg: number) => 11 + 4 * (((x + 7 * arg) % 9 + 9) % 9)
 const fImpl = Fn.implement(F)((x) => code(x) === 2 ? Effect.fail(`f${x}`) : code(x) === 3 ? Effect.die("planned defect") : Effect.succeed(x))
 const sImpl = Fn.implement(S)((x) => code(x) === 2 ? Ch.fail(`f${x}`) : code(x) === 3 ? Ch.die("planned defect")
   : Ch.fromIterable((function* () { yield `s${x}.1`; yield `s${x}.2`; return x })()))
-const wImpl = Fn.implement(W)((x) => Effect.andThen(Effect.sleep(W_MS * scale), code(x) === 2 ? Effect.fail(`f${x}`) : code(x) === 3 ? Effect.die("planned defect") : Effect.succeed(x)))
+const wImpl = Fn.implement(W)((x) => Effect.andThen(Effect.sleep(W_MS), code(x) === 2 ? Effect.fail(`f${x}`) : code(x) === 3 ? Effect.die("planned defect") : Effect.succeed(x)))
 const functions = Layer.mergeAll(fImpl, sImpl, wImpl)
 
 const State = Schema.Struct({ arg: Schema.Number, n: Schema.Number })
@@ -463,7 +458,7 @@ interface Peek { readonly go: Array<string>; readonly bg: Array<string>; readonl
 interface HostView { readonly tree: any; readonly out: Record<string, ReadonlyArray<string>>; readonly inc: Record<string, ReadonlyArray<string>> }
 interface View { readonly peek: Peek; readonly a?: HostView; readonly b?: HostView; readonly timers?: number }
 interface CallRec { readonly i: number; readonly take?: number; readonly elements: Array<string>; exit?: string; byCaller: boolean; /** not ended once everything settled (c0) */ pending?: boolean; /** open when A's root ended, or could end, what it serves (a poke but `emitFor`) */ rooted?: boolean }
-interface Trace { readonly calls: ReadonlyArray<CallRec>; readonly c0: View; readonly c1: View; readonly c2: View; readonly aLog: ReadonlyArray<string>; readonly bLog: ReadonlyArray<string>; readonly crashes: number; readonly troubles: ReadonlyArray<string>; readonly finalPokeFailed: boolean; /** (TestRuntime) two timers fell due at one time */ timerTies?: boolean }
+interface Trace { readonly calls: ReadonlyArray<CallRec>; readonly c0: View; readonly c1: View; readonly c2: View; readonly aLog: ReadonlyArray<string>; readonly bLog: ReadonlyArray<string>; readonly crashes: number; readonly troubles: ReadonlyArray<string>; readonly finalPokeFailed: boolean; /** each actor's inputs, in the order it took them, as `inputsOf` spells them */ inputs?: Readonly<Record<string, ReadonlyArray<string>>> }
 
 interface Driver {
   readonly go: (i: number) => Ch.Channel<string, string, number>
@@ -581,7 +576,7 @@ const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Trace> => quiet((lines
     go: (i) => Ch.provideContext(ca.go(i), ctx as never) as never,
     trigger: (i) => inCtx(ca.bg.trigger(i)),
     poke: (k) => inCtx(ca.poke(k)), peekA: () => inCtx(ca.peek()), peekB: () => inCtx(cb.peek()), logA: () => inCtx(ca.log()), logB: () => inCtx(cb.log()),
-    sleep: (ms) => Effect.sleep(ms * scale),
+    sleep: (ms) => Effect.sleep(ms),
     ...(sqlite ? { hosts: () => ({ a: hostViewOf(saved.get(keyOf(`${A.name}/`) ?? "")), b: hostViewOf(saved.get(keyOf(`${B.name}/`) ?? "")) }) } : {}),
     crashes: () => lines.filter((l) => l.includes("a handler crashed")).length
   }
@@ -594,10 +589,6 @@ const onTestRuntime = (c: Case): Effect.Effect<Trace> => quiet(() => Effect.gen(
   const { a, b } = implementations(c)
   const rt = new TestRuntime().register(a).register(b)
     .provide(F, ((x: number) => { if (code(x) === 3) throw new Error("planned defect"); return code(x) === 2 ? { ok: false, error: `f${x}` } : { ok: true, result: x } }) as never)
-  // (the times timers fall due: two at one time end one by one here, together on memory, see `knownParity`)
-  const dues: Array<number> = []
-  const set = rt.timers.set.bind(rt.timers)
-  ;(rt.timers as { set: (k: string, v: number) => unknown }).set = (k: string, v: number) => { dues.push(v); return set(k, v) }
   const aid = Actor.idFor(A)(), bid = Actor.idFor(B)()
   const ca = Actor.methodClient(A)(rt.messageClient(A, aid)) as any
   const cb = Actor.methodClient(B)(rt.messageClient(B, bid)) as any
@@ -619,25 +610,37 @@ const onTestRuntime = (c: Case): Effect.Effect<Trace> => quiet(() => Effect.gen(
     hosts: () => ({ a: viewOf(aid), b: viewOf(bid), timers: rt.timers.size }),
     crashes: () => rt.defects.filter((l) => l.includes("a handler crashed")).length
   }
-  const t = yield* script(c, d)
-  t.timerTies = new Set(dues).size < dues.length
-  return t
+  return yield* script(c, d)
 }))
 
 type ProviderName = "memory" | "SQLite" | "TestRuntime"
 const memo = new Map<string, Promise<Trace>>()
-/** Whether a run is going (`scale` is that run's). */
+/** Whether a run is going (runs are one at a time: each records the inputs its engines decide on). */
 let running = false
-// (`at`: the scale of a real-clock run; TestRuntime's clock is advanced by hand, and runs at 1)
-const traceOf = (c: Case, p: ProviderName, attempt = 0, at = 1): Effect.Effect<Trace> => Effect.suspend(() => {
-  const s = p === "TestRuntime" ? 1 : at
-  const key = `${p}:${attempt}:${s}:${JSON.stringify(c)}`
+/**
+ * Each actor's inputs as one string each, every id in them (handles, keys, idempotency keys: each provider's own)
+ * named by its order of first appearance in that actor's inputs, so two providers' runs of one schedule read the same.
+ */
+const inputsOf = (raw: Readonly<Record<string, ReadonlyArray<unknown>>>): Record<string, ReadonlyArray<string>> => Object.fromEntries(
+  Object.entries(raw).map(([actor, xs]) => {
+    const names = new Map<string, string>()
+    const name = (v: unknown): unknown => typeof v === "string" && /[0-9a-f]{8}-[0-9a-f]{4}-/.test(v)
+      ? (names.has(v) ? names.get(v) : (names.set(v, `#${names.size}`), names.get(v)))
+      : Array.isArray(v) ? v.map(name) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, name(x)])) : v
+    return [actor, xs.map((x) => JSON.stringify(name(x)))]
+  }))
+const traceOf = (c: Case, p: ProviderName): Effect.Effect<Trace> => Effect.suspend(() => {
+  const key = `${p}:${JSON.stringify(c)}`
   let t = memo.get(key)
   if (!t) {
-    if (running) throw new Error("traceOf: two runs at once would share `scale`")
+    if (running) throw new Error("traceOf: two runs at once would mix their inputs")
     running = true
-    scale = s
-    t = Effect.runPromise(p === "TestRuntime" ? onTestRuntime(c) : onLayer(c, p === "SQLite")).finally(() => { scale = 1; running = false })
+    const raw: Record<string, Array<unknown>> = {}
+    // (copied as it comes: an input is the engine's to keep)
+    decided.observer = (self, input) => { (raw[self?.actor ?? "?"] ??= []).push(JSON.parse(JSON.stringify(input))) }
+    t = Effect.runPromise(p === "TestRuntime" ? onTestRuntime(c) : onLayer(c, p === "SQLite"))
+      .then((x) => ({ ...x, inputs: inputsOf(raw) }))
+      .finally(() => { decided.observer = undefined; running = false })
     memo.set(key, t)
     if (memo.size > 4000) memo.delete(memo.keys().next().value!)
   }
@@ -775,8 +778,9 @@ const nothingOpenIn = (t: Trace, p: ProviderName): Failure | undefined => {
   }
   // (pass 118: and the other way, once everything settled: A still waits on a request to B that B no longer serves
   // and whose end B's ended heard (so before that view: everything had settled), an end A lost; a caller that drops
-  // a late end has removed its node, and its route with it. With two timers due at once, parity (d) is not compared,
-  // so only this sees an end lost there)
+  // a late end has removed its node, and its route with it. Where two timers due at once end one by one on
+  // TestRuntime and together on memory, the two take their inputs in different orders and parity (d) does not compare
+  // them, so only this sees an end lost there)
   for (const v of [t.c0, t.c1]) if (v.a && v.b) for (const h of Object.keys(v.a.out)) {
     const ended = h in v.b.inc ? undefined : t.bLog.find((x) => x.startsWith(`work<${h}>:`))
     if (ended !== undefined) return fail(`${p}: ${v === t.c0 ? "once everything settled" : "after the caller's interruptions"}: A still waits on ${h} (/${v.a.out[h]!.join("/")}), whose invocation B's ended heard end (${ended})`, bucketOf("lost-end"))
@@ -822,46 +826,38 @@ const firstDifference = (a: unknown, b: unknown, at = ""): string | undefined =>
   }
   return JSON.stringify(a) === JSON.stringify(b) ? undefined : `${at}: ${show(a)} against ${show(b)}`
 }
-/**
- * Whether a provider's trace of a case is its only one: memory and SQLite run on the wall clock, so two events due
- * within a millisecond (two timers of one duration, set a step apart) may come in either order. A case is compared
- * only where each real-time provider gives one trace in three runs (a race is no disagreement between providers).
- */
-const steady = (c: Case, p: ProviderName, hosts: boolean) => Effect.gen(function* () {
-  const first = normal(yield* traceOf(c, p, 0), hosts)
-  for (const attempt of [1, 2]) if (firstDifference(first, normal(yield* traceOf(c, p, attempt), hosts)) !== undefined) return false
-  return true
-})
+/** The first actor whose inputs two runs took in different orders, or none: the runs ran one schedule. */
+const otherSchedule = (x: Trace, y: Trace): string | undefined => {
+  for (const actor of new Set([...Object.keys(x.inputs ?? {}), ...Object.keys(y.inputs ?? {})])) {
+    const a = x.inputs?.[actor] ?? [], b = y.inputs?.[actor] ?? []
+    if (a.length !== b.length || a.some((v, i) => v !== b[i])) return actor
+  }
+  return undefined
+}
+/** How many cases each pair of providers was compared in, and how many ran another schedule on one of them. */
+const compared = { "memory/SQLite": { same: 0, other: 0 }, "TestRuntime/memory": { same: 0, other: 0 }, "TestRuntime/SQLite": { same: 0, other: 0 } }
 const parity = (c: Case) => Effect.gen(function* () {
   const mem = yield* traceOf(c, "memory")
   const sql = yield* traceOf(c, "SQLite")
   const trt = usesAsync(c) ? undefined : yield* traceOf(c, "TestRuntime")
-  // (where two timers fell due at one time, as TestRuntime counts them, either outcome is right: on memory and SQLite
-  // the second is set a turn later, some milliseconds on, and races what the first one's end causes (an interrupt,
-  // say), decisions 293 and 294; pass 117 reproduced it with each SQLite save slowed by 2 ms: the second B timer's
-  // invocation heard "i" there and its failure on memory)
-  if (trt?.timerTies) return undefined
-  const d1 = firstDifference(normal(mem, false), normal(sql, false))
-  // (each steady, yet different: a wall-clock race each provider's own speed may bias its own way, the same way in
-  // every run; so again at DILATED times every planned duration, and only a difference that persists is reported)
-  if (d1 && (yield* steady(c, "memory", false)) && (yield* steady(c, "SQLite", false))) {
-    const d10 = firstDifference(normal(yield* traceOf(c, "memory", 0, DILATED), false), normal(yield* traceOf(c, "SQLite", 0, DILATED), false))
-    if (d10) return fail(`memory and SQLite differ at ${d1} (at ${DILATED}× time, at ${d10})`)
+  // (two providers whose actors took their inputs in one order ran one schedule: every handler is a function of its
+  // state and input, so there they must give one trace; where one took them in another order, a race between
+  // messages with no order between them, decision 293, went another way there: another schedule, counted, not
+  // compared. No margin of time and no second run: the order each took is read, not hoped for.)
+  const pair = (x: Trace, y: Trace, which: keyof typeof compared, hosts: boolean): string | undefined => {
+    if (otherSchedule(x, y) !== undefined) { compared[which].other++; return undefined }
+    compared[which].same++
+    return firstDifference(normal(x, hosts), normal(y, hosts))
   }
+  const d1 = pair(mem, sql, "memory/SQLite", false)
+  if (d1) return fail(`memory and SQLite took every input in one order, yet differ at ${d1}`)
   if (trt === undefined) return undefined
   // (what callers heard, where the program calls a function: known, see `knownParity`)
   const hop = (d: string) => d.startsWith(".calls") && nodesOf(c).some((nd) => nd.target === "F" || nd.slots.some((s) => s.children.some((ch) => targetOf(ch) === "F"))) ? "testruntime-function-hop" : undefined
-  const d2 = firstDifference(normal(trt, false), normal(mem, false))
-  // (likewise: TestRuntime's order is the planned one, so memory, at DILATED times, must still give it)
-  if (d2 && (yield* steady(c, "memory", false))) {
-    const d10 = firstDifference(normal(trt, false), normal(yield* traceOf(c, "memory", 0, DILATED), false))
-    if (d10) return fail(`TestRuntime and memory differ at ${d2} (at ${DILATED}× time, at ${d10})`, bucketOf(hop(d10)))
-  }
-  const d3 = firstDifference(normal(trt, true), normal(sql, true))
-  if (d3 && (yield* steady(c, "SQLite", true))) {
-    const d10 = firstDifference(normal(trt, true), normal(yield* traceOf(c, "SQLite", 0, DILATED), true))
-    if (d10) return fail(`TestRuntime and SQLite differ (tree and routes) at ${d3} (at ${DILATED}× time, at ${d10})`)
-  }
+  const d2 = pair(trt, mem, "TestRuntime/memory", false)
+  if (d2) return fail(`TestRuntime and memory took every input in one order, yet differ at ${d2}`, bucketOf(hop(d2)))
+  const d3 = pair(trt, sql, "TestRuntime/SQLite", true)
+  if (d3) return fail(`TestRuntime and SQLite took every input in one order, yet differ (tree and routes) at ${d3}`)
   return undefined
 })
 
@@ -883,4 +879,5 @@ else finish(Effect.gen(function* () {
   yield* property("(b) what a caller hears and what the parent's ended or done hears of the invocation agree", cases, over(providersOf, agree), { ...options, known: knownAgree })
   yield* property("(c) once everything settles and is interrupted, no invocation, request, route or node stays open", cases, over(providersOf, nothingOpen), { ...options, known })
   yield* property("(d) memory, SQLite and TestRuntime give the same trace and final state", cases, parity, { ...options, known: knownParity })
+  console.log(`# (d) compared where both took every input in one order: ${Object.entries(compared).map(([k, v]) => `${k} in ${v.same} of ${v.same + v.other} cases`).join(", ")} (the rest ran another schedule, a race between unordered messages gone another way)`)
 }))

@@ -39,6 +39,21 @@ harnesses, whose model steps are streaming function calls, run on all of
 them. A crashed implementation is reported as a defect, and its call ends
 as interrupted.
 
+A timer, or a call triggered at a time, never ends before its time on any
+provider. Fractional times are rounded up to the whole millisecond that
+alarms and stores keep. A provider written for Node waits with
+`sleepUntil` from `shem/provider`, because Node's timers can fire a
+millisecond before `Date.now()` reaches the time asked for:
+
+```ts
+import { sleepUntil } from "shem/provider"
+
+// Never ends before Date.now() >= at, whatever Node's timer does.
+yield* sleepUntil(at)
+```
+
+It keeps one law: after `sleepUntil(at)` ends, `Date.now() >= at`.
+
 Shem's guarantees are the same everywhere: an actor runs one turn at a
 time over its own state; each message is applied at least once (once
 where a provider documents it), none is lost, and a retry is

@@ -140,6 +140,12 @@ export interface Engine {
 type Reason = { readonly kind: "exit"; readonly exit: Exit; readonly own: boolean } | { readonly kind: "ended" } | { readonly kind: "child"; readonly child: string }
 type AnyCtx = { state: unknown; argument: unknown; caller: unknown; callee: unknown; children: Record<string, unknown>; serving: Record<string, unknown>; provided: Record<string, unknown>; request: unknown; self: ActorId<string> | undefined }
 
+/**
+ * Tests only, not API: told each input an engine decides on, with the actor it is of. (Every provider decides through
+ * this engine, so the order its actors took their inputs in is the run's order; lifetimes' parity compares two
+ * providers' traces where they took them in one order, test/properties/lifetimes.ts.)
+ */
+export const decided: { observer?: ((self: ActorId<string> | undefined, input: ActorIn) => void) | undefined } = {}
 export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   const defAt = (path: Path): AnyDef => {
     let d = root
@@ -196,6 +202,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
   }
 
   const decide = (s: NodeState, input: ActorIn): ReadonlyArray<Op> | undefined => {
+    decided.observer?.(self, input)
     let cur = s
     const log: Op[] = []
     // (the first end this turn gave each handle: what its caller hears, so what its parent hears, adversarial pass 77)

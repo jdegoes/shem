@@ -61,8 +61,14 @@ replays from its printed JSON. A wait in a test that gives up is a
 failure that names what never came (an interruption point not reached,
 a value that never settled, a planned fault that never fell, a runner
 that never finished stopping), never a pass of some other case.
-Cloudflare's fault pairs report a failing case at once, never running
-it again.
+No suite runs a failing case again, at its own times or at longer ones:
+a case judged on the wall clock is judged on its one run. A timer may
+end no sooner than its due time counted from the program's start,
+with no margin; and memory, SQLite and TestRuntime's traces are
+compared where their actors took their inputs in one order (each
+provider decides through one engine, which reports each input), since
+two messages with no order between them may come in either order on a
+loaded machine.
 
 Golem's tests and properties need the `golem` CLI: each run starts a
 fresh Golem server of its own on free ports, under `/private/tmp`, and

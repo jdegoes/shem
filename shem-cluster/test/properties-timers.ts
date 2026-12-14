@@ -12,13 +12,14 @@
  * Date. The oracle is timers.ts's model: a timer's due time is its setting
  * turn's time plus its duration (not above 0 read as 0), none at or past
  * 2189; on the wall clock, every timer due ends once, in any order
- * (decision 293: no order between messages, timers included), none early
- * (a failure is checked again with durations ×10).
+ * (decision 293: no order between messages, timers included), none before
+ * its due time in the model counted from the program's start (no margin).
+ * One run per case: a miss fails it, never run again.
  *
  * Self-contained: the installed `shem` ships only its sources' build, so the
  * runner, the actors and the model are copied from Shem's suites (keep them
  * in step). `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` and
- * `SHEM_PROPERTY_DEBUG` as there; `SHEM_TIMERS_RERUNS` prints why each ×10 re-run was made.
+ * `SHEM_PROPERTY_DEBUG` as there.
  */
 import { Arbitrary, Cause, Effect, Exit, Layer, Logger, Option, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
@@ -162,16 +163,16 @@ interface Case { readonly script: ReadonlyArray<Item> }
 /** The start of 2189: no timer due then or later is ever set (host.ts `LAST_TIMER`). */
 const LAST = Date.UTC(2189, 0, 1)
 const DAY = 864e5
-/** What a token means, in milliseconds (`scale` multiplies the ordinary ones, for the ×10 re-run). */
+/** What a token means, in milliseconds. */
 // (the edges from the program's start on the wall clock, `t0`, given with it: read in a handler, the clock would
 // differ between turns run at one test-clock time)
-const millisOf = (d: Tok, scale: number, t0: number): number =>
+const millisOf = (d: Tok, t0: number): number =>
   d === "nan" ? NaN : d === "neg" ? -7 : d === "inf" ? Infinity : d === "big" ? 2 ** 31 + 7 : d === "far" ? 4e12 : d === "past" ? 1e13
-    : d === "edge-" ? LAST - t0 - DAY : d === "edge+" ? LAST - t0 + DAY : Number(d) * scale
+    : d === "edge-" ? LAST - t0 - DAY : d === "edge+" ? LAST - t0 + DAY : Number(d)
 
 const SpecS: Schema.Codec<TSpec> = Schema.Struct({ k: Schema.String, d: Schema.String, slow: Schema.Number, cancel: Schema.optionalKey(Schema.String), then: Schema.Array(Schema.suspend((): Schema.Codec<TSpec> => SpecS)) }) as never
-const GoArg = Schema.Struct({ n: Schema.Number, timers: Schema.Array(SpecS), expect: Schema.Number, scale: Schema.Number, t0: Schema.Number, run: Schema.String })
-type GoArgT = { readonly n: number; readonly timers: ReadonlyArray<TSpec>; readonly expect: number; readonly scale: number; readonly t0: number; readonly run: string }
+const GoArg = Schema.Struct({ n: Schema.Number, timers: Schema.Array(SpecS), expect: Schema.Number, t0: Schema.Number, run: Schema.String })
+type GoArgT = { readonly n: number; readonly timers: ReadonlyArray<TSpec>; readonly expect: number; readonly t0: number; readonly run: string }
 
 // ---------------------------------------------------------------- the actors
 
@@ -186,13 +187,13 @@ const seenAt = (key: string, now: number) => { if (!firstSeen.has(key)) firstSee
 interface Heard { readonly k: string; readonly set: number; readonly end: number }
 const HeardS = Schema.Struct({ k: Schema.String, set: Schema.Number, end: Schema.Number })
 const GoState = Schema.Struct({
-  n: Schema.Number, expect: Schema.Number, scale: Schema.Number, t0: Schema.Number, run: Schema.String,
+  n: Schema.Number, expect: Schema.Number, t0: Schema.Number, run: Schema.String,
   // each pending timer's spec and its setting time
   pending: Schema.Record(Schema.String, Schema.Struct({ spec: SpecS, set: Schema.Number })),
   heard: Schema.Array(HeardS),
   first: Schema.Array(SpecS)
 })
-type GoSt = { n: number; expect: number; scale: number; t0: number; run: string; pending: Record<string, { spec: TSpec; set: number }>; heard: ReadonlyArray<Heard>; first: ReadonlyArray<TSpec> }
+type GoSt = { n: number; expect: number; t0: number; run: string; pending: Record<string, { spec: TSpec; set: number }>; heard: ReadonlyArray<Heard>; first: ReadonlyArray<TSpec> }
 const T = Actor.define("tmrs", {
   methods: {
     go: { argument: GoArg, result: Schema.String },
@@ -205,7 +206,7 @@ const T = Actor.define("tmrs", {
 const setAll = (ctx: any, st: GoSt, specs: ReadonlyArray<TSpec>, now: number): { pending: GoSt["pending"]; out: Array<unknown> } => {
   const pending = { ...st.pending }
   const out: Array<unknown> = []
-  for (const s of specs) { seenAt(`${st.run}:set:${s.k}`, now); pending[s.k] = { spec: s, set: now }; out.push(ctx.request.s({ millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k })) }
+  for (const s of specs) { seenAt(`${st.run}:set:${s.k}`, now); pending[s.k] = { spec: s, set: now }; out.push(ctx.request.s({ millis: millisOf(s.d, st.t0) }, { key: s.k })) }
   return { pending, out }
 }
 const busy = (ms: number) => { const until = Date.now() + ms; while (Date.now() < until) { /* real time inside the turn */ } }
@@ -216,7 +217,7 @@ const go = (Method.implement as any)(T.methods.go)({
     start: (ctx: any) => {
       const now = Date.now()
       const a = ctx.argument as GoArgT
-      const st: GoSt = { n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }
+      const st: GoSt = { n: a.n, expect: a.expect, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers }
       const { pending, out } = setAll(ctx, st, st.first, now)
       // (nothing to wait for: no timer that ends)
       if (st.expect === 0) out.push(ctx.succeed(JSON.stringify({ n: st.n, heard: [] })))
@@ -278,12 +279,12 @@ interface Ends { readonly k: string; readonly e: number; readonly seq: number; r
  * time plus its duration, not above 0 read as 0, none at or past the start of 2189 (`t0`: the program's start on
  * the wall clock); `horizon`: ends after it are left out (still pending when a run on the wall clock stops).
  */
-const model = (p: Prog, scale: number, horizon: number, t0: number): ReadonlyArray<Ends> => {
+const model = (p: Prog, horizon: number, t0: number): ReadonlyArray<Ends> => {
   const q: Array<{ s: TSpec; e: number; seq: number; setAt: number; group: string; dur: number }> = []
   let seq = 0
   const set = (specs: ReadonlyArray<TSpec>, at: number, group: string) => {
     for (const s of specs) {
-      const m = millisOf(s.d, scale, t0)
+      const m = millisOf(s.d, t0)
       const dur = m > 0 ? m : 0
       // (the cap is on the wall clock: the program's start plus the setting turn's time plus the duration)
       if (!(t0 + at + dur < LAST)) { seq++; continue }
@@ -396,6 +397,8 @@ const shrinkCase = (c: Case): ReadonlyArray<Case> => {
 interface Run {
   /** Each program's ends heard, by program (the outcome ended heard, parsed), or why there is none. */
   readonly heard: ReadonlyMap<number, ReadonlyArray<Heard> | string>
+  /** When each program was started, by program: the wall clock read before its `go` was sent (and its `t0`). */
+  readonly started: ReadonlyMap<number, number>
   readonly open: number
   readonly timers?: number
   readonly troubles: ReadonlyArray<string>
@@ -424,7 +427,7 @@ let runs_ = 0
 const runIds = new Map<number, string>()
 /** A fresh run id for program `n` (its turns' first times are kept under it). */
 const runId = (n: number) => { const id = `r${++runs_}`; runIds.set(n, id); return id }
-const expectOf = (p: Prog, scale: number, horizon: number) => model(p, scale, horizon, Date.now()).length
+const expectOf = (p: Prog, horizon: number) => model(p, horizon, Date.now()).length
 
 /** Effect Cluster as its TestRunner assembles it, its storage and Shem's store kept across restarts. */
 const clusterLayer = (hosted: Layer.Layer<never, never, any>) => Effect.gen(function* () {
@@ -440,7 +443,7 @@ const clusterLayer = (hosted: Layer.Layer<never, never, any>) => Effect.gen(func
     close: Effect.suspend(() => Effect.andThen(Scope.close(scope, Exit.void), Scope.close(storeScope, Exit.void)))
   }
 })
-const onCluster = (c: Case, scale: number): Effect.Effect<Run> => quiet(Effect.gen(function* () {
+const onCluster = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* () {
   const cl = yield* clusterLayer((ShemProvider.host as any)(tmrs))
   const { inCtx } = cl
   const ct = () => Effect.succeed(inContext(Actor.client(T)(), inCtx)) as Effect.Effect<any, unknown>
@@ -450,46 +453,55 @@ const onCluster = (c: Case, scale: number): Effect.Effect<Run> => quiet(Effect.g
     troubles.push(`${what} ended ${String(x.cause).split("\n")[0]!.slice(0, 200)}`)
     return otherwise
   })
+  const started = new Map<number, number>()
   const body = Effect.gen(function* () {
     for (const it of c.script) {
-      if (it.s === "go") yield* safe(Effect.flatMap(ct(), (x) => x.go.trigger({ ...it.prog, expect: expectOf(it.prog, scale, WINDOW), scale, t0: Date.now(), run: runId(it.prog.n) })), undefined, `go#${it.prog.n}`)
-      else if (it.s === "wait") yield* Effect.sleep(it.ms * scale)
+      if (it.s === "go") yield* safe(Effect.flatMap(ct(), (x) => { const t0 = Date.now(); started.set(it.prog.n, t0); return x.go.trigger({ ...it.prog, expect: expectOf(it.prog, WINDOW), t0, run: runId(it.prog.n) }) }), undefined, `go#${it.prog.n}`)
+      else if (it.s === "wait") yield* Effect.sleep(it.ms)
       else { stats.restarts++; yield* cl.restart }
     }
     const progs = progsOf(c)
-    for (let t = 0; t < 3000 * scale; t += 10) {
+    for (let t = 0; t < 3000; t += 10) {
       const st = yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")
       if (st.endLog >= progs.length) break
       yield* Effect.sleep(10)
     }
-    yield* Effect.sleep(20 * scale)
+    yield* Effect.sleep(20)
     yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.stopAll())), 0, "stopAll")
     let open = -1
     for (let t = 0; t < 2000; t += 10) { open = (yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.status())), { endLog: -1, open: -1 }, "status")).open; if (open === 0) break; yield* Effect.sleep(10) }
     const endLog = yield* safe(Effect.flatMap(ct(), (x) => inCtx(x.log())), ["<log failed>"], "log") as Effect.Effect<ReadonlyArray<string>>
-    return { heard: byProgram(endLog, progs), open, troubles } satisfies Run
+    return { heard: byProgram(endLog, progs), started, open, troubles } satisfies Run
   })
   return yield* Effect.ensuring(body, cl.close)
 }))
-const stats = { restarts: 0, cases: 0, timers: 0, special: 0, ties: 0, cancels: 0, slow: 0, rerunsAt10x: 0, triggerAts: 0 }
+const stats = { restarts: 0, cases: 0, timers: 0, special: 0, ties: 0, cancels: 0, slow: 0, triggerAts: 0 }
 type ProviderName = "Effect Cluster"
 const memo = new Map<string, Promise<Run>>()
-const runOf = (c: Case, scale = 1): Effect.Effect<Run> => Effect.suspend(() => {
-  const key = `${scale}:${JSON.stringify(c)}`
+const runOf = (c: Case): Effect.Effect<Run> => Effect.suspend(() => {
+  const key = `${JSON.stringify(c)}`
   let t = memo.get(key)
-  if (!t) { t = Effect.runPromise(onCluster(c, scale)); memo.set(key, t); if (memo.size > 400) memo.delete(memo.keys().next().value!) }
-  if (process.env.SHEM_PROPERTY_DEBUG) t.then((x) => console.error(`# Effect Cluster ×${scale}: ${showCase(c)}\n# ${show(x)}`))
+  if (!t) { t = Effect.runPromise(onCluster(c)); memo.set(key, t); if (memo.size > 400) memo.delete(memo.keys().next().value!) }
+  if (process.env.SHEM_PROPERTY_DEBUG) t.then((x) => console.error(`# Effect Cluster: ${showCase(c)}\n# ${show(x)}`))
   return Effect.promise(() => t!)
 })
 
 // ---------------------------------------------------------------- the checks
 
 const describe = (r: Run) => `${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`
-const TOLERANCE = 6
-/** (b) on the wall clock: once each, in any order, never early. */
-const onClock = (p: ProviderName, scale: number) => (c: Case, r: Run): Failure | undefined => {
+/**
+ * (b) on the wall clock: once each, in any order, never early, judged as Shem's timers.ts judges it, with no margin:
+ * a timer may end no sooner than its due time in the model counted from the program's start (`started`, read before
+ * its `go` was sent). A timer is due at its setting turn's time plus its duration, the turn's time read as the
+ * runner began processing its input; the program's first turn begins after its `go` was sent, and a turn that hears
+ * a timer end begins once that timer fired, at or after its due time; so no setting turn's time is below the
+ * model's. (Not the time the setting turn's handler read: later than the turn's own reading by however long the
+ * turn took to reach it, which a loaded machine makes as long as it likes.)
+ */
+const onClock = (p: ProviderName, c: Case) => (r: Run): Failure | undefined => {
   for (const prog of progsOf(c)) {
-    const want = model(prog, scale, WINDOW, Date.now())
+    const t0 = r.started.get(prog.n)
+    const want = model(prog, WINDOW, t0 ?? Date.now())
     const got = r.heard.get(prog.n)
     // (a timer that cancels a sibling of the same duration: which ends first is not ordered, decision 293, so
     // what the program hears, and whether it hears as many ends as it waits for, is not either: only that it hears
@@ -506,7 +518,7 @@ const onClock = (p: ProviderName, scale: number) => (c: Case, r: Run): Failure |
     if (sortedGot !== sortedWant) return fail(`${p}: program ${prog.n} heard ${show(keys)}, the model ends ${show(want.map((e) => e.k))} (once each)${describe(r)}`)
     for (const h of got ?? []) {
       const w = want.find((e) => e.k === h.k)!
-      if (h.end - h.set < w.dur - TOLERANCE) return fail(`${p}: program ${prog.n}'s ${h.k} ended ${h.end - h.set} ms after the turn that set it, its duration is ${w.dur} ms${describe(r)}`)
+      if (t0 !== undefined && h.end < t0 + w.e) return fail(`${p}: program ${prog.n}'s ${h.k} ended ${h.end - t0} ms after the program was started, ${t0 + w.e - h.end} ms before the earliest it may (its due time, ${w.e} ms from the start)${describe(r)}`)
     }
   }
   for (const [n, v] of r.heard) if (n < 0) return fail(`${p}: ${v}`)
@@ -514,15 +526,8 @@ const onClock = (p: ProviderName, scale: number) => (c: Case, r: Run): Failure |
   return undefined
 }
 const KNOWN_TIMERS: ReadonlyArray<Known> = []
-/** A wall-clock check, re-run ×10 when it fails (only a failure there is reported). */
-const clockCheck = (c: Case) => Effect.gen(function* () {
-  tally(c)
-  const first = onClock("Effect Cluster", 1)(c, yield* runOf(c, 1))
-  if (first === undefined || first.bucket !== undefined) return first
-  stats.rerunsAt10x++
-  if (process.env.SHEM_TIMERS_RERUNS) console.error(`# re-run at 10x after: ${first.reason}`)
-  return onClock("Effect Cluster", 10)(c, yield* runOf(c, 10))
-})
+/** A wall-clock check: one run, judged as it went (a miss fails the case). */
+const clockCheck = (c: Case) => { tally(c); return Effect.map(runOf(c), onClock("Effect Cluster", c)) }
 const tallied = new Set<string>()
 const tally = (c: Case) => {
   const key = JSON.stringify(c)
@@ -563,7 +568,7 @@ interface Planned { readonly label: string; readonly due: number | undefined; re
 interface SRun { readonly planned: ReadonlyArray<Planned>; readonly landed: ReadonlyArray<{ label: string; at: number }>; readonly troubles: ReadonlyArray<string> }
 type SProvider = "Effect Cluster"
 const M_LAYER = (ShemProvider.host as any)(mark)
-const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> => quiet(Effect.gen(function* () {
+const onSchedule = (c: SCase, p: SProvider): Effect.Effect<SRun> => quiet(Effect.gen(function* () {
   const cl = yield* clusterLayer(M_LAYER)
   const { inCtx } = cl
   const troubles: Array<string> = []
@@ -571,10 +576,10 @@ const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> 
   let i = 0
   const body = Effect.gen(function* () {
     for (const it of c.script) {
-      if (it.s === "wait") { yield* Effect.sleep(it.ms * scale); continue }
+      if (it.s === "wait") { yield* Effect.sleep(it.ms); continue }
       if (it.s === "restart") { yield* cl.restart; continue }
       const now = Date.now()
-      const at = (w: When, ms: number): Date | undefined => w === "past" ? new Date(now - 5000) : w === "now" ? new Date(now) : w === "soon" || w === "tie" ? new Date(now + ms * scale)
+      const at = (w: When, ms: number): Date | undefined => w === "past" ? new Date(now - 5000) : w === "now" ? new Date(now) : w === "soon" || w === "tie" ? new Date(now + ms)
         : w === "far" ? new Date(now + 4e12) : w === "past2189" ? new Date(Date.UTC(2200, 0, 1)) : w === "max" ? new Date(8.64e15) : undefined
       const date = at(it.op.when, it.op.ms)
       const labels = it.op.when === "tie" ? [`s${i}a`, `s${i}b`] : [`s${i}`]
@@ -589,12 +594,12 @@ const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> 
       }
     }
     const last = Math.max(0, ...planned.map((x) => x.due ?? 0))
-    for (let t = 0; t < 3000 * scale; t += 10) {
+    for (let t = 0; t < 3000; t += 10) {
       const got = yield* Effect.exit(Effect.timeout(inCtx(Actor.client(M)().log()), "3 seconds"))
       if (Exit.isSuccess(got) && (got.value as ReadonlyArray<unknown>).length >= planned.filter((x) => x.due !== undefined).length && Date.now() > last) break
       yield* Effect.sleep(10)
     }
-    yield* Effect.sleep(30 * scale)
+    yield* Effect.sleep(30)
     yield* cl.restart
     const landed = yield* Effect.exit(Effect.timeout(inCtx(Actor.client(M)().log()), "3 seconds"))
     if (Exit.isFailure(landed)) troubles.push(`log ended ${String(landed.cause).split("\n")[0]}`)
@@ -603,7 +608,7 @@ const onSchedule = (c: SCase, p: SProvider, scale: number): Effect.Effect<SRun> 
   void p
   return yield* Effect.ensuring(body, cl.close)
 }))
-const triggeredAt = (p: SProvider, scale: number) => (r: SRun): Failure | undefined => {
+const triggeredAt = (p: SProvider) => (r: SRun): Failure | undefined => {
   const t = r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""
   const labels = r.landed.map((x) => x.label)
   const want = r.planned.filter((x) => x.due !== undefined)
@@ -612,25 +617,25 @@ const triggeredAt = (p: SProvider, scale: number) => (r: SRun): Failure | undefi
     if (x.due === undefined && n > 0) return fail(`${p}: ${x.label}, triggered for beyond the run, landed (${show(labels)})${t}`)
     if (x.due !== undefined && n !== 1) return fail(`${p}: ${x.label} landed ${n} times (${show(labels)}), once expected${t}`)
   }
+  // (no margin: a call lands in a turn begun once it was due, its time or its triggering, whichever is later, and
+  // `at` is read in that turn's handler, later still)
   for (const x of r.landed) {
     const w = want.find((y) => y.label === x.label)
-    if (w && x.at < w.due! - TOLERANCE) return fail(`${p}: ${x.label} landed ${w.due! - x.at} ms before its time${t}`)
+    if (w && x.at < w.due!) return fail(`${p}: ${x.label} landed ${w.due! - x.at} ms before its time${t}`)
   }
   return undefined
 }
 const KNOWN_SCHEDULE: ReadonlyArray<Known> = []
 const smemo = new Map<string, Promise<SRun>>()
-const srunOf = (c: SCase, scale: number): Effect.Effect<SRun> => Effect.suspend(() => {
-  const key = `${scale}:${JSON.stringify(c)}`
+const srunOf = (c: SCase): Effect.Effect<SRun> => Effect.suspend(() => {
+  const key = `${JSON.stringify(c)}`
   let t = smemo.get(key)
-  if (!t) { t = Effect.runPromise(onSchedule(c, "Effect Cluster", scale)); smemo.set(key, t); if (smemo.size > 300) smemo.delete(smemo.keys().next().value!) }
-  if (process.env.SHEM_PROPERTY_DEBUG) t.then((x) => console.error(`# Effect Cluster ×${scale}: ${showS(c)}\n# ${show(x)}`))
+  if (!t) { t = Effect.runPromise(onSchedule(c, "Effect Cluster")); smemo.set(key, t); if (smemo.size > 300) smemo.delete(smemo.keys().next().value!) }
+  if (process.env.SHEM_PROPERTY_DEBUG) t.then((x) => console.error(`# Effect Cluster: ${showS(c)}\n# ${show(x)}`))
   return Effect.promise(() => t!)
 })
 const triggerAtCheck = (c: SCase) => Effect.gen(function* () {
-  let f = triggeredAt("Effect Cluster", 1)(yield* srunOf(c, 1))
-  if (f !== undefined && f.bucket === undefined) { stats.rerunsAt10x++; if (process.env.SHEM_TIMERS_RERUNS) console.error(`# re-run at 10x after: ${f.reason}`); f = triggeredAt("Effect Cluster", 10)(yield* srunOf(c, 10)) }
-  return f
+  return triggeredAt("Effect Cluster")(yield* srunOf(c))
 })
 
 // ---------------------------------------------------------------- the suite
@@ -642,5 +647,5 @@ finish(Effect.gen(function* () {
     { runs: RUNS, maxShrinks: 0, display: showCase, shrink: shrinkCase, limit: "900 seconds", known: KNOWN_TIMERS })
   yield* property("(c) triggerAt(at) on Effect Cluster (restarted): past and now land at once, far ones never in the run, each once, in any order", scases, triggerAtCheck,
     { runs: RUNS, maxShrinks: 0, display: showS, shrink: shrinkS, limit: "900 seconds", known: KNOWN_SCHEDULE })
-  console.log(`# ${stats.cases} cases, ${stats.timers} timers (${stats.special} of special durations, ${stats.ties} tied with a sibling, ${stats.cancels} cancelling one, ${stats.slow} slow), ${stats.restarts} restarts, ${stats.triggerAts} calls triggered at a time, ${stats.rerunsAt10x} re-runs at 10x; timers on Effect Cluster ran in ${Date.now() - started} ms`)
+  console.log(`# ${stats.cases} cases, ${stats.timers} timers (${stats.special} of special durations, ${stats.ties} tied with a sibling, ${stats.cancels} cancelling one, ${stats.slow} slow), ${stats.restarts} restarts, ${stats.triggerAts} calls triggered at a time; timers on Effect Cluster ran in ${Date.now() - started} ms`)
 }) as Effect.Effect<void>)

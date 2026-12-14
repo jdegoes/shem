@@ -219,8 +219,6 @@ const check = (where: Where, c: Case): Effect.Effect<Failure | undefined> => Eff
   const delivery = {}
   const why = judge(c, o, show, delivery)
   if (why === undefined) return undefined
-  // (a wall-clock failure is run again: one that holds then is timing on a loaded machine, not a broken guarantee)
-  if (where !== "TestRuntime" && judge(c, yield* observe(where, c), show, delivery) === undefined) return undefined
   return fail(`${why}\n    case: ${showCase(where, c)}`)
 })
 

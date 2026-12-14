@@ -71,10 +71,7 @@ const showCase = (where: Where, c: Case) => `${where}: ${c.msgs.map((m) => `${m.
 const check = (where: Where, c: Case): Effect.Effect<string | undefined> => Effect.gen(function* () {
   const o = yield* onCluster(where, c)
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(where, c)}\n# ${show(o)}`)
-  const why = judge(c, o, show)
-  if (why === undefined) return undefined
-  // (checked again: timing on a loaded machine; only a failure that holds then too is reported)
-  return judge(c, yield* onCluster(where, c), show) === undefined ? undefined : why
+  return judge(c, o, show)
 })
 
 const fast = process.env.SHEM_PROPERTY_FAST === "1"

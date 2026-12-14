@@ -7,7 +7,7 @@
 // persisted storage at random points while timers are pending. The oracle is timers.ts's model (a timer's due time
 // is its setting turn's time plus its duration, not above 0 read as 0; none at or past 2189; ties in the order set):
 // every timer due ends once, none other does, in any order (decision 293: no order between messages, timers
-// included). A failure is checked again with every duration x10.
+// included). One run per case: a miss fails it, never run again.
 // Calls triggered with `triggerAt(at)` have no route into a Worker (it answers calls), so they are not generated here.
 //
 // Each property prints `ok - <name>` or `not ok - <name>` with its first (shrunk) counterexample; a known cause's
@@ -25,11 +25,11 @@ import { send } from "./send.mjs"
 
 const LAST = Date.UTC(2189, 0, 1);
 const DAY = 864e5;
-const millisOf = (d, scale, t0) => d === "nan" ? NaN : d === "neg" ? -7 : d === "inf" ? Infinity : d === "big" ? 2 ** 31 + 7 : d === "far" ? 4e12 : d === "past" ? 1e13 : d === "edge-" ? LAST - t0 - DAY : d === "edge+" ? LAST - t0 + DAY : Number(d) * scale;
+const millisOf = (d, t0) => d === "nan" ? NaN : d === "neg" ? -7 : d === "inf" ? Infinity : d === "big" ? 2 ** 31 + 7 : d === "far" ? 4e12 : d === "past" ? 1e13 : d === "edge-" ? LAST - t0 - DAY : d === "edge+" ? LAST - t0 + DAY : Number(d);
 /** The actor: copied from timers.ts (keep in step); stringified into the Worker's source. */
 const makeDefinitions = (Schema, Actor, Call, Method, Timer, Exit, Option, LAST, DAY, millisOf) => {
   const SpecS = Schema.Struct({ k: Schema.String, d: Schema.String, slow: Schema.Number, cancel: Schema.optionalKey(Schema.String), then: Schema.Array(Schema.suspend(() => SpecS)) });
-  const GoArg = Schema.Struct({ n: Schema.Number, timers: Schema.Array(SpecS), expect: Schema.Number, scale: Schema.Number, t0: Schema.Number, run: Schema.String });
+  const GoArg = Schema.Struct({ n: Schema.Number, timers: Schema.Array(SpecS), expect: Schema.Number, t0: Schema.Number, run: Schema.String });
   const firstSeen = /* @__PURE__ */ new Map();
   const seenAt = (key, now) => {
     if (!firstSeen.has(key)) firstSeen.set(key, now);
@@ -38,7 +38,6 @@ const makeDefinitions = (Schema, Actor, Call, Method, Timer, Exit, Option, LAST,
   const GoState = Schema.Struct({
     n: Schema.Number,
     expect: Schema.Number,
-    scale: Schema.Number,
     t0: Schema.Number,
     run: Schema.String,
     // each pending timer's spec and its setting time
@@ -60,7 +59,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Timer, Exit, Option, LAST,
     for (const s of specs) {
       seenAt(`${st.run}:set:${s.k}`, now);
       pending[s.k] = { spec: s, set: now };
-      out.push(ctx.request.s({ millis: millisOf(s.d, st.scale, st.t0) }, { key: s.k }));
+      out.push(ctx.request.s({ millis: millisOf(s.d, st.t0) }, { key: s.k }));
     }
     return { pending, out };
   };
@@ -76,7 +75,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Timer, Exit, Option, LAST,
       start: (ctx) => {
         const now = Date.now();
         const a = ctx.argument;
-        const st = { n: a.n, expect: a.expect, scale: a.scale, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers };
+        const st = { n: a.n, expect: a.expect, t0: a.t0, run: a.run, pending: {}, heard: [], first: a.timers };
         const { pending, out } = setAll(ctx, st, st.first, now);
         if (st.expect === 0) out.push(ctx.succeed(JSON.stringify({ n: st.n, heard: [] })));
         return { state: { ...st, pending, first: [] }, do: out };
@@ -142,12 +141,12 @@ export default hosted.worker
 
 // ---------------------------------------------------------------- the model and the generator (timers.ts's)
 
-const model = (p, scale, horizon, t0) => {
+const model = (p, horizon, t0) => {
   const q = [];
   let seq = 0;
   const set = (specs, at, group) => {
     for (const s of specs) {
-      const m = millisOf(s.d, scale, t0);
+      const m = millisOf(s.d, t0);
       const dur = m > 0 ? m : 0;
       if (!(t0 + at + dur < LAST)) {
         seq++;
@@ -292,10 +291,10 @@ const property = async (name, count, gen, prop, { shrink = () => [], known = [],
 
 const make = (persist) => new Miniflare({ modules: true, scriptPath: workerOut, modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"], durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const stats = { cases: 0, timers: 0, special: 0, ties: 0, cancels: 0, slow: 0, restarts: 0, rerunsAt10x: 0 }
+const stats = { cases: 0, timers: 0, special: 0, ties: 0, cancels: 0, slow: 0, restarts: 0 }
 let caseNo = 0
 /** One case on a fresh Miniflare (its storage persisted in a folder of its own, so a restart keeps it). */
-const onWorker = async (c, scale) => {
+const onWorker = async (c) => {
   const persist = mkdtempSync(join(dir, "persist-"))
   let mf = make(persist)
   const key = encodeURIComponent(`arg:`)
@@ -306,24 +305,24 @@ const onWorker = async (c, scale) => {
     catch (e) { return { status: 0, body: String(e).slice(0, 200) } }
   }
   const runIds = new Map()
-  const tag = `c${++caseNo}x${scale}`
+  const tag = `c${++caseNo}`
   try {
     for (const it of c.script) {
       if (it.s === "go") {
         runIds.set(it.prog.n, `${tag}p${it.prog.n}`)
-        const k = await post("kick", { ...it.prog, expect: model(it.prog, scale, WINDOW, Date.now()).length, scale, t0: Date.now(), run: runIds.get(it.prog.n) }, "tmrsstart")
+        const k = await post("kick", { ...it.prog, expect: model(it.prog, WINDOW, Date.now()).length, t0: Date.now(), run: runIds.get(it.prog.n) }, "tmrsstart")
         if (k.status !== 200) troubles.push(`go#${it.prog.n}: ${k.status} ${k.body}`)
-      } else if (it.s === "wait") await sleep(it.ms * scale)
+      } else if (it.s === "wait") await sleep(it.ms)
       else { stats.restarts++; await mf.dispose(); mf = make(persist) }
     }
     const progs = progsOf(c)
     let status = { endLog: -1, open: -1 }
-    for (let t = 0; t < 6000 * scale; t += 25) {
+    for (let t = 0; t < 6000; t += 25) {
       const r = await post("status")
       if (r.status === 200) { status = JSON.parse(r.body); if (status.endLog >= progs.length) break }
       await sleep(25)
     }
-    await sleep(30 * scale)
+    await sleep(30)
     await post("stopAll")
     let open = -1
     for (let t = 0; t < 2000; t += 25) { const r = await post("status"); if (r.status === 200) { open = JSON.parse(r.body).open; if (open === 0) break } await sleep(25) }
@@ -341,9 +340,9 @@ const onWorker = async (c, scale) => {
   } finally { await mf.dispose(); rmSync(persist, { recursive: true, force: true }) }
 }
 const describe = (r) => r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""
-const onClock = (scale) => (c, r) => {
+const onClock = (c, r) => {
   for (const prog of progsOf(c)) {
-    const want = model(prog, scale, WINDOW, Date.now())
+    const want = model(prog, WINDOW, Date.now())
     const got = r.heard.get(prog.n)
     // (a timer that cancels a sibling of the same duration: which ends first is not ordered, decision 293: only that
     // the program hears no timer twice and none it never set)
@@ -370,18 +369,12 @@ const tally = (c) => {
   }
   for (const p of progsOf(c)) walk(p.timers)
 }
-const check = async (c) => {
-  tally(c)
-  const first = onClock(1)(c, await onWorker(c, 1))
-  if (first === undefined || first.bucket !== undefined) return first
-  stats.rerunsAt10x++
-  if (process.env.SHEM_TIMERS_RERUNS) console.error(`# re-run at 10x after: ${first.reason}`)
-  return onClock(10)(c, await onWorker(c, 10))
-}
+// (one run, judged as it went: a miss fails the case)
+const check = async (c) => { tally(c); return onClock(c, await onWorker(c)) }
 const started = Date.now()
 try {
   await property("Cloudflare (Miniflare restarted while timers are pending): each timer due ends once, in any order", runs(12),
     (r) => generate(Math.floor(r() * 4294967296)), check, { shrink: shrinkCase, display: showCase })
-  console.log(`# ${stats.cases} cases, ${stats.timers} timers (${stats.special} of special durations, ${stats.ties} tied with a sibling, ${stats.cancels} cancelling one, ${stats.slow} slow), ${stats.restarts} Miniflare restarts, ${stats.rerunsAt10x} re-runs at 10x; ran in ${Date.now() - started} ms`)
+  console.log(`# ${stats.cases} cases, ${stats.timers} timers (${stats.special} of special durations, ${stats.ties} tied with a sibling, ${stats.cancels} cancelling one, ${stats.slow} slow), ${stats.restarts} Miniflare restarts; ran in ${Date.now() - started} ms`)
 } finally { rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

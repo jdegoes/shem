@@ -259,7 +259,10 @@ export class LocalSystem {
     const handle = setTimeout(() => {
       this.handles.delete(t.id)
       if (!this.timers.has(t.id)) return
-      if (left > MAX_WAIT) return this.wait(t)
+      // (not yet due by the clock its time is on, waited for again: Node's timers count on their own clock, which
+      // may end a wait a millisecond before `Date.now()` reaches its time, and a fractional time is reached only at
+      // the next whole millisecond: a timer ended early, the properties found, timers.ts (b) and (c))
+      if (Date.now() < t.at) return this.wait(t)
       // (with every timer due no later, in the order set in this process: two of one time end in the order they were
       // set, whichever wait the clock let end first, as on TestRuntime, adversarial pass 52)
       const due = [...this.timers.values()].filter((x) => x.at <= t.at).sort((a, b) => a.at - b.at)

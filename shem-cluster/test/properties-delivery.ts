@@ -354,10 +354,7 @@ const showCase = (c: Case) => `${c.where}: turns ${c.plan.map((s) => `[${s.join(
 const check = (c: Case): Effect.Effect<string | undefined> => Effect.gen(function* () {
   const run = yield* onCluster(c)
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(c)}\n# ${show(run)}`)
-  const why = judge(c, run, c.restartAfter !== undefined)
-  if (why === undefined) return undefined
-  // (checked again: timing on a loaded machine; only a failure that holds then too is reported)
-  return judge(c, yield* onCluster(c), c.restartAfter !== undefined) === undefined ? undefined : why
+  return judge(c, run, c.restartAfter !== undefined)
 })
 
 // ---------------------------------------------------------------- restart points (pass 107, as delivery.ts)
@@ -583,8 +580,6 @@ const backCheck = (c: BackCase): Effect.Effect<{ readonly why: string; readonly 
   const once = (): Effect.Effect<{ why?: string; died: number }> => Effect.map(Effect.exit(backRun(c)), (e) => Exit.isFailure(e) ? { why: `the run failed: ${String(e.cause).split("\n")[0]}`, died: 0 } : { why: judgeBack(c, e.value.x, c.where.endsWith("dying")), died: e.value.died })
   const a = yield* once()
   if (a.why === undefined) return undefined
-  const b = yield* once()
-  if (b.why === undefined) return undefined
   // (every failure fails the file: ADV107-3, which this property found on Cluster too, is fixed)
   return { why: `${a.why}${a.died > 0 ? ` (the runner died ${a.died} time(s))` : ""}` }
 })

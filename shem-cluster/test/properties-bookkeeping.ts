@@ -113,8 +113,7 @@ Effect.runPromise(Effect.gen(function* () {
   for (const row of rows) {
     cov.saw(row)
     const r: Row = { where: row["where"]!, form: row["Effect code's form"]!, kind: row["request"]!, end: row["how it ends"]! }
-    let why = yield* onCluster(r)
-    if (why !== undefined) why = (yield* onCluster(r)) === undefined ? undefined : why
+    const why = yield* onCluster(r)
     if (why !== undefined) bad.push(`${Object.values(r).join(" / ")}\n    why: ${why}`)
   }
   const name = `cluster bookkeeping: every form of call, request and end on the TestRunner (restarted mid-way): once quiet, nothing kept in memory about sends or timers, and the store the same keys (but receipts) and about the same bytes after ${N2} rounds as after ${N1}`

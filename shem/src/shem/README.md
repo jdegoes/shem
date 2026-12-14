@@ -715,7 +715,12 @@ through the same host and function calls through the same executor
 so harnesses run everywhere; a crashed implementation is reported as a
 defect and its call ends as interrupted. What a streaming call's caller
 holds unread is bounded the same way on memory, SQLite, Cloudflare,
-Effect Cluster and Golem (`internal/bounds.ts`, see Clients).
+Effect Cluster and Golem (`internal/bounds.ts`, see Clients). A timer or a
+triggered call never ends before its time on any provider: a fractional
+time is rounded up to the whole millisecond a store keeps, and a
+provider waiting in Node uses `sleepUntil(at)` from `shem/provider`,
+which waits again when Node's timer fires a millisecond early by
+`Date.now()`.
 
 | Provider | Program side | Callers outside |
 | --- | --- | --- |

@@ -87,9 +87,7 @@ const verdict = (x: { readonly o: Observed; readonly leaks: ReadonlyArray<string
 const check = (f: FCase): Effect.Effect<string | undefined> => Effect.gen(function* () {
   const x = yield* onCluster(f)
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(f)}\n# ${show(x)}`)
-  const why = verdict(x, f)
-  if (why === undefined) return undefined
-  return verdict(yield* onCluster(f), f) === undefined ? undefined : why
+  return verdict(x, f)
 })
 
 const started = Date.now()

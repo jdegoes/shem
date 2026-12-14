@@ -72,10 +72,7 @@ const showCase = (where, c) => `${where}: ${c.msgs.map((m) => `${m.id} ${m.kind}
 const check = async (where, c) => {
   const o = await onWorker(where, c)
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(where, c)}\n# ${show(o)}`)
-  const why = judge(c, o, show, delivery)
-  if (why === undefined) return undefined
-  // (checked again: timing on a loaded machine; only a failure that holds then too is reported)
-  return judge(c, await onWorker(where, c), show, delivery) === undefined ? undefined : why
+  return judge(c, o, show, delivery)
 }
 
 const fast = process.env.SHEM_PROPERTY_FAST === "1"

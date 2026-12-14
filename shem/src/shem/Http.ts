@@ -61,7 +61,7 @@ const hmacOptions = (where: string, options: unknown): { readonly header: string
   return o as never
 }
 import type { ActorAvailableOf, FnAvailableOf, FunctionService, Provider } from "./internal/launch.js"
-import { fnKey, sameFunction, ShemProvider, Unavailable } from "./internal/launch.js"
+import { fnKey, sameFunction, ShemProvider, sleepUntil, Unavailable } from "./internal/launch.js"
 import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
@@ -692,7 +692,7 @@ export const provider = (url: string, options: {
         // sent from this process (at its time, if it has one), and a failure is logged rather than dropped
         const run = Effect.ignore(Effect.tapCause(Effect.provideService(call(d, id, message._tag, message.argument, true) as Effect.Effect<unknown, unknown>, IdempotencyKey, key),
           (cause) => Effect.logWarning(`a triggered call of ${id.actor}.${message._tag} through ${base} failed`, cause)))
-        Effect.runFork(at ? Effect.andThen(Effect.sleep(Math.max(0, at.getTime() - Date.now())), run) : run)
+        Effect.runFork(at ? Effect.andThen(sleepUntil(at.getTime()), run) : run)
       })
     })
   }

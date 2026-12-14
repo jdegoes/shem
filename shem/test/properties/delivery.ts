@@ -392,13 +392,7 @@ const check = (c: Case): Effect.Effect<Failure | undefined> => Effect.gen(functi
   const run = yield* runOf(c)
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(c)}\n# ${show(run)}`)
   const why = judge(c, run, c.where === "SQLite restarted")
-  if (why === undefined) return undefined
-  // a wall-clock failure is checked again (timing on a loaded machine), and only one that holds then too is reported
-  if (c.where !== "TestRuntime") {
-    const again = judge(c, yield* runOf(c), c.where === "SQLite restarted")
-    if (again === undefined) return undefined
-  }
-  return fail(why)
+  return why === undefined ? undefined : fail(why)
 })
 
 // ---------------------------------------------------------------- restart points (pass 107)
@@ -604,7 +598,6 @@ const backCheck = (c: BackCase): Effect.Effect<Failure | undefined> => Effect.ge
   if (unreached !== undefined) return fail(unreached)
   const why = judgeBack(c, log, c.where.endsWith("dying"))
   if (why === undefined) return undefined
-  if (c.where !== "TestRuntime") { const again = yield* backRun(c); if (judgeBack(c, again.log, c.where.endsWith("dying")) === undefined) return undefined }
   // (a failure of any cause fails the file: ADV107-8, an element lost across a restart, is fixed)
   return fail(`${why}${died > 0 ? ` (the store died ${died} time(s))` : ""}`)
 })

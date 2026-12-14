@@ -23,13 +23,16 @@
  *   an implementation's, the registry over what a provider hosts and
  *   registers, and a registered function called with JSON (for a provider
  *   such as Effect Cluster's, which implements the whole `Provider`).
+ * - `sleepUntil(at)`: waits until `Date.now()` reaches `at`, never before
+ *   (Node's timers may end a wait a millisecond early by the wall clock):
+ *   how a provider waits for a timer's or a triggered call's time.
  */
 export { ActorHost, mapExit, methodOf } from "./internal/host.js"
 export { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
 export type { Address, HostSnapshot, Transport, Wire } from "./internal/host.js"
 export { fnKey, otherFunctions, permissions } from "./internal/launch.js"
 export { callInput, callJson, executeCall, wireExitOf } from "./internal/execute.js"
-export { fingerprint } from "./internal/launch.js"
+export { fingerprint, sleepUntil } from "./internal/launch.js"
 export { makeRegistry } from "./internal/registry.js"
 export type { ActorDefinitionBase, ActorId } from "./internal/actor.js"
 export type { Definition, Exit, Exit as WireExit, Signature } from "./internal/function.js"
