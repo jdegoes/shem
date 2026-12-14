@@ -28,7 +28,7 @@
  * (one case), `SHEM_PROPERTY_FAST=1` (one case per shape: the `npm test` variant).
  */
 import { Context, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
@@ -37,6 +37,7 @@ import { caseOf, CONCURRENCY, drive, FATES, INDIRECT, judge, KINDS, makeConsiste
 import type { Failure } from "./common.js"
 import { fail, finish, seed, show } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
 
@@ -79,7 +80,7 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
   const functions = functionsOf(rand)
   const http = where.startsWith("Http")
   const outer = yield* Scope.make()
-  const dir = where.startsWith("SQLite") ? mkdtempSync(join(scratch, "shem-consistency-")) : undefined
+  const dir = where.startsWith("SQLite") ? tempDir(join(scratch, "shem-consistency-")) : undefined
   const refused: Array<string> = []
   const inner: StoreService | undefined = !hasStore(where) ? undefined : dir
     ? Context.get(yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")) as unknown as Layer.Layer<ShemProvider.Store>, outer), ShemProvider.Store) as StoreService

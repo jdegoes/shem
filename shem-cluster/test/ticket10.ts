@@ -11,7 +11,7 @@
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
@@ -19,6 +19,8 @@ import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
 import { Actor, Invocation, ShemProvider, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "90 seconds") => Effect.gen(function* () {
@@ -26,7 +28,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-ticket10-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-ticket10-"))
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
 
 const Counter = Actor.define("t10counter", {
@@ -97,7 +99,7 @@ const store = Effect.gen(function* () {
 const messages = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const sqlite = join(dir, "t10.db")
-  const base = 20000 + Math.floor(Math.random() * 20000)
+  const base = yield* Effect.promise(() => portBlock(20))
   const ctx = yield* Layer.buildWithScope(ShemCluster.host({ actors: [counter], sqlite, runner: { port: base }, retention: "500 millis" }) as never, scope)
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.provide(e, ctx as Context.Context<never>) as Effect.Effect<X, unknown>
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")

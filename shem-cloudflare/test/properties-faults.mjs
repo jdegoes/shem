@@ -14,7 +14,7 @@
 // outbox entry (`out:`) and no timer (`timer:`) once everything has gone.
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, SHEM_PROPERTY_FAST=1 (each shape once: `npm test`),
 // SHEM_FAULTS_CASE=<JSON> (one case).
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { join } from "node:path"
 import { inspect } from "node:util"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
@@ -23,6 +23,7 @@ import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency } from "shem/
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
 import { buildWorker } from "./consistency-worker.mjs"
 import { send } from "./send.mjs"
+import { tempDir } from "./temp.mjs"
 
 let failures = 0
 const show = (v) => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
@@ -47,7 +48,7 @@ const quiet = async (f) => {
 const onWorker = (f) => quiet(async () => {
   if (f.net === undefined) throw new Error("a case names its random stream, net")
   const nr = rng(seedOf(f.net))
-  const persist = mkdtempSync(join(dir, "persist-"))
+  const persist = tempDir(join(dir, "persist-"))
   const kinds = [f.first, ...(f.second !== "none" ? [f.second] : [])]
   for (const k of kinds) fired.set(k, (fired.get(k) ?? 0) + 1)
   const refuse = kinds.includes("refuse") ? f.c.msgs.filter((m) => m.refuse).map((m) => m.id).join(",") : ""

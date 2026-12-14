@@ -789,7 +789,12 @@ wire as a persisted cluster message, so actors, function calls and
 timers move to another runner when theirs ends; every runner hosts the
 same actor types and functions, and each collects what finished (a
 call's record once its caller has the end, processed messages after its
-`retention`; `code/shem-cluster/README.md` has the rest). There, what a
+`retention`; `code/shem-cluster/README.md` has the rest). Its runners
+keep Sharding's messages and Shem's store in one SQLite file through
+`sqliteClient(path)` and `sqliteStore(path)`, which share one connection
+per file per process: `node:sqlite` waits for a lock synchronously, so a
+second connection writing during a transaction stopped the thread and
+failed "database is locked". There, what a
 caller sends a function call is answered as it comes, so an entity's
 mailbox never fills, and kept in Shem's store until the call is over,
 so a run again gets all of it, however its runner died; a later run
@@ -1741,5 +1746,10 @@ The names follow a few rules, so one can be guessed from another:
 | `internal/path.ts` | actor keys as URL path segments; JSON Schema refs |
 
 Run `npm test` and `npm run properties` in `code/shem`. Both run their
-files through `test/run.mjs`, which fails a file that prints nothing
-past its deadline (`test/run-file.mjs`): a hang fails the suite.
+files side by side through `test/run.mjs` and `test/run-file.mjs`,
+under a CPU budget (`SHEM_TEST_WIDTH`; `1` runs them one at a time),
+each in a temporary folder and a block of ports of its own, checked
+against `test/manifest.json` (how many `ok` lines each prints, its hang
+deadline, its measured times). A hang, a wrong count or a file left
+behind fails the suite, and every failure is reported. `code/README.md`
+says more.

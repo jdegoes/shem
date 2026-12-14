@@ -16,7 +16,7 @@
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
+import { openSync, readFileSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -24,13 +24,15 @@ import { fileURLToPath } from "node:url"
 import { Effect, Exit, Layer, Scope } from "effect"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { log as worked, work } from "./audit5-app.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 const MILLIS = 30_000
 const STALL = 14_000
 let failed = false
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-audit5-stall-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-audit5-stall-"))
 const sqlite = join(dir, "a5.db")
-const base = 20000 + Math.floor(Math.random() * 20000)
+const base = await portBlock(20)
 const log = join(dir, "caller.log")
 const text = () => { try { return readFileSync(log, "utf8") } catch { return "" } }
 

@@ -5,17 +5,18 @@
 // below. Each check prints `ok - <name>` or `not ok - <name>`; any failure
 // exits non-zero.
 import assert from "node:assert/strict"
-import { cpSync, mkdtempSync } from "node:fs"
+import { cpSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ADV10-CF1: a second copy of shem (a library bundling its own, or a nested install): its
 // implementations are hosted by this provider, which comes with the first copy
 const here = fileURLToPath(new URL("..", import.meta.url))
-const copy = mkdtempSync(join(tmpdir(), "shem-cf-copy-"))
+const copy = tempDir(join(tmpdir(), "shem-cf-copy-"))
 cpSync(join(here, "node_modules/shem/dist"), join(copy, "dist"), { recursive: true })
 cpSync(join(here, "node_modules/shem/package.json"), join(copy, "package.json"))
 
@@ -29,7 +30,7 @@ const { ShemActor, worker } = host({ actors: [greeter], functions: Layer.empty }
 export { ShemActor }
 export default worker
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv10-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv10-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",

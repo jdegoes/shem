@@ -4,14 +4,14 @@
 // object's wire), and two routes: `/__faults` (what was refused, whether it evicted) and `/__keys?name=<object name>`
 // (the keys an object's storage holds, for the bookkeeping check). Echo's delays are drawn from a stream of the SEED
 // binding (the property seed and the case, which every `make` names): a failing case replays.
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 export const buildWorker = async (prefix) => {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const dir = tempDir(join(tmpdir(), prefix))
   const workerOut = join(dir, "worker.mjs")
   await build({
     stdin: { contents: `import { Effect, Schema } from "effect"

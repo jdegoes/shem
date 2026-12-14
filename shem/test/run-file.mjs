@@ -1,37 +1,123 @@
-// Runs one test file for a suite's runner (test/run.mjs here, in shem-cluster and in shem-cloudflare): a file that
-// prints nothing for longer than its deadline is hung, and a hang must fail its suite, not sit silent. The runner is
-// told which file hung, its last lines and what keeps it alive (test/hang-report.mjs, preloaded into the file, answers
-// SIGUSR2; no answer means its event loop is blocked), and the file is killed with every process it started (it runs
-// in a process group of its own: a Miniflare's workerd, a spawned runner, all go).
+// The runner of a package's test files (test/run.mjs here, in shem-cluster and in shem-cloudflare): it runs a suite's
+// files side by side, each in resources of its own, and checks each against the package's manifest
+// (test/manifest.json).
 //
-// A file's output goes to a file the runner reads as it grows, not a pipe: a pipe's last lines can be lost when a test
-// ends with process.exit, which macOS does not wait for. It is printed as it comes, stdout and stderr in their order.
-import { spawn } from "node:child_process"
-import { closeSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+// - **Side by side, under a CPU budget.** `SHEM_TEST_WIDTH` (default: seven eighths of the machine's cores, 28 on 32)
+//   is a budget of cores. Each file weighs what it was measured to use, its CPU time over its wall time (at least a
+//   quarter of a core, at most the whole budget): a timer-bound file that mostly waits weighs little, so many overlap;
+//   a type check weighs a core or more. Files start longest first (by their measured wall time), each as soon as it
+//   fits. `SHEM_TEST_WIDTH=1` runs them one at a time in the suite's own order, printing each as it comes.
+// - **Resources of its own.** Each file gets its own `TMPDIR` and `SHEM_PROPERTY_SCRATCH` (short paths, so a Unix
+//   socket's stays under macOS's 104 bytes), which must be empty when it ends: a file deletes what it makes, or fails.
+//   Anything a file leaves under the machine's own temporary folder (`shem*`, made during the run) fails the run.
+//   Each file gets a block of 20 TCP ports of its own in 20000 to 40000 (`SHEM_TEST_PORTS=<first>-<last>`), claimed
+//   across every runner on the machine (a claim file per block); a file that listens uses only its block, and fails
+//   if a port there is busy. `CLOUDFLARE_CF_FETCH_ENABLED=false`: Miniflare neither fetches nor rewrites its `cf.json`.
+// - **Every failure.** Every file runs; each that fails, hangs, prints a number of `ok - ` lines other than its
+//   manifest's (`oks`: a file that runs nothing fails), or leaves files behind is reported, and the run fails. A
+//   property suite's check of a known bug prints `not ok - ... # TODO`: it counts towards `oks` and is no failure.
+// - **Hangs.** A file that prints nothing for longer than its deadline (the manifest's `deadline`, seconds: about
+//   three times its longest silence measured alone, then 1.7 times that for a loaded machine) is hung: the runner
+//   names it, shows its last lines and what keeps it alive (test/hang-report.mjs, preloaded into the file, answers
+//   SIGUSR2; no answer means its event loop is blocked), and kills its process group (it runs in a group of its own:
+//   a Miniflare's workerd, a spawned runner, all go). Only that file: the others run on. ^C, or the runner's own exit,
+//   kills every file's group.
+// - **Output.** A file's output goes to a file the runner reads, not a pipe (a pipe's last lines can be lost when a
+//   test ends with process.exit, which macOS does not wait for), and is printed whole, as one block, when it ends.
+// - **The package's lock** (test/lock.mjs) is held for the run: another run of the package's suites, its build or its
+//   reinstall fails loudly meanwhile.
+//
+//   SHEM_TEST_WIDTH=<cores>     the CPU budget (1: one file at a time, in order, printed as it runs)
+//   SHEM_TEST_COPIES=<n>        run every file n times at once (each copy in its own resources), to check isolation
+//   SHEM_TEST_MEASURE=1         rewrite the manifest's measured wall and CPU times (and `kind`) from this run's
+//                               passing files, and an `oks` the manifest lacks
+//   SHEM_RUN_TIMES=1            also print each file's wall and CPU time and its longest silence
+//   SHEM_RUN_SILENT_MS=<ms>     one hang deadline for every file, in place of the manifest's
+import { spawn, spawnSync } from "node:child_process"
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync,
+  unlinkSync, writeFileSync } from "node:fs"
+import { availableParallelism, tmpdir } from "node:os"
 import { join } from "node:path"
+import { acquire } from "./lock.mjs"
 
 const hangReport = new URL("./hang-report.mjs", import.meta.url).href
 const TAIL = 30
+const PORTS = { first: 20000, last: 39999, size: 20 }
 
-/** The process group of the file running now (killed with the runner on ^C, which does not reach it). */
-let current
-process.on("SIGINT", () => { try { process.kill(-current, "SIGKILL") } catch {} process.exit(130) })
+/** The CPU budget: `SHEM_TEST_WIDTH`, or seven eighths of the cores. */
+export const width = () => Number(process.env.SHEM_TEST_WIDTH ?? 0) || Math.max(1, Math.round(availableParallelism() * 7 / 8))
 
-/** Run `node [node...] file` in `cwd` with `env` added; resolves to `{ result: "passed" | "failed" | "hung", output,
- *  seconds, silent }` (`silent`, its longest silence in seconds). `silentMs`: how long it may print nothing. */
-export const runFile = ({ cwd, node = [], file, env = {}, silentMs, name = file }) => new Promise((done) => {
-  const dir = mkdtempSync(join(tmpdir(), "shem-run-"))
-  const log = join(dir, "out.txt")
+// ---------------------------------------------------------------- ports
+
+const realTmp = tmpdir()
+const blocks = join(realTmp, "shem-port-blocks")
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === "EPERM" } }
+/** Claim a free block of ports (a claim file of this process; one whose process has died is free again). */
+const claimPorts = () => {
+  mkdirSync(blocks, { recursive: true })
+  const count = Math.floor((PORTS.last - PORTS.first + 1) / PORTS.size)
+  const start = Math.floor(Math.random() * count)
+  for (let i = 0; i < count; i++) {
+    const k = (start + i) % count
+    const claim = join(blocks, String(k))
+    try { writeFileSync(claim, String(process.pid), { flag: "wx" }) }
+    catch (e) {
+      if (e.code !== "EEXIST") throw e
+      const pid = Number(readFileSync(claim, "utf8"))
+      if (pid > 0 && alive(pid)) continue
+      try { unlinkSync(claim) } catch {}
+      try { writeFileSync(claim, String(process.pid), { flag: "wx" }) } catch { continue }
+    }
+    const first = PORTS.first + k * PORTS.size
+    return { range: `${first}-${first + PORTS.size - 1}`, release: () => { try { unlinkSync(claim) } catch {} } }
+  }
+  throw new Error(`every block of ports in ${PORTS.first}-${PORTS.last} is claimed (${blocks})`)
+}
+
+// ---------------------------------------------------------------- CPU
+
+/** CPU seconds by process group, from `ps` (each process's own time; a process that has ended drops out). */
+const groups = () => {
+  const r = spawnSync("ps", ["-A", "-o", "pgid=,pid=,time="], { encoding: "utf8" })
+  const by = new Map()
+  for (const line of (r.stdout ?? "").split("\n")) {
+    const [pgid, pid, time] = line.trim().split(/\s+/)
+    if (time === undefined) continue
+    const parts = time.replace(/^\d+-/, "").split(":").map(Number)
+    const seconds = parts.reduce((s, p) => s * 60 + p, 0)
+    const g = by.get(Number(pgid)) ?? []
+    g.push({ pid: Number(pid), seconds })
+    by.set(Number(pgid), g)
+  }
+  return by
+}
+
+// ---------------------------------------------------------------- one file
+
+const listAll = (dir) => {
+  const out = []
+  const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { out.push(join(d, e.name)); if (e.isDirectory()) walk(join(d, e.name)) } }
+  try { walk(dir) } catch {}
+  return out
+}
+
+/** Start one file; `done` gets `{ result: "passed" | "failed" | "hung", output, seconds, silent, cpu, left }`. */
+const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done) => {
+  const tmp = join(dir, "t"), scratch = join(dir, "s"), log = join(dir, "out"), cpuFile = join(dir, "cpu")
+  mkdirSync(tmp); mkdirSync(scratch)
   const out = openSync(log, "w")
   const child = spawn(process.execPath, ["--import", hangReport, ...node, file], {
-    cwd, env: { ...process.env, ...env }, stdio: ["ignore", out, out], detached: true
+    cwd, stdio: ["ignore", out, out], detached: true,
+    // (TypeScript's compiler keeps Node's compile cache in the temporary folder unless told where: the machine's one,
+    // shared, as when run outside the runner)
+    env: { ...process.env, CLOUDFLARE_CF_FETCH_ENABLED: "false", NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(realTmp, "node-compile-cache"),
+      ...env, TMPDIR: tmp, SHEM_PROPERTY_SCRATCH: scratch,
+      SHEM_TEST_PORTS: ports, SHEM_RUN_CPU: cpuFile, SHEM_RUN_PARENT: String(process.pid) }
   })
   closeSync(out)
-  current = child.pid
   const into = openSync(log, "r")
   const buffer = Buffer.alloc(1 << 16)
-  let offset = 0, partial = "", lines = [], output = ""
+  let offset = 0, partial = "", lines = [], output = "", others = 0
   const started = Date.now()
   let heard = started, longest = 0, exited = null, hung = false
   const read = () => {
@@ -39,7 +125,7 @@ export const runFile = ({ cwd, node = [], file, env = {}, silentMs, name = file 
     while ((n = readSync(into, buffer, 0, buffer.length, offset)) > 0) {
       offset += n; any = true
       const text = buffer.subarray(0, n).toString()
-      process.stdout.write(text)
+      if (live) process.stdout.write(text)
       output += text
       const parts = (partial + text).split("\n")
       partial = parts.pop()
@@ -48,22 +134,30 @@ export const runFile = ({ cwd, node = [], file, env = {}, silentMs, name = file 
     }
     if (any) { const now = Date.now(); longest = Math.max(longest, now - heard); heard = now }
   }
+  const job = {
+    pid: child.pid,
+    /** (called with every `ps` sample: the CPU time of the processes it started, its own read at its exit) */
+    sample: (by) => { const g = by.get(child.pid); if (g) others = Math.max(others, g.filter((p) => p.pid !== child.pid).reduce((s, p) => s + p.seconds, 0)) },
+    kill: () => { try { process.kill(-child.pid, "SIGKILL") } catch {} }
+  }
+  const say = (text) => { if (live) process.stdout.write(text); else output += text }
   const finish = (result) => {
     clearInterval(tick)
     read()
     closeSync(into)
-    rmSync(dir, { recursive: true, force: true })
     const seconds = (Date.now() - started) / 1000
     const silent = Math.max(longest, Date.now() - heard) / 1000
-    if (process.env.SHEM_RUN_TIMES) process.stdout.write(`[run] ${name}: ${seconds.toFixed(1)} s, longest silence ${silent.toFixed(1)} s\n`)
-    done({ result, output, seconds, silent })
+    let own = 0
+    try { const u = JSON.parse(readFileSync(cpuFile, "utf8")); own = (u.user + u.system) / 1e6 } catch {}
+    const left = [...listAll(tmp), ...listAll(scratch)]
+    done({ result, output, seconds, silent, cpu: own + others, left })
   }
   child.on("exit", (code) => { exited = { code } })
   const tick = setInterval(() => {
     read()
     if (exited) {
       // (its own exit, or killed: either way the rest of its group goes with it)
-      try { process.kill(-child.pid, "SIGKILL") } catch {}
+      job.kill()
       return finish(hung ? "hung" : exited.code === 0 ? "passed" : "failed")
     }
     if (hung || Date.now() - heard <= silentMs) return
@@ -77,16 +171,145 @@ export const runFile = ({ cwd, node = [], file, env = {}, silentMs, name = file 
       const answer = lines.find((l) => l.startsWith("[hang-report]"))
       if (!answer && !exited && Date.now() - askedAt < 3000) return
       clearInterval(wait)
-      process.stdout.write(`\n[run] HUNG: ${name} printed nothing for ${silent} s (deadline ${silentMs / 1000} s)\n`)
-      process.stdout.write(`[run] its last ${lines.length} lines:\n${lines.map((l) => `[run]   ${l}`).join("\n")}\n`)
-      process.stdout.write(`[run] ${answer ? answer.replace("[hang-report] ", "") : "open handles: no answer (its event loop is blocked)"}\n`)
-      process.stdout.write(`[run] killing it and every process it started\n`)
-      try { process.kill(-child.pid, "SIGKILL") } catch {}
+      say(`\n[run] HUNG: ${name} printed nothing for ${silent} s (deadline ${silentMs / 1000} s)\n`)
+      say(`[run] its last ${lines.length} lines:\n${lines.map((l) => `[run]   ${l}`).join("\n")}\n`)
+      say(`[run] ${answer ? answer.replace("[hang-report] ", "") : "open handles: no answer (its event loop is blocked)"}\n`)
+      say(`[run] killing it and every process it started\n`)
+      job.kill()
     }, 100)
   }, 250)
-})
+  return job
+}
 
-/** A file's deadline in ms: `SHEM_RUN_SILENT_MS`, one for every file, or its own (`silent`, seconds, by file), or
- *  `fallback` seconds. */
-export const deadline = (silent, file, fallback = 120) =>
-  Number(process.env.SHEM_RUN_SILENT_MS ?? 0) || (silent[file] ?? fallback) * 1000
+// ---------------------------------------------------------------- a suite
+
+/** A step: `{ name, file, node?, env? }`, `file` relative to `root`; `name` is its key in the manifest. */
+const okLines = (output) => {
+  const lines = output.split("\n")
+  const marked = lines.filter((l) => l.startsWith("not ok - ") && l.includes(" # TODO ")).length
+  return { passed: lines.filter((l) => l.startsWith("ok - ")).length + marked, marked }
+}
+
+/** Run `steps` of `suite` (in their order: the one-at-a-time order) from package directory `root`, checking each
+ *  against `<root>/test/manifest.json`; prints a summary and exits 0 if every file passed, else 1. */
+export const runSuite = async ({ root, suite, steps }) => {
+  const manifestFile = join(root, "test", "manifest.json")
+  const manifest = JSON.parse(readFileSync(manifestFile, "utf8"))
+  const entries = manifest[suite] ??= {}
+  const measuring = process.env.SHEM_TEST_MEASURE === "1"
+  const budget = width()
+  const copies = Math.max(1, Number(process.env.SHEM_TEST_COPIES ?? 1) || 1)
+  const failures = []
+  // (every file must be in the manifest, with what it prints: one that is not fails before anything runs)
+  for (const s of steps) {
+    const m = entries[s.name]
+    if (!measuring && (m === undefined || typeof m.oks !== "number"))
+      failures.push(`${s.name}: not in ${manifestFile} (its \`oks\`); measure it with SHEM_TEST_MEASURE=1`)
+  }
+  if (failures.length > 0) { for (const f of failures) console.log(`not ok - ${f}`); process.exit(1) }
+
+  try { acquire(root, "test", `${suite} suite`) }
+  catch (e) { console.log(`[run] ${e.message}`); process.exit(1) }
+
+  const base = mkdtempSync(join(realTmp.length > 48 ? "/tmp" : realTmp, "shem-run-"))
+  const startedAt = Date.now()
+  const wall = (s) => entries[s.name]?.wall ?? 60
+  const weight = (s) => { const m = entries[s.name]; return Math.min(budget, Math.max(0.25, m?.wall > 0 ? (m.cpu ?? m.wall) / m.wall : 1)) }
+  const queue = []
+  for (const s of steps) for (let c = 1; c <= copies; c++) queue.push({ ...s, copy: c, label: copies > 1 ? `${s.name} (copy ${c})` : s.name })
+  if (budget > 1) queue.sort((a, b) => wall(b) - wall(a))
+  const live = budget <= 1 && copies === 1
+  const running = new Map()
+  let load = 0, n = 0, total = 0, todo = 0, files = 0
+  const measured = new Map()
+
+  const killAll = () => { for (const j of running.values()) j.job.kill() }
+  const cleanup = () => { killAll(); for (const j of running.values()) j.ports.release(); rmSync(base, { recursive: true, force: true }) }
+  process.on("SIGINT", () => { cleanup(); process.exit(130) })
+  process.on("SIGTERM", () => { cleanup(); process.exit(143) })
+  process.on("exit", killAll)
+
+  const sampler = setInterval(() => { const by = groups(); for (const j of running.values()) j.job.sample(by) }, 2000)
+
+  await new Promise((all) => {
+    const next = () => {
+      if (queue.length === 0 && running.size === 0) return all()
+      for (let i = 0; i < queue.length; i++) {
+        const s = queue[i], w = weight(s)
+        if (running.size > 0 && (budget <= 1 || load + w > budget + 1e-9)) continue
+        queue.splice(i, 1); i--
+        load += w
+        const id = n++
+        const dir = join(base, String(id))
+        mkdirSync(dir)
+        const ports = claimPorts()
+        const [path, variant] = s.file.split(":")
+        const silentMs = Number(process.env.SHEM_RUN_SILENT_MS ?? 0) || (entries[s.name]?.deadline ?? 204) * 1000
+        const job = start({ cwd: root, node: s.node ?? [], file: path, env: { ...(variant === "fast" ? { SHEM_PROPERTY_FAST: "1" } : {}), ...(s.env ?? {}) },
+          silentMs, name: s.label, dir, live, ports: ports.range }, (r) => {
+          running.delete(id)
+          load -= w
+          ports.release()
+          files++
+          const problems = []
+          const { passed, marked } = okLines(r.output)
+          total += passed - marked
+          todo += marked
+          const expected = entries[s.name]?.oks
+          if (r.result === "hung") problems.push("hung")
+          else if (r.result !== "passed") problems.push("exited with an error")
+          else if (typeof expected === "number" && passed !== expected) problems.push(`${passed} passed, the manifest says ${expected}`)
+          if (r.left.length > 0) problems.push(`left ${r.left.length} file${r.left.length === 1 ? "" : "s"} in its TMPDIR or SHEM_PROPERTY_SCRATCH (it must delete what it makes): ${r.left.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${r.left.length > 5 ? ", ..." : ""}`)
+          rmSync(dir, { recursive: true, force: true })
+          const verdict = problems.length === 0 ? "passed" : `FAILED: ${problems.join("; ")}`
+          const times = `${r.seconds.toFixed(1)} s, CPU ${r.cpu.toFixed(1)} s, longest silence ${r.silent.toFixed(1)} s`
+          if (live) {
+            if (process.env.SHEM_RUN_TIMES) process.stdout.write(`[run] ${s.label}: ${times}\n`)
+          } else {
+            const body = r.output.endsWith("\n") || r.output === "" ? r.output : `${r.output}\n`
+            process.stdout.write(`[run] ---- ${s.label} ----\n${body}[run] ---- ${s.label}: ${verdict} (${times}) ----\n`)
+          }
+          for (const p of problems) { failures.push(`${s.label}: ${p}`); console.log(`not ok - ${s.label}: ${p}`) }
+          if (problems.length === 0 && s.copy === 1) measured.set(s.name, { ...r, passed })
+          next()
+        })
+        running.set(id, { job, ports })
+        if (budget <= 1) break
+      }
+    }
+    next()
+  })
+  clearInterval(sampler)
+  rmSync(base, { recursive: true, force: true })
+
+  // (anything a file left in the machine's own temporary folder, outside the TMPDIR it was given)
+  const outside = readdirSync(realTmp).filter((e) => e.startsWith("shem") && !e.startsWith("shem-run-") && e !== "shem-port-blocks" && !e.startsWith("shem-golem"))
+    .filter((e) => { try { return statSync(join(realTmp, e)).birthtimeMs >= startedAt } catch { return false } })
+  if (outside.length > 0) {
+    const f = `left ${outside.length} entr${outside.length === 1 ? "y" : "ies"} in ${realTmp}, outside the TMPDIR it was given: ${outside.slice(0, 5).join(", ")}`
+    failures.push(`a file ${f}`)
+    console.log(`not ok - a file ${f}`)
+  }
+
+  if (measuring) {
+    for (const s of steps) {
+      const r = measured.get(s.name)
+      if (r === undefined) continue
+      const m = entries[s.name] ?? {}
+      const cpu = Math.round(r.cpu * 10) / 10, wallS = Math.round(r.seconds * 10) / 10
+      entries[s.name] = { oks: typeof m.oks === "number" ? m.oks : r.passed, wall: wallS, cpu, kind: cpu / Math.max(wallS, 0.1) >= 0.5 ? "cpu" : "timer", deadline: m.deadline ?? 204 }
+    }
+    const order = (o, keys) => Object.fromEntries([...keys.filter((k) => k in o), ...Object.keys(o).filter((k) => !keys.includes(k))].map((k) => [k, o[k]]))
+    manifest[suite] = order(entries, steps.map((s) => s.name))
+    const text = `{\n${Object.entries(manifest).map(([suiteName, es]) => `  ${JSON.stringify(suiteName)}: {\n${Object.entries(es).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v).replaceAll(",", ", ").replaceAll(":", ": ")}`).join(",\n")}\n  }`).join(",\n")}\n}\n`
+    writeFileSync(manifestFile, text)
+    console.log(`[run] measured ${measured.size} file${measured.size === 1 ? "" : "s"} into ${manifestFile}`)
+  }
+
+  const seconds = ((Date.now() - startedAt) / 1000).toFixed(0)
+  const summary = failures.length > 0
+    ? `FAILED: ${failures.length} failure${failures.length === 1 ? "" : "s"} in ${suite} (${files} files, ${seconds} s, width ${budget}):\n${failures.map((f) => `  ${f}`).join("\n")}\n`
+    : `all ${total} passed${todo > 0 ? ` (and ${todo} checks of known bugs marked TODO)` : ""}, ${suite}: ${files} files, ${seconds} s, width ${budget}\n`
+  await new Promise((r) => process.stdout.write(summary, r))
+  process.exit(failures.length > 0 ? 1 : 0)
+}

@@ -28,7 +28,7 @@ import { fwd, stream } from "./ticket27-app.js"
 import { recv, sender } from "./ticket28-app.js"
 
 if (process.env.T27_KILL_AT_END === "1") {
-  // (`@effect/sql-sqlite-node` runs its statements through `node:sqlite`: a message is inserted into the cluster's
+  // (the runner's SQL client, `sqliteClient`, runs its statements through `node:sqlite`: a message is inserted into the cluster's
   // messages table with its payload, the envelope's JSON, as one parameter)
   const runEnd = (sql: string, params: ReadonlyArray<unknown>) => /^\s*insert\b[^(]*\binto\b/i.test(sql) && /_messages/.test(sql)
     && params.some((p) => typeof p === "string" && /#r\d+#\d+"/.test(p) && p.includes(String.raw`\"t\":\"end\"`))

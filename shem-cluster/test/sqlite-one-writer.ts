@@ -1,0 +1,102 @@
+/**
+ * One SQLite file, one connection per process. `node:sqlite` waits for a busy database synchronously, blocking the
+ * event loop, and an Effect SQL transaction (`BEGIN IMMEDIATE`) holds the write lock across fiber yields: so a second
+ * connection to the same file in the same process that wrote while a transaction was suspended stopped the thread,
+ * the transaction holding the lock among it, until its 5 s busy timeout, then failed "database is locked". Two
+ * runners in one process (each with its Sharding client), or one runner's Shem `Store` or collector beside its
+ * Sharding client, so stalled 5 s and failed (adversarial66's ADV66-2 timed out so: a `ShemCall` entity's `save`
+ * failed, the entity restarted, its caller never heard). Each check forces the contention: a transaction suspended
+ * mid-way while another writer of this process writes. Prints `ok - <name>` or `not ok - <name>`; any failure exits
+ * non-zero.
+ */
+import assert from "node:assert/strict"
+import { DatabaseSync } from "node:sqlite"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { Context, Effect, Exit, Fiber, Layer, Scope } from "effect"
+import * as SqlClient from "effect/sql/SqlClient"
+import { ShemProvider } from "shem"
+import * as ShemCluster from "../src/shem-cluster.js"
+import { tempDir } from "./temp.js"
+
+const dir = tempDir(join(tmpdir(), "shem-cluster-onewriter-"))
+let failed = false
+const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
+  const exit = yield* Effect.exit(Effect.timeout(body, "60 seconds"))
+  if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
+  else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 12).join("\n  ")}`) }
+})
+/** A runner's storage on `file`, as `runner` builds it: its SQL client (Sharding's) and Shem's `Store`. */
+const storage = (file: string, scope: Scope.Scope) => Layer.buildWithScope(Layer.mergeAll(ShemCluster.sqliteClient(file), ShemCluster.sqliteStore(file)), scope)
+  .pipe(Effect.map((ctx) => ({ sql: Context.get(ctx, SqlClient.SqlClient), store: Context.get(ctx, ShemProvider.Store) })))
+/** What another process sees in `file` (a connection of its own, opened after). */
+const seen = (file: string, id: string) => { const db = new DatabaseSync(file); try { return (db.prepare("select snapshot from shem_actors where id = ?").get(id) as { snapshot?: string } | undefined)?.snapshot } finally { db.close() } }
+const timed = <A>(f: () => A) => { const t = Date.now(); const a = f(); return { a, ms: Date.now() - t } }
+
+const sq1 = check("SQ1 a Store write while this process's SQL transaction is suspended: at once, and kept once it commits", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sq1.db")
+  const { sql, store } = yield* storage(file, yield* Effect.scope)
+  yield* sql`create table t (n integer)`
+  const tx = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(sql`insert into t values (1)`, Effect.sleep("300 millis"))))
+  yield* Effect.sleep("50 millis")
+  const { ms } = timed(() => store.save("sq1", "v"))
+  assert.ok(ms < 1000, `the write waited ${ms} ms`)
+  assert.equal(store.load("sq1"), "v")
+  assert.ok(Exit.isSuccess(yield* Fiber.await(tx)))
+  assert.equal(seen(file, "sq1"), "v")
+})))
+
+const sq2 = check("SQ2 two runners in one process on one file: one's statement while the other's transaction is suspended, at once", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sq2.db")
+  const a = yield* storage(file, yield* Effect.scope)
+  const b = yield* storage(file, yield* Effect.scope)
+  yield* a.sql`create table t (n integer)`
+  const tx = yield* Effect.forkChild(a.sql.withTransaction(Effect.andThen(a.sql`insert into t values (1)`, Effect.sleep("300 millis"))))
+  yield* Effect.sleep("50 millis")
+  const t = Date.now()
+  yield* b.sql.withTransaction(b.sql`insert into t values (2)`)
+  b.store.save("sq2", "w")
+  assert.ok(Date.now() - t < 1000, `the second runner waited ${Date.now() - t} ms`)
+  assert.ok(Exit.isSuccess(yield* Fiber.await(tx)))
+  assert.deepEqual((yield* a.sql<{ n: number }>`select n from t order by n`).map((r) => r.n), [1, 2])
+  assert.equal(seen(file, "sq2"), "w")
+})))
+
+const sq3 = check("SQ3 a Store write made while a transaction was open is kept when that transaction rolls back", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sq3.db")
+  const { sql, store } = yield* storage(file, yield* Effect.scope)
+  yield* sql`create table t (n integer)`
+  store.save("sq3", "before")
+  const tx = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(sql`insert into t values (1)`, Effect.andThen(Effect.sleep("200 millis"), Effect.fail("rolled back")))))
+  yield* Effect.sleep("50 millis")
+  store.save("sq3", "after")
+  store.save("sq3b", "made")
+  if (store.remove) store.remove("sq3gone")
+  assert.ok(Exit.isFailure(yield* Fiber.await(tx)))
+  assert.deepEqual((yield* sql<{ n: number }>`select n from t`).length, 0, "the transaction's own insert stays rolled back")
+  assert.deepEqual([store.load("sq3"), store.load("sq3b"), seen(file, "sq3"), seen(file, "sq3b")], ["after", "made", "after", "made"])
+})))
+
+const sq4 = check("SQ4 two runners in one process, each in a tight loop of transactions (yielding mid-way) and Store writes, at once: none fails or stalls", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sq4.db")
+  const scope = yield* Effect.scope
+  const runners = [yield* storage(file, scope), yield* storage(file, scope)]
+  yield* runners[0]!.sql`create table t (r integer, i integer)`
+  const t = Date.now()
+  yield* Effect.forEach(runners, ({ sql, store }, r) => Effect.forEach(Array.from({ length: 200 }, (_, i) => i), (i) => Effect.gen(function* () {
+    yield* sql.withTransaction(Effect.andThen(sql`insert into t values (${r}, ${i})`, Effect.andThen(Effect.yieldNow, sql`insert into t values (${r}, ${-i - 1})`)))
+    store.save(`sq4/${r}/${i}`, String(i))
+    yield* Effect.yieldNow
+  }), { concurrency: 4, discard: true }), { concurrency: "unbounded", discard: true })
+  assert.ok(Date.now() - t < 20_000, `took ${Date.now() - t} ms`)
+  assert.equal((yield* runners[1]!.sql<{ c: number }>`select count(*) as c from t`)[0]!.c, 800)
+  assert.equal(runners[1]!.store.load("sq4/0/199"), "199")
+  assert.equal(seen(file, "sq4/1/199"), "199")
+})))
+
+Effect.runPromise(Effect.gen(function* () {
+  yield* sq1
+  yield* sq2
+  yield* sq3
+  yield* sq4
+}) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

@@ -7,7 +7,12 @@ const hostWrapper = new URL("./limits-host.mjs", import.meta.url).pathname
 const plugin = {
   name: "shem-storage-limits",
   setup(b) {
-    b.onResolve({ filter: /^\.\/shem-cloudflare\.js$/ }, (args) => args.importer === hostWrapper ? undefined : { path: hostWrapper })
+    b.onResolve({ filter: /^\.\/shem-cloudflare\.js$/ }, (args) => {
+      if (args.importer === hostWrapper) return undefined
+      // (counted: test/limits-register.mjs fails a file none of whose Workers was built with the shim)
+      globalThis.__shemLimitsShimmed = (globalThis.__shemLimitsShimmed ?? 0) + 1
+      return { path: hostWrapper }
+    })
   }
 }
 export const build = (options) => real.build({ ...options, plugins: [...(options.plugins ?? []), plugin], define: { ...(options.define ?? {}), __SHEM_CF_LIMITS__: JSON.stringify(variant) } })

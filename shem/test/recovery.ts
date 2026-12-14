@@ -5,12 +5,12 @@
 // idempotency key), the invocation completes, and the receipt re-attaches
 // to its outcome. Also: a streaming invocation's elements replay on attach.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Layer, Schema, Exit } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Idempotency, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -120,7 +120,7 @@ const lostRequest = Effect.scoped(Effect.gen(function* () {
 
 const program = Effect.scoped(Effect.gen(function* () {
   yield* scenario("R1 memory store", yield* shared(ShemProvider.memoryStore))
-  yield* scenario("R2 SQLite store", ShemProvider.sqliteStore(join(mkdtempSync(join(tmpdir(), "shem-")), "shem.db")))
+  yield* scenario("R2 SQLite store", ShemProvider.sqliteStore(join(tempDir(join(tmpdir(), "shem-")), "shem.db")))
   yield* lostRequest
 }))
 Effect.runPromise(program).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

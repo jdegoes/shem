@@ -34,7 +34,7 @@
  */
 import { Context, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Budget, Fn, Harness, Http, Model, ShemProvider, Timer, Workspace, Call, Method } from "../../src/shem/index.js"
@@ -46,6 +46,7 @@ import type { Failure } from "./common.js"
 import { fail, finish, inContext, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
 import type { Row } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 /** The Sandbox functions named, each call run in `ctx`, where they are available. */
 const boundTo = (ctx: Context.Context<never>, ops: ReadonlyArray<keyof typeof Workspace.Sandbox>) =>
@@ -72,7 +73,7 @@ class GaveUp { constructor(readonly reason: string) {} }
 const gaveUp = (e: unknown) => e instanceof GaveUp ? Effect.succeed(fail(e.reason)) : Effect.fail(e)
 const quietLogs = Logger.layer([])
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
-const root = mkdtempSync(join(scratch, "shem-interrupts-"))
+const root = tempDir(join(scratch, "shem-interrupts-"))
 const debug = (s: string) => { if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${s}`) }
 const only = process.env.SHEM_INTERRUPTS_ONLY
 const POINTS = ["before start", "after first step", "mid-way", "at last step", "after completion"] as const
@@ -354,7 +355,7 @@ let provRuns = 0
 const checkProv = (c: ProvCase): Effect.Effect<Failure | undefined> => Effect.scoped(Effect.gen(function* () {
   const scope = yield* Effect.scope
   const rid = `p${++provRuns}-${Date.now()}`
-  const dir = c.provider === "SQLite" ? mkdtempSync(join(root, "sqlite-")) : undefined
+  const dir = c.provider === "SQLite" ? tempDir(join(root, "sqlite-")) : undefined
   const platform = dir ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db")))) : ShemProvider.memory
   const server = yield* Layer.buildWithScope((ShemProvider.host as any)(recv, fwd).pipe(Layer.provideMerge(platform), Layer.provide(quietLogs)) as Layer.Layer<never>, scope)
   const http = c.provider.startsWith("Http")

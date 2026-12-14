@@ -13,11 +13,12 @@
 // Before the fix nothing changed here: a late element from the same sender is numbered below the end, so its receiver
 // drops it as applied (the sender's high-water mark); one sent to a request its callee has ended finds no route
 // (host.ts); one for an outside call finds no waiter. This pins it.
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Schema, Exit } from "effect"
@@ -119,7 +120,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-drop307-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-drop307-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

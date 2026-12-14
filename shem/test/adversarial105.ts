@@ -4,12 +4,13 @@
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Actor, Http, ShemProvider, Workspace } from "../src/shem/index.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "60 seconds") => Effect.gen(function* () {
@@ -18,7 +19,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 const quiet = Logger.layer([])
-const root = mkdtempSync(join(tmpdir(), "shem-adv105-"))
+const root = tempDir(join(tmpdir(), "shem-adv105-"))
 const localEnv = (name: string) => ShemProvider.host(Workspace.sandboxed).pipe(
   Layer.provide(WorkspaceLocal.layer(join(root, name))), Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))
 /** Whether the filesystem itself holds a file at `full` (its directories made first), tried in a scratch directory. */
@@ -29,7 +30,7 @@ const holds = (full: string): boolean => {
  *  write, after the entries before it were written; undefined on a filesystem that holds it (nothing to undo). */
 const refusedName = (): string | undefined => {
   const name = "L".repeat(300)
-  const scratch = mkdtempSync(join(tmpdir(), "shem-adv105-fs-"))
+  const scratch = tempDir(join(tmpdir(), "shem-adv105-fs-"))
   const fsHolds = holds(join(scratch, name))
   rmSync(scratch, { recursive: true, force: true })
   return fsHolds ? undefined : name

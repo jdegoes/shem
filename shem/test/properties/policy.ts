@@ -37,7 +37,7 @@
  * `SHEM_PROPERTY_DEBUG` (each case on stderr).
  */
 import { Cause, Context, Effect, Exit, Fiber, Layer, Logger, Schedule, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Http, Idempotency, Method, Policy, ShemProvider } from "../../src/shem/index.js"
@@ -45,6 +45,7 @@ import type { Failure } from "./common.js"
 import { fail, finish, seed } from "./common.js"
 import { combinations, Coverage, dimension, rng, seedOf, shapePass } from "./shapes.js"
 import type { Row } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const debug = process.env.SHEM_PROPERTY_DEBUG !== undefined
 const quiet = Logger.layer([])
@@ -159,8 +160,8 @@ interface Env {
 }
 const scratchDir = () => {
   const base = process.env.SHEM_PROPERTY_SCRATCH
-  if (base) { mkdirSync(base, { recursive: true }); return mkdtempSync(join(base, "policy-")) }
-  return mkdtempSync(join(tmpdir(), "shem-policy-"))
+  if (base) { mkdirSync(base, { recursive: true }); return tempDir(join(base, "policy-")) }
+  return tempDir(join(tmpdir(), "shem-policy-"))
 }
 const envFor = (c: Case, dir: string, outer: Scope.Scope) => Effect.gen(function* () {
   const durable = c.provider === "sqlite" || c.fault === "restart"

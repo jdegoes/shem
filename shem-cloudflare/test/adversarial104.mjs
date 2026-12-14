@@ -1,13 +1,14 @@
 // Adversarial regressions for the Cloudflare provider, pass 104, on Miniflare (as test/adversarial103.mjs). Each check
 // fails before its fix. Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import { Effect, Layer, Logger, Schema } from "effect"
 import { Actor, Http, ShemProvider, Call } from "shem"
+import { tempDir } from "./temp.mjs"
 
 // ADV104-CF1: pass 103 keeps a numbered send that failed in the outbox and sends it again from an alarm (`retryLater`),
 // and `sendAll` skips the numbered sends after it, so they keep their order. But that holds only within one `sendAll`:
@@ -51,7 +52,7 @@ export class ShemActor extends hosted.ShemActor {
 }
 export default hosted.worker
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv104-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv104-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

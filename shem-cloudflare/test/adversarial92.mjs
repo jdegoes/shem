@@ -2,11 +2,11 @@
 // (as test/adversarial89.mjs). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Schema, Exit } from "effect"
@@ -38,14 +38,14 @@ const { ShemActor, worker } = host({ actors: [Workspace.files, copier] })
 export { ShemActor }
 export default worker
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv92-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv92-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
   outfile: out, external: ["cloudflare:*"], logLevel: "error"
 })
 // (persisted, so a restarted Miniflare restores each object from storage: its snapshot read back from its chunks)
-const persist = mkdtempSync(join(tmpdir(), "shem-cf-adv92-store-"))
+const persist = tempDir(join(tmpdir(), "shem-cf-adv92-store-"))
 const make = () => new Miniflare({
   modules: true, scriptPath: out, modulesRoot: join(out, ".."), compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"],
   durableObjects: { SHEM: "ShemActor" }, durableObjectsPersist: persist

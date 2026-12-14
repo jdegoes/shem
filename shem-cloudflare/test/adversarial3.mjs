@@ -2,7 +2,7 @@
 // (as test/miniflare.mjs): bugs an adversarial read found (decision 185). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 
 const mf = new Miniflare({
   modules: true,

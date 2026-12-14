@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
+import { openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -23,13 +23,15 @@ import { Actor } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { recv, Sender, sender } from "./ticket28-app.js"
 import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 const CALLS = 12
 const WORDS = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"]
 let failed = false
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-ticket28-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-ticket28-"))
 const sqlite = join(dir, "t28.db")
-const base = 20000 + Math.floor(Math.random() * 20000)
+const base = await portBlock(20)
 const children: Array<{ name: string; proc: ChildProcess; log: string }> = []
 process.on("exit", () => { for (const c of children) if (c.proc.exitCode === null && c.proc.signalCode === null) c.proc.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })
 const here = dirname(fileURLToPath(import.meta.url))

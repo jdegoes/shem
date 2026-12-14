@@ -23,7 +23,7 @@
  */
 import { Arbitrary, Effect, Schema } from "effect"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -37,6 +37,7 @@ import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, oneOf, property, runs, same, seed, show, viaText } from "./common.js"
 import type { Desc, Verdicts } from "./desc.js"
 import { build, code, desc, holds, model, omitted, parts, showDesc, shrinkDesc, sizeOf, verdictsOf } from "./desc.js"
+import { tempDir } from "../temp.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 /** The shem package folder (this file runs from dist/test/properties). */
@@ -172,7 +173,7 @@ const regressions: ReadonlyArray<Desc> = [
 
 /** Write the cases as TypeScript, compile them once, and read back each case's verdicts. */
 const compile = (cases: ReadonlyArray<Desc>): { readonly verdicts: ReadonlyArray<Verdicts>; readonly ms: number } => {
-  const dir = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), mkdtempSync(join(process.env.SHEM_PROPERTY_SCRATCH, "types-"))) : mkdtempSync(join(tmpdir(), "shem-props-"))
+  const dir = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), tempDir(join(process.env.SHEM_PROPERTY_SCRATCH, "types-"))) : tempDir(join(tmpdir(), "shem-props-"))
   const lines: Array<string> = [
     `import { Schema } from "effect"`,
     `import type { TakesAny, Voidish } from ${JSON.stringify(join(shem, "dist/src/shem/internal/actor.js"))}`,

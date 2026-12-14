@@ -2,11 +2,12 @@
 // between two functions, installed with the implementation, so every caller goes through them, a turn's request
 // included. Checked on memory and on SQLite (restarted while a call is held).
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Cause, Effect, Exit, Fiber, Layer, Schema, Scope, Option } from "effect"
 import { Actor, Fn, Invocation, ShemProvider, Call, Method } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 const log: Array<string> = []
@@ -188,7 +189,7 @@ const onProvider = (where: string, platform: () => Layer.Layer<ShemProvider.Shem
   ok(`X8 ${where}: interceptAll's before and after see every message; another method's message interrupts; client-side agrees`)
 })
 
-const dir = mkdtempSync(join(tmpdir(), "shem-xserver-"))
+const dir = tempDir(join(tmpdir(), "shem-xserver-"))
 let n = 0
 Effect.runPromise(Effect.gen(function* () {
   yield* onProvider("memory", () => ShemProvider.memory, false)

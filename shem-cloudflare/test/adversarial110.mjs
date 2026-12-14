@@ -1,11 +1,12 @@
 // Adversarial regressions for the Cloudflare provider, pass 110, on Miniflare (as test/adversarial108.mjs). Each check
 // fails before its fix. Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ADV110-CF1 (pass 109's intermittent test/properties-refusals.mjs failure, made deterministic): an alarm the storage
 // refused while a numbered send waited for its retry was never set again. A triggered request whose receiver's turn
@@ -71,7 +72,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv110-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv110-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

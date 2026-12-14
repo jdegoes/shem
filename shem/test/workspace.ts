@@ -3,7 +3,6 @@
 // directly and as Effect AI tools; Shem functions as an Effect AI toolkit.
 // The expected type errors at the end must fail for the reasons given.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
@@ -12,6 +11,7 @@ import { Actor, Fn, Harness, Http, Model, ShemProvider, Workspace } from "../src
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceRemote from "../src/shem/WorkspaceRemote.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -59,7 +59,7 @@ const program = Effect.gen(function* () {
 })
 
 // W4. The local-directory adapter: real files and a real shell, durable across a restart.
-const root = mkdtempSync(join(tmpdir(), "shem-ws-"))
+const root = tempDir(join(tmpdir(), "shem-ws-"))
 const db = join(root, "shem.db")
 const boot = ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceLocal.layer(join(root, "workspaces"))),
   Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(db)))

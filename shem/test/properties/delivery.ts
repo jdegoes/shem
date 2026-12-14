@@ -46,13 +46,14 @@
  * `SHEM_ORDERING_CASE=<case JSON>` runs one case.
  */
 import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Http, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, inContext, markFailed, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- the actors (plain, so the providers' files copy them)
 
@@ -266,7 +267,7 @@ const parsed = (served: ReadonlyArray<string>): Run["report"] => {
 const onProvider = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* (): Generator<any, Run, any> {
   const rid = `o${++runCount}-${Date.now()}`
   const sqlite = c.where.startsWith("SQLite"), http = c.where.startsWith("Http")
-  const dir = sqlite ? mkdtempSync(join(scratch, "shem-ordering-")) : undefined
+  const dir = sqlite ? tempDir(join(scratch, "shem-ordering-")) : undefined
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => sqlite ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir!, "shem.db")))) as never : ShemProvider.memory
   const server = () => (ShemProvider.host as any)(recv, send).pipe(Layer.provideMerge(platform())) as Layer.Layer<never>
   // (the network's jitter, from a stream of the seed and the case: a failing case replays)
@@ -464,7 +465,7 @@ const dying = (inner: StoreSvc, point: RestartPoint | undefined, sender: string,
 const withRestartPoint = <X>(storeKind: "SQLite" | "memory-durable", point: RestartPoint | undefined, sender: string, receiver: string,
   impls: ReadonlyArray<unknown>, start: (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => Effect.Effect<void, unknown>,
   read: (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => Effect.Effect<X, unknown>, done: (x: X) => boolean): Effect.Effect<{ readonly x: X; readonly died: number; readonly unreached?: string }> => quiet(Effect.gen(function* () {
-  const dir = storeKind === "SQLite" ? mkdtempSync(join(scratch, "shem-ordering-rp-")) : undefined
+  const dir = storeKind === "SQLite" ? tempDir(join(scratch, "shem-ordering-rp-")) : undefined
   const innerScope = yield* Scope.make()
   const inner = dir ? (yield* Effect.provide(Effect.service(ShemProvider.Store), yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")), innerScope))) as StoreSvc : mapStore()
   let died = 0

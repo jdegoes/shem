@@ -114,8 +114,16 @@ delivers it to the runner that holds the actor's shard.
 `host` builds three Layers, also exported for composing by hand:
 
 - `runner(options)`: Effect Cluster's socket runner (`NodeClusterSocket`,
-  with `SqlMessageStorage` and `SqlRunnerStorage` on `SqliteClient`) and
-  Shem's `Store` (`sqliteStore`) in the same file. `shardingDefaults`
+  with `SqlMessageStorage` and `SqlRunnerStorage` on `sqliteClient`) and
+  Shem's `Store` (`sqliteStore`) in the same file. Both, and the
+  collector, use one connection to the file per process, however many
+  runners the process has. `node:sqlite` waits for a busy database
+  synchronously, and a SQL transaction holds the write lock across fiber
+  yields. So a second connection in the process that wrote while such a
+  transaction was suspended stopped the thread until its 5 s busy timeout,
+  then failed "database is locked". A `Store` write made while a
+  transaction is open is made in it, and made again if it rolls back.
+  `shardingDefaults`
   makes the cluster notice a runner gone within seconds; pass `sharding`
   to change any setting but the runner's addresses, which `runner` gives.
   The message storage keeps a message once processed (its id is how one
@@ -170,13 +178,14 @@ Pinned exactly, at the release Shem is built on:
 | --- | --- | --- |
 | `effect` | 4.1.2 | Effect Cluster (`effect/cluster`), RPC, SQL |
 | `@effect/platform-node` | 4.1.2 | `NodeClusterSocket`, `NodeRuntime` |
-| `@effect/sql-sqlite-node` | 4.1.2 | `SqliteClient` over `node:sqlite` |
 
-Effect's Node and SQLite packages are released in lockstep with `effect`
-(each 4.1.x asks for `effect ^4.1.x`), so 4.1.2 is the one that matches
-Shem's `effect` 4.1.2 without a second copy of Effect; 4.2.0 is out but
-asks for `effect ^4.2.0`. `@effect/sql-sqlite-node` uses Node's built-in
-`node:sqlite` (no native module to build; tested on Node 26). npm also
+Effect's Node package is released in lockstep with `effect` (each 4.1.x
+asks for `effect ^4.1.x`), so 4.1.2 is the one that matches Shem's
+`effect` 4.1.2 without a second copy of Effect; 4.2.0 is out but asks for
+`effect ^4.2.0`. The SQL client is Effect SQL's (`effect/sql`) on Node's
+built-in `node:sqlite` (`sqliteClient`; no native module to build;
+tested on Node 26), not `@effect/sql-sqlite-node`, whose client opens a
+connection of its own. npm also
 installs `@effect/platform-node`'s optional peer `redis`, which nothing
 here uses.
 
@@ -188,10 +197,15 @@ npm run properties        # the property suites
 npm run e2e               # three runner processes, failover, a restart
 ```
 
-`npm test` and `npm run properties` run their files through
-`test/run.mjs`, which fails a file that prints nothing past its deadline
-(Shem's `test/run-file.mjs`): a hang fails the suite, and the file is
-killed with every process it started.
+`npm test` and `npm run properties` run their files side by side
+through `test/run.mjs` and Shem's `test/run-file.mjs` (see
+`code/README.md`), checked against `test/manifest.json`. `npm test`
+first reinstalls `../shem` (`npm run reinstall`, which fails while core
+is being built). A file that prints nothing past its deadline is hung:
+the suite fails, and the file is killed with every process it started.
+Each file that listens takes its ports from the block the runner gave
+it (`test/ports.ts`, `SHEM_TEST_PORTS`); a busy port fails the file.
+Each deletes the temporary folders it makes (`test/temp.ts`).
 
 `npm test` runs the Effect Cluster checks that ran in Shem's core suite
 before the provider moved here, under the same names (`test/providers.ts`,

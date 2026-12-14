@@ -8,10 +8,11 @@
  * exits non-zero. ADV123-2: the same for a call triggered at a time (`triggerAt(at)`), which Cluster answered before saving it.
  */
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Invocation, ShemProvider } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void>) => body().then(
@@ -35,7 +36,7 @@ const counter = Actor.implement(Counter)({
 
 /** Two providers over one SQLite store, one after the other: `first` on the first, which then stops; `then` on the next. */
 const twice = <A, B>(first: Effect.Effect<A, unknown, any>, then: (a: A) => Effect.Effect<B, unknown, any>) => Effect.runPromise(Effect.gen(function* () {
-  const dir = mkdtempSync(join(tmpdir(), "shem-adv123-"))
+  const dir = tempDir(join(tmpdir(), "shem-adv123-"))
   const storeScope = yield* Scope.make()
   const store = yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")), storeScope)
   const env = ShemProvider.host(note, poker, counter).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeedContext(store)))

@@ -15,11 +15,12 @@
 // Each property prints `ok - <name>` or `not ok - <name>` with its first (shrunk) counterexample; a known cause's
 // check is marked `# TODO` and does not fail the file. Environment: SHEM_PROPERTY_RUNS (cases per property),
 // SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG.
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ---------------------------------------------------------------- the actors (stringified into the Worker's source)
 
@@ -84,7 +85,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Timer, LONG, digest) => {
   return { impls: [make("lmbig"), make(LONG), leaf] }
 }
 
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-limits-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-limits-"))
 const workerFor = async (variant) => {
   const out = join(dir, `worker-${variant}.mjs`)
   await build({

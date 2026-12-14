@@ -9,11 +9,13 @@
 //
 // The checks run at once. Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const worker = `
 import { Effect, Layer, Schema } from "effect"
@@ -23,10 +25,10 @@ import { host } from "./shem-cloudflare.js"
 // (element 1 after \`first\` ms, element 2 \`gap\` ms later, then its end)
 const Two = Fn.define("tworc", { argument: { id: Schema.String, first: Schema.Number, gap: Schema.Number }, emits: Schema.Number, result: Schema.String })
 const two = Fn.implement(Two)(({ id, first, gap }) => Ch.suspend(() => {
-  const run = { id, done: false }
+  const run = { id, done: false, yielded: 0 }
   ;(globalThis.__runsRs ??= []).push(run)
   return Ch.fromAsyncIterable((async function* () {
-    await new Promise((r) => setTimeout(r, first)); yield 1
+    await new Promise((r) => setTimeout(r, first)); run.yielded = 1; yield 1
     await new Promise((r) => setTimeout(r, gap)); yield 2
     run.done = true
     return "slept"
@@ -66,7 +68,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-rs-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-rs-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: worker, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
@@ -101,14 +103,25 @@ try {
   console.error = () => {}
   const checks = [
     ["RS-CF1 the audit's probe: evicted after element 1, the call run again by the alarm while its caller is away: the caller hears element 1, then interruption, never the other run's end without element 2", async () => {
-      const got = await cutOff("probe", { first: 0, gap: 800 }, 300, 15000)
+      // (evicted once the run has yielded element 1, with element 2 4 s later: a fixed 300 ms wait, with element 2 at
+      // 800 ms, was outrun on a loaded machine, element 2 and the end coming before the eviction)
+      const answer = post("/fn/tworc", JSON.stringify({ id: "probe", first: 0, gap: 4000 }), 120000)
+      for (const until = Date.now() + 10000; !((await runs("probe"))[0]?.yielded >= 1);) {
+        assert.ok(Date.now() < until, "the run yielded no element in 10 s"); await sleep(20)
+      }
+      await sleep(100)
+      assert.equal((await post("/refuse/probe/15000")).text, "refused")
+      assert.equal((await post("/evictfn/probe")).text, "evicted")
+      const got = await answer
       assert.deepEqual(got, { status: 200, text: '{"element":1}\n{"interrupted":true}\n' })
-      assert.deepEqual((await runs("probe")).map((r) => r.done), [false, true], "the call did not go on to its end")
+      let done = []
+      for (const until = Date.now() + 20000; !isDeepStrictEqual(done, [false, true]) && Date.now() < until; await sleep(50)) done = (await runs("probe")).map((r) => r.done)
+      assert.deepEqual(done, [false, true], "the call did not go on to its end")
     }],
     ["RS-CF2 evicted before its first element, reconnecting while the call runs again: the caller is given that run's elements so far, then the rest, each once, then its end", async () => {
-      // (run again from the alarm about 10 s in, its element 1 at 10.3 s and element 2 at 18.3 s; the caller reconnects
-      // at about 16.4 s, between them)
-      const got = await cutOff("midrun", { first: 300, gap: 8000 }, 100, 12000)
+      // (run again from the alarm about 10 s in, its element 1 at 12 s and element 2 at 20 s; the caller reconnects at
+      // about 16.4 s, between them; element 1 at 2 s, not 300 ms, so that a loaded machine still evicts before it)
+      const got = await cutOff("midrun", { first: 2000, gap: 8000 }, 100, 12000)
       assert.deepEqual(got, { status: 200, text: '{"element":1}\n{"element":2}\n{"result":"slept"}\n' })
       assert.deepEqual((await runs("midrun")).map((r) => r.done), [false, true])
     }],

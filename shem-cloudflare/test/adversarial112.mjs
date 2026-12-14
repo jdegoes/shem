@@ -1,11 +1,12 @@
 // Adversarial regressions for the Cloudflare provider, pass 112, on Miniflare (as test/adversarial103.mjs). Each check
 // fails before its fix. Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ADV112-CF1: a function call runs in its caller's object, and the elements the caller sends it (`send`) went only to
 // the running call's memory. An eviction loses the call, and a restored object re-runs it from the start (at least
@@ -70,7 +71,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv112-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv112-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

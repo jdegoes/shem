@@ -4,12 +4,13 @@
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Actor, Http, ShemProvider, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "60 seconds") => Effect.gen(function* () {
@@ -18,7 +19,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 const quiet = Logger.layer([])
-const root = mkdtempSync(join(tmpdir(), "shem-adv104-"))
+const root = tempDir(join(tmpdir(), "shem-adv104-"))
 const localEnv = (name: string) => ShemProvider.host(Workspace.sandboxed).pipe(
   Layer.provide(WorkspaceLocal.layer(join(root, name))), Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))
 /** Whether the filesystem itself holds a file at `full` (its directories made first), tried in a scratch directory. */
@@ -66,7 +67,7 @@ const adv1 = Effect.gen(function* () {
 // the refusal is right and the check passes.
 const adv2 = Effect.gen(function* () {
   const name = "中".repeat(86)
-  const scratch = mkdtempSync(join(tmpdir(), "shem-adv104-fs-"))
+  const scratch = tempDir(join(tmpdir(), "shem-adv104-fs-"))
   const fsHolds = holds(join(scratch, name))
   rmSync(scratch, { recursive: true, force: true })
   const ws = yield* Actor.create(Workspace.Workspace)({ name: "adv104-cjk" })
@@ -155,7 +156,7 @@ const adv5 = Effect.gen(function* () {
   const long = `new/deep/${"L".repeat(300)}`
   const up = yield* Effect.exit(ws.upload({ files: { "keep.txt": "new", "fresh.txt": "x", [long]: "x" } }))
   const w = yield* Effect.exit(ws.write({ path: `other/${long}`, content: "x" }))
-  const scratch = mkdtempSync(join(tmpdir(), "shem-adv104-fs-"))
+  const scratch = tempDir(join(tmpdir(), "shem-adv104-fs-"))
   const fsHolds = holds(join(scratch, "L".repeat(300)))
   rmSync(scratch, { recursive: true, force: true })
   if (fsHolds) return   // (a filesystem that holds such a name: nothing to undo)

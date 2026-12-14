@@ -2,11 +2,11 @@
 // (as test/adversarial79.mjs). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open, test/send.mjs; what an object has stored, by long poll, test/store-peek.mjs)
 import { send } from "./send.mjs"
 import { settle, until } from "./store-peek.mjs"
@@ -61,7 +61,7 @@ class Holding extends hosted.ShemActor {
 export const ShemActor = peekable(Holding)
 export default withStorePeek(hosted.worker)
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv80-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv80-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
@@ -86,7 +86,7 @@ const post = async (mf, path, ms = 5000) => {
 }
 
 await check("ADV80-CF1 a restored object woken only by a numbered wire it already applied sends its stored outbox", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv80-store-"))
+  const dir = tempDir(join(tmpdir(), "shem-cf-adv80-store-"))
   const key = encodeURIComponent("arg:")
   const name = "bumper80cf/arg:"
   // a numbered wire from the tally's outbox (a one-turn peek, answered to no one), as a restored tally sends it again

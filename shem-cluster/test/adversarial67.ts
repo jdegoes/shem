@@ -5,7 +5,7 @@
  * process, on a SQLite file in a temporary directory.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,6 +14,8 @@ import * as Ch from "effect/Channel"
 import { TestRunner } from "effect/cluster"
 import { Actor, Http, Invocation, ShemProvider, Method } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "90 seconds") => Effect.gen(function* () {
@@ -21,9 +23,9 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-adv67-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-adv67-"))
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
-const base = 20000 + Math.floor(Math.random() * 20000)
+const base = await portBlock(20)
 
 /** A raw request: its status line and body, or what happened instead. */
 const raw = (port: number, text: string) => Effect.promise(() => new Promise<string>((resolve) => {

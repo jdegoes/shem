@@ -19,13 +19,14 @@
  */
 import { Cause, Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Fn, Invocation, ShemProvider, Timer, Call, Method } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const DIRECTIONS = ["callee emits to an actor caller", "caller sends its actor request", "actor emits to a submitted invocation", "caller sends its function request"] as const
 const RELOADS = ["restart", "refused turn"] as const
@@ -115,7 +116,7 @@ const quiet = <X, Er>(body: Effect.Effect<X, Er>): Effect.Effect<X, Er> => Effec
 })
 
 const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend(() => {
-  const dir = cs.where === "SQLite" ? mkdtempSync(join(scratch, "shem-counts-")) : undefined
+  const dir = cs.where === "SQLite" ? tempDir(join(scratch, "shem-counts-")) : undefined
   return quiet(Effect.scoped(Effect.gen(function* () {
     const m = new Map<string, string>()
     let records: string | undefined

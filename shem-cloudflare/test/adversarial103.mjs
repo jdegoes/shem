@@ -2,11 +2,12 @@
 // is a bug a new property suite found (test/properties-crashes.mjs), and fails before its fix. Each prints
 // `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ADV103-CF1: a numbered send (an actor's outbox, `deliver`'s `out:` entries) goes by fetch to its receiver, which
 // applies it and commits its snapshot with the sender's `from:` mark. If the receiver is evicted while applying it (its
@@ -77,7 +78,7 @@ export class ShemActor extends hosted.ShemActor {
 }
 export default hosted.worker
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv103-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv103-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

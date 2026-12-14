@@ -27,11 +27,12 @@
  */
 import { Effect, Exit, Layer, Cause } from "effect"
 import { spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Coverage, combinations, dimension } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = process.env.SHEM_SOURCE ?? resolve(here, "../../..")
@@ -103,8 +104,8 @@ const toProgram = (c: Case, i: number): Program => {
 }
 
 const scratch = () => process.env.SHEM_PROPERTY_SCRATCH
-  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), mkdtempSync(join(process.env.SHEM_PROPERTY_SCRATCH, "types-tools-")))
-  : mkdtempSync(join(tmpdir(), "shem-types-tools-"))
+  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), tempDir(join(process.env.SHEM_PROPERTY_SCRATCH, "types-tools-")))
+  : tempDir(join(tmpdir(), "shem-types-tools-"))
 /** Compile the programs in one file: each program's errors (as `types-slots.ts` does). */
 const compile = (dir: string, programs: ReadonlyArray<Program>): Promise<{ readonly errors: ReadonlyArray<ReadonlyArray<string>>; readonly modules: Record<string, any> }> => {
   const lines = [...preamble]

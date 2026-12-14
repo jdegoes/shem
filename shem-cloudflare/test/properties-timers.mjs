@@ -13,11 +13,12 @@
 // Each property prints `ok - <name>` or `not ok - <name>` with its first (shrunk) counterexample; a known cause's
 // check is marked `# TODO` and does not fail the file. Environment: SHEM_PROPERTY_RUNS (cases per property),
 // SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG.
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
 import { send } from "./send.mjs"
 
@@ -123,7 +124,7 @@ const makeDefinitions = (Schema, Actor, Call, Method, Timer, Exit, Option, LAST,
   const starter = Actor.implement(Starter)({ calls: { go: Call.one(T.methods.go) }, methods: { kick: ({ argument, trigger }) => [trigger.go(argument, Actor.idFor(T)())] } })
   return { tmrs, starter }
 }
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-timers-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-timers-"))
 const workerOut = join(dir, "worker.mjs")
 await build({
   stdin: { contents: `import { Schema, Exit, Option } from "effect"
@@ -295,7 +296,7 @@ const stats = { cases: 0, timers: 0, special: 0, ties: 0, cancels: 0, slow: 0, r
 let caseNo = 0
 /** One case on a fresh Miniflare (its storage persisted in a folder of its own, so a restart keeps it). */
 const onWorker = async (c) => {
-  const persist = mkdtempSync(join(dir, "persist-"))
+  const persist = tempDir(join(dir, "persist-"))
   let mf = make(persist)
   const key = encodeURIComponent(`arg:`)
   const actor = `tmrs`

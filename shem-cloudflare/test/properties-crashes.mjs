@@ -17,11 +17,12 @@
 // Each property prints `ok - <name>` or `not ok - <name>` with its first (shrunk) counterexample; a known cause's
 // check is marked `# TODO` and does not fail the file. Environment: SHEM_PROPERTY_RUNS (cases per property),
 // SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, SHEM_CRASHES_CASE=<JSON> (one case).
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
 import { send } from "./send.mjs"
 
@@ -219,7 +220,7 @@ const counted = (storage, state, name, calls) => new Proxy(storage, { get: (t, k
   return v.bind(t)
 } })
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-crashes-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-crashes-"))
 const workerOut = join(dir, "worker.mjs")
 const workerSource = [
   `import { Cause, Effect, Exit, Layer, Option, Schema } from "effect"`,

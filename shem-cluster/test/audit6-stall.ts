@@ -27,7 +27,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
-import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
+import { openSync, readFileSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -36,15 +36,17 @@ import { Context, Effect, Exit, Layer, Scope } from "effect"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { gate, gates, log as ran, work } from "./audit6-app.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 /** The hold of the killed case (the provider's own is 15 minutes). */
 const HOLD = 4_000
 /** How long a poll waits for news at the record here (the provider's own is 10 s). */
 const POLL_WAIT = 500
 let failed = false
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-audit6-stall-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-audit6-stall-"))
 const sqlite = join(dir, "a6.db")
-const base = 20000 + Math.floor(Math.random() * 20000)
+const base = await portBlock(20)
 const children: Array<ChildProcess> = []
 process.on("exit", () => { for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL") })
 const logOf = (tag: string) => join(dir, `caller-${tag}.log`)

@@ -61,7 +61,7 @@ import { Arbitrary, Effect, Equal, Exit, Layer, Schema, SchemaTransformation, St
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpTest from "effect/ai/McpTest"
 import * as Ch from "effect/Channel"
-import { mkdirSync, mkdtempSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -70,6 +70,7 @@ import { checkJson, fromJson, JsonRoundTripError, toJson } from "../../src/shem/
 import { takesNothingOf, wrapsValue } from "../../src/shem/internal/tools.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, int, oneOf, property, runs, seed, show } from "./common.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- the grammar
 
@@ -500,7 +501,7 @@ const runPaths = (s: Schema.Top, v: unknown): Effect.Effect<Record<string, Seen>
   }))
 
   // SQLite: the state, read back after a restart
-  const file = join(mkdtempSync(join(scratch, "shem-json-grammar-")), "shem.db")
+  const file = join(tempDir(join(scratch, "shem-json-grammar-")), "shem.db")
   const env = () => ShemProvider.host(impl as never).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(file))) as Layer.Layer<never>
   yield* path("SQLite method call", Effect.provide((Actor.client(D)() as any).put(v), env()))
   yield* path("SQLite state after a restart", Effect.provide((Actor.client(D)() as any).get(), env()))

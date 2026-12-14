@@ -4,11 +4,12 @@
 // one request interrupted, a call to a busy slot or key replacing the request there (now documented), and receiving
 // requests across actors (elements sent, an interrupt, a fan-out, elements sent after a timer). Each prints
 // `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Effect, Schema, Exit } from "effect"
@@ -184,7 +185,7 @@ const hosted = host({ actors: [mo, hold, b2, rcv, snd], functions: f1 })
 export class ShemActor extends hosted.ShemActor {}
 export default { fetch: (request, env) => hosted.worker.fetch(request, env) }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv121-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv121-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

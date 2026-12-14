@@ -5,10 +5,10 @@
   "type": "module",
   "description": "The Cloudflare provider for Shem: actors as Durable Objects, tested on Miniflare.",
   "scripts": {
-    "build": "esbuild src/worker.ts --bundle --format=esm --platform=neutral --main-fields=module,main --target=es2022 --outfile=dist/worker.mjs --external:cloudflare:*",
-    "test": "npm run typecheck && npm run build && node test/run.mjs test",
-    "properties": "npm run typecheck && npm run build && node test/run.mjs properties",
-    "pretest": "rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent",
+    "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent'",
+    "build": "node ../shem/test/lock.mjs hold build -- 'esbuild src/worker.ts --bundle --format=esm --platform=neutral --main-fields=module,main --target=es2022 --outfile=dist/worker.mjs --external:cloudflare:*'",
+    "test": "node ../shem/test/lock.mjs hold test -- 'npm run reinstall && npm run typecheck && npm run build && node test/run.mjs test'",
+    "properties": "node ../shem/test/lock.mjs hold test -- 'npm run typecheck && npm run build && node test/run.mjs properties'",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

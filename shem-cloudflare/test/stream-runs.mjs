@@ -13,11 +13,12 @@
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Schema } from "effect"
@@ -111,7 +112,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-sr-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-sr-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: process.env.SHEM_CF_SRC ?? new URL("../src", import.meta.url).pathname, loader: "ts" },
@@ -170,10 +171,16 @@ try {
     }],
     ["SR-CF3 a caller that heard an element of a run lost to an eviction, reconnecting to the call run again: it hears interruption, and the later run stops at once, its call forgotten; evicted again, no further run begins", async () => {
       const answer = post("/fn/manysr", JSON.stringify({ id: "torn", count: 3000, size: 10 }), 60000)
-      await sleep(400)
+      // (evicted once the run has yielded, not after a fixed 400 ms: on a loaded machine the call had not reached its
+      // object by then, the eviction found nothing to cut, and the run went on to its end)
+      const until = Date.now() + 10_000
+      while (!((await runs("torn"))[0]?.yielded >= 1)) {
+        if (Date.now() > until) throw new Error(`the run never yielded: ${JSON.stringify(await runs("torn"))}`)
+        await sleep(10)
+      }
       assert.equal((await post("/evictfn/torn")).text, "evicted")
       const got = await answer
-      assert.match(got.text, /\{"interrupted":true\}\n$/)
+      assert.match(got.text, /\{"interrupted":true\}\n$/, `the caller did not hear interruption: ${got.status}, ${got.text.split("\n").length - 1} lines, ending ${JSON.stringify(got.text.slice(-120))}`)
       await sleep(500)
       const seen = await runs("torn")
       assert.equal(seen.length, 2, JSON.stringify(seen))

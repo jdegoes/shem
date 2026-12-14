@@ -9,11 +9,11 @@
  * `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Actor, Call, Fn, Http, Idempotency, Method, ShemProvider } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, any>) => Effect.gen(function* () {
@@ -81,7 +81,8 @@ const t1 = Effect.scoped(Effect.gen(function* () {
   yield* Effect.provide(Idempotency.withIdempotencyKey(Actor.client(Clerk)({ id: "a" }).note.triggerAt(new Date(due), { n: 1 }), "t25-key"), c.layer)
   c.gone()
   yield* Effect.sleep(100)
-  assert.equal(runs.length, 0, "the control: it is not due yet")
+  // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
+  if (Date.now() < due) assert.equal(runs.length, 0, "the control: it is not due yet")
   yield* Effect.sleep(700)
   assert.deepEqual(runs.map(({ n, key }) => ({ n, key })), [{ n: 1, key: want }], `the server did not run it once with its key: ${JSON.stringify(runs)}`)
   assert.ok(runs[0]!.at >= due - 5, `it ran before its time: ${runs[0]!.at - due} ms`)
@@ -90,7 +91,7 @@ const t1 = Effect.scoped(Effect.gen(function* () {
 // Kept in the server's store: the server restarted over SQLite before its time runs it after (once).
 const t2 = Effect.gen(function* () {
   runs.length = 0
-  const store = ShemProvider.sqliteStore(join(mkdtempSync(join(tmpdir(), "shem-t25-")), "shem.db"))
+  const store = ShemProvider.sqliteStore(join(tempDir(join(tmpdir(), "shem-t25-")), "shem.db"))
   let current: Http.Handler | undefined
   const c = caller(() => current!)
   const want = yield* Effect.scoped(Effect.gen(function* () {

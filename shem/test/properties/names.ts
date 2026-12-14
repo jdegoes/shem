@@ -18,13 +18,14 @@
  */
 import { Arbitrary, Effect, Exit, Layer, Schema, Stream } from "effect"
 import * as Ch from "effect/Channel"
-import { mkdirSync, mkdtempSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Fn, Harness, Http, Model, ShemProvider, TestRuntime, Workspace, Call, Mode } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, oneOf, property, runs, show } from "./common.js"
 import { Coverage, diagonal, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- the cases
 
@@ -128,7 +129,7 @@ const onMemory = (c: Case, p: Program) => Effect.gen(function* () {
 }).pipe(Effect.provide(ShemProvider.host(p.impl as never, Workspace.files).pipe(Layer.provide(p.fLayer), Layer.provideMerge(ShemProvider.memory)) as Layer.Layer<never>))
 
 const onSqlite = (c: Case, p: Program) => Effect.gen(function* () {
-  const file = join(mkdtempSync(join(scratch, "shem-names-")), "shem.db")
+  const file = join(tempDir(join(scratch, "shem-names-")), "shem.db")
   const env = () => ShemProvider.host(p.impl as never, Workspace.files).pipe(Layer.provide(p.fLayer), Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(file))) as Layer.Layer<never>
   const r = yield* Effect.provide(calls(c, p), env())
   // after a restart: the log, and the file, read back from the store

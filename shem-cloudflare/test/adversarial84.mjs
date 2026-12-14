@@ -2,11 +2,11 @@
 // (as test/adversarial83.mjs). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
 import { send } from "./send.mjs"
 import { settle, until } from "./store-peek.mjs"
@@ -54,7 +54,7 @@ const hosted = host({ actors: [many, tally, start] })
 export const ShemActor = peekable(hosted.ShemActor)
 export default withStorePeek(hosted.worker)
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv84-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv84-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
@@ -84,7 +84,7 @@ await check("ADV84-CF1 an alarm run again after being cut off mid-send sends the
   // (cut off while the alarm delivers them: once it has made the first, and a quarter; watched, not at fixed times,
   // which a loaded machine reached before the turn setting the 2000 timers was even stored)
   for (const made of [1, N / 4]) {
-    const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv84-store-"))
+    const dir = tempDir(join(tmpdir(), "shem-cf-adv84-store-"))
     const first = make(dir)
     assert.equal(await post(first, `/start84/${key}/kick`, JSON.stringify({ n: N, t: 1500 }), 60000), "200 null")
     // (the kick's trigger gone from start84's outbox, so nothing but many84's alarm sends many84 anything after the cut)

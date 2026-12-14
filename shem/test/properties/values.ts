@@ -14,7 +14,7 @@
  */
 import { Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Http, Invocation, Method, Mode, ShemProvider } from "../../src/shem/index.js"
@@ -24,6 +24,7 @@ import { fail, finish, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, rng, seedOf, shapePass } from "./shapes.js"
 import type { Position, Probe, Shape } from "./values-model.js"
 import { agrees, makeValueActors, POSITIONS, probe, shapeOf, SHAPES } from "./values-model.js"
+import { tempDir } from "../temp.js"
 
 const PATHS = ["memory", "SQLite rebuilt", "Http"] as const
 type Path = (typeof PATHS)[number]
@@ -53,7 +54,7 @@ const check = (shape: Shape, position: Position, path: Path): Effect.Effect<Fail
   for (const value of [...values, ...(refused ?? [])]) {
     const mustRefuse = (refused ?? []).includes(value)
     const other = values.find((x) => !eq(x, value)) ?? value
-    const dir = path === "SQLite rebuilt" ? mkdtempSync(join(scratch, "shem-values-")) : undefined
+    const dir = path === "SQLite rebuilt" ? tempDir(join(scratch, "shem-values-")) : undefined
     const scope = yield* Scope.make()
     const server = (ShemProvider.host as any)(defs.v, defs.rel).pipe(Layer.provideMerge(dir ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db")))) : ShemProvider.memory)) as Layer.Layer<never>
     let ctx = yield* Layer.buildWithScope(server, scope)

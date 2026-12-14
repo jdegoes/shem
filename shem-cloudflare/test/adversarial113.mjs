@@ -1,11 +1,12 @@
 // Adversarial regressions for the Cloudflare provider, pass 113, on Miniflare (as test/adversarial112.mjs). Each check
 // fails before its fix. Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ADV113-CF1 (noted under decision 297, not a bug: function calls are at least once): a write the storage refused
 // sends the actor back to what is stored, and the next wire restores it; `load` then ran again every function call the
@@ -68,7 +69,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv113-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv113-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
@@ -95,7 +96,14 @@ try {
   console.error = () => {}
   await check("ADV113-CF1 a turn the storage refused does not run again a function call still running in its object", async () => {
     const going = post(`/front113cf/${encodeURIComponent("arg:")}/go`, "", 20000)
-    await new Promise((r) => setTimeout(r, 250))
+    // (armed once the function call runs, not after a fixed 250 ms: on a loaded machine the adder's first turn, which
+    // takes the call, came after it, and a refused write of that turn drops its wire, so the front heard
+    // interruption, as documented; the turn refused must be a later one, the call still running)
+    const until = Date.now() + 10_000
+    while (!/"runs":[1-9]/.test(await post("/runs", ""))) {
+      if (Date.now() > until) throw new Error(`the function call never began: ${await post("/runs", "")}`)
+      await new Promise((r) => setTimeout(r, 10))
+    }
     await post("/arm", "")
     const poked = await post(`/adder113cf/${encodeURIComponent("arg:")}/poke`, "")
     const poked2 = await post(`/adder113cf/${encodeURIComponent("arg:")}/poke`, "")

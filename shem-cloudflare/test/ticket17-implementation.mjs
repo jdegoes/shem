@@ -10,16 +10,17 @@
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as Ch from "effect/Channel"
 import * as Shem from "shem"
+import { tempDir } from "./temp.mjs"
 
 // the program: the same on Cloudflare and on memory (each given `Effect`, `Exit`, `Layer`, `Schema`, `Ch` and Shem's
 // modules)
@@ -131,7 +132,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-t17-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-t17-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

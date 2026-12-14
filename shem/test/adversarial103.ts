@@ -5,13 +5,14 @@
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Http, ShemProvider, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "60 seconds") => Effect.gen(function* () {
@@ -78,7 +79,7 @@ const adv2 = Effect.scoped(Effect.gen(function* () {
 // a segment over 255 bytes (ENAMETOOLONG on WorkspaceLocal) or a NUL (WorkspaceMemory). The writes run in order, so the
 // files before such a name are written, then the upload is refused (the workspace property, `upload-partial`). A
 // refused write of such a name leaves the directories made for it (`refused-leaves-dirs`).
-const root = mkdtempSync(join(tmpdir(), "shem-adv103-"))
+const root = tempDir(join(tmpdir(), "shem-adv103-"))
 const wsEnv = (adapter: "local" | "memory") => ShemProvider.host(Workspace.sandboxed).pipe(
   Layer.provide(adapter === "local" ? WorkspaceLocal.layer(join(root, "local")) : WorkspaceMemory.layer), Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))
 const adv3 = Effect.gen(function* () {

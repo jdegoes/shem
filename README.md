@@ -47,12 +47,41 @@ for p in shem shem-cluster shem-cloudflare shem-golem; do
 done
 ```
 
-The core, Cluster and Cloudflare suites run each test file through
-`shem/test/run-file.mjs`, so a hang fails the suite instead of waiting
-for ever. A file that prints nothing for longer than its deadline is
-hung: a few times the longest it was measured silent, or 2 minutes. The
-runner prints the file, its last lines and what keeps it alive, kills it
-and every process it started, and fails the suite.
+The core, Cluster and Cloudflare suites run their test files side by
+side through one runner, `shem/test/run-file.mjs`:
+
+- **A CPU budget.** `SHEM_TEST_WIDTH` cores (default seven eighths of
+  the machine's, 28 on 32). Each file weighs its measured CPU time over
+  its wall time, so files that mostly wait on timers overlap freely.
+  Files start longest first. `SHEM_TEST_WIDTH=1` runs them one at a time
+  in the suite's order, printing each as it runs.
+- **A manifest per package** (`test/manifest.json`). It lists every file
+  of each suite with the number of `ok` lines it must print (so a file
+  that runs nothing fails), its hang deadline, and its measured wall
+  time, CPU time and kind. `SHEM_TEST_MEASURE=1` rewrites the measured
+  figures.
+- **Resources of its own for each file.** Its own `TMPDIR` and
+  `SHEM_PROPERTY_SCRATCH`, which must be empty when it ends (each file
+  deletes what it makes, through `test/temp`). Its own block of 20 ports
+  in 20000 to 40000 (`SHEM_TEST_PORTS`), claimed across every runner on
+  the machine; a busy port there fails the file. Miniflare fetches
+  nothing (`CLOUDFLARE_CF_FETCH_ENABLED=false`).
+- **Every failure reported.** Every file runs, and each one's output is
+  printed whole when it ends. A file that fails, hangs, prints the wrong
+  number of `ok` lines or leaves files behind is listed at the end.
+- **Hangs fail.** A file that prints nothing for longer than its
+  deadline (about three times its longest silence measured alone, then
+  1.7 times that for a loaded machine) is hung. The runner prints its
+  last lines and what keeps it alive, then kills its process group and
+  only that; ^C kills every file's.
+- **A lock per package** (`shem/test/lock.mjs`). While a package's
+  suite, build or reinstall is going, another fails at once, saying
+  which process holds it. Cluster's and Cloudflare's reinstall of
+  `../shem` fails while core is being built, and core's build fails
+  while they copy it. Build core first.
+
+`SHEM_TEST_COPIES=2` runs every file beside a copy of itself, to check
+that files share nothing.
 
 The property suites draw every random choice from the property seed
 (`SHEM_PROPERTY_SEED`) and the case, the network's delays, lost

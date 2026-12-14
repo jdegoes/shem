@@ -14,7 +14,7 @@
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { request as httpRequest } from "node:http"
 import type { IncomingMessage } from "node:http"
 import { tmpdir } from "node:os"
@@ -22,6 +22,8 @@ import { join } from "node:path"
 import { Context, Effect, Exit, Layer, Schema } from "effect"
 import { Actor, Call, Method, ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -52,8 +54,8 @@ const tap = Actor.implement(Tap)({
   }
 })
 
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-hbh-"))
-const base = 20000 + Math.floor(Math.random() * 20000)
+const dir = tempDir(join(tmpdir(), "shem-cluster-hbh-"))
+const base = await portBlock(20)
 const FIRST = 40, SIZE = 1_000_000
 
 await Effect.runPromise(Effect.gen(function* () {

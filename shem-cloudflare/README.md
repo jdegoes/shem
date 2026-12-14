@@ -383,17 +383,22 @@ npm install && npm test   # type-check, esbuild bundle, then Miniflare
 npm run properties        # the property suites
 ```
 
-Both run their files through `test/run.mjs`, one after another, and
-stop at the first that fails. A file that prints nothing for longer
-than its deadline (a few times the longest it was measured silent, or
-2 minutes) is hung, and a hang fails the suite rather than waiting for
+Both run their files side by side through `test/run.mjs` and Shem's
+`test/run-file.mjs`, which core and Cluster use too (see
+`code/README.md`), checked against `test/manifest.json`: under a CPU
+budget (`SHEM_TEST_WIDTH`; `1` runs them one after another), each file
+in its own temporary folder, which it must leave empty (`test/temp.mjs`
+deletes what a file makes), with `CLOUDFLARE_CF_FETCH_ENABLED=false`.
+Every failure is reported. A file that prints nothing for longer than
+its deadline is hung, and a hang fails the suite rather than waiting for
 ever. The runner names the file, prints its last lines and what keeps
-it alive (Shem's `test/run-file.mjs` and `test/hang-report.mjs`, which
-core and Cluster use too; no answer means its event loop is blocked),
-and kills it and every process it started, Miniflare's `workerd` too.
-`node test/run.mjs test leases.mjs` runs one file of a suite.
-`SHEM_RUN_TIMES=1` prints each file's time and its longest silence.
-`SHEM_RUN_SILENT_MS` sets one deadline for every file.
+it alive (Shem's `test/hang-report.mjs`; no answer means its event loop
+is blocked), and kills it and every process it started, Miniflare's
+`workerd` too. `node test/run.mjs test leases.mjs` runs one file of a
+suite. `SHEM_RUN_TIMES=1` prints each file's time and its longest
+silence. `SHEM_RUN_SILENT_MS` sets one deadline for every file. A file
+run under the storage limits (`test/limits-register.mjs`) fails if none
+of its Workers was built with the limits shim.
 
 The tests that make many requests (those that look at an object's state
 again and again, sample what a run holds while it streams, and the

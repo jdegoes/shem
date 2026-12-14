@@ -5,12 +5,13 @@
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { rmSync, mkdtempSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import { Actor, Fn, ShemProvider, TestRuntime, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "120 seconds") => Effect.gen(function* () {
@@ -19,7 +20,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 const quiet = Logger.layer([])
-const root = mkdtempSync(join(tmpdir(), "shem-adv107-"))
+const root = tempDir(join(tmpdir(), "shem-adv107-"))
 
 // ---------------------------------------------------------------- ADV107-1
 // WorkspaceMemory's `write` (WorkspaceMemory.ts `writeFile`) makes the file's directories (`mkdir -p`) and then writes

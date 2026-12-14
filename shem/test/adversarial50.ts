@@ -4,7 +4,6 @@
  * exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { Effect, Exit, Layer } from "effect"
@@ -12,6 +11,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Model, ShemProvider, Workspace } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "8 seconds") => Effect.gen(function* () {
@@ -24,7 +24,7 @@ const wsRun = (impl: Layer.Layer<any, never, any>, ops: (w: any) => Effect.Effec
   const w = yield* Actor.create(Workspace.Workspace)({ name: "w" })
   return yield* ops(w)
 }).pipe(Effect.provide(impl.pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<Array<string>>
-const local = () => ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceLocal.layer(mkdtempSync(join(tmpdir(), "shem-adv50-")))))
+const local = () => ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceLocal.layer(tempDir(join(tmpdir(), "shem-adv50-")))))
 
 // ---------------------------------------------------------------- ADV50-1
 // "Every implementation follows the same rules" (the guide, Workspaces and tools); decision 231 made

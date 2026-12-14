@@ -84,13 +84,14 @@
  */
 import { Arbitrary, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, property, runs, show } from "./common.js"
 import { decided } from "../../src/shem/internal/engine.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -558,7 +559,7 @@ const hostViewOf = (snapshot: string | undefined): HostView | undefined => {
 /** memory, or SQLite (its store's snapshots read back as the host views). */
 const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Trace> => quiet((lines) => Effect.gen(function* () {
   const { a, b } = implementations(c)
-  const dir = sqlite ? mkdtempSync(join(tmpdir(), "shem-lifetimes-")) : undefined
+  const dir = sqlite ? tempDir(join(tmpdir(), "shem-lifetimes-")) : undefined
   const saved = new Map<string, string>()
   const platform: Layer.Layer<any> = sqlite
     ? ShemProvider.persistent.pipe(Layer.provide(Layer.effect(ShemProvider.Store, Effect.map(Effect.service(ShemProvider.Store), (s) => ({

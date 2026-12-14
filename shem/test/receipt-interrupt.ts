@@ -7,13 +7,13 @@
  * `Http.handler` and `Http.provider`. Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Http, Invocation, Method, ShemProvider } from "../src/shem/index.js"
 import type { Receipt } from "../src/shem/internal/launch.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -89,7 +89,7 @@ const onProvider = Effect.gen(function* () {
 const t1 = Effect.scoped(Effect.flatMap(Layer.build(server()), (ctx) => Effect.provide(onProvider, ctx)))
 
 const t2 = Effect.gen(function* () {
-  const store = ShemProvider.sqliteStore(join(mkdtempSync(join(tmpdir(), "shem-t20-")), "shem.db"))
+  const store = ShemProvider.sqliteStore(join(tempDir(join(tmpdir(), "shem-t20-")), "shem.db"))
   const receipt = yield* Effect.scoped(Effect.flatMap(Layer.build(server(store)), (ctx) => Effect.provide(Effect.gen(function* () {
     yield* onProvider
     const r = yield* Actor.client(Desk)().hold.submit()

@@ -2,12 +2,13 @@
 // implemented by `Method.implement(method)({})`. Each check runs on TestRuntime's provider peers: memory,
 // SQLite (restarted while parked), and Http.provider in front of Http.handler.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Invocation, ShemProvider } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
 
@@ -112,7 +113,7 @@ const layered = (where: string, platform: () => Layer.Layer<ShemProvider.ShemPro
   yield* Scope.close(scope, Exit.void)
 })
 
-const dir = mkdtempSync(join(tmpdir(), "shem-park-"))
+const dir = tempDir(join(tmpdir(), "shem-park-"))
 const http = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const server = yield* Layer.buildWithScope(ShemProvider.host(gate).pipe(Layer.provideMerge(ShemProvider.memory)) as unknown as Layer.Layer<never>, scope)

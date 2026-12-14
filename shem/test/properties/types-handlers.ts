@@ -57,13 +57,14 @@
  */
 import { Effect } from "effect"
 import { spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { seed } from "./common.js"
 import { Coverage, dimension, pairwise, product, rng, seedOf } from "./shapes.js"
 import type { Dimension, Row } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = process.env.SHEM_SOURCE ?? resolve(here, "../../..")
@@ -467,8 +468,8 @@ const preamble = [
 const BATCH = Number(process.env.SHEM_TYPES_BATCH) > 0 ? Number(process.env.SHEM_TYPES_BATCH) : 200
 const parallel = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)))
 const scratch = () => process.env.SHEM_PROPERTY_SCRATCH
-  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), mkdtempSync(join(process.env.SHEM_PROPERTY_SCRATCH, "types-handlers-")))
-  : mkdtempSync(join(tmpdir(), "shem-types-handlers-"))
+  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), tempDir(join(process.env.SHEM_PROPERTY_SCRATCH, "types-handlers-")))
+  : tempDir(join(tmpdir(), "shem-types-handlers-"))
 /** The run's copy: Node strips the types, but not an enum, written out as its object. */
 const forNode = (text: string) => text.replace(`from "shem-under-test"`, `from ${JSON.stringify(shemUrl)}`).replace(`from "effect"`, `from ${JSON.stringify(effectUrl)}`)
   .replace(/^import type .*$/m, "").replace(/enum E \{ C = "cc" \}/g, `const E = { C: "cc" } as const`)

@@ -14,11 +14,11 @@
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Cause, Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Actor, Call, Fn, Http, Idempotency, Method, ShemProvider } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, any>) => Effect.gen(function* () {
@@ -85,7 +85,7 @@ const t1 = Effect.scoped(Effect.gen(function* () {
 // once (kept in the server's store before the 202).
 const t2 = Effect.gen(function* () {
   runs.length = 0
-  const store = ShemProvider.sqliteStore(join(mkdtempSync(join(tmpdir(), "shem-tp-")), "shem.db"))
+  const store = ShemProvider.sqliteStore(join(tempDir(join(tmpdir(), "shem-tp-")), "shem.db"))
   let current: Http.Handler | undefined
   const c = caller((r) => current!(r))
   yield* Effect.scoped(Effect.gen(function* () {

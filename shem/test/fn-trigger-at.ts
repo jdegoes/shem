@@ -6,7 +6,6 @@
  * Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Logger, Schema } from "effect"
@@ -14,6 +13,7 @@ import { Actor, Call, Fn, Idempotency, ShemProvider } from "../src/shem/index.js
 import type { StoreService } from "../src/shem/internal/launch.js"
 import { SYSTEM } from "../src/shem/internal/launch.js"
 import type { LocalSystem } from "../src/shem/internal/local.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -40,7 +40,7 @@ const boot = (store: Layer.Layer<ShemProvider.Store>, withNote = true) =>
   (withNote ? note : Layer.empty).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(store), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider | NoteAvailable>
 const inProcess = <A, E>(store: Layer.Layer<ShemProvider.Store>, body: Effect.Effect<A, E, ShemProvider.ShemProvider | NoteAvailable>, withNote = true) =>
   Effect.scoped(Effect.flatMap(Layer.build(boot(store, withNote)), (ctx) => Effect.provide(body, ctx)))
-const sqlite = () => ShemProvider.sqliteStore(join(mkdtempSync(join(tmpdir(), "shem-ticket1-")), "shem.db"))
+const sqlite = () => ShemProvider.sqliteStore(join(tempDir(join(tmpdir(), "shem-ticket1-")), "shem.db"))
 
 // The ticket's check: a triggerAt due after a restart of a SQLite provider runs once, with its key, in the new process.
 const t1 = Effect.gen(function* () {

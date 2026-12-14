@@ -97,9 +97,12 @@ export const misspelled = () => Actor.implement(Counter)({
   }
 })
 
+// (how many slow steps have started: G4 interrupts once one has, not after a fixed 20 ms, which a loaded machine outran,
+// the interruption coming before the prompt and the prompt then waiting its hour)
+let slowSteps = 0
 const model = Model.scripted((a) => {
   // a model may answer as an Effect: here, one that takes an hour
-  if (a.messages.some((m) => m.role === "user" && m.text === "Think slowly.")) return Effect.as(Effect.sleep("1 hour"), { text: "Done." })
+  if (a.messages.some((m) => m.role === "user" && m.text === "Think slowly.")) return Effect.as(Effect.andThen(Effect.sync(() => { slowSteps++ }), Effect.sleep("1 hour")), { text: "Done." })
   const answered = a.messages.some((m) => m.role === "tool")
   return answered ? { text: "Tea costs 3." } : { text: "", calls: [{ id: "c1", name: "price", params: { item: "tea" } }] }
 })
@@ -139,7 +142,9 @@ const program = Effect.gen(function* () {
   ok("G3 a loop harness calls a Shem function as a tool; its result event carries what the tool answered")
 
   const slow = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "Think slowly." })))
-  yield* Effect.sleep(20)
+  for (const until = Date.now() + 10_000; slowSteps === 0;) {
+    assert.ok(Date.now() < until, "the slow step did not start in 10 s"); yield* Effect.sleep(10)
+  }
   yield* h.interrupt()
   const exit = yield* Fiber.await(slow)
   assert.ok(Exit.hasInterrupts(exit))

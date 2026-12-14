@@ -19,12 +19,13 @@
 // `judgeBack`). Every failure fails the file.
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, SHEM_ORDERING_CASE=<case JSON> (one case),
 // SHEM_ORDERING_RP_CASE / SHEM_ORDERING_BACK_CASE=<case JSON>, SHEM_ORDERING_ONLY=main|restart|callee.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inspect } from "node:util"
 import { build, transform } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
 import { send } from "./send.mjs"
 import { Effect, Exit, Layer, Logger, Scope } from "effect"
@@ -48,7 +49,7 @@ const shapes = await import("shem/test-properties/shapes")
 
 // ---------------------------------------------------------------- the Worker (eviction once, where asked)
 
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-ordering-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-ordering-"))
 const workerOut = join(dir, "worker.mjs")
 await build({
   stdin: { contents: `import { Schema } from "effect"
@@ -145,7 +146,7 @@ const make = (persist, evict, point) => new Miniflare({ modules: true, scriptPat
 let runCount = 0
 const AHEAD = 60
 const onWorker = async (c) => {
-  const persist = mkdtempSync(join(dir, "persist-"))
+  const persist = tempDir(join(dir, "persist-"))
   let mf = make(persist, c.where === "Cloudflare evicted")
   const rid = `cf${++runCount}-${Date.now()}`
   const troubles = []
@@ -196,7 +197,7 @@ const POINTS = ["before persist", "after persist before deliver", "mid-outbox", 
 /** A case on a Worker evicting at a restart point (and, `restarted`, Miniflare restarted over its storage after it):
  *  `start` makes the case's first request (fire and forget, through the Worker); `read` its outcome, until `done`. */
 const atPoint = async (point, sender, receiver, restarted, start, read, done) => {
-  const persist = mkdtempSync(join(dir, "persist-"))
+  const persist = tempDir(join(dir, "persist-"))
   let mf = make(persist, false, point ? { at: point, sender, receiver } : undefined)
   const troubles = []
   const scope = Effect.runSync(Scope.make())

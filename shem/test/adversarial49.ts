@@ -4,13 +4,13 @@
  * exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { Actor, Fn, ShemProvider, TestRuntime, Timer, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "8 seconds") => Effect.gen(function* () {
@@ -101,7 +101,7 @@ const wsRun = (impl: Layer.Layer<any, never, any>, ops: (w: any) => Effect.Effec
 }).pipe(Effect.provide(impl.pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<Array<string>>
 const show = (e: Exit.Exit<unknown, unknown>) => Exit.isSuccess(e) ? `ok ${JSON.stringify(e.value)}` : Exit.hasInterrupts(e) ? "interrupted" : "failed"
 const three = (ops: (w: any) => Effect.Effect<Array<string>, never, never>) => Effect.gen(function* () {
-  const root = mkdtempSync(join(tmpdir(), "shem-adv49-"))
+  const root = tempDir(join(tmpdir(), "shem-adv49-"))
   return {
     files: yield* wsRun(ShemProvider.host(Workspace.files), ops),
     memory: yield* wsRun(ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer)), ops),

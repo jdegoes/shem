@@ -17,7 +17,7 @@
  */
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inspect } from "node:util"
@@ -25,6 +25,7 @@ import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "shem"
 import type { Dimension, Row } from "shem/test-properties/shapes"
 import { combinations, Coverage as CoreCoverage, dimension, pick, rng, seedOf } from "shem/test-properties/shapes"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { tempDir } from "./temp.js"
 
 let unknownFailures = 0
 const show = (v: unknown): string => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 20, maxStringLength: 200 })
@@ -94,7 +95,7 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => Effect.s
 
 const runCase = (c: Case): Effect.Effect<string | undefined> => quiet(Effect.gen(function* (): Generator<any, string | undefined, any> {
   const rid = `l${++runCount}-${Date.now()}`
-  const dir = c.store === "SQLite" ? mkdtempSync(join(tmpdir(), "shem-cluster-limits-")) : undefined
+  const dir = c.store === "SQLite" ? tempDir(join(tmpdir(), "shem-cluster-limits-")) : undefined
   const storeScope = yield* Scope.make()
   const inner = Context.get(yield* Layer.buildWithScope((dir ? ShemProvider.sqliteStore(join(dir, "shem.db")) : ShemProvider.memoryStore) as unknown as Layer.Layer<ShemProvider.Store>, storeScope), ShemProvider.Store) as Svc
   const refusing: Refusing = { once: c.how === "refused once", hits: 0 }

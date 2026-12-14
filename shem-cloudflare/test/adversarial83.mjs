@@ -2,11 +2,11 @@
 // (as test/adversarial80.mjs). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
 import { send } from "./send.mjs"
 
@@ -44,7 +44,7 @@ const { ShemActor, worker } = host({ actors: [many, start] })
 export { ShemActor }
 export default worker
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv83-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv83-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
@@ -70,7 +70,7 @@ const post = async (mf, path, body, ms = 5000) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await check("ADV83-CF1 timers an alarm cut off mid-send had taken out of storage still fire after a restart", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv83-store-"))
+  const dir = tempDir(join(tmpdir(), "shem-cf-adv83-store-"))
   const key = encodeURIComponent("arg:")
   const N = 400
   const first = make(dir)

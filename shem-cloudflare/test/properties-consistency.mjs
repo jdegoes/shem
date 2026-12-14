@@ -14,7 +14,7 @@
 // or `not ok - <name>`.
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, SHEM_PROPERTY_FAST=1 (each shape once: `npm test`),
 // SHEM_CONSISTENCY_CASE=<JSON> (one case).
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inspect } from "node:util"
@@ -23,6 +23,7 @@ import { send } from "./send.mjs"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency, TURNS } from "shem/test-properties/consistency"
+import { tempDir } from "./temp.mjs"
 // (Effect code reaches the Worker through Http.provider, whose trigger and triggerAt return once the Worker has kept the
 // call (tickets 21 and 25): judged durable, as on every provider)
 const delivery = {}
@@ -44,7 +45,7 @@ const quiet = async (f) => {
   try { return await f() } finally { Object.assign(console, saved) }
 }
 const onWorker = (where, c) => quiet(async () => {
-  const persist = mkdtempSync(join(dir, "persist-"))
+  const persist = tempDir(join(dir, "persist-"))
   const refuse = c.msgs.filter((m) => m.refuse).map((m) => m.id).join(",")
   // (the run's randomness, when the restart comes and Echo's delays, from a stream of the seed, the provider and the
   // case: a failing case replays)

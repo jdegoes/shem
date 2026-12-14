@@ -4,7 +4,6 @@
  * `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Schema } from "effect"
@@ -16,6 +15,7 @@ import * as Core from "../src/shem/core.js"
 import { fromJson, toJson } from "../src/shem/internal/json.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "30 seconds") => Effect.gen(function* () {
@@ -23,7 +23,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
-const root = mkdtempSync(join(tmpdir(), "shem-adv91-"))
+const root = tempDir(join(tmpdir(), "shem-adv91-"))
 const onMemory = ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceMemory.layer), Layer.provideMerge(ShemProvider.memory))
 const onLocal = (dir: string) => ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(WorkspaceLocal.layer(join(root, dir))), Layer.provideMerge(ShemProvider.memory))
 

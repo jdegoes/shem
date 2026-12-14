@@ -53,6 +53,11 @@ const adv1 = Effect.scoped(Effect.gen(function* () {
   const c = Actor.client(Sink)()
   yield* Effect.provide(c.go(), ctx)
   yield* Effect.sleep(300)
+  // (measured from the 1,000th element on: what the process allocates once while the stream warms up (compiled code,
+  // caches) came to 2 to 7 MB, more on a loaded machine, and is no element kept; from there it grew 0.2 to 2 MB at 16
+  // copies beside 24 busy loops, where 3,000 elements kept are 15 MB)
+  const w0 = yield* Effect.provide(c.n(), ctx)
+  for (let w = w0; w - w0 < 1000;) { yield* Effect.sleep(100); w = yield* Effect.provide(c.n(), ctx) }
   gc()
   const before = process.memoryUsage().heapUsed
   const n0 = yield* Effect.provide(c.n(), ctx)

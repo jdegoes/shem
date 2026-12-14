@@ -2,13 +2,13 @@
 // Durable Objects, functions, actor-to-actor fetches, alarms as timers,
 // streams to external callers.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import { Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, ShemProvider } from "shem"
+import { tempDir } from "./temp.mjs"
 
 const make = (persist) => new Miniflare({
   modules: true,
@@ -79,7 +79,7 @@ try {
 
 // CF5. Recovery: the process dies while a job's function call runs; a new
 // process over the same storage re-runs the call when the job is next used.
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-"))
 const callOn = async (m, actor, key, method, argument) =>
   (await m.dispatchFetch("http://shem/call", { method: "POST", body: JSON.stringify({ actor, key, method, argument }) })).json()
 const first = make(dir)

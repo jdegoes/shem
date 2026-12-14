@@ -44,7 +44,7 @@
  * providers' log).
  */
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Http, Invocation, Method, ShemProvider, Timer } from "../../src/shem/index.js"
@@ -52,6 +52,7 @@ import type { Failure } from "./common.js"
 import { fail, finish, seed, show, inContext } from "./common.js"
 import type { Row } from "./shapes.js"
 import { combinations, Coverage, dimension, fastMode, pick, rng, seedOf, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- programs (restarts.ts's, and `feed`)
 
@@ -536,7 +537,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
   const rand = rng(seedOf(`${seed}:faults:run:${clean ? "clean" : "faulted"}:${JSON.stringify(c)}`))
   slow.rand = rand
   const http = c.where === "Http"
-  const dir = c.where === "SQLite" ? mkdtempSync(join(scratch, "shem-faults-")) : undefined
+  const dir = c.where === "SQLite" ? tempDir(join(scratch, "shem-faults-")) : undefined
   const outer = yield* Scope.make()
   const inner: StoreService & { readonly map?: Map<string, string> } = c.where === "SQLite"
     ? Context.get(yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir!, "shem.db")) as unknown as Layer.Layer<ShemProvider.Store>, outer), ShemProvider.Store) as StoreService

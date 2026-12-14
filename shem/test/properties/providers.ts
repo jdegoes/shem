@@ -16,11 +16,12 @@
  */
 import { Arbitrary, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { rmSync, mkdtempSync, mkdirSync } from "node:fs"
+import { rmSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Fn, Http, Invocation, ShemProvider, TestRuntime, Timer, Call, Method } from "../../src/shem/index.js"
 import { elementOf, fail, finish, inContext, int, oneOf, property, runs, same, show } from "./common.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- the actors
 
@@ -269,7 +270,7 @@ const layered = (name: string, platform: () => Layer.Layer<ShemProvider.ShemProv
 const memoryDriver = layered("memory", () => ShemProvider.memory, false)
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
 const sqliteDriver = Effect.suspend(() => {
-  const dir = mkdtempSync(join(scratch, "shem-sqlite-"))
+  const dir = tempDir(join(scratch, "shem-sqlite-"))
   return Effect.map(layered("SQLite", () => ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db")))), true),
     (d): Driver => ({ ...d, close: Effect.andThen(d.close, Effect.sync(() => rmSync(dir, { recursive: true, force: true }))) }))
 })

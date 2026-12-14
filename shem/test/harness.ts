@@ -12,7 +12,11 @@ import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
 const ok = (name: string) => console.log(`ok - ${name}`)
 
 const Price = Fn.define("price", { description: "Price an item", argument: { item: Schema.String }, result: Schema.Number })
-const price = Fn.implement(Price)(({ item }) => Effect.as(Effect.sleep(40), item.length)) // slow, to steer meanwhile
+// (slow, to steer meanwhile: it answers once the check has sent its steering, so the steering comes mid-run by
+// construction; a 40 ms sleep was outrun on a loaded machine, the steering coming after the run's last step)
+let steered: Promise<void> = Promise.resolve()
+let steeredNow = () => {}
+const price = Fn.implement(Price)(({ item }) => Effect.as(Effect.promise(() => steered), item.length))
 
 // A scripted model: read README, then edit it and price tea, then answer
 // (mentioning any steering it saw).
@@ -52,8 +56,9 @@ const program = Effect.gen(function* () {
   const h = yield* Actor.create(Harness.Harness)({ instructions: "You fix files.", workspace: Actor.idOf(ws) })
 
   // H2. Observe and steer: steer when the slow price tool starts.
+  steered = new Promise((resolve) => { steeredNow = resolve })
   const { events, exit } = yield* run(h.prompt({ text: "Fix the README title." }),
-    (e) => (e.type === "tool" && e.name === "price" ? h.steer.trigger({ text: "Be brief." }) : Effect.void))
+    (e) => (e.type === "tool" && e.name === "price" ? Effect.andThen(h.steer.trigger({ text: "Be brief." }), Effect.sync(() => steeredNow())) : Effect.void))
   assert.ok(Exit.isSuccess(exit))
   const reply = (exit as Exit.Success<{ text: string; steps: number; transcript: ReadonlyArray<Model.Entry> }>).value
   assert.equal(reply.text, "Done, briefly.")
@@ -78,8 +83,11 @@ const program = Effect.gen(function* () {
   // H5. Interrupt: interrupting stops the exchange in flight.
   yield* ws.write({ path: "README.md", content: "# Demo\n" })
   const h2 = yield* Actor.create(Harness.Harness)({ instructions: "You fix files.", workspace: Actor.idOf(ws) })
+  // (the price tool held until the end of this check: the exchange is still in flight when the interruption comes)
+  steered = new Promise(() => {})
   const interrupted = yield* run(h2.prompt({ text: "Fix the README title." }),
     (e) => (e.type === "tool" ? h2.interrupt.trigger() : Effect.void))
+  steered = Promise.resolve()
   assert.ok(Exit.hasInterrupts(interrupted.exit))
   ok("H5 interrupt interrupts the exchange")
 

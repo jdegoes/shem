@@ -2,11 +2,11 @@
 // (as test/adversarial84.mjs). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open, test/send.mjs; what an object has stored, by long poll, test/store-peek.mjs)
 import { send } from "./send.mjs"
 import { settle, until } from "./store-peek.mjs"
@@ -56,7 +56,7 @@ const hosted = host({ actors: [many, tally, start] })
 export const ShemActor = peekable(hosted.ShemActor)
 export default withStorePeek(hosted.worker)
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv85-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv85-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
@@ -86,7 +86,7 @@ await check("ADV85-CF1 an alarm cut off mid-send, with a later timer pending, st
   // (cut off while the alarm delivers the 1.5 s sleeps, once it has made the first, and a quarter; the 600 s sleep is
   // still ahead)
   for (const made of [1, N / 4]) {
-    const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv85-store-"))
+    const dir = tempDir(join(tmpdir(), "shem-cf-adv85-store-"))
     const first = make(dir)
     assert.equal(await post(first, `/start85/${key}/kick`, JSON.stringify({ n: N, t: 1500, late: 600000 }), 60000), "200 null")
     // (the kick's trigger gone from start85's outbox, so nothing but many85's alarm sends many85 anything after the cut)

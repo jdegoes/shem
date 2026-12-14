@@ -4,11 +4,12 @@
 // its invocation's (an `Idempotency-Key` header's, or a fresh one), the same for the same header and another for
 // another, and a function it calls keeps that key; an implementation's own retry policy gives each attempt its own key.
 // Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Effect, Schedule, Schema, Exit } from "effect"
@@ -46,7 +47,7 @@ const hosted = host({ actors: [asker], functions: Layer.mergeAll(inner, outer.pi
 export class ShemActor extends hosted.ShemActor {}
 export default { fetch: (request, env) => hosted.worker.fetch(request, env) }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv129-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv129-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source.replace('import { Effect, Schedule, Schema, Exit } from "effect"', 'import { Effect, Layer, Schedule, Schema, Exit } from "effect"'), resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

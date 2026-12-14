@@ -17,11 +17,12 @@
 // and the coverage of the shapes, and of the refusals that really fell, is reported (a shape never generated, or a
 // refusal that never fell, fails the file). Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG, and SHEM_PROPERTY_CASE
 // (a counterexample's JSON, as printed: that one case is run, its refusal drawn as the property draws it, and nothing else).
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
 import { send } from "./send.mjs"
 
@@ -214,7 +215,7 @@ const counted = (storage, state, name, calls, inTxn = false) => new Proxy(storag
   return v.bind(t)
 } })
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-crashes-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-crashes-"))
 const workerOutOf = (variant) => join(dir, `worker-${variant}.mjs`)
 const workerSource = [
   `import { Effect, Exit, Layer, Option, Schema } from "effect"`,

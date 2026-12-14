@@ -1,11 +1,12 @@
 // On Cloudflare (Miniflare), as on Shem's own providers: a one-turn method's `park()` (decision 348), and server-side
 // actor interception built on it (decision 349): code/shem/test/park.ts and intercept-server.ts.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Effect, Layer, Schema, Exit, Option } from "effect"
@@ -51,7 +52,7 @@ const hosted = host({ actors: [guarded, caller], functions: Layer.mergeAll(check
 export const ShemActor = hosted.ShemActor
 export default hosted.worker
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-park-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-park-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

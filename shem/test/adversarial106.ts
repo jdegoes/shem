@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -15,6 +15,7 @@ import { Actor, Fn, Http, ShemProvider, TestRuntime, Workspace, Call } from "../
 import { derive } from "../src/shem/Idempotency.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { tempDir } from "./temp.js"
 
 // ---------------------------------------------------------------- a child process for ADV106-4 (a file size limit)
 // (run as `ADV106_CHILD=<json> node adversarial106.js` under `ulimit -f`: one sandbox write or upload of a large text,
@@ -37,7 +38,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
 const quiet = Logger.layer([])
-const root = mkdtempSync(join(tmpdir(), "shem-adv106-"))
+const root = tempDir(join(tmpdir(), "shem-adv106-"))
 const localEnv = (name: string) => ShemProvider.host(Workspace.sandboxed).pipe(
   Layer.provide(WorkspaceLocal.layer(join(root, name))), Layer.provideMerge(ShemProvider.memory), Layer.provide(quiet))
 /** A workspace's directory under the adapter's root (made by a first listing). */

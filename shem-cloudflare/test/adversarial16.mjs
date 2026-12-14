@@ -5,11 +5,11 @@
 // below. Each check prints `ok - <name>` or `not ok - <name>`; any failure
 // exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Effect, Schema } from "effect"
@@ -32,7 +32,7 @@ const { ShemActor, worker } = host({ actors: [crashy], functions: up })
 export { ShemActor }
 export default worker
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv16-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv16-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",

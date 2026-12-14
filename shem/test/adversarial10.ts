@@ -4,13 +4,14 @@
  * per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { cpSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs"
+import { cpSync, mkdirSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Model, ShemProvider, Call } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -54,7 +55,7 @@ const adv101 = check("ADV10-1 a tool named finish is refused, or the model is of
 // the first copy's provider, with the first copy's clients, runs it.
 const adv102 = check("ADV10-2 an implementation made by a second copy of shem is hosted, as its provider and clients interoperate", Effect.gen(function* () {
   const root = fileURLToPath(new URL("../..", import.meta.url))   // code/shem (this file runs from dist/test)
-  const copy = mkdtempSync(join(tmpdir(), "shem-copy-"))
+  const copy = tempDir(join(tmpdir(), "shem-copy-"))
   cpSync(join(root, "dist/src"), join(copy, "src"), { recursive: true })
   cpSync(join(root, "package.json"), join(copy, "package.json"))
   mkdirSync(join(copy, "node_modules"))

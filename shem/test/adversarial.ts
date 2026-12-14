@@ -4,7 +4,7 @@
  * `not ok - <name>` per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs"
+import { existsSync, mkdirSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Effect, Exit, Fiber, Layer, Schema } from "effect"
@@ -12,6 +12,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Http, Idempotency, Invocation, Model, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 import { Sandbox } from "../src/shem/Workspace.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -87,7 +88,7 @@ const adv2 = check("ADV2 steering an interrupted prompt took is not given again 
 // WorkspaceLocal confines paths and links to the workspace; a dangling link
 // passes the check (its target does not exist, so its parent is checked) and
 // the write follows it out of the workspace.
-const root = mkdtempSync(join(tmpdir(), "shem-adv-root-")), outside = mkdtempSync(join(tmpdir(), "shem-adv-out-"))
+const root = tempDir(join(tmpdir(), "shem-adv-root-")), outside = tempDir(join(tmpdir(), "shem-adv-out-"))
 const adv3 = check("ADV3 WorkspaceLocal: writing through a dangling link does not leave the workspace", Effect.gen(function* () {
   const dir = join(resolve(root), Idempotency.derive("w1"))   // the adapter's directory for workspace "w1"
   mkdirSync(dir, { recursive: true })

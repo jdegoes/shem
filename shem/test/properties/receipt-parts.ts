@@ -20,13 +20,14 @@
  */
 import { Cause, Effect, Exit, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Invocation, ShemProvider, Timer, Call, Method } from "../../src/shem/index.js"
 import type { Failure } from "./common.js"
 import { fail, finish } from "./common.js"
 import { combinations, Coverage, dimension, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const METHODS = ["count", "label", "nums", "words"] as const
 type MethodName = typeof METHODS[number]
@@ -61,7 +62,7 @@ const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_
 
 type Heard = { readonly elements: ReadonlyArray<unknown>; readonly value: unknown }
 const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend(() => {
-  const dir = cs.where === "SQLite" ? mkdtempSync(join(scratch, "shem-receipt-parts-")) : undefined
+  const dir = cs.where === "SQLite" ? tempDir(join(scratch, "shem-receipt-parts-")) : undefined
   const platform = dir
     ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db"))))
     : ShemProvider.persistent.pipe(Layer.provide(ShemProvider.memoryStore))

@@ -16,7 +16,7 @@
  * Environment: `SHEM_PROPERTY_SEED`.
  */
 import { Context, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Http, Invocation, Method, Mode, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
@@ -25,6 +25,7 @@ import { LocalSystem } from "../../src/shem/internal/local.js"
 import type { Failure } from "./common.js"
 import { fail, finish, seed } from "./common.js"
 import { combinations, Coverage, diagonal, dimension, rng, seedOf, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 import { ENDS, KINDS, makeBookkeeping } from "./bookkeeping-model.js"
 const STORES = ["lists its ids", "cannot list its ids"] as const
@@ -129,7 +130,7 @@ const N1 = 2, N2 = 5
 const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect.gen(function* (): Generator<any, Failure | undefined, any> {
   const prov = cs.prov
   const durable = prov !== "memory"
-  const dir = prov === "SQLite" ? mkdtempSync(join(scratch, "shem-bookkeeping-")) : undefined
+  const dir = prov === "SQLite" ? tempDir(join(scratch, "shem-bookkeeping-")) : undefined
   const outer = yield* Scope.make()
   const m = new Map<string, string>()
   let clients: string | undefined

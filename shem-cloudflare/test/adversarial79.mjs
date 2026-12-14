@@ -2,11 +2,11 @@
 // (as test/adversarial78.mjs). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open, test/send.mjs; what an object has stored, by long poll, test/store-peek.mjs)
 import { send } from "./send.mjs"
 import { look, settle, until } from "./store-peek.mjs"
@@ -97,7 +97,7 @@ class Holding extends hosted.ShemActor {
 export const ShemActor = peekable(Holding)
 export default withStorePeek(hosted.worker)
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv79-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv79-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
@@ -129,7 +129,7 @@ const cutOnce = async (mf, method, name, ready, what) => {
 }
 
 await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is still building survives an eviction", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
+  const dir = tempDir(join(tmpdir(), "shem-cf-adv79-store-"))
   const key = encodeURIComponent("arg:")
   const first = make(dir, false)
   // (\`ended\` records the invocation's end; cut once the turn that called the function and started the sleep is stored)
@@ -144,7 +144,7 @@ await check("ADV79-CF1 a sleep started in a turn whose function call's Layer is 
   } finally { await second.dispose() }
 })
 await check("ADV79-CF2 a loop of zero-length sleeps ends (each timer set as the alarm before it ends)", async () => {
-  const mf = make(mkdtempSync(join(tmpdir(), "shem-cf-adv79-loop-")))
+  const mf = make(tempDir(join(tmpdir(), "shem-cf-adv79-loop-")))
   try {
     const ac = new AbortController()
     const t = setTimeout(() => ac.abort(), 8000)
@@ -157,7 +157,7 @@ await check("ADV79-CF2 a loop of zero-length sleeps ends (each timer set as the 
   } finally { await mf.dispose() }
 })
 await check("ADV79-CF3 a request to another actor made in a turn whose function call's Layer is still building survives an eviction, and arrives once", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv79-store-"))
+  const dir = tempDir(join(tmpdir(), "shem-cf-adv79-store-"))
   const key = encodeURIComponent("arg:")
   const first = make(dir, false)
   // (cut once the turn that called the function and sent the bump is stored, the bump held behind the call)
@@ -176,7 +176,7 @@ await check("ADV79-CF3 a request to another actor made in a turn whose function 
   } finally { await second.dispose() }
 })
 await check("ADV79-CF4 a numbered wire sent again (a restored sender's outbox) is applied once", async () => {
-  const mf = make(mkdtempSync(join(tmpdir(), "shem-cf-adv79-dup-")))
+  const mf = make(tempDir(join(tmpdir(), "shem-cf-adv79-dup-")))
   try {
     const ns = await mf.getDurableObjectNamespace("SHEM")
     const name = "tally79cf/arg:"

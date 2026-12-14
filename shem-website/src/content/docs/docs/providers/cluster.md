@@ -162,6 +162,14 @@ is among `actors`, since every runner hosts every actor type.
   (`sqliteStore`) in the same file, with the collector of processed
   messages (`retention`). `shardingDefaults` makes the cluster notice a
   runner gone within seconds.
+- `sqliteClient(path)` and `sqliteStore(path)`: the SQL client the
+  runner's Sharding keeps its messages and shard locks with, and Shem's
+  `Store`. Both use one connection to the file per process, which every
+  runner of the process shares. A second connection would stall:
+  `node:sqlite` waits for a lock synchronously, and a SQL transaction
+  holds the lock across fiber yields, so the thread stopped for 5 s, then
+  the write failed "database is locked". A `Store` write made during a
+  transaction is made in it, and made again if it rolls back.
 - `provider`: the `ShemProvider`, needing `Sharding` and a `Store`.
 - with `http`, a port answering as `Http.handler` does.
 
@@ -232,9 +240,9 @@ says which.
   seconds with `shardingDefaults`).
 
 :::note[Dependencies]
-The package pins `effect`, `@effect/platform-node` and
-`@effect/sql-sqlite-node` at 4.1.2, the release Shem is built on.
-`@effect/sql-sqlite-node` uses Node's built-in `node:sqlite`.
+The package pins `effect` and `@effect/platform-node` at 4.1.2, the
+release Shem is built on. Its SQL client is Effect SQL's on Node's
+built-in `node:sqlite`.
 :::
 
 ## See also

@@ -2,18 +2,19 @@
 // (code/shem/test/properties/options-sites.ts, every options object's values, run against this provider's `host`
 // from its sources) and fails before its fix. Prints `ok - <name>` or `not ok - <name>` per check.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { build } from "esbuild"
+import { tempDir } from "./temp.mjs"
 
 let failed = false
 const check = async (name, body) => {
   try { await body(); console.log(`ok - ${name}`) } catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e).split("\n").slice(0, 8).join("\n  ")}`) }
 }
 // (host, bundled for Node with Cloudflare's module stubbed: only its option checks run here)
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv109-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv109-"))
 const stub = join(dir, "cf-stub.mjs")
 writeFileSync(stub, "export class DurableObject { constructor(state, env) { this.ctx = state; this.env = env } }\nexport class WorkerEntrypoint {}\nexport const env = {}\n")
 const out = join(dir, "host.mjs")

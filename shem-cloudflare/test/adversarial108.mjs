@@ -2,11 +2,12 @@
 // is a bug found by test/properties-refusals.mjs (the k-th storage write of a kind refused) and fails before its fix.
 // Each prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ADV108-CF1: a write the storage refuses while an actor applies a wire that no caller waits on (a timer's end, here)
 // dropped the wire: `deliver` (src/shem-cloudflare.ts) caught the refused commit, put the actor back to what is
@@ -36,25 +37,26 @@ const caller = Actor.implement(Caller)({
     response: { p: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? response.value : "interrupted")] } } }) }
 })
 const hosted = host({ actors: [nap, callee, caller] })
-// (what to refuse: the next \`kind\` write whose keys match \`match\`, or every one until lifted)
-const plan = { kind: undefined, match: undefined, once: true, hits: 0, skip: 0 }
-const refusing = (storage) => new Proxy(storage, { get: (t, k) => {
+// (what to refuse: the next \`kind\` write whose keys match \`match\`, or every one until lifted, of the objects
+// \`names\` names (or of any): a check's own, so a write an earlier check's object makes late is not refused)
+const plan = { kind: undefined, match: undefined, once: true, hits: 0, skip: 0, names: null }
+const refusing = (storage, who) => new Proxy(storage, { get: (t, k) => {
   const v = Reflect.get(t, k, t)
   if (typeof v !== "function") return v
   if (k === "put" || k === "setAlarm") return (...args) => {
     const keys = typeof args[0] === "object" && args[0] !== null ? Object.keys(args[0]) : [String(args[0])]
-    if (plan.kind === k && (plan.match == null || keys.some((x) => x.startsWith(plan.match))) && plan.skip-- <= 0) {
+    if (plan.kind === k && (plan.names == null || plan.names.includes(who)) && (plan.match == null || keys.some((x) => x.startsWith(plan.match))) && plan.skip-- <= 0) {
       plan.hits++
       if (plan.once) plan.kind = null
       throw new RangeError("the storage refused the write (planned)")
     }
     return v.apply(t, args)
   }
-  if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(refusing(txn)), ...r)
+  if (k === "transaction") return (f, ...r) => v.call(t, (txn) => f(refusing(txn, who)), ...r)
   return v.bind(t)
 } })
 export class ShemActor extends hosted.ShemActor {
-  constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? refusing(t.storage) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
+  constructor(state, env) { super(new Proxy(state, { get: (t, k) => k === "storage" ? refusing(t.storage, String(state.id.name)) : (typeof t[k] === "function" ? t[k].bind(t) : t[k]) }), env) }
 }
 export default {
   async fetch(request, env) {
@@ -64,7 +66,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv108-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv108-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
@@ -92,17 +94,18 @@ const saved = console.error
 try {
   console.error = () => {}
   await check("ADV108-CF1 a timer's end whose turn the storage refused is sent again, not dropped: the sleep ends", async () => {
-    // (refused: the nap's snapshot as its timer's end is applied, once, armed while it sleeps)
+    // (refused: the nap's snapshot as its timer's end is applied, once: its second, the first being its turn on the
+    // call. Armed by count, not 150 ms into the sleep: on a loaded machine the turn on the call came after that, and a
+    // refused write of that turn drops the call's wire, so the caller heard interruption, as documented)
+    await plan({ kind: "put", match: "hostParts", once: true, hits: 0, skip: 1, names: ['nap108cf/arg:{"r":"cf1"}'] })
     const answer = post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf1"}')}/nap`, "400", 12000)
-    await sleep(150)
-    await plan({ kind: "put", match: "hostParts", once: true, hits: 0 })
     const got = await answer
     const p = await plan({ kind: null })
     assert.equal(p.hits, 1, "the control: the storage refused the turn of the timer's end")
     assert.match(got, /^200 .*woke/, `the sleep whose end's turn the storage refused never ended: ${got}`)
   })
   await check("ADV108-CF2 a refused alarm puts the actor back to what is stored: the turn is applied when its wire comes again", async () => {
-    await plan({ kind: "setAlarm", match: null, once: true, hits: 0 })
+    await plan({ kind: "setAlarm", match: null, once: true, hits: 0, skip: 0, names: ['nap108cf/arg:{"r":"cf2"}'] })
     const got = await post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf2"}')}/nap`, "100", 12000)
     const p = await plan({ kind: null })
     assert.equal(p.hits, 1, "the control: the storage refused the alarm")
@@ -113,9 +116,15 @@ try {
   await check("ADV108-CF3 an invocation refused to its calling actor is answered even when the caller's storage refuses the answer at first", async () => {
     // (every snapshot after the caller's first, for a moment: the callee's turn on the request, refused, is answered
     // "interrupted", and the caller's turn on that answer is refused too)
-    await plan({ kind: "put", match: "hostParts", once: false, hits: 0, skip: 1 })
+    // (only the caller's and the callee's: CF2's actor, under load, still writes after its check has ended)
+    await plan({ kind: "put", match: "hostParts", once: false, hits: 0, skip: 1, names: ['caller108cf/arg:{"r":"cf3"}', 'callee108cf/arg:{"r":"cf3"}'] })
     const answer = post(`/caller108cf/${encodeURIComponent('arg:{"r":"cf3"}')}/go`, "", 15000)
-    await sleep(400)
+    // (lifted once both were refused, not after a fixed 400 ms, which on a loaded machine could end before either)
+    const until = Date.now() + 10_000
+    while ((await plan({})).hits < 2) {
+      if (Date.now() > until) throw new Error(`the control: the callee's turn and the caller's on its answer were not both refused in 10 s (${JSON.stringify(await plan({}))})`)
+      await sleep(10)
+    }
     const p = await plan({ kind: null })
     const got = await answer
     assert.ok(p.hits >= 1, "the control: the storage refused writes")

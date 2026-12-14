@@ -8,12 +8,14 @@
  * `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "90 seconds") => Effect.gen(function* () {
@@ -21,9 +23,9 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
   if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
   else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 16).join("\n  ")}`) }
 })
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-ticket21-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-ticket21-"))
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }))
-const base = 20000 + Math.floor(Math.random() * 20000)
+const base = await portBlock(20)
 
 const runs: Array<{ n: number; key: string | undefined; at: number }> = []
 const Note = Fn.define("t21cnote", { argument: { n: Schema.Number }, result: Schema.Number })
@@ -63,7 +65,8 @@ const body = Effect.gen(function* () {
     yield* Effect.provide(Idempotency.withIdempotencyKey(Fn.client(Note).triggerAt(new Date(due), { n: 2 }), "t21c-key"), c.layer)
     c.gone()
     yield* Effect.sleep(500)
-    assert.equal(runs.length, 0, "the control: it is not due yet")
+    // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
+    if (Date.now() < due) assert.equal(runs.length, 0, "the control: it is not due yet")
     for (let i = 0; i < 100 && runs.length === 0; i++) yield* Effect.sleep(100)
     yield* Effect.sleep(500)
   }))

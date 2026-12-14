@@ -19,7 +19,7 @@
  */
 import { Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Http, Invocation, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
@@ -27,6 +27,7 @@ import { SYSTEM } from "../src/shem/internal/launch.js"
 import type { LocalSystem } from "../src/shem/internal/local.js"
 import type { Address, Wire } from "../src/shem/internal/host.js"
 import { Coverage, dimension, product } from "./properties/shapes-core.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const quiet = Logger.layer([])
@@ -160,7 +161,7 @@ const storedRecords = (store: StoreSvc): Array<{ elements: Array<unknown>; outco
 
 // ---------------------------------------------------------------- one case on memory, memory-durable or SQLite
 
-const dir = mkdtempSync(join(tmpdir(), "shem-drop307-"))
+const dir = tempDir(join(tmpdir(), "shem-drop307-"))
 let files = 0
 const onLocal = (d: Direction, p: Prov, r: Restart): Effect.Effect<Array<string>> => Effect.gen(function* () {
   const restart = r !== "no restart"

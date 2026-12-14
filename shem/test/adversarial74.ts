@@ -4,11 +4,11 @@
  * exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { Actor, ClaudeAgent, Harness, ShemProvider, Method } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -38,7 +38,7 @@ const adv1 = check("ADV74-1 an actor's state Schema that define would refuse as 
   on: { start: () => ({ state: { v: null } }) }
     })
   } catch { return }   // refused at implement, as define refuses it: fixed
-  const file = join(mkdtempSync(join(tmpdir(), "shem-adv74-")), "s.db")
+  const file = join(tempDir(join(tmpdir(), "shem-adv74-")), "s.db")
   const boot = ShemProvider.host(st).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(file)))
   const before = yield* Effect.gen(function* () {
     const c = Actor.client(St)()

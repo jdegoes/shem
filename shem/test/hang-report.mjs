@@ -7,3 +7,10 @@ process.on("SIGUSR2", () => {
   for (const kind of open) counts[kind] = (counts[kind] ?? 0) + 1
   process.stderr.write(`[hang-report] open handles: ${Object.entries(counts).map(([k, n]) => `${k} x${n}`).join(", ") || "none"}\n`)
 })
+
+// At its exit, the file's own CPU time, for the runner's measure of it (`SHEM_RUN_CPU`; only the file the runner
+// started, not a process it starts in turn with this module preloaded).
+if (process.env.SHEM_RUN_CPU && process.ppid === Number(process.env.SHEM_RUN_PARENT)) {
+  const { writeFileSync } = await import("node:fs")
+  process.on("exit", () => { try { writeFileSync(process.env.SHEM_RUN_CPU, JSON.stringify(process.cpuUsage())) } catch {} })
+}

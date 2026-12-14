@@ -59,13 +59,14 @@
  */
 import { Effect } from "effect"
 import { spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { markFailed, seed } from "./common.js"
 import { combinations, Coverage, dimension, pairwise, rng, seedOf } from "./shapes.js"
 import type { Dimension, Row } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = process.env.SHEM_SOURCE ?? resolve(here, "../../..")
@@ -90,8 +91,8 @@ const notOk = (name: string, detail: string) => { failures++; console.log(`not o
 interface Program { readonly key: string; readonly text: string; readonly show: string }
 
 const scratch = () => process.env.SHEM_PROPERTY_SCRATCH
-  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), mkdtempSync(join(process.env.SHEM_PROPERTY_SCRATCH, "types-grammar-")))
-  : mkdtempSync(join(tmpdir(), "shem-types-grammar-"))
+  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), tempDir(join(process.env.SHEM_PROPERTY_SCRATCH, "types-grammar-")))
+  : tempDir(join(tmpdir(), "shem-types-grammar-"))
 
 const preamble = [
   `import { Effect, Layer, Schema } from "effect"`,

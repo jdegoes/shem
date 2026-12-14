@@ -1,13 +1,14 @@
 // Adversarial regressions for the Cloudflare provider, pass 102, on Miniflare (as test/adversarial95.mjs). Each
 // check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { Actor, Http, ShemProvider } from "shem"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Schema } from "effect"
@@ -19,7 +20,7 @@ const hosted = host({ actors: [count] })
 export class ShemActor extends hosted.ShemActor {}
 export default hosted.worker
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv102-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv102-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

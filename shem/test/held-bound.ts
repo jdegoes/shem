@@ -12,13 +12,13 @@
  * Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Deferred, Effect, Exit, Layer, Logger, Queue, Schema, Scope, Stream } from "effect"
 import type { Pull } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method, ShemProvider } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -157,7 +157,7 @@ const actorChecks = (p: string) => ({
 const onMemory = <A>(body: Effect.Effect<A, unknown, ShemProvider.ShemProvider>) =>
   Effect.scoped(Effect.flatMap(Layer.build(server()), (ctx) => Effect.provide(body, ctx)))
 const onSqlite = <A>(body: Effect.Effect<A, unknown, ShemProvider.ShemProvider>) =>
-  Effect.scoped(Effect.flatMap(Layer.build(server(ShemProvider.sqliteStore(join(mkdtempSync(join(tmpdir(), "shem-hb-")), "shem.db")))), (ctx) => Effect.provide(body, ctx)))
+  Effect.scoped(Effect.flatMap(Layer.build(server(ShemProvider.sqliteStore(join(tempDir(join(tmpdir(), "shem-hb-")), "shem.db")))), (ctx) => Effect.provide(body, ctx)))
 
 /** The function checks: through the provider (`ShemProvider.remote`), as Effect code elsewhere calls it. The run starts
  *  with the first read. */

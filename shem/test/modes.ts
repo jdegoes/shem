@@ -7,7 +7,22 @@ import { isDeepStrictEqual } from "node:util"
 import { Actor, Call, Fn, Mode, ShemProvider, TestRuntime, Timer } from "../src/shem/index.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
-const settle = Effect.sleep("60 millis")
+// Each check waits for the state it reads, not a fixed time (60 to 200 ms here once, which a loaded machine outran):
+// `eventually` reads until it sees what it wants, for at most 10 s; a step, a reply or a review the check needs in
+// flight waits at a gate (`held`) the check opens, or never opens, so it is in flight for as long as the check needs.
+const eventually = <A, E, R>(read: Effect.Effect<A, E, R>, want: A) => Effect.gen(function* () {
+  let got = yield* read
+  for (const until = Date.now() + 10_000; !isDeepStrictEqual(got, want) && Date.now() < until;) { yield* Effect.sleep("10 millis"); got = yield* read }
+  assert.deepEqual(got, want)
+})
+/** A gate: `wait` ends once `open` is called (an Effect.promise, so interruptible); `interrupted` counts the waits
+ *  interrupted. */
+const held = () => {
+  let open = () => {}
+  const opened = new Promise<void>((resolve) => { open = resolve })
+  const gate = { interrupted: 0, open, wait: Effect.onInterrupt(Effect.promise(() => opened), () => Effect.sync(() => { gate.interrupted++ })) }
+  return gate
+}
 const Lines = Schema.Array(Schema.String)
 
 // ---------------------------------------------------------------- U1: an agent loop
@@ -75,8 +90,8 @@ const agent = Actor.implement(Agent)({
   }
 })
 const logged: string[] = []
-let stepDelay = 0
-const step = Fn.implement(Step)(({ transcript }) => Effect.as(Effect.sleep(`${stepDelay} millis`),
+let stepGate: ReturnType<typeof held> | undefined
+const step = Fn.implement(Step)(({ transcript }) => Effect.as(Effect.suspend(() => stepGate?.wait ?? Effect.void),
   transcript.some((l) => l.startsWith("tool ")) || !transcript.some((l) => l.includes("delete"))
     ? { _tag: "answer" as const, text: `answer after ${transcript.length}` } : { _tag: "tool" as const, tool: "rm" }))
 const approve = Fn.implement(Approve)(() => Effect.succeed(true))
@@ -107,7 +122,7 @@ const breaker = Actor.implement(Breaker)({
         if (Exit.isSuccess(response)) return { state: { failures: 0, probing: false }, do: [...answer, ...(mode?.mode === "halfOpen" ? [enter("closed")] : [])] }
         const failures = state.failures + 1
         const trip = mode?.mode === "halfOpen" || (mode?.mode === "closed" && failures >= 2)
-        return { state: { failures, probing: false }, do: [...answer, ...(trip ? [enter("open", { millis: 80 })] : [])] }
+        return { state: { failures, probing: false }, do: [...answer, ...(trip ? [enter("open", { millis: 1000 })] : [])] }
       }
     }
   },
@@ -163,8 +178,8 @@ const chat = Actor.implement(Chat)({
     sent: ({ state, succeed }) => [succeed(state.sent)]
   }
 })
-let replyDelay = 0
-const reply = Fn.implement(Reply)(({ text }) => Effect.as(Effect.sleep(`${replyDelay} millis`), `re: ${text}`))
+let replyGate: ReturnType<typeof held> | undefined
+const reply = Fn.implement(Reply)(({ text }) => Effect.as(Effect.suspend(() => replyGate?.wait ?? Effect.void), `re: ${text}`))
 
 // ---------------------------------------------------------------- U10: a document review
 
@@ -213,9 +228,10 @@ const doc = Actor.implement(Doc)({
       ? `inReview pending ${mode.state?.pending.join("+") ?? "?"}` : `${mode?.mode ?? "none"} ${state.published}`)]
   }
 })
-let reviewDelay = 0
 const reviewed: string[] = []
-const review = Fn.implement(Review)(({ reviewer, doc: d }) => Effect.as(Effect.sleep(`${reviewer === "slow" ? 150 : reviewDelay} millis`),
+// (the "slow" reviewer waits at its gate)
+const slowGate = held()
+const review = Fn.implement(Review)(({ reviewer, doc: d }) => Effect.as(reviewer === "slow" ? slowGate.wait : Effect.void,
   !d.includes("typo")).pipe(Effect.tap(() => Effect.sync(() => { reviewed.push(reviewer) }))))
 
 // ---------------------------------------------------------------- next beside handlers
@@ -287,22 +303,27 @@ const app = ShemProvider.host(agent, breaker, chat, doc, desk, holder).pipe(
 const program = Effect.gen(function* () {
   // MO1: U1, the agent loop
   const a = Actor.client(Agent)()
-  yield* a.prompt({ text: "hello" }); yield* settle
-  assert.equal(yield* a.status(), "idle")
+  yield* a.prompt({ text: "hello" })
+  yield* eventually(a.status(), "idle")
   assert.deepEqual(yield* a.transcript(), ["hello", "answer after 1"])
-  yield* a.prompt({ text: "delete the logs" }); yield* settle
-  assert.equal(yield* a.status(), "idle")
+  yield* a.prompt({ text: "delete the logs" })
+  yield* eventually(a.status(), "idle")
   assert.deepEqual(yield* a.transcript(), ["hello", "answer after 1", "delete the logs", "tool rm", "answer after 4"])
   assert.deepEqual(logged, ["step over 1 lines", "step over 3 lines", "step over 4 lines"])
   ok("MO1 U1 agent loop: next routes answer to idle and tool to awaiting, which thinks again; a mode emits, the actor logs")
   // MO2: steering joins the step in flight (read through uses when it answers); cancel interrupts it
-  stepDelay = 100
-  yield* a.prompt({ text: "slow" }); yield* a.steer({ text: "be brief" }); yield* Effect.sleep("200 millis")
+  // (the step held in flight while the steering comes, then let go)
+  stepGate = held()
+  yield* a.prompt({ text: "slow" }); yield* a.steer({ text: "be brief" }); stepGate.open()
+  yield* eventually(a.status(), "idle")
   assert.deepEqual(logged.at(-1), "step over 7 lines")   // started over 6: the steering joined
-  yield* a.prompt({ text: "never mind" }); yield* a.cancel(); yield* Effect.sleep("200 millis")
-  assert.equal(yield* a.status(), "idle")
+  // (the step held in flight, never let go: cancelling interrupts it)
+  stepGate = held()
+  yield* a.prompt({ text: "never mind" }); yield* a.cancel()
+  yield* eventually(a.status(), "idle")
+  yield* eventually(Effect.sync(() => stepGate!.interrupted), 1)
   assert.equal((yield* a.transcript()).at(-1), "never mind")
-  stepDelay = 0
+  stepGate = undefined
   ok("MO2 U1 steering is read through uses when the step answers; cancel interrupts the step, whose answer never comes")
 
   // MO3: U3, the circuit breaker
@@ -312,48 +333,51 @@ const program = Effect.gen(function* () {
   assert.equal(Exit.isFailure(yield* Effect.exit(b.call({ fail: true }))), true)
   assert.equal(yield* b.status(), "open 2")
   assert.deepEqual(yield* Effect.flip(b.call({ fail: false })), "open")
-  yield* Effect.sleep("150 millis")
-  assert.equal(yield* b.status(), "halfOpen 2")
+  yield* eventually(b.status(), "halfOpen 2")
   assert.equal(yield* b.call({ fail: false }), "fine")
   assert.equal(yield* b.status(), "closed 0")
   ok("MO3 U3 circuit breaker: two failures open it, open is a timer mode, half-open lets one probe through and closes")
 
   // MO4: U8, the human handoff
   const c = Actor.client(Chat)()
-  yield* c.say({ text: "hi" }); yield* settle
-  assert.deepEqual(yield* c.sent(), ["bot: re: hi"])
-  replyDelay = 100
-  yield* c.say({ text: "refund?" }); yield* c.handoff({ agent: "ana" }); yield* Effect.sleep("200 millis")
-  assert.equal(yield* c.status(), "human ana")
+  yield* c.say({ text: "hi" })
+  yield* eventually(c.sent(), ["bot: re: hi"])
+  // (the bot's reply held in flight: the handoff interrupts it)
+  replyGate = held()
+  yield* c.say({ text: "refund?" }); yield* c.handoff({ agent: "ana" })
+  yield* eventually(c.status(), "human ana")
+  yield* eventually(Effect.sync(() => replyGate!.interrupted), 1)
   yield* c.agentSays({ text: "I can help" })
   assert.deepEqual(yield* c.sent(), ["bot: re: hi", "ana: I can help"])
   yield* c.close()
   assert.equal(yield* c.status(), "closed")
-  replyDelay = 0
+  replyGate = undefined
   ok("MO4 U8 handoff: the bot's reply in flight is interrupted on handoff and never reaches the user; the human mode holds its agent")
 
   // MO5: U10, the document review
   const d = Actor.client(Doc)()
-  yield* d.edit({ text: "a fine doc" }); yield* d.submit({ reviewers: ["ann", "bob"] }); yield* settle
-  assert.equal(yield* d.status(), "published 1")
-  yield* d.edit({ text: "a typo doc" }); yield* d.submit({ reviewers: ["ann"] }); yield* settle
-  assert.equal(yield* d.status(), "draft 1")
-  yield* d.edit({ text: "a fixed doc" }); yield* d.submit({ reviewers: ["ann", "slow"] }); yield* settle
-  assert.equal(yield* d.status(), "inReview pending slow")
+  yield* d.edit({ text: "a fine doc" }); yield* d.submit({ reviewers: ["ann", "bob"] })
+  yield* eventually(d.status(), "published 1")
+  yield* d.edit({ text: "a typo doc" }); yield* d.submit({ reviewers: ["ann"] })
+  yield* eventually(d.status(), "draft 1")
+  yield* d.edit({ text: "a fixed doc" }); yield* d.submit({ reviewers: ["ann", "slow"] })
+  yield* eventually(d.status(), "inReview pending slow")
   const before = reviewed.length
-  yield* d.withdraw(); yield* Effect.sleep("200 millis")
-  assert.equal(yield* d.status(), "draft 1")
+  // (the slow review, held in flight: withdrawing interrupts it, and it records nothing)
+  yield* d.withdraw()
+  yield* eventually(d.status(), "draft 1")
+  yield* eventually(Effect.sync(() => slowGate.interrupted), 1)
   assert.equal(reviewed.length, before)
   ok("MO5 U10 review: all accept, published; one rejects, draft; status reads the mode's pending reviewers; withdrawing cancels the review")
 
   // MO6: next beside handlers
   const k = Actor.client(Desk)()
-  yield* k.run({ pass: true, override: false }); yield* settle
-  assert.equal(yield* k.status(), "done 1")
-  yield* k.run({ pass: true, override: true }); yield* settle
-  assert.equal(yield* k.status(), "special")
-  yield* k.run({ pass: false, override: false }); yield* settle
-  assert.equal(yield* k.status(), "none")
+  yield* k.run({ pass: true, override: false })
+  yield* eventually(k.status(), "done 1")
+  yield* k.run({ pass: true, override: true })
+  yield* eventually(k.status(), "special")
+  yield* k.run({ pass: false, override: false })
+  yield* eventually(k.status(), "none")
   ok("MO6 next is the default: a handler's enter wins, a failure moves nowhere, and a stateful mode without an argument is entered with nothing")
 
   const rt = new TestRuntime().register(chain)

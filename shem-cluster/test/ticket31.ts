@@ -29,7 +29,7 @@
  */
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
+import { openSync, readFileSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -40,13 +40,15 @@ import { Actor } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { COUNT, Fwd, fwd, stream } from "./ticket27-app.js"
 import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-ticket31-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-ticket31-"))
 const sqlite = join(dir, "t27.db")
 // (each run recorded, a run again held until stopped: `ticket27-app.ts`; read at each run, so this process's too)
 process.env.T27_RUNS_DB = join(dir, "runs.db")
-const base = 20000 + Math.floor(Math.random() * 20000)
+const base = await portBlock(20)
 const children: Array<{ name: string; proc: ChildProcess; log: string }> = []
 process.on("exit", () => { for (const c of children) if (c.proc.exitCode === null && c.proc.signalCode === null) c.proc.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })
 const here = dirname(fileURLToPath(import.meta.url))

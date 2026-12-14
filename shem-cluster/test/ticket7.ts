@@ -7,11 +7,12 @@
 import { Cause, Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Invocation, ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { tempDir } from "./temp.js"
 
 const R = Actor.define("ticket7r", { methods: { count: { result: Schema.Number }, nums: { emits: Schema.Number } } })
 const r = Actor.implement(R)({ methods: { count: ({ succeed }) => [succeed(7)], nums: ({ emit, succeed }) => [emit(1), succeed()] } })
@@ -39,7 +40,7 @@ const built = <X>(layer: Layer.Layer<X, unknown, never>, body: (ctx: Context.Con
 
 const run = Effect.gen(function* () {
   const memory = yield* built(ShemProvider.host(r).pipe(Layer.provideMerge(ShemProvider.memory)) as never, outcomes)
-  const dir = mkdtempSync(join(tmpdir(), "shem-ticket7-"))
+  const dir = tempDir(join(tmpdir(), "shem-ticket7-"))
   const sqlite = yield* built(ShemProvider.host(r).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db")))) as never, outcomes)
   rmSync(dir, { recursive: true, force: true })
   const config = ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)

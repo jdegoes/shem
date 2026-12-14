@@ -8,9 +8,9 @@
     "shem": "./bin/shem.mjs"
   },
   "scripts": {
-    "build": "rm -rf \"${npm_config_local_prefix:?}/dist\" && tsc -p .",
-    "test": "npm run build && node test/run.mjs",
-    "properties": "npm run build && node test/run.mjs properties",
+    "build": "node test/lock.mjs hold build -- 'rm -rf \"${npm_config_local_prefix:?}/dist\" && tsc -p .'",
+    "test": "node test/lock.mjs hold test -- 'npm run build && node test/run.mjs'",
+    "properties": "node test/lock.mjs hold test -- 'npm run build && node test/run.mjs properties'",
     "test:live": "npm run build && npm install --no-save --silent @anthropic-ai/claude-agent-sdk && node examples/claude-agent-live.mjs"
   },
   "dependencies": {

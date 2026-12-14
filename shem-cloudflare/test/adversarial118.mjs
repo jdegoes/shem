@@ -1,11 +1,12 @@
 // Adversarial checks for the Cloudflare provider, pass 118, on Miniflare (as test/adversarial113.mjs). Each prints
 // `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 // ADV118-CF1 (a check, no finding): Cloudflare has no `cancel`, so an interrupted sleep's stored timer stays until
 // due. Firing then, it must be harmless (G2, G5, G7): the same slot's next sleep, started after the interrupt, ends
@@ -36,7 +37,7 @@ const hosted = host({ actors: [sleeper] })
 export class ShemActor extends hosted.ShemActor {}
 export default { fetch: (request, env) => hosted.worker.fetch(request, env) }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv118-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-adv118-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },

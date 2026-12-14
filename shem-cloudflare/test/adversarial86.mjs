@@ -8,11 +8,11 @@
 // the restarted object 10 s: under load the start, or the restarted alarm's 2,000 sends, which the tally hears only
 // once all are sent, took longer, and it failed with nothing wrong.)
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 // (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
 import { send } from "./send.mjs"
 
@@ -83,7 +83,7 @@ export default {
   }
 }
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv86-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv86-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: process.env.SHEM_CF_SRC ?? new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",
@@ -114,7 +114,7 @@ await check("ADV86-CF1 an alarm cut off mid-send, a wire it delivered having set
   // (cut off as the alarm delivers the ties: after its 2nd write, the first tie's (which set the 40 s sleep), and
   // after its 100th; the 40 s sleep is ahead)
   for (const at of [2, 100]) {
-    const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv86-store-"))
+    const dir = tempDir(join(tmpdir(), "shem-cf-adv86-store-"))
     const first = make(dir)
     assert.equal(await post(first, `/stall?at=${at}`, ""), "200 set")
     const started = Date.now()

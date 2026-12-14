@@ -10,13 +10,14 @@
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Http, Idempotency, ShemProvider } from "shem"
+import { tempDir } from "./temp.mjs"
 
 // (the client's view of the Worker's actor type, for Http.provider: T25-CF4)
 const Clerk = Actor.define("clerk25cf", { make: { id: Schema.String }, methods: { note: { argument: { n: Schema.Number }, result: Schema.Number }, ticks: { emits: Schema.Number } } })
@@ -61,7 +62,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-t25-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-t25-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
@@ -123,7 +124,9 @@ try {
         assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: 2 }), { prefer: "respond-async", "trigger-at": "1" })).status, 400)
         assert.equal((await post(mf, path("a", "ticks"), "", { prefer: "respond-async", "trigger-at": new Date(at).toISOString() })).status, 400)
         assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: "x" }), { prefer: "respond-async", "trigger-at": new Date(at).toISOString() })).status, 400)
-        assert.deepEqual(await ranOf(mf, 1), [], "the control: it is not due yet")
+        // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
+        const early1 = await ranOf(mf, 1)
+        if (Date.now() < at) assert.deepEqual(early1, [], "the control: it is not due yet")
         await sleep(1200)
         const want = await derived(mf, "t25-cf-hand")
         const seen = await ranOf(mf, 1)
@@ -136,7 +139,9 @@ try {
         const at = Date.now() + 800
         assert.deepEqual(await trigger(mf, "b", 3, at, "t25-cf-evict"), { status: 202, text: "null" })
         assert.equal((await post(mf, `/evict/${encodeURIComponent(objectOf("b"))}`, "")).text, "evicted")
-        assert.deepEqual(await ranOf(mf, 3), [], "the control: it is not due yet")
+        // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
+        const early3 = await ranOf(mf, 3)
+        if (Date.now() < at) assert.deepEqual(early3, [], "the control: it is not due yet")
         await sleep(1600)
         const seen = await ranOf(mf, 3)
         assert.deepEqual(seen.map((r) => r.key), [want], `not run once with its key after the eviction: ${JSON.stringify(seen)}`)
@@ -153,7 +158,9 @@ try {
         const at = Date.now() + 800
         await Effect.runPromise(Effect.provide(Idempotency.withIdempotencyKey(Actor.client(Clerk)({ id: "d" }).note.triggerAt(new Date(at), { n: 5 }), "t25-cf-provider"), layer))
         alive = false
-        assert.deepEqual(await ranOf(mf, 5), [], "the control: it is not due yet")
+        // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
+        const early5 = await ranOf(mf, 5)
+        if (Date.now() < at) assert.deepEqual(early5, [], "the control: it is not due yet")
         await sleep(1600)
         const seen = await ranOf(mf, 5)
         assert.deepEqual(seen.map((r) => r.key), [want], `not run once with its key: ${JSON.stringify(seen)}`)

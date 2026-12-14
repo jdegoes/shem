@@ -70,7 +70,7 @@
  * prints each run on stderr; `SHEM_RESTARTS_CASE=<case JSON>` runs one case.
  */
 import { Arbitrary, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as Ch from "effect/Channel"
@@ -80,6 +80,7 @@ import type { LocalSystem } from "../../src/shem/internal/local.js"
 import type { Failure } from "./common.js"
 import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
 import { Coverage, dimension, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -393,7 +394,7 @@ const app = Layer.mergeAll((ShemProvider.host as any)(a).pipe(Layer.provide(func
   (ShemProvider.host as any)(sink), (ShemProvider.host as any)(kid)) as unknown as Layer.Layer<never, never, ShemProvider.ShemProvider>
 /** memory, or SQLite (restarted by the script). */
 const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Run> => quiet(Effect.gen(function* () {
-  const dir = sqlite ? mkdtempSync(join(scratch, "shem-restarts-")) : undefined
+  const dir = sqlite ? tempDir(join(scratch, "shem-restarts-")) : undefined
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => sqlite ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir!, "shem.db")))) as never : ShemProvider.memory
   let scope = yield* Scope.make()
   const build = () => Layer.buildWithScope(app.pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>, scope)
@@ -613,7 +614,7 @@ const rerunRun = (c: RerunCase): Effect.Effect<{ readonly heard: string; readonl
   rrRuns = 0
   rrEnded = new Set()
   const ref = rerunReference(c)
-  const dir = c.store === "SQLite" ? mkdtempSync(join(scratch, "shem-rerun-")) : undefined
+  const dir = c.store === "SQLite" ? tempDir(join(scratch, "shem-rerun-")) : undefined
   yield* Effect.addFinalizer(() => Effect.sync(() => { if (dir) rmSync(dir, { recursive: true, force: true }) }))
   const store = Layer.succeedContext(yield* Layer.build(dir ? ShemProvider.sqliteStore(join(dir, "shem.db")) : ShemProvider.memoryStore))
   const boot = () => ShemProvider.host(rrFwd).pipe(Layer.provide(rrStream), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))

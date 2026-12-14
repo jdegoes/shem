@@ -22,7 +22,7 @@
  * `SHEM_LIMITS_ONLY=workspace|store`.
  */
 import { Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
@@ -35,11 +35,12 @@ import type { Failure } from "./common.js"
 import { fail, finish, seed, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
 import type { Row } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const r = rng(seedOf(`${seed}:limits`))
 const quietLogs = Logger.layer([])
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
-const root = mkdtempSync(join(scratch, "shem-limits-"))
+const root = tempDir(join(scratch, "shem-limits-"))
 const debug = (s: string) => { if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${s}`) }
 const only = process.env.SHEM_LIMITS_ONLY
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v !== null && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v
@@ -218,7 +219,7 @@ const uncaught: Array<string> = []
 process.on("uncaughtException", (e) => { uncaught.push(e instanceof Error ? (e.stack ?? e.message).split("\n").slice(0, 4).join(" / ") : String(e)) })
 const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
   const rid = `s${++storeRuns}-${Date.now()}`
-  const dir = c.store === "SQLite store" ? mkdtempSync(join(root, "sqlite-")) : undefined
+  const dir = c.store === "SQLite store" ? tempDir(join(root, "sqlite-")) : undefined
   const innerScope = yield* Scope.make()
   const inner = (yield* Effect.provide(Effect.service(ShemProvider.Store), yield* Layer.buildWithScope(dir ? ShemProvider.sqliteStore(join(dir, "shem.db")) : ShemProvider.memoryStore, innerScope))) as Svc
   const refusing: { test?: (key: string) => boolean; once: boolean; hits: number } = { once: c.how === "refused once", hits: 0 }

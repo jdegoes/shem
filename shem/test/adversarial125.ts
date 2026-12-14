@@ -6,10 +6,11 @@
  * per check; any failure exits non-zero.
  */
 import { Context, Effect, Exit, Layer, Schema, Scope } from "effect"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, ShemProvider, Call, Method } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void>) => body().then(
@@ -38,7 +39,7 @@ const poker = Actor.implement(Poker)({
 
 type How = "trigger" | "request" | "outside"
 const refusedOnce = (how: How) => Effect.runPromise(Effect.gen(function* () {
-  const dir = mkdtempSync(join(tmpdir(), "shem-adv125-"))
+  const dir = tempDir(join(tmpdir(), "shem-adv125-"))
   const storeScope = yield* Scope.make()
   const store = yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")), storeScope)
   const inner = Context.get(store, ShemProvider.Store)

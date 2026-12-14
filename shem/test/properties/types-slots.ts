@@ -51,12 +51,13 @@
  */
 import { Effect } from "effect"
 import { spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Coverage, combinations, dimension, fastMode } from "./shapes.js"
 import type { Row } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = process.env.SHEM_SOURCE ?? resolve(here, "../../..")
@@ -307,8 +308,8 @@ const doneProgram = (c: DoneCase, i: number): Program => {
 // ---------------------------------------------------------------- compiling (as types-requirements.ts)
 
 const scratch = () => process.env.SHEM_PROPERTY_SCRATCH
-  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), mkdtempSync(join(process.env.SHEM_PROPERTY_SCRATCH, "types-slots-")))
-  : mkdtempSync(join(tmpdir(), "shem-types-slots-"))
+  ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), tempDir(join(process.env.SHEM_PROPERTY_SCRATCH, "types-slots-")))
+  : tempDir(join(tmpdir(), "shem-types-slots-"))
 /** Compile the programs in one file: each program's errors, by its line (from its first). */
 const compile = (dir: string, programs: ReadonlyArray<Program>): Promise<{ readonly errors: ReadonlyArray<ReadonlyArray<{ readonly line: number; readonly text: string }>>; readonly modules: Record<string, any> }> => {
   const lines = [...preamble]

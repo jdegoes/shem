@@ -6,12 +6,12 @@
 // arrives (`toJson` equality), or is refused cleanly (an unregistered symbol, before it is sent); never garbled. The
 // catalog, the actors and the probe are Shem's own (`shem/test-properties/values`).
 // Environment: SHEM_PROPERTY_SEED, SHEM_PROPERTY_FAST=1 (each shape once: `npm test`).
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inspect } from "node:util"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import { Effect, Exit, Layer, Logger, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Http, Invocation, Method, Mode, ShemProvider } from "shem"
@@ -19,10 +19,11 @@ import { toJson } from "shem/provider"
 import { agrees, makeValueActors, POSITIONS, probe, shapeOf, SHAPES } from "shem/test-properties/values"
 import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
 import { send } from "./send.mjs"
+import { tempDir } from "./temp.mjs"
 
 let failures = 0
 const show = (v) => inspect(v, { depth: 8, breakLength: 160 })
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-values-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-values-"))
 const workerOut = join(dir, "worker.mjs")
 await build({
   stdin: { contents: `import { Option, Schema } from "effect"
@@ -48,7 +49,7 @@ const check = (shape, position, path) => quiet(async () => {
   const { schema, values, refused } = shapeOf(Schema, Option, shape)
   const defs = makeValueActors(Schema, Actor, Call, Method, Mode, shape, schema)
   const eq = (a, b) => agrees(toJson, schema, a, b)
-  const persist = mkdtempSync(join(dir, "persist-"))
+  const persist = tempDir(join(dir, "persist-"))
   let mf = make(persist)
   const scope = Effect.runSync(Scope.make())
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [defs.V, defs.R] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (i, init) => send(mf, i, init) })), Layer.provide(Logger.layer([]))), scope))

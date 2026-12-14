@@ -33,12 +33,13 @@
  * `SHEM_CRASHES_TRACE` prints every store write on stderr.
  */
 import { Arbitrary, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Fn, Method, ShemProvider, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -332,7 +333,7 @@ type StoreName = "SQLite" | "memory-durable"
 const stats = { cases: 0, kills: 0, secondKills: 0, killsMidFlight: 0, cutSubmissions: 0, writes: 0 }
 /** One run: `limits` the writes each provider in turn may make before it dies (undefined: never). */
 const onStore = (c: CCase, store: StoreName, limits: ReadonlyArray<number | undefined>): Effect.Effect<Run> => quiet(Effect.gen(function* () {
-  const dir = store === "SQLite" ? mkdtempSync(join(scratch, "shem-crashes-")) : undefined
+  const dir = store === "SQLite" ? tempDir(join(scratch, "shem-crashes-")) : undefined
   const outer = yield* Scope.make()
   const inner: StoreService = store === "SQLite"
     ? Context.get(yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir!, "shem.db")) as unknown as Layer.Layer<ShemProvider.Store>, outer), ShemProvider.Store) as StoreService

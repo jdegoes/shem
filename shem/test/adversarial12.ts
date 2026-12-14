@@ -4,7 +4,6 @@
  * per check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Schema, Stream } from "effect"
@@ -14,6 +13,7 @@ import * as McpTest from "effect/ai/McpTest"
 import { Actor, Fn, Http, Mcp, ShemProvider, Workspace, Call, Method } from "../src/shem/index.js"
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -93,7 +93,7 @@ const adv123 = check("ADV12-3 WorkspaceMemory refuses writing over a directory o
     const listed = yield* w.list({ path: "d" })
     return `write d over a directory: ${over._tag}; write f/g under a file: ${under._tag}; list d: ${JSON.stringify(listed)}`
   }).pipe(Effect.provide(ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(adapter), Layer.provideMerge(ShemProvider.memory))))
-  const local = yield* run(WorkspaceLocal.layer(mkdtempSync(join(tmpdir(), "shem-adv12-"))))
+  const local = yield* run(WorkspaceLocal.layer(tempDir(join(tmpdir(), "shem-adv12-"))))
   const memory = yield* run(WorkspaceMemory.layer)
   assert.equal(memory, local)
 }) as never)

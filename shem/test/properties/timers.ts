@@ -43,13 +43,14 @@
  * each run on stderr; `SHEM_TIMERS_CASE=<case JSON>` runs one case.
  */
 import { Arbitrary, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Call, Http, Method, ShemProvider, TestRuntime, Timer } from "../../src/shem/index.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, property, runs, show, inContext } from "./common.js"
 import { Coverage, dimension, product, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- programs
 
@@ -331,7 +332,7 @@ const runId = (n: number) => { const id = `r${++runs_}`; runIds.set(n, id); retu
 const expectOf = (p: Prog, horizon: number) => model(p, horizon, Date.now()).length
 /** memory, or SQLite (restarted by the script). */
 const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Run> => quiet(Effect.gen(function* () {
-  const dir = sqlite ? mkdtempSync(join(scratch, "shem-timers-")) : undefined
+  const dir = sqlite ? tempDir(join(scratch, "shem-timers-")) : undefined
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => sqlite ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir!, "shem.db")))) as never : ShemProvider.memory
   let scope = yield* Scope.make()
   const build = () => Layer.buildWithScope((ShemProvider.host as any)(tmrs).pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>, scope)
@@ -508,7 +509,7 @@ interface Planned { readonly label: string; readonly due: number | undefined; re
 interface SRun { readonly planned: ReadonlyArray<Planned>; readonly landed: ReadonlyArray<{ label: string; at: number }>; readonly troubles: ReadonlyArray<string> }
 type SProvider = "memory" | "SQLite" | "Http.provider"
 const onSchedule = (c: SCase, p: SProvider): Effect.Effect<SRun> => quiet(Effect.gen(function* () {
-  const dir = p === "SQLite" ? mkdtempSync(join(scratch, "shem-timers-s-")) : undefined
+  const dir = p === "SQLite" ? tempDir(join(scratch, "shem-timers-s-")) : undefined
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => p === "SQLite" ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir!, "shem.db")))) as never : ShemProvider.memory
   let scope = yield* Scope.make()
   const server = () => (ShemProvider.host as any)(mark).pipe(Layer.provideMerge(platform())) as Layer.Layer<never>

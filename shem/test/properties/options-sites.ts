@@ -33,7 +33,7 @@ import { Actor, Fn, Harness, Model, ShemProvider, Workspace } from "../../src/sh
 import * as WorkspaceMemory from "../../src/shem/WorkspaceMemory.js"
 import { Schema } from "effect"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -41,6 +41,7 @@ import { seed } from "./common.js"
 import { markFailed } from "./common.js"
 import { Coverage, dimension, pairwise, rng, seedOf } from "./shapes.js"
 import type { Row } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = process.env.SHEM_SOURCE ?? resolve(here, "../../..")
@@ -432,8 +433,8 @@ const loopHonoured = async (): Promise<ReadonlyArray<string>> => {
 export const optionsObjects = Effect.promise(async () => {
   const started = Date.now()
   const dir = process.env.SHEM_PROPERTY_SCRATCH
-    ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), mkdtempSync(join(process.env.SHEM_PROPERTY_SCRATCH, "options-sites-")))
-    : mkdtempSync(join(tmpdir(), "shem-options-sites-"))
+    ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), tempDir(join(process.env.SHEM_PROPERTY_SCRATCH, "options-sites-")))
+    : tempDir(join(tmpdir(), "shem-options-sites-"))
   const runnable = { cf: bundle(dir, "cloudflare"), cl: bundle(dir, "cluster") }
   if (!runnable.cf || !runnable.cl) console.log(`# options objects: ${!runnable.cf ? "Cloudflare's" : ""}${!runnable.cf && !runnable.cl ? " and " : ""}${!runnable.cl ? "Cluster's" : ""} host could not be bundled: checked by the types only`)
   const cases = caseRows()

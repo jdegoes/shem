@@ -7,11 +7,12 @@
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
+import { tempDir } from "./temp.mjs"
 
 const source = `
 import { Effect, Exit, Layer, Schema } from "effect"
@@ -56,7 +57,7 @@ export default {
   }
 }
 `
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-t14-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-t14-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
@@ -89,8 +90,11 @@ try {
     try {
       await check("T14-CF1 a function's triggerAt made on Cloudflare runs at its time after its object is evicted, once, with its key", async () => {
         const key = 'arg:{"k":"a"}'
+        const at = Date.now() + 600
         assert.equal(await go(mf, key, { n: 1, after: 600, wait: 0 }), '200 "planned"')
-        assert.deepEqual(await runs(mf), [], "the control: it is not due yet")
+        // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
+        const early = await runs(mf)
+        if (Date.now() < at) assert.deepEqual(early, [], "the control: it is not due yet")
         assert.equal(await post(mf, `/evict/${encodeURIComponent(fnObject(key))}`), "200 evicted")
         await sleep(1400)
         assert.deepEqual(await runs(mf), [{ n: 1, key: "t14-key-1", done: true }], "a triggerAt whose object was evicted before its time was lost")

@@ -41,7 +41,7 @@
  */
 import { Arbitrary, Effect, Exit, Layer } from "effect"
 import { spawnSync } from "node:child_process"
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -53,6 +53,7 @@ import * as WorkspaceRemote from "../../src/shem/WorkspaceRemote.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, markFailed, property, runs, show } from "./common.js"
 import { combinations, Coverage, dimension, pick, seedOf } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- operations
 
@@ -225,7 +226,7 @@ const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`
 const command = (c: Cmd): string => c.c === "printf" ? `printf %s ${quote(c.text)} > ${quote(`./${c.p}`)}` : c.c === "mkdir" ? `mkdir -p ${quote(`./${c.p}`)}` : c.c === "rm" ? `rm -f ${quote(`./${c.p}`)}` : `cat ${quote(`./${c.p}`)}`
 type AdapterName = "memory" | "local" | "files" | "remote"
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
-const root = mkdtempSync(join(scratch, "shem-ws-props-"))
+const root = tempDir(join(scratch, "shem-ws-props-"))
 process.on("exit", () => { rmSync(root, { recursive: true, force: true }) })
 const envOf = (a: AdapterName): Layer.Layer<never> => (a === "files"
   ? ShemProvider.host(Workspace.files)

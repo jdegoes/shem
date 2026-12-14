@@ -2,12 +2,12 @@
 // (as test/adversarial92.mjs). Each check prints `ok - <name>` or
 // `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import { serialize } from "node:v8"
+import { tempDir } from "./temp.mjs"
 
 // (the storage limits, and the serialized-size estimate they use, are test/limits-shim.mjs's: shared with the other suites)
 import { serializedSize } from "./limits-shim.mjs"
@@ -107,7 +107,7 @@ export default {
   }
 }
 `
-const out = join(mkdtempSync(join(tmpdir(), "shem-cf-adv94-")), "worker.mjs")
+const out = join(tempDir(join(tmpdir(), "shem-cf-adv94-")), "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], target: "es2022",

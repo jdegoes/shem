@@ -13,7 +13,7 @@
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
+import { openSync, readFileSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -22,12 +22,14 @@ import { Context, Effect, Exit, Layer, Scope } from "effect"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { burst, cut, hear, once, recv, sender, slow } from "./audit4-app.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
 
 const CALLS = 6
 let failed = false
-const dir = mkdtempSync(join(tmpdir(), "shem-cluster-audit4-killed-"))
+const dir = tempDir(join(tmpdir(), "shem-cluster-audit4-killed-"))
 const sqlite = join(dir, "a4.db")
-const base = 20000 + Math.floor(Math.random() * 20000)
+const base = await portBlock(20)
 const log = join(dir, "r1.log")
 const child = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "audit4-runner.js"), sqlite, String(base + 1)], { env: { ...process.env, A4_CALLS: String(CALLS), A4_MILLIS: "4000" }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")] })
 process.on("exit", () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })

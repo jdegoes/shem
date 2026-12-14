@@ -77,7 +77,7 @@
  */
 import { refuseUnknownKeys } from "shem/internal/function"
 import { refuseNonObject, shown } from "shem/internal/options"
-import { Cause, DateTime, Deferred, Duration, Effect, Fiber, Layer, Option, PrimaryKey, Schema, Scope } from "effect"
+import { Cause, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema, Scope } from "effect"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
@@ -87,7 +87,13 @@ import { createServer } from "node:http"
 import type { Server } from "node:http"
 import { Readable } from "node:stream"
 import * as NodeClusterSocket from "@effect/platform-node/NodeClusterSocket"
-import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import * as Semaphore from "effect/Semaphore"
+import * as SqlClient from "effect/sql/SqlClient"
+import { classifySqliteError, SqlError } from "effect/sql/SqlError"
+import * as Statement from "effect/sql/Statement"
+import * as Stream from "effect/Stream"
+import { resolve as resolvePath } from "node:path"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
 import { ActorHost, CALLER_LEASE, CALLER_RENEW, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, sleepUntil, toJson } from "shem/provider"
 import type {
@@ -1668,14 +1674,138 @@ export const shardingDefaults: ShardingSettings = {
 }
 
 /**
- * A `Store` in a SQLite file several processes share (Node's `node:sqlite`,
- * in WAL mode, waiting up to five seconds for another writer).
+ * A SQLite file open in this process: its one connection, which the file's SQL client (Sharding's, shared by every
+ * runner of this process on the file), Shem's `Store` and the collector all use. `node:sqlite` waits for a busy
+ * database synchronously, blocking the event loop, and an Effect SQL transaction (`BEGIN IMMEDIATE`) holds the write
+ * lock across fiber yields: a second connection in this process that wrote while such a transaction was suspended
+ * stopped the thread, the transaction holding the lock among it, until its busy timeout, then failed "database is
+ * locked" (adversarial66's ADV66-2 timed out so; test/sqlite-one-writer.ts). On one connection there is no second writer in the process: a
+ * `Store` write made while the SQL client's transaction is open is made in it, and made again if it rolls back
+ * (`joined`). The busy timeout still waits for other processes.
  */
-export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => Layer.effect(ShemProvider.Store, Effect.acquireRelease(Effect.sync(() => {
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
-  const db = new DatabaseSync(path)
-  db.exec("pragma busy_timeout = 5000")
-  db.exec("pragma journal_mode = wal")
+interface OpenFile {
+  readonly key: string
+  readonly db: import("node:sqlite").DatabaseSync
+  users: number
+  client: SqlClient.SqlClient | undefined
+  /** The `Store`'s writes made while the SQL client's transaction was open, in order: made again if it rolls back. */
+  joined: Array<() => void> | undefined
+}
+const openFiles = new Map<string, OpenFile>()
+const openFile = (path: string): Effect.Effect<OpenFile, never, Scope.Scope> => Effect.acquireRelease(Effect.sync(() => {
+  const key = resolvePath(path)
+  let f = openFiles.get(key)
+  if (f === undefined) {
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
+    const db = new DatabaseSync(path)
+    db.exec("pragma busy_timeout = 5000")
+    db.exec("pragma journal_mode = wal")
+    f = { key, db, users: 0, client: undefined, joined: undefined }
+    openFiles.set(key, f)
+  }
+  f.users++
+  return f
+}), (f) => Effect.sync(() => {
+  if (--f.users > 0) return
+  openFiles.delete(f.key)
+  f.db.close()
+}))
+/** A write of the `Store`: made now, and kept to make again if the SQL client's open transaction rolls back. */
+const written = (f: OpenFile, write: () => void): void => {
+  const joining = f.db.isTransaction
+  write()
+  if (joining) (f.joined ??= []).push(write)
+}
+/** `node:sqlite`'s error with the `errno` Effect SQL classifies by (as `@effect/sql-sqlite-node` gives it). */
+const withErrno = (cause: unknown): unknown => {
+  if (typeof cause !== "object" || cause === null || !("errcode" in cause) || "errno" in cause) return cause
+  const errcode = (cause as { errcode: unknown }).errcode
+  return typeof errcode === "number" ? Object.assign(cause, { errno: errcode }) : cause
+}
+/** An Effect SQL connection on the file's one connection (as `@effect/sql-sqlite-node` makes one on its own). */
+const connectionOf = (db: import("node:sqlite").DatabaseSync) => {
+  const prepared = new Map<string, import("node:sqlite").StatementSync>()
+  const prepare = (sql: string) => {
+    let statement = prepared.get(sql)
+    if (statement === undefined) {
+      if (prepared.size >= 200) prepared.clear()   // (bounded: an insert of n rows is a statement of its own)
+      statement = db.prepare(sql)
+      prepared.set(sql, statement)
+    }
+    return statement
+  }
+  type How = "rows" | "raw" | "values" | "rowsUnprepared" | "valuesUnprepared"
+  const run = (sql: string, params: ReadonlyArray<unknown>, how: How) => Effect.withFiber((fiber) => Effect.try({
+    try: (): any => {
+      const statement = how === "rowsUnprepared" || how === "valuesUnprepared" ? db.prepare(sql) : prepare(sql)
+      statement.setReadBigInts(Context.get(fiber.context, SqlClient.SafeIntegers))
+      const args = params as Array<import("node:sqlite").SQLInputValue>
+      if (how === "values" || how === "valuesUnprepared") {
+        statement.setReturnArrays(true)
+        try { return statement.all(...args) } finally { statement.setReturnArrays(false) }
+      }
+      if (how === "raw" && statement.columns().length === 0) {
+        const r = statement.run(...args)
+        return { changes: r.changes, lastInsertRowid: r.lastInsertRowid }
+      }
+      return statement.all(...args)
+    },
+    catch: (cause) => new SqlError({ reason: classifySqliteError(withErrno(cause), { message: "Failed to execute statement", operation: "execute" }) })
+  }))
+  const rows = (how: How) => (sql: string, params: ReadonlyArray<unknown>, transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined) =>
+    transformRows ? Effect.map(run(sql, params, how), transformRows) : run(sql, params, how)
+  return {
+    isTransaction: () => db.isTransaction,
+    execute: rows("rows"),
+    executeUnprepared: (sql: string, params: ReadonlyArray<unknown> | undefined, transformRows: any) => rows("rowsUnprepared")(sql, params ?? [], transformRows),
+    executeRaw: (sql: string, params: ReadonlyArray<unknown>) => run(sql, params, "raw"),
+    executeValues: (sql: string, params: ReadonlyArray<unknown>) => run(sql, params, "values"),
+    executeValuesUnprepared: (sql: string, params: ReadonlyArray<unknown>) => run(sql, params, "valuesUnprepared"),
+    executeStream: () => Stream.die("executeStream not implemented")
+  }
+}
+/** The file's SQL client: made once per file in this process, on its one connection. */
+const clientOf = (f: OpenFile): SqlClient.SqlClient => {
+  if (f.client !== undefined) return f.client
+  const connection = connectionOf(f.db)
+  const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(connection), semaphore: Semaphore.makeUnsafe(1), isTransaction: (c) => c.isTransaction() })
+  const client = Effect.runSync(SqlClient.make({
+    driver: "sqlite-node",
+    acquirer: acquirers.acquirer,
+    borrower: acquirers.borrower,
+    compiler: Statement.makeCompilerSqlite(),
+    transactionAcquirer: acquirers.transactionAcquirer,
+    onCommitFailure: acquirers.onCommitFailure,
+    isTransaction: acquirers.isTransaction,
+    releaseSavepoint: (name: string) => `RELEASE SAVEPOINT ${name}`,
+    beginTransaction: "BEGIN IMMEDIATE",
+    spanAttributes: [["db.system.name", "sqlite"]]
+  }).pipe(Effect.provide(Reactivity.layer)))
+  // (a transaction's end: if it rolled back, the `Store`'s writes made in it are made again, in order; once the
+  // outermost one has ended, they are done with)
+  const within = client.withTransaction
+  ;(client as { withTransaction: typeof within }).withTransaction = ((effect: Effect.Effect<unknown, unknown, unknown>) => Effect.onExit(within(effect), (exit) => Effect.sync(() => {
+    const joined = f.joined
+    if (!f.db.isTransaction) f.joined = undefined
+    if (Exit.isFailure(exit) && joined !== undefined) for (const write of joined) write()
+  }))) as typeof within
+  f.client = client
+  return client
+}
+
+/**
+ * The SQL client a runner's Sharding keeps its messages, runners and shard locks with, on a SQLite file (WAL mode,
+ * waiting up to five seconds for another process's writer): one per file in this process, on the file's one
+ * connection, which `sqliteStore` and the collector use too.
+ */
+export const sqliteClient = (path: string): Layer.Layer<SqlClient.SqlClient> => Layer.effect(SqlClient.SqlClient, Effect.map(openFile(path), clientOf))
+
+/**
+ * A `Store` in a SQLite file several processes share (Node's `node:sqlite`, in WAL mode, waiting up to five seconds
+ * for another process's writer), on the file's one connection in this process (see `sqliteClient`).
+ */
+export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => Layer.effect(ShemProvider.Store, Effect.map(openFile(path), (f) => {
+  const db = f.db
   db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null)")
   db.exec("create table if not exists shem_runtime (k text primary key, v text not null)")
   const put = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do update set snapshot = excluded.snapshot")
@@ -1685,22 +1815,19 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
   const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
   const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
   return {
-    db,
-    store: {
-      save: (id: string, snap: string) => { put.run(id, snap) },
-      remove: (id: string) => { del.run(id) },
-      load: (id: string) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
-      ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
-      saveClients: (json: string) => { putClients.run(json) },
-      loadClients: () => (getClients.get() as { v?: string } | undefined)?.v
-    }
+    save: (id: string, snap: string) => written(f, () => { put.run(id, snap) }),
+    remove: (id: string) => written(f, () => { del.run(id) }),
+    load: (id: string) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
+    ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
+    saveClients: (json: string) => written(f, () => { putClients.run(json) }),
+    loadClients: () => (getClients.get() as { v?: string } | undefined)?.v
   }
-}), ({ db }) => Effect.sync(() => db.close())).pipe(Effect.map(({ store }) => store)))
+}))
 
 /**
  * A socket runner of the cluster, with its storage: `Sharding` (messages,
- * runners and shard locks in SQLite, through `@effect/sql-sqlite-node`) and
- * Shem's `Store` in the same file. Under `provider`, it runs Shem actors;
+ * runners and shard locks in SQLite, through `sqliteClient`) and Shem's
+ * `Store` in the same file, on its one connection in this process. Under `provider`, it runs Shem actors;
  * `host` puts them together.
  */
 /** A port: an integer from 1 to 65535. */
@@ -1737,11 +1864,11 @@ const retentionOf = (where: string, retention: unknown): number => {
  * message not yet processed (one due later, one a runner is applying) is never touched. A message's id is a snowflake,
  * whose high bits are the time it was made.
  */
-const collector = (path: string, retention: number): Layer.Layer<never> => Layer.effectDiscard(Effect.acquireRelease(Effect.sync(() => {
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
-  const db = new DatabaseSync(path)
-  db.exec("pragma busy_timeout = 5000")
+const collector = (path: string, retention: number): Layer.Layer<never> => Layer.effectDiscard(Effect.flatMap(openFile(path), (f) => Effect.acquireRelease(Effect.sync(() => {
+  const db = f.db
   const sweep = () => {
+    // (not inside the SQL client's open transaction, on this same connection: the next sweep tries again)
+    if (db.isTransaction) return
     const before = Snowflake.make({ timestamp: Math.max(Snowflake.constEpochMillis, Date.now() - retention), machineId: 0 as never, sequence: 0 })
     try {
       db.exec("begin immediate")
@@ -1755,8 +1882,8 @@ const collector = (path: string, retention: number): Layer.Layer<never> => Layer
   }
   const timer = setInterval(sweep, Math.max(100, Math.min(60_000, retention / 4)))
   timer.unref()
-  return { db, timer }
-}), ({ db, timer }) => Effect.sync(() => { clearInterval(timer); db.close() })))
+  return timer
+}), (timer) => Effect.sync(() => { clearInterval(timer) }))))
 
 export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | MessageStorage.MessageStorage | ShemProvider.Store, unknown> => {
   refuseNonObject("runner", options)
@@ -1767,7 +1894,7 @@ export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | 
   const cluster = NodeClusterSocket.layer({
     storage: "sql",
     shardingConfig: { ...shardingDefaults, ...options.sharding, runnerAddress: Option.some(address), runnerListenAddress: listen }
-  }).pipe(Layer.provide(SqliteClient.layer({ filename: options.sqlite })))
+  }).pipe(Layer.provide(sqliteClient(options.sqlite)))
   return Layer.mergeAll(cluster, sqliteStore(options.sqlite), collector(options.sqlite, retention)) as never
 }
 

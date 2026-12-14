@@ -9,14 +9,15 @@
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import { Cause, Deferred, Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Fn, Http, Idempotency, ShemProvider } from "shem"
+import { tempDir } from "./temp.mjs"
 
 // the functions, on both sides (the Worker's implementations; the caller's definitions)
 const definitions = `
@@ -85,7 +86,7 @@ export default {
 }
 `
 const { Total, Keyed, Ticks, Fails, Note } = new Function("Fn", "Schema", `${definitions}; return { Total, Keyed, Ticks, Fails, Slow, Note }`)(Fn, Schema)
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-t23-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-t23-"))
 const out = join(dir, "worker.mjs")
 await build({
   stdin: { contents: source, resolveDir: new URL("../src", import.meta.url).pathname, loader: "ts" },
@@ -198,7 +199,9 @@ try {
       await Effect.runPromise(Effect.provide(Idempotency.withIdempotencyKey(Fn.client(Note).triggerAt(new Date(due), { n: 1 }), "t21-cf-key"), c.layer))
       c.gone()
       const notes = async () => (await runs(mf)).filter((r) => r.n !== undefined)
-      assert.deepEqual(await notes(), [], "the control: it is not due yet")
+      // (the control, judged only while it is not yet due: on a loaded machine the steps before can take past its time)
+      const early = await notes()
+      if (Date.now() < due) assert.deepEqual(early, [], "the control: it is not due yet")
       await sleep(1400)
       const seen = await notes()
       assert.deepEqual(seen.map(({ n, key }) => ({ n, key })), [{ n: 1, key: "t21-cf-key" }], `not run once with its key: ${JSON.stringify(seen)}`)

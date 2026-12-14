@@ -10,17 +10,18 @@
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
-import { Miniflare } from "miniflare"
+import { Miniflare } from "./miniflare-temp.mjs"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Cause from "effect/Cause"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as Shem from "shem"
+import { tempDir } from "./temp.mjs"
 
 // the functions: the same on Cloudflare and on memory (each given `Effect`, `Layer`, `Schema` and Shem's modules)
 const program = `
@@ -52,7 +53,7 @@ const memoryError = (which) => {
   const exit = Effect.runSyncExit(Effect.scoped(Layer.build(layers[which].pipe(Layer.provideMerge(Shem.ShemProvider.memory)))))
   return exit
 }
-const dir = mkdtempSync(join(tmpdir(), "shem-cf-t22-"))
+const dir = tempDir(join(tmpdir(), "shem-cf-t22-"))
 const worker = async (which) => {
   const source = `
 import { Effect, Layer, Schema } from "effect"

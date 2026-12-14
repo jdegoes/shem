@@ -21,7 +21,7 @@
  */
 import { Cause, Effect, Exit, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Fn, ShemProvider, Method } from "../../src/shem/index.js"
@@ -29,6 +29,7 @@ import { fingerprint } from "../../src/shem/internal/launch.js"
 import type { Failure } from "./common.js"
 import { fail, finish, same } from "./common.js"
 import { combinations, Coverage, dimension, shapePass } from "./shapes.js"
+import { tempDir } from "../temp.js"
 
 const KINDS = ["function", "actor"] as const
 const POSITIONS = ["argument", "result", "error", "emits", "receives", "make", "create"] as const
@@ -63,7 +64,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
   /** What the callee saw, checked against its own Schema and the value it must see. */
   const seen: Array<unknown> = []
   const saw = (v: unknown): boolean => { seen.push(v); return Schema.is(callee as never)(v) && same(v, calleeValue) }
-  const dir = cs.where === "SQLite" ? mkdtempSync(join(scratch, "shem-twin-")) : undefined
+  const dir = cs.where === "SQLite" ? tempDir(join(scratch, "shem-twin-")) : undefined
   const platform = dir
     ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir, "shem.db"))))
     : ShemProvider.memory

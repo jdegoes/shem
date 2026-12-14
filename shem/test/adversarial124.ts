@@ -7,10 +7,11 @@
  * exits non-zero.
  */
 import { Context, Effect, Exit, Layer, Schema, Scope } from "effect"
-import { mkdtempSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Invocation, ShemProvider } from "../src/shem/index.js"
+import { tempDir } from "./temp.js"
 
 let failed = false
 const check = (name: string, body: () => Promise<void>) => body().then(
@@ -25,7 +26,7 @@ const note = Actor.implement(Note)({
 type Op = "create" | "trigger" | "triggerAt" | "submit"
 /** The operation with the store refusing its first save; then, on a new provider over the store, what the note holds. */
 const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
-  const dir = mkdtempSync(join(tmpdir(), "shem-adv124-"))
+  const dir = tempDir(join(tmpdir(), "shem-adv124-"))
   const storeScope = yield* Scope.make()
   const store = yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")), storeScope)
   const inner = Context.get(store, ShemProvider.Store)
