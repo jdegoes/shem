@@ -58,6 +58,8 @@ for (const a of answers) {
   const s = es.findIndex((e) => e.type === "Start" && e.functionName === "golem::rpc::wasm-rpc::schedule_invocation")
   const tick = s < 0 ? undefined : es.slice(s + 1).find((e) => e.type === "PendingAgentInvocation" && strings(e.invocation ?? "").join(" ").includes('"t":"~tick"'))
   if (tick === undefined) { wrong.push(`${a.key}: no wake-up after its schedule_invocation`); continue }
+  // (from the `schedule_invocation`, which the actor makes after it has taken the timer's due time: a wake-up on time
+  // can read a millisecond or two under 0, -1 ms in a busy run of 2026-12-14, not early)
   const ms = Date.parse(tick.timestamp) - Date.parse(es[s].timestamp) - MILLIS
   late.push(ms)
   if (ms >= LATE_MAX) wrong.push(`${a.key}: its wake-up came ${ms} ms late`)

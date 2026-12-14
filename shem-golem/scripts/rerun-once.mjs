@@ -88,7 +88,11 @@ const stream = async (path, body, at, cut) => {
     rest = parts.pop()
     for (const p of parts) if (p !== "") lines.push(JSON.parse(p))
     if (cutting === undefined && at(lines)) cutting = cut(lines).then((c) => ({ ...c, seen: elements() }))
-    if (entries === undefined && lines.some((l) => !Object.hasOwn(l, "element")) && /^ShemFunction\(/.test(lines[0]?.element)) entries = await oplog(lines[0].element)
+    // (a read that fails is kept, not thrown: it is the check's only when the worker is the agent cut. An actor cut holds
+    // the end back until the worker is being deleted, and Golem answered a read made during that deletion 500, "is
+    // unreadable: missing oplog entries in range [36..=36]", not 404, on a busy machine, 2026-12-14: README, Test)
+    if (entries === undefined && lines.some((l) => !Object.hasOwn(l, "element")) && /^ShemFunction\(/.test(lines[0]?.element))
+      entries = await oplog(lines[0].element).catch((e) => ({ unread: String(e?.message ?? e) }))
   }
   return { status: r.status, lines, cut: await cutting, entries }
 }
@@ -116,9 +120,11 @@ const oneCut = async (got, total) => {
   if (got.entries === undefined) return [...wrong, "the end came with no worker's id to read the oplog of"]
   // (the worker's oplog, when the worker was the agent cut: an actor cut holds the end back past the worker's deletion)
   if (got.entries === null && worker) return [...wrong, "the worker was deleted before its oplog was read"]
+  if (got.entries?.unread !== undefined && worker) return [...wrong, got.entries.unread]
+  const workerEntries = Array.isArray(got.entries) ? got.entries : []
   const time = (e) => Date.parse(e.entry.timestamp)
-  const calls = (got.entries ?? []).filter((e) => e.entry.type === "AgentInvocationStarted" && e.entry.invocation?.functionInput !== undefined)
-  const finished = (got.entries ?? []).filter((e) => e.entry.type === "AgentInvocationFinished" && e.entry.methodName === "run")
+  const calls = workerEntries.filter((e) => e.entry.type === "AgentInvocationStarted" && e.entry.invocation?.functionInput !== undefined)
+  const finished = workerEntries.filter((e) => e.entry.type === "AgentInvocationFinished" && e.entry.methodName === "run")
   if (worker) {
     if (calls.length !== 1 || finished.length !== 1) wrong.push(`the worker's oplog has ${calls.length} method invocations and ${finished.length} finished runs, not one`)
     else {

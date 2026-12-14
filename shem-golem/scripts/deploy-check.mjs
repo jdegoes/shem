@@ -68,10 +68,24 @@
 // with lsof: `golem server run > <file> 2>&1`); a late router request fails if it cannot be read. The streams' results,
 // each router agent's creation as logged among them, are written to golem-temp/deploy-check-<probe>.json.
 import { execFile, execFileSync, spawn } from "node:child_process"
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { covered, golemShare, hostCalls, loggedPauses, queuedGaps } from "./golem-pauses.mjs"
 import { agentOf, forEachRecord, pauseReader, uriOf } from "./golem-log.mjs"
+
+// (anything this check did not expect fails it, said with where: a request that timed out while it set its actors up
+// ended it with Node's bare "TimeoutError" and no line of its own, 2026-12-14, on a server that had stopped answering)
+// (`phase`: what it was doing, as an abort's TimeoutError has no line of this script in its stack)
+let phase = "starting"
+const unexpected = (e) => {
+  const at = String(e?.stack ?? "").split("\n").find((l) => l.includes("deploy-check.mjs"))?.trim()
+  console.log(`not ok - deploy-check: ${phase}: ${String(e?.message ?? e).split("\n")[0]} (${e?.name ?? "error"}${at === undefined ? "" : `, ${at}`})`)
+  // (golem.yaml put back, if this check had read it: it is patched while the deploy runs)
+  try { writeYaml(yaml) } catch { /* not read yet */ }
+  process.exit(1)
+}
+process.on("uncaughtException", unexpected)
+process.on("unhandledRejection", unexpected)
 
 const http = (process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")
 const base = `${http}/shem`
@@ -119,6 +133,10 @@ const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boo
 // deploy` alone, PLAIN=1, requests sent in the first second after it waited 5.2 s to 37.3 s on the second server).
 const SHEM = 5000, EXISTING = 1500, EVERY = 200, FREE = 3000, TAIL = 4000, DROPPED = 1500, PROMPT = 1000
 const yaml = readFileSync("golem.yaml", "utf8")
+/** golem.yaml written whole at once (a new file renamed over it): the `golem` commands this check runs meanwhile read
+ *  it, and one that read it while it was being rewritten in place found it empty ("Application name not found", an
+ *  `existing` invocation 28 ms before a deploy, on a busy machine, 2026-12-14). */
+const writeYaml = (text) => { writeFileSync(`golem.yaml.${process.pid}.tmp`, text); renameSync(`golem.yaml.${process.pid}.tmp`, "golem.yaml") }
 const probe = Date.now()
 const patched = yaml.replace(/(\n {6}SHEM_GOLEM_API_TOKEN: [^\n]+)/g, `$1\n      SHEM_GOLEM_DEPLOY_PROBE: "${probe}"`)
 if (patched.split("SHEM_GOLEM_DEPLOY_PROBE").length !== 3) { console.log("not ok - deploy-loads: golem.yaml has no env of both components to put the probe in"); process.exit(1) }
@@ -202,6 +220,20 @@ const probeRequest = (i, t = Date.now()) => timed("probe", i, t, fetch(`${http}/
 const existing = (i, agent, t = Date.now()) => new Promise((resolve) => execFile("golem", ["agent", "invoke", ...where, agent, "exists"], { encoding: "utf8", timeout: 60_000 },
   (e, out, err) => resolve({ kind: "existing", i, at: t, status: e ? 1 : 200, ok: !e && /true/.test(out), text: `${out}${err}`.slice(-200), ms: Date.now() - t })))
 
+// (its own actors made first, before the streams: the loops of `exists` below run on two actors of their own, as an
+// actor runs one invocation at a time, so on a pool actor `exists` would wait behind the router requests a hold
+// released to it at once, which is that actor's queue, not a hold of existing agents; and `hangs`, opened. Made while
+// the streams ran, with three other servers busy on the machine, 2026-12-14, Golem took 24.3 s to create the router
+// of `hangs`'s opening and 34.3 s more to run it, past its 60 s: the check failed before it began)
+const own = [actorOf(0, POOL), actorOf(1, POOL)]
+phase = "making its two own actors, a first request to each (60 s each)"
+for (const a of own) await fetch(`${base}/${a.path}`, { method: "POST", body: JSON.stringify(a.body), signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
+const hangsPath = `hangs/${encodeURIComponent(`arg:{"run":${probe}}`)}`
+const hangsAgent = `ShemHangs(${JSON.stringify(`arg:{"run":${probe}}`)})`
+phase = "opening its actor that never answers (60 s)"
+await fetch(`${base}/${hangsPath}/open`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
+phase = "starting its streams"
+
 // (the streams, from before the deploy until TAIL after it)
 const results = []
 let streaming = true
@@ -209,20 +241,14 @@ const streams = [
   (async () => { for (let i = 0; streaming; i++) { results.push(request(i)); await new Promise((r) => setTimeout(r, EVERY)) } })(),
   (async () => { for (let i = 0; streaming; i++) { results.push(probeRequest(i)); await new Promise((r) => setTimeout(r, EVERY)) } })()
 ]
-// (the pool made before the deploy: the first 2 * POOL router requests; then the loops of `exists`, on two actors of
-// their own, made before it too: an actor runs one invocation at a time, so on a pool actor `exists` would wait behind
-// the router requests a hold released to it at once, which is that actor's queue, not a hold of existing agents)
-const own = [actorOf(0, POOL), actorOf(1, POOL)]
-for (const a of own) await fetch(`${base}/${a.path}`, { method: "POST", body: JSON.stringify(a.body), signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
+// (the pool made before the deploy: the first 2 * POOL router requests; then the loops of `exists`)
 await new Promise((r) => setTimeout(r, (2 * POOL + 2) * EVERY))
 for (const agent of own.map((a) => a.agent))
   streams.push((async () => { for (let i = 0; streaming; i++) { const x = existing(i, agent); results.push(x); await x; await new Promise((r) => setTimeout(r, EVERY)) } })())
 // (callers that go away: once a second, a router request to `hangs.hang`, which never answers, its caller gone after
 // DROPPED; its pool inbox's watch must interrupt it, and the router requests of the same pool slot must not wait for
 // that: deploy-disconnect-interrupted, deploy-disconnect-slot-unheld)
-const hangsPath = `hangs/${encodeURIComponent(`arg:{"run":${probe}}`)}`
-const hangsAgent = `ShemHangs(${JSON.stringify(`arg:{"run":${probe}}`)})`
-await fetch(`${base}/${hangsPath}/open`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
+phase = "reading Golem's components and current deployment"
 const dropped = []
 streams.push((async () => {
   while (streaming) {
@@ -262,26 +288,43 @@ const mainRevisionOf = async (d) => (await getJson(`envs/${env}/deployments/${d}
 const revisionBefore = await mainRevisionOf(await currentDeployment())
 
 let out = "", err = "", code, currentSeen
-writeFileSync("golem.yaml", patched)
+phase = "deploying"
+writeYaml(patched)
 const deployStarted = Date.now()
+console.log(`# deploy-check: streams under way (${results.length} requests sent), deploying`)
 try {
   const child = process.env.PLAIN
     ? spawn("golem", ["deploy", "-Y", ...where])
     : spawn("node", [process.env.DEPLOY ?? "scripts/deploy.mjs", ...where])
+  // (each step the deploy says it has done is said here as it comes, a progress line: a deploy that stalls is seen in
+  // the step it stalled in, and one that goes on, each step within scripts/deploy.mjs's own bounds, is not taken for a
+  // hang. With four servers each running test.sh on the machine, 2026-12-14, one deploy took over 4 minutes, said
+  // nowhere, and was stopped as hung: its new revisions took 75 s to load before the deployment, and Golem 55 s to
+  // start the reaper's `revision`, which then ran in 84 ms)
+  let line = ""
   child.stdout.on("data", (d) => {
     out += d
+    const lines = (line + d).split("\n")
+    line = lines.pop()
+    for (const l of lines) if (l.startsWith("shem-golem deploy: ")) console.log(`# deploy-check: deploy: ${l.slice(19)}`)
     // (when this check saw the new deployment current, loaded: before it, the earlier deployment's revision is current)
     if (currentSeen === undefined && /is current, its new revisions loaded before it|switched to deployment \d+ in/.test(out)) currentSeen = Date.now()
   })
   child.stderr.on("data", (d) => { err += d })
   code = await new Promise((resolve) => child.on("exit", (c) => resolve(c ?? 1)))
 }
-finally { writeFileSync("golem.yaml", yaml) }
+finally { writeYaml(yaml) }
 const deployEnded = Date.now()
+// (each phase says when it is over, so that a run that stalls is seen in the phase it stalled in: progress.mjs stops a
+// check silent for its deadline, and this one was silent from its start to its first check, a deploy and a read of
+// Golem's log, both of which take longer on a busy machine)
+console.log(`# deploy-check: the deploy exited ${code} after ${deployEnded - deployStarted} ms`)
+phase = "after the deploy, ending its streams and checking what they saw"
 await new Promise((r) => setTimeout(r, TAIL))
 streaming = false
 await Promise.all(streams)
 const all = await Promise.all(results)
+console.log(`# deploy-check: the streams ended, ${all.length} requests answered or given up ${Date.now() - deployEnded} ms after the deploy`)
 const revisionAfter = await mainRevisionOf(await currentDeployment())
 // (each router agent's creation in Golem's log: its `create_worker` call's end, logged with its duration, and the agent
 // it made, named in its spans; `{ end, ms, uri }` by agent, each agent's creations in order; likewise Golem's interrupts
@@ -327,7 +370,11 @@ const readServerLog = () => {
     logRead = { path: serverLog.path, bytes: statSync(serverLog.path).size - logFrom, records, debug, creations: creations.size, interrupts: interrupts.size, begins: begins.size }
   } catch (e) { logRead = { why: String(e?.message ?? e).split("\n")[0] } }
 }
-readServerLog()
+{
+  const t = Date.now()
+  readServerLog()
+  console.log(`# deploy-check: Golem's log read, ${logRead.bytes === undefined ? `not: ${logRead.why}` : `${Math.round(logRead.bytes / 1e6)} MB, ${logRead.records} records`} in ${Date.now() - t} ms`)
+}
 // (a router's creation as Golem logged it: when Golem began it, `start`, and ended it; Golem's receipt of its request,
 // `begin`, the last receipt of the creation's path before the creation began; and the router agent's pickup of the
 // request's invocation, `pickup`, its first after the creation (not the agent's `initialize`, `init-` keyed))
@@ -350,9 +397,13 @@ const said = out.split("\n").filter((l) => l.startsWith("shem-golem deploy:")).m
 if (code !== 0) { console.log(`not ok - deploy-loads: the deploy failed: ${said} ${err.slice(-500)}`.replace(/\n/g, " ")); process.exit(1) }
 
 let failed = false
+// (the checks whose bounds are times measured on a server running nothing else (SHEM, EXISTING, FREE, TAIL, PROMPT):
+// with three other servers deploying on the same machine, 2026-12-14, routers were received over FREE with no creation
+// logged for them and Shem's part went over SHEM with 5,302 ms not proven Golem's; each such failure says so)
+const timeBound = new Set(["deploy-router-within-golem-hold", "deploy-router-shem-strict", "deploy-disconnect-prompt", "deploy-disconnect-slot-unheld", "deploy-nothing-held-after", "deploy-existing-unheld"])
 const report = (name, wrong, line) => {
   if (wrong.length === 0) console.log(`ok - ${name}: ${line}`)
-  else { failed = true; console.log(`not ok - ${name}: ${line}; ${wrong.length} wrong: ${wrong.slice(0, 6).join(", ")}`) }
+  else { failed = true; console.log(`not ok - ${name}: ${line}; ${wrong.length} wrong: ${wrong.slice(0, 6).join(", ")}${timeBound.has(name) ? " (bounds for a server running nothing else)" : ""}`) }
 }
 const of = (kind) => all.filter((x) => x.kind === kind)
 const probes = of("probe")
@@ -714,7 +765,7 @@ const deployOnce = async (env, onLine = () => {}, limit = 300_000) => {
   let logAt = 0
   try { logAt = serverLog.path === undefined ? 0 : statSync(serverLog.path).size } catch { /* none */ }
   const p = Date.now()
-  writeFileSync("golem.yaml", yaml.replace(/(\n {6}SHEM_GOLEM_API_TOKEN: [^\n]+)/g, `$1\n      SHEM_GOLEM_DEPLOY_PROBE: "${p}"`))
+  writeYaml(yaml.replace(/(\n {6}SHEM_GOLEM_API_TOKEN: [^\n]+)/g, `$1\n      SHEM_GOLEM_DEPLOY_PROBE: "${p}"`))
   const t = Date.now()
   let text = "", rest = "", signalled, made
   try {
@@ -743,7 +794,7 @@ const deployOnce = async (env, onLine = () => {}, limit = 300_000) => {
     const golemAfterSignal = since === undefined ? 0 : Math.round(covered(moverCalls(logAt, [...text.matchAll(/loading revision \d+ with (.+)$/gm)].map((m) => m[1])), since, ended))
     return { code, text, ms: ended - t, afterSignal: since === undefined ? undefined : ended - since - golemAfterSignal, golemAfterSignal, signalled, ended,
       after: Number((/after deployment (\d+) became current/.exec(text) ?? /deployment (\d+) is current, its new revisions loaded/.exec(text))?.[1]) }
-  } finally { writeFileSync("golem.yaml", yaml) }
+  } finally { writeYaml(yaml) }
 }
 const said2 = (r) => r.text.split("\n").filter((l) => /shem-golem deploy/.test(l)).join("; ").replace(/shem-golem deploy: /g, "").slice(-600)
 const checkForward = async (name, f) => {

@@ -1103,6 +1103,108 @@ Measured on 2026-12-14 (Golem 1.6.1 and 1.6.4): `held-bound` 96 s
 hung check, and a hang between checks, each failed so within their
 deadlines, leaving no process or directory behind.
 
+A server that stops answering fails the run at once, with that cause.
+After a check that hangs or fails, `progress.mjs` asks the server one
+new request (a Shem actor's method, through a router, as every check's
+requests go). If it is not answered within 60 s, the check says the
+server answers no new request, with the server's last log events, and
+every check after it fails at once as not run, naming the check during
+which the server stopped. Before, each later check waited out its own
+deadline. Golem 1.6.4's executor stopped taking calls mid-run twice on
+a busy machine, in one of four full runs side by side in each of two
+waves, both during `held-bound`'s HB-C2. An agent's status checkpoint
+write began and never finished, and every one after it waited too. The
+executor sat idle with its health check passing, and every new
+request's router stopped at "Calling agent" (`evidence/executor-stopped/`).
+In a third such run, Golem stopped finishing agent creations instead,
+the new request's router among them.
+That is Golem's, and no check can pass after it. Two faults of the harness
+itself under load are fixed too. `progress.mjs` read the whole server
+log to quote its tail, and a log over 512 MB threw there; the hung
+check was left running and timed out the checks after it. It now reads
+the last 400 KB, and stops the check before saying anything about it.
+`golem-server.mjs` threw when the data directory could not be removed
+(ENOTEMPTY, with that orphaned check still writing). It now says so and
+fails the run. `deploy-check` says when each phase ends: the streams
+sent, the deploy's exit, the streams' end, and Golem's log read with
+its size and time. A stall now shows the phase it stalled in. With four
+servers side by side (load average about 19), one run's deploy took
+20 s, its streams ended 5 s later, and its 152 MB of log read in 0.7 s.
+`golem-server.mjs` stops the command as soon as a check records that
+the server answers no new request, so the CLI calls `test.sh` makes
+between checks, which have no bound of their own, do not wait out the
+8-minute deadline.
+
+The deploy check's hang under load was Shem's, and is fixed.
+`scripts/deploy.mjs` asked the reaper for its `revision` and `pool`
+through `golem agent invoke` without `--no-stream`. The reaper is a
+phantom that deletes itself once it has answered, so the CLI's live
+stream of its output reconnected to an agent Golem reported not found,
+without pause. In one run that came to 4,463 connections a minute,
+which held every other request to that server, the deploy's own among
+them, past the check's 4 minutes. Both calls now pass `--no-stream`,
+which still prints the result. In the next wave of four, after that
+fix, three deploys were stopped as hung that were not: each was still
+going, step by step, when its 4 minutes ran out. In one, the new
+revisions took 75 s to load before the deployment, and Golem took 55 s
+to start the reaper's `revision`, which then ran in 84 ms. The deploy
+said each step as it finished, but `deploy-check` kept those lines to
+itself. It now says each as a progress line (`# deploy-check: deploy:
+...`), so a deploy that stalls fails naming the step it stalled in,
+and one that goes on is held to `scripts/deploy.mjs`'s own bounds for
+each step. A failure `deploy-check` did not expect, such as a setup
+request that timed out (the wave's fourth server, whose Golem left
+113 of 379 agent creations unfinished: `evidence/executor-stopped/`,
+run 3), is
+now said as `not ok` with its place in the script, where it was
+Node's bare `TimeoutError`. Three more faults seen with four servers
+side by side are fixed too:
+
+- The reaper's `pool` took an update call that got no answer within
+  its 10 s (status 0) for a refusal, and failed the deploy. Golem had
+  logged that update 9 s after it was sent and made it in 57 ms. Such
+  a call now counts as asked: the agent's revision decides, waited for
+  within `POOL_UPDATE_BOUND` as any other, and a failure names the
+  unanswered call.
+- `deploy-check` rewrote `golem.yaml` in place while its own `golem`
+  calls read it, and one call found it empty ("Application name not
+  found"). It now writes a new file and renames it over the old one.
+- `rerun-once`'s actor cut read the worker's oplog while Shem's reaper
+  was deleting the worker. Golem answered 500, "is unreadable: missing
+  oplog entries in range [36..=36]", not 404
+  (`evidence/oplog-read-during-delete/`). That read is part of the
+  check only when the worker is the agent cut, and a failed read now
+  fails only then.
+
+`deploy-check`'s time bounds (`SHEM`, `EXISTING`, `FREE`, `TAIL`,
+`PROMPT`) are measured on a server running nothing else, and a failure
+of one now says so. With three other servers deploying on the same
+machine, routers were received over `FREE` with no creation logged for
+them, and Shem's part went over `SHEM` with up to 6,763 ms not proven
+Golem's.
+
+`deploy-check` now makes its own two actors and opens `hangs` before
+its streams start, not while they run. With three other servers busy,
+Golem took 24.3 s to create the router of `hangs`'s opening and 34.3 s
+more to run it, past that request's 60 s, so the check failed before it
+began. In the last wave of four, late in each run, Golem was slower
+still. One mover's creation took 62.5 s, and a reaper's `revision`
+85 s from its call to its answer. One deploy then failed with its pool
+inboxes unread: "pool-2-0 is on revision undefined, not 2, 60000 ms
+after its update was asked for", every metadata read in that minute
+unanswered. The other two were stopped as hung, one waiting on a
+reaper's `revision` and one in the pool step, each with its last step
+said, and each server then left the probe unanswered.
+Those are Golem's latencies on a loaded machine. A layout runs
+`deploy-check` alone on its server.
+
+`held-bound`'s HB-CH1 asked once whether a pool inbox or an inbox of
+its own held the call, and read that one from then on. In the same
+wave it failed in all four runs with "the call's inbox has it", and
+passed alone. It now looks at both until one has the call, failing if
+the turn is applied first. A call let go after its turn was applied,
+between two reads, ends the loop, and a failure names the inbox read.
+
 Before, the tests ran on the main server, whose state aged over days of
 runs: hundreds of deployments, and Golem's pauses (held inboxes,
 creations on revisions no deployment had current) that a fresh server
@@ -1468,7 +1570,10 @@ The router sends each invocation itself, as `Http.handler` does
   250 ms) all answer after one revert and one update, none failed
   (`old-agent-concurrent-move`), that an agent a dead router left
   interrupted, then a request whose caller goes mid-move, leave it moved
-  and idle (`old-agent-router-gone-mid-move`), that fifty requests to an
+  and idle (`old-agent-router-gone-mid-move`; its caller goes once the
+  request's mover is made, not after a fixed 300 ms, which on a busy
+  machine can come before Golem has run the router, so no move begins;
+  it failed so once, the agent left interrupted), that fifty requests to an
   agent that cannot be moved (forty at once, ten more over 35 s), its
   mover's REST API answering each call 8 s late, are all answered 503
   within 60 s (`old-agent-unmovable-503`; before decision 412's fix,
@@ -1658,7 +1763,12 @@ admitted when it holds nothing.
   55,588; on 1.6.1: 255,000 to 264,000, and 58,000 to 60,000; before
   this bound, main on a throwaway server on the same machine, 1.6.1,
   265,000 and 4,300, when a turn sent its elements to the inbox one
-  trigger each).
+  trigger each). These bounds are for a server running nothing else.
+  A busy machine keeps them: with four servers each running `test.sh`
+  (load average about 19), the check measured 215,809 to 217,868 and
+  49,484 to 51,001. A shared server does not: sharing one with nine
+  other checks, it measured 127,212 to 149,016, and small elements as
+  low as 9,114.
 - Golem traps an ephemeral agent whose single wait for a promise lasts
   60 s (`suspend.ephemeral_max_sleep`, "Ephemeral sleep too long"), and
   a wait the agent drops goes on in Golem all the same (measured). A
@@ -1743,6 +1853,13 @@ the routers disabled, they came 3,311 ms to 3,403 ms after, and the
 check failed. Without the poll before the send, the sixth invocation
 was still open 15 s later, and the check failed
 (`evidence/watch/interrupt-prompt.txt`).
+The 1 s holds on a server running nothing else. The sweep that ends a
+call is an invocation of its pool inbox, queued behind whatever that
+inbox runs. Beside `watch-held` on one server, whose holds keep every
+pool inbox 5 s, end wires came up to 4,789 ms after Golem's interrupt,
+and one call never reached the actor. With each server running
+`test.sh` alone, on a machine busy with four of them, they came 15 ms
+to 143 ms after.
 `deploy-disconnect-prompt` (`deploy-check.mjs`) checks the same during
 a deploy, once a second: 30 ms to 416 ms after Golem's interrupt, the
 end wire at most 2,333 ms after its caller went

@@ -1217,18 +1217,24 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           const revisionOf = (handle: string) => revisionAt(path(handle))
           // (each slot's inbox and its watcher)
           const agents = slots.flatMap((slot) => [[slot, path(slot)], [`${slot}'s watcher`, pathOf(helper.watcher, slot)]] as const)
+          // (an update call that got no answer within its `REST_TIMEOUT` (status 0) may still have reached Golem: whether
+          // it did is the agent's revision, waited for below within `POOL_UPDATE_BOUND` like any other. Taken for a
+          // refusal, it failed a deploy on a busy machine, 2026-12-14: Golem logged the update 9 s after it was sent, and
+          // did it in 57 ms, after the call had been given up at 10 s)
+          const unanswered = new Map<string, string>()
           for (const [what, at] of agents) {
             const rev = yield* revisionAt(at)
             if (rev !== undefined && rev < target) {
               const asked = yield* golemRest(api, `${at}/update`, { body: { mode: "manual", targetRevision: target }, until })
-              if (asked.status !== 200) return yield* Effect.die(new Error(`${what} could not be updated to revision ${target}: ${asked.status} ${asked.text.slice(0, 300)}`))
+              if (asked.status === 0) unanswered.set(what, asked.text.slice(0, 300))
+              else if (asked.status !== 200) return yield* Effect.die(new Error(`${what} could not be updated to revision ${target}: ${asked.status} ${asked.text.slice(0, 300)}`))
             }
           }
           for (const [what, at] of agents) {
             for (;;) {
               const rev = yield* revisionAt(at)
               if (rev === target) break
-              if (Date.now() >= until) return yield* Effect.die(new Error(`${what} is on revision ${rev}, not ${target}, ${POOL_UPDATE_BOUND} ms after its update was asked for`))
+              if (Date.now() >= until) return yield* Effect.die(new Error(`${what} is on revision ${rev}, not ${target}, ${POOL_UPDATE_BOUND} ms after its update was asked for${unanswered.has(what) ? ` (the call asking for it got no answer: ${unanswered.get(what)})` : ""}`))
               yield* Effect.sleep("200 millis")
             }
           }

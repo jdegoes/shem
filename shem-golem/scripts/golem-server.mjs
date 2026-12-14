@@ -130,8 +130,11 @@ const teardown = async () => {
   const keep = process.env.SHEM_GOLEM_KEEP_LOG
   if (keep !== undefined && existsSync(log)) { copyFileSync(log, keep); say(`server log kept: ${keep}`) }
   // (absolute: dir is ROOT/PREFIX<random>, made above)
-  if (dir.startsWith(`${ROOT}/${PREFIX}`)) rmSync(dir, { recursive: true, force: true })
-  if (existsSync(dir)) { say(`not ok: ${dir} still there`); leftBehind = true }
+  // (a failure to remove it is said, not thrown: thrown, it ended this script before its report, as a process left
+  // writing there did on a busy run of 2026-12-14, ENOTEMPTY)
+  let why = ""
+  if (dir.startsWith(`${ROOT}/${PREFIX}`)) try { rmSync(dir, { recursive: true, force: true }) } catch (e) { why = `: ${String(e?.message ?? e).split("\n")[0]}` }
+  if (existsSync(dir)) { say(`not ok: ${dir} still there${why}`); leftBehind = true }
 }
 let tearing
 const finish = async (code) => {
@@ -166,6 +169,16 @@ const run = (cmd, args, env, opts = {}) => new Promise((done) => {
   const watch = setInterval(() => {
     const now = existsSync(progress) ? readFileSync(progress).length : 0
     if (now !== size) { size = now; longestSilence = Math.max(longestSilence, Date.now() - last); last = Date.now() }
+    // (a check that found the server answering no new request (scripts/progress.mjs) stops the command at once: what
+    // runs between checks, CLI calls without a bound of their own, would otherwise wait out the deadline below)
+    const stopped = now === 0 || hung ? undefined : records().find((r) => r.what === "unanswering")
+    if (stopped !== undefined) {
+      hung = true
+      clearInterval(watch)
+      say(`not ok: the server stopped answering requests during check ${stopped.name} (said there): the command stopped`)
+      say(`the command's last lines:\n${lastLines(recent, 20) || "# | (none)"}`)
+      return done(1)
+    }
     if (hung || Date.now() - last < minutes * 60_000) return
     hung = true
     clearInterval(watch)

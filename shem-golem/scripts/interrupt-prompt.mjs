@@ -8,7 +8,12 @@
 // 3,311 ms to 3,403 ms after Golem's interrupt (evidence/watch/interrupt-prompt.txt). The last call's router waits
 // UNPOLLED between sending the invocation and its first poll (`x-shem-test-unpolled`, traced only), so Golem ends it
 // there: before its call was watched from a poll made before the send, that invocation never ended (deploy-check-
-// 1797189110404; evidence/watch/interrupt-prompt.txt). Run by test.sh:
+// 1797189110404; evidence/watch/interrupt-prompt.txt). PROMPT is a bound for a server running nothing else: the sweep
+// that ends a call is an invocation of its pool inbox, queued behind whatever that inbox runs. Run beside watch-held on
+// one server (a parallel layout's trial, 2026-12-14), each of whose reaper `hold`s keeps every pool inbox 5 s, end wires
+// came 2,836 ms to 4,789 ms after Golem's interrupt (in Golem's log, the latest's watcher waited on a `sweep` its inbox ran
+// only once the hold ended), and a call whose inbox was held past its caller's 1.5 s never reached the actor (5 calls, not
+// 6); on four servers each running test.sh alone on the same busy machine, 15 ms to 143 ms. Run by test.sh:
 //   node scripts/interrupt-prompt.mjs <run>
 import { execFileSync } from "node:child_process"
 import { closeSync, openSync, readSync, statSync } from "node:fs"
@@ -79,8 +84,8 @@ for (const [h, c] of calls) {
   const at = c.router === undefined ? undefined : interrupts.get(c.router)
   if (at === undefined || at.length !== 1) { wrong.push(`${h}: ${at?.length ?? "no"} interrupts of its router ${c.router} in Golem's server log`); continue }
   shares.push(c.end - at[0])
-  if (c.end - at[0] > PROMPT) wrong.push(`${h}: its end wire ${Math.round(c.end - at[0])} ms after Golem interrupted its router`)
+  if (c.end - at[0] > PROMPT) wrong.push(`${h}: its end wire ${Math.round(c.end - at[0])} ms after Golem interrupted its router (${c.router} interrupted at ${new Date(at[0]).toISOString()}, the end wire at ${new Date(c.end).toISOString()})`)
 }
 if (calls.size !== CALLS) wrong.push(`${calls.size} hang calls in the actor's oplog, not ${CALLS}`)
-if (wrong.length > 0) fail(wrong.join("; "))
+if (wrong.length > 0) fail(`${wrong.join("; ")} (bound ${PROMPT} ms, for a server running nothing else)`)
 console.log(`ok - interrupt-prompt: ${CALLS} callers gone (the last one's router ended before its first poll), each invocation's end wire ${Math.round(Math.min(...shares))} ms to ${Math.round(Math.max(...shares))} ms after Golem's logged interrupt of its router (bound ${PROMPT} ms)`)

@@ -10,7 +10,10 @@
 // whether or not the client reads. Many small elements add the inbox's polls and an item per element. `min` is the
 // bound the check keeps, under what was measured on an idle machine (1.6.4: large 220,855 characters a second, small
 // 55,588; 1.6.1: large 252,000 to 264,000, small 58,000 to 60,000), so a regression in the router (a stall per element
-// or per poll) fails it while a loaded machine does not. Before the bound (main at 77d05e2, a throwaway 1.6.1 server on
+// or per poll) fails it while a busy machine does not (four servers side by side, each running test.sh, load average
+// about 19: large 215,809 to 217,868, small 49,484 to 51,001). The bound is for a server running nothing else: sharing
+// one with nine other checks, it measured large 127,212 to 149,016 and small down to 9,114, Golem's executor shared
+// between them. Before the bound (main at 77d05e2, a throwaway 1.6.1 server on
 // the same machine): large 265,000 (each run within 2% of the bound's), small 4,300: a turn's elements then went to the
 // inbox one trigger each, about 11.5 ms an element.
 //   node scripts/throughput.mjs <run> [check]   (TP_SHAPES=large,small picks shapes; TP_RUNS=n)
@@ -64,6 +67,6 @@ for (const s of failures.length > 0 ? [] : SHAPES) {
   console.log(JSON.stringify(o))
   if (o.charsPerSecond < s.min) failures.push(`${s.shape}: ${o.charsPerSecond} characters a second, under ${s.min}`)
 }
-if (checking) console.log(failures.length === 0 ? `ok - throughput: a reading client gets each shape at Golem's pace (${SHAPES.map((s) => `${s.shape} at least ${s.min}`).join(", ")} characters a second)` : `not ok - throughput: ${failures.join("; ")}`)
+if (checking) console.log(failures.length === 0 ? `ok - throughput: a reading client gets each shape at Golem's pace (${SHAPES.map((s) => `${s.shape} at least ${s.min}`).join(", ")} characters a second)` : `not ok - throughput: ${failures.join("; ")} (bounds for a server running nothing else)`)
 else for (const f of failures) console.log(`# ${f}`)
 process.exit(failures.length === 0 ? 0 : 1)

@@ -229,15 +229,26 @@ await check("HB-CH1 a client over HTTP that does not read holds the actor's turn
   const handle = w.calls[0]
   yield* step(`waiting ${JSON.stringify(w)}`)
   const slot = `pool-2-${parseInt(createHash("sha256").update(handle).digest("hex").slice(0, 8), 16) % 16}`
-  // (collected in a pool inbox, by its handle, or in an inbox of its own)
-  const pooled = (yield* invoke(`ShemInbox("${slot}")`, "held", JSON.stringify(handle))) !== null
-  const held = pooled ? invoke(`ShemInbox("${slot}")`, "held", JSON.stringify(handle)) : invoke(`ShemInbox(${JSON.stringify(handle)})`, "held", '""')
+  // (collected in a pool inbox, by its handle, or in an inbox of its own: which one, looked at until one has it, while
+  // the turn waits. Asked once, as before, neither had it yet in four runs side by side on a busy machine, 2026-12-14,
+  // and the check failed on the inbox it then read)
+  const inPool = invoke(`ShemInbox("${slot}")`, "held", JSON.stringify(handle))
+  const inOwn = invoke(`ShemInbox(${JSON.stringify(handle)})`, "held", '""')
+  let pooled
+  for (;;) {
+    if ((yield* inPool) !== null) { pooled = true; break }
+    if ((yield* inOwn) !== null) { pooled = false; break }
+    yield* assert((yield* total(name)) === FIRST, "neither the pool inbox nor an inbox of its own had the call before its turn was applied")
+  }
+  const held = pooled ? inPool : inOwn
   const sent = FIRST * (SIZE + 2), more = 3   // (each element's JSON: its characters and two quotes)
   let waited = 0, touches = new Set()
   for (;;) {
     const t = yield* total(name), h = yield* held
     yield* step(`total ${t}, held ${JSON.stringify(h)}`)
-    yield* assert(h !== null, "the call's inbox has it")
+    // (the call's inbox lets it go once the turn is applied and the call ends: between the tally read and this one)
+    if (h === null && response.isPaused() === false && (yield* total(name)) === FIRST + 1) break
+    yield* assert(h !== null, `the call's inbox has it (${pooled ? slot : "its own"}, ${t} applied)`)
     const room = sent - h.readChars + more <= 8_000_000
     yield* assert(t === FIRST || room, `the turn was applied before the router had room for it (read ${h.read} of ${FIRST}, ${h.readChars} characters)`)
     if (t === FIRST + 1) break

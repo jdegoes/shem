@@ -156,6 +156,73 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   first ("HTTP invocation session finished with failure", "Component
   trapped", the JavaScript error).
 
+- `executor-stopped/`: two throwaway Golem 1.6.4 servers whose
+  executor stopped taking calls in the middle of an `npm test` run,
+  2026-12-14, each with three other full runs busy on the machine (load
+  average about 19 to 25): one of four runs in each of two waves. Both
+  stopped at the same point. `held-bound`'s HB-C1 had passed, and
+  HB-C2's run was polling its tally. In each, Golem's executor began
+  writing an agent's clean status checkpoint ("Writing clean status
+  checkpoint", `write_status_checkpoint` in
+  `golem-worker-executor/src/services/worker/worker_service.rs`, which
+  first catches up the agent's durable stream session index) and never
+  logged it written. Every later checkpoint write then never finished
+  either: 14 in the first run from 18:32:08.69 UTC, and 14 in the
+  second from 19:06:03.16, the first a pool inbox's after a `sweep`
+  (`checkpoint-writes.txt.gz`: each write begun and each finished, from
+  a second before). A router waiting on that inbox never got its
+  answer. From then on no request was answered: each new router got as
+  far as the worker service's "Calling agent ... on pod" and no
+  further, HB-C2 to HB-CH2 each timed out at 3 minutes, and `throughput`
+  was stopped as hung. In the first run, two requests sent by hand at
+  18:54 (one to a tally that existed) were unanswered after 15 s, while
+  the server's health check answered at once. `run1-test-run.txt.gz`
+  is that run's output, and `run2-test-run.txt.gz` the second's, where
+  `progress.mjs` found the server unanswering and failed the checks
+  after it at once. `run1-server-log-18-32-08.6-to-end.log.gz` and
+  `run2-server-log-19-06-02.9-to-19-10.log.gz` are the server logs from
+  just before each stop. After it they hold only health checks,
+  shard-lease renewals, a few agents' timer polls and the worker
+  service's own records, about 50 lines a minute against tens of
+  thousands before. `run1-sample-18-54.txt.gz` and
+  `run2-sample-19-10.txt.gz` are `sample` of each server process, at
+  0 % CPU: every thread parked (tokio workers, about 1,150 idle SQLite
+  connection workers), none busy. So Golem's executor waited, idle, on
+  a status write that never completed; no Shem code was running. Not
+  seen in the runs before these two waves. `progress.mjs` now asks the
+  server one new request after a check that hangs or fails. If that
+  goes unanswered, it says so and fails every later check at once, not
+  run. A third run, in a third wave after the fixes of that day, stopped
+  otherwise, in `deploy-check`'s setup. From 19:53 UTC Golem began 379
+  agent creations (`create_worker`, nearly all router agents) and
+  finished 266, the slowest in 25.6 s. The rest, the probe's router at
+  19:54:54 among them, never finished. After 19:55:13 the executor
+  logged nothing but lease renewals, yet it still answered a call to
+  interrupt at 19:55:56, so it was not stopped outright as in the first
+  two runs. Every checkpoint write it began was written this time.
+  `deploy-check` died on a setup request's timeout with no line of its
+  own, and now says such a failure with its place in the script.
+  `run3-test-run.txt.gz` is that run's output,
+  `run3-creations-19-53-to-end.txt.gz` the worker service's records of
+  each creation it asked for and each answer, and
+  `run3-server-log-19-55-12-to-end.log.gz` the server log from just
+  before the executor fell silent. No `sample` was taken before
+  teardown.
+- `oplog-read-during-delete/`: Golem 1.6.4 answering a read of an
+  agent's oplog with 500 while the agent was being deleted, on a
+  throwaway server with three other full runs on the machine,
+  2026-12-14. `rerun-once`'s actor cut read the oplog of a function's
+  worker, `ShemFunction("8206ff78-…")`, as its end came. Shem's reaper
+  had asked for the worker's deletion at 19:17:47.068 UTC, and the
+  read, sent at 19:17:47.133, failed at 19:17:47.155 with "oplog of
+  … is unreadable: missing oplog entries in range [36..=36]", a
+  "Non retryable executor error", one tenth of a millisecond after the
+  deletion finished. An agent already deleted is answered 404 or 400
+  "does not exist". `server-log-19-17-46.9-to-47.25.log.gz` holds every
+  record naming that worker from 19:17:46.9 to 19:17:47.25. The read
+  is part of the check only when the worker is the agent cut, and a
+  failed read now fails the check only then.
+
 ## Figures and their scripts
 
 Run from `code/shem-golem`.

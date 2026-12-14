@@ -428,7 +428,13 @@ try {
     for (;;) {
       stopIfSignalled()
       const t = Date.now()
-      const r = await golem(["agent", "invoke", ...where, "--format", "json", `${type}()`, ...(probe ? ["revision"] : ["reap", "[]", "0"])], { bound: Math.max(1000, DEADLINE - Date.now()) })
+      // (`--no-stream` for `revision`, as for `pool` below: the CLI's live stream of the reaper's output, a phantom that
+      // Golem reported not found (not made yet, or deleted, as it deletes itself once it has answered), reconnected
+      // without pause until the CLI was stopped at its bound: up to 4,463 connections a minute in a busy run of
+      // 2026-12-14, which held every other request to that server, the deploy's own included, past the deploy check's 4
+      // minutes. The result is printed without the stream. An earlier provider's reaper, which has no `revision`, is
+      // still read from the stream's end marker)
+      const r = await golem(["agent", "invoke", ...where, ...(probe ? ["--no-stream"] : []), "--format", "json", `${type}()`, ...(probe ? ["revision"] : ["reap", "[]", "0"])], { bound: Math.max(1000, DEADLINE - Date.now()) })
       stopIfSignalled()
       let answered
       try {
@@ -450,7 +456,7 @@ try {
   for (const [component, { type, pool }] of reapers) {
     if (!pool) continue
     stopIfSignalled()
-    const r = await golem(["agent", "invoke", ...where, "--format", "json", `${type}()`, "pool"], { bound: Math.max(1000, DEADLINE - Date.now()) })
+    const r = await golem(["agent", "invoke", ...where, "--no-stream", "--format", "json", `${type}()`, "pool"], { bound: Math.max(1000, DEADLINE - Date.now()) })
     let made
     try { made = json(r.stdout.split("\n").filter((l) => l.includes('"agent.invoke"')).pop() ?? "").resultJson?.value?.value } catch { made = undefined }
     if (made === undefined) throw new Error(`${component}: its pool of inbox agents was not made: ${(r.stderr || r.stdout).slice(-300)}`)

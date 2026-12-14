@@ -31,6 +31,8 @@ const notes = new URL(`../golem-temp/old-agents-${run}.json`, import.meta.url)
 const longAnswer = new URL(`../golem-temp/old-agents-long-${run}.json`, import.meta.url)
 const LONG = 50000   // (under the 60 s Golem gives a router request)
 const alarm = (r) => `ShemAlarmrun("arg:{\\"run\\":${r}}")`
+/** The router's mover for an agent (its id the hash of the agent's component and name), in the main component. */
+const moverOf = (component, name) => `ShemMover("${createHash("sha256").update(`${component}/${name}`).digest("hex")}")`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const HrCounter = Actor.define("hrcounter", {
   make: { start: Schema.Number },
@@ -291,7 +293,21 @@ await check("old-agent-concurrent-move", async () => {
 await check("old-agent-router-gone-mid-move", async () => {
   const interrupted = await restPost(main, alarm(run + 5), "/interrupt", {})
   assert.ok(interrupted.startsWith("200"), interrupted)
-  await ring(run + 5, 100, 300)
+  // (the caller goes once the move is under way, its mover made, not after a fixed 300 ms: on a busy server Golem had
+  // not yet run the router's request by then, so its caller went before any move began, nothing moved the agent, and
+  // the check failed on an agent left interrupted, which is what the next request is for)
+  const gone = new AbortController()
+  const asked = fetch(`${base}/alarmrun/${encodeURIComponent(`arg:{"run":${run + 5}}`)}/ring`, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: gone.signal }).then((x) => x.text(), () => undefined)
+  const mover = moverOf(main, alarm(run + 5))
+  let moving = false
+  // (made, or already done with: the agent moved on)
+  for (const deadline = Date.now() + 60000; !moving && Date.now() < deadline; await sleep(100)) {
+    const now = await agent(main, alarm(run + 5))
+    moving = (await agent(main, mover)).status !== undefined || now.status !== "Interrupted"
+  }
+  gone.abort()
+  await asked
+  assert.ok(moving, `the request's router made no mover (${mover}) within Golem's 60 s for the request`)
   let a
   for (const deadline = Date.now() + 90000; Date.now() < deadline; await sleep(1000)) {
     a = await agent(main, alarm(run + 5))
@@ -325,8 +341,6 @@ const proxyApi = async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   return { url: `http://127.0.0.1:${server.address().port}`, cfg, close: () => { server.closeAllConnections(); server.close() } }
 }
-/** The router's mover for an agent (its id the hash of the agent's component and name), in the main component. */
-const moverOf = (component, name) => `ShemMover("${createHash("sha256").update(`${component}/${name}`).digest("hex")}")`
 /** Make the agent `name`'s mover (none made yet), its REST API at `url`. */
 const moverAt = (component, name, url) => {
   execFileSync("golem", ["agent", "new", "-L", "-e", `SHEM_GOLEM_API_URL=${url}`, moverOf(component, name)], { stdio: "ignore" })
