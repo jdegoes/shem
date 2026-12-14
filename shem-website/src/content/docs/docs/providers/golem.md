@@ -142,6 +142,14 @@ The router answers as `Http.handler` does:
   look it was about 3.3 s after Golem's interrupt. One case is open. A
   router that Golem reported as idle when it interrupted it left its
   invocation running for 60 s, and the test failed on it.
+- A defect of the router itself, such as a failed call to one of its
+  own agents, is answered 500 with `{"defect":"the router failed"}`, as
+  `Http.handler` answers a defect. Left to effect-golem, the router's
+  invocation trapped and Golem answered 502 "Raw HTTP upstream failed",
+  with nothing of Shem's in it. Golem still answers that 502 when the
+  router's invocation fails on its own side; `Http.provider` takes it,
+  as any status it does not know, as a defect of the call, and does not
+  retry it.
 - A method that receives takes an NDJSON body, read as it arrives: a
   first line `{"argument": ...}` (left out when there is none), then a
   line `{"element": ...}` for each element. Send it streamed, with
@@ -380,7 +388,13 @@ says which.
   taken for gone while Golem holds its inbox. The tests stall a router
   12 s (fenced 10 s after its last poll) and 5 s (kept), and interrupt
   a function's worker that calls (fenced) and resume it after 5 s
-  (kept).
+  (kept). How late a fence comes is Golem's: a call's own inbox looks
+  at its caller by a check Golem's scheduler runs, about every 2 s on a
+  server running nothing else, where the tests hold it to 2.5 s. Under
+  load the scheduler's rounds spread out (2.3 s to 3.1 s beside nine
+  other checks), and a fence came 2.7 s to 4.6 s late, or not before
+  the stalled router polled again. A caller is never fenced before its
+  lease has lapsed, under any load.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
 - Deploy with `npm run deploy` (`scripts/deploy.mjs`), not with
   `golem deploy` alone. Golem switches traffic to new code at once and
@@ -451,7 +465,11 @@ says which.
   timer is due and brings the wake-up, the scheduled one kept as a
   backstop through a deploy: in the provider's test a 100 ms timer's
   wake-up comes at most 76 ms late, against 1.5 s to 1.8 s without the
-  waker, and the test holds each to 500 ms. On a
+  waker, and the test holds each to 500 ms on a server running nothing
+  else. Under load the wake-up waits for Golem to run the actor and its
+  waker: beside nine other checks on one server, four came 872 ms to
+  887 ms late, the time spent in a 450 ms pause of the whole server and
+  the waker's creation, none of it in Shem's code. On a
   second server: 2.7 s at most when freshly started, 21.8 s after 32
   revisions, 3.4 s after a restart on the same data, and 3.0 s after 32
   revisions with the cache raised to 1,024 (at 9.4 GB of memory). A

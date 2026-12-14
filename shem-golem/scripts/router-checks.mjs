@@ -152,4 +152,12 @@ await check("other-component-no-helper-agents", async () => {
   if (Math.min(...here) < 1) throw new Error(`a request made no fresh ephemeral invocation: ${here.join(", ")}`)
   if (Math.min(...other) !== Math.min(...here)) throw new Error(`fresh ephemeral invocations for a request to another component's actor: ${other.join(", ")}; to this component's: ${here.join(", ")}`)
 })
+// a router that dies (made to, traced: `x-shem-test-die`) answers 500 with a defect, as Http.handler answers one, and
+// Http.provider has the call die with it; before, effect-golem failed the router's invocation and Golem answered 502
+// "Raw HTTP upstream failed", nothing of Shem's in it
+await check("router-defect", async () => {
+  const r = await fetch(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`, { method: "POST", headers: { "x-shem-test-die": "1" }, signal: AbortSignal.timeout(60000) })
+  const text = await r.text()
+  if (r.status !== 500 || !text.includes('"defect"')) throw new Error(`answered ${r.status}: ${text.slice(0, 200)}`)
+})
 process.exit(failed ? 1 : 0)

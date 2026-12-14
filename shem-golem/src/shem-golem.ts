@@ -2973,6 +2973,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // and its call's inbox deletes it)
       const router = process.env.GOLEM_AGENT_ID
       if (router !== undefined) yield* Effect.addFinalizer(() => reap([router]))
+      // (for tests, traced only: the router dies here, as one whose call to an agent of its own failed would: its
+      // answer, router-defect)
+      if (traced() && request.headers["x-shem-test-die"] !== undefined) return yield* Effect.die(new Error("x-shem-test-die"))
       if (request.method !== "POST") return respond(405, { error: "use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>" })
       // (on any POST, a `Trigger-At` that is no time is refused first, before the path is decoded or anything looked up,
       // whatever the path, as every server refuses it; a valid one is read only by an actor's method and a function, and
@@ -3153,8 +3156,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         streams: streams || receives
       }, mark)
     }).pipe(Effect.orDie)   // in the request's scope, which lasts until the response (a stream) is consumed
+    // (a defect of the router itself, as one whose call to an agent of its own fails, is answered 500 with a defect, as
+    // Http.handler answers a defect: left to effect-golem, a handler that fails fails the router's invocation, and
+    // Golem answers 502 "Raw HTTP upstream failed" with nothing of Shem's (router-defect). An interruption, its caller
+    // gone, is left as it is: no one reads its answer)
+    const guarded = Effect.catchCause(route, (cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) :
+      Effect.as(Effect.logError(`the router failed: ${Cause.pretty(cause)}`), respond(500, { defect: "the router failed" })))
     HttpRouter.define(`${prefix}Http`, { mount: Http.mount(options.http as string) }).implement(
-      Routes.toHttpEffect(Routes.add("*", "/*", route) as never) as never)
+      Routes.toHttpEffect(Routes.add("*", "/*", guarded) as never) as never)
   }
 
   return { agentName, helper }

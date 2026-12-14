@@ -1,0 +1,10 @@
+# probe: http://shem.localhost:<port>/shem
+{"defect":"the router failed"}
+# status 500
+{"defect":"the router failed"}
+# status 500
+{"defect":"the router failed"}
+# status 500
+{"error":"no such actor method"}
+# status 404 (no header)
+# golem-server: longest silences: the command 0 s

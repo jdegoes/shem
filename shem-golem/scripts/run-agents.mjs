@@ -15,6 +15,16 @@
 // The agents are found without listing them through Golem: the local server keeps one oplog database per agent in
 // its data directory (kv-store/durable-oplog-<hash>.db), keyed by the agent's full id, `<component id>:<name>`. Only
 // this app's components (shemgolem:effect-main and shemgolem:effect-other) are looked at.
+// Every layer of an agent's oplog is read, as Golem's own scan of a component's agents reads them (golemcloud/golem
+// v1.6.4, MultiLayerOplogService::scan_for_component: the primary, then each archive below it): the primary's entries
+// (namespace `durable-worker-oplog`) and its presence marker (`durable-worker-oplog-present`), and each archive's
+// (`durable-compressed-oplog-l<n>-<hash>.db`, `durable-worker-c<n>-oplog`; `durable-blob-oplog-l<n>-<hash>.db`,
+// `durable-worker-b<n>-oplog`; each with its `-present`). Once an agent has 1,024 committed entries not yet archived
+// (`entry_count_limit`), Golem copies them all to the compressed layer and deletes them from the primary in one
+// transaction that writes the presence marker (sqlite.rs `drop_prefix`): until its next entry the primary holds the
+// marker only. A look at the primary's entries alone missed such an agent: a pool inbox (every one of the 32 is moved
+// so in a full run), `ShemInbox("pool-2-0")` in one run, which Golem said was Idle. Golem offers no supported way to
+// find an agent but by its name or by listing agents, which these tests do not do.
 // The router component's pool of inbox agents (`Shem…Inbox("pool-2-<n>")`, at most 16 of each inbox type: INBOX_POOL and POOL in
 // src/shem-golem.ts) is kept: it is made once and reused by every call, so it is not swept, only counted, and a sweep
 // that finds more of them than the pool holds fails. An earlier pool's inbox (`pool-1-<n>`, which the reaper's `pool`
@@ -56,11 +66,16 @@ const components = new Set(ids.values())
 function agents(ours = (id) => components.has(id.slice(0, id.indexOf(":")))) {
   const ids = new Set()
   if (!existsSync(kv)) fail(`${kv} does not exist: the agents cannot be found (SHEM_GOLEM_DATA: the server's data directory)`)
-  for (const f of readdirSync(kv).filter((f) => /^durable-oplog-[0-9a-f]{64}\.db$/.test(f))) {
+  // (each layer's databases, in the order Golem's own scan reads them: the primary, then the archives; see the top)
+  const layer = (f) => f.startsWith("durable-oplog-") ? 0 : Number(/-l(\d+)-/.exec(f)[1]) + (f.startsWith("durable-blob-") ? 1000 : 0)
+  const files = readdirSync(kv).filter((f) => /^durable-(oplog|compressed-oplog-l\d+|blob-oplog-l\d+)-[0-9a-f]{64}\.db$/.test(f)).sort((a, b) => layer(a) - layer(b) || (a < b ? -1 : 1))
+  for (const f of files) {
     // (read-only; a database in WAL mode that the server has closed has no -wal or -shm file, which a read-only
     // connection cannot make (SQLITE_CANTOPEN): with no -wal file, everything is in the database itself, so it is read
     // as immutable)
-    const read = (how) => execFileSync("sqlite3", [`file:${join(kv, f)}?${how}`, "select distinct key from index_storage where namespace = 'durable-worker-oplog'"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 })
+    // (an agent's entries, or its presence marker: `durable-worker-oplog` in the primary, `durable-worker-c<n>-oplog`
+    // and `durable-worker-b<n>-oplog` in the archives, each with its `-present` twin)
+    const read = (how) => execFileSync("sqlite3", [`file:${join(kv, f)}?${how}`, "select distinct key from index_storage where namespace glob 'durable-worker-oplog' or namespace glob 'durable-worker-oplog-present' or namespace glob 'durable-worker-[cb][0-9]*-oplog' or namespace glob 'durable-worker-[cb][0-9]*-oplog-present'"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 })
     let out = ""
     try { out = read("mode=ro") } catch (e) {
       if (!existsSync(join(kv, f))) continue   // (deleted meanwhile)
@@ -70,6 +85,9 @@ function agents(ours = (id) => components.has(id.slice(0, id.indexOf(":")))) {
       }
       if (why !== undefined) {
         if (!existsSync(join(kv, f))) continue
+        // (a database Golem has just made, its table not yet committed, holds no agent yet: seen once, beside a
+        // running test, a primary database with no `index_storage`, as read-only and as immutable)
+        if (why.split("; as immutable: ").every((w) => /no such table: index_storage/.test(w))) continue
         fail(`${f} could not be read: ${why}`)
       }
     }

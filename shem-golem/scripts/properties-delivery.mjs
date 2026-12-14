@@ -219,18 +219,23 @@ const runMain = async (c) => {
   if (restartOut.landed !== undefined) { restartsDone++; if (restartOut.landed < goEnd) restartsMidRun++ }
   await sleep(1500)   // (a little longer: a send applied twice shows)
   hosted = await ask(Send, rid, "report"); log = await ask(Recv, rid, "log")
-  if (!Array.isArray(hosted)) { troubles.push(`report: ${hosted.error}`); hosted = [] }
-  if (!Array.isArray(log)) { troubles.push(`log: ${log.error}`); log = [] }
+  // (a read that fails is no read: the case is not judged from it, an empty log or report being no evidence of a send
+  // lost; it fails as unread, with the read's error. A read of the log answered 502 "Raw HTTP upstream failed" by Golem
+  // was judged as "send 0 applied 0 times", the log taken as empty: README, Calls from outside, over HTTP)
+  let unread
+  if (!Array.isArray(hosted)) { troubles.push(`report: ${hosted.error}`); unread = `the sender's report could not be read: ${hosted.error}`; hosted = [] }
+  if (!Array.isArray(log)) { troubles.push(`log: ${log.error}`); unread = `the receiver's log could not be read: ${log.error}`; log = [] }
   let report
   if (hosted.length !== 1) report = `hosted ${hosted.length} times: ${show(hosted)}`
   else { try { report = JSON.parse(hosted[0]) } catch { report = `hosted ${hosted[0]}` } }
-  return { rid, go: goOut.text, goMs: goOut.ms, restart: restartOut, log, report, fx, troubles }
+  return { rid, go: goOut.text, goMs: goOut.ms, restart: restartOut, log, report, fx, troubles, unread }
 }
 /** delivery.ts's judge, plus the count the plan makes (memory's: every planned send, timers' at their end). */
 const judge = (c, run, atLeastOnce) => {
   const t = run.troubles.length > 0 ? `; troubles: ${run.troubles.join("; ")}` : ""
   const missed = unlanded(c, run)
   if (missed) return missed
+  if (run.unread) return `not judged: ${run.unread}${t}`
   if (typeof run.report === "string") return `the handler sender: ${run.report}${t}`
   const rep = run.report
   const planned = c.plan.flat().length

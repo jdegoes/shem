@@ -237,7 +237,8 @@ tp=$(checked throughput 3 node scripts/throughput.mjs "$run" check 2>&1) || fail
 echo "$tp"
 # a caller is let go by one rule with one number, as on every provider: at once when told, else once its 10 s lease
 # lapses, when its call is fenced (a running one interrupted, an ended one kept 15 minutes); one stalled 5 s keeps its
-# call, over HTTP and in a function's worker alike (LS-1 to LS-5)
+# call, over HTTP and in a function's worker alike (LS-1 to LS-5); LS-1, LS-3 and LS-4's bound on how late the fence
+# comes is for a server running nothing else (see SLACK in scripts/leases.mjs): a parallel layout runs it alone
 ls=$(checked leases 2 node scripts/leases.mjs "$run" 2>&1) || fail=1
 echo "$ls"
 # the rest of the client API through the router, as through Http.handler (ticket 15): creation, submission and
@@ -271,7 +272,8 @@ else echo "not ok - pool-calls-dropped: $(echo "$pc" | tr '\n' ' ')"; fail=1; fi
 # sweep (README, Deploy)
 wh=$(checked watch-held 3 node scripts/watch-held.mjs "$run" 2>&1) || fail=1
 echo "$wh"
-# a timer ends when it is due, not when Golem's scheduler next looks (every 2 s): a waker brings its wake-up
+# a timer ends when it is due, not when Golem's scheduler next looks (every 2 s): a waker brings its wake-up (its
+# 500 ms bound is for a server running nothing else, see its header: a parallel layout runs it alone)
 checked timer-prompt 2 node scripts/timer-prompt.mjs "$run" || fail=1
 # deploy-check's proof of Golem's pauses on a request's path, on Golem's records kept in evidence/: proven with them,
 # not without, and not for a gap Golem's records do not attribute

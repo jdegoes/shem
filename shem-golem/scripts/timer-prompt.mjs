@@ -6,6 +6,15 @@
 // each, from its actor's oplog, the time from the `schedule_invocation` of its wake-up to the first wake-up in its
 // queue, less the 100 ms asked for. Each must be under `LATE_MAX`. With the scheduler alone a wake-up is late by
 // where in the scheduler's 2 s round it falls: all 24 came 1,535 ms to 1,825 ms late (evidence/timer/).
+// What it claims is a property of a server running nothing else (npm test runs it so, one check at a time; a parallel
+// layout must run it alone on its server): that no wake-up waits for Golem's scheduler. It is not a bound under load.
+// The time it measures is Golem running agents, never a wait of Shem's: the rest of the actor's turn after its
+// `schedule_invocation`, the creation of its first waker (each of these 24 actors is new), and the waker's trigger back.
+// Each stretches with the server. Sharing a server with nine other checks (2026-12-14, Golem 1.6.4), four wake-ups came
+// 872 ms to 887 ms late, all four in one group of requests: for `run …66`, Golem's DEBUG log has the actor's
+// `schedule_invocation` at 21.024, then almost nothing from the whole server for 450 ms (746 events in 21.0x, about
+// ten until 21.53), the actor's call to its waker at 21.556, Golem's creation of that waker until 21.946, and the
+// wake-up sent at 22.004 (the waker found its time already past): 883 ms, of which Shem's own code took none.
 //   node scripts/timer-prompt.mjs <run> [<base URL>] [-- <golem args>...]
 // Reads SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN, as watch-held.mjs does.
 import { execFileSync } from "node:child_process"
@@ -54,6 +63,7 @@ for (const a of answers) {
   if (ms >= LATE_MAX) wrong.push(`${a.key}: its wake-up came ${ms} ms late`)
 }
 const sorted = [...late].sort((x, y) => x - y)
-const line = `${CALLS} requests with a ${MILLIS} ms timer, each answered (${Math.max(...answers.map((a) => a.ms))} ms at most); wake-up late ${sorted[0]} to ${sorted.at(-1)} ms (median ${sorted[sorted.length >> 1]})`
+const line = `${CALLS} requests with a ${MILLIS} ms timer, each answered (${Math.max(...answers.map((a) => a.ms))} ms at most); wake-up late ${sorted[0]} to ${sorted.at(-1)} ms (median ${sorted[sorted.length >> 1]}); bound ${LATE_MAX} ms, for a server running nothing else`
+// (the bound holds on a server running nothing else: see the top)
 if (wrong.length === 0) console.log(`ok - timer-prompt: ${line}`)
 else { console.log(`not ok - timer-prompt: ${line}; ${wrong.length} wrong: ${wrong.slice(0, 6).join(", ")}`); process.exit(1) }

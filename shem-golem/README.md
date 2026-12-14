@@ -778,23 +778,36 @@ agent). `scripts/timer-prompt.mjs` (in `npm test`) sends 24 requests
 with a 100 ms timer to new actors and holds each wake-up to 500 ms late,
 read from the actor's oplog. With the wake-up only scheduled, all 24
 came 1,535 ms to 1,825 ms late; with the waker, 2 ms to 76 ms
-(`evidence/timer/`). In `deploy-check-1797180431634`, with a deploy
-under way, the 35 timers read came a median 2 ms and at most 253 ms
-late, and Shem's part was at most 853 ms. In the two final test runs
-of 2026-12-13 (`deploy-check-1797182399635` and `-1797183494409`, 265
-timers read) the median was 4 ms; one came 2,540 ms late, scheduled
-30.6 s into a deploy just before Golem's server logged almost nothing
-for 2 s (17:20:36.7 to 17:20:38.8), which held every request then. In
-that run Shem's part reached 4,552 ms for requests whose pool inbox
-answered polls 300 ms to 550 ms late in that deploy, under the
-check's 5 s bound: the polls were not late in the inbox but asked
-late, the actor's invocations having waited for the creation of their
-wakers (above). The test's `function` check
-had passed only because the timer came late: its actor (`desk`) raced
-the price function against a fixed 50 ms timer, which now ends before
-the function's worker agent is made and answers. Its timeout is now its
-argument's `waitMillis` (10 s there), and `function-timeout` checks the
-other side (1 ms).
+(`evidence/timer/`). The 500 ms is a bound for a server running
+nothing else (`npm test` runs its checks one at a time; a parallel
+layout must run this one alone on its server): what it shows is that
+no wake-up waits for the scheduler. Under load it is no bound, and no
+wait of Shem's is behind that: the time is Golem running the actor's
+turn, creating its first waker and running the waker's trigger back.
+Sharing a server with nine other checks (2026-12-14, Golem 1.6.4), four
+wake-ups of one group of requests came 872 ms to 887 ms late; for one,
+Golem's DEBUG log has the actor's `schedule_invocation` at 21.024, then
+almost nothing from the whole server for 450 ms, the actor's call to
+its waker at 21.556, Golem's creation of the waker until 21.946, and
+the wake-up sent at 22.004. With five servers' checks on the machine,
+16 of 24 came over 500 ms late, up to 3.5 s (median 1.9 s); in a full
+`npm test` beside four busy servers, at most 445 ms. In
+`deploy-check-1797180431634`, with a deploy under way, the 35 timers
+read came a median 2 ms and at most 253 ms late, and Shem's part was
+at most 853 ms. In the two final test runs of 2026-12-13
+(`deploy-check-1797182399635` and `-1797183494409`, 265 timers read) the
+median was 4 ms; one came 2,540 ms late, scheduled 30.6 s into a deploy
+just before Golem's server logged almost nothing for 2 s (17:20:36.7 to
+17:20:38.8), which held every request then. In that run Shem's part
+reached 4,552 ms for requests whose pool inbox answered polls 300 ms to
+550 ms late in that deploy, under the check's 5 s bound: the polls were
+not late in the inbox but asked late, the actor's invocations having
+waited for the creation of their wakers (above). The test's `function`
+check had passed only because the timer came late: its actor (`desk`)
+raced the price function against a fixed 50 ms timer, which now ends
+before the function's worker agent is made and answers. Its timeout is
+now its argument's `waitMillis` (10 s there), and `function-timeout`
+checks the other side (1 ms).
 
 With the kept wakers and the pool watchers, over the nine deploy checks
 of 2026-12-13 kept in `evidence/runs/` (`deploy-check-1797191520855`
@@ -1107,7 +1120,32 @@ this app's agents before the run and deletes, by name through the REST
 API, each one there afterwards that was not, looking again until none is
 left. It finds them without listing them through Golem: the local
 server keeps one oplog database per durable agent in its data
-directory, keyed by the agent's full id. A look that cannot see them
+directory, keyed by the agent's full id. A look reads every layer of
+each agent's oplog, as Golem's own scan of a component's agents does
+(golemcloud/golem v1.6.4, `MultiLayerOplogService::scan_for_component`):
+the primary (`kv-store/durable-oplog-<hash>.db`, namespace
+`durable-worker-oplog`) and the archives below it
+(`durable-compressed-oplog-l<n>-<hash>.db` and
+`durable-blob-oplog-l<n>-<hash>.db`, namespaces
+`durable-worker-c<n>-oplog` and `durable-worker-b<n>-oplog`), each
+with its `-present` marker. Before, it read the primary's entries
+only, and missed an agent whose entries Golem had just moved down:
+once an agent has 1,024 committed entries not yet archived
+(`entry_count_limit`), Golem copies all of them to the compressed layer
+and deletes them from the primary, leaving only a presence marker
+(`durable-worker-oplog-present`) until the agent's next entry. Every
+pool agent is moved so in a full run (in one, all 32 had the marker and
+1 to 34 compressed chunks), and one looked at in the instant after its
+move was not seen: `ShemInbox("pool-2-0")` in one full run, which
+Golem reported Idle, and 31 pool agents counted of 32 in another.
+Looking both ways at once, over and over, beside a full `npm test` on
+a busy machine (about 200 looks), the old look missed one or two pool
+watchers (`ShemWatcher("pool-2-0")`, `-4`, `-8`, `-12`) in 7 looks
+that the new one saw, and the new one missed none the old saw. The
+marker is written in the same transaction that deletes the entries, so
+a look that reads both cannot miss an agent between the two. Golem has
+no supported way to name an agent without knowing its name other than
+listing agents, which these tests do not do. A look that cannot see them
 fails rather than finding nothing: both components must resolve,
 `sqlite3` must run, the data directory (`SHEM_GOLEM_DATA`) must have a
 `kv-store`, and each database still there must read (one in WAL mode
@@ -1194,6 +1232,43 @@ The router sends each invocation itself, as `Http.handler` does
   still carries a promise, which the router also awaits, for an actor
   agent made by an earlier revision (Golem keeps an agent on the
   revision it was made with).
+- A defect of the router itself (as one whose call to an agent of its
+  own fails) is answered 500 with `{"defect":"the router failed"}`, as
+  `Http.handler` answers a defect, and logged with its cause; an
+  interruption, its caller gone, is left as it is
+  (`router-defect`, which makes a router die by a traced test header,
+  `x-shem-test-die`). Before, effect-golem's router failed its own
+  invocation on a handler's failure (Effect's `HttpEffect.toHandled`
+  writes the 500, then fails with the cause), the router agent trapped,
+  and Golem answered 502 `{"code":"INTERNAL_AGENT_EXECUTION_FAILED",
+  "error":"Raw HTTP upstream failed"}` with nothing of Shem's in it;
+  its log has `HTTP invocation session finished with failure`,
+  `Component trapped`, and the JavaScript error. Golem's raw HTTP
+  handler (`golem-worker-service`, `custom_api/raw_handler`, v1.6.4)
+  answers that 502 whenever the router's invocation ends with no
+  method result: it traps or fails, its session is rejected, or the
+  worker executor cannot be reached. Http.provider takes a 502, as
+  any status outside the router's (200, 422, 409, 500, 400), as a
+  defect of the call, with the status and body in its message; nothing
+  retries it, the call's fate being unknown.
+  `npm run properties:delivery` met that 502 reading a receiver's log,
+  other servers busy on the machine: once, with no server log kept, and
+  once again in about 50 runs made to find it, beside up to eight other
+  busy servers, with the log. That one is Golem's (the first showed the
+  same request and answer, its cause not recorded): Golem made the
+  request's router agent and ran its initialization, then rejected the
+  request's invocation session 21 ms later, before any of the router's
+  code ran: "Invocation session start was rejected", "HTTP invocation
+  session was rejected, reason: 6, error: Runtime error: stream session
+  index is newer than the requested horizon" (`evidence/golem-502/`).
+  The executor looks the session up in its stream session index as of
+  the oplog index it last committed, and refuses when the index already
+  covers a later entry (`stream_session_index.rs`, `lookup_inner`,
+  `SessionLookup::Exact`, through `raw_session.rs`): a race with the
+  agent's own just-finished initialization. The suite now reports a case
+  whose final read fails as not judged, with the read's error; before,
+  it took the failed read for an empty log and reported "send 0 applied
+  0 times".
 - The router moves an actor's agent made by an earlier revision to the
   current one before addressing it, and answers 503 if it cannot: a
   request is never sent to an agent left on an earlier revision, of this
@@ -1741,7 +1816,22 @@ LS-5 interrupt the agent of `hbreader`, a caller in a function's
 worker, while an actor's turn waits on it for room: left interrupted,
 its call is fenced 10 s after its last poll and the turn goes on;
 resumed after 5 s, it keeps its call and the turn is applied once it
-reads. On the code before, which has no stall header, LS-1 and LS-3
+reads. The bound on how late a fence comes (10 s to 12.5 s, `SLACK` in
+`scripts/leases.mjs`) is for a server running nothing else (`npm test`
+runs its checks one at a time; a parallel layout must run this one
+alone on its server). A single call's inbox (a call that receives, as
+LS-1's, and a worker's caller's, LS-4's) looks at its caller by a
+`check` it schedules 1.5 s after its last, which Golem's scheduler runs
+at its next round (it sleeps 2 s, then processes what is due), judged
+as of when it was due; a pool inbox's watch is a reaper's sleep and a
+call to the inbox. Under load each waits for the server. Sharing a
+server with nine other checks (2026-12-14, Golem 1.6.4), LS-1's inbox's
+checks ran 2.3 s to 3.1 s apart, so none was judged as of a time
+between the lease's lapse and the router's poll 12 s after its last:
+the call was never fenced. Under more load LS-3's call was fenced
+12,715 ms and LS-4's 14,606 ms after the last poll. That a caller is
+never fenced before its lease has lapsed (LS-2, LS-5) holds under any
+load. On the code before, which has no stall header, LS-1 and LS-3
 find nothing fenced, and LS-4 fails as the rule is meant: a worker
 caller left interrupted had its call never fenced, its turn waiting for
 good (so LS-5 then found two turns waiting).

@@ -42,8 +42,19 @@ const HbTap = Actor.define("hbtap", { make: { run: Schema.Number }, methods: {
 const HbReader = Fn.define("hbreader", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
 const HbNote = Actor.define("hbnote", { make: { name: Schema.String }, methods: { set: { argument: { text: Schema.String } }, get: { result: Schema.String } } })
 const env = ShemProvider.remote({ actors: [HbTally, HbTap, HbNote], functions: [HbReader] }).pipe(Layer.provideMerge(Http.provider(base)))
-/** How much later than the lease a fence may come: a single call's inbox looks every 1.5 s, a pool inbox's watch
- *  sweeps every 0.5 s, each Golem invocation a little late. */
+/** How much later than the lease a fence may come, on a server running nothing else. A pool inbox's watch sweeps
+ *  every 0.5 s (a reaper's sleep, then a call to the inbox); a single call's inbox (a call that receives, as LS-1's,
+ *  and a worker's caller's, LS-4's) looks at its caller by a `check` it schedules 1.5 s after its last, which Golem's
+ *  scheduler runs at its next round (it sleeps 2 s, then processes what is due), judged as of when it was due. Either
+ *  way the fence waits for Golem to run agents: on a server running nothing else a single call's inbox looks about
+ *  every 2 s. It is no bound under load, where each of those steps also waits for the server: sharing a server with
+ *  nine other checks (2026-12-14, Golem 1.6.4), LS-1's inbox's checks ran 2.3 s to 3.1 s apart (21.745, 24.670,
+ *  27.423, 30.169, 32.485 in Golem's DEBUG log), so none was judged as of a time between the lease's lapse (29.27) and
+ *  the router's next poll (31.28): the call was never fenced; in a run under more load LS-3's call was fenced
+ *  12,715 ms, and LS-4's 14,606 ms, after their caller's last poll. So LS-1, LS-3 and LS-4 claim the bound
+ *  for a server running nothing else (npm test runs them one at a time; a parallel layout must run them alone on
+ *  their server). That a caller is never fenced before its lease has lapsed (LS-2, LS-5) holds under any load: each
+ *  judgment is as of a time its caller's earlier polls precede. */
 const SLACK = 2_500
 
 let failed = false
@@ -89,11 +100,11 @@ const fencedBy = (inbox, call, until) => Effect.gen(function* () {
 })
 /** The fence came `CALLER_LEASE` after the caller's last poll before it, give or take the watch's pace. */
 const fencedInTime = (h) => Effect.gen(function* () {
-  yield* assert(h !== null && h.keptUntil !== undefined, `not fenced: ${JSON.stringify(h)}`)
+  yield* assert(h !== null && h.keptUntil !== undefined, `not fenced (by the bound for a server running nothing else: SLACK): ${JSON.stringify(h)}`)
   // (judged by its caller's last poll before the fence: one in flight then may land after it)
   const after = h.keptUntil - END_KEPT - h.polledBefore
   yield* step(`fenced ${after} ms after the last poll`)
-  yield* assert(after >= CALLER_LEASE && after <= CALLER_LEASE + SLACK, `fenced ${after} ms after its caller's last poll, not ${CALLER_LEASE} to ${CALLER_LEASE + SLACK}`)
+  yield* assert(after >= CALLER_LEASE && after <= CALLER_LEASE + SLACK, `fenced ${after} ms after its caller's last poll, not ${CALLER_LEASE} to ${CALLER_LEASE + SLACK} (a bound for a server running nothing else: SLACK)`)
 })
 /** A router's call and its inbox (a pool inbox, or its own), from the trace the router sends with its answer. */
 const traced = (headers) => {

@@ -1,0 +1,10 @@
+# probe: http://shem.localhost:<port>/shem
+{"code":"INTERNAL_AGENT_EXECUTION_FAILED","error":"Raw HTTP upstream failed"}
+# status 502
+{"code":"INTERNAL_AGENT_EXECUTION_FAILED","error":"Raw HTTP upstream failed"}
+# status 502
+{"code":"INTERNAL_AGENT_EXECUTION_FAILED","error":"Raw HTTP upstream failed"}
+# status 502
+{"error":"no such actor method"}
+# status 404 (no header)
+# golem-server: longest silences: the command 0 s

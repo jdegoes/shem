@@ -138,6 +138,24 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   `delete_worker` of that mover, whose creation Golem's 33 s
   compilation held.
 
+- `golem-502/`: Golem's 502 "Raw HTTP upstream failed", on throwaway
+  servers (Golem 1.6.4), 2026-12-14.
+  `rejected-session-2026-12-14.log.gz`: the server log's lines for the
+  router of a `log` read that `npm run properties:delivery` got a 502
+  for, four other servers busy on the machine: Golem made the router
+  agent and ran its initialization, then rejected the request's
+  invocation session 21 ms later ("Invocation session start was
+  rejected", then the worker service's "HTTP invocation session was
+  rejected, reason: 6, error: Runtime error: stream session index is
+  newer than the requested horizon"), before any of the router's code
+  ran. `router-defect-before.txt` and `-after.txt`: `die-probe.sh`
+  (three requests whose router dies, by the traced `x-shem-test-die`)
+  against the provider without and with the router's own 500: 502 each
+  time, then 500 `{"defect":"the router failed"}`;
+  `router-defect-before-server.log.gz` that server's lines for the
+  first ("HTTP invocation session finished with failure", "Component
+  trapped", the JavaScript error).
+
 ## Figures and their scripts
 
 Run from `code/shem-golem`.
