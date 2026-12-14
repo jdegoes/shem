@@ -215,17 +215,23 @@ request from outside waits on its request; a turn begun in the object
 tried again once the caller's acknowledgement makes room, not on a
 timer. What a caller sends an invocation whose invoke is waiting (its
 elements, its interruption) is applied after the invoke, as on memory. A
-turn waiting for a caller that is away marks it away, so it is
-let go as below. A caller that stops its invocation (interrupts it, or
-goes away, its request aborted) reads nothing more, so it is let go at
-once, as on memory and SQLite. A caller cut off is let go once it has
-been away 15 minutes, past the longest it keeps reconnecting, counted from
-when its object first found it away (kept in storage, so an eviction
-does not restart it); an actor's object checks from its alarm too, so
-an invocation gone quiet lets its caller go 15 to 30 minutes after it
-was cut off. Then nothing more is held for it, what was kept is deleted
-in batches of at most 128 keys, each its own write, and the run goes on
-to its end. An end
+caller that stops its invocation (interrupts it, or goes away, its
+request aborted) reads nothing more, so it is let go at once, as on
+memory and SQLite. A caller cut off is taken as gone by the rule every
+provider keeps
+([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)):
+each Worker request with calls open, and each function object whose
+code calls, renews a liveness lease every second (one Durable Object
+per lease, one timer however many calls), and each call records its
+lease. An object whose caller is cut off reads the lease when it next
+loads, and from its alarm while it keeps elements for the caller; once
+the lease has gone unrenewed 10 seconds, the call is fenced as on
+Effect Cluster: a run is interrupted and its call forgotten, an
+invocation is interrupted and its record collected, what was kept for
+the caller is deleted in batches of at most 128 keys, each its own
+write, and a turn waiting for room for it goes on. A caller that
+reconnects within its lease keeps its call however long it was cut
+off; one that comes back after the fence hears interruption. An end
 answered while no caller is connected is kept in its object's storage
 for 15 minutes, longer than a caller keeps reconnecting, so a late
 reconnect, or one after another eviction, still hears it; an end a

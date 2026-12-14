@@ -9,7 +9,8 @@
  * snapshot reads both), invoke `deliver` on exactly the types it requests,
  * creates or is requested by (and itself, for timers), the function worker
  * and its input agent (what it sends a running call, and interruption) only
- * if it calls functions, the inboxes' push and pushCall only if it streams, their
+ * if it calls functions, the inboxes' push, pushCall, pushAll, pushCallAll and waitRoom (it waits for room for
+ * what a caller holds, `shem/internal/bounds.ts`) only if it streams, their
  * finish and finishCall (a router's call's end goes to its inbox, its own or a
  * pool inbox's), the reaper (`reap`: an agent that
  * holds no actor has itself deleted, ticket 24), the waker (`wake`: it brings
@@ -63,7 +64,7 @@ export const cards = (app: ReadonlyArray<Component>): Record<string, { readonly 
       "agent(?agent) @ ?agent : view : *",
       ...peers.filter((p) => where.has(p)).map((p) => agent(where.get(p)!, "Shem" + pascal(p), "deliver")),
       ...(r.functions.length > 0 ? ["run", "push", "cancel"].map((v, i) => agent(c.component, `${prefix(c)}${i === 0 ? "Function" : "FunctionInput"}`, v)) : []),
-      ...(streams ? app.flatMap((k) => ["push", "pushCall"].map((v) => agent(k.component, `${prefix(k)}Inbox`, v))) : []),
+      ...(streams ? app.flatMap((k) => ["push", "pushCall", "pushAll", "pushCallAll", "waitRoom"].map((v) => agent(k.component, `${prefix(k)}Inbox`, v))) : []),
       // (a router's call's end goes to its inbox, in whichever component the router is, ticket 26: one of its own, or
       // one of the router's component's pool, by the call's handle)
       ...app.flatMap((k) => ["finish", "finishCall"].map((v) => agent(k.component, `${prefix(k)}Inbox`, v))),

@@ -21,23 +21,25 @@
  * single element longer than `HELD_CHARS`, or a turn emitting more than
  * `HELD_ELEMENTS`, still goes on, held alone.
  *
- * One rule lets a caller go, on every provider: a caller holds nothing
- * from when its provider takes it as gone. That is at once where the
- * provider is told (the caller interrupts its call, closes its Channel
- * early, or its process ends in a way the provider hears); where it is not
- * told, it is once the caller can no longer come back, which each provider
- * knows only through what it has of the caller's life:
+ * One rule lets a caller go, with one number, on every provider: a
+ * caller holds nothing from when its provider takes it as gone. That is at
+ * once where the provider is told (the caller interrupts its call, closes
+ * its Channel early, or goes away in a way the provider hears). Where it is
+ * not told, the caller's liveness lease says: a caller outside the
+ * provider's process renews a lease every `CALLER_RENEW`, and once it has
+ * gone unrenewed for `CALLER_LEASE` the caller is taken as gone and its
+ * calls are fenced: a call still running is interrupted (what is held for
+ * its caller deleted, so its producer goes on) and its record collected; a
+ * call that had ended keeps its end `END_KEPT` for a caller that was only
+ * stalled and resumes. A caller that reconnects within the lease keeps its
+ * calls; one that comes back later hears interruption.
  *
- * - memory and SQLite: never needed, the caller is in the provider's own
- *   process, so it is either there or known gone;
- * - Effect Cluster: its runner's lease, unrenewed for 10 s: the call is
- *   then fenced (interrupted), so no read can come after it;
- * - Cloudflare: a Worker has no liveness record any object can read, and
- *   its only sign of life once cut off is its reconnecting, which goes on
- *   up to 10 minutes while its object is unreachable; so it is let go
- *   `AWAY_RELEASE` after it was cut off. Letting it go sooner deletes
- *   elements a live caller then misses; waiting on Cluster past its fence
- *   holds a producer for a caller that cannot read.
+ * - memory and SQLite: the caller is in the provider's own process, so it
+ *   is there or known gone, and needs no lease;
+ * - Effect Cluster: one lease per process (`~owner/`), in the shared store;
+ * - Cloudflare: one lease per Worker request (and one per function object
+ *   whose code calls), in a Durable Object of its own, renewed by one timer
+ *   whatever the number of calls; each call records its lease.
  *
  * Over HTTP the caller is `Http.handler`: it takes an element from the call
  * only as the response's body is read, and a server that writes the body
@@ -56,8 +58,12 @@ import * as Ch from "effect/Channel"
 export const HELD_ELEMENTS = 10_000
 /** The most characters of JSON a caller holds unread before its producer waits. */
 export const HELD_CHARS = 8_000_000
-/** How long a caller cut off, that may come back, is waited for before it is let go (Cloudflare's Worker). */
-export const AWAY_RELEASE = 15 * 60_000
+/** How often a caller outside the provider's process renews its liveness lease. */
+export const CALLER_RENEW = 1_000
+/** How long a caller's lease may go unrenewed before the caller is taken as gone and its calls are fenced. */
+export const CALLER_LEASE = 10_000
+/** How long a fenced call that had ended keeps its end, for a caller that was only stalled and resumes. */
+export const END_KEPT = 15 * 60_000
 /** How many characters an element counts: those of its JSON (as on the wire). */
 export const sizeOf = (json: unknown): number => JSON.stringify(json ?? null).length
 /** Whether a caller holding `held` elements of `chars` characters has room for `count` more of `size` characters in

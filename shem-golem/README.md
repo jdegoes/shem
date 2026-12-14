@@ -602,7 +602,7 @@ that exist before any request comes:
   snapshot after every invocation too).
 - A call's slot is a hash of its handle, so calls spread over the pool.
   Inside the inbox, each call's elements, end, polls and caller watch
-  are kept by its handle (`pushCall`, `finishCall`, `pollCall`,
+  are kept by its handle (`pushCall`, `pushCallAll`, `finishCall`, `pollCall`, `waitRoom`,
   `closeCall`, `checkCall`), so calls that share an inbox never mix.
 - An inbox's methods each change its state and return, calling no other
   agent and scheduling nothing, so a call waits behind another only for
@@ -650,7 +650,9 @@ that exist before any request comes:
   fails it.
 - A call's entry is dropped when the router has its end (`closeCall`),
   and otherwise by that watch: three seconds without a poll interrupts
-  the invocation, as before, and an end no one polls for a minute is
+  the invocation, as before, unless a look in the last three seconds
+  found its router still running (the watch's first sweep, before any
+  look, judges no call gone so), and an end no one polls for a minute is
   dropped. `pool-calls-dropped` (test.sh) asks every pool inbox for its
   calls after the router checks and finds none of theirs.
 - The three seconds are counted to when the reaper asked for the sweep,
@@ -1453,6 +1455,111 @@ The router sends each invocation itself, as `Http.handler` does
   `new Date` reads, sent no `Preference-Applied`, and answered 404 for an
   unknown method with `Trigger-At: soon`, and then for `/nosuch`, a
   receipts route or an over-long path with it.
+
+### What a caller holds
+
+What a streaming call's caller holds unread is bounded on Golem as on
+every provider (`shem/internal/bounds.ts`): at most 10,000 elements and
+8,000,000 characters of JSON, a whole turn or a single larger element
+admitted when it holds nothing.
+
+- A caller that reports what it reads says so in its reply-to (`reads`):
+  the router, for every call it sends, and a function's worker, for the
+  calls its implementation makes. It polls its inbox for more only once
+  it has read all it was given (`from`: the inbox drops what is before
+  it), and with each poll, and with a touch (a poll that takes nothing)
+  at least every 250 ms meanwhile, says how many elements and characters
+  its consumer has read. The router counts an element read once Golem
+  takes the response's next piece after it (see below for what Golem
+  takes). A poll answers at most 1,000,000
+  characters of elements (at least one element), and the end only with
+  the last of them.
+- A turn's elements to one outside caller go to its inbox in one
+  trigger (`pushAll`, `pushCallAll`), in order: one trigger per element
+  made a turn of 10,000 elements 10,000 of the inbox's invocations,
+  each saving its snapshot. A function run's elements go the same way,
+  in batches: one goes once the run yields, once it holds 1,000
+  elements or a poll's worth of characters, before the run waits for
+  room, and before its end. One trigger per element held a run in a
+  function's worker to some 50 elements a second (10,024 triggers in
+  188 s, measured), and HB-C1 timed out.
+- An actor's turn that would leave such a caller holding more, as far
+  as the actor has heard, is not applied: the actor stays as it was,
+  nothing the turn sent goes, and the wire waits in the actor's state
+  (`parked`), with the later wires of its invocation behind it, while
+  the actor's other wires go on (decision 293). An interruption goes on
+  too. The actor tells the caller's inbox (`waitRoom`, a trigger): what
+  it has answered and what the turn would add.
+- A function run answering such a caller waits the same way before each
+  element: it creates a Golem promise, asks the caller's inbox
+  (`waitRoom`, awaited, with `now`), and awaits the promise unless the
+  inbox answers that the caller has already read enough (what it read
+  since the run last heard), as a run on Cluster hears of each read at
+  once. Without that answer a run whose caller had read but not polled
+  since stopped one element short (HB-C1).
+- The first poll or touch after which the caller has room answers
+  `room`, once per wait, and the poller wakes the producer: an actor by
+  a `~room` wire to its agent, which tries its waiting wires again in
+  order; a function's worker by completing its promise. The inbox
+  itself calls no agent, so a pool inbox's invocations wait on nothing
+  (decision 415).
+- A caller that goes away has its invocation interrupted by the
+  router's watch ([Disconnects](#disconnects)), which releases the
+  actor at once; an interrupted function run clears its wait. A call
+  whose router Golem still runs is not taken for gone for want of
+  polls: while it writes its response, a router's timers run only about
+  every 4 s (measured: Golem holds the agent in each write), longer than
+  the three seconds without a poll that otherwise mark its caller gone,
+  and Golem ends the router once its client has gone.
+- Golem takes a router's response whether or not its client reads, and
+  keeps all of it: a platform limit, measured and read in Golem's
+  source (1.6.1). The executor carries the body as one stream event per
+  byte, packs the bytes into items of up to 1 MiB in the agent's durable
+  stream, and awaits only the store's write, never the reader
+  (`durable_session/output.rs`); the gateway's own queue of two frames
+  comes after that stream. With the client paused 200 s after the first
+  of 40 lines of 1,000,000 characters, all 40 were committed within
+  162 s, and arrived 1.3 s after the client read again. So over HTTP the
+  producer is held back by what Golem has taken from the router, which
+  bounds what the router holds, and HB-CH1 checks exactly that; Golem
+  holds the rest for the client, without bound.
+- The same per-byte path sets Golem's pace: about 3.7 µs a byte, some
+  260,000 characters a second to a client that reads continuously,
+  whatever the router's piece size (128 KiB and 1 MiB measured the
+  same, and the same as before this bound). `scripts/throughput.mjs`
+  (run by `test.sh`) checks a reading client gets a stream of large
+  elements at 150,000 characters a second or more, and one of 5,000
+  small elements at 30,000 or more (measured: 255,000 to 264,000, and
+  58,000 to 60,000; before this bound, main on a throwaway server on the
+  same machine, 265,000 and 4,300, when a turn sent its elements to the
+  inbox one trigger each).
+- Golem traps an ephemeral agent whose single wait for a promise lasts
+  60 s (`suspend.ephemeral_max_sleep`, "Ephemeral sleep too long"), and
+  a wait the agent drops goes on in Golem all the same (measured). A
+  router awaited its call's promise aside, so any response not read to
+  its end within 60 s was cut off. A router now never awaits a promise:
+  its call's end comes from the inbox (an actor's agent of an earlier
+  revision, which would complete the promise instead, is moved to the
+  current one before the router sends it anything). Golem also ends
+  any HTTP exchange after 300 s (`exchange_timeout`).
+- Not bounded: a submitted invocation's receipt (its record keeps every
+  element for whoever attaches), the CLI's `ShemCall` waiter, and an
+  actor's own calls (an actor's call is answered in its turns).
+
+`scripts/held-bound.mjs` (run by `test.sh`) makes the checks
+code/shem-cluster's `test/held-bound.ts` and `test/held-bound-http.ts`
+make on Effect Cluster: HB-C1 and HB-C2 with `hbreader` calling
+`hbgen`, a function run that adds what it has made to a tally and notes
+its worker, so the check reads its caller's inbox's `held`; HB-C3 to
+HB-C6 with `hbreader` calling `hbtap.pour` and reading as it is told;
+HB-CH1 over HTTP with a response the client pauses; and HB-CH2, a client
+paused 90 s, past Golem's 60 s limit on a wait, that then gets every
+element once, in order. Handshakes, not times: the actor's
+`waiting` says it keeps a wire waiting, a tally says a turn was applied,
+and over HTTP the call's inbox's `held`, read after the tally each time,
+says what the router had read by then: the turn must not be applied
+before the router has said it has room for it, and must have waited
+across three of its touches before the client reads again.
 
 ### Disconnects
 

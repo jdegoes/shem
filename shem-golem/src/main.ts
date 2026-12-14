@@ -1,7 +1,7 @@
 import { Effect, Layer, Ref } from "effect"
 import { Model } from "shem"
 import { budget, cleanupFromEnv, host } from "./shem-golem.js"
-import { charge, clientApi, fnHang, paced, pacedIn, gateCheck, gateShow, hrTotal, keyOf, plan, price, stamp, TriggerLog, upper, whoAmI, whoHears } from "./app.js"
+import { charge, clientApi, fnHang, hbGen, hbReader, paced, pacedIn, gateCheck, gateShow, hrTotal, keyOf, plan, price, stamp, TriggerLog, upper, whoAmI, whoHears } from "./app.js"
 import { mainActors } from "./actors.js"
 import "./deploy-probe.js" // deploy-check's measure of Golem's agent creation (scripts/deploy-check.mjs)
 import { OTick } from "../other/src/otick.js"
@@ -19,7 +19,7 @@ const model = Model.scripted((a) => a.system.startsWith("Scribe")
 // remote: the other component's actor types, which the router serves too (as Http.handler serves those it is given)
 host({
   actors: mainActors,
-  functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, plan, hrTotal, clientApi, fnHang, stamp, paced, pacedIn),
+  functions: Layer.mergeAll(price, charge.pipe(Layer.provide(budget)), model, upper, gateCheck, gateShow, keyOf, whoAmI, whoHears, plan, hrTotal, clientApi, fnHang, stamp, paced, pacedIn, hbReader, hbGen),
   http: "/shem", cleanup: cleanupFromEnv, remote: [Relay, Poker, OTick]
 })
 

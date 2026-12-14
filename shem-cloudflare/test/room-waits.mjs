@@ -107,9 +107,10 @@ const relay = Actor.implement(Relay)({
 })
 const hosted = host({ actors: [hub, pump, relay], functions: slow })
 // (\`dropping\`: a write of a snapshot that no longer holds this text, a handle, is refused, as a full storage refuses
-// it: the turn that ends that invocation; \`noWatchdog\`: a function object's alarm does nothing; by object: how many
+// it: the turn that ends that invocation; \`noWatchdog\`: a function object's alarm does nothing; \`noRelayAlarm\`: a
+// relay's alarm does nothing (RW-CF4: so only a wire restores it); by object: how many
 // times its alarm ran, how many turns it refused for room, and how many elements were sent to its invocations)
-const plan = (globalThis.__planRw ??= { dropping: null, noWatchdog: false, refused: 0 })
+const plan = (globalThis.__planRw ??= { dropping: null, noWatchdog: false, noRelayAlarm: false, refused: 0 })
 const counts = (globalThis.__countsRw ??= {})
 const countOf = (id) => (counts[id] ??= { alarms: 0, noRoom: 0, feeds: 0 })
 const guarded = (storage) => new Proxy(storage, { get: (t, k) => {
@@ -132,6 +133,7 @@ export class ShemActor extends hosted.ShemActor {
   }
   async alarm() {
     if (plan.noWatchdog && (await this.raw.storage.list({ prefix: "fcall:", limit: 1 })).size > 0) return
+    if (plan.noRelayAlarm && String(await this.raw.storage.get("name")).startsWith("relayrw/")) return
     countOf(this.raw.id.toString()).alarms++
     return super.alarm()
   }
@@ -181,9 +183,25 @@ const mf = new Miniflare({
   durableObjects: { SHEM: "ShemActor" }
 })
 let failed = false
+/** What each check opened that is still open, closed as the check ends, passed or failed: each request aborted, its
+ *  body ended, its answer cancelled. (Miniflare's dispose closes its dispatcher, which waits for every request still in
+ *  flight: a check that failed with a stream open, its runtime gone, left the test waiting for ever.) */
+const opened = new Set()
+const closeOpened = () => { for (const close of opened) { try { close() } catch {} } opened.clear() }
+/** `p`, failing with `what` once `ms` have passed: every wait here ends, and a hang reads as a failure. */
+const within = (ms, what, p) => {
+  let timer
+  return Promise.race([p, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}: not within ${ms / 1000} s`)), ms) })]).finally(() => clearTimeout(timer))
+}
+/** Miniflare disposed, within 60 s (a failure, not a hang, should it never finish). */
+const teardown = async () => {
+  closeOpened()
+  try { await within(60_000, "Miniflare's dispose", mf.dispose()) } catch (e) { failed = true; console.log(`not ok - teardown\n  ${e?.message ?? e}`) }
+}
 const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
+  finally { closeOpened() }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]))).toString()
@@ -200,11 +218,13 @@ const until = async (what, f, ms = 20000) => {
 }
 /** A stream from an object (`/call`, `/reattach`): its lines as they come, parsed; `has(f)`, waiting for a line. */
 const listen = async (path, query, body) => {
-  const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body) })
+  const gone = new AbortController()
+  const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: gone.signal })
   const lines = []
   let ended = false, error
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+  opened.add(() => { void reader.cancel().catch(() => {}); gone.abort() })
   const reading = (async () => {
-    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
     let rest = ""
     try {
       for (;;) {
@@ -218,7 +238,8 @@ const listen = async (path, query, body) => {
     ended = true
   })()
   const has = (what, f, ms) => until(what, () => { const l = lines.find(f); if (l === undefined && ended) throw new Error(`${what}: the stream ended (${error ?? "done"}) after ${JSON.stringify(lines.map(brief))}`); return l }, ms)
-  return { lines, reading, has, get ended() { return ended } }
+  // (\`reading\`: until the stream ends, within 30 s)
+  return { lines, get reading() { return within(30_000, `the stream from ${path} ending`, reading) }, has, get ended() { return ended } }
 }
 /** A line as logged: an element's tag, not its megabyte. */
 const brief = (l) => "element" in l ? { element: String(l.element).slice(0, 8), n: l.n } : l
@@ -299,24 +320,26 @@ try {
     const stopped = post("/interrupt", { name, handle: "ext-k3" })
     assert.equal((await post("/ack", { name, handle: "ext-w3", n: 7 })).status, 200)
     await w.has("the work's element", tagged("work:"))
-    assert.equal((await stopped).status, 200)
+    assert.equal((await within(60_000, "the interruption answered", stopped)).status, 200)
     await w.has("the interruption's element", tagged("ended:"))
     assert.equal((await post("/call", { name, method: "count", handle: "xc-c3" })).text.trim(), JSON.stringify({ _tag: "Success", value: 0 }), "the invocation interrupted is still served")
     assert.equal((await post("/call", { name, method: "close", handle: "xc-x3" })).status, 200)
     await w.reading
-    void k.reading
+    // (k's stream not awaited: it is closed with what the check opened)
   })
   await check("RW-CF4 an actor restored by a wire whose turn waits for room still asks again for the function call it waits on, whose function object lost its run (its watchdog kept from running): the call runs again, and the actor answers once it has", async () => {
     const id = "resend", name = "relayrw/arg:" + JSON.stringify({ n: id })
-    await plan({ noWatchdog: true })
+    // (the relay's alarm held: it would restore the relay itself, which sends its asks with no turn undone, so the
+    // relay is restored only by a wire, the pump's element sent again, whose turn is undone for room)
+    await plan({ noWatchdog: true, noRelayAlarm: true })
     const g = await listen("/call", { name, method: "go", handle: "ext-g4" }, { id, count: 9, size: MB })
     // (7 elements of 1,000,002 characters kept for the caller; the pump's eighth has no room, and its sender holds it)
     await g.has("the seventh element", (l) => l.n === 6)
     await until("the slow call running", async () => JSON.parse((await post("/runs", {})).text)[id] === 1)
     await until("the pump's eighth element refused for room", async () => (await stats(name)).noRoom > 0)
-    // (the slow call's run lost with its function object; the relay's own alarm past, so nothing but the pump wakes it)
+    // (the slow call's run lost with its function object; the relay, evicted, restored by the pump's element sent again,
+    // whose turn waits for room. Looking at its caller's lease on that load restores nothing: shem/internal/bounds.ts)
     assert.equal((await post("/evictfn", { name })).text, "evicted")
-    await until("the relay's alarm not due soon", async () => { const s = await stats(name); return s.alarm === null || s.alarm > Date.now() + 60_000 })
     await post("/evict", { name })
     await g.reading
     // (the pump's element sent again restores the relay, and waits for room again)
@@ -331,7 +354,7 @@ try {
     await back.has("the end", (l) => l._tag !== undefined)
     assert.deepEqual(back.lines.at(-1), { _tag: "Success", value: "done", n: 9 })
     assert.deepEqual(elements(back.lines).map((l) => l.n), [0, 1, 2, 3, 4, 5, 6, 7, 8])
-    await plan({ noWatchdog: false })
+    await plan({ noWatchdog: false, noRelayAlarm: false })
   })
-} finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
+} finally { console.error = saved; await teardown(); rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

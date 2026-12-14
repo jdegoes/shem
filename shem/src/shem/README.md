@@ -251,29 +251,35 @@ const program = Effect.gen(function* () {
   is its message form.
 - Streaming calls are Channels: run them with `effect/Channel`
   (`Ch.runForEach(c.watch(), show)`, `Ch.runCollect`, `Ch.runDrain`).
-- **What a caller holds is bounded.** An element answered and not yet
-  read (taken from the Channel) is held for its caller. While a caller
-  holds 10,000 elements, or 8,000,000 characters of their JSON, the
-  producer waits until it reads: a function run holds its next element;
-  an actor's turn that would leave the caller holding more is not
-  applied, and its message waits, with the later messages of the same
-  invocation behind it, until there is room, while the actor's other
-  messages go on. Where the caller holds nothing, one element, or a
-  whole turn's elements, is admitted however large. A caller that goes
-  away holds nothing, so the producer goes on at once. One rule lets a
-  caller go everywhere: when its provider takes it as gone, at once
-  where it is told (an interruption, a Channel closed early), otherwise
-  once the caller can no longer come back (Cluster: its runner's lease
-  lapsing, 10 s, which fences the call; Cloudflare: 15 minutes after a
-  Worker was cut off, past the longest it keeps reconnecting, since no
-  object can read a Worker's liveness). A function called through the
-  provider (`ShemProvider.remote`) runs ahead of its caller within the
-  bound. Over HTTP, `Http.handler` takes an element only as the
-  response's body is read, so a slow HTTP client holds the producer back
-  too. Receipts are not bounded: a submitted invocation's record keeps
-  every element. The constants live in `internal/bounds.ts`. Memory,
-  SQLite, Cloudflare and Effect Cluster keep the bound; Golem does not
-  yet bound an actor method's caller (see Providers).
+- **What a caller holds is bounded.** An element answered and not yet read
+  (taken from the Channel) is held for its caller. While a caller holds 10,000
+  elements, or 8,000,000 characters of their JSON, the producer waits until it
+  reads: a function run holds its next element; an actor's turn that would leave
+  the caller holding more is not applied, and its message waits, with the later
+  messages of the same invocation behind it, until there is room, while the
+  actor's other messages go on. Where the caller holds nothing, one element, or
+  a whole turn's elements, is admitted however large. A caller that goes away
+  holds nothing, so the producer goes on at once. One rule, with one number,
+  lets a caller go everywhere: when its provider takes it as gone, at once where
+  it is told (an interruption, a Channel closed early), otherwise once its
+  liveness lease has gone unrenewed 10 s (`CALLER_LEASE`; renewed every second,
+  one lease per Cluster process and per Cloudflare Worker request). Its calls
+  are then fenced: one still running is interrupted and its record collected,
+  one that had ended keeps its end 15 minutes for a caller that resumes. A
+  caller that reconnects within its lease keeps its calls. On memory and SQLite
+  the caller is in the provider's process and needs no lease. On Golem, a
+  caller over HTTP is let go once Golem ends its router, and otherwise after
+  three seconds without a poll from a router Golem no longer runs. A function
+  called through the provider (`ShemProvider.remote`) runs ahead of its caller
+  within the bound. Over HTTP, `Http.handler` takes an element only as the
+  response's body is read, so a slow HTTP client holds the producer back too.
+  Receipts are not bounded: a submitted invocation's record keeps every
+  element. The constants live in `internal/bounds.ts`. Every provider keeps
+  the bound: memory, SQLite, Cloudflare, Effect Cluster and Golem (see
+  Providers). On Golem, the platform takes a router's whole response whether
+  or not the client reads and keeps it for the client (Golem 1.6.1 has no flow
+  control there), so there the producer is held back by what Golem has taken,
+  about 260,000 characters a second, not by the client (a platform limit).
 
 | I want | Call | Gives |
 | --- | --- | --- |
@@ -705,10 +711,8 @@ through the same host and function calls through the same executor
 (`executeCall` in `shem/provider`): Effects and streaming Channels alike,
 so harnesses run everywhere; a crashed implementation is reported as a
 defect and its call ends as interrupted. What a streaming call's caller
-holds unread is bounded the same way on memory, SQLite, Cloudflare and
-Effect Cluster (`internal/bounds.ts`, see Clients); on Golem an actor's
-streaming method does not yet wait for its caller (a known bug: the
-call's inbox agent keeps every element).
+holds unread is bounded the same way on memory, SQLite, Cloudflare,
+Effect Cluster and Golem (`internal/bounds.ts`, see Clients).
 
 | Provider | Program side | Callers outside |
 | --- | --- | --- |

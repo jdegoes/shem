@@ -1,11 +1,13 @@
 // What an actor's object keeps for a streaming caller over HTTP is bounded, on Miniflare, as a function call's run is:
 // at most 10,000 elements and 8,000,000 characters of their JSON (one element alone however long). A turn that would
 // keep more waits for room, before it is applied, as a run waits: its sender (here, a feed) waits until the caller
-// acknowledges what it has had, and the caller, attached, is asked to (`{"ack": true}`). A caller away 15 minutes is let
-// go, by the clock: the object marks when it first found the caller away, in storage, so an eviction does not restart
-// the clock, and its alarm checks while elements are kept, so an invocation gone quiet is let go as well; a turn waiting
-// for room for a caller away lets it go too, once it has been away 15 minutes, and goes on. What was kept for a caller
-// let go goes in batches of at most 128 keys, each its own write, so a refused write repeats one batch, not all. A
+// acknowledge what it has had, and the caller, attached, is asked to (`{"ack": true}`). A caller cut off is taken as gone
+// once its liveness lease has gone unrenewed 10 s, as on Effect Cluster (these calls go straight to the object with no
+// lease, so from when the object first found the caller cut off, by the clock): the object marks when, in storage, so an
+// eviction does not restart it, and its alarm looks while elements are kept, so an invocation gone quiet is fenced as
+// well; a turn waiting for room for a caller cut off goes on once its call is fenced (interrupted, what was kept for its
+// caller deleted). What was kept for a caller let go goes in batches of at most 128 keys, each its own write, so a
+// refused write repeats one batch, not all. A
 // caller reconnecting (`/reattach`) is attached in the same step that reads what is kept for it, so an element answered
 // meanwhile is not lost.
 //
@@ -16,8 +18,11 @@
 // after reading what was kept, so an element answered between was dropped, and the caller heard interruption. Then a
 // turn that would keep more let its caller go, attached or not, audit 5, finding 6: see test/actor-backpressure.mjs.)
 //
+// (Then a caller cut off was let go after 15 minutes away, whatever its liveness, where Cluster fences a call 10 s after
+// its caller's lease lapses: ASB-CF3, CF4 and CF7 now check the lease's rule; test/leases.mjs checks leases renewed.)
+//
 // The calls go straight to the actor's object (`/call`, `/feed`, `/reattach`), as the Worker's port makes them, so each
-// check controls when its caller is attached, cut off and back. The clock is moved on (`/skew`) for the 15 minutes,
+// check controls when its caller is attached, cut off and back. The clock is moved on (`/skew`) past the lease's 10 s,
 // and the object's alarm run by the test (`/alarm`), since Miniflare would run it at the real time.
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -143,7 +148,6 @@ const check = async (name, f) => {
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const MIN = 60_000
 const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]))).toString()
 const post = async (path, query, body = "") => {
   const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body, signal: AbortSignal.timeout(30000) })
@@ -248,67 +252,67 @@ try {
     assert.deepEqual(elementsOf(s.lines).map((l) => l.n), [0, 1])
     assert.deepEqual(s.lines.at(-1), { _tag: "Success", value: "stopped", n: 2 })
   })
-  await check("ASB-CF7 a turn waiting for room for a caller cut off: it marks the caller away, and once it has been away 15 minutes lets it go and goes on (what was kept deleted, from the alarm); the caller, back, hears interruption", async () => {
+  await check("ASB-CF7 a turn waiting for room for a caller cut off waits while the caller may come back, and goes on once its lease has lapsed 10 s and its call is fenced: the invocation interrupted, what was kept deleted (from the alarm); the caller, back, hears interruption", async () => {
     const name = "echoasb/arg:" + JSON.stringify({ n: "away" }), handle = "ext-away"
     const s = await listen("/call", { name, handle, burst: 0, size: 0 })
     await feed(name, handle, "big:", 9_000_000)
     await s.until(1)
     await evict(name)   // (the caller cut off)
     const waiting = await stuck(name, handle, "next:", 10)
+    await alarm(name)
     const marked = await stats(name, handle)
-    assert.ok(marked.away !== null, `the waiting turn did not mark the caller away: ${JSON.stringify(marked)}`)
-    await skew(16 * MIN)
-    // (the turn looks again every 5 s)
-    const r = await Promise.race([waiting.answer, sleep(12_000).then(() => ({ status: 0, text: "still waiting 12 s after the caller had been away 16 minutes" }))])
+    assert.ok(marked.away !== null, `the caller was not marked cut off: ${JSON.stringify(marked)}`)
+    assert.equal(marked.kept, 1, "let go before its lease lapsed")
+    await skew(11_000)
+    await alarm(name)
+    const r = await Promise.race([waiting.answer, sleep(12_000).then(() => ({ status: 0, text: "still waiting 12 s after the call was fenced" }))])
     assert.equal(r.status, 200, r.text)
     await alarmUntilRan(name)
     const after = await stats(name, handle)
-    assert.equal(after.count?.off, true, JSON.stringify(after.count))
     assert.equal(after.kept, 0)
     const back = await listen("/reattach", { name, handle })
-    await feed(name, handle, "stop")
     await back.reading
-    assert.ok(elementsOf(back.lines).length === 0, `given elements kept for a caller let go: ${JSON.stringify(back.lines).slice(0, 200)}`)
-    assert.equal(back.lines.at(-1)?.n, 2, JSON.stringify(back.lines.at(-1)))
+    assert.ok(elementsOf(back.lines).length === 0, `given elements kept for a caller fenced: ${JSON.stringify(back.lines).slice(0, 200)}`)
+    assert.equal(back.lines.at(-1)?._tag, "Interrupt", JSON.stringify(back.lines.at(-1)))
   })
-  await check("ASB-CF3 the 15 minutes a caller may be away run from when the object first found it away, kept in storage: evicted again at 10 minutes, the object still lets it go at 16", async () => {
+  await check("ASB-CF3 the 10 s a caller cut off has run from when the object first found it so, kept in storage: evicted again at 6 s, the object still fences its call at 11", async () => {
     const name = "echoasb/arg:" + JSON.stringify({ n: "clock" }), handle = "ext-clock"
     const s = await listen("/call", { name, handle, burst: 2, size: 10 })
     await s.until(2)
     await evict(name)
-    await feed(name, handle, "a1:")   // (away from here)
-    await skew(10 * MIN)
+    await feed(name, handle, "a1:")
+    await alarm(name)   // (found cut off from here)
+    assert.ok((await stats(name, handle)).away !== null)
+    await skew(6_000)
     await evict(name)
     await feed(name, handle, "a2:")
-    assert.equal((await stats(name, handle)).kept, 4, "let go before 15 minutes")
-    await skew(6 * MIN)
+    await alarm(name)
+    assert.equal((await stats(name, handle)).kept, 4, "fenced before 10 s")
+    await skew(5_000)
     await evict(name)
-    await feed(name, handle, "a3:")
     await alarmUntilRan(name)
     const after = await stats(name, handle)
-    assert.equal(after.kept, 0, `16 minutes away, the object still keeps ${after.kept} element(s) for the caller`)
-    assert.equal(after.count?.off, true)
+    assert.equal(after.kept, 0, `11 s cut off, its lease lapsed, the object still keeps ${after.kept} element(s) for the caller`)
+    assert.equal(after.count, null, "the invocation fenced (interrupted: its count gone with it)")
     assert.equal(after.away, null)
   })
-  await check("ASB-CF4 an invocation that goes quiet with elements kept for a caller cut off: its object's alarm, set while they are kept, lets the caller go once it has been away 15 minutes, with no further element", async () => {
+  await check("ASB-CF4 an invocation that goes quiet with elements kept for a caller cut off: its object's alarm, set while they are kept, fences its call once the caller's lease has lapsed, with no further element", async () => {
     const name = "echoasb/arg:" + JSON.stringify({ n: "quiet" }), handle = "ext-quiet"
     const s = await listen("/call", { name, handle, burst: 3, size: 10 })
     await s.until(3)
     const before = await stats(name, handle)
     assert.equal(before.kept, 3)
-    assert.ok(before.alarm !== null && before.checks.length === 1, `no alarm checks on the elements kept: ${JSON.stringify(before)}`)
+    assert.ok(before.alarm !== null, `no alarm set while elements are kept: ${JSON.stringify(before)}`)
     await evict(name)
-    // (the check due 15 minutes on: the caller is away, from now)
-    await skew(16 * MIN)
+    await skew(5_000)
     await alarmUntilRan(name)
     const between = await stats(name, handle)
-    assert.equal(between.kept, 3, "let go before the caller had been away 15 minutes")
+    assert.equal(between.kept, 3, "fenced before the caller's lease lapsed")
     assert.ok(between.away !== null && between.alarm !== null, JSON.stringify(between))
-    await skew(16 * MIN)
+    await skew(11_000)
     await alarmUntilRan(name)
     const after = await stats(name, handle)
-    assert.equal(after.kept, 0, `a quiet invocation still keeps ${after.kept} element(s) for a caller away 16 minutes`)
-    assert.deepEqual(after.checks, [])
+    assert.equal(after.kept, 0, `a quiet invocation still keeps ${after.kept} element(s) for a caller whose lease lapsed`)
     assert.equal(after.away, null)
   })
   await check("ASB-CF5 letting go of 1,500 kept elements deletes them in batches, each its own write: a storage that refuses any write deleting more than 300 keys, and refuses one batch besides, still loses none of the caller's turns, and keeps nothing at the end", async () => {
@@ -316,8 +320,9 @@ try {
     const s = await listen("/call", { name, handle, burst: 1500, size: 10 })
     await s.until(1500)
     await evict(name)
-    await feed(name, handle, "m1:")   // (away from here)
-    await skew(16 * MIN)
+    await feed(name, handle, "m1:")
+    await alarm(name)   // (found cut off from here)
+    await skew(11_000)
     await plan({ maxDeletes: 300, refuseDeletes: 1, refused: 0 })
     await feed(name, handle, "m2:")
     const runs = await alarmUntilRan(name, 10)

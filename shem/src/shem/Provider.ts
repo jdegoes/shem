@@ -45,4 +45,4 @@ export type { ActorImpl, AnyActorImpl } from "./internal/implement.js"
 export { isImplementation } from "./internal/implement.js"
 /** The bound on what a caller holds unread, the same on every provider: its constants, how an element is measured,
  *  whether there is room, and a function run's Channel run ahead of its caller within it. */
-export { AWAY_RELEASE, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
+export { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"

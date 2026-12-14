@@ -115,8 +115,9 @@ what you get.
   had gone away: each caller hears interruption, and each invocation is
   interrupted. On memory and SQLite, one process, a stall interrupts
   nothing. A call that had ended before is not affected: its record
-  keeps the end 15 minutes, as Cloudflare keeps an end for a caller
-  away, and a caller that resumes within that hears it.
+  keeps the end 15 minutes, and a caller that resumes within that hears
+  it. Cloudflare's Worker keeps a lease too, one per request, with the
+  same 10 seconds and the same fence.
 - Golem compares agent names in kebab-case, hashes keys that would make
   an agent id over 512 bytes, and pins `effect` to its SDK's version.
 - Cloudflare stores large snapshots and wires in chunks of at most 60,000
@@ -137,7 +138,7 @@ what you get.
   held whole: one longer element, or all of one turn's elements); a
   call or a turn that would keep more waits for the caller to
   acknowledge, as a stream on memory waits for its consumer to pull,
-  and a caller away 15 minutes is let go. On memory, an actor's caller
+  until the caller reads or its lease lapses. On memory, an actor's caller
   is sent every element as it is answered, and no turn waits for it.
 - A Cloudflare Worker builds its `functions` Layer as its module loads,
   so a Layer that fails or names a missing remote function stops the
@@ -203,12 +204,9 @@ answered 503, never sent the call. Nothing yet updates an agent reached
 any other way (another actor's call, a scheduled call, or none at all);
 that is ticket 13's.
 
-What a caller holds unread is bounded on memory, SQLite, Cloudflare
-and Effect Cluster alike, over HTTP too (see
+What a caller holds unread is bounded on memory, SQLite, Cloudflare,
+Effect Cluster and Golem alike, over HTTP too (see
 [What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
-On Golem, an actor's streaming method does not yet wait for its caller:
-its elements are kept for the caller in the call's inbox agent however
-many it has not read.
 
 [t13]: https://github.com/jdegoes/shem/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md
 [global-scope]: https://github.com/cloudflare/workerd/blob/db9389200ce743c21176e2f6987a8740657a5bc0/src/workerd/io/io-context.h#L627-L633

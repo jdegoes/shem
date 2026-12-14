@@ -1,7 +1,7 @@
 /** A sample Shem application, hosted on Golem: a counter, a desk that
  *  prices an item while racing a timer, and a front actor that calls the
  *  counter (actor to actor). */
-import { Cause, Duration, Effect, Layer, Schema, Exit, Option } from "effect"
+import { Cause, Context, Duration, Effect, Layer, Queue, Schema, Scope, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import { defineAgent, method, Retry } from "@golemcloud/effect-golem"
@@ -626,3 +626,96 @@ export const marker = Actor.implement(Marker)({
     })
   }
 })
+
+/** The stream bound's checks (scripts/held-bound.mjs, as code/shem-cluster/test/held-bound.ts on Cluster): a tally of
+ *  how many elements the pours have answered, by name. */
+export const HbTally = Actor.define("hbtally", { make: { name: Schema.String }, methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
+export const hbtally = Actor.implement(HbTally)({
+  state: Schema.Number,
+  on: { start: () => ({ state: 0 }) },
+  methods: { add: ({ state, argument }) => ({ state: state + argument.by }), total: ({ state, succeed }) => [succeed(state)] }
+})
+/** `pour`: `first` elements of `size` characters at its start, then, for each `{ count, size }` it receives, `count`
+ *  more; each turn adds what it answered to the tally named `name`. `ping`: answers at once. */
+export const HbTap = Actor.define("hbtap", { make: { run: Schema.Number }, methods: {
+  pour: { argument: { name: Schema.String, first: Schema.Number, size: Schema.Number }, receives: Schema.Struct({ count: Schema.Number, size: Schema.Number }), emits: Schema.String, result: Schema.Number },
+  ping: { result: Schema.String },
+  // (`burst`: `n` elements of `size` characters in one turn, the `i`th starting `i:`, then `n`: scripts/throughput.mjs)
+  burst: { argument: { n: Schema.Number, size: Schema.Number }, emits: Schema.String, result: Schema.Number } } })
+export const hbtap = Actor.implement(HbTap)({
+  methods: {
+    pour: Method.implement(HbTap.methods.pour)({
+      calls: { add: Call.one(HbTally.methods.add) },
+      on: {
+        start: ({ argument, trigger, emit }) => [...Array.from({ length: argument.first }, () => emit("x".repeat(argument.size))),
+          trigger.add({ by: argument.first }, Actor.idFor(HbTally)({ name: argument.name }))],
+        received: ({ argument, element, trigger, emit }) =>
+          [...Array.from({ length: element.count }, () => emit("x".repeat(element.size))), trigger.add({ by: element.count }, Actor.idFor(HbTally)({ name: argument.name }))]
+      }
+    }),
+    ping: ({ succeed }) => [succeed("pong")],
+    burst: Method.implement(HbTap.methods.burst)({
+      on: { start: ({ argument, emit, succeed }) => [...Array.from({ length: argument.n }, (_, i) => emit(`${i}:`.padEnd(argument.size, "x"))), succeed(argument.n)] }
+    })
+  }
+})
+/** A note, by name: the text last set (HB-C1 and HB-C2: the worker a run of `hbgen` runs in). */
+export const HbNote = Actor.define("hbnote", { make: { name: Schema.String }, methods: { set: { argument: { text: Schema.String } }, get: { result: Schema.String } } })
+export const hbnote = Actor.implement(HbNote)({
+  state: Schema.String,
+  on: { start: () => ({ state: "" }) },
+  methods: { set: ({ argument }) => ({ state: argument.text }), get: ({ state, succeed }) => [succeed(state)] }
+})
+/** A function run that produces up to 30,000 numbers as it is read, adding what it has made to the tally named `name`:
+ *  each element from the 9,999th to the 10,005th at once (the bound's edge), others a thousand at a time; it notes the
+ *  worker it runs in under `name` first, and once it ends before its 30,000th (stopped by its caller: its channel
+ *  closes) adds 1 to the tally `<name>-interrupted`. */
+export const HbGen = Fn.define("hbgen", { argument: { name: Schema.String }, emits: Schema.Number })
+export const hbGen = Fn.implement(HbGen)(({ name }) => {
+  let made = 0, told = 0, services: Context.Context<never> | undefined
+  const tell = Effect.suspend(() => { const by = made - told; told = made; return by === 0 ? Effect.void : Actor.client(HbTally)({ name }).add({ by }) as Effect.Effect<void> })
+  const next = Effect.gen(function* () {
+    services ??= yield* Effect.context<never>()
+    if (made === 0) yield* (Actor.client(HbNote)({ name }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>)
+    if (made >= 30_000) { yield* tell; return yield* Cause.done() }
+    made++
+    if ((made >= 9_999 && made <= 10_005) || made % 1000 === 0) yield* tell
+    return made
+  })
+  return Ch.onExit(Ch.fromPull(Effect.succeed(next) as never), () =>
+    // (with the services its pulls had: a channel's finalizer runs without the implementation's, as on every provider)
+    made < 30_000 && services !== undefined ? Effect.orDie(Effect.provideContext(Actor.client(HbTally)({ name: `${name}-interrupted` }).add({ by: 1 }) as Effect.Effect<void, unknown, any>, services)) : Effect.void) as never
+}).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTally, HbNote] })))
+/** A caller of `hbtap.pour` in Effect code, in a function's worker (a caller that reports what it reads), driven by
+ *  what it receives, each a command answered once done: `{ op: "open", run, name, first, size }` opens a pour (it
+ *  starts with its first read), `{ op: "read", n }` reads `n` of its elements, `{ op: "send", count, size }` sends it
+ *  an element, `{ op: "close" }` goes away from it (its scope closed), `{ op: "end" }` ends this run. */
+export const HbReader = Fn.define("hbreader", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
+export const hbReader = Fn.implement(HbReader)(() => Ch.fromTransform((input: Pull.Pull<string, unknown, unknown>, scope: Scope.Scope) => Effect.gen(function* () {
+  let opened: { readonly scope: Scope.Closeable; readonly pull: Pull.Pull<string, unknown, unknown>; readonly input: Queue.Queue<{ count: number; size: number }> } | undefined
+  let gen: { readonly scope: Scope.Closeable; readonly pull: Pull.Pull<number, unknown, unknown> } | undefined
+  let read = 0
+  return Effect.flatMap(Effect.orDie(input), (text) => JSON.parse(text).op === "end" ? Cause.done(read) : Effect.gen(function* () {
+    const c = JSON.parse(text) as { op: string; run: number; name: string; first: number; size: number; n: number; count: number }
+    if (c.op === "open") {
+      const inner = yield* Scope.fork(scope)
+      const q = yield* Queue.unbounded<{ count: number; size: number }>()
+      const call = Actor.client(HbTap)({ run: c.run }).pour({ name: c.name, first: c.first, size: c.size }) as never as import("effect").Channel.Channel<string, unknown, number, { count: number; size: number }>
+      opened = { scope: inner, input: q, pull: yield* Ch.toTransform(call)(Queue.take(q) as never, inner) as Effect.Effect<Pull.Pull<string, unknown, unknown>> }
+      return "opened"
+    }
+    if (c.op === "gopen") {
+      const inner = yield* Scope.fork(scope)
+      const call = Fn.client(HbGen)({ name: c.name }) as never as import("effect").Channel.Channel<number, unknown, void>
+      gen = { scope: inner, pull: yield* Ch.toTransform(call)(Effect.never as never, inner) as Effect.Effect<Pull.Pull<number, unknown, unknown>> }
+      yield* gen.pull   // (the run starts with the first read)
+      return "opened"
+    }
+    if (c.op === "gread") { for (let i = 0; i < c.n; i++) yield* gen!.pull; return "read" }
+    if (c.op === "gclose") { yield* Scope.close(gen!.scope, Exit.void); gen = undefined; return "closed" }
+    if (c.op === "read") { for (let i = 0; i < c.n; i++) { yield* opened!.pull; read++ }; return `read ${read}` }
+    if (c.op === "send") { yield* Queue.offer(opened!.input, { count: c.count, size: c.size }); return "sent" }
+    if (c.op === "close") { yield* Scope.close(opened!.scope, Exit.void); opened = undefined; return "closed" }
+    return "unknown"
+  }).pipe(Effect.orDie))
+})) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTap], functions: [HbGen] })))

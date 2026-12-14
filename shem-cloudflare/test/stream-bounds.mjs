@@ -4,8 +4,9 @@
 // an actor's invocation keeps in storage only those, so a long stream holds a few dozen, not all it has yielded. A run
 // whose caller is cut off holds at most 10,000 elements and 8,000,000 characters of their JSON for it, one element alone
 // however long; one that would hold more waits for room, as a stream on memory waits for its consumer: the caller, back,
-// is given every element, each once; one away past 15 minutes (past the longest a caller keeps reconnecting) is let go,
-// and the run goes on to its end. (A run held every element it had answered until it ended: an endless stream grew
+// is given every element, each once, however long it was cut off while its liveness lease is renewed; once its lease
+// lapses (10 s unrenewed, as on Effect Cluster) its call is fenced, the run interrupted. (Then one away past 15
+// minutes was let go whatever its liveness, and the run went on to its end.) (A run held every element it had answered until it ended: an endless stream grew
 // without bound. Then it held up to one element past 8,000,000 characters: it checked for room before an element, not
 // with it. And a run waiting for room for a long element after a few short ones, fewer than the caller acknowledges at
 // a time, waited for ever with its caller attached: now it asks the caller to acknowledge, `{"ack": true}`, audit 5.)
@@ -207,11 +208,11 @@ try {
   ]
   await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))
   // (alone, after the rest: it moves the clock)
-  const release = "SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold: the run waits for room, and once the caller has been away 15 minutes (the clock moved on), it is let go and the run goes on to its end; the caller, past its reconnect window, hears interruption"
+  const release = "SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold: the run waits for room while the caller lives (its lease renewed, past the lease's 10 s); once the caller gives up (past its reconnect window, the clock moved on) it hears interruption, its lease lapses, and the call is fenced: the run interrupted, what it held let go, the call forgotten"
   try {
     const answer = post("/fn/manysb", JSON.stringify({ id: "gone", count: 120, size: 100000, every: 1, first: 1000 }), 120000)
     await sleep(300)
-    assert.equal((await post("/refuse/gone/600000")).text, "refused")
+    assert.equal((await post("/refuse/gone/3600000")).text, "refused")
     assert.equal((await post("/evictfn/gone")).text, "evicted")
     // (the run again, about 10 s in, fills what it may hold and waits)
     await sleep(13000)
@@ -221,10 +222,16 @@ try {
     assert.ok((await held("gone")).chars <= 8_000_000)
     assert.equal((await post("/skew/960000")).text, "skewed")
     const got = await answer
-    assert.match(got.text, /\{"interrupted":true\}\n$/)
-    await sleep(6000)
+    assert.match(got.text.slice(-400), /\{"interrupted":true\}\n$/, `${got.status}: ${got.text.slice(-400)}`)
+    // (its lease, no longer renewed, lapses 10 s on: the call fenced, its run interrupted and the call forgotten)
+    const deadline = Date.now() + 40_000
+    for (;;) {
+      if (!JSON.parse((await post("/fnkeys/gone")).text).some((k) => k.startsWith("fcall:"))) break
+      if (Date.now() > deadline) throw new Error("the call was never fenced")
+      await sleep(100)   // (a poll of the object's state, not a wait for it to happen)
+    }
     const runs = JSON.parse((await post("/runs")).text).filter((r) => r.id === "gone")
-    assert.deepEqual(runs.map((r) => r.done), [false, true], `the run was not let go to its end: ${JSON.stringify(runs)}`)
+    assert.deepEqual(runs.map((r) => r.done), [false, false], `the run was not interrupted: ${JSON.stringify(runs)}`)
     assert.equal((await held("gone")).count, 0)
     report(release)
   } catch (e) { report(release, e) }

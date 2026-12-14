@@ -142,20 +142,28 @@ yield* Ch.runForEach(feed.watch(), (e) => slowly(e))
 
 A caller that goes away holds nothing from then on, so a producer
 waiting on it goes on at once; its call is interrupted as usual. One
-rule says when, on every provider: a caller is let go when its provider
-takes it as gone.
+rule, with one number, says when, on every provider: a caller is let go
+when its provider takes it as gone.
 
 - When the provider is told (the caller interrupts its call, or closes
   the Channel early), that is at once.
-- When it is not told, that is once the caller can no longer come back.
-  Each provider knows that only from what it has of the caller's life.
-  On Effect Cluster, a caller's runner whose lease goes unrenewed for
-  10 seconds has its calls fenced, so nothing it reads can come after.
-  On Cloudflare, no object can read a Worker's liveness, and a Worker
-  cut off from its Durable Object keeps reconnecting for up to 10
-  minutes, so it is let go 15 minutes after it was cut off. On memory
-  and SQLite the caller shares the provider's process, so it is never
-  cut off.
+- When it is not told, that is once the caller's liveness lease has
+  gone unrenewed for 10 seconds. A caller renews its lease every
+  second: on Effect Cluster one lease per process, on Cloudflare one per
+  Worker request (and one per function object whose code calls), each
+  renewed by one timer however many calls it has open. Its calls are
+  then fenced: one still running is interrupted and its record
+  collected, so what was held for it goes and its producer goes on; one
+  that had ended keeps its end 15 minutes, so a caller that was only
+  stalled hears it when it resumes.
+- A caller cut off but alive (its lease renewed) keeps its calls however
+  long it is cut off, and hears every element once when it reconnects.
+  One that comes back after its calls were fenced hears interruption.
+- On memory and SQLite the caller shares the provider's process, so it
+  is there or known gone, and needs no lease.
+- On Golem, a caller over HTTP is let go once Golem ends its router, and
+  otherwise after three seconds without a poll from a router Golem no
+  longer runs.
 
 A function called through the provider (`ShemProvider.remote`) runs
 ahead of its caller within the same bound. A submitted invocation's
@@ -171,9 +179,12 @@ back just as a slow caller in Effect code does. To keep that, serve
 drains (on Node, await `drain` whenever `res.write` returns `false`, as
 a Cluster runner's port does).
 
-Memory, SQLite, Cloudflare and Effect Cluster keep this bound. Golem
-does not yet bound the caller of an actor's streaming method (a known
-bug: see [What differs between providers](/docs/providers/#what-differs-between-providers)).
+Every provider keeps this bound: memory, SQLite, Cloudflare, Effect
+Cluster and Golem. One platform limit: Golem takes a router's whole
+response body whether or not the client reads and keeps it for the
+client, so there the producer is held back by what Golem has taken, at
+Golem's pace, not by the client's reading (see
+[Golem](/docs/providers/golem/)).
 
 ## Limits
 

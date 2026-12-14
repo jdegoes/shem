@@ -10,7 +10,10 @@
 //
 // Handshakes, not times: the function receives its commands as the elements of its call (one request, NDJSON both
 // ways) and answers each once done; the actor's object says when a turn waits for room, and how many elements it has
-// answered (`/peek`).
+// answered (`/peek`), answering as that changes (a long poll: it waits, in the object, until what it would say differs
+// from what the test last heard, or 1 s has passed). (Polled every 10 ms over HTTP, each look a connection of its own,
+// 16 of these runs at once used up the machine's ephemeral ports in TIME_WAIT: every request then failed to connect,
+// EADDRNOTAVAIL, the runs failed together, and one that failed with a stream open hung in Miniflare's dispose.)
 //
 // Each check prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
@@ -59,8 +62,13 @@ const hosted = host({ actors: [tap], functions: drive })
 export class ShemActor extends hosted.ShemActor {
   async fetch(request) {
     if (new URL(request.url).pathname === "/peek") {
-      const counts = [...this.elementCounts.values()]
-      return Response.json({ waiting: this.awaitingRoom.size, answered: counts.reduce((a, c) => Math.max(a, c.n), 0), held: counts.reduce((a, c) => a + c.held, 0) })
+      // (\`after\`: what the test last heard; answered once what it would say differs, or after \`wait\` ms)
+      const { after, wait = 0 } = await request.json()
+      const look = () => { const counts = [...this.elementCounts.values()]; return { waiting: this.awaitingRoom.size, answered: counts.reduce((a, c) => Math.max(a, c.n), 0), held: counts.reduce((a, c) => a + c.held, 0) } }
+      const until = Date.now() + wait
+      let now = look()
+      while (after !== undefined && JSON.stringify(now) === after && Date.now() < until) { await new Promise((r) => setTimeout(r, 5)); now = look() }
+      return Response.json(now)
     }
     return super.fetch(request)
   }
@@ -72,7 +80,7 @@ export default {
     if (url.pathname.startsWith("/key/")) return new Response(objectOf(decodeURIComponent(url.pathname.slice("/key/".length))).key)
     if (url.pathname.startsWith("/peek/")) {
       const object = objectOf(decodeURIComponent(url.pathname.slice("/peek/".length))).name
-      return env.SHEM.get(env.SHEM.idFromName(object)).fetch("https://shem/peek", { method: "POST", body: "{}" })
+      return env.SHEM.get(env.SHEM.idFromName(object)).fetch("https://shem/peek", { method: "POST", body: await request.text() })
     }
     // (the call's caller going away: Miniflare's server does not notice a disconnect while a handler runs, so the
     // function's route is given a request whose signal aborts at the caller's "close" line, or with its own request's, as the runtime aborts a
@@ -100,23 +108,42 @@ const mf = new Miniflare({
   durableObjects: { SHEM: "ShemActor" }, ...(process.env.HB_DEBUG ? { log: new Log(LogLevel.DEBUG) } : {})
 })
 let failed = false
+/** What each check opened that is still open, closed as the check ends, passed or failed: each request aborted, its
+ *  body ended, its answer cancelled. (Miniflare's dispose closes its dispatcher, which waits for every request still in
+ *  flight: a check that failed with a stream open, its runtime gone, left the test waiting for ever.) */
+const opened = new Set()
+const closeOpened = () => { for (const close of opened) { try { close() } catch {} } opened.clear() }
+/** `p`, failing with `what` once `ms` have passed: every wait here ends, and a hang reads as a failure. */
+const within = (ms, what, p) => {
+  let timer
+  return Promise.race([p, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}: not within ${ms / 1000} s`)), ms) })]).finally(() => clearTimeout(timer))
+}
+/** Miniflare disposed, within 60 s (a failure, not a hang, should it never finish). */
+const teardown = async () => {
+  closeOpened()
+  try { await within(60_000, "Miniflare's dispose", mf.dispose()) } catch (e) { failed = true; console.log(`not ok - teardown\n  ${e?.message ?? e}`) }
+}
 const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 30).join("\n  ")}`) }
+  finally { closeOpened() }
 }
 const post = async (path, body = "{}", ms = 60_000) => {
   const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
   return { status: r.status, text: await r.text() }
 }
-const peek = async (name) => JSON.parse((await post(`/peek/${encodeURIComponent(name)}`)).text)
-/** Wait until the actor's object says `ok` of what it answers `/peek` (a handshake on its state, within 30 s). */
+/** What the actor's object answers \`/peek\`: at once, or (\`after\`, what was last heard) once that has changed, or
+ *  \`wait\` ms have passed. */
+const peek = async (name, after, wait = 1_000) => JSON.parse((await post(`/peek/${encodeURIComponent(name)}`, JSON.stringify(after === undefined ? {} : { after: JSON.stringify(after), wait }))).text)
+/** Wait until the actor's object says \`ok\` of what it answers \`/peek\` (a handshake on its state: each answer comes
+ *  as it changes; within 30 s). */
 const until = async (name, ok, what) => {
   const deadline = Date.now() + 30_000
+  let p = await peek(name)
   for (;;) {
-    const p = await peek(name)
     if (ok(p)) return p
     if (Date.now() > deadline) throw new Error(`${what}: never (last ${JSON.stringify(p)})`)
-    await new Promise((r) => setTimeout(r, 10))   // (a poll of the object's state, not a wait for it to happen)
+    p = await peek(name, p)
   }
 }
 /** A pour opened by one function call, its commands the call's request body (NDJSON) and each answered with a line;
@@ -130,6 +157,7 @@ const open = async (name, first, size) => {
   const response = await mf.dispatchFetch("http://shem/drive", { method: "POST", body, duplex: "half", headers: { "content-type": "application/x-ndjson" }, signal: AbortSignal.any([AbortSignal.timeout(120_000), gone.signal]) })
   assert.equal(response.status, 200)
   const reader = response.body.getReader()
+  opened.add(() => { try { feed.close() } catch {} void reader.cancel().catch(() => {}); gone.abort() })
   const decoder = new TextDecoder()
   let buffer = ""
   const line = async () => {
@@ -223,20 +251,32 @@ try {
     let feed
     const body = new ReadableStream({ start: (c) => { feed = c } })
     feed.enqueue(encoder.encode(JSON.stringify({ argument: { first: 40, size: 1_000_000 } }) + "\n"))
-    const response = await mf.dispatchFetch(`http://shem/hbtapcf/${encodeURIComponent(key)}/pour`, { method: "POST", body, duplex: "half", headers: { "content-type": "application/x-ndjson" }, signal: AbortSignal.timeout(120_000) })
+    const gone = new AbortController()
+    const response = await mf.dispatchFetch(`http://shem/hbtapcf/${encodeURIComponent(key)}/pour`, { method: "POST", body, duplex: "half", headers: { "content-type": "application/x-ndjson" }, signal: AbortSignal.any([AbortSignal.timeout(120_000), gone.signal]) })
     assert.equal(response.status, 200)
+    // (its body locked at once, though read only below: Miniflare's \`dispatchFetch\` wraps undici's response in one of
+    // its own and drops it, and undici cancels the body of a response it finds garbage-collected unless the body is
+    // locked, which closed the connection, so the Worker heard its client disconnect and let the actor go: a failure
+    // whenever a garbage collection came while the client was not reading, about 1 run in 6 under load)
+    const reader = response.body.getReader()
+    opened.add(() => { try { feed.close() } catch {} void reader.cancel().catch(() => {}); gone.abort() })
     await applied("http", 40, "a turn of 40,000,000 characters, whole")
-    // (the Worker has taken all it will take: what its object holds for it stays the same over 20 looks in a row)
-    for (let same = 0, was = -1; same < 20;) { const p = await peek("http"); if (p.held === was) same++; else { same = 0; was = p.held } }
+    // (the Worker has taken all it will take: what its object holds for it does not change for a second)
+    for (let p = await peek("http"); ;) { const q = await peek("http", p); if (q.held === p.held) break; p = q }
     feed.enqueue(encoder.encode(JSON.stringify({ element: { count: 1, size: 1 } }) + "\n"))
     const p = await until("http", (q) => q.waiting > 0 || q.answered === 41, "the turn waits, or is applied")
     assert.ok(p.waiting > 0, `the turn waits while the client reads nothing (held ${p.held})`)
-    const reader = response.body.getReader()
-    // (the client reads, until the turn is applied: its element then comes too)
-    for (;;) { if ((await peek("http")).answered >= 41) break; const { done } = await reader.read(); if (done) break }
+    // (the client reads, until it has the turn's element, the one of 1 character: so the turn has been applied)
+    const decoder = new TextDecoder()
+    for (let tail = ""; ;) {
+      const { value, done } = await reader.read()
+      if (done) throw new Error(`the answer ended before the turn's element: ${tail.slice(-200)}`)
+      tail = (tail + decoder.decode(value, { stream: true })).slice(-64)
+      if (tail.includes('{"element":"x"}')) break
+    }
     await applied("http", 41, "once the client reads")
     await reader.cancel().catch(() => {})
     try { feed.close() } catch {}
   })
-} finally { console.error = saved; await mf.dispose(); rmSync(dir, { recursive: true, force: true }) }
+} finally { console.error = saved; await teardown(); rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed ? 1 : 0)

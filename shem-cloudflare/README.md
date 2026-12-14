@@ -251,40 +251,58 @@ elements, its interruption) is applied after the invoke, as on memory,
 where the invoke is applied first (audit 6, finding 16: it went ahead,
 the actor dropped it, and the invocation waited for ever for the
 elements, or ran on unheard; `test/room-waits.mjs`'s RW-CF2 and
-RW-CF3). A turn waiting for a caller that is away marks it away, so
-the release below lets it go, and the turn goes on. A caller that
+RW-CF3). A turn waiting for a caller that is cut off waits until the
+caller reconnects or its lease lapses (below). A caller that
 stops its invocation (interrupts it, or goes away, its request aborted)
 reads nothing more, so it is let go at once (`letGoStopped`), as on
 memory and SQLite: what was kept for it is deleted and a turn waiting
 for room for it goes on (`test/held-bound.mjs`'s CF-HB4; before, it
-waited the 15 minutes). A caller cut off is let
-go, too, once it has been away 15 minutes
-(`END_HOLD`, past the longest a caller keeps reconnecting, so it can no
-longer come back), counted from when its object first found it away
-(no request attached), a time kept in storage (`caway:<handle>`) so an
-eviction does not restart it, and deleted as the caller attaches again.
-A function call's run checks while it waits for room; an actor's object
-checks with each element it answers and, while it keeps any, from its
-alarm (`crel:<due>:<handle>`, a check every 15 minutes), so an
-invocation gone quiet lets its caller go too: 15 to 30 minutes after it
-was cut off. A run that lets its caller go holds nothing more and goes
-on to its end; an actor's object keeps nothing more for it, and deletes
-what it kept from its alarm, a batch of at most 128 keys at a time, each
-its own write, so a write the storage refuses repeats one batch and the
-ones before it stay done (`purge:<prefix>`; ends collected, and the
-elements a call was sent once it is forgotten, are deleted so too). A
-caller let go that reconnects and missed elements hears interruption
+waited 15 minutes).
+
+A caller cut off is taken as gone by the rule every provider keeps, with
+one number (`shem/internal/bounds.ts`): its liveness lease. Each Worker
+request with calls open, and each function object whose code calls,
+holds one lease, a Durable Object of its own (`shem.lease/<id>`) whose
+record (`leaseAt`) one timer renews every second while any of its calls
+is open (none for a request whose calls all end within the first
+second; the record deletes itself once unrenewed 15 minutes). Each call
+records its lease (`clease:<handle>`, with the snapshot that applies its
+invoke, or with a function call). An object whose caller is not attached
+(cut off with the object, evicted or reset) reads the lease when it next
+loads, and from its alarm while elements are kept for a caller; once the
+lease has gone unrenewed 10 seconds (`CALLER_LEASE`), or, for a call
+opened with none, once the caller has been cut off that long since the
+object first found it so (`caway:<handle>`, kept, so an eviction does
+not restart it), the call is fenced, as on Effect Cluster: a function
+call's run is interrupted and the call forgotten, an invocation is
+interrupted and its record collected, what was kept for the caller is
+deleted, and a turn waiting for room for it goes on. A caller that
+reconnects within its lease keeps its call, however long it was cut
+off; one that comes back after the fence hears interruption; a call that
+had ended keeps its end 15 minutes (`END_KEPT`) for a caller that
+resumes. What an object deletes it deletes from its alarm, a batch of at
+most 128 keys at a time, each its own write, so a write the storage
+refuses repeats one batch and the ones before it stay done
+(`purge:<prefix>`; ends collected, and the elements a call was sent
+once it is forgotten, are deleted so too). (Before, a caller cut off was
+let go 15 minutes after its object found it away, whatever its liveness,
+and the call went on to its end: decision 391. `test/leases.mjs`: a
+caller whose lease lapses is fenced 10 s on, its record deleted, and
+resuming hears interruption; a caller cut off 12 s whose lease is
+renewed keeps its call and hears every element once.)
 (`test/stream-bounds.mjs`: a 3,000-element stream held at most a few
 dozen; 12,000,000 characters streamed to a caller cut off for 15 seconds
 held at most 8,000,000, and the caller heard every element; a 9,000,000
-character element was held alone; a caller away 15 minutes let the run
-go on; a run with fewer than 32 elements unacknowledged asks for them.
+character element was held alone; a caller cut off for good waits the
+run while its lease is renewed, and once it gives up its call is fenced;
+a run with fewer than 32 elements unacknowledged asks for them.
 `test/actor-stream-bounds.mjs`: an actor's object kept at most 79
 elements of 100,002 characters, the next turn waiting until they were
 acknowledged, the caller never let go and given all 100 and the end; a
 9,000,000-character element was kept alone; a turn waiting for a caller
-away marked it away, and let it go 15 minutes on; its 15 minutes
-outlast evictions; a quiet invocation's caller was let go by the alarm;
+cut off goes on once its call is fenced, 10 s on with no lease; those
+10 s outlast evictions; a quiet invocation's call is fenced from the
+alarm;
 1,500 elements were deleted in batches through a storage refusing
 writes over 300 keys, and one batch besides. `test/actor-backpressure.mjs`:
 a caller attached whose acknowledgements are refused for 3 s, then cut
@@ -338,9 +356,9 @@ past its hold and marking each still held, then marks the scan done
 40 tries or 10 minutes, whichever comes first, so no reconnect outlives
 the end it reads, even across further evictions. A caller that cannot
 reach its object in that time hears interruption (409 over HTTP), as a
-caller of an actor Golem cannot reach does; the call, which it cannot
-reach to stop, goes on to its end, its caller let go 15 minutes after
-its object finds it away (`test/ticket23-functions.mjs`'s CF5 and CF6,
+caller of an actor Golem cannot reach does; it then has no call open,
+its lease lapses, and the call is fenced 10 s on
+(`test/ticket23-functions.mjs`'s CF5 and CF6,
 `test/evicted-mid-call.mjs`, `test/reconnect-bounds.mjs`,
 `test/reconnect-streams.mjs`).
 With `Prefer: respond-async`
@@ -421,8 +439,9 @@ object began) interrupts it. `test/element-count-refused.mjs` checks
 that a turn the storage refuses, applied again, numbers its element from
 the same count. `test/stream-bounds.mjs` checks what a function call's
 run holds for a streaming caller, `test/actor-stream-bounds.mjs` what an
-actor's object keeps for one (its bounds, its 15 minutes across
-evictions and with no further element, its deletions in batches, and a
+actor's object keeps for one (its bounds, the 10 s a caller with no
+lease may be cut off, across evictions and with no further element, its
+deletions in batches, and a
 reattach that loses no element), `test/stream-runs.mjs` that lost
 acknowledgements stall no run, that a caller hearing interruption stops
 the later run, and that a run whose end could not be kept is not run

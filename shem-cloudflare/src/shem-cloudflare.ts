@@ -45,7 +45,7 @@
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { AWAY_RELEASE, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
@@ -260,8 +260,6 @@ const acknowledged = (r: Replay, n: number): void => {
   while (r.from < n && r.items.length > 0) { r.items.shift(); r.chars -= r.sizes.shift() ?? 0; r.from++ }
   woken(r)
 }
-/** `r` let go of its caller (away past `END_HOLD`): it holds nothing more, and its run goes on. */
-const released = (r: Replay): void => { r.off = true; r.items = []; r.sizes = []; r.chars = 0; r.from = r.next; woken(r) }
 /** A function call's run in a function object: what feeds it, its fiber, the numbers of the elements fed (`seen`), its
  *  id (fresh each time the call runs), and what it answered its caller over a request (`replay`). `ended`: the run has
  *  answered its end, and its call is being forgotten (`forgetRun`): it is not run again, and a caller attaching is given
@@ -295,9 +293,45 @@ const reconnects = (id: string): boolean => id.startsWith("ext-") || id.startsWi
  *  of an actor that cannot be reached does on Golem (a wire Golem refuses ends its invocation interrupted). */
 const RECONNECT_TRIES = 40
 const RECONNECT_FOR = 10 * 60_000
-/** How long a kept end (`endKey`) stays: past the longest a caller keeps reconnecting (`RECONNECT_FOR`), so no
- *  reconnecting caller misses it. */
-const END_HOLD = AWAY_RELEASE
+/** How long a kept end (`endKey`) stays: `END_KEPT`, as a fenced call's end is kept on every provider with leases
+ *  (`shem/internal/bounds.ts`), for a caller that was only stalled and resumes. */
+const END_HOLD = END_KEPT
+/** In an actor's or a function object: the liveness lease of the caller over a request that opened call or invocation
+ *  `handle` (its id), kept with the call (an actor's with the snapshot that applies its invoke; a function call's with
+ *  the call) and deleted with its end. Once the caller is not attached (its request cut off with its object, evicted or
+ *  reset), the object reads the lease (`checkLeases`); once it has gone unrenewed for `CALLER_LEASE`, the caller is gone
+ *  and the call is fenced, as on Effect Cluster: one still running is interrupted (`stopInvocation`, a function call's
+ *  stop) and its record collected, what was kept for its caller deleted, so a caller that resumes hears interruption;
+ *  one that had ended keeps its end `END_KEPT` (`endKey`), so a caller that resumes hears it. A call opened with no
+ *  lease (`""`: by an earlier deploy's Worker, or straight to the object) is taken as gone once its caller has been cut
+ *  off `CALLER_LEASE`. (Before, a caller cut off was let go only after 15 minutes away, whatever its liveness, where
+ *  Cluster fences its call 10 s after its caller's lease lapses: audit 6, decision 391.) */
+const leaseKey = (handle: string): string => `clease:${handle}`
+/** The Durable Object a caller's lease lives in (`/renew`, `/leaseAt`): one per Worker request with calls open, and
+ *  one per function object whose code calls (`makeLease`), however many calls each has. */
+const leaseObject = (id: string): string => `shem.lease/${id}`
+/** A caller's liveness lease, as the Worker (one per request) or a function object (one per load) renews it: `hold`
+ *  while a call is open (renewed every `CALLER_RENEW` while any is, by one timer: none renewed for a request whose calls
+ *  all end within the first second), the function it returns let go once that call ends. */
+type Lease = { readonly id: string; readonly hold: () => () => void }
+const makeLease = (env: Env): Lease => {
+  const id = Idempotency.fresh(), name = leaseObject(id)
+  let open = 0
+  let timer: ReturnType<typeof setInterval> | undefined
+  const renew = () => { void env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/renew", { method: "POST", body: "{}" }).then((r) => r.body?.cancel(), () => undefined) }
+  return {
+    id,
+    hold: () => {
+      if (open++ === 0) timer = setInterval(renew, CALLER_RENEW)
+      let done = false
+      return () => {
+        if (done) return
+        done = true
+        if (--open === 0 && timer !== undefined) { clearInterval(timer); timer = undefined }
+      }
+    }
+  }
+}
 /** In an actor's object: a trigger from outside (`Prefer: respond-async`, `Actor.client(D)(...).m.trigger`), kept
  *  before its turn is tried, as memory and SQLite keep a triggered request in their store before it is queued
  *  (shem/src/shem/internal/local.ts), and deleted with the snapshot that applies it; a turn of it the storage refuses
@@ -524,17 +558,23 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
 
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url)
+      // a caller's lease (`leaseObject`): renewed, and read
+      if (url.pathname === "/renew") return this.renewLease()
+      if (url.pathname === "/leaseAt") return new Response(JSON.stringify((await this.state.storage.get<number>("leaseAt")) ?? null))
+      // (once per load: the calls whose callers over a request are not attached, as after an eviction or a reset, have
+      // their leases looked at, `checkLeases`)
+      this.lookAtLeases()
       // (once per load: ends an earlier deploy kept unmarked are collected from the alarm, `scanEnds`)
       if (!this.scanChecked) { this.scanChecked = true; void this.checkScan().catch((e) => { this.scanChecked = false; console.error(e) }) }
-      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number; numbered?: boolean }
+      const body = await request.json() as { name: string; wire?: Wire; method?: string; argument?: unknown; key?: string; from?: string; seq?: number; async?: boolean; handle?: string; value?: unknown; at?: number; numbered?: boolean; lease?: string }
       // (a turn without room for a caller's elements waits for it where its sender may wait, a function call's answer,
       // `hold`; else it is refused, `NoRoom`, and its sender, an outbox, holds it and sends it again)
       if (url.pathname === "/deliver") { await this.deliver(body.name, body.wire!, typeof body.from === "string" && typeof body.seq === "number" ? { from: body.from, seq: body.seq } : undefined, undefined, undefined, (body as { hold?: unknown }).hold === true); return new Response("ok") }
-      if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle, body.numbered === true)
+      if (url.pathname === "/call") return this.call(body.name, body.method!, body.argument, body.key, request.signal, body.async === true, body.handle, body.numbered === true, typeof body.lease === "string" ? body.lease : undefined)
       if (url.pathname === "/fn") { await this.fnReceive(body.wire!, typeof body.seq === "number" ? body.seq : undefined); return new Response("ok") }
       // a function object's calls from the Worker's `/fn/<name>` routes (ticket 23): a call whose answers stream back to
       // the request (elements and interruption come by `/fn`), and a call triggered at a time (ticket 21)
-      if (url.pathname === "/fncall") return this.fnCall(body.wire as Extract<Wire, { t: "call" }>, request.signal)
+      if (url.pathname === "/fncall") return this.fnCall(body.wire as Extract<Wire, { t: "call" }>, request.signal, typeof body.lease === "string" ? body.lease : undefined)
       // reconnecting a caller whose object was lost mid-call (evicted, reset): to a function call this object keeps, or to
       // an actor's invocation it restores
       if (url.pathname === "/fnattach") return this.fnAttach(body.handle!, request.signal)
@@ -561,6 +601,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     /** How long the alarm waits before it comes back for a run a refused write cut short (backing off, 50 ms to 5 s). */
     private alarmRetryDelay = 0
     async alarm(): Promise<void> {
+      // (a lease's object: its record deleted once unrenewed `END_KEPT`, no call then waiting on it)
+      const leased = await this.state.storage.get<number>("leaseAt")
+      if (leased !== undefined) {
+        if (Date.now() - leased >= END_KEPT) await this.state.storage.delete("leaseAt")
+        else await this.state.storage.setAlarm(leased + END_KEPT)
+        return
+      }
+      // (the leases of calls whose callers are not attached, looked at first: a call fenced is not run again below)
+      this.leasesLooked = true
+      await this.checkLeases().catch((e) => { console.error(e) })
       // (then kept ends past their hold collected, and the alarm set again for the next, kept ones during it included)
       // (a run cut short by a refused write, its own or the collection's, comes back soon, backing off: an alarm set
       // here replaces the runtime's retry of a run that threw, and set for the next end, or a minute on, it left the
@@ -1091,6 +1141,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             // (an interruption's turn: the stop kept for it, if any, `cstop:`)
             ...(wire.t === "end" && !wire.toCaller ? [stopKey(wire.handle)] : [])]
           if (sent) entries[fromKey!] = sent.seq
+          // (an invocation a caller over a request opened: the lease that caller renews, kept with the invocation, so
+          // the object can tell, once that caller is cut off, whether it is gone, `checkLeases`)
+          const leased = wire.t === "invoke" ? this.leasing.get(wire.handle) : undefined
+          if (leased !== undefined && wire.t === "invoke") entries[leaseKey(wire.handle)] = leased
           seq = (await this.state.storage.get<number>("outSeq")) ?? 0
           // (and to its function object: a call, the elements it sends the call, its interruption, kept until gone, so
           // an eviction before they went loses none, and numbered, which the function object keys elements by)
@@ -1121,36 +1175,19 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                 // eviction does not restart the time; a caller attached again has it deleted, `reattach`)
                 const attached = this.waiters.has(h)
                 const known = stamps.has(h) ? stamps.get(h) ?? undefined : await this.awayStamp(h)
-                const away = attached ? undefined : known ?? keptAt
                 if (!attached && known === undefined) { entries[awayKey(h)] = keptAt; stamps.set(h, keptAt) }
                 if (attached && known !== undefined) { stale.push(awayKey(h)); stamps.set(h, null) }
                 const size = sizeOf(o.wire.value)
-                // (let go once away past `END_HOLD`: nothing more is kept, and what was is deleted, a batch at a time,
-                // from the alarm, `purge`. A turn that would keep more than `MAX_REPLAY` or `MAX_REPLAY_CHARS` for a
-                // caller not to be let go waited for room before it was applied, `roomNeeded`)
-                if (away !== undefined && keptAt - away >= END_HOLD) {
-                  for (const k of written.get(h) ?? []) delete entries[k]
-                  written.delete(h)
-                  if (c.check !== undefined) stale.push(releaseKey(c.check, h))
-                  delete entries[awayKey(h)]; stale.push(awayKey(h)); stamps.set(h, null)
-                  entries[purgeKey(replayPrefix(h))] = 1
-                  purging = true
-                  next = { n: c.n + 1, off: true, held: 0, chars: 0 }
-                } else {
-                  const ks = writtenFor(h)
-                  const before = new Set(Object.keys(entries))
-                  storeKept(entries, replayKey(h, c.n), o.wire.value, size)
-                  for (const k of Object.keys(entries)) if (!before.has(k)) ks.push(k)
-                  next = { ...next, held: c.held + 1, chars: c.chars + size }
-                  // (a check on them, `END_HOLD` on, while any is kept: it lets the caller go once it has been away that
-                  // long, whether or not the invocation answers another element)
-                  if (c.check === undefined) {
-                    const check = (away ?? keptAt) + END_HOLD
-                    entries[releaseKey(check, h)] = 1; ks.push(releaseKey(check, h))
-                    next = { ...next, check }
-                    checks.push(check)
-                  }
-                }
+                // (kept until the caller acknowledges it, or is taken as gone: it stops its invocation, or its lease
+                // lapses and the invocation is fenced, `checkLeases`; either lets it go, `letGoStopped`. A turn that would
+                // keep more than `MAX_REPLAY` or `MAX_REPLAY_CHARS` waited for room before it was applied, `roomNeeded`)
+                const ks = writtenFor(h)
+                const before = new Set(Object.keys(entries))
+                // (the first kept: the alarm set to look at its caller's lease, `checkLeases`)
+                if (c.held === 0) checks.push(keptAt + CALLER_LEASE)
+                storeKept(entries, replayKey(h, c.n), o.wire.value, size)
+                for (const k of Object.keys(entries)) if (!before.has(k)) ks.push(k)
+                next = { ...next, held: c.held + 1, chars: c.chars + size }
               }
               counts.set(h, next)
               storeCount(entries, h, next)
@@ -1162,6 +1199,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
               delete entries[elementCountKey(h)]; stale.push(elementCountKey(h))
               if (c.check !== undefined) { delete entries[releaseKey(c.check, h)]; stale.push(releaseKey(c.check, h)) }
               delete entries[awayKey(h)]; stale.push(awayKey(h)); stamps.set(h, null)
+              delete entries[leaseKey(h)]; stale.push(leaseKey(h)); this.leasing.delete(h)
               const due = keptAt + END_HOLD
               storeWire(entries, endKey(h), { at: keptAt, due, wire: end } satisfies KeptEnd)
               entries[endDueKey(due, h)] = 1
@@ -1235,14 +1273,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       for (const [handle, p] of per) if (!(await this.hasRoom(handle, p.count, p.chars))) need.push({ handle, ...p })
       return need.length > 0 ? need : undefined
     }
-    /** Whether the caller of `handle` has room for `count` more elements of `chars` characters, or is to be let go
-     *  (away `END_HOLD`), or none is kept for it. */
+    /** Whether the caller of `handle` has room for `count` more elements of `chars` characters, or has been let go (it
+     *  stopped its invocation, or its lease lapsed and the invocation was fenced, `checkLeases`), or none is kept for
+     *  it. A caller cut off waits for room as one attached does, until it reconnects or its lease lapses. */
     private async hasRoom(handle: string, count: number, chars: number): Promise<boolean> {
       const c = await this.readCount(handle)
-      if (c === undefined || c.off || hasRoom(c.held, c.chars, count, chars)) return true
-      if (this.waiters.has(handle)) return false
-      const since = await this.awayStamp(handle)
-      return since !== undefined && Date.now() - since >= END_HOLD
+      return c === undefined || c.off || hasRoom(c.held, c.chars, count, chars)
     }
     /** Turns waiting for room in memory (a request's, `roomFor`), woken as it may have come (`roomChanged`). */
     private roomWake: Array<() => void> = []
@@ -1501,6 +1537,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             if (!this.alarming) await this.alarmAtMost(due).catch(() => { this.armAtMost(due) })
             const entries: Record<string, unknown> = {}
             storeWire(entries, k, { wire })
+            const leased = this.leasing.get(wire.handle)
+            if (leased !== undefined) entries[leaseKey(wire.handle)] = leased
             await this.commit(entries)
           }
           if (!this.runs.has(wire.handle)) await this.fnStart(wire.handle)
@@ -1646,35 +1684,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       }
       if (this.runs.get(handle) === entry) this.runs.delete(handle)
     }
-    /** Wait until `r` has room for another element of `size` characters (its caller acknowledged some), or its caller
-     *  has been away past `END_HOLD` (then `r` lets it go), or the run is no longer current. */
+    /** Wait until `r` has room for another element of `size` characters (its caller acknowledged some), or the run is
+     *  no longer current (its caller stopped it, or its lease lapsed and the call was fenced, `checkLeases`). */
     private async roomIn(handle: string, r: Replay, size: number, current: () => boolean): Promise<void> {
       while (current() && !r.off && noRoomFor(r.items.length, r.chars, size)) {
         // (its caller attached is asked to acknowledge what it has had: it does only every `ACK_EVERY` elements or
         // `ACK_CHARS` otherwise, and a run waiting for fewer, a long element after short ones, waited for ever)
-        const w = this.waiters.get(handle)
-        if (w !== undefined) w.ask?.()
-        else {
-          const since = await this.awaySince(handle, current).catch((e) => { console.error(e); return undefined })
-          if (since !== undefined && Date.now() - since >= END_HOLD) { released(r); return }
-        }
+        this.waiters.get(handle)?.ask?.()
         await new Promise<void>((resume) => { r.wake.push(resume); setTimeout(resume, 5_000) })
       }
-    }
-    /** Since when the caller of call `handle` has been away (`awayKey`): as kept, or, the first time this object finds it
-     *  away, now, kept (under the lock, while the run is current: a call forgotten keeps no mark). */
-    private async awaySince(handle: string, current: () => boolean): Promise<number | undefined> {
-      const known = await this.awayStamp(handle)
-      if (known !== undefined) return known
-      return this.serial(async () => {
-        if (!current()) return undefined
-        const again = await this.awayStamp(handle)
-        if (again !== undefined) return again
-        const now = Date.now()
-        await this.state.storage.put(awayKey(handle), now)
-        this.awayStamps.set(handle, now)
-        return now
-      })
     }
     /** Deliver what a call answers to its caller, in order, trying again while the caller refuses it (evicted, its
      *  storage refusing the turn: up to 40 tries, about 3 min; then the run gives up, and the alarm runs it again). */
@@ -1719,7 +1737,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const k = fnCallKey(handle)
       const stored = await this.state.storage.get<object>(k)
       // (and the stop kept for it, if any, `cstop:`)
-      const keys = [...(stored === undefined ? [] : [k, ...partKeysOf(k, stored), awayKey(handle), fnRunKey(handle)]), ...((await this.isStopped(handle)) ? [stopKey(handle)] : [])]
+      const keys = [...(stored === undefined ? [] : [k, ...partKeysOf(k, stored), awayKey(handle), fnRunKey(handle), leaseKey(handle)]), ...((await this.isStopped(handle)) ? [stopKey(handle)] : [])]
       const entries: Record<string, unknown> = {}
       if (f?.end !== undefined && !f.taken && stored !== undefined) {
         if (!f.cleared) { await this.deleteUnder(replayPrefix(handle)); f.cleared = true }
@@ -1733,6 +1751,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (keys.length > 0 || Object.keys(entries).length > 0) await this.commit(entries, keys)
       this.awayStamps.delete(handle)
       this.unclaimed.delete(handle)
+      this.leasing.delete(handle)
       if (Object.keys(entries).some((key) => key.startsWith("purge:"))) this.collectEndsAt(Date.now() + 1)
     }
     /** Every key under `prefix` (with its parts) deleted now, a batch at a time (each batch its own write). */
@@ -1811,10 +1830,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         await this.commit(puts, keys)
       }
     }
-    /** The checks due on the elements kept for callers (`releaseKey`), each in a write of its own: a caller attached is
-     *  checked again `END_HOLD` on; one away is marked away from now, the first time it is found so (`awayKey`), and let
-     *  go once it has been away `END_HOLD` (its count marked `off`, its elements deleted after, `purge`), else checked
-     *  again then. A check whose invocation has ended, or let its caller go, is dropped. */
+    /** The checks an earlier deploy set on the elements kept for callers (`releaseKey`), which let a caller away
+     *  `END_HOLD` go, dropped as they come due, each in a write of its own: a caller is let go now only once it is gone
+     *  (it stops its invocation, or its lease lapses, `checkLeases`), on every provider the same. */
     private async checkReleases(now: number): Promise<void> {
       for (;;) {
         const due = await this.state.storage.list({ prefix: "crel:", end: `crel:${String(now + 1).padStart(15, "0")}`, limit: 64 })
@@ -1822,23 +1840,11 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         for (const k of due.keys()) {
           const at = Number(k.slice("crel:".length, "crel:".length + 15)), h = k.slice("crel:".length + 16)
           const c = await this.readCount(h)
-          const puts: Record<string, unknown> = {}, dels = [k]
-          let next: Count | undefined, stamp: number | null | undefined
-          if (c === undefined || c.off || c.check !== at) { /* (dropped) */ }
-          else if (this.waiters.has(h)) {
-            next = { ...c, check: now + END_HOLD }
-            if ((await this.awayStamp(h)) !== undefined) { dels.push(awayKey(h)); stamp = null }
-          } else {
-            const since = await this.awayStamp(h)
-            if (since === undefined) { puts[awayKey(h)] = now; stamp = now; next = { ...c, check: now + END_HOLD } }
-            else if (now - since >= END_HOLD) { next = { n: c.n, off: true, held: 0, chars: 0 }; dels.push(awayKey(h)); stamp = null; puts[purgeKey(replayPrefix(h))] = 1 }
-            else next = { ...c, check: since + END_HOLD }
-          }
-          if (next !== undefined) { storeCount(puts, h, next); if (next.check !== undefined) puts[releaseKey(next.check, h)] = 1 }
-          await this.commit(puts, dels.filter((d) => !(d in puts)))
+          const puts: Record<string, unknown> = {}
+          const next: Count | undefined = c !== undefined && c.check === at ? { ...c, check: undefined } : undefined
+          if (next !== undefined) storeCount(puts, h, next)
+          await this.commit(puts, [k])
           if (next !== undefined) this.elementCounts.set(h, next)
-          if (stamp !== undefined) this.awayStamps.set(h, stamp)
-          if (next?.off === true) this.roomChanged()
         }
       }
     }
@@ -1953,8 +1959,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  until it has ended, run again from the alarm if an eviction cuts it off), its answers streamed back to this
      *  request as NDJSON (elements, `{"element": ...}`, encoded, then the exit), as `call` streams an actor's. The
      *  request going away (aborted, its body cancelled) interrupts it; so does an `end` sent by `/fn`. */
-    private fnCall(wire: Extract<Wire, { t: "call" }>, signal: AbortSignal): Response {
+    private fnCall(wire: Extract<Wire, { t: "call" }>, signal: AbortSignal, lease?: string): Response {
       const handle = wire.handle
+      // (its caller's lease, kept with the call)
+      this.leasing.set(handle, lease ?? "")
       return this.answering(handle, signal, () => { this.stopPersistently(() => this.fnReceive({ t: "end", handle, toCaller: false })) },
         // (a call this object could not keep is answered interrupted, as a turn its storage refuses)
         async () => { await this.fnReceive(wire); return this.attachRun(handle) })
@@ -2126,7 +2134,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      *  its one namespace, so a function cannot host one. */
     private fnProvider(): Provider {
       if (this.provider) return this.provider
-      const actors = workerProvider(this.env, true)
+      const actors = workerProvider(this.env, true, makeLease(this.env))
       const p: Provider = {
         ...actors,
         host: (impl) => Effect.die(new Error(`a function running on Cloudflare cannot host ${impl.definition.name}: list it in host's actors`)),
@@ -2176,7 +2184,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
     // (`given`: the handle the Worker chose, which it sends the invocation's elements and interruption under)
     // (`numbered`: elements and the end carry their numbers, `n`, for the Worker's reconnecting port; the Worker's own
     // `POST /call` route passes the answer on as it is, without them)
-    private async call(name: string, method: string, argument: unknown, idempotencyKey?: string, signal?: AbortSignal, async = false, given?: string, numbered = false): Promise<Response> {
+    private async call(name: string, method: string, argument: unknown, idempotencyKey?: string, signal?: AbortSignal, async = false, given?: string, numbered = false, lease?: string): Promise<Response> {
       const [actor, ...rest] = name.split("/")
       const impl = impls.get(actor!)!
       // an actor exists once created; only an argument key brings one into being (a key of neither form names none)
@@ -2186,6 +2194,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const m = methodOf(impl.definition, method)
       const streams = m.schemas.emits.ast._tag !== "Never"
       const handle = typeof given === "string" && (given.startsWith("ext-") || given.startsWith("xc-")) ? given : `ext-${Idempotency.fresh()}`
+      // (its caller's lease, kept with the invoke's turn)
+      if (numbered && handle.startsWith("ext-")) this.leasing.set(handle, lease ?? "")
       if (async && !streams) {
         const wire: Wire = { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "void" } }
         // kept first, as memory and SQLite keep a triggered request before queueing it (one this object's storage
@@ -2344,6 +2354,105 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       if (!this.waiters.has(handle)) { await this.restore(); if (this.host?.callerOf(handle) === undefined) return }
       await this.stopInvocation(name, handle)
     }
+    /** By handle: the lease of the caller over a request that opened a call here, until it is kept with the call. */
+    private readonly leasing = new Map<string, string>()
+    private leasesLooked = false
+    private leaseCheckDue: number | undefined
+    private leaseArmed = false
+    /** A lease renewed (in its own object, `leaseObject`): its time kept, and an alarm that deletes it once it has gone
+     *  unrenewed `END_KEPT`. */
+    private async renewLease(): Promise<Response> {
+      const now = Date.now()
+      await this.state.storage.put("leaseAt", now)
+      if (!this.leaseArmed) { this.leaseArmed = true; await this.alarmAtMost(now + END_KEPT).catch(() => { this.leaseArmed = false }) }
+      return new Response("ok")
+    }
+    /** When a lease was last renewed: `null`, never (or deleted); `undefined`, its object could not be read. */
+    private async leaseAt(lease: string): Promise<number | null | undefined> {
+      try {
+        const r = await this.env.SHEM.get(this.env.SHEM.idFromName(leaseObject(lease))).fetch("https://shem/leaseAt", { method: "POST", body: "{}" })
+        if (!r.ok) { void r.body?.cancel(); return undefined }
+        const at = await r.json() as unknown
+        return typeof at === "number" ? at : null
+      } catch { return undefined }
+    }
+    /** Once per load, at once: the leases of the calls kept here looked at (none read for a call whose caller is
+     *  attached). */
+    private lookAtLeases(): void {
+      if (this.leasesLooked) return
+      this.leasesLooked = true
+      this.leaseCheckAt(Date.now(), false)
+    }
+    /** The leases looked at again at `due` (from memory; `persist`, from the alarm too, should this object be evicted
+     *  first). */
+    private leaseCheckAt(due: number, persist = true): void {
+      if (this.leaseCheckDue !== undefined && this.leaseCheckDue <= due) return
+      this.leaseCheckDue = due
+      setTimeout(() => { if (this.leaseCheckDue === due) void this.checkLeases().catch((e) => { console.error(e) }) }, Math.max(0, due - Date.now()) + 1)
+      if (persist && !this.alarming) this.armAtMost(due + 1)
+    }
+    /** Each call kept here whose caller over a request is not attached: its caller's lease read; one unrenewed for
+     *  `CALLER_LEASE` (or, never renewed, the caller not attached that long) is the caller gone, and the call is fenced
+     *  (`fence`); else it is looked at again as the lease would lapse. A caller that attaches again meanwhile keeps its
+     *  call. */
+    private async checkLeases(): Promise<void> {
+      this.leaseCheckDue = undefined
+      const leases = await this.state.storage.list<string>({ prefix: "clease:" })
+      if (leases.size === 0) return
+      const now = Date.now()
+      let next = Infinity
+      for (const [k, lease] of leases) {
+        const h = k.slice("clease:".length)
+        if (this.waiters.has(h)) {
+          // (attached, while elements are kept for it: looked at again, from the alarm too, so that should the object
+          // be reset and its caller gone with it, nothing keeps them for ever)
+          if (((await this.readCount(h))?.held ?? 0) > 0 || (this.runs.get(h)?.replay.items.length ?? 0) > 0) next = Math.min(next, now + CALLER_LEASE)
+          continue
+        }
+        const fn = (await this.state.storage.get(fnCallKey(h))) !== undefined
+        // (when the object first found the caller not attached, kept (`awayKey`), so an eviction does not restart it)
+        let since = await this.awayStamp(h)
+        if (since === undefined) { since = now; await this.state.storage.put(awayKey(h), now); this.awayStamps.set(h, now) }
+        const at = lease === "" ? null : await this.leaseAt(lease)
+        // (its lease's object not read: looked at again later, never fenced for that)
+        if (at === undefined) { next = Math.min(next, now + CALLER_RENEW); continue }
+        const ref = at ?? since
+        if (now - ref >= CALLER_LEASE) {
+          // (the actor restored only now, to fence its invocation: a lease looked at wakes nothing, so a restored actor's
+          // asks still go with the first turn it stores. An invocation the actor no longer has, ended without an end to
+          // its caller (one its caller interrupted), is not fenced: its lease is no longer kept)
+          if (!fn) { await this.restore(); if (this.host?.callerOf(h) === undefined) { if (this.host !== undefined) await this.serial(() => this.commit({}, [k])).catch((e) => { console.error(e) }); continue } }
+          await this.fence(h, fn)
+          continue
+        }
+        next = Math.min(next, ref + CALLER_LEASE)
+      }
+      if (next !== Infinity) this.leaseCheckAt(next)
+    }
+    /** The call `handle` fenced, its caller gone (its lease lapsed): as its caller stopping it, so a run is interrupted
+     *  and forgotten, an invocation interrupted and its record collected, and what was kept for the caller deleted, its
+     *  producer going on; a stop refused is tried again from memory. */
+    private async fence(handle: string, fn: boolean): Promise<void> {
+      const name = this.named
+      console.error(`${name ?? "a function object"}: the caller of ${handle} is gone (its lease unrenewed ${CALLER_LEASE} ms): its call is fenced`)
+      const stop = fn ? () => this.fnReceive({ t: "end", handle, toCaller: false }) : name === undefined ? undefined : () => this.stopInvocation(name, handle)
+      if (stop === undefined) return
+      try { await stop() } catch { this.stopPersistently(stop); return }
+      // (an invocation's record collected, as on Cluster, once its interruption is applied (not still kept to apply,
+      // `cstop:`): its count, its lease and its mark go, and the elements kept for its caller after, from the alarm,
+      // `purge`; a caller that resumes hears interruption, and nothing it missed)
+      if (!fn && !(await this.isStopped(handle))) {
+        await this.serial(async () => {
+          const puts: Record<string, unknown> = (await this.anyUnder(replayPrefix(handle))) ? { [purgeKey(replayPrefix(handle))]: 1 } : {}
+          const c = await this.readCount(handle)
+          await this.commit(puts, [leaseKey(handle), elementCountKey(handle), awayKey(handle), ...(c?.check !== undefined ? [releaseKey(c.check, handle)] : [])])
+          this.elementCounts.delete(handle)
+          this.awayStamps.set(handle, null)
+          this.leasing.delete(handle)
+        }).catch((e) => { console.error(e) })
+        if (!this.alarming) this.armAtMost(Date.now() + 1)
+      }
+    }
     /** An invocation its caller stops: its end delivered, or, where the storage refuses that turn, the stop kept
      *  (`cstop:`, a small write of its own) and applied from the alarm, soon, and after an eviction too (`retryStops`).
      *  Only a stop that cannot be kept either fails, so its sender sends it again. Its caller, gone, is let go at once
@@ -2419,7 +2528,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
    * mid-answer (the fetch fails, or its answer is cut off before its end) then runs the function call again
    * (`CurrentRun`), rather than answering interruption, as the Worker answers its caller outside.
    */
-  const workerProvider = (env: Env, inRun = false): Provider & { readonly served: (f: FunctionService) => FunctionService } => {
+  // (`lease`: the liveness lease its calls are opened under, renewed while any is open: one per Worker request, one per
+  // function object's load; without one, a call's caller is taken as gone once cut off `CALLER_LEASE`)
+  const workerProvider = (env: Env, inRun = false, lease?: Lease): Provider & { readonly served: (f: FunctionService) => FunctionService } => {
     const post = (name: string, path: string, body: unknown, signal?: AbortSignal) =>
       env.SHEM.get(env.SHEM.idFromName(name)).fetch(`https://shem${path}`, { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) })
     const nameOf = (id: { readonly actor: string; readonly key: string }) => `${id.actor}/${id.key}`
@@ -2524,7 +2635,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       return {
         start: (events, key) => {
           let ended = false
+          // (its caller's lease renewed while it is open)
+          const release = lease?.hold() ?? (() => {})
           const end = (exit: WireExit) => {
+            release()
             if (ended) return
             ended = true
             finished = true
@@ -2589,7 +2703,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // (lost before its end, not interrupted by its caller: reconnected to it, as a receipt is re-attached, so its
           // caller hears its real end; within a function call, the call runs again instead)
           const cut = async (): Promise<void> => {
-            if (lost && !controller.signal.aborted && !ended) { ended = true; lost(); return }
+            if (lost && !controller.signal.aborted && !ended) { ended = true; release(); lost(); return }
             if (ops.reopen === undefined || controller.signal.aborted || ended) return end(INTERRUPT)
             if (tries === 0) since = Date.now()
             // (backing off while the object is still away; past RECONNECT_TRIES tries or RECONNECT_FOR, it cannot be
@@ -2694,7 +2808,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const object = fnObjectName(`http:${handle}`)
         let seq = 0
         const wire = (key: string | undefined): Wire => ({ t: "call", handle, name: d.name, argument: toJson(sc.argument, argument), key: key ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
-        return portOf(sc, d.name, `the function object of ${d.name}`, async (signal, key) => post(await object, "/fncall", { wire: wire(key) }, signal), undefined, {
+        return portOf(sc, d.name, `the function object of ${d.name}`, async (signal, key) => post(await object, "/fncall", { wire: wire(key), ...(lease !== undefined ? { lease: lease.id } : {}) }, signal), undefined, {
           feed: async (value) => post(await object, "/fn", { wire: { t: "element", handle, value, toCaller: false }, seq: ++seq }),
           stop: async () => post(await object, "/fn", { wire: { t: "end", handle, toCaller: false } }),
           // (its object lost mid-call: reconnected to the call it keeps, the run under way or one it starts again from the
@@ -2737,7 +2851,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         return withRun(flows(m), (lost) => {
           const handle = `ext-${Idempotency.fresh()}`
           const p = port(d, message._tag, name, handle, (signal, key) =>
-            post(name, "/call", { name, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key, handle, numbered: true }, signal), lost,
+            post(name, "/call", { name, method: message._tag, argument: encoded(m.schemas.argument, message.argument), key, handle, numbered: true, ...(lease !== undefined ? { lease: lease.id } : {}) }, signal), lost,
             // (its object lost mid-call: reconnected to the invocation it restores, which goes on from its snapshot)
             { reopen: (signal) => post(name, "/reattach", { name, handle }, signal), replays: false, ack: (a) => acker(name, { handle, ...a }) })
           return flows(m) ? channelCall(p) : effectCall(p)
@@ -2831,7 +2945,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      * `Idempotency-Key` header.
      */
     async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
-      return keepAcks(await serve(request, env), ctx)
+      return keepAcks(await serve(request, env, makeLease(env)), ctx)
     }
   }
   /** Acks the Worker sends an object (`/ack`: elements passed on, an end read), until each
@@ -2868,7 +2982,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   const accepted = (at: Date | undefined) => new Response("null", {
     status: 202, headers: { "content-type": "application/json", "preference-applied": "respond-async", ...(at !== undefined ? { "trigger-at": at.toISOString() } : {}) }
   })
-  const serve = async (request: Request, env: Env): Promise<Response> => {
+  /** Http.handler over a provider whose calls are opened under `lease` (this request's): `functions`, the functions it
+   *  serves too. */
+  const leasedHandler = (env: Env, lease: Lease, functions: ReadonlyMap<string, FunctionService>): Http.Handler => handlerOf(workerProvider(env, false, lease), functions)
+  // (a request's calls are opened under its own lease, renewed by a timer of that request's while any is open: a
+  // Worker's timer runs only in the request that set it)
+  const serve = async (request: Request, env: Env, lease: Lease): Promise<Response> => {
       const path = new URL(request.url).pathname
       // (`Trigger-At` read strictly, as `Http.handler` reads it (`Http.parseRfc3339`): on every POST, one that is none is
       // refused, 400, before anything else, so before a `/fn/` request waits for the functions Layer or is answered its
@@ -2885,12 +3004,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         let handle: Http.Handler
         try {
           let timer: ReturnType<typeof setTimeout> | undefined
-          handle = await new Promise<Http.Handler>((resolve, reject) => {
+          await new Promise<Http.Handler>((resolve, reject) => {
             if (request.signal.aborted) return reject(new GoneAway())
             request.signal.addEventListener("abort", () => reject(new GoneAway()), { once: true })
             timer = setTimeout(() => reject(new StillBuilding()), FUNCTIONS_WAIT)
             functionsHandler(env).then(resolve, reject)
           }).finally(() => clearTimeout(timer))
+          handle = leasedHandler(env, lease, catalog ?? new Map())
         } catch (e) {
           if (e instanceof GoneAway) return new Response(JSON.stringify({ interrupted: true }), { status: 409, headers: { "content-type": "application/json" } })
           if (e instanceof StillBuilding) return new Response(JSON.stringify({ defect: `the functions Layer has not finished building after ${FUNCTIONS_WAIT / 1000} s` }), { status: 503, headers: { "content-type": "application/json", "retry-after": "5" } })
@@ -2899,8 +3019,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         }
         return handle(request)
       }
-      const handle = handlersOf(env).actors
-      if (path !== "/call") return handle(request)
+      if (path !== "/call") { handlersOf(env); return leasedHandler(env, lease, catalog ?? new Map())(request) }
       // the same statuses as Shem's Http handler: 400 for what does not decode, 404 for what is not there
       const refuse = (status: number, error: string) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } })
       if (request.method !== "POST") return refuse(405, "use POST /call or POST /<actor>/<key>/<method>")

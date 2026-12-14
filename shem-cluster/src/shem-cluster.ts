@@ -89,7 +89,7 @@ import { Readable } from "node:stream"
 import * as NodeClusterSocket from "@effect/platform-node/NodeClusterSocket"
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
-import { ActorHost, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, toJson } from "shem/provider"
+import { ActorHost, CALLER_LEASE, CALLER_RENEW, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, toJson } from "shem/provider"
 import type {
   ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
   Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
@@ -177,12 +177,13 @@ const ENDED_CALLS = "~ended-calls"
 const RUNS = "~fnruns"
 /** How often a process with calls from Effect code waiting renews its lease (`~owner/`), and how long a lease must
  *  stay unchanged (or absent) before its process is taken as gone. */
-const LEASE_REFRESH = 1_000
-const LEASE_TTL = 10_000
+const LEASE_REFRESH = CALLER_RENEW
+const LEASE_TTL = CALLER_LEASE
 /** How long a call's record whose end had come when its caller's process was taken as gone (`fence`) is kept, so a
- *  caller that was only stalled hears its end when it resumes: as long as Cloudflare keeps an end for a caller away
- *  (its `END_HOLD`), counted from the fence (`CallHead.fenced`), so a runner's restart does not start it over. */
-const END_HOLD = 15 * 60_000
+ *  caller that was only stalled hears its end when it resumes: `END_KEPT`, as on every provider with leases
+ *  (`shem/internal/bounds.ts`), counted from the fence (`CallHead.fenced`), so a runner's restart does not start it
+ *  over. */
+const END_HOLD = END_KEPT
 /** How long a poll waits for news before answering nothing new, and how long a caller waits for that answer. */
 const POLL_WAIT = 10_000
 const POLL_GIVE_UP = POLL_WAIT + 5_000

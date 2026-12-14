@@ -27,7 +27,7 @@ run=$(date +%s)
 # and move that call's actor at once; scripts/old-agents.mjs checks them at the end
 # (with its permission cards, 5f4810b's: the current ones without what tickets 20, 24 and 26 added, self-view, an
 # inbox's `finish`, the reaper's `reap`, the settler's `settle` and the waker's `wake`, and the pool inboxes' `finishCall`
-# and `pushCall`)
+# and `pushCall`, and the inboxes' `pushAll`, `pushCallAll` and `waitRoom`, the stream bound's)
 cp src/shem-golem.ts golem-temp/current-provider.ts && cp golem.yaml golem-temp/current-golem.yaml
 # the agents this run makes are deleted at its end (scripts/run-agents.mjs; on an early exit too): Golem keeps each,
 # and an idle one in memory for hours, so runs that left theirs filled the server's memory
@@ -45,7 +45,7 @@ early_sweep() {
 trap early_sweep EXIT
 old_phase() { # run, create mode: sets oldmade
   sed '1,2d' scripts/old-revision/shem-golem.ts > src/shem-golem.ts
-  grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Inbox(\*)) @ ?agent : invoke : pushCall' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' -e 'Waker(\*)) @ ?agent : invoke : wake' golem-temp/current-golem.yaml > golem.yaml
+  grep -v -e 'agent(?agent) @ ?agent : view' -e 'Inbox(\*)) @ ?agent : invoke : finish' -e 'Inbox(\*)) @ ?agent : invoke : pushCall' -e 'Inbox(\*)) @ ?agent : invoke : waitRoom' -e 'Inbox(\*)) @ ?agent : invoke : pushAll' -e 'Inbox(\*)) @ ?agent : invoke : pushCallAll' -e 'Reaper(\*)) @ ?agent : invoke : reap' -e 'Settler(\*)) @ ?agent : invoke : settle' -e 'Waker(\*)) @ ?agent : invoke : wake' golem-temp/current-golem.yaml > golem.yaml
   # (deployed with its code loaded, so that making the old agents does not wait for the load: see README, Deploy)
   golem build --force-build -Y >/dev/null && node scripts/deploy.mjs -L >/dev/null
   cp golem-temp/current-provider.ts src/shem-golem.ts && cp golem-temp/current-golem.yaml golem.yaml
@@ -220,6 +220,15 @@ if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "n
 # sent elements while it runs
 rc=$(node scripts/router-checks.mjs "$run" 2>&1) || fail=1
 echo "$rc"
+# what a caller holds unread is bounded, as on every provider (shem/internal/bounds.ts): an actor's turn that would
+# leave its caller (in a function's worker, or over HTTP) holding more waits until it reads, and a function run waits
+# for its caller to read (HB-C1 to HB-C6, HB-CH1); a client paused 90 s, past Golem's 60 s limit on an ephemeral
+# agent's wait, still gets every element once (HB-CH2)
+hb=$(node scripts/held-bound.mjs "$run" 2>&1) || fail=1
+echo "$hb"
+# a client that reads continuously gets a stream at Golem's pace, with a measured bound (scripts/throughput.mjs)
+tp=$(node scripts/throughput.mjs "$run" check 2>&1) || fail=1
+echo "$tp"
 # the rest of the client API through the router, as through Http.handler (ticket 15): creation, submission and
 # re-attachment (a stream's, a receiving method's, a receipt never submitted), methods that receive, by hand and through
 # Http.provider; a re-attached caller that goes away interrupts the invocation

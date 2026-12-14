@@ -335,16 +335,39 @@ says which.
   agent keyed by the key's SHA-256.
 - A receiving function polls its input agent every 50 ms while elements
   arrive, backing off to once a second.
-- A bug being fixed: an actor's streaming method does not yet wait for a
-  caller that has not read its elements; the call's inbox agent keeps
-  them however many there are. Memory, SQLite, Cloudflare and Effect
-  Cluster keep the bound ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
+- What a streaming call's caller holds unread is bounded as on every
+  provider ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
+  The router and a function's worker poll the call's inbox for more
+  only once they have read all they were given, and say what they have
+  read with every poll; the router counts an element read once Golem
+  takes it from the response. An
+  actor's turn that would leave its caller holding more waits in the
+  actor's state, and a function run waits on a Golem promise, until the
+  caller's poll makes room and wakes it. A run's elements, like a
+  turn's, go to its caller's inbox in batches, one Golem invocation
+  for many elements. A submitted invocation's
+  receipt, the CLI's `ShemCall` waiter, and an actor's own calls are not
+  bounded.
+- A platform limit over HTTP: Golem 1.6.1 takes a router's whole
+  response whether or not the client reads and keeps it for the client,
+  without bound (it carries the body as one event per byte into the
+  agent's durable stream, which waits for no reader). So a slow HTTP
+  client holds the producer back only as far as Golem has taken from
+  the router. The same path sets Golem's pace: about 260,000
+  characters a second to a client that reads continuously, which the
+  tests check stays above 150,000. A router whose client reads slowly
+  is not taken for gone while Golem still runs it.
+- Golem traps an ephemeral agent whose wait for a promise lasts 60 s,
+  so a router awaits none: a client may pause a stream for minutes and
+  still get every element (the tests pause one 90 s). Golem ends any
+  HTTP exchange after 300 s.
 - Helper agents are deleted only through Golem's REST API, so `host`
   needs `cleanup`: a URL and a token.
 - A router's caller that goes away while awaiting an answer is noticed
   once Golem ends the router, 2 s after the caller went (Golem's
-  cleanup timeout, which no Shem code can shorten), and in any case
-  after three seconds without a poll. Those three seconds are counted
+  cleanup timeout, which no Shem code can shorten), and otherwise after
+  three seconds without a poll, unless Golem still runs the router (one
+  whose client reads slowly may not run for seconds). Those three seconds are counted
   to when the watch was asked for, not to
   when it runs, so a caller still polling is never taken for gone while
   Golem holds its inbox (a test holds every pool inbox 5 s, four
