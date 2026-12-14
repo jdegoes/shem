@@ -43,7 +43,8 @@ const slowRunner = Effect.gen(function* () {
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(note, poker).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.succeedContext(Context.add(base as any, ShemProvider.Store as any, watched as never) as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
-  const closeDetached = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.ignore(Effect.timeout(Fiber.await(f), "5 seconds")))
+  const closeDetached = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.flatMap(Effect.timeoutOption(Fiber.await(f), "5 seconds"),
+    (o) => o._tag === "None" ? Effect.die(new Error("a runner's scope did not finish closing in 5 s: the next runner would overlap it")) : Effect.void))
   return { hook, build, closeDetached, storeScope, refuse }
 })
 const inside = <X>(ctx: Context.Context<never>, e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
@@ -68,7 +69,7 @@ const c1 = Effect.gen(function* () {
   ctx = yield* build(scope)
   for (let i = 0; i < 150 && stopping === undefined; i++) yield* Effect.sleep("20 millis")
   const woke = stopping !== undefined
-  if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
+  if (stopping) { const o = yield* Effect.timeoutOption(Fiber.await(stopping), "5 seconds"); if (o._tag === "None") return yield* Effect.die(new Error("the stopped runner did not finish closing in 5 s: the next runner would overlap it")) }
   hook.afterSave = undefined
   // runner 3: the note never gets anything but its `get`
   scope = yield* Scope.make()
@@ -155,7 +156,8 @@ const c3 = Effect.gen(function* () {
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(asker).pipe(Layer.provide(quick), Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.succeedContext(base as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
-  const closeDetached = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.ignore(Effect.timeout(Fiber.await(f), "5 seconds")))
+  const closeDetached = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.flatMap(Effect.timeoutOption(Fiber.await(f), "5 seconds"),
+    (o) => o._tag === "None" ? Effect.die(new Error("a runner's scope did not finish closing in 5 s: the next runner would overlap it")) : Effect.void))
   let scope = yield* Scope.make()
   const first = scope
   let stopping: Fiber.Fiber<void> | undefined
@@ -164,7 +166,7 @@ const c3 = Effect.gen(function* () {
   const receipt = yield* inside(ctx, Actor.client(Asker)({ r: "a" }).ask.submit())
   for (let i = 0; i < 150 && stopping === undefined; i++) yield* Effect.sleep("20 millis")
   const stopped = stopping !== undefined
-  if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
+  if (stopping) { const o = yield* Effect.timeoutOption(Fiber.await(stopping), "5 seconds"); if (o._tag === "None") return yield* Effect.die(new Error("the stopped runner did not finish closing in 5 s: the next runner would overlap it")) }
   hook.onEnd = undefined
   scope = yield* Scope.make()
   ctx = yield* build(scope)

@@ -182,6 +182,7 @@ const adv4 = silently(Effect.gen(function* () {
     state.dieAfterA = true
     yield* Effect.exit(Effect.timeout(Effect.provide(a.cut(), ctx), "1 second"))
   }))
+  assert.ok(state.dead, "the control: the process never died after A saved its cut")
   state.dead = false; state.dieAfterA = false
   const open = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())

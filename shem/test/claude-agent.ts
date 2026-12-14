@@ -105,6 +105,7 @@ const program = Effect.gen(function* () {
   // CA3. Steering joins the running session.
   const slow = yield* Effect.forkChild(collect(h.prompt({ text: "Slow." })))
   for (let i = 0; i < 200 && calls.length < 4; i++) yield* Effect.sleep(2)
+  assert.ok(calls.length >= 4, "the control: the Slow prompt's query had not started in 400 ms, so the steering would not reach a running session")
   yield* Effect.sleep(10)
   yield* h.steer({ text: "use metric units" })
   gate()

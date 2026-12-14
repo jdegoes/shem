@@ -42,19 +42,23 @@ const quiet = async (f) => {
   console.log = keep; console.error = keep; console.warn = keep; console.info = keep
   try { return await f() } finally { Object.assign(console, saved) }
 }
+// (the network's randomness, a delay's length and whether a lost request reached the Worker, is drawn from the case's
+// own stream, named by `f.net` from the property seed and the case's row: a failing case replays as it ran)
 const onWorker = (f) => quiet(async () => {
+  if (f.net === undefined) throw new Error("a case names its random stream, net")
+  const nr = rng(seedOf(f.net))
   const persist = mkdtempSync(join(dir, "persist-"))
   const kinds = [f.first, ...(f.second !== "none" ? [f.second] : [])]
   for (const k of kinds) fired.set(k, (fired.get(k) ?? 0) + 1)
   const refuse = kinds.includes("refuse") ? f.c.msgs.filter((m) => m.refuse).map((m) => m.id).join(",") : ""
-  let mf = make(persist, { REFUSE: refuse, EVICT: kinds.includes("eviction") ? "1" : "0" })
+  let mf = make(persist, { REFUSE: refuse, EVICT: kinds.includes("eviction") ? "1" : "0", SEED: `${f.net}:echo` })
   const r = `cff${++runs}-${Date.now()}`
   const net = { delay: 0, fail: 0 }
   const fetch = async (input, init) => {
-    if (net.delay > 0) { net.delay--; await sleep(Math.floor(Math.random() * 26)) }
+    if (net.delay > 0) { net.delay--; await sleep(Math.floor(nr() * 26)) }
     if (net.fail > 0) {
       net.fail--
-      if (Math.random() < 0.5) throw new TypeError("fetch failed (the request was lost)")
+      if (nr() < 0.5) throw new TypeError("fetch failed (the request was lost)")
       await send(mf, input, init)
       throw new TypeError("fetch failed (the response was lost)")
     }
@@ -65,7 +69,7 @@ const onWorker = (f) => quiet(async () => {
   const inCtx = (e) => Effect.suspend(() => Effect.provide(e, ctx))
   const faults = { refused: [], restarted: false, interrupted: [] }
   const readFaults = async () => { try { const x = await (await send(mf, "http://shem/__faults")).json(); for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true } catch { /* gone */ } }
-  const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0" }) })
+  const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0", SEED: `${f.net}:echo:restarted` }) })
   // (a failed send or a delay: the network's next requests; a lost request or answer makes its message a maybe)
   const schedule = kinds.flatMap((k, i) => k === "refuse" || k === "eviction" ? [] : [{ after: f.at[i], kind: k === "restart" ? "restart" : k,
     ...(k === "restart" ? { act: restart } : k === "failed send" ? { act: Effect.sync(() => { net.fail = 1; faults.restarted = true }) } : k === "delay" ? { act: Effect.sync(() => { net.delay = 6 }) } : {}) }])
@@ -87,9 +91,7 @@ const verdict = (x, f) => judge(f.c, x.o, show, delivery) ?? (x.leaks.length > 0
 const check = async (f) => {
   const x = await onWorker(f)
   if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${showCase(f)}\n# ${show(x)}`)
-  const why = verdict(x, f)
-  if (why === undefined) return undefined
-  return verdict(await onWorker(f), f) === undefined ? undefined : why
+  return verdict(x, f)
 }
 
 const started = Date.now()
@@ -106,12 +108,13 @@ try {
     const r = rng(seedOf(`${process.env.SHEM_PROPERTY_SEED ?? "shem"}:cloudflare-faults`))
     const rows = combinations(dims, 0, r)
     const bad = []
-    for (const row of rows) {
+    for (const [i, row] of rows.entries()) {
       cov.saw(row)
       const refuse = row["first fault"] === "refuse" || row["second fault"] === "refuse"
       const c = caseOf(r, { kind: row.kind, concurrency: row.concurrency, turn: refuse ? "a refused store write" : "one turn" }, (k) => k !== "submit")
       const first = row.point === "early" ? 1 + Math.floor(r() * 3) : 8 + Math.floor(r() * 13)
-      const f = { first: row["first fault"], second: row["second fault"], point: row.point, c, at: [first, row.point === "during recovery" ? first + 1 : first + 5 + Math.floor(r() * 10)] }
+      const f = { first: row["first fault"], second: row["second fault"], point: row.point, c, at: [first, row.point === "during recovery" ? first + 1 : first + 5 + Math.floor(r() * 10)],
+        net: `${process.env.SHEM_PROPERTY_SEED ?? "shem"}:cloudflare-faults:net:${i}` }
       const why = await check(f)
       if (why !== undefined) bad.push(`${why}\n    case: ${showCase(f)}`)
     }

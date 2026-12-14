@@ -55,6 +55,8 @@ const advC1 = Effect.gen(function* () {
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(counter).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.succeedContext(Context.add(base as any, ShemProvider.Store as any, dying as never) as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
+  // (a dead runner's close never finishes, its storage frozen: given up after a while on purpose, as a process that
+  // died never stops; the next runner starts over the same storage)
   const closeDetached = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.ignore(Effect.timeout(Fiber.await(f), "3 seconds")))
   // the first runner gives the receipt, and dies at once
   let scope = yield* Scope.make()

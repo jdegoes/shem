@@ -157,6 +157,7 @@ const tools = Effect.gen(function* () {
   const steered = yield* Effect.forkChild(collect(h.prompt({ text: `call+steer ${JSON.stringify([["slow", {}]])}` })))
   const before = answered.length
   for (let i = 0; i < 500 && release === undefined; i++) yield* Effect.sleep(2)
+  assert.ok(release !== undefined, "the control: the slow tool call had not started in 1 s")
   yield* h.steer({ text: "use metric units" })
   yield* Effect.sleep(20)
   release!()

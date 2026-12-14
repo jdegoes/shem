@@ -269,7 +269,9 @@ const onProvider = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* (
   const dir = sqlite ? mkdtempSync(join(scratch, "shem-ordering-")) : undefined
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => sqlite ? ShemProvider.persistent.pipe(Layer.provide(ShemProvider.sqliteStore(join(dir!, "shem.db")))) as never : ShemProvider.memory
   const server = () => (ShemProvider.host as any)(recv, send).pipe(Layer.provideMerge(platform())) as Layer.Layer<never>
-  const delay = (): number => c.where === "Http delayed 5 ms" ? 5 : c.where === "Http jitter 0-20 ms" ? Math.floor(Math.random() * 21) : 0
+  // (the network's jitter, from a stream of the seed and the case: a failing case replays)
+  const rand = rng(seedOf(`${seed}:delivery:run:${JSON.stringify(c)}`))
+  const delay = (): number => c.where === "Http delayed 5 ms" ? 5 : c.where === "Http jitter 0-20 ms" ? Math.floor(rand() * 21) : 0
   let scope = yield* Scope.make()
   const build = () => !http ? Layer.buildWithScope(server(), scope) : Effect.gen(function* () {
     const sctx = yield* Layer.buildWithScope(server(), scope)
@@ -467,11 +469,13 @@ const dying = (inner: StoreSvc, point: RestartPoint | undefined, sender: string,
  *  its outcome (on the last). */
 const withRestartPoint = <X>(storeKind: "SQLite" | "memory-durable", point: RestartPoint | undefined, sender: string, receiver: string,
   impls: ReadonlyArray<unknown>, start: (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => Effect.Effect<void, unknown>,
-  read: (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => Effect.Effect<X, unknown>, done: (x: X) => boolean): Effect.Effect<{ readonly x: X; readonly died: number }> => quiet(Effect.gen(function* () {
+  read: (inCtx: <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.Effect<Y, unknown>) => Effect.Effect<X, unknown>, done: (x: X) => boolean): Effect.Effect<{ readonly x: X; readonly died: number; readonly unreached?: string }> => quiet(Effect.gen(function* () {
   const dir = storeKind === "SQLite" ? mkdtempSync(join(scratch, "shem-ordering-rp-")) : undefined
   const innerScope = yield* Scope.make()
   const inner = dir ? (yield* Effect.provide(Effect.service(ShemProvider.Store), yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")), innerScope))) as StoreSvc : mapStore()
   let died = 0
+  // (a fault planned and never come: the case did not test the point it names)
+  let unreached: string | undefined
   const build = (store: StoreSvc, scope: Scope.Scope) => Layer.buildWithScope((ShemProvider.host as any)(...impls).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store))) as Layer.Layer<never>, scope)
   const first: { dead: boolean; armed: boolean; stop?: () => void } = { dead: false, armed: false }
   let scope = yield* Scope.make()
@@ -490,7 +494,7 @@ const withRestartPoint = <X>(storeKind: "SQLite" | "memory-durable", point: Rest
   }
   const recover = (recovery: boolean) => Effect.gen(function* () {
     died++
-    if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
+    if (stopping) { const o = yield* Effect.timeoutOption(Fiber.await(stopping), "5 seconds"); if (o._tag === "None") unreached ??= "the stopped provider did not finish closing in 5 s: the next one overlapped it" }
     yield* Scope.close(scope, Exit.void)
     scope = yield* Scope.make()
     const again = { dead: false, armed: true }
@@ -502,6 +506,7 @@ const withRestartPoint = <X>(storeKind: "SQLite" | "memory-durable", point: Rest
     if (point === "during recovery") {
       for (let t = 0; t < 1000 && !again.dead; t += 5) yield* Effect.sleep(5)
       if (again.dead) yield* recover(false)
+      else unreached = "the fault never came: the recovering store never died in 1 s, so nothing died during recovery"
     }
   }
   let x = yield* Effect.orDie(read(inCtx))
@@ -512,8 +517,8 @@ const withRestartPoint = <X>(storeKind: "SQLite" | "memory-durable", point: Rest
   yield* Scope.close(scope, Exit.void)
   yield* Scope.close(innerScope, Exit.void)
   if (dir) rmSync(dir, { recursive: true, force: true })
-  return { x, died }
-}).pipe(Effect.orDie) as Effect.Effect<{ readonly x: X; readonly died: number }>)
+  return { x, died, ...(unreached !== undefined ? { unreached } : {}) }
+}).pipe(Effect.orDie) as Effect.Effect<{ readonly x: X; readonly died: number; readonly unreached?: string }>)
 
 // ---------------------------------------------------------------- delivery across a restart point
 
@@ -527,7 +532,7 @@ const rpDims = [
 interface RpCase { readonly store: "SQLite" | "memory-durable"; readonly point: RestartPoint; readonly plan: ReadonlyArray<ReadonlyArray<string>> }
 const rpCheck = (c: RpCase): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
   const rid = `rp${++runCount}-${Date.now()}`
-  const { x, died } = yield* withRestartPoint(c.store, c.point, "ordsend/", "ordrecv/", [recv, send],
+  const { x, died, unreached } = yield* withRestartPoint(c.store, c.point, "ordsend/", "ordrecv/", [recv, send],
     (inCtx) => inCtx((Actor.client(Send)({ r: rid }) as any).go.submit({ plan: c.plan })) as Effect.Effect<void, unknown>,
     (inCtx) => Effect.gen(function* () {
       const served = (yield* inCtx((Actor.client(Send)({ r: rid }) as any).report())) as ReadonlyArray<string>
@@ -535,6 +540,7 @@ const rpCheck = (c: RpCase): Effect.Effect<Failure | undefined> => Effect.gen(fu
       return { served, log }
     }),
     (o) => o.served.length > 0)
+  if (unreached !== undefined) return fail(unreached)
   const why = judge({ where: "SQLite restarted", plan: c.plan, fx: [] }, { log: x.log, report: parsed(x.served), fx: [], troubles: [] }, true)
   // (a failure of any cause fails the file)
   return why === undefined ? undefined : fail(`${why} (the store died ${died} time(s))`)
@@ -566,7 +572,7 @@ const judgeBack = (c: BackCase, log: ReadonlyArray<string>, atLeastOnce: boolean
   if (log.some((l) => !want.includes(l))) return `the caller logged what the callee never sent: ${show(log)}`
   return undefined
 }
-const backRun = (c: BackCase): Effect.Effect<{ readonly log: ReadonlyArray<string>; readonly died: number }> => {
+const backRun = (c: BackCase): Effect.Effect<{ readonly log: ReadonlyArray<string>; readonly died: number; readonly unreached?: string }> => {
   const rid = `bk${++runCount}-${Date.now()}`
   const arg = { plan: c.plan, end: c.end }
   if (c.where === "TestRuntime") return quiet(Effect.gen(function* () {
@@ -591,10 +597,11 @@ const backRun = (c: BackCase): Effect.Effect<{ readonly log: ReadonlyArray<strin
     return { log: yield* read(inCtx), died: 0 }
   })).pipe(Effect.orDie))
   const store = c.where.startsWith("SQLite") ? "SQLite" : "memory-durable"
-  return Effect.map(withRestartPoint(store, c.where.endsWith("dying") ? c.point : undefined, "ordcallee/", "ordback/", [backRecv, backer], start, read, done), ({ x, died }) => ({ log: x, died }))
+  return Effect.map(withRestartPoint(store, c.where.endsWith("dying") ? c.point : undefined, "ordcallee/", "ordback/", [backRecv, backer], start, read, done), ({ x, died, unreached }) => ({ log: x, died, ...(unreached !== undefined ? { unreached } : {}) }))
 }
 const backCheck = (c: BackCase): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
-  const { log, died } = yield* backRun(c)
+  const { log, died, unreached } = yield* backRun(c)
+  if (unreached !== undefined) return fail(unreached)
   const why = judgeBack(c, log, c.where.endsWith("dying"))
   if (why === undefined) return undefined
   if (c.where !== "TestRuntime") { const again = yield* backRun(c); if (judgeBack(c, again.log, c.where.endsWith("dying")) === undefined) return undefined }

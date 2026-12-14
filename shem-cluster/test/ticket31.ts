@@ -95,6 +95,7 @@ const body = Effect.gen(function* () {
   for (let i = 0; i < 24; i++) listen(`Fwd a${i}.relay`, [`arg:{"k":"a${i}"}`], Actor.client(Fwd)({ k: `a${i}` }).relay({ call: `a${i}` }) as never)
   // (once every call has an element, the child runner running most of them dies)
   for (let i = 0; i < 200 && heard.some((h) => h.elements.length === 0 && h.end === undefined); i++) yield* Effect.sleep(50)
+  assert.ok(!heard.some((h) => h.elements.length === 0 && h.end === undefined), `the control: some calls had no element 10 s after they began (${heard.filter((h) => h.elements.length === 0 && h.end === undefined).map((h) => h.what).join(", ")})`)
   const running = (name: string) => heard.filter((h) => h.elements[0]?.startsWith(`${name}:`)).length
   const victim = running("r1") >= running("r2") ? children[0]! : children[1]!
   const cut = heard.filter((h) => h.elements[0]?.startsWith(`${victim.name}:`)).map((h) => h.what)

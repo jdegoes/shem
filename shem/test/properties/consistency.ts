@@ -57,7 +57,8 @@ const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => process.
   return Effect.ensuring(body, Effect.sync(() => { Object.assign(console, saved) }))
 })
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
-const functions = (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.sleep(`${Math.floor(Math.random() * 3)} millis`), id)) as Layer.Layer<never>
+/** Echo's function, its delays drawn from the run's stream `rand`. */
+const functionsOf = (rand: () => number) => (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.suspend(() => Effect.sleep(`${Math.floor(rand() * 3)} millis`)), id)) as Layer.Layer<never>
 let runs = 0
 /** The request a message goes in: a relay's messages all go in its one `go`; any other message in a request of its own. */
 const requestOf = (m: Msg): string => m.via === "relay" ? `relay ${m.sender}` : m.id
@@ -72,6 +73,10 @@ const withFates = (r: () => number, c: Case): Case => {
 
 const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Effect.gen(function* (): Generator<any, Observed, any> {
   const r = `c${++runs}-${Date.now()}`
+  // (the run's randomness, network delays, Echo's delays and when the restart or the end comes, is drawn from a stream
+  // of the seed, the provider and the case: a failing case replays, SHEM_CONSISTENCY_CASE included)
+  const rand = rng(seedOf(`${seed}:consistency:run:${where}:${JSON.stringify(c)}`))
+  const functions = functionsOf(rand)
   const http = where.startsWith("Http")
   const outer = yield* Scope.make()
   const dir = where.startsWith("SQLite") ? mkdtempSync(join(scratch, "shem-consistency-")) : undefined
@@ -82,7 +87,7 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
   const store = inner && refusing(inner, c.msgs.filter((m) => m.refuse).map((m) => m.id), refused)
   const platform = (): Layer.Layer<ShemProvider.ShemProvider> => store ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, store))) as never : ShemProvider.memory
   const server = () => Layer.mergeAll((ShemProvider.host as any)(cons).pipe(Layer.provide(functions)), (ShemProvider.host as any)(src), (ShemProvider.host as any)(relay)).pipe(Layer.provideMerge(platform())) as unknown as Layer.Layer<never>
-  const delay = () => where === "Http jitter 0-20 ms" ? Math.floor(Math.random() * 21) : where === "Http client ended" ? 1 + Math.floor(Math.random() * 10) : 0
+  const delay = () => where === "Http jitter 0-20 ms" ? Math.floor(rand() * 21) : where === "Http client ended" ? 1 + Math.floor(rand() * 10) : 0
   // "Http client ended": the caller's process ends while messages are in flight, for real. Each request carrying a
   // message meets the fate its case gave it (`Msg.fate`): answered before the end; held at the server, its response
   // lost when the process ends (it reached the server); or held on its way until the end, never reaching the server.
@@ -154,7 +159,7 @@ const onProvider = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Eff
     endedNow()
     readCtx = yield* Layer.buildWithScope(clientOver(process), scope)
   })
-  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx,
+  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, random: rand,
     ...(where === "SQLite restarted" ? { restart } : ending ? {
       clientEnd: end, read: <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, readCtx ?? ctx)),
       excused: () => c.msgs.filter((m) => !answered.has(m.id)).map((m) => m.id)

@@ -115,6 +115,7 @@ const adv3 = Effect.gen(function* () {
   const fiber = yield* Effect.forkChild(ws.upload({ files }))
   // (interrupted once the upload is under way: its first file written)
   for (let t = 0; t < 2000 && !existsSync(join(dir, "d0")); t += 1) yield* Effect.sleep("1 millis")
+  assert.ok(existsSync(join(dir, "d0")), "the control: the upload had not begun writing in 2 s, so the interruption would fall before it")
   yield* Fiber.interrupt(fiber)
   yield* ws.write({ path: "d399/f399.txt", content: "mine" })
   yield* Effect.sleep("2 seconds")

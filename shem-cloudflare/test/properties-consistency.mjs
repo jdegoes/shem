@@ -46,7 +46,10 @@ const quiet = async (f) => {
 const onWorker = (where, c) => quiet(async () => {
   const persist = mkdtempSync(join(dir, "persist-"))
   const refuse = c.msgs.filter((m) => m.refuse).map((m) => m.id).join(",")
-  let mf = make(persist, { REFUSE: refuse, EVICT: where === "Cloudflare evicted" ? "1" : "0" })
+  // (the run's randomness, when the restart comes and Echo's delays, from a stream of the seed, the provider and the
+  // case: a failing case replays)
+  const stream = `${process.env.SHEM_PROPERTY_SEED ?? "shem"}:cloudflare-consistency:run:${where}:${JSON.stringify(c)}`
+  let mf = make(persist, { REFUSE: refuse, EVICT: where === "Cloudflare evicted" ? "1" : "0", SEED: `${stream}:echo` })
   const r = `cf${++runs}-${Date.now()}`
   const scope = Effect.runSync(Scope.make())
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => send(mf, input, init) })), Layer.provide(Logger.layer([]))), scope))
@@ -54,9 +57,9 @@ const onWorker = (where, c) => quiet(async () => {
   const faults = { refused: [], restarted: false }
   const readFaults = async () => { try { const x = await (await send(mf, "http://shem/__faults")).json(); for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true } catch { /* gone */ } }
   // (a restart: what the first Miniflare refused is read first; the next one refuses nothing more, and evicts nothing)
-  const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0" }) })
+  const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0", SEED: `${stream}:echo:restarted` }) })
   try {
-    const o = await Effect.runPromise(drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, settle: 6000, ...(where === "Cloudflare restarted" ? { restart, restartWithin: 30 } : {}) }, c, r, faults))
+    const o = await Effect.runPromise(drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, settle: 6000, random: rng(seedOf(stream)), ...(where === "Cloudflare restarted" ? { restart, restartWithin: 30 } : {}) }, c, r, faults))
     await readFaults()
     fired.refusals += faults.refused.length
     if (where === "Cloudflare restarted") fired.restarts++

@@ -66,6 +66,7 @@ const body = Effect.gen(function* () {
   // (once a child's runs have taken three words, and none has taken them all, the child with the most such runs dies)
   const partway = (name: string) => [...taken(children.find((c) => c.name === name)!.log).values()].filter((w) => w.length >= 3 && w.length < WORDS.length).length
   for (let i = 0; i < 200 && partway("r1") + partway("r2") === 0; i++) yield* Effect.sleep(20)
+  assert.ok(partway("r1") + partway("r2") > 0, "the control: no run on a child had taken three words, and not all, in 4 s")
   const victim = partway("r1") >= partway("r2") ? children[0]! : children[1]!
   victim.proc.kill("SIGKILL")
   const cut = [...taken(victim.log).entries()].filter(([, w]) => w.length < WORDS.length)

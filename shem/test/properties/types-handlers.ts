@@ -643,12 +643,16 @@ const clientText = (k: ClientCase, key: string, probes: ReadonlyArray<string>): 
   }
   return { text: lines.join("\n"), probeAt }
 }
-interface ClientDelivered { readonly results: ReadonlyArray<unknown>; readonly errors: ReadonlyArray<unknown>; readonly elements: ReadonlyArray<unknown>; readonly refused?: string }
+interface ClientDelivered { readonly results: ReadonlyArray<unknown>; readonly errors: ReadonlyArray<unknown>; readonly elements: ReadonlyArray<unknown>; readonly refused?: string; readonly gaveUp?: ReadonlyArray<number> }
 const runClient = async (mod: Record<string, any>, key: string, k: ClientCase): Promise<ClientDelivered> => {
   const c = asCase(k)
   const { Effect: E, Layer: L, Cause: C, Exit: X, Option: O } = mod["__effect"]
   const { ShemProvider, TestRuntime } = mod["__shem"]
   const results = new Map<string, unknown>(), errors = new Map<string, unknown>(), elements = new Map<string, unknown>()
+  // (the scenarios that gave no outcome in 300 ms, where one must: only a call typed never with no error, which has
+  // nothing to answer with, may answer nothing)
+  const gaveUp: Array<number> = []
+  const answersNothing = (_s: number) => c.res === "never" && c.err === "none"
   for (const c1 of k.reach === "unionDefinition" ? [true, false] : [true]) {
     let built: any
     try { built = mod[key](c1, false) } catch (e) { return { results: [], errors: [], elements: [], refused: String(e).slice(0, 300) } }
@@ -660,12 +664,16 @@ const runClient = async (mod: Record<string, any>, key: string, k: ClientCase): 
           const rt = new TestRuntime(); rt.register(built.d)
           const eff = built.call(rt)
           if (eff === undefined) continue
-          r = O.getOrUndefined(await E.runPromise(E.timeoutOption(eff, "300 millis")))
+          const o = await E.runPromise(E.timeoutOption(eff, "300 millis"))
+          if (O.isNone(o)) { if (!answersNothing(s)) gaveUp.push(s); continue }
+          r = o.value
           if (r === undefined) continue
         } else {
           const layer = L.mergeAll(ShemProvider.host(built.d, built.d2), built.fL, built.f2L).pipe(L.provideMerge(ShemProvider.memory))
           // (a call left open, a result typed never with no error, answers nothing: given up after a while)
-          r = O.getOrUndefined(await E.runPromise(E.timeoutOption(E.provide(E.scoped(built.prog), layer), "300 millis")))
+          const o = await E.runPromise(E.timeoutOption(E.provide(E.scoped(built.prog), layer), "300 millis"))
+          if (O.isNone(o)) { if (!answersNothing(s)) gaveUp.push(s); continue }
+          r = o.value
           if (r === undefined) continue
         }
       } catch (e) { return { results: [], errors: [], elements: [], refused: `threw: ${String(e).slice(0, 300)}` } }
@@ -674,7 +682,7 @@ const runClient = async (mod: Record<string, any>, key: string, k: ClientCase): 
       else { const e = C.findErrorOption(r.exit.cause); if (O.isSome(e)) errors.set(lit(e.value), e.value) }
     }
   }
-  return { results: [...results.values()], errors: [...errors.values()], elements: [...elements.values()] }
+  return { results: [...results.values()], errors: [...errors.values()], elements: [...elements.values()], ...(gaveUp.length > 0 ? { gaveUp } : {}) }
 }
 const clientProbes = (k: ClientCase, d: ClientDelivered): ReadonlyArray<Probe> => {
   const c = asCase(k)
@@ -737,6 +745,7 @@ const clientPart = (dir: string) => Effect.gen(function* () {
     const show = showClient(k)
     const scaffold = errs.filter((e) => !probeAt.includes(e.line))
     if (d.refused !== undefined && scaffold.length === 0) add(`hole: tsc accepts a client program the run time refuses: ${k.form}, ${k.reach}`, `${show}\n    ${d.refused}`)
+    if (d.gaveUp !== undefined) add(`a client program gave no outcome in 300 ms: ${k.form}, ${k.reach}`, `${show}\n    scenario(s) ${d.gaveUp.join(", ")}: their delivered values went unprobed`)
     if (scaffold.length > 0) { tally.overRefusals++; add(`over-refusal: tsc refuses the client program: ${k.form}, ${k.reach}`, `${show}\n    line ${scaffold[0]!.line}: ${scaffold[0]!.message.slice(0, 400)}`); return }
     probes.forEach((p, j) => {
       const refused = errs.some((e) => e.line === probeAt[j])

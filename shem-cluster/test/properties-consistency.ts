@@ -26,7 +26,8 @@ let failures = 0
 const show = (v: unknown): string => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
 const seed = process.env.SHEM_PROPERTY_SEED ?? "shem"
 const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
-const functions = (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.sleep(`${Math.floor(Math.random() * 3)} millis`), id)) as Layer.Layer<never>
+/** Echo's function, its delays drawn from the run's stream `rand` (from the seed and the case: a failing case replays). */
+const functionsOf = (rand: () => number) => (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.suspend(() => Effect.sleep(`${Math.floor(rand() * 3)} millis`)), id)) as Layer.Layer<never>
 
 const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => process.env.SHEM_CONSISTENCY_LOUD ? body : Effect.suspend(() => {
   const saved = { log: console.log, error: console.error, warn: console.warn, info: console.info }
@@ -44,6 +45,8 @@ const fired = { refusals: 0, restarts: 0 }
 /** One case on a TestRunner cluster, its message storage and Shem's store (refusing where asked) kept across a restart. */
 const onCluster = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Effect.gen(function* (): Generator<any, Observed, any> {
   const r = `k${++runs}-${Date.now()}`
+  const rand = rng(seedOf(`${seed}:cluster-consistency:run:${where}:${JSON.stringify(c)}`))
+  const functions = functionsOf(rand)
   const storeScope = yield* Scope.make()
   const base = yield* Layer.buildWithScope(Layer.mergeAll(ShemProvider.memoryStore, MessageStorage.layerMemory, RunnerStorage.layerMemory).pipe(Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never))) as unknown as Layer.Layer<never>, storeScope)
   const refused: Array<string> = []
@@ -57,7 +60,7 @@ const onCluster = (where: Where, c: Case): Effect.Effect<Observed> => quiet(Effe
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
   const restart = Effect.gen(function* () { yield* Scope.close(scope, Exit.void); scope = yield* Scope.make(); ctx = yield* build() })
   const faults = { refused, restarted: false }
-  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, settle: 6000, ...(where === "Effect Cluster restarted" ? { restart, restartWithin: 20 } : {}) }, c, r, faults) as Effect.Effect<Observed>
+  const body = drive({ Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx, settle: 6000, random: rand, ...(where === "Effect Cluster restarted" ? { restart, restartWithin: 20 } : {}) }, c, r, faults) as Effect.Effect<Observed>
   const o = yield* Effect.ensuring(body, Effect.suspend(() => Effect.andThen(Scope.close(scope, Exit.void), Scope.close(storeScope, Exit.void))))
   fired.refusals += o.refused.length
   if (o.restarted) fired.restarts++

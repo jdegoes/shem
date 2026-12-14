@@ -293,9 +293,10 @@ const a = (Actor.implement(A) as any)({
   on: { start: () => ({ state: { endLog: [] } }), ended: { go: ({ state, outcome: o }: any) => ({ state: { endLog: [...state.endLog, outcome(o)] } }) } }
 })
 
-/** The network's delay on function answers (the `delay` fault): how many answers still wait, and how long at most. */
-const slow = { left: 0 }
-const extra = () => slow.left > 0 ? (slow.left--, Math.floor(Math.random() * 26)) : 0
+/** The network's delay on function answers (the `delay` fault): how many answers still wait, and the run's random
+ *  stream their lengths are drawn from (`onCase` sets it, from the seed and the case: a failing case replays). */
+const slow = { left: 0, rand: rng(0) }
+const extra = () => slow.left > 0 ? (slow.left--, Math.floor(slow.rand() * 26)) : 0
 const functions = Layer.mergeAll(
   (Fn.implement(F) as any)(({ x }: { x: number }) => Effect.andThen(Effect.sleep(extra()),
     x % 5 === 4 ? Effect.fail(`f${x}`) : x % 7 === 6 ? Effect.die(new Error("planned defect")) : Effect.as(Effect.sleep(`${(x % 3) * 2} millis`), 2 * x + 1))),
@@ -530,6 +531,10 @@ const stats = { runs: 0, fired: new Map<string, number>(), perturbed: 0, variant
 
 /** One run of `c` (`clean`: no fault falls, only counted). */
 const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen(function* (): Generator<any, Run, any> {
+  // (the run's randomness, the network's delays and whether a lost request reached the server, from a stream of the
+  // seed and the case: a failing case replays, SHEM_FAULTS_CASE included)
+  const rand = rng(seedOf(`${seed}:faults:run:${clean ? "clean" : "faulted"}:${JSON.stringify(c)}`))
+  slow.rand = rand
   const http = c.where === "Http"
   const dir = c.where === "SQLite" ? mkdtempSync(join(scratch, "shem-faults-")) : undefined
   const outer = yield* Scope.make()
@@ -564,7 +569,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
     const sctx = yield* Layer.buildWithScope(server(), scope)
     const handle = yield* Effect.provide(Http.handler(A, Sink) as Effect.Effect<(r: Request) => Promise<Response>, never, any>, sctx) as Effect.Effect<(r: Request) => Promise<Response>>
     const fetch = async (input: string, init: RequestInit) => {
-      if (net.delay > 0) { net.delay--; await new Promise((res) => setTimeout(res, Math.floor(Math.random() * 26))) }
+      if (net.delay > 0) { net.delay--; await new Promise((res) => setTimeout(res, Math.floor(rand() * 26))) }
       if (net.fail > 0 && String(input).includes("/go")) {
         net.fail--
         const raw = init?.body as unknown
@@ -573,7 +578,7 @@ const onCase = (c: Case, clean: boolean): Effect.Effect<Run> => quiet(Effect.gen
         // (the program whose call it was may have run or not)
         if (n !== undefined) cut.add(n); else lostUnknown++
         // (lost before the server, or its answer lost after it)
-        if (Math.random() < 0.5) throw new TypeError("fetch failed (the request was lost)")
+        if (rand() < 0.5) throw new TypeError("fetch failed (the request was lost)")
         await handle(new Request(input, init))
         throw new TypeError("fetch failed (the response was lost)")
       }

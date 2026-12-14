@@ -468,7 +468,8 @@ const runOnce = (c) => {
     const clean = await onWorker(c, null)
     // (over the writes the work makes, until it settles: the polling after it makes many more, and nothing to cut)
     // (or the first write of the kind, pass 110: a refusal falling at once, before any retry, and on the first turn)
-    return onWorker(c, c.at === "the first write" ? 1 : 1 + Math.floor(c.cut * Math.max(1, clean.settledAt || clean.writes)))
+    // (a clean run that never settled fails the case: its refusal point, drawn over its writes, could fall after the work)
+    return { ...(await onWorker(c, c.at === "the first write" ? 1 : 1 + Math.floor(c.cut * Math.max(1, clean.settledAt || clean.writes)))), cleanSettled: clean.settled }
   })())
   return memo.get(key)
 }
@@ -498,6 +499,7 @@ const check = async (c) => {
   stats.optional += optional.length
   const want = reference(required), maybe = reference(optional)
   const t = `${r.settled ? "" : "; it never settled"}; ${r.cuts.length > 0 ? `refused write(s) ${r.cuts.slice(0, 4).map((x) => `${x.at} (${x.op} ${x.key} on ${x.name}${x.calls > 0 ? `, ${x.calls} function call(s) in flight` : ""})`).join(", ")}${r.cuts.length > 4 ? ` and ${r.cuts.length - 4} more` : ""}` : "no refusal"} of ${r.writes} writes; answered: ${JSON.stringify(r.answered)}`
+  if (!r.cleanSettled) return { reason: `Cloudflare: the run without a refusal never settled in 20 s, so its refusal point could not be drawn over its work${t}` }
   const exact = agrees(r.endLog, want.endLog, maybe.endLog) ?? agrees(r.sink, want.sink, maybe.sink)
   // (a refusal may perturb one program: the one whose request's turn it refused)
   if (exact !== undefined && !(r.cuts.length > 0 && required.some((p) => agreesBut(r, required, optional, p) === undefined)))

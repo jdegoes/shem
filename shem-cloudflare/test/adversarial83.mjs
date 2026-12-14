@@ -78,6 +78,7 @@ await check("ADV83-CF1 timers an alarm cut off mid-send had taken out of storage
   // cut off once the alarm has begun sending (the first sleep has ended)
   let seen = "200 0"
   for (let i = 0; i < 400 && seen === "200 0"; i++) { await sleep(10); seen = await post(first, `/many83cf/${key}/count`) }
+  assert.notEqual(seen, "200 0", "the control: the alarm sent nothing in 4 s, so the cut would not fall mid-send")
   await first.dispose()
   const second = make(dir)
   try {

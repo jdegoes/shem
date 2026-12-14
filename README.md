@@ -54,6 +54,16 @@ hung: a few times the longest it was measured silent, or 2 minutes. The
 runner prints the file, its last lines and what keeps it alive, kills it
 and every process it started, and fails the suite.
 
+The property suites draw every random choice from the property seed
+(`SHEM_PROPERTY_SEED`) and the case, the network's delays, lost
+requests and the moment of a restart included, so a failing case
+replays from its printed JSON. A wait in a test that gives up is a
+failure that names what never came (an interruption point not reached,
+a value that never settled, a planned fault that never fell, a runner
+that never finished stopping), never a pass of some other case.
+Cloudflare's fault pairs report a failing case at once, never running
+it again.
+
 Golem's tests and properties need the `golem` CLI: each run starts a
 fresh Golem server of its own on free ports, under `/private/tmp`, and
 deletes it at the end (`shem-golem/scripts/golem-server.mjs`), leaving

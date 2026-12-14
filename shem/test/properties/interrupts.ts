@@ -50,7 +50,26 @@ import type { Row } from "./shapes.js"
 /** The Sandbox functions named, each call run in `ctx`, where they are available. */
 const boundTo = (ctx: Context.Context<never>, ops: ReadonlyArray<keyof typeof Workspace.Sandbox>) =>
   Object.fromEntries(ops.map((op) => [op, (a: unknown) => Effect.provide((Fn.client(Workspace.Sandbox[op] as never) as unknown as (a: unknown) => Effect.Effect<unknown, unknown, any>)(a), ctx)]))
-const r = rng(seedOf(`${seed}:interrupts`))
+/**
+ * A row's own random stream, from the seed, its section and its index: it draws the row's case (`toCase`) and is
+ * kept for its run (`streamOf`: where a one-step operation is interrupted), so a case does not depend on the rows
+ * before it having run. Each section's rows are picked from a stream of their own too.
+ */
+const sectionStream = (section: string) => rng(seedOf(`${seed}:interrupts:${section}`))
+const streams = new WeakMap<object, () => number>()
+const withStream = <C extends object>(section: string, rows: ReadonlyArray<Row>, toCase: (row: Row, r: () => number) => C) => {
+  const index = new Map(rows.map((row, i) => [row, i]))
+  return (row: Row): C => {
+    const r = rng(seedOf(`${seed}:interrupts:${section}:${index.get(row)}`))
+    const c = toCase(row, r)
+    streams.set(c, r)
+    return c
+  }
+}
+const streamOf = (c: object): () => number => streams.get(c)!
+/** A case that could not run as planned (its interruption point not reached, a value never settled): it fails, named. */
+class GaveUp { constructor(readonly reason: string) {} }
+const gaveUp = (e: unknown) => e instanceof GaveUp ? Effect.succeed(fail(e.reason)) : Effect.fail(e)
 const quietLogs = Logger.layer([])
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
 const root = mkdtempSync(join(scratch, "shem-interrupts-"))
@@ -71,9 +90,15 @@ const until = (cond: () => Effect.Effect<boolean, unknown> | boolean, limit = 50
   return false
 }) as Effect.Effect<boolean>
 const yields = (n: number) => Effect.forEach(Array.from({ length: n }), () => Effect.yieldNow, { discard: true })
-/** Interrupt `fiber` at `point`, its progress read by `progress` (steps done of `steps`); the acknowledgement's time. */
-const interruptAt = <A, E>(fiber: Fiber.Fiber<A, E>, point: Point, steps: number, progress: () => Effect.Effect<number, unknown> | number): Effect.Effect<{ readonly acked: boolean; readonly exit: Exit.Exit<A, E> | undefined }> => Effect.gen(function* () {
-  const reached = (n: number) => until(() => { const p = progress(); return typeof p === "number" ? p >= n : Effect.map(p, (x) => x >= n) }, 8000)
+/**
+ * Interrupt `fiber` at `point`, its progress read by `progress` (steps done of `steps`), a one-step operation's yields
+ * drawn from the case's stream `r`; whether the interruption was acknowledged, and the fiber's exit. A point not
+ * reached in 8 s fails the case (`GaveUp`): interrupting at an earlier point would test another shape than the one
+ * recorded.
+ */
+const interruptAt = <A, E>(fiber: Fiber.Fiber<A, E>, point: Point, steps: number, progress: () => Effect.Effect<number, unknown> | number, r: () => number): Effect.Effect<{ readonly acked: boolean; readonly exit: Exit.Exit<A, E> | undefined }, GaveUp> => Effect.gen(function* () {
+  const reached = (n: number) => Effect.flatMap(until(() => { const p = progress(); return typeof p === "number" ? p >= n : Effect.map(p, (x) => x >= n) }, 8000),
+    (ok) => ok ? Effect.void : Effect.fail(new GaveUp(`the interruption point was not reached: "${point}" (step ${n} of ${steps}) not reached in 8 s`)))
   switch (point) {
     case "before start": break
     case "after first step": if (steps > 1) yield* reached(1); else yield* yields(1); break
@@ -88,11 +113,15 @@ const interruptAt = <A, E>(fiber: Fiber.Fiber<A, E>, point: Point, steps: number
 /** Two JSON values alike, object keys in any order. */
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v !== null && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
-/** Read `read` until it gives the same value three times 80 ms apart (at most `limit` ms): the settled value. */
-const settle = <X>(read: () => Effect.Effect<X, unknown>, limit = 6000): Effect.Effect<X, unknown> => Effect.gen(function* () {
+/**
+ * Read `read` until it gives the same value three times 80 ms apart: the settled value. One still changing after
+ * `limit` ms fails the case (`GaveUp`), naming what was read: the checks after it assume a settled value.
+ */
+const settle = <X>(read: () => Effect.Effect<X, unknown>, what: string, limit = 6000): Effect.Effect<X, unknown> => Effect.gen(function* () {
   const start = Date.now()
   let prev = yield* read(), stable = 0
-  while (stable < 2 && Date.now() - start < limit) {
+  while (stable < 2) {
+    if (Date.now() - start >= limit) return yield* Effect.fail(new GaveUp(`the value never settled: ${what} still changed after ${limit} ms (the last read: ${show(prev)})`))
     yield* Effect.sleep(80)
     const x = yield* read()
     if (sameJson(x, prev)) stable++; else { stable = 0; prev = x }
@@ -114,7 +143,7 @@ const wsDims = [
 const UPLOAD_FILES = 40
 type Tree = Readonly<Record<string, string>>
 interface WsCase { readonly adapter: WsAdapter; readonly through: "Sandbox function" | "Workspace actor"; readonly op: WsOp; readonly point: Point; readonly start: typeof STARTS[number]; readonly n: number; readonly size: number }
-const wsCaseOf = (row: Row): WsCase => {
+const wsCaseOf = (row: Row, r: () => number): WsCase => {
   const adapter = row["adapter"] as WsAdapter
   // (Workspace.files has no Sandbox: it is reached through its actor only)
   const through = adapter === "Workspace.files" ? "Workspace actor" : row["through"] as WsCase["through"]
@@ -204,7 +233,8 @@ const wsPlan = (c: WsCase): { readonly a: Record<string, unknown>; readonly step
     case "edit": return { a: { path: "e.txt", old: "OLD", new: big(1) }, steps: 1, after: (t) => t["e.txt"] === undefined ? t : { ...t, "e.txt": t["e.txt"].replace("OLD", () => big(1)) }, changes: true }
     case "read": return { a: { path: "e.txt" }, steps: 1, after: (t) => t, changes: false }
     case "list": return { a: { path: "/" }, steps: 1, after: (t) => t, changes: false }
-    case "exec": return { a: { command: `i=0; while [ $i -lt 300 ]; do echo $i >> log.txt; i=$((i+1)); done` }, steps: 300, after: (t) => t, changes: true }
+    // (Workspace.files has no shell: its exec answers 127 at once, one step that changes nothing)
+    case "exec": return c.adapter === "Workspace.files" ? { a: { command: "echo 0 >> log.txt" }, steps: 1, after: (t) => t, changes: false } : { a: { command: `i=0; while [ $i -lt 300 ]; do echo $i >> log.txt; i=$((i+1)); done` }, steps: 300, after: (t) => t, changes: true }
   }
 }
 const lines = (t: Tree) => (t["log.txt"] ?? "").split("\n").filter((l) => l !== "").length
@@ -223,12 +253,12 @@ const checkWs = (c: WsCase): Effect.Effect<Failure | undefined> => Effect.scoped
     ? Effect.map(env.tree(), (t) => Object.entries(plan.a["files"] as Record<string, string>).filter(([p, v]) => t[p] === v).length)
     : c.op === "exec" ? Effect.map(env.tree(), lines) : Effect.succeed(0)
   const fiber = yield* Effect.forkChild(env.op(c.op, plan.a), { startImmediately: false } as never)
-  const { acked, exit } = yield* interruptAt(fiber, c.point, plan.steps, progress)
+  const { acked, exit } = yield* interruptAt(fiber, c.point, plan.steps, progress, streamOf(c))
   if (!acked) return fail("(a) the interruption was not acknowledged in 10 s")
   const direct = c.through === "Sandbox function"
   // (b) at once in process; behind the actor, once it settles
   let now = yield* env.tree()
-  if (!direct) now = yield* settle(env.tree)
+  if (!direct) now = yield* settle(env.tree, "the workspace's files")
   const shown = (t: Tree) => show(Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.length > 24 ? `${v.slice(0, 12)}... (${v.length})` : v])))
   const completed = exit !== undefined && Exit.isSuccess(exit)
   if (c.op === "exec") {
@@ -249,7 +279,7 @@ const checkWs = (c: WsCase): Effect.Effect<Failure | undefined> => Effect.scoped
   const temps = env.temps()
   if (temps.length > 0) return fail(`(e) temporary files left: ${show(temps)}`)
   return undefined
-}).pipe(Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
+}).pipe(Effect.catch(gaveUp), Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
 const showWs = (c: WsCase) => `${c.adapter} through ${c.through === "Sandbox function" ? "its Sandbox functions" : "the Workspace actor"}: ${c.op} interrupted ${c.point}, starting ${c.start} (${c.op === "upload" ? `${c.n} files, ` : ""}texts of ${c.size})`
 
 // ================================================================ providers: a client's calls, triggers and streams, a handler's trigger
@@ -357,13 +387,13 @@ const checkProv = (c: ProvCase): Effect.Effect<Failure | undefined> => Effect.sc
   const steps = c.op === "stream" ? c.n : c.op === "trigger" ? 1 : c.n
   const progress = () => c.op === "stream" ? seen.length : Effect.map(report(), (x) => x.endLog.length + x.applied.length)
   const fiber = yield* Effect.forkChild(body, { startImmediately: false } as never)
-  const { acked, exit } = yield* interruptAt(fiber, c.point, c.op === "stream" ? steps : 1, progress)
+  const { acked, exit } = yield* interruptAt(fiber, c.point, c.op === "stream" ? steps : 1, progress, streamOf(c))
   ackedAt = seen.length
   if (!acked) return fail("(a) the interruption was not acknowledged in 10 s")
   const completed = exit !== undefined && Exit.isSuccess(exit)
   if (c.op === "call retried with its key") yield* Effect.exit(Effect.timeout(inCtx(withIdempotencyKey(m.slow({ n: c.n }), KEY)), "5 seconds"))
   // settle: the actor's report stops changing
-  const now = yield* settle(report)
+  const now = yield* settle(report, "the actor's report")
   yield* Effect.sleep("200 millis")
   const later = yield* report()
   if (!sameJson(later, now)) return fail(`(c) the actor kept changing after the interruption settled: ${show(now)} then ${show(later)}`)
@@ -387,7 +417,7 @@ const checkProv = (c: ProvCase): Effect.Effect<Failure | undefined> => Effect.sc
   if (Exit.isFailure(next)) return fail(`(d) a later call did not complete: ${String(next.cause).split("\n")[0]}`)
   if (dir) rmSync(dir, { recursive: true, force: true })
   return undefined
-}).pipe(Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
+}).pipe(Effect.catch(gaveUp), Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
 const showProv = (c: ProvCase) => `${c.provider}: ${c.op} (${c.n} steps) interrupted ${c.point}`
 
 // ================================================================ harness and model steps
@@ -419,10 +449,10 @@ const checkHarness = (c: HarnessCase): Effect.Effect<Failure | undefined> => Eff
   const steps = c.tool === "no tool call" ? 1 : 3
   const fiber = yield* Effect.forkChild(inCtx(Ch.runDrain(h.prompt({ text: "second" }))), { startImmediately: false } as never)
   const startSteps = modelSteps
-  const { acked, exit } = yield* interruptAt(fiber, c.point, steps, () => (modelSteps - startSteps) + (toolCalls > 0 ? 1 : 0))
+  const { acked, exit } = yield* interruptAt(fiber, c.point, steps, () => (modelSteps - startSteps) + (toolCalls > 0 ? 1 : 0), streamOf(c))
   if (!acked) return fail("(a) the interruption was not acknowledged in 10 s")
   const completed = exit !== undefined && Exit.isSuccess(exit)
-  const settled = (yield* settle(() => inCtx(h.history()))) as ReadonlyArray<Model.Entry>
+  const settled = (yield* settle(() => inCtx(h.history()), "the harness's history")) as ReadonlyArray<Model.Entry>
   const stepsSettled = modelSteps
   yield* Effect.sleep("200 millis")
   if (modelSteps !== stepsSettled) return fail(`(c) the model was called after the interrupted prompt settled (${stepsSettled} then ${modelSteps} steps)`)
@@ -446,7 +476,7 @@ const checkHarness = (c: HarnessCase): Effect.Effect<Failure | undefined> => Eff
   const next = yield* Effect.exit(Effect.timeout(inCtx(Ch.runDrain(h.prompt({ text: "third" }))), "8 seconds"))
   if (Exit.isFailure(next)) return fail(`(d) a later prompt did not complete: ${String(next.cause).split("\n")[0]}`)
   return undefined
-}).pipe(Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
+}).pipe(Effect.catch(gaveUp), Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
 const showHarness = (c: HarnessCase) => `Harness.loop: a prompt (${c.tool}, history ${c.history}, model and tool ${c.delay} ms) interrupted ${c.point}`
 
 // ================================================================ budgets
@@ -468,7 +498,7 @@ const checkBudget = (c: BudgetCase): Effect.Effect<Failure | undefined> => Effec
   const step = Fn.client(Model.Step) as unknown as (a: unknown) => Ch.Channel<string, unknown, unknown>
   const body = c.op === "Budget.spend" ? budget.spend("steps", 2) : inCtx(Ch.runDrain(step({ system: "", messages: [], tools: [] }) as never))
   const fiber = yield* Effect.forkChild(body as Effect.Effect<unknown, unknown>, { startImmediately: false } as never)
-  const { acked, exit } = yield* interruptAt(fiber, c.point, 1, () => started)
+  const { acked, exit } = yield* interruptAt(fiber, c.point, 1, () => started, streamOf(c))
   if (!acked) return fail("(a) the interruption was not acknowledged in 10 s")
   const left = Option.getOrElse(yield* budget.remaining("steps"), () => NaN)
   const completed = exit !== undefined && Exit.isSuccess(exit)
@@ -482,7 +512,7 @@ const checkBudget = (c: BudgetCase): Effect.Effect<Failure | undefined> => Effec
   yield* Effect.sleep(Math.max(50, c.delay * 2))
   if (started !== s) return fail(`(c) the model was called after the interruption was acknowledged`)
   return undefined
-}).pipe(Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
+}).pipe(Effect.catch(gaveUp), Effect.catchCause((cause) => Effect.succeed(fail(`the case itself failed: ${String(cause).split("\n").slice(0, 4).join(" / ")}`)))))
 
 // ================================================================ the suite
 
@@ -491,32 +521,32 @@ finish(Effect.gen(function* () {
   if (!only || only === "workspace") {
     const cov = new Coverage("interrupts / workspaces", wsDims)
     // (Workspace.files has no Sandbox functions: its rows through them are its actor rows, seen and not run twice)
-    const rows = combinations(wsDims, 500, r).filter((row) => { const twice = row["adapter"] === "Workspace.files" && row["through"] === "Sandbox function"; if (twice) cov.saw(row); return !twice })
-    yield* shapePass("interrupts / workspaces: every operation on every adapter, interrupted at every point: atomic, nothing running after, the lock released", cov, rows, wsCaseOf,
+    const rows = combinations(wsDims, 500, sectionStream("workspace")).filter((row) => { const twice = row["adapter"] === "Workspace.files" && row["through"] === "Sandbox function"; if (twice) cov.saw(row); return !twice })
+    yield* shapePass("interrupts / workspaces: every operation on every adapter, interrupted at every point: atomic, nothing running after, the lock released", cov, rows, withStream("workspace", rows, wsCaseOf),
       (c) => Effect.tap(checkWs(c), (f) => Effect.sync(() => debug(`${showWs(c)}: ${f ? f.reason : "holds"}`))), showWs)
     cov.report()
   }
   if (!only || only === "providers" || only === "http") {
     const cov = new Coverage("interrupts / providers and Http", provDims)
-    const rows = combinations(provDims, 400, r)
+    const rows = combinations(provDims, 400, sectionStream("providers"))
     yield* shapePass("interrupts / providers and Http: calls, triggers, streams and triggers interrupted at every point: applied once or not at all, nothing after, nothing left open", cov, rows,
-      (row): ProvCase => ({ provider: row["provider"]!, op: row["operation"]!, point: row["point"] as Point, n: 2 + Math.floor(r() * 6) }),
+      withStream("providers", rows, (row, r): ProvCase => ({ provider: row["provider"]!, op: row["operation"]!, point: row["point"] as Point, n: 2 + Math.floor(r() * 6) })),
       (c) => Effect.tap(checkProv(c), (f) => Effect.sync(() => debug(`${showProv(c)}: ${f ? f.reason : "holds"}`))), showProv)
     cov.report()
   }
   if (!only || only === "harness") {
     const cov = new Coverage("interrupts / harness", harnessDims)
-    const rows = combinations(harnessDims, 400, r)
+    const rows = combinations(harnessDims, 400, sectionStream("harness"))
     yield* shapePass("interrupts / harness: a prompt interrupted by its caller at every point adds nothing or its whole exchange, and the harness goes on", cov, rows,
-      (row): HarnessCase => ({ point: row["point"] as Point, history: row["history"]!, tool: row["tool"]!, delay: pick(r, [0, 3, 15]) }),
+      withStream("harness", rows, (row, r): HarnessCase => ({ point: row["point"] as Point, history: row["history"]!, tool: row["tool"]!, delay: pick(r, [0, 3, 15]) })),
       (c) => Effect.tap(checkHarness(c), (f) => Effect.sync(() => debug(`${showHarness(c)}: ${f ? f.reason : "holds"}`))), showHarness)
     cov.report()
   }
   if (!only || only === "budget") {
     const cov = new Coverage("interrupts / budgets", budgetDims)
-    const rows = combinations(budgetDims, 400, r)
+    const rows = combinations(budgetDims, 400, sectionStream("budget"))
     yield* shapePass("interrupts / budgets: a step or a spend interrupted at every point spends once or not at all", cov, rows,
-      (row): BudgetCase => ({ op: row["operation"]!, point: row["point"] as Point, left: row["left"]!, delay: pick(r, [0, 5, 20]) }), checkBudget)
+      withStream("budget", rows, (row, r): BudgetCase => ({ op: row["operation"]!, point: row["point"] as Point, left: row["left"]!, delay: pick(r, [0, 5, 20]) })), checkBudget)
     cov.report()
   }
   rmSync(root, { recursive: true, force: true })

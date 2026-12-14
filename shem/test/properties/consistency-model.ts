@@ -322,6 +322,9 @@ export interface Driver {
   readonly clientEnd?: any
   /** how long before the restart (or the client's end), at most (ms) */
   readonly restartWithin?: number
+  /** the case's random stream (from the property seed and the case), drawing when the restart (or the client's end)
+   *  comes: a failing case replays as it ran; required with `restart` or `clientEnd` */
+  readonly random?: () => number
   /** a fault schedule (the fault-pair suites): each act after `after` ms from the first send, in turn; `interrupt`
    *  interrupts the latest Effect-code send still running (its message then counts as cut); `restart` counts as one */
   readonly schedule?: ReadonlyArray<{ readonly after: number; readonly kind: string; readonly act?: any }>
@@ -339,6 +342,7 @@ export interface Driver {
  */
 export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused: Array<string>; restarted: boolean; readonly interrupted?: Array<string>; clientEnded?: boolean; readonly unreached?: Array<string> }): any => {
   const { Effect, Exit, Fiber, Actor, Invocation, Cons, Relay, inCtx } = d
+  const random = (): number => { if (d.random === undefined) throw new Error("drive: a restart or a client's end comes at a moment drawn from the case's seeded stream: pass `random`"); return d.random() }
   return Effect.gen(function* (): Generator<any, Observed, any> {
     const heard: Record<string, any> = {}
     const troubles: Array<string> = []
@@ -384,12 +388,12 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
       }))))
     }
     if (d.restart) {
-      yield* Effect.sleep(Math.floor(Math.random() * (d.restartWithin ?? 12)))
+      yield* Effect.sleep(Math.floor(random() * (d.restartWithin ?? 12)))
       yield* d.restart
       faults.restarted = true
     }
     if (d.clientEnd) {
-      yield* Effect.sleep(Math.floor(Math.random() * (d.restartWithin ?? 12)))
+      yield* Effect.sleep(Math.floor(random() * (d.restartWithin ?? 12)))
       yield* d.clientEnd
       faults.clientEnded = true
     }

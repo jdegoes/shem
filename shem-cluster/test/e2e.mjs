@@ -37,7 +37,8 @@ const stop = async (r, signal) => {
   if (!r.proc || r.proc.exitCode !== null) return
   r.proc.kill(signal)
   await Promise.race([r.exited, sleep(20000)])
-  if (r.proc.exitCode === null && r.proc.signalCode === null) { r.proc.kill("SIGKILL"); await r.exited }
+  // (one that did not exit is killed, and said so: a stop that hung is a failure, not a stop)
+  if (r.proc.exitCode === null && r.proc.signalCode === null) { r.forced = signal; r.proc.kill("SIGKILL"); await r.exited }
 }
 const cleanup = async () => {
   for (const r of runners) if (r.proc && r.proc.exitCode === null && r.proc.signalCode === null) r.proc.kill("SIGKILL")
@@ -222,6 +223,7 @@ try {
   for (const k of counters) await call(r2, "counter", k, "add", { by: 1 })
   await Promise.all(runners.map((r) => stop(r, "SIGTERM")))
   await check("restart-all-stopped", async () => {
+    for (const r of runners) if (r.forced) throw new Error(`${r.name} did not exit in 20 s of ${r.forced}: it was killed`)
     const codes = runners.map((r) => r.proc.exitCode ?? r.proc.signalCode)
     return `exits ${codes.join(", ")}`
   })

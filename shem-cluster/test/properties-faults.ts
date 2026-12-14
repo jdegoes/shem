@@ -30,7 +30,8 @@ let failures = 0
 const show = (v: unknown): string => inspect(v, { depth: 12, breakLength: 160, maxArrayLength: 30, maxStringLength: 200 })
 const seed = process.env.SHEM_PROPERTY_SEED ?? "shem"
 const { Cons, cons, src, Relay, relay, Echo } = makeConsistency(Schema, Actor, Call, Method, Mode, Timer, Fn)
-const functions = (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.sleep(`${Math.floor(Math.random() * 3)} millis`), id)) as Layer.Layer<never>
+/** Echo's function, its delays drawn from the run's stream `rand` (from the seed and the case: a failing case replays). */
+const functionsOf = (rand: () => number) => (Fn.implement(Echo) as any)(({ id }: { id: string }) => Effect.as(Effect.suspend(() => Effect.sleep(`${Math.floor(rand() * 3)} millis`)), id)) as Layer.Layer<never>
 const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => process.env.SHEM_FAULTS_LOUD ? body : Effect.suspend(() => {
   const saved = { log: console.log, error: console.error, warn: console.warn, info: console.info }
   const keep = () => {}
@@ -47,6 +48,7 @@ const fired = new Map<string, number>()
 
 const onCluster = (f: FCase): Effect.Effect<{ readonly o: Observed; readonly leaks: ReadonlyArray<string> }> => quiet(Effect.gen(function* (): Generator<any, { readonly o: Observed; readonly leaks: ReadonlyArray<string> }, any> {
   const r = `f${++runs}-${Date.now()}`
+  const functions = functionsOf(rng(seedOf(`${seed}:cluster-faults:run:${JSON.stringify(f)}`)))
   const storeScope = yield* Scope.make()
   const config = ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)
   const base = yield* Layer.buildWithScope(Layer.mergeAll(ShemProvider.memoryStore, MessageStorage.layerMemory, RunnerStorage.layerMemory).pipe(Layer.provide(config)) as unknown as Layer.Layer<never>, storeScope)

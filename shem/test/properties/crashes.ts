@@ -313,6 +313,8 @@ interface Run {
   /** The writes made until everything settled (the work, without the polling after it). */
   readonly writesAtSettle: number
   readonly killedAt: ReadonlyArray<number>
+  /** Whether the run without a crash, over whose writes the kills were drawn, settled (`runOf`). */
+  readonly cleanSettled?: boolean
   /** The key of the last write that landed before each kill. */
   readonly lastKeys: ReadonlyArray<string>
   readonly troubles: ReadonlyArray<string>
@@ -412,7 +414,7 @@ const runOf = (c: CCase, store: StoreName): Effect.Effect<Run> => Effect.suspend
       // (over the writes the work makes, until it settles: the polling after it makes many more, and nothing to cut)
       const total = Math.max(1, clean.writesAtSettle || clean.writes)
       const limits = c.kills.map((f) => 1 + Math.floor(f * total))
-      return yield* onStore(c, store, limits)
+      return { ...(yield* onStore(c, store, limits)), cleanSettled: clean.settled }
     }))
     memo.set(key, t)
     if (memo.size > 300) memo.delete(memo.keys().next().value!)
@@ -442,6 +444,9 @@ const heard = (c: CCase, r: Run, store: StoreName): Failure | undefined => {
   const maybe = c.progs.filter((p) => r.cut.includes(p.n))
   const want = reference(ran), extra = reference(maybe)
   const t = `${r.settled ? "" : "; it never settled"}; killed after write${r.killedAt.length > 1 ? "s" : ""} ${r.killedAt.join(" and ")} of ${r.writes} (the last landed: ${r.lastKeys.join(", ")})${r.troubles.length > 0 ? `; troubles: ${r.troubles.join("; ")}` : ""}`
+  // (a clean run that never settled drew its kills over its polling too, and a kill that never fell tested no crash)
+  if (r.cleanSettled === false) return fail(`${store}: the run without a crash never settled in 4 s, so its kills could not be drawn over its work${t}`)
+  if (c.kills.length > 0 && r.killedAt.length === 0) return fail(`${store}: the kill never fell: ${c.kills.length} planned, none came before the run settled${t}`)
   const s = agrees(r.endLog, want.endLog, extra.endLog)
   if (s !== undefined) return fail(`${store}: A's ended heard ${show(r.endLog)}, the interpreter says ${show(want.endLog)}${maybe.length > 0 ? ` (and maybe ${show(extra.endLog)})` : ""}: ${s}${t}`)
   const k = agrees(r.sink, want.sink, extra.sink)

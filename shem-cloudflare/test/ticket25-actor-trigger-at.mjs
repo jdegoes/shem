@@ -119,6 +119,7 @@ try {
         }
         // (the one triggered now has run before the checks below count runs)
         for (let i = 0; i < 100 && (await ranOf(mf, 99)).length === 0; i++) await sleep(20)
+        assert.ok((await ranOf(mf, 99)).length > 0, "the respond-async call without Trigger-At did not run in 2 s")
         assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: 2 }), { prefer: "respond-async", "trigger-at": "1" })).status, 400)
         assert.equal((await post(mf, path("a", "ticks"), "", { prefer: "respond-async", "trigger-at": new Date(at).toISOString() })).status, 400)
         assert.equal((await post(mf, path("a", "note"), JSON.stringify({ n: "x" }), { prefer: "respond-async", "trigger-at": new Date(at).toISOString() })).status, 400)

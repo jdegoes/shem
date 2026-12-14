@@ -471,7 +471,8 @@ const runOnce = (c) => {
     const clean = await onWorker(c, null)
     // (over the writes the work makes, until it settles: the polling after it makes many more, and nothing to cut)
     // (a case cutting only an object running a function call: at the first such put after one of the first few writes)
-    return onWorker(c, 1 + Math.floor(c.cut * (c.inFlight ? 4 : Math.max(1, clean.settledAt || clean.writes))))
+    // (a clean run that never settled fails the case: its cut point, drawn over its writes, could fall after the work)
+    return { ...(await onWorker(c, 1 + Math.floor(c.cut * (c.inFlight ? 4 : Math.max(1, clean.settledAt || clean.writes))))), cleanSettled: clean.settled }
   })())
   return memo.get(key)
 }
@@ -487,6 +488,7 @@ const check = async (c) => {
   const want = reference(required), maybe = reference(optional)
   const t = `${r.settled ? "" : "; it never settled"}; ${r.cuts.length > 0 ? `cut at write ${r.cuts.map((x) => `${x.at} (${x.op} ${x.key} on ${x.name}${x.calls > 0 ? `, ${x.calls} function call(s) in flight` : ""})`).join(", ")}` : "no cut"} of ${r.writes}; answered: ${JSON.stringify(r.answered)}`
   const s = agrees(r.endLog, want.endLog, maybe.endLog)
+  if (!r.cleanSettled) return { reason: `Cloudflare: the run without a cut never settled in 8 s, so its cut point could not be drawn over its work${t}` }
   if (s !== undefined) return { reason: `Cloudflare: A's ended heard ${JSON.stringify(r.endLog)}, the interpreter says ${JSON.stringify(want.endLog)}${optional.length > 0 ? ` (and maybe ${JSON.stringify(maybe.endLog)})` : ""}: ${s}${t}` }
   const k = agrees(r.sink, want.sink, maybe.sink)
   if (k !== undefined) return { reason: `Cloudflare: the Sink heard ${JSON.stringify(r.sink)}, the interpreter says ${JSON.stringify(want.sink)}${optional.length > 0 ? ` (and maybe ${JSON.stringify(maybe.sink)})` : ""}: ${k}${t}` }

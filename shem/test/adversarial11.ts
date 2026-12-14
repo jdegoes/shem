@@ -80,6 +80,7 @@ const adv112 = check("ADV11-2 ClaudeAgent: prompts while a fresh harness's first
     const h = yield* Actor.create(Harness.Harness)({ instructions: "x", workspace: null })
     const first = yield* Effect.forkChild(Ch.runDrain(h.prompt({ text: "Wait." })))
     for (let i = 0; i < 200 && calls2.length === 0; i++) yield* Effect.sleep(2)
+    assert.equal(calls2.length, 1, "the control: the first prompt's model call had not started in 400 ms")
     yield* Ch.runDrain(h.prompt({ text: "Second." }))     // while the first runs
     yield* Ch.runDrain(h.prompt({ text: "Third." }))      // the first still runs
     release2()

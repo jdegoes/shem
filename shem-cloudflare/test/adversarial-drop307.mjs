@@ -87,7 +87,8 @@ export class ShemActor extends hosted.ShemActor {
       // (sent to a request: its callee's end leaves another object, so this one waits for it, then sends the element)
       if (h.direction === "send to a request") {
         for (let t = 0; t < 5000 && !h.endSeen; t += 10) await sleep(10)
-        h.released = true
+        // (released after the end only if the end came: one let go without it is the control's failure)
+        h.released = h.endSeen
         await this.evict(to)
         return super.send(to, wire, seq)
       }
@@ -185,6 +186,7 @@ try {
     }
     await sleep(200)
     const state = JSON.parse((await post("/__state")).text)
+    if (state.hold.held && !state.hold.released && state.hold.direction === "send to a request" && !state.hold.endSeen) wrong.push("the control: the request's end was not seen in 5 s, so the held element was let go without it")
     if (!state.hold.held || !state.hold.released) wrong.push(`the control: the last element was not held and sent after the end (${JSON.stringify(state.hold)})`)
     if (evict && !state.hold.evicted) wrong.push("the control: the receiver was not evicted")
     if (row.direction === "send to a request" && JSON.stringify(state.received) !== "[1]") wrong.push(`the request's received handler ran for ${JSON.stringify(state.received)}, not [1]`)

@@ -210,6 +210,7 @@ if (mode === "move-long") {
 // completed its promise (one per promise, its id the promise's hash) is deleted afterwards
 const checkLong = () => check("old-router-end-after-move", async () => {
   for (const deadline = Date.now() + LONG + 240000; !existsSync(longAnswer) && Date.now() < deadline;) await sleep(2000)
+  assert.ok(existsSync(longAnswer), `the old router's long call never answered in ${(LONG + 240000) / 1000} s`)
   const long = JSON.parse(readFileSync(longAnswer, "utf8"))
   const seen = existsSync(longSeen) ? JSON.parse(readFileSync(longSeen, "utf8")) : undefined
   assert.ok(seen?.found === true, `the old router's call was never seen in its actor's agent before the switch forward: ${JSON.stringify(seen)}`)

@@ -483,10 +483,12 @@ const withRestartPoint = <X>(point: RestartPoint | undefined, sender: string, re
     if (Exit.isSuccess(x) && done(x.value)) break
     yield* Effect.sleep(5)
   }
+  // (a dead runner's close never finishes, its storage frozen: given up after a while on purpose, as a process that
+  // died never stops; a stopped one's close is awaited in full, `stopping`)
   const closeOld = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.ignore(Effect.timeout(Fiber.await(f), "3 seconds")))
   const recover = (recovery: boolean) => Effect.gen(function* () {
     died++
-    if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
+    if (stopping) { const o = yield* Effect.timeoutOption(Fiber.await(stopping), "5 seconds"); if (o._tag === "None") return yield* Effect.die(new Error("the stopped runner did not finish closing in 5 s: the next runner would overlap it")) }
     stopping = undefined
     yield* closeOld(scope)
     scope = yield* Scope.make()
@@ -501,7 +503,9 @@ const withRestartPoint = <X>(point: RestartPoint | undefined, sender: string, re
     const again = yield* recover(point === "during recovery" || point === "stopped mid-wake")
     if (point === "during recovery" || point === "stopped mid-wake") {
       for (let t = 0; t < 1500 && !again.dead; t += 5) yield* Effect.sleep(5)
-      if (again.dead) yield* recover(false)
+      // (a fault planned and never come: the case did not test the point it names)
+      if (!again.dead) return yield* Effect.die(new Error(`the fault never came: the recovering runner never died ${point} in 1.5 s`))
+      yield* recover(false)
     }
   }
   const safeRead = Effect.map(Effect.exit(Effect.timeout(read(inCtx), "3 seconds")), (e) => Exit.isSuccess(e) ? e.value : undefined)
@@ -622,7 +626,8 @@ const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefine
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(ackNote).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.succeedContext(base as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
-  const closeOld = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.ignore(Effect.timeout(Fiber.await(f), "5 seconds")))
+  const closeOld = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.flatMap(Effect.timeoutOption(Fiber.await(f), "5 seconds"),
+    (o) => o._tag === "None" ? Effect.die(new Error("a runner's scope did not finish closing in 5 s: the next runner would overlap it")) : Effect.void))
   const rid = `ack${++runCount}-${Date.now()}`
   let scope = yield* Scope.make()
   const first = scope
@@ -641,7 +646,7 @@ const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefine
           : c.op === "triggerAt now" ? n.note.triggerAt(new Date(Date.now() - 10), { n: 3 })
             : Effect.asVoid(n.note.submit({ n: 3 })) })
   const acked = yield* Effect.exit(Effect.timeout(inCtx(op), "6 seconds"))
-  if (stopping) yield* Effect.ignore(Effect.timeout(Fiber.await(stopping), "5 seconds"))
+  if (stopping) { const o = yield* Effect.timeoutOption(Fiber.await(stopping), "5 seconds"); if (o._tag === "None") return yield* Effect.die(new Error("the stopped runner did not finish closing in 5 s: the next runner would overlap it")) }
   yield* closeOld(scope)
   scope = yield* Scope.make()
   ctx = yield* build(scope)
@@ -663,7 +668,7 @@ const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefine
   if (want === 3 && held !== 3) return { why: `the operation answered, and the actor holds ${held}, not 3 (applied once)` }
   if (want === undefined && held > 3) return { why: `the operation did not answer (${String(Exit.isFailure(acked) ? acked.cause : "").split("\n")[0]}), and the actor holds ${held}: applied more than once` }
   return undefined
-}) as Effect.Effect<{ readonly why: string } | undefined>)
+}).pipe(Effect.catchCause((cause) => Effect.succeed({ why: `the run failed: ${String(cause).split("\n")[0]}` }))) as Effect.Effect<{ readonly why: string } | undefined>)
 type ActorIdOf = { readonly r: string } | ReturnType<typeof Actor.idOf<typeof AckNote>>
 const showAck = (c: AckCase) => `Effect Cluster: ${c.op}, ${c.fault}\n    as JSON: ${JSON.stringify(c)}`
 
