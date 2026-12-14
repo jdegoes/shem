@@ -1,0 +1,237 @@
+// A caller is let go by one rule with one number on Golem, as on every provider (shem/internal/bounds.ts): at once
+// where Golem tells (it ends the router of a client gone, or the caller is done with its call), otherwise once its
+// lease, renewed by each poll or touch of its call's inbox, has gone unrenewed for 10 s (`CALLER_LEASE`): then its
+// call is fenced, a running one interrupted (its caller, if it comes back, hears interruption), an ended one kept
+// 15 minutes (`END_KEPT`) for a caller that was only stalled. A caller stalled for less keeps its call.
+//
+// - LS-1: over HTTP, a router that stalls 12 s (polling and touching nothing once a poll has given it elements: the traced-only
+//   `x-shem-test-stall`)
+//   while its call runs has the call fenced 10 s after its last poll, and after the stall hears interruption;
+// - LS-2: one that stalls 5 s keeps its call: it is never fenced, and the call goes on;
+// - LS-3: one that stalls 12 s after its call has ended (its last elements and its end unread) has the call fenced
+//   and kept 15 minutes, and after the stall reads every element and the end;
+// - LS-4: a caller in a function's worker (`hbreader`) that vanishes (Golem interrupts its agent: nothing runs, no
+//   finalizer, nothing tells) has its call fenced 10 s after its last poll, and the actor's turn that waited on it
+//   for room goes on;
+// - LS-5: one whose agent is interrupted 5 s, then resumed, keeps its call: the turn that waited is applied once it
+//   reads.
+//
+// Before, Golem let a caller go only once Golem had ended its router (a router it still ran was never taken for
+// gone, however long it went without polling), and a caller in a worker was never watched: LS-1 and LS-4 failed
+// (nothing fenced within the bound), and LS-3 (no end kept: nothing fenced).
+//
+// Handshakes, not times: the call's inbox says when its caller last polled and when the call was fenced (`held`), and
+// the times checked are between those two, as Golem's agents saw them; the actor says it keeps a wire waiting
+// (`waiting`); a tally says a turn was applied.
+//   node scripts/leases.mjs <run> [<check>,...]   (HB_TRACE=1: each step said)
+// Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
+import { execFile } from "node:child_process"
+import { request as httpRequest } from "node:http"
+import { Effect, Exit, Layer, Queue, Schema } from "effect"
+import * as Ch from "effect/Channel"
+import { Actor, Fn, Http, ShemProvider } from "shem"
+import { CALLER_LEASE, END_KEPT } from "shem/provider"
+
+const run = Number(process.argv[2]) * 10 + 5
+const http = (process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")
+const base = `${http}/shem`
+const HbTally = Actor.define("hbtally", { make: { name: Schema.String }, methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
+const HbTap = Actor.define("hbtap", { make: { run: Schema.Number }, methods: {
+  pour: { argument: { name: Schema.String, first: Schema.Number, size: Schema.Number }, receives: Schema.Struct({ count: Schema.Number, size: Schema.Number }), emits: Schema.String, result: Schema.Number },
+  ping: { result: Schema.String } } })
+const HbReader = Fn.define("hbreader", { receives: Schema.String, emits: Schema.String, result: Schema.Number })
+const HbNote = Actor.define("hbnote", { make: { name: Schema.String }, methods: { set: { argument: { text: Schema.String } }, get: { result: Schema.String } } })
+const env = ShemProvider.remote({ actors: [HbTally, HbTap, HbNote], functions: [HbReader] }).pipe(Layer.provideMerge(Http.provider(base)))
+/** How much later than the lease a fence may come: a single call's inbox looks every 1.5 s, a pool inbox's watch
+ *  sweeps every 0.5 s, each Golem invocation a little late. */
+const SLACK = 2_500
+
+let failed = false
+const only = process.argv[3]?.split(",")
+const check = async (name, body) => {
+  if (only !== undefined && !only.some((o) => name.startsWith(`${o} `))) return
+  const exit = await Effect.runPromiseExit(Effect.timeout(Effect.provide(body, env), "180 seconds"))
+  if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
+  else { failed = true; console.log(`not ok - ${name}: ${String(exit.cause).split("\n").slice(0, 6).join(" ")}`) }
+}
+const assert = (ok, why) => ok ? Effect.void : Effect.die(new Error(why))
+const step = (what) => process.env.HB_TRACE ? Effect.sync(() => console.log(`# ${new Date().toISOString()} ${what}`)) : Effect.void
+const sleep = (ms) => Effect.promise(() => new Promise((r) => setTimeout(r, ms)))
+/** A Golem CLI command, its output. */
+const golem = (...args) => Effect.callback((resume) => {
+  execFile("golem", args, { encoding: "utf8", maxBuffer: 1 << 24 }, (e, out, err) => {
+    resume(e ? Effect.die(new Error(`golem ${args.join(" ")}: ${String(err || e).replace(/\s+/g, " ").slice(-400)}`)) : Effect.succeed(out))
+  })
+})
+/** A method of a Shem agent, through Golem's CLI, its result as JSON. */
+const invoke = (agent, ...args) => Effect.map(golem("agent", "invoke", "-L", "--format", "json", agent, ...args), (out) => {
+  const line = out.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
+  if (line === undefined) throw new Error(`${agent} ${args.join(" ")}: ${out.slice(-400)}`)
+  return JSON.parse(JSON.parse(line).resultJson.value.value)
+})
+const tap = `ShemHbtap(${JSON.stringify(`arg:${JSON.stringify({ run })}`)})`
+const waiting = invoke(tap, "waiting")
+const total = (name) => Actor.client(HbTally)({ name }).total()
+const named = (what) => `${what}-${run}`
+const applied = (name, n) => Effect.gen(function* () {
+  yield* step(`applied ${name} ${n}`)
+  for (;;) { const t = yield* total(name); if (t === n) return; yield* assert(t < n, `${t} answered, past ${n}`) }
+})
+/** What a call's inbox says of it (`held`): when its caller last polled, and, once fenced, until when it is kept. */
+const heldOf = (inbox, call) => invoke(`ShemInbox(${JSON.stringify(inbox)})`, "held", JSON.stringify(call))
+/** Looks at a call's inbox until the call is fenced (or `until` passes, or the call is gone): its `held` then. */
+const fencedBy = (inbox, call, until) => Effect.gen(function* () {
+  for (;;) {
+    const h = yield* heldOf(inbox, call)
+    yield* step(`held ${JSON.stringify(h)}`)
+    if (h === null || h.keptUntil !== undefined || Date.now() > until) return h
+  }
+})
+/** The fence came `CALLER_LEASE` after the caller's last poll before it, give or take the watch's pace. */
+const fencedInTime = (h) => Effect.gen(function* () {
+  yield* assert(h !== null && h.keptUntil !== undefined, `not fenced: ${JSON.stringify(h)}`)
+  // (judged by its caller's last poll before the fence: one in flight then may land after it)
+  const after = h.keptUntil - END_KEPT - h.polledBefore
+  yield* step(`fenced ${after} ms after the last poll`)
+  yield* assert(after >= CALLER_LEASE && after <= CALLER_LEASE + SLACK, `fenced ${after} ms after its caller's last poll, not ${CALLER_LEASE} to ${CALLER_LEASE + SLACK}`)
+})
+/** A router's call and its inbox (a pool inbox, or its own), from the trace the router sends with its answer. */
+const traced = (headers) => {
+  const steps = JSON.parse(headers["x-shem-trace"] ?? "[]")
+  for (const [s] of steps) {
+    const m = /invoke: sent \((\S+) in (pool-2-\d+)\)/.exec(s)
+    if (m) return { call: m[1], inbox: m[2] }
+    // (a call that receives has an inbox of its own, its handle)
+    const own = /invoke: sent \((\S+), its own inbox\)/.exec(s)
+    if (own) return { call: "", inbox: own[1] }
+  }
+  throw new Error(`no call in the trace: ${headers["x-shem-trace"]}`)
+}
+
+/** `hbtap.pour` over HTTP, its router stalling `stall` ms: the request's body stays open for elements to send; each
+ *  answer line is kept as it comes. */
+const pour = (name, stall) => Effect.gen(function* () {
+  const u = new URL(`${base}/hbtap/${encodeURIComponent(`arg:${JSON.stringify({ run })}`)}/pour`)
+  const req = httpRequest({ host: u.hostname, port: Number(u.port || 80), method: "POST", path: u.pathname, headers: { "content-type": "application/x-ndjson", "x-shem-test-stall": String(stall) } })
+  yield* Effect.addFinalizer(() => Effect.sync(() => { req.destroy() }))
+  const lines = []
+  let buffered = "", response
+  const answered = new Promise((resolve, reject) => {
+    req.on("response", (r) => {
+      response = r
+      r.setEncoding("utf8")
+      r.on("data", (d) => { buffered += d; let nl; while ((nl = buffered.indexOf("\n")) >= 0) { lines.push(JSON.parse(buffered.slice(0, nl))); buffered = buffered.slice(nl + 1) } })
+      resolve(r)
+    })
+    req.on("error", reject)
+  })
+  req.write(JSON.stringify({ argument: { name, first: 1, size: 10 } }) + "\n")
+  yield* Effect.promise(() => answered)
+  /** The answer's lines once there are `n` (or `ms` has passed). */
+  const lineCount = (n, ms) => Effect.gen(function* () {
+    const until = Date.now() + ms
+    while (lines.length < n && Date.now() < until) yield* sleep(50)
+    return lines.length >= n
+  })
+  return { req, lines, lineCount, ...traced(response.headers) }
+})
+
+await check("LS-1 a router that stalls 12 s while its call runs has the call fenced 10 s after its last poll, then hears interruption", Effect.scoped(Effect.gen(function* () {
+  const p = yield* pour(named("stall12"), 12_000)
+  yield* assert(yield* p.lineCount(1, 30_000), "no first element")
+  const h = yield* fencedBy(p.inbox, p.call, Date.now() + 30_000)
+  yield* fencedInTime(h)
+  yield* assert(h.interrupted === true, `a running call fenced is interrupted: ${JSON.stringify(h)}`)
+  // (after its stall, the router hears interruption)
+  yield* assert(yield* p.lineCount(2, 20_000), `nothing after the stall: ${JSON.stringify(p.lines)}`)
+  yield* assert(JSON.stringify(p.lines[1]) === JSON.stringify({ interrupted: true }), `after the stall: ${JSON.stringify(p.lines[1])}`)
+})))
+await check("LS-2 a router that stalls 5 s keeps its call", Effect.scoped(Effect.gen(function* () {
+  const p = yield* pour(named("stall5"), 5_000)
+  yield* assert(yield* p.lineCount(1, 30_000), "no first element")
+  const first = yield* heldOf(p.inbox, p.call)
+  // (looked at until the router polls again after its stall: never fenced meanwhile)
+  for (;;) {
+    const h = yield* heldOf(p.inbox, p.call)
+    yield* step(`held ${JSON.stringify(h)}`)
+    yield* assert(h !== null && h.keptUntil === undefined, `fenced while stalled 5 s: ${JSON.stringify(h)}`)
+    if (h.lastPoll >= first.lastPoll + 4_500) break
+  }
+  p.req.write(JSON.stringify({ element: { count: 1, size: 10 } }) + "\n")
+  yield* assert(yield* p.lineCount(2, 30_000), `the call did not go on: ${JSON.stringify(p.lines)}`)
+  yield* assert(typeof p.lines[1].element === "string", `the call went on: ${JSON.stringify(p.lines[1])}`)
+})))
+await check("LS-3 a router that stalls 12 s after its call ended has the call fenced and kept 15 minutes, then reads all of it", Effect.scoped(Effect.gen(function* () {
+  const N = 3, SIZE = 600_000
+  const abort = new AbortController()
+  yield* Effect.addFinalizer(() => Effect.sync(() => abort.abort()))
+  const r = yield* Effect.promise(() => fetch(`${base}/hbtap/${encodeURIComponent(`arg:${JSON.stringify({ run })}`)}/burst`, {
+    method: "POST", body: JSON.stringify({ n: N, size: SIZE }), headers: { accept: "application/x-ndjson", "x-shem-test-stall": "12000" }, signal: abort.signal }))
+  yield* assert(r.status === 200, `answered ${r.status}`)
+  const { call, inbox } = traced(Object.fromEntries(r.headers))
+  const text = Effect.promise(() => r.text())
+  const h = yield* fencedBy(inbox, call, Date.now() + 25_000)
+  yield* fencedInTime(h)
+  yield* assert(h.interrupted === false && h.ended === true, `an ended call fenced keeps its end: ${JSON.stringify(h)}`)
+  const lines = (yield* text).trim().split("\n").map((l) => JSON.parse(l))
+  const elements = lines.filter((o) => "element" in o).map((o) => o.element)
+  yield* assert(elements.length === N && elements.every((e, i) => e.length === SIZE && e.startsWith(`${i}:`)), `${elements.length} elements of ${N}`)
+  yield* assert(JSON.stringify(lines.at(-1)) === JSON.stringify({ result: N }), `the end: ${JSON.stringify(lines.at(-1))}`)
+})))
+
+/** `hbreader` opened in `scope`: each command sent, and its answer read. */
+const reader = (scope) => Effect.gen(function* () {
+  const q = yield* Queue.unbounded()
+  const pull = yield* Ch.toTransform(Fn.client(HbReader)())(Queue.take(q), scope)
+  const cmd = (c) => Effect.andThen(step(JSON.stringify(c)), Effect.andThen(Queue.offer(q, JSON.stringify(c)), pull))
+  return {
+    whoami: (name) => cmd({ op: "whoami", name }),
+    open: (name, first, size) => cmd({ op: "open", run, name, first, size }),
+    read: (n = 1) => cmd({ op: "read", n }),
+    send: (count, size) => cmd({ op: "send", count, size })
+  }
+})
+/** `hbreader` holding 10,000 of a pour unread, the turn after them waiting on it for room: its worker, and the call. */
+const waitingOnWorker = (name) => Effect.gen(function* () {
+  const s = yield* reader(yield* Effect.scope)
+  yield* s.whoami(name)
+  const worker = yield* Actor.client(HbNote)({ name }).get()
+  yield* s.open(name, 10_001, 1)
+  yield* s.read()
+  yield* applied(name, 10_001)
+  yield* s.send(1, 1)
+  let w
+  for (;;) { w = yield* waiting; if (w.parked > 0) break }
+  yield* assert(w.calls.length === 1, `one call waited on: ${JSON.stringify(w)}`)
+  return { s, worker, call: w.calls[0] }
+})
+await check("LS-4 a caller in a worker that vanishes has its call fenced 10 s after its last poll, and the turn that waited on it goes on", Effect.scoped(Effect.gen(function* () {
+  const name = named("vanish")
+  const { worker, call } = yield* waitingOnWorker(name)
+  yield* step(`interrupting ${worker}`)
+  yield* golem("agent", "interrupt", "-L", worker)
+  yield* Effect.addFinalizer(() => Effect.ignore(golem("agent", "resume", "-L", worker)))
+  const h = yield* fencedBy(call, "", Date.now() + 25_000)
+  yield* fencedInTime(h)
+  yield* assert(h.interrupted === true, `a running call fenced is interrupted: ${JSON.stringify(h)}`)
+  for (;;) { if ((yield* waiting).parked === 0) break }
+  yield* assert((yield* total(name)) === 10_001, "the wire that waited is not applied to the fenced call")
+})))
+await check("LS-5 a caller in a worker stalled 5 s (its agent interrupted, then resumed) keeps its call", Effect.scoped(Effect.gen(function* () {
+  const name = named("pause")
+  const { s, worker, call } = yield* waitingOnWorker(name)
+  const before = yield* heldOf(call, "")
+  yield* golem("agent", "interrupt", "-L", worker)
+  yield* sleep(5_000)
+  yield* golem("agent", "resume", "-L", worker)
+  // (looked at until the caller polls again: never fenced meanwhile)
+  for (;;) {
+    const h = yield* heldOf(call, "")
+    yield* step(`held ${JSON.stringify(h)}`)
+    yield* assert(h !== null && h.keptUntil === undefined, `fenced while stalled 5 s: ${JSON.stringify(h)}`)
+    if (h.lastPoll > before.lastPoll + 4_500) break
+  }
+  yield* s.read()
+  yield* applied(name, 10_002)
+})))
+process.exit(failed ? 1 : 0)

@@ -3,14 +3,15 @@
 // last line, checking that every element arrived once, in order, and the end came. Each shape is measured `TP_RUNS` times (3);
 // the median is printed as a JSON line `{ shape, n, size, ms, charsPerSecond, runs }`.
 //
-// Golem itself sets the pace: Golem 1.6.1 carries a response body as one stream event per byte through its executor
-// and keeps every byte in the agent's durable stream (packed into items of up to 1 MiB) before the gateway sends it,
-// which comes to about 3.7 microseconds a byte, about 260,000 characters a second, whatever the router's piece size
-// (128 KiB and 1 MiB measured the same) and whether or not the client reads. Many small elements add the inbox's polls
-// and an item per element. `min` is the bound the check keeps, under what was measured on an idle machine (large:
-// 252,000 to 264,000 characters a second; small: 58,000 to 60,000), so a regression in the router (a stall per element
-// or per poll) fails it while a loaded machine does not. Before the bound (main at 77d05e2, a throwaway server on the
-// same machine): large 265,000 (each run within 2% of the bound's), small 4,300: a turn's elements then went to the
+// Golem itself sets the pace: Golem carries a response body as one stream event per byte through its executor (read in
+// 1.6.1's source) and keeps every byte in the agent's durable stream (packed into items of up to 1 MiB) before the
+// gateway sends it, which comes to about 4.5 microseconds a byte on Golem 1.6.4, about 220,000 characters a second
+// (3.7 and 260,000 on 1.6.1), whatever the router's piece size (128 KiB and 1 MiB measured the same on 1.6.1) and
+// whether or not the client reads. Many small elements add the inbox's polls and an item per element. `min` is the
+// bound the check keeps, under what was measured on an idle machine (1.6.4: large 220,855 characters a second, small
+// 55,588; 1.6.1: large 252,000 to 264,000, small 58,000 to 60,000), so a regression in the router (a stall per element
+// or per poll) fails it while a loaded machine does not. Before the bound (main at 77d05e2, a throwaway 1.6.1 server on
+// the same machine): large 265,000 (each run within 2% of the bound's), small 4,300: a turn's elements then went to the
 // inbox one trigger each, about 11.5 ms an element.
 //   node scripts/throughput.mjs <run> [check]   (TP_SHAPES=large,small picks shapes; TP_RUNS=n)
 // With `check` (test.sh), prints `ok - throughput ...` if every shape's median reaches its `min`, else `not ok - ...`.

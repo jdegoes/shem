@@ -19,11 +19,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+import { dispatch, newPoll, pollWith } from "./long-poll.mjs"
 
 const source = `
 import { Schema } from "effect"
 import { Actor, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
+import { withLongPoll } from "../test/long-poll-worker.mjs"
 // (\`pour\`: \`first\` elements of \`size\` characters at its start, then \`count\` more of \`size\` for each it receives)
 const Tap = Actor.define("lstap", { make: { name: Schema.String }, methods: {
   pour: { argument: { first: Schema.Number, size: Schema.Number }, receives: Schema.Struct({ count: Schema.Number, size: Schema.Number }), emits: Schema.String, result: Schema.Number } } })
@@ -59,7 +61,8 @@ export class ShemActor extends hosted.ShemActor {
 }
 const objectOf = (name) => { const id = Actor.idFor(Tap)({ name }); return { name: id.actor + "/" + id.key, key: id.key } }
 const to = (env, name, path, body = "{}") => env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem" + path, { method: "POST", body })
-export default {
+// (its looks at an object answered as they change: \`/__poll\`, test/long-poll.mjs)
+export default withLongPoll({
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     const [, route, arg] = url.pathname.split("/").map(decodeURIComponent)
@@ -71,7 +74,7 @@ export default {
     if (route === "blockrenew") { flags.blockRenew = arg === "1"; return new Response("ok") }
     return hosted.worker.fetch(request, env, ctx)
   }
-}
+})
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-ls-"))
 const out = join(dir, "worker.mjs")
@@ -105,17 +108,17 @@ const check = async (name, f) => {
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 30).join("\n  ")}`) }
   finally { closeOpened() }
 }
-const get = async (path) => (await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body: "{}", signal: AbortSignal.timeout(60_000) })).text()
+const get = async (path) => (await dispatch(mf, `http://shem${path}`, { method: "POST", body: "{}", signal: AbortSignal.timeout(60_000) })).text()
 const keys = async (name) => JSON.parse(await get(`/keys/${encodeURIComponent(name)}`))
 const under = (kept, prefix) => Object.keys(kept).filter((k) => k.startsWith(prefix))
-/** Poll the object until `ok` holds of what it keeps (within `ms`). */
+/** Wait until `ok` holds of what the object keeps (each look a long poll, answered as that changes; within `ms`). */
 const until = async (name, ok, what, ms = 30_000) => {
   const deadline = Date.now() + ms
+  const heard = newPoll()
   for (;;) {
-    const kept = await keys(name)
+    const kept = await pollWith(heard, () => keys(name))
     if (ok(kept)) return kept
     if (Date.now() > deadline) throw new Error(`${what}: never (keeps ${JSON.stringify(Object.keys(kept))})`)
-    await new Promise((r) => setTimeout(r, 50))   // (a poll of the object's state, not a wait for it to happen)
   }
 }
 /** A pour over the Worker's HTTP route: its body sends elements as told, its answer read a line at a time. */
@@ -151,10 +154,10 @@ const renewed = async (name) => {
   const kept = await until(name, (k) => under(k, "clease:").length === 1, "the call's lease kept")
   const lease = JSON.parse(JSON.stringify(kept[under(kept, "clease:")[0]]))
   const deadline = Date.now() + 30_000
+  const heard = newPoll()
   for (;;) {
-    if (typeof JSON.parse(await get(`/lease/${encodeURIComponent(lease)}`)) === "number") return lease
+    if (typeof JSON.parse(await pollWith(heard, () => get(`/lease/${encodeURIComponent(lease)}`))) === "number") return lease
     if (Date.now() > deadline) throw new Error("the lease was never renewed")
-    await new Promise((r) => setTimeout(r, 50))
   }
 }
 
@@ -196,7 +199,7 @@ try {
     // two until their acknowledgement comes)
     await until(name, (k) => under(k, "cout:").some((c) => c.endsWith(":000000000000003")), "the elements answered while it was cut off, kept for it")
     // (past the lease's 10 s, still cut off: its lease, renewed, keeps its call)
-    for (;;) { if (Date.now() - cut > 11_000) break; await keys(name); await new Promise((r) => setTimeout(r, 200)) }
+    for (const heard = newPoll(); Date.now() - cut <= 11_000;) await pollWith(heard, () => keys(name))
     assert.equal(under(await keys(name), "clease:").length, 1, "the call kept")
     assert.deepEqual([await p.line(), await p.line()], [{ element: "xx" }, { element: "xx" }])
     p.send(1, 3)

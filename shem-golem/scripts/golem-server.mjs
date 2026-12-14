@@ -15,6 +15,7 @@
 //   SHEM_GOLEM_HTTP          http://shem.localhost:<its HTTP port>, the HTTP API's base
 //   SHEM_GOLEM_DATA          the server's data directory (scripts/run-agents.mjs reads agents' names there)
 //   SHEM_GOLEM_SERVER_LOG    the server's log
+//   SHEM_GOLEM_PROGRESS      a file scripts/progress.mjs appends each check's progress to
 //
 // --deploy first refreshes the Shem copy, builds and deploys this app (scripts/deploy.mjs); --ordering makes and deploys
 // the ordering copy in the run's directory (scripts/ordering-copy.mjs) and sets SHEM_GOLEM_ORDERING_APP to its golem.yaml.
@@ -23,7 +24,13 @@
 // command's process group is stopped (SIGTERM, then SIGKILL after STOP_BOUND), then the server's (SIGTERM, then
 // SIGKILL after SERVER_STOP_BOUND), and only once the server has exited is its directory deleted. The exit code is the command's, or 1 if the server could not be
 // started, the deploy failed, or anything was left behind (the server still listening, its directory still there).
-// SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first. SIGKILL of this script cannot be handled:
+// SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first.
+//
+// A hang fails instead of sitting silent: if the command prints no progress line (`ok`, `not ok` or `#`) and no check it
+// runs under scripts/progress.mjs records one for --progress=<minutes> (default `PROGRESS_MINUTES`), this says so,
+// names the check running (or that none was, between checks), prints the command's last lines and the server's last
+// log lines, and tears down as above with exit code 1. At the end it says the longest silence of the command and of
+// each check, the measure the deadlines are set from (a few times the longest normal silence). SIGKILL of this script cannot be handled:
 // then the server (its own process group) and its directory are left, and the next run says so (`stale`).
 import { spawn, execFileSync } from "node:child_process"
 import { copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -34,9 +41,19 @@ const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const ROOT = "/private/tmp"
 const PREFIX = "shem-golem-server-"
 /** How long the server may take to start (measured: 7 s to 9 s on a fresh data directory, building its databases), the
- *  command to stop after SIGTERM before SIGKILL, and the server: after a test run Golem stops each running agent
- *  first, and took over 30 s (2026-12-13); its data is thrown away, so nothing is lost when it is killed instead. */
+ *  command to stop after SIGTERM before SIGKILL, and the server. Golem 1.6.1 stops its services within milliseconds of
+ *  SIGTERM (its log's last line is the executor's `ShardService.clear_assignment`), then spends seconds dropping its
+ *  tokio runtime: a blocking thread drops the component cache, and each compiled component's code memory unregisters
+ *  its unwind frames one by one through macOS's libunwind (`__deregister_frame`, slower the more code is loaded). After
+ *  a full test run that took 25.8 s (2026-12-14, the process sampled 5 s after SIGTERM: README, Test). Golem 1.6.4
+ *  still does not stop within 5 s after a full run (seen in every run on it, 2026-12-14; not sampled again).
+ *  Nothing is left to save by then, and the data is thrown away, so the server is killed after 5 s instead: a SIGKILL
+ *  is said, not a failure; what is a failure is anything left (a process of its group, its port, its directory). */
 const START_BOUND = 120_000, STOP_BOUND = 30_000, SERVER_STOP_BOUND = 5_000
+/** The command's progress deadline: about three times its longest silence between progress lines in passing runs
+ *  (test.sh: 141 s, 2026-12-14; each check under its own deadline, so this one catches what runs between checks, Golem
+ *  CLI calls and deploys among them; a properties suite sets its own, --progress). */
+const PROGRESS_MINUTES = 8
 const say = (s) => console.log(`# golem-server: ${s}`)
 
 const argv = process.argv.slice(2)
@@ -58,21 +75,49 @@ for (const name of readdirSync(ROOT)) {
 const fragment = join(D, "golem-server-ports.yaml")
 if (existsSync(fragment)) { say(`not ok: ${fragment} is there: another run is using this app (or one was killed); not started`); process.exit(1) }
 const dir = mkdtempSync(join(ROOT, PREFIX))
-const data = join(dir, "data"), portsFile = join(dir, "ports.json"), log = join(dir, "server.log")
+const data = join(dir, "data"), portsFile = join(dir, "ports.json"), log = join(dir, "server.log"), progress = join(dir, "progress.log")
 let server, child, signalled, leftBehind = false
 const exited = (p) => new Promise((done) => { if (p.exitCode !== null || p.signalCode !== null) done(); else p.once("exit", () => done()) })
 /** Stops a process group: SIGTERM, then SIGKILL after `bound`; resolves once its leader has exited. */
 const stop = async (p, what, bound) => {
-  if (p === undefined || p.exitCode !== null || p.signalCode !== null) return
-  try { process.kill(-p.pid, "SIGTERM") } catch {}
-  const timer = new Promise((done) => setTimeout(() => done("bound"), bound).unref())
-  if (await Promise.race([exited(p), timer]) === "bound") {
-    say(`${what} had not stopped ${bound} ms after SIGTERM: SIGKILL`)
+  if (p === undefined) return
+  if (p.exitCode === null && p.signalCode === null) {
+    try { process.kill(-p.pid, "SIGTERM") } catch {}
+    const timer = new Promise((done) => setTimeout(() => done("bound"), bound).unref())
+    if (await Promise.race([exited(p), timer]) === "bound") {
+      say(`${what} had not stopped ${bound} ms after SIGTERM: SIGKILL`)
+      try { process.kill(-p.pid, "SIGKILL") } catch {}
+      await exited(p)
+    }
+  }
+  // (and nothing of its process group left: its leader gone, any other member is killed, and said)
+  let rest = ""
+  try { rest = execFileSync("pgrep", ["-g", String(p.pid)], { encoding: "utf8" }).trim() } catch {}
+  if (rest !== "") {
     try { process.kill(-p.pid, "SIGKILL") } catch {}
-    await exited(p)
+    say(`not ok: ${what}'s process group still had ${rest.split("\n").join(", ")} after its leader exited: killed`)
+    leftBehind = true
   }
 }
+/** The last lines of a text, each marked as quoted. */
+const lastLines = (text, n) => text.split("\n").filter((l) => l.trim() !== "").slice(-n).map((l) => `# | ${l.slice(0, 400)}`).join("\n")
+/** The server log's last events, without colours or the span lines under each. */
+const serverEvents = (text, n) => lastLines(text.replace(/\x1b\[[0-9;]*m/g, "").split("\n").filter((l) => /^\s*\d{4}-\d\d-\d\dT/.test(l)).map((l) => l.trim()).join("\n"), n)
+const records = () => existsSync(progress) ? readFileSync(progress, "utf8").split("\n").filter((l) => l !== "").map((l) => {
+  const [at, name, what, ...rest] = l.split(" ")
+  return { at: Number(at), name, what, rest: rest.join(" ") }
+}) : []
+let longestSilence = 0
+/** Each check's longest silence (its `end` records) and the command's, said at the end. */
+const silences = () => {
+  const ends = records().filter((r) => r.what === "end")
+  if (longestSilence === 0 && ends.length === 0) return
+  const by = new Map()
+  for (const r of ends) { const ms = Number(/longest (\d+)/.exec(r.rest)?.[1]); if (ms > (by.get(r.name) ?? 0)) by.set(r.name, ms) }
+  say(`longest silences: the command ${Math.round(longestSilence / 1000)} s${[...by].map(([n, ms]) => `, ${n} ${Math.round(ms / 1000)} s`).join("")}`)
+}
 const teardown = async () => {
+  silences()
   await stop(child, "the command", STOP_BOUND)
   await stop(server, "the server", SERVER_STOP_BOUND)
   if (server !== undefined) {
@@ -104,9 +149,36 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
 /** Runs a step to its end (its own process group, so a signal stops all of it); resolves to its exit code. */
 const run = (cmd, args, env, opts = {}) => new Promise((done) => {
   if (signalled !== undefined) return done(130)
-  child = spawn(cmd, args, { cwd: D, env, stdio: opts.quiet ? ["ignore", "ignore", "inherit"] : "inherit", detached: true })
+  child = spawn(cmd, args, { cwd: D, env, stdio: opts.quiet ? ["ignore", "ignore", "inherit"] : opts.watch ? ["inherit", "pipe", "pipe"] : "inherit", detached: true })
   child.once("error", (e) => { say(`${cmd}: ${e.message}`); done(1) })
-  child.once("exit", (code, sig) => done(code ?? (sig === null ? 1 : 128)))
+  if (!opts.watch) return void child.once("exit", (code, sig) => done(code ?? (sig === null ? 1 : 128)))
+  // (the progress deadline: the command's own progress lines, and the records its checks append to `progress`)
+  const minutes = Number([...flags].find((f) => f.startsWith("--progress="))?.slice(11) ?? PROGRESS_MINUTES)
+  let last = Date.now(), recent = "", size = 0, hung = false
+  const seen = (chunk, to) => {
+    to.write(chunk)
+    const text = chunk.toString("utf8")
+    recent = (recent + text).slice(-20_000)
+    if (text.split("\n").some((l) => /^\s*(ok\b|not ok\b|#)/.test(l))) { longestSilence = Math.max(longestSilence, Date.now() - last); last = Date.now() }
+  }
+  child.stdout.on("data", (c) => seen(c, process.stdout))
+  child.stderr.on("data", (c) => seen(c, process.stderr))
+  const watch = setInterval(() => {
+    const now = existsSync(progress) ? readFileSync(progress).length : 0
+    if (now !== size) { size = now; longestSilence = Math.max(longestSilence, Date.now() - last); last = Date.now() }
+    if (hung || Date.now() - last < minutes * 60_000) return
+    hung = true
+    clearInterval(watch)
+    longestSilence = Math.max(longestSilence, Date.now() - last)
+    const rs = records()
+    const open = rs.filter((r) => r.what === "start" && !rs.some((e) => e.what === "end" && e.name === r.name && e.at >= r.at)).at(-1)
+    say(`not ok: no progress for ${minutes} min (since ${new Date(last).toISOString()}), ${open ? `in check ${open.name} (started ${new Date(open.at).toISOString()})` : "between checks"}: stopped as hung`)
+    say(`the command's last lines:\n${lastLines(recent, 20) || "# | (none)"}`)
+    if (rs.length > 0) say(`the checks' last progress records:\n${lastLines(rs.slice(-10).map((r) => `${new Date(r.at).toISOString()} ${r.name} ${r.what} ${r.rest}`).join("\n"), 10)}`)
+    say(`the server's last log lines:\n${existsSync(log) ? (serverEvents(readFileSync(log, "utf8").slice(-400_000), 30) || "# | (none)") : "# | (none)"}`)
+    done(1)
+  }, 1_000)
+  child.once("exit", (code, sig) => { clearInterval(watch); if (!hung) { longestSilence = Math.max(longestSilence, Date.now() - last); done(code ?? (sig === null ? 1 : 128)) } })
 })
 
 const main = async () => {
@@ -120,6 +192,8 @@ const main = async () => {
     "--mcp-port", "0", "--ports-file", portsFile, "--clean", "-Y", ...(memory ? ["--system-memory-override", memory] : [])],
     { cwd: dir, stdio: ["ignore", out, out], detached: true })
   writeFileSync(join(dir, "server.pid"), String(server.pid))
+  // (a server that exits before the teardown fails the run, said at once: every later REST call fails for want of it)
+  server.once("exit", (code, sig) => { if (tearing === undefined) { say(`not ok: the server exited (${code ?? sig}) while the command ran`); leftBehind = true } })
   const t0 = Date.now()
   while (!existsSync(portsFile)) {
     if (signalled !== undefined) return
@@ -138,7 +212,8 @@ const main = async () => {
     SHEM_GOLEM_AGENT_API_URL: `http://localhost:${ports.routerPort}`,
     SHEM_GOLEM_HTTP: `http://shem.localhost:${ports.customRequestPort}`,
     SHEM_GOLEM_DATA: data,
-    SHEM_GOLEM_SERVER_LOG: log
+    SHEM_GOLEM_SERVER_LOG: log,
+    SHEM_GOLEM_PROGRESS: progress
   }
   if (flags.has("--deploy")) {
     const steps = [
@@ -160,7 +235,7 @@ const main = async () => {
     if (code !== 0) { say(`not ok: the ordering copy's deploy exited ${code}`); return finish(code === 130 ? 130 : 1) }
     env.SHEM_GOLEM_ORDERING_APP = join(copy, "golem.yaml")
   }
-  const code = await run(command[0], command.slice(1), env)
+  const code = await run(command[0], command.slice(1), env, { watch: true })
   return finish(code)
 }
 main().catch((e) => { say(`not ok: ${e?.stack ?? e}`); void finish(1) })

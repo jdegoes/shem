@@ -40,6 +40,10 @@
  * - Cloudflare: one lease per Worker request (and one per function object
  *   whose code calls), in a Durable Object of its own, renewed by one timer
  *   whatever the number of calls; each call records its lease.
+ * - Golem: one lease per call, kept by the call's inbox agent and renewed
+ *   by each poll of it, which a router (an HTTP caller's) or a caller in a
+ *   function's worker makes at least every 250 ms while the call is open;
+ *   Golem ending a router tells that its client has gone.
  *
  * Over HTTP the caller is `Http.handler`: it takes an element from the call
  * only as the response's body is read, and a server that writes the body

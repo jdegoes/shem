@@ -383,6 +383,27 @@ npm install && npm test   # type-check, esbuild bundle, then Miniflare
 npm run properties        # the property suites
 ```
 
+Both run their files through `test/run.mjs`, one after another, and
+stop at the first that fails. A file that prints nothing for longer
+than its deadline (a few times the longest it was measured silent, or
+2 minutes) is hung, and a hang fails the suite rather than waiting for
+ever. The runner names the file, prints its last lines and what keeps
+it alive (`test/hang-report.mjs`, preloaded, answers SIGUSR2; no answer
+means its event loop is blocked), and kills it and every process it
+started, Miniflare's `workerd` too. `node test/run.mjs test leases.mjs`
+runs one file of a suite. `SHEM_RUN_TIMES=1` prints each file's time and
+its longest silence. `SHEM_RUN_SILENT_MS` sets one deadline for every
+file.
+
+The tests that look at an object's state again and again send their
+requests over connections kept open (`test/send.mjs`): Miniflare's
+`dispatchFetch` closes its connection after each request, leaving a
+port in TIME_WAIT for 30 s, and 16 such tests run at once used up the
+machine's ephemeral ports, so every request failed to connect. A wait
+for a state to change asks by long poll (`test/long-poll.mjs`): the
+Worker asks again itself and answers once the answer changes, or after
+1 s.
+
 The Miniflare checks cover state, functions, actor-to-actor requests,
 alarms, NDJSON streams, a harness (its model steps are streaming function
 calls), recovery (a process killed mid-call; a new

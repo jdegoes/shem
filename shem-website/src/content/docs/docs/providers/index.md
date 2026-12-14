@@ -165,7 +165,9 @@ what you get.
 - Latency differs: a Golem receiving function polls every 50 ms, backing
   off to a second; Golem's router polls a stream's elements every 25 ms,
   backing off to a quarter of a second, and notices a caller gone while
-  awaiting an answer within about three seconds.
+  awaiting an answer once Golem ends its router (about 2 s after the
+  client went), or else once its lease lapses (10 s without a poll), as
+  every provider does.
 - Golem deletes a call's helper agents, and the agent it makes to address
   an id never created, only through its REST API, so the Golem provider's
   `host` needs its URL and a token (`cleanup`).
@@ -178,9 +180,9 @@ what you get.
   503.
 - Golem loads a deployment's new code at its first use, after traffic
   has switched to it, and that load has held the first request after a
-  deploy for 30 s to over two minutes (Golem 1.6.1 on macOS; longer the
-  more code the server holds loaded). The Golem provider's `npm run
-  deploy` holds the new deployment back until its code is loaded
+  deploy for 30 s to over two minutes (measured on Golem 1.6.1 on
+  macOS; longer the more code the server holds loaded). The Golem
+  provider's `npm run deploy` holds the new deployment back until its code is loaded
   (through a local proxy in front of Golem's REST API, loading each new
   revision with a throwaway agent), so requests during the deploy are
   served by the earlier code and none waits for the load (a router never

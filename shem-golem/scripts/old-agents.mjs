@@ -242,7 +242,7 @@ await check("old-agent-hung-recovers", async () => {
   // resumes it: it then fails, its stuck call erring, and is moved from there)
   const interrupted = await restPost(main, alarm(run + 1), "/interrupt", {})
   assert.ok(interrupted.startsWith("200"), interrupted)
-  execFileSync("golem", ["agent", "invoke", "-L", "--trigger", alarm(run + 1), "deliver", JSON.stringify(JSON.stringify({ t: "~tick", mark: queuedMark }))], { stdio: "ignore" })
+  execFileSync("golem", ["agent", "invoke", "-L", "--no-stream", "--trigger", alarm(run + 1), "deliver", JSON.stringify(JSON.stringify({ t: "~tick", mark: queuedMark }))], { stdio: "ignore", timeout: 60_000, killSignal: "SIGKILL" })
   const started = Date.now()
   const got = await ring(run + 1, 100, 90000)
   assert.equal(got, '200 "rang"', `the agent hung on the old revision answered ${got} after ${Date.now() - started} ms`)
@@ -351,7 +351,8 @@ const fifty = async (request) => {
   const got = await Promise.all([...Array(40).fill(0), 3000, 6000, 9000, 12000, 15000, 18000, 21000, 25000, 30000, 35000].map((at) => sleep(at).then(request)))
   const bad = got.filter((r) => r.status !== 503 || r.ms >= 60000 || !/could not be moved/.test(r.text))
   const slowest = Math.max(...got.map((r) => r.ms))
-  return { bad: bad.map((r) => `${r.status} after ${r.ms} ms: ${r.text.replace(/^.*could not be moved to it: /, "").slice(0, 120)}`), slowest }
+  // (a wrong answer's text whole: one cut at 120 characters hid why a REST call failed)
+  return { bad: bad.map((r) => `${r.status} after ${r.ms} ms: ${/could not be moved/.test(r.text) ? r.text.replace(/^.*could not be moved to it: /, "").slice(0, 120) : r.text}`), slowest }
 }
 const proxy = await proxyApi()
 const mover6 = moverOf(main, alarm(run + 6))

@@ -13,6 +13,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+// (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
+import { send } from "./send.mjs"
 
 const source = `
 import { Schema } from "effect"
@@ -43,7 +45,12 @@ const many = Actor.implement(Many)({
     })
   }
 })
-const hosted = host({ actors: [many, tally] })
+// (go started by another actor's trigger: no caller over a request waits on it, so none is gone when the runtime is
+// cut off and none fences it; started by the test's call, the call's lease ran out, 10 s after the cut, on a loaded
+// machine before the restart had done all, and the call was let go short)
+const Start = Actor.define("start86", { methods: { kick: { argument: { n: Schema.Number, t: Schema.Number, late: Schema.Number } } } })
+const start = Actor.implement(Start)({ calls: { go: Call.one(Many.methods.go) }, methods: { kick: ({ argument, trigger }) => [trigger.go(argument, Actor.idFor(Many)())] } })
+const hosted = host({ actors: [many, tally, start] })
 // (while \`stallAt\` is set, an alarm's \`stallAt\`-th snapshot write never completes, and \`stalled\` says so: the alarm
 // is then mid-send, its first ties delivered, the rest not, and the test cuts the object off)
 const stall = (globalThis.__stall86 ??= { stallAt: 0, writes: 0, stalled: false })
@@ -95,7 +102,7 @@ const post = async (mf, path, body, ms = 5000) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", body, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
@@ -111,7 +118,7 @@ await check("ADV86-CF1 an alarm cut off mid-send, a wire it delivered having set
     const first = make(dir)
     assert.equal(await post(first, `/stall?at=${at}`, ""), "200 set")
     const started = Date.now()
-    void post(first, `/many86/${key}/go`, JSON.stringify({ n: N, t: TIE, late: LATE }), 60000)
+    assert.equal(await post(first, `/start86/${key}/kick`, JSON.stringify({ n: N, t: TIE, late: LATE }), 60000), "200 null")
     // (the handshake: the alarm is mid-send; bounded by the later timer, before which it must be)
     while ((await post(first, "/stalled", "")) !== "200 true") {
       assert.ok(Date.now() < started + TIE + LATE, `cut at write ${at}: the alarm never reached its ${at}th write`)

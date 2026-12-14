@@ -7,6 +7,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+// (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
+import { send } from "./send.mjs"
 
 const source = `
 import { Schema } from "effect"
@@ -33,7 +35,12 @@ const many = Actor.implement(Many)({
     })
   }
 })
-const { ShemActor, worker } = host({ actors: [many] })
+// (go started by another actor's trigger: no caller over a request waits on it, so none is gone when the runtime is
+// cut off and none fences it; started by the test's call, the call's lease ran out, 10 s after the cut, on a loaded
+// machine before the restart had done all, and the call was let go short)
+const Start = Actor.define("start83cf", { methods: { kick: { argument: { n: Schema.Number, t: Schema.Number } } } })
+const start = Actor.implement(Start)({ calls: { go: Call.one(Many.methods.go) }, methods: { kick: ({ argument, trigger }) => [trigger.go(argument, Actor.idFor(Many)())] } })
+const { ShemActor, worker } = host({ actors: [many, start] })
 export { ShemActor }
 export default worker
 `
@@ -56,7 +63,7 @@ const post = async (mf, path, body, ms = 5000) => {
   const ac = new AbortController()
   const t = setTimeout(() => ac.abort(), ms)
   try {
-    const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body, signal: ac.signal })
+    const r = await send(mf, `http://shem${path}`, { method: "POST", body, signal: ac.signal })
     return `${r.status} ${await r.text()}`
   } catch (e) { return "waiting" } finally { clearTimeout(t) }
 }
@@ -67,7 +74,7 @@ await check("ADV83-CF1 timers an alarm cut off mid-send had taken out of storage
   const key = encodeURIComponent("arg:")
   const N = 400
   const first = make(dir)
-  void post(first, `/many83cf/${key}/go`, JSON.stringify({ n: N, t: 1500 }), 60000)
+  assert.equal(await post(first, `/start83cf/${key}/kick`, JSON.stringify({ n: N, t: 1500 }), 60000), "200 null")
   // cut off once the alarm has begun sending (the first sleep has ended)
   let seen = "200 0"
   for (let i = 0; i < 400 && seen === "200 0"; i++) { await sleep(10); seen = await post(first, `/many83cf/${key}/count`) }

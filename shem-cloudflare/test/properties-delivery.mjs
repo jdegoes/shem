@@ -25,6 +25,8 @@ import { join } from "node:path"
 import { inspect } from "node:util"
 import { build, transform } from "esbuild"
 import { Miniflare } from "miniflare"
+// (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
+import { send } from "./send.mjs"
 import { Effect, Exit, Layer, Logger, Scope } from "effect"
 import { Actor, Http, ShemProvider } from "shem"
 
@@ -149,7 +151,7 @@ const onWorker = async (c) => {
   const troubles = []
   // (one client provider for the case, so its per-actor lanes are one: its fetch reaches whichever Miniflare is up)
   const scope = Effect.runSync(Scope.make())
-  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Recv, Send] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => mf.dispatchFetch(input, init) })), Layer.provide(Logger.layer([]))), scope))
+  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Recv, Send] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => send(mf, input, init) })), Layer.provide(Logger.layer([]))), scope))
   const run = (e, what, otherwise) => Effect.runPromise(Effect.provide(Effect.timeout(e, "10 seconds"), ctx)).catch((x) => { troubles.push(`${what}: ${String(x).split("\n")[0].slice(0, 200)}`); return otherwise })
   // (Http.provider's triggers and calls triggered at a time return once the Worker has kept them (tickets 21 and 25); the
   // restart still waits until the ones ahead are due, so it tests the Worker's ordering of due calls, not the client)
@@ -157,7 +159,7 @@ const onWorker = async (c) => {
   try {
     // (the handler sender started fire and forget, awaited until the Worker answers 202: the object has it, durably)
     const key = encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)
-    const g = await mf.dispatchFetch(`http://shem/ordsend/${key}/go`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify({ plan: c.plan }) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
+    const g = await send(mf, `http://shem/ordsend/${key}/go`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify({ plan: c.plan }) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
     if (!g.startsWith("202")) troubles.push(`go: ${g.slice(0, 200)}`)
     const fx = []
     let steps = 0
@@ -198,7 +200,7 @@ const atPoint = async (point, sender, receiver, restarted, start, read, done) =>
   let mf = make(persist, false, point ? { at: point, sender, receiver } : undefined)
   const troubles = []
   const scope = Effect.runSync(Scope.make())
-  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Recv, Send, Back] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => mf.dispatchFetch(input, init) })), Layer.provide(Logger.layer([]))), scope))
+  const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Recv, Send, Back] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch: (input, init) => send(mf, input, init) })), Layer.provide(Logger.layer([]))), scope))
   const run = (e, what, otherwise) => Effect.runPromise(Effect.provide(Effect.timeout(e, "10 seconds"), ctx)).catch((x) => { troubles.push(`${what}: ${String(x).split("\n")[0].slice(0, 200)}`); return otherwise })
   try {
     const g = await start(mf)
@@ -211,7 +213,7 @@ const atPoint = async (point, sender, receiver, restarted, start, read, done) =>
     return { x, troubles }
   } finally { await Effect.runPromise(Scope.close(scope, Exit.void)); await mf.dispose(); rmSync(persist, { recursive: true, force: true }) }
 }
-const post = (mf, actor, rid, method, body) => mf.dispatchFetch(`http://shem/${actor}/${encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)}/${method}`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify(body) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
+const post = (mf, actor, rid, method, body) => send(mf, `http://shem/${actor}/${encodeURIComponent(`arg:${JSON.stringify({ r: rid })}`)}/${method}`, { method: "POST", headers: { prefer: "respond-async" }, body: JSON.stringify(body) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => String(e))
 
 // delivery across a restart point: the handler sender's sends
 const rpDims = [dimension("restart point", POINTS), dimension("after the eviction", ["recovered in place", "Miniflare restarted"]),

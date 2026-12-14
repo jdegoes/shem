@@ -161,9 +161,13 @@ when its provider takes it as gone.
   One that comes back after its calls were fenced hears interruption.
 - On memory and SQLite the caller shares the provider's process, so it
   is there or known gone, and needs no lease.
-- On Golem, a caller over HTTP is let go once Golem ends its router, and
-  otherwise after three seconds without a poll from a router Golem no
-  longer runs.
+- On Golem the same rule holds with the same numbers. A caller over
+  HTTP is let go at once when Golem ends its router (its client gone),
+  and a caller in Effect code inside a Golem agent when it is done with
+  its call. Otherwise each poll of the call's inbox renews the lease (a
+  router, or a function's worker, polls at least every 250 ms while the
+  call is open), and a call whose caller has not polled for 10 seconds
+  is fenced, whether or not Golem still runs that caller.
 
 A function called through the provider (`ShemProvider.remote`) runs
 ahead of its caller within the same bound. A submitted invocation's

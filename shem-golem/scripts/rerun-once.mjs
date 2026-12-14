@@ -13,7 +13,7 @@
 // answers), when the worker is the agent cut: it holds exactly one method invocation (`run`), which started before the
 // cut began and finished after the cut was made (each entry's timestamp: the server runs on this machine, on its
 // clock), so the call was not run again. (An actor cut holds the end back until after its worker is deleted.)
-// A crash is not one of the cuts: on Golem 1.6.1 `golem agent simulate-crash` is ignored for an agent that is idle
+// A crash is not one of the cuts: on Golem 1.6.1 (not re-tried on 1.6.4, whose binary still has the message below) `golem agent simulate-crash` is ignored for an agent that is idle
 // (the server logs "Attempted interrupting worker which is idle"; Golem's `interrupt_decision`), as a worker between
 // its elements and an actor between its turns were, and an actor crashed while it computed (no host call) finished
 // that turn on schedule, none of the server's agent-stop counters moved. A crash stops an agent waiting on a host call

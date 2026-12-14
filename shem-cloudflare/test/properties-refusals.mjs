@@ -22,6 +22,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+// (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
+import { send } from "./send.mjs"
 
 // ---------------------------------------------------------------- the actors (restarts.ts's; stringified into the Worker's source)
 
@@ -404,7 +406,7 @@ const stats = { cases: 0, cuts: 0, cutsInTimers: 0, optional: 0, writes: 0 }
 const onWorker = async (c, limit) => {
   const mf = new Miniflare({ modules: true, scriptPath: workerOutOf(c.variant), modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat"], durableObjects: { SHEM: "ShemActor" } })
   const post = async (path, body, ms = 10000) => {
-    try { const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
+    try { const r = await send(mf, `http://shem${path}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
     catch (e) { return { status: 0, body: String(e).slice(0, 200) } }
   }
   const call = (actor, method, body, ms) => post(`/${actor}/${encodeURIComponent("arg:")}/${method}`, body, ms)

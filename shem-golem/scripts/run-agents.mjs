@@ -90,8 +90,8 @@ const before = new Set([...JSON.parse(readFileSync(file, "utf8")), ...[...agents
 const del = async (id) => {
   const c = id.slice(0, id.indexOf(":")), name = id.slice(id.indexOf(":") + 1)
   const r = await fetch(`${api}/v1/components/${c}/workers/${encodeURIComponent(name)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) })
-    .catch(() => ({ status: 0 }))
-  return r.status
+    .catch((e) => ({ status: 0, why: `${e?.name}: ${e?.message}${e?.cause ? ` (${e.cause.code ?? ""} ${e.cause.message ?? e.cause})` : ""}` }))
+  return r.status === 0 ? `0 ${r.why}` : r.status
 }
 // (the run's own agents, as the first look finds them: some, and each one named)
 const made = [...agents()].filter((id) => !before.has(id))
@@ -117,5 +117,20 @@ const byType = new Map()
 for (const id of pool) { const t = id.replace(/\("pool.*$/, ""); byType.set(t, (byType.get(t) ?? 0) + 1) }
 const over = [...byType].filter(([, n]) => n > 16)
 if (over.length > 0) { console.log(`# more pool inboxes than the pool holds: ${over.map(([t, n]) => `${t.slice(t.indexOf(":") + 1)} ${n}`).join(", ")}`); process.exit(1) }
-console.log(`# agents the run made: ${made.length} found${expected.length > 0 ? ` (${expected.length} named among them)` : ""}, deleted: ${deleted}; left: ${left.length}${left.length ? ` (${left.slice(0, 5).map((id) => id.slice(id.indexOf(":") + 1)).join(", ")})` : ""}${failed.length ? `; not deleted: ${failed.slice(0, 5).join(", ")}` : ""}; kept: ${pool.length} pool inboxes`)
+// (the pool is made whole at each deploy, `pool` in src/shem-golem.ts: 16 inboxes and 16 watchers of the router's
+// component. One this look does not find is either not there, or there and not seen, which would make every look of
+// this script doubtful: Golem is asked which, and either fails the sweep)
+const router = ids.get("shemgolem:effect-main")
+const absent = ["ShemInbox", "ShemWatcher"].flatMap((t) => Array.from({ length: 16 }, (_, i) => `${router}:${t}("pool-2-${i}")`)).filter((id) => !pool.includes(id))
+if (absent.length > 0) {
+  const said = await Promise.all(absent.map(async (id) => {
+    const name = id.slice(id.indexOf(":") + 1)
+    const r = await fetch(`${api}/v1/components/${router}/workers/${encodeURIComponent(name)}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) })
+      .then(async (x) => `${x.status}${x.status === 200 ? ` (${(await x.json()).status ?? "?"})` : ""}`, (e) => `no answer (${e?.cause?.code ?? e?.message})`)
+    return `${name}: Golem says ${r}`
+  }))
+  console.log(`# pool agents this look did not find: ${said.join("; ")}`)
+  process.exit(1)
+}
+console.log(`# agents the run made: ${made.length} found${expected.length > 0 ? ` (${expected.length} named among them)` : ""}, deleted: ${deleted}; left: ${left.length}${left.length ? ` (${left.slice(0, 5).map((id) => id.slice(id.indexOf(":") + 1)).join(", ")})` : ""}${failed.length ? `; not deleted: ${failed.slice(0, 5).join(", ")}` : ""}; kept: ${pool.length} pool agents (${[...byType].sort().map(([t, n]) => `${t.slice(t.indexOf(":") + 1)} ${n}`).join(", ")})`)
 process.exit(left.length === 0 ? 0 : 1)

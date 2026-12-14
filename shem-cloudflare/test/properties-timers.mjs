@@ -18,6 +18,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+// (requests over connections kept open: Miniflare's dispatchFetch closes each, and its polls used up the ports)
+import { send } from "./send.mjs"
 
 // ---------------------------------------------------------------- the programs and their actor (the same source, in the Worker and here)
 
@@ -300,7 +302,7 @@ const onWorker = async (c, scale) => {
   const actor = `tmrs`
   const troubles = []
   const post = async (method, body, to = actor, ms = 10000) => {
-    try { const r = await mf.dispatchFetch(`http://shem/${to}/${key}/${method}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
+    try { const r = await send(mf, `http://shem/${to}/${key}/${method}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) }); return { status: r.status, body: await r.text() } }
     catch (e) { return { status: 0, body: String(e).slice(0, 200) } }
   }
   const runIds = new Map()

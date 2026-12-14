@@ -15,12 +15,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+import { dispatch, newPoll, pollWith } from "./long-poll.mjs"
 
 const source = `
 import { Effect, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method } from "shem"
 import { host } from "./shem-cloudflare.js"
+import { withLongPoll } from "../test/long-poll-worker.mjs"
 const fill = (tag, size) => tag + "x".repeat(Math.max(0, size - tag.length))
 const Gen = Fn.define("genha", { argument: { id: Schema.String, count: Schema.Number, size: Schema.Number }, emits: Schema.String, result: Schema.Number })
 const runs = (globalThis.__runsHa ??= {})
@@ -67,7 +69,8 @@ export class ShemActor extends hosted.ShemActor {
 const sha256 = async (text) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("")
 const named = (env, name) => env.SHEM.get(env.SHEM.idFromName(name))
 const to = (env, name, path, body) => named(env, name).fetch("https://shem" + path, { method: "POST", body: JSON.stringify({ name, ...body }) })
-export default {
+// (its looks at an object answered as they change: \`/__poll\`, test/long-poll.mjs)
+export default withLongPoll({
   async fetch(request, env) {
     const url = new URL(request.url)
     const q = Object.fromEntries(url.searchParams)
@@ -82,7 +85,7 @@ export default {
     if (url.pathname === "/evict") { try { return await to(env, q.name, "/evict", {}) } catch (e) { return new Response(String(e)) } }
     return new Response("not found", { status: 404 })
   }
-}
+})
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-ha-"))
 const out = join(dir, "worker.mjs")
@@ -95,13 +98,31 @@ const mf = new Miniflare({
   modules: true, scriptPath: out, modulesRoot: dir, compatibilityDate: "2026-08-01", compatibilityFlags: ["nodejs_compat", "enable_request_signal"],
   durableObjects: { SHEM: "ShemActor" }
 })
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]))).toString()
 const post = async (path, query, body) => {
-  const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(60000) })
+  const r = await dispatch(mf, `http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(60000) })
   return { status: r.status, text: await r.text() }
 }
-const until = async (what, f, ms = 30000) => { const start = Date.now(); for (;;) { const v = await f(); if (v) return v; if (Date.now() - start > ms) throw new Error(`${what}: not within ${ms / 1000} s`); await sleep(20) } }
+/** A line arriving on any stream the test reads, or one ending: what wakes a wait on what the test holds. */
+let arrived = () => {}
+let next = new Promise((r) => { arrived = r })
+const changed = () => { const was = arrived; next = new Promise((r) => { arrived = r }); was() }
+/** Wait until \`f()\` holds, failing with \`what\` after \`ms\`: a look that asks the Worker asks by long poll, answered as
+ *  what it asks changes (test/long-poll.mjs); one that asks nothing, its condition on the lines heard, waits for the
+ *  next line. */
+const until = async (what, f, ms = 30000) => {
+  const start = Date.now()
+  const heard = newPoll()
+  for (;;) {
+    const wake = next
+    const asked = heard.requests
+    const v = await pollWith(heard, f)
+    if (v) return v
+    const left = start + ms - Date.now()
+    if (left < 0) throw new Error(`${what}: not within ${ms / 1000} s`)
+    if (heard.requests === asked) await Promise.race([wake, new Promise((r) => setTimeout(r, left).unref())])
+  }
+}
 const listen = async (path, query, body) => {
   const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body) })
   const lines = []
@@ -109,8 +130,9 @@ const listen = async (path, query, body) => {
   const reading = (async () => {
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
     let rest = ""
-    try { for (;;) { const { done, value } = await reader.read(); const parts = (rest + (value ?? "")).split("\n"); rest = done ? "" : parts.pop() ?? ""; for (const l of parts) if (l.trim() !== "") lines.push(JSON.parse(l)); if (done) break } } catch {}
+    try { for (;;) { const { done, value } = await reader.read(); const parts = (rest + (value ?? "")).split("\n"); rest = done ? "" : parts.pop() ?? ""; for (const l of parts) if (l.trim() !== "") lines.push(JSON.parse(l)); changed(); if (done) break } } catch {}
     ended = true
+    changed()
   })()
   return { lines, reading, get ended() { return ended } }
 }

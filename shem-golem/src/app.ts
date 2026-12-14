@@ -711,6 +711,8 @@ export const hbReader = Fn.implement(HbReader)(() => Ch.fromTransform((input: Pu
       yield* gen.pull   // (the run starts with the first read)
       return "opened"
     }
+    // (leases.mjs: the worker this runs in, noted under `name`, for the check to interrupt and resume it)
+    if (c.op === "whoami") { yield* (Actor.client(HbNote)({ name: c.name }).set({ text: String(process.env.GOLEM_AGENT_ID) }) as Effect.Effect<void>); return "noted" }
     if (c.op === "gread") { for (let i = 0; i < c.n; i++) yield* gen!.pull; return "read" }
     if (c.op === "gclose") { yield* Scope.close(gen!.scope, Exit.void); gen = undefined; return "closed" }
     if (c.op === "read") { for (let i = 0; i < c.n; i++) { yield* opened!.pull; read++ }; return `read ${read}` }
@@ -718,4 +720,4 @@ export const hbReader = Fn.implement(HbReader)(() => Ch.fromTransform((input: Pu
     if (c.op === "close") { yield* Scope.close(opened!.scope, Exit.void); opened = undefined; return "closed" }
     return "unknown"
   }).pipe(Effect.orDie))
-})) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTap], functions: [HbGen] })))
+})) as never).pipe(Layer.provide(ShemProvider.remote({ actors: [HbTap, HbNote], functions: [HbGen] })))

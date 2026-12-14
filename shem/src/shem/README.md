@@ -267,9 +267,11 @@ const program = Effect.gen(function* () {
   are then fenced: one still running is interrupted and its record collected,
   one that had ended keeps its end 15 minutes for a caller that resumes. A
   caller that reconnects within its lease keeps its calls. On memory and SQLite
-  the caller is in the provider's process and needs no lease. On Golem, a
-  caller over HTTP is let go once Golem ends its router, and otherwise after
-  three seconds without a poll from a router Golem no longer runs. A function
+  the caller is in the provider's process and needs no lease. On Golem the
+  same rule holds with the same numbers: a caller over HTTP is let go at once
+  when Golem ends its router, and otherwise each poll of its call's inbox (a
+  router's, or a caller's in a function's worker, at least every 250 ms)
+  renews the lease. A function
   called through the provider (`ShemProvider.remote`) runs ahead of its caller
   within the bound. Over HTTP, `Http.handler` takes an element only as the
   response's body is read, so a slow HTTP client holds the producer back too.
@@ -277,9 +279,10 @@ const program = Effect.gen(function* () {
   element. The constants live in `internal/bounds.ts`. Every provider keeps
   the bound: memory, SQLite, Cloudflare, Effect Cluster and Golem (see
   Providers). On Golem, the platform takes a router's whole response whether
-  or not the client reads and keeps it for the client (Golem 1.6.1 has no flow
-  control there), so there the producer is held back by what Golem has taken,
-  about 260,000 characters a second, not by the client (a platform limit).
+  or not the client reads and keeps it for the client (no flow control there,
+  read in Golem 1.6.1's source and still so on 1.6.4), so there the producer is
+  held back by what Golem has taken, about 220,000 characters a second on Golem
+  1.6.4, not by the client (a platform limit).
 
 | I want | Call | Gives |
 | --- | --- | --- |
@@ -736,8 +739,8 @@ Effect Cluster runner, the Cloudflare Worker (which runs `Http.handler`
 itself over its actors' objects) or the Golem router, `create`, receipts
 and methods that receive. Golem's router honours keys and interruption
 and streams each element as it is emitted (it polls the call's inbox
-agent, and notices a caller gone while awaiting an answer within about
-three seconds); the Cloudflare Worker forwards keys and interruption (a
+agent, and notices a caller gone once Golem ends the router, or once
+its 10 s lease lapses); the Cloudflare Worker forwards keys and interruption (a
 caller's going away reaches the actor under the `enable_request_signal`
 compatibility flag, on by default from compatibility date 2026-11-17):
 

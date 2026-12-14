@@ -444,7 +444,7 @@ deploy to end.
 
 ### Golem's hold on agent creation
 
-Golem 1.6.1 holds the creation of agents while its server compiles an
+Golem holds the creation of agents while its server compiles an
 uploaded revision or loads one into its executor, once the executor's
 component cache is full. Every request through Shem's router creates an
 agent (the router itself is an ephemeral agent, made per request), so
@@ -452,8 +452,10 @@ every request in that time can wait, to either component, though the
 earlier deployment serves it; a request that creates its actor waits
 for that creation too. Until the pool inboxes (below), each call also
 made an inbox of its own, and waited a second time for that. Invocations
-of agents that exist are not held. Measured on 2026-12-12; what is
-proven and what is inferred is marked.
+of agents that exist are not held. Measured on Golem 1.6.1 on
+2026-12-12, not re-measured on 1.6.4 (where the deploy checks, which
+hold every request to Shem's part of its time, pass); what is proven
+and what is inferred is marked.
 
 On the main local server, which had run for about five hours (68 to 76
 revisions of each component), in nine deploys of about 200 requests
@@ -513,8 +515,9 @@ through the router during one deploy; runs in the evidence folder):
   samples after the deploy showed none of it. Over the main server's 24
   earlier samples, threads were in `__deregister_frame` in 5,600 samples
   and in `__register_frame` in 404. Inferred, not proven: creation waits
-  for the eviction that a load's cache lookup makes (Golem 1.6.1 drops
-  the evicted revision inside that lookup), which on macOS unregisters
+  for the eviction that a load's cache lookup makes (Golem 1.6.1, read
+  in its source, drops the evicted revision inside that lookup), which
+  on macOS unregisters
   each of its compiled functions one call at a time under one
   process-wide lock. Which lock or queue a stalled `create_worker` waits
   in is not visible: a task that awaits has no stack to sample.
@@ -528,8 +531,9 @@ restart empties the cache, and a larger cache (the executor's
 for the local server) delays the hold for as many revisions as it
 holds, at the memory above.
 
-A pool of durable routers was built as an experiment and cannot be the
-design on Golem 1.6.1:
+A pool of durable routers was built as an experiment (on Golem 1.6.1)
+and cannot be the design; Golem 1.6.4 has the same check
+(`validate_router`'s message is in its binary):
 
 - Golem refuses it. An HTTP router agent (`HttpRouter`, which Shem's
   router is: it answers any path, with any status and body, streaming)
@@ -649,13 +653,13 @@ that exist before any request comes:
   Golem's RPC host calls (`golem::rpc::...`) in it; the code before
   fails it.
 - A call's entry is dropped when the router has its end (`closeCall`),
-  and otherwise by that watch: three seconds without a poll interrupts
-  the invocation, as before, unless a look in the last three seconds
-  found its router still running (the watch's first sweep, before any
-  look, judges no call gone so), and an end no one polls for a minute is
-  dropped. `pool-calls-dropped` (test.sh) asks every pool inbox for its
-  calls after the router checks and finds none of theirs.
-- The three seconds are counted to when the reaper asked for the sweep,
+  and otherwise by that watch: once Golem has ended its router, at once;
+  else once its caller's lease has lapsed, 10 s without a poll
+  ([Leases](#leases)), when it is fenced (the watch's first sweep,
+  before any look, judges no call gone so); and an end no one polls for
+  a minute is dropped. `pool-calls-dropped` (test.sh) asks every pool
+  inbox for its calls after the router checks and finds none of theirs.
+- The 10 s are counted to when the reaper asked for the sweep,
   not to when the sweep runs. Golem runs an inbox's invocations in the
   order they came, so a caller still there has a poll queued before
   that sweep (it polls every 250 ms or sooner). Counted to when the
@@ -974,7 +978,9 @@ full test run that made about 1,300 agents, which filled the executor's
 memory: see Behaviour worth knowing).
 
 The load is what held requests, before any of Shem's code runs.
-Observed on Golem 1.6.1 on macOS, the local server:
+Observed on Golem 1.6.1 on macOS, the local server (not re-measured on
+1.6.4, where `deploy-mover-creation-held` still sees new revisions
+loaded before their deployment):
 
 - `golem deploy` switches traffic to the new revisions at once; the
   first agent of a revision (the router's own, for a request through it)
@@ -1033,12 +1039,56 @@ CLI), `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_HTTP` (the scripts), and the
 agents through `SHEM_GOLEM_AGENT_API_URL`, which `golem.yaml` passes to
 them as their `SHEM_GOLEM_API_URL`. At the end, on failure or on a
 signal too, the command's processes are stopped, then the server
-(SIGTERM, and SIGKILL 5 s later: its data is thrown away), its port is
-checked free, and its directory deleted; a run that leaves any of these
-behind fails. The server logs at DEBUG (`-vvv`, about 600 MB a run):
+(SIGTERM, and SIGKILL 5 s later: its data is thrown away), anything
+left in its process group is killed, its port is checked free, and its
+directory deleted; a run that leaves any of these behind fails, and so
+does a server that exits while the command runs (said at once, as every
+later call fails for want of it).
+
+The SIGKILL is said, not a failure. After a full run Golem does not
+stop within 5 s of SIGTERM (1.6.1 and 1.6.4 alike; the cause was
+sampled on 1.6.1): its services stop within milliseconds
+(the log's last line is the executor's
+`ShardService.clear_assignment`), and then the process drops its tokio
+runtime, which waits for a blocking thread that drops the component
+cache. Each compiled component's code memory unregisters its unwind
+frames one at a time through macOS's libunwind (`__deregister_frame`,
+2,260 of 2,261 samples of that thread, taken 5 s after SIGTERM). The
+process stopped 25.8 s and 28.5 s after SIGTERM in two runs
+(2026-12-14). Nothing is left to save by then.
+
+A failed REST call says why in full: a request that got no answer
+(status 0) carries its cause, such as `ECONNREFUSED` or
+`EADDRNOTAVAIL`, in `golemRest`'s text, in the deletions of
+`run-agents-deleted` and in `old-agents`'s answers, which are no longer
+cut at 120 characters. Scripts that trigger an invocation through the
+CLI pass `--no-stream` and are bounded: in one run Golem never answered
+a reaper's `hold`, and the CLI's live stream, which reconnects every
+10 ms until it sees its invocation's result (never, for a trigger) and
+does not stop on "agent not found", sent 366,348 requests in 15
+minutes, while every other client's requests stopped reaching the
+server. The server logs at DEBUG (`-vvv`, about 600 MB a run):
 the records the deploy checks read to prove Golem's part of a request's
 time (`scripts/golem-log.mjs`). Set `SHEM_GOLEM_KEEP_LOG` to a path to
 keep that log.
+
+A hang fails instead of sitting silent. Each check in `test.sh` runs
+under a progress deadline (`scripts/progress.mjs`): a check that prints
+no `ok`, `not ok` or `#` line for its deadline is said to hang, with
+its last lines and the server's last log events, its processes are
+stopped, and it fails. `golem-server.mjs` keeps a deadline for the whole
+command too (`--progress=<minutes>`, default 8), counting the checks'
+progress, so a hang between checks (a Golem CLI call, a deploy) or in a
+properties suite fails the same way, naming the check running if any,
+and the server is torn down as usual. Each deadline is about three
+times the longest silence seen in passing runs, and two minutes at
+least; every run says its silences at its end (`longest silences`).
+Measured on 2026-12-14 (Golem 1.6.1 and 1.6.4): `held-bound` 96 s
+(deadline 5 min), `deploy-check` 74 s (4), `watch-held` 48 s,
+`throughput` and `old-agents-check` 41 s (3 each), every other check
+34 s or less (2), and the whole command 141 s (8). A deliberately
+hung check, and a hang between checks, each failed so within their
+deadlines, leaving no process or directory behind.
 
 Before, the tests ran on the main server, whose state aged over days of
 runs: hundreds of deployments, and Golem's pauses (held inboxes,
@@ -1185,10 +1235,10 @@ The router sends each invocation itself, as `Http.handler` does
   - updates an idle agent by snapshot (`manual`: the earlier revision
     saves its state, this one loads it). An automatic update of such an
     agent made under the earlier cards was refused its snapshot
-    (`permission-denied`, observed on Golem 1.6.1; likely, not confirmed
-    in Golem's source, because that card has no self-view, which
-    restoring with `Snapshot.ref` needs), and then replayed the whole
-    history, which diverged on the new code;
+    (`permission-denied`, observed on Golem 1.6.1, not re-tried on
+    1.6.4; likely, not confirmed in Golem's source, because that card has no
+    self-view, which restoring with `Snapshot.ref` needs), and then replayed the
+    whole history, which diverged on the new code;
   - interrupts a running (or retrying, suspended or interrupted) agent,
     and reads the end of its oplog, page by page back from its last entry
     (100 entries a page, at most 20 pages), to the last entry of its
@@ -1373,9 +1423,9 @@ The router sends each invocation itself, as `Http.handler` does
   slow-API checks' own movers once their API answers again).
 - A caller that goes away interrupts the invocation: a dropped stream at
   once; a request awaiting its answer as soon as Golem ends its router
-  (see [Disconnects](#disconnects)), and in any case after three
-  seconds without a poll (`router-interrupt`, `router-interrupt-stream`,
-  `interrupt-prompt`).
+  (see [Disconnects](#disconnects)), and in any case once its lease
+  lapses, 10 s without a poll (`router-interrupt`,
+  `router-interrupt-stream`, `interrupt-prompt`, `scripts/leases.mjs`).
 - A method that receives takes an NDJSON body read as it arrives: a first
   line `{"argument": ...}` (left out for none), then `{"element": ...}`
   lines, sent to the invocation in order (`router-receives`, which sends
@@ -1505,34 +1555,35 @@ admitted when it holds nothing.
   (decision 415).
 - A caller that goes away has its invocation interrupted by the
   router's watch ([Disconnects](#disconnects)), which releases the
-  actor at once; an interrupted function run clears its wait. A call
-  whose router Golem still runs is not taken for gone for want of
-  polls: while it writes its response, a router's timers run only about
-  every 4 s (measured: Golem holds the agent in each write), longer than
-  the three seconds without a poll that otherwise mark its caller gone,
-  and Golem ends the router once its client has gone.
+  actor at once; an interrupted function run clears its wait. A caller
+  whose lease lapses (10 s without a poll) has its call fenced, as on
+  every provider. While it writes its response, a router's timers run
+  only about every 4 s (measured: Golem holds the agent in each write),
+  well within the lease.
 - Golem takes a router's response whether or not its client reads, and
   keeps all of it: a platform limit, measured and read in Golem's
-  source (1.6.1). The executor carries the body as one stream event per
-  byte, packs the bytes into items of up to 1 MiB in the agent's durable
-  stream, and awaits only the store's write, never the reader
-  (`durable_session/output.rs`); the gateway's own queue of two frames
-  comes after that stream. With the client paused 200 s after the first
-  of 40 lines of 1,000,000 characters, all 40 were committed within
-  162 s, and arrived 1.3 s after the client read again. So over HTTP the
-  producer is held back by what Golem has taken from the router, which
-  bounds what the router holds, and HB-CH1 checks exactly that; Golem
-  holds the rest for the client, without bound.
-- The same per-byte path sets Golem's pace: about 3.7 µs a byte, some
-  260,000 characters a second to a client that reads continuously,
-  whatever the router's piece size (128 KiB and 1 MiB measured the
-  same, and the same as before this bound). `scripts/throughput.mjs`
+  source on 1.6.1 (HB-CH1 and HB-CH2, which rest on it, pass on
+  1.6.4). The executor carries the body as one stream event per byte, packs the
+  bytes into items of up to 1 MiB in the agent's durable stream, and awaits only
+  the store's write, never the reader (`durable_session/output.rs`); the
+  gateway's own queue of two frames comes after that stream. With the client
+  paused 200 s after the first of 40 lines of 1,000,000 characters, all 40 were
+  committed within 162 s, and arrived 1.3 s after the client read again. So over
+  HTTP the producer is held back by what Golem has taken from the router, which
+  bounds what the router holds, and HB-CH1 checks exactly that; Golem holds the
+  rest for the client, without bound.
+- The same per-byte path sets Golem's pace: about 4.5 µs a byte, some
+  220,000 characters a second to a client that reads continuously, on
+  Golem 1.6.4 (3.7 µs, 260,000, on 1.6.1), whatever the router's piece
+  size (128 KiB and 1 MiB measured the same on 1.6.1, and the same as
+  before this bound). `scripts/throughput.mjs`
   (run by `test.sh`) checks a reading client gets a stream of large
   elements at 150,000 characters a second or more, and one of 5,000
-  small elements at 30,000 or more (measured: 255,000 to 264,000, and
-  58,000 to 60,000; before this bound, main on a throwaway server on the
-  same machine, 265,000 and 4,300, when a turn sent its elements to the
-  inbox one trigger each).
+  small elements at 30,000 or more (measured on 1.6.4: 220,855 and
+  55,588; on 1.6.1: 255,000 to 264,000, and 58,000 to 60,000; before
+  this bound, main on a throwaway server on the same machine, 1.6.1,
+  265,000 and 4,300, when a turn sent its elements to the inbox one
+  trigger each).
 - Golem traps an ephemeral agent whose single wait for a promise lasts
   60 s (`suspend.ephemeral_max_sleep`, "Ephemeral sleep too long"), and
   a wait the agent drops goes on in Golem all the same (measured). A
@@ -1658,6 +1709,43 @@ yet, so nothing was left running; the main server's had, and its call
 ran until the router stopped, about 60 s on. The check fails on such a
 case.
 
+### Leases
+
+Where nothing tells, Golem lets a caller go by the rule every provider
+keeps, with the same numbers (`CALLER_LEASE`, `END_KEPT` in
+`shem/internal/bounds.ts`). Each poll of a call's inbox renews its
+caller's lease: a router's (at least every 250 ms while it waits), and
+a caller's in a function's worker (`take`, which names the invocation
+so the inbox watches it as a router's call; a call that does not stream
+touches every `CALLER_RENEW`). A call whose caller has not polled for
+10 s is fenced, whether or not Golem still runs that caller: one still
+running has its invocation interrupted (a function's worker answers the
+interrupted end, as an actor does) and holds nothing more, so a caller
+that comes back hears interruption; one that had ended keeps its
+elements and its end 15 minutes, then its record is dropped. A caller
+that polls again within its lease keeps its call. Before, a call was
+taken for gone after three seconds without a poll only if Golem no
+longer ran its router, and a caller in a worker was never watched: a
+router Golem still ran but that had stopped polling, or a worker that
+had stopped, held its call for good.
+
+`scripts/leases.mjs` (run by `test.sh`) checks it. LS-1 to LS-3 stall
+a router (the traced-only `x-shem-test-stall` header: neither polling
+nor touching for that long once a poll has given it elements): 12 s
+while its call runs (fenced 10 s to 12.5 s after its last poll before
+the fence, by the inbox's `held`, then the router answers
+interruption), 5 s (kept, the
+call goes on), and 12 s after its call ended (fenced and kept 15
+minutes, then the router reads every element and the end). LS-4 and
+LS-5 interrupt the agent of `hbreader`, a caller in a function's
+worker, while an actor's turn waits on it for room: left interrupted,
+its call is fenced 10 s after its last poll and the turn goes on;
+resumed after 5 s, it keeps its call and the turn is applied once it
+reads. On the code before, which has no stall header, LS-1 and LS-3
+find nothing fenced, and LS-4 fails as the rule is meant: a worker
+caller left interrupted had its call never fenced, its turn waiting for
+good (so LS-5 then found two turns waiting).
+
 ## Deleting helper agents
 
 Each call makes Golem agents: a `ShemCall` waiter, a `ShemInbox` (not
@@ -1747,18 +1835,18 @@ and another component's actor type).
   call ran once. The actor's agent is idle between its turns (`deliver`
   never blocks), and Golem ignores an interruption of an idle agent, so
   the actor is cut in the turn that spins. A simulated crash
-  (`golem agent simulate-crash`) is not one of the cuts: on Golem 1.6.1 it
-  is ignored for an idle agent (the server logs "Attempted interrupting
-  worker which is idle"), as these workers between their elements were
-  (12 of them in the earlier test's runs) and the actor between its
-  turns (6); and an actor crashed while it computed (a spin with no host
-  call) finished that turn on schedule, with nothing in its oplog and
-  none of the server's agent-stop counters moved. A crash does stop an
-  agent waiting on a host call inside an invocation (the server's
-  restart count rises), but it leaves nothing on that agent to prove it
-  (`evidence/crash/`), and no agent here waits so at a point the stream
-  can name; `trigger-at-crash` now interrupts instead. Before,
-  the crash cases passed on timestamps alone.
+  (`golem agent simulate-crash`) is not one of the cuts: on Golem 1.6.1 (not re-tried
+  on 1.6.4, whose binary still has the message below) it is ignored for an idle
+  agent (the server logs "Attempted interrupting worker which is idle"), as
+  these workers between their elements were (12 of them in the earlier test's
+  runs) and the actor between its turns (6); and an actor crashed while it
+  computed (a spin with no host call) finished that turn on schedule, with
+  nothing in its oplog and none of the server's agent-stop counters moved. A
+  crash does stop an agent waiting on a host call inside an invocation (the
+  server's restart count rises), but it leaves nothing on that agent to prove it
+  (`evidence/crash/`), and no agent here waits so at a point the stream can
+  name; `trigger-at-crash` now interrupts instead. Before, the crash cases
+  passed on timestamps alone.
 - A wire an actor agent cannot handle is a defect: it is logged and
   dropped, and the agent keeps its state and callers (the `bad-wire`
   check).

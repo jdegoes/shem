@@ -40,7 +40,12 @@ const many = Actor.implement(Many)({
     })
   }
 })
-const { ShemActor, worker } = host({ actors: [many, tally] })
+// (go started by another actor's trigger: no caller over a request waits on it, so none is gone when the runtime is
+// cut off and none fences it; started by the test's call, the call's lease ran out, 10 s after the cut, on a loaded
+// machine before the restart had done all, and the call was let go short)
+const Start = Actor.define("start85", { methods: { kick: { argument: { n: Schema.Number, t: Schema.Number, late: Schema.Number } } } })
+const start = Actor.implement(Start)({ calls: { go: Call.one(Many.methods.go) }, methods: { kick: ({ argument, trigger }) => [trigger.go(argument, Actor.idFor(Many)())] } })
+const { ShemActor, worker } = host({ actors: [many, tally, start] })
 export { ShemActor }
 export default worker
 `
@@ -76,7 +81,7 @@ await check("ADV85-CF1 an alarm cut off mid-send, with a later timer pending, st
   for (const cut of [2500, 3000]) {
     const dir = mkdtempSync(join(tmpdir(), "shem-cf-adv85-store-"))
     const first = make(dir)
-    void post(first, `/many85/${key}/go`, JSON.stringify({ n: N, t: 1500, late: 600000 }), 60000)
+    assert.equal(await post(first, `/start85/${key}/kick`, JSON.stringify({ n: N, t: 1500, late: 600000 }), 60000), "200 null")
     await sleep(cut)
     await first.dispose()
     const second = make(dir)

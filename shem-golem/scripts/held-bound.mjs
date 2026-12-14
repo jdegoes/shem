@@ -14,7 +14,7 @@
 //   once;
 // - HB-CH1: over HTTP, with the client's response paused, the actor's turn waits until the router has said it has
 //   room for it: the router counts what Golem has taken of its response, and says so with each poll and touch.
-//   Golem 1.6.1 takes a router's whole response whether or not the client reads, and keeps it for the client (no
+//   Golem (1.6.1, read in its source; 1.6.4 the same in this check) takes a router's whole response whether or not the client reads, and keeps it for the client (no
 //   flow control: README, "What a caller holds"), so the bound Shem keeps over HTTP is on what Golem has taken: the
 //   check is that the turn waits while that leaves no room, is never applied before the router has said it has room,
 //   and waited across three of the router's touches. Before, every turn was applied at once;
@@ -224,7 +224,7 @@ await check("HB-CH1 a client over HTTP that does not read holds the actor's turn
   yield* assert(w.parked === 1 && w.calls.length === 1, `the turn waits while the client reads nothing (${JSON.stringify(w)}, ${yield* total(name)} applied)`)
   // (what the router has said Golem took of the paused response, read after the tally each time: what Golem took only
   // grows, so a tally read while the router had not yet said it took enough must not have the turn applied; Golem
-  // takes the whole response whether or not its client reads, about 260,000 characters a second, so the turn is
+  // takes the whole response whether or not its client reads, about 220,000 characters a second (1.6.4), so the turn is
   // applied once it has taken enough, and the check is that it never comes before)
   const handle = w.calls[0]
   yield* step(`waiting ${JSON.stringify(w)}`)

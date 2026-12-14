@@ -29,11 +29,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
+import { dispatch, newPoll, pollWith } from "./long-poll.mjs"
 
 const source = `
 import { Effect, Schema } from "effect"
 import { Actor, Call, Fn, Method, Timer } from "shem"
 import { host } from "./shem-cloudflare.js"
+import { withLongPoll } from "../test/long-poll-worker.mjs"
 const fill = (tag, size) => tag + "x".repeat(Math.max(0, size - tag.length))
 // (a hub: \`watch\` streams what the hub's other methods emit on it, until \`close\`; \`poke\` emits one element of \`size\`
 // characters on every watch; \`work\` parks, emitting one, and its interruption, heard by the hub, emits one of
@@ -149,7 +151,8 @@ export class ShemActor extends hosted.ShemActor {
 const sha256 = async (text) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("")
 const named = (env, name) => env.SHEM.get(env.SHEM.idFromName(name))
 const to = (env, name, path, body) => named(env, name).fetch("https://shem" + path, { method: "POST", body: JSON.stringify({ name, ...body }) })
-export default {
+// (its looks at an object answered as they change: \`/__poll\`, test/long-poll.mjs)
+export default withLongPoll({
   async fetch(request, env) {
     const url = new URL(request.url)
     const q = Object.fromEntries(url.searchParams)
@@ -169,7 +172,7 @@ export default {
     if (["/evict", "/stats"].includes(url.pathname)) { try { return await to(env, q.name, url.pathname, {}) } catch (e) { return new Response(String(e)) } }
     return new Response("not found", { status: 404 })
   }
-}
+})
 `
 const dir = mkdtempSync(join(tmpdir(), "shem-cf-rw-"))
 const out = join(dir, "worker.mjs")
@@ -206,15 +209,17 @@ const check = async (name, f) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]))).toString()
 const post = async (path, query, body, ms = 60000) => {
-  const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) })
+  const r = await dispatch(mf, `http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: AbortSignal.timeout(ms) })
   return { status: r.status, text: await r.text() }
 }
 const stats = async (name) => JSON.parse((await post("/stats", { name })).text)
 const plan = (p) => post("/plan", {}, p)
-/** Wait until `f()` holds (polled every 20 ms), failing with `what` after `ms`. */
+/** Wait until `f()` holds, failing with `what` after `ms`: each look's requests long polls, answered as what they ask
+ *  changes (test/long-poll.mjs). */
 const until = async (what, f, ms = 20000) => {
   const start = Date.now()
-  for (;;) { const v = await f(); if (v) return v; if (Date.now() - start > ms) throw new Error(`${what}: not within ${ms / 1000} s`); await sleep(20) }
+  const heard = newPoll()
+  for (;;) { const v = await pollWith(heard, f); if (v) return v; if (Date.now() - start > ms) throw new Error(`${what}: not within ${ms / 1000} s`) }
 }
 /** A stream from an object (`/call`, `/reattach`): its lines as they come, parsed; `has(f)`, waiting for a line. */
 const listen = async (path, query, body) => {
@@ -222,6 +227,10 @@ const listen = async (path, query, body) => {
   const r = await mf.dispatchFetch(`http://shem${path}?${qs(query)}`, { method: "POST", body: body === undefined ? "" : JSON.stringify(body), signal: gone.signal })
   const lines = []
   let ended = false, error
+  // (each line, and the end, wakes what waits on the stream, \`has\`)
+  let arrived = () => {}
+  let next = new Promise((r) => { arrived = r })
+  const changed = () => { const was = arrived; next = new Promise((r) => { arrived = r }); was() }
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
   opened.add(() => { void reader.cancel().catch(() => {}); gone.abort() })
   const reading = (async () => {
@@ -232,12 +241,25 @@ const listen = async (path, query, body) => {
         const parts = (rest + (value ?? "")).split("\n")
         rest = done ? "" : parts.pop() ?? ""
         for (const l of parts) if (l.trim() !== "") lines.push(JSON.parse(l))
+        changed()
         if (done) break
       }
     } catch (e) { error = e }
     ended = true
+    changed()
   })()
-  const has = (what, f, ms) => until(what, () => { const l = lines.find(f); if (l === undefined && ended) throw new Error(`${what}: the stream ended (${error ?? "done"}) after ${JSON.stringify(lines.map(brief))}`); return l }, ms)
+  /** The first line that `f` holds of, as it comes (failing with `what` after `ms`, or should the stream end first). */
+  const has = async (what, f, ms = 20000) => {
+    const deadline = Date.now() + ms
+    for (;;) {
+      const l = lines.find(f)
+      if (l !== undefined) return l
+      if (ended) throw new Error(`${what}: the stream ended (${error ?? "done"}) after ${JSON.stringify(lines.map(brief))}`)
+      const left = deadline - Date.now()
+      if (left <= 0) throw new Error(`${what}: not within ${ms / 1000} s`)
+      await within(left, what, next).catch(() => {})
+    }
+  }
   // (\`reading\`: until the stream ends, within 30 s)
   return { lines, get reading() { return within(30_000, `the stream from ${path} ending`, reading) }, has, get ended() { return ended } }
 }

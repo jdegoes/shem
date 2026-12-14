@@ -348,36 +348,46 @@ says which.
   for many elements. A submitted invocation's
   receipt, the CLI's `ShemCall` waiter, and an actor's own calls are not
   bounded.
-- A platform limit over HTTP: Golem 1.6.1 takes a router's whole
-  response whether or not the client reads and keeps it for the client,
-  without bound (it carries the body as one event per byte into the
-  agent's durable stream, which waits for no reader). So a slow HTTP
-  client holds the producer back only as far as Golem has taken from
-  the router. The same path sets Golem's pace: about 260,000
-  characters a second to a client that reads continuously, which the
-  tests check stays above 150,000. A router whose client reads slowly
-  is not taken for gone while Golem still runs it.
+- A platform limit over HTTP: Golem takes a router's whole response
+  whether or not the client reads and keeps it for the client, without
+  bound (read in Golem 1.6.1's source: it carries the body as one event
+  per byte into the agent's durable stream, which waits for no reader;
+  the tests that show it still pass on 1.6.4). So a slow HTTP client
+  holds the producer back only as far as Golem has taken from the
+  router. The same path sets Golem's pace: about 220,000 characters a
+  second to a client that reads continuously on Golem 1.6.4 (260,000 on
+  1.6.1), which the tests check stays above 150,000. A router whose
+  client reads slowly still polls within its lease (Golem holds it about
+  4 s in each write), so it keeps its call.
 - Golem traps an ephemeral agent whose wait for a promise lasts 60 s,
   so a router awaits none: a client may pause a stream for minutes and
   still get every element (the tests pause one 90 s). Golem ends any
   HTTP exchange after 300 s.
 - Helper agents are deleted only through Golem's REST API, so `host`
   needs `cleanup`: a URL and a token.
-- A router's caller that goes away while awaiting an answer is noticed
-  once Golem ends the router, 2 s after the caller went (Golem's
-  cleanup timeout, which no Shem code can shorten), and otherwise after
-  three seconds without a poll, unless Golem still runs the router (one
-  whose client reads slowly may not run for seconds). Those three seconds are counted
-  to when the watch was asked for, not to
-  when it runs, so a caller still polling is never taken for gone while
-  Golem holds its inbox (a test holds every pool inbox 5 s, four
-  times, with six calls under way).
+- A caller is let go by the rule every provider keeps
+  ([What a caller holds](/docs/guides/streaming/#what-a-caller-holds)).
+  A router's caller that goes away is noticed once Golem ends the
+  router, 2 s after the caller went (Golem's cleanup timeout, which no
+  Shem code can shorten). Otherwise each poll of a call's inbox, by a
+  router or by a caller in a function's worker (at least every 250 ms
+  while the call is open), renews the caller's 10 s lease. A call whose
+  caller has not polled for 10 s is fenced, whether or not Golem still
+  runs that caller: one still running is interrupted and a caller that
+  comes back hears interruption; one that had ended keeps its elements
+  and its end 15 minutes. The 10 s are counted to when the watch was
+  asked for, not to when it runs, so a caller still polling is never
+  taken for gone while Golem holds its inbox. The tests stall a router
+  12 s (fenced 10 s after its last poll) and 5 s (kept), and interrupt
+  a function's worker that calls (fenced) and resume it after 5 s
+  (kept).
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
 - Deploy with `npm run deploy` (`scripts/deploy.mjs`), not with
   `golem deploy` alone. Golem switches traffic to new code at once and
-  loads it at its first use, and on Golem 1.6.1 on macOS that load has
-  held requests for 30 s to over two minutes, before any of Shem's code
-  runs: it waits for a lock that unloading other code holds.
+  loads it at its first use, and on macOS that load has held requests
+  for 30 s to over two minutes (measured on Golem 1.6.1), before any of
+  Shem's code runs: it waits for a lock that unloading other code
+  holds.
 `npm run deploy` runs `golem deploy` through a local proxy in front of
   Golem's REST API, which holds the deploy's last call (the one that
   makes the uploaded revisions a deployment, current at once) while a

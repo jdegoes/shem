@@ -1,5 +1,5 @@
-// A Shem timer ends when it is due, as on every other provider, not when Golem's scheduler next looks: Golem 1.6.1 looks
-// for due scheduled invocations every 2 s (`worker_executor.scheduler.refresh_interval`), and a timer kept only as a
+// A Shem timer ends when it is due, as on every other provider, not when Golem's scheduler next looks: Golem looks
+// for due scheduled invocations every 2 s (read and measured on 1.6.1; this check passes on 1.6.4) (`worker_executor.scheduler.refresh_interval`), and a timer kept only as a
 // scheduled `deliver` of a wake-up came a median 1.1 s and up to 4.1 s late (README, Timers). A waker (`Waker`) now
 // sleeps until the timer is due and brings the wake-up; the scheduled one stays as a backstop.
 // Here `CALLS` router requests, `CONCURRENCY` at a time, each to a new actor (`alarmrun.ring`, a 100 ms timer): for

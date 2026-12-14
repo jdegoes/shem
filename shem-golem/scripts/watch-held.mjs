@@ -30,8 +30,11 @@ for (let cycle = 0; cycle < CYCLES; cycle++) {
   await sleep(cycle === 0 ? 2500 : HOLD + 1500)
   const slots = JSON.stringify(Array.from({ length: 16 }, (_, n) => `pool-2-${n}`))
   const held = await new Promise((resolve) =>
-    execFile("golem", ["agent", "invoke", ...golemArgs, "--trigger", "ShemReaper()", "hold", slots, String(HOLD)], { encoding: "utf8" },
-      (e, out, err) => resolve(e ? String(err || e).slice(0, 300) : undefined)))
+    // (without the CLI's live stream, and bounded: Golem 1.6.1 once never answered a hold's trigger, and the CLI's
+    // stream, reconnecting every 10 ms to an agent it could not find, sent 366,348 requests in 15 minutes, until the
+    // server was stopped: README, Test)
+    execFile("golem", ["agent", "invoke", ...golemArgs, "--no-stream", "--trigger", "ShemReaper()", "hold", slots, String(HOLD)], { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
+      (e, out, err) => resolve(e ? `${e.killed ? "no answer in 60 s: " : ""}${String(err || e).slice(0, 300)}` : undefined)))
   if (held !== undefined) notHeld.push(held)
 }
 const answers = await Promise.all(calls)
