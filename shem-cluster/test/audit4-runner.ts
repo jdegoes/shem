@@ -11,9 +11,12 @@
 import { Effect, Exit, Layer } from "effect"
 import { Actor } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
+import { accountLoops } from "./gates.js"
 import { burst, cut, hear, once, recv, sender, Slow, slow } from "./audit4-app.js"
 
 const [sqlite, port] = process.argv.slice(2)
+// (its read loops' reads, accounted beside the file for the gates' probe: gates.ts, accountLoops)
+accountLoops(sqlite!)
 const calls = Number(process.env.A4_CALLS ?? "0")
 const millis = Number(process.env.A4_MILLIS ?? "4000")
 Effect.runFork(Effect.scoped(Effect.gen(function* () {

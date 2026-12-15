@@ -22,15 +22,25 @@
  *   runners' 412 ms, so E read a third of the wait a commit met);
  * - each probe's latency, from asking to its commit's end: their mean is `M`, the wait a commit met.
  *
+ * - each read of the runners' message read loops, as each runner says it (`accountLoops`, in a file beside the
+ *   test's: when it began, how long it took, what it found): a message handed to a runner through its read loop waits
+ *   for the next read to begin and for that read, which claims it, to end. That is the iteration `I`: the mean wait
+ *   from a moment at random to the next read's start (`Σc² / 2Σc`, over the gaps c between one loop's reads), plus the
+ *   mean read that found messages (`loopIteration`). Under load a read that found messages took 4.3 s at the median
+ *   (ticket 27): it waits for the connection behind the process's other writes, then for the lock, as no single
+ *   commit does, so a hop is not a commit.
+ *
  * A commit's expected wait is `E = max(h / (1 − ρ), M)`: the wait of one server's queue at occupancy ρ, with service
  * time h, or the wait measured if longer. The gate for a step is
  *
- *     gate = base + k × min(L, W_MAX),   L = max(E, the probe in flight's time so far)
+ *     gate = base + k × min(L, W_MAX) + hops × min(I, W_MAX),   L = max(E, the probe in flight's time so far)
  *
  * - `base`: the bound on a free machine, where L is a few milliseconds (the fixed bound each gate had before);
- * - `k`: how many commits the step waits on one after another (each gate's `k` is counted where it is defined, below);
+ * - `k`: how many commits the step waits on one after another, and `hops`, how many messages it waits on, one after
+ *   another, each delivered through its receiver's read loop (each gate's `k` and `hops` are counted where they are
+ *   defined, below);
  * - `W_MAX`: the slowest storage accepted, the lease (15 s, decision 430): a commit slower than that loses a runner's
- *   shards whatever the code does. So each gate has a ceiling, `base + k × W_MAX`. A probe still in flight counts for
+ *   shards whatever the code does. So each gate has a ceiling, `base + (k + hops) × W_MAX`. A probe still in flight counts for
  *   as long as it has taken, so a storage, or a probe, that stops altogether reaches the ceiling and fails there as a
  *   hang (`test/gates-hang.ts`).
  *
@@ -43,10 +53,16 @@
  *
  * A gate is read when it is checked, so a storage slowing mid-run widens the gates still to come, up to its ceiling.
  */
+import { appendFileSync, closeSync, openSync, readSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { Effect, Exit, Fiber } from "effect"
 import { TURN_SUFFIX } from "../src/shem-cluster.js"
 
+/** What a step waits on, one after another: `commits`, and `hops`, messages each delivered through a read loop. */
+export interface Step { readonly commits: number; readonly hops: number }
+const claim = /^the claim of /
+/** The step that waits on `path`'s entries: each a commit, but a claim, which is a hop (`loopIteration`). */
+export const stepOf = (path: ReadonlyArray<string>): Step => ({ commits: path.filter((s) => !claim.test(s)).length, hops: path.filter((s) => claim.test(s)).length })
 /**
  * The commits a first element waits on, one after another, on the longest path (an actor's method forwarding a
  * function's elements, ticket 27's `Fwd.relay`), as traced statement by statement (each message saved by its sender
@@ -67,21 +83,23 @@ export const FIRST_PATH = [
   "the claim of that Deliver, by the actor's runner",
   "the actor's turn that emits the element"
 ] as const
-/** A first element of a call: `FIRST_PATH`'s commits, 12. */
-export const K_FIRST = FIRST_PATH.length
+/** A first element of a call: `FIRST_PATH`'s 8 commits and its 4 claims, each a hop. */
+export const K_FIRST = stepOf(FIRST_PATH)
+const plus = (...steps: ReadonlyArray<Step>): Step => ({ commits: steps.reduce((a, x) => a + x.commits, 0), hops: steps.reduce((a, x) => a + x.hops, 0) })
 /** A call's end through a runner's death: its first element (`K_FIRST`), the handover once the dead runner's locks
- *  expire (the acquire, its fencing take in it, and the claim of the call again, 2), the run again to its first
- *  element (`K_FIRST`), its end and its reply (2). The lease's expiry itself is time, not commits: it is in the base. */
-export const K_CALL = K_FIRST + 2 + K_FIRST + 2
+ *  expire (the acquire, its fencing take in it: 1 commit; and the claim of the call again: 1 hop), the run again to its
+ *  first element (`K_FIRST`), its end and its reply (2 commits). The lease's expiry itself is time, not commits: it is
+ *  in the base. */
+export const K_CALL = plus(K_FIRST, { commits: 1, hops: 1 }, K_FIRST, { commits: 2, hops: 0 })
 /** The runners sharing the shards as assigned: each child's registration (1), the releases of what it is due (one
  *  batch, 1), its acquire (1), the fencing of nothing (no call yet), each made again within an interval if missed
- *  behind a busy file (×2): 6. */
-export const K_SHARE = 6
+ *  behind a busy file (×2): 6 commits. */
+export const K_SHARE: Step = { commits: 6, hops: 0 }
 /** Runs stopping, and their keys leaving the store, after their calls ended: the stop's save (1), the turn's saves
- *  (2), the reply (1): 4. */
-export const K_SETTLE = 4
-/** A whole run: the sharing, a call, the settling, one after another: 24. */
-export const K_ALL = K_SHARE + K_CALL + K_SETTLE
+ *  (2), the reply (1): 4 commits. */
+export const K_SETTLE: Step = { commits: 4, hops: 0 }
+/** A whole run: the sharing, a call, the settling, one after another. */
+export const K_ALL = plus(K_SHARE, K_CALL, K_SETTLE)
 /** The slowest storage accepted (one commit): the lease, `shardingDefaults`' 15 s. */
 export const W_MAX = 15_000
 
@@ -144,7 +162,68 @@ export const walCommits = (path: string): (() => number) => {
   }
 }
 
-/** The probe of `sqlite`'s write lock, from now until this process exits. */
+/** The file beside a test's SQLite file where its runners account for their read loops' reads (`accountLoops`). */
+export const LOOPS_SUFFIX = "-shem-loops"
+/** One read of a runner's message read loop: its process, when it began (epoch ms), how long it took, what it found. */
+export interface LoopRead { readonly pid: number; readonly start: number; readonly ms: number; readonly found: number }
+/**
+ * In a runner process of a test: account for each read of its message read loops (the provider's test hook, beside
+ * any other set) in the file beside `sqlite` (`LOOPS_SUFFIX`), one line a read.
+ */
+export const accountLoops = (sqlite: string): void => {
+  const key = Symbol.for("shem/cluster/testing")
+  const g = globalThis as { [k: symbol]: unknown }
+  const hooks = (g[key] ?? {}) as { loop?: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void }
+  const other = hooks.loop
+  const file = sqlite + LOOPS_SUFFIX
+  g[key] = { ...hooks, loop: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => {
+    other?.(start, preEnd, end, shards, requests)
+    try { appendFileSync(file, `${process.pid} ${(performance.timeOrigin + start).toFixed(1)} ${(end - start).toFixed(1)} ${requests.filter((r) => !r.startsWith("FAILED")).length}\n`) } catch { /* (the test's directory gone: nothing to account to) */ }
+  } }
+}
+/**
+ * A loop's iteration as a hop waits for it (ms): the mean wait from a moment at random to the start of the next read
+ * of the loop holding the message (`Σc² / 2Σc` over the gaps c between each loop's reads, start to start), plus the
+ * mean read that found messages (all reads, if none did). 0 with no reads yet.
+ */
+export const loopIteration = (reads: ReadonlyArray<LoopRead>): number => {
+  if (reads.length === 0) return 0
+  const byPid = new Map<number, Array<LoopRead>>()
+  for (const r of reads) { const a = byPid.get(r.pid); if (a === undefined) byPid.set(r.pid, [r]); else a.push(r) }
+  let sum = 0, squares = 0
+  for (const a of byPid.values()) {
+    a.sort((x, y) => x.start - y.start)
+    for (let i = 1; i < a.length; i++) { const c = a[i]!.start - a[i - 1]!.start; sum += c; squares += c * c }
+  }
+  const found = reads.filter((r) => r.found > 0)
+  const counted = found.length > 0 ? found : reads
+  return (sum > 0 ? squares / (2 * sum) : 0) + counted.reduce((a, r) => a + r.ms, 0) / counted.length
+}
+/** The reads accounted in `path` (`accountLoops`) from now on, read as far as written each time it is asked. */
+export const loopReads = (path: string): (() => ReadonlyArray<LoopRead>) => {
+  const reads: Array<LoopRead> = []
+  let offset = 0, rest = "", fd: number | undefined
+  const chunk = Buffer.alloc(65536)
+  return () => {
+    try {
+      fd ??= openSync(path, "a+")
+      for (;;) {
+        const n = readSync(fd, chunk, 0, chunk.length, offset)
+        if (n <= 0) break
+        offset += n
+        const lines = (rest + chunk.toString("utf8", 0, n)).split("\n")
+        rest = lines.pop()!
+        for (const l of lines) {
+          const [pid, start, ms, found] = l.split(" ").map(Number) as [number, number, number, number]
+          if (Number.isFinite(found)) reads.push({ pid, start, ms, found })
+        }
+      }
+    } catch { if (fd !== undefined) { try { closeSync(fd) } catch {} fd = undefined } }
+    return reads
+  }
+}
+
+/** The probe of `sqlite`'s write lock, and of its runners' read loops (`accountLoops`), from now until this process exits. */
 export const probe = (sqlite: string) => {
   let worst = 0
   let since: number | undefined
@@ -224,6 +303,9 @@ export const probe = (sqlite: string) => {
   setInterval(wal, 100).unref()
   const began = performance.now()
   const now = () => derive(probes, inFlight(), { commits: wal(), ms: performance.now() - began })
+  const loops = loopReads(sqlite + LOOPS_SUFFIX)
+  const iteration = () => loopIteration(loops())
+  const stepOfK = (k: number | Step): Step => typeof k === "number" ? { commits: k, hops: 0 } : k
   return {
     /** The per-commit bound so far, `L` (ms). */
     worst: () => now().l,
@@ -237,13 +319,15 @@ export const probe = (sqlite: string) => {
     expected: () => now().expected,
     /** Whether the storage stopped (the probe in flight at `W_MAX`): a gate missed now is a hang. */
     hung: () => inFlight() >= W_MAX,
-    /** `base + k × min(L, W_MAX)`, in ms. */
-    gate: (base: number, k: number) => base + k * Math.min(now().l, W_MAX),
+    /** A read loop's iteration as a hop waits for it so far, `I` (ms). */
+    iteration,
+    /** `base + k × min(L, W_MAX) + hops × min(I, W_MAX)`, in ms (`k` a number: commits, no hops). */
+    gate: (base: number, k: number | Step) => { const st = stepOfK(k); return base + st.commits * Math.min(now().l, W_MAX) + st.hops * Math.min(iteration(), W_MAX) },
     /** The probe's account: its commits, their median and worst latency, and the lock's occupancy and capacity. */
     summary: () => {
       const s = [...samples].sort((a, b) => a - b)
       const median = s.length === 0 ? 0 : s[Math.floor(s.length / 2)]!
-      return `storage probe: ${s.length} commits, median ${Math.round(median)} ms, worst ${Math.round(Math.max(worst, inFlight()))} ms; ${now().state}${now().saturated ? " (saturated)" : ""}`
+      return `storage probe: ${s.length} commits, median ${Math.round(median)} ms, worst ${Math.round(Math.max(worst, inFlight()))} ms; ${now().state}${now().saturated ? " (saturated)" : ""}; I ${Math.round(iteration())} ms a hop over ${loops().length} loop reads`
     }
   }
 }
@@ -286,8 +370,8 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   // (a run on a saturated storage fails its liveness, though every step met its gate: the lease cannot be kept)
   const live = Exit.isSuccess(exit) && !gauge.saturated()
   if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${gauge.why()})`)
-  else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms (${gauge.state()})`)
-  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms; ${gauge.why()})\n  ${String(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
+  else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms (${gauge.state()})`)
+  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms + hops × ${Math.round(Math.min(gauge.iteration(), W_MAX))} ms; ${gauge.why()})\n  ${String(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
   return safety.length > 0 || !live
 }
 

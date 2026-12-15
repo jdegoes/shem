@@ -16,7 +16,11 @@
  * - GD3 on a file another process holds 100 ms in every 110, the probe is not starved: asking every 2 ms, it takes
  *   the lock within the next 10 ms gap. Asking in SQLite's busy handler (sleeps growing to 100 ms, as the probe once
  *   did) or after a pause doubling to 50 ms, its tries seldom fall in a gap: it waited seconds here, and up to 93 s in
- *   ticket 27 under load.
+ *   ticket 27 under load;
+ * - GD4 a step's hops, each a message delivered through its receiver's read loop, add the loops' iteration as the
+ *   runners account for it (`accountLoops`): from reads 1 s apart, each 200 ms and finding a message, a hop waits
+ *   700 ms (500 to the next read's start, 200 for it), and a first element's four claims count as hops, not commits.
+ *   Before, a gate counted commits only, and under load a read that found messages took 4.3 s at the median.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -26,7 +30,7 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit } from "effect"
-import { derive, probe, W_MAX } from "./gates.js"
+import { accountLoops, derive, K_FIRST, loopIteration, probe, W_MAX } from "./gates.js"
 import { tempDir } from "./temp.js"
 
 let failed = false
@@ -112,6 +116,32 @@ await check("GD3 on a file another process holds 100 ms in every 110, the probe 
   assert.ok(commits >= 20, `the probe made ${commits} commits in 10 s: starved (${s})`)
   assert.ok(worst < 500, `a probe waited ${worst} ms for a lock let go every 110 ms (${s})`)
   return s
+}).pipe(Effect.scoped))
+
+await check("GD4 a step's hops add the read loops' iteration as the runners account for it: from reads 1 s apart, each 200 ms and finding a message, a hop waits 700 ms; a first element's claims are hops", Effect.gen(function* () {
+  // (from reads given: one loop, reads 1 s apart start to start, each 200 ms; a second loop's empty reads count for
+  // the gaps, not for the read a hop waits for)
+  const one = Array.from({ length: 10 }, (_, i) => ({ pid: 1, start: i * 1000, ms: 200, found: 1 }))
+  const empty = Array.from({ length: 10 }, (_, i) => ({ pid: 2, start: i * 1000 + 300, ms: 5, found: 0 }))
+  assert.equal(Math.round(loopIteration(one)), 700, `reads 1 s apart, 200 ms each, made a hop ${loopIteration(one)} ms`)
+  assert.equal(Math.round(loopIteration([...one, ...empty])), 700, `empty reads changed the read a hop waits for: ${loopIteration([...one, ...empty])} ms`)
+  assert.equal(loopIteration([]), 0, "the control: no reads made a hop wait")
+  assert.deepEqual(K_FIRST, { commits: 8, hops: 4 }, `a first element counted ${JSON.stringify(K_FIRST)}, not 8 commits and its 4 claims as hops`)
+  // (as a runner accounts for them, beside a file, read by the probe)
+  const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
+  const file = join(dir, "loops.db")
+  { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
+  const gauge = probe(file)
+  accountLoops(file)
+  const hook = (globalThis as { [k: symbol]: { loop: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void } })[Symbol.for("shem/cluster/testing")]!
+  const t0 = performance.now() - 20_000
+  for (const r of one) hook.loop(t0 + r.start, t0 + r.start, t0 + r.start + r.ms, 1, ["1"])
+  yield* Effect.sleep("1 second")
+  const i = gauge.iteration()
+  assert.ok(Math.abs(i - 700) < 1, `the probe read a hop of ${i} ms from the runners' account, not 700`)
+  const free = gauge.gate(0, { commits: 0, hops: 4 })
+  assert.ok(Math.abs(free - 2800) < 4, `four hops gated ${free} ms, not 4 × 700`)
+  return `a hop ${Math.round(i)} ms; four hops ${Math.round(free)} ms`
 }).pipe(Effect.scoped))
 
 process.exit(failed ? 1 : 0)

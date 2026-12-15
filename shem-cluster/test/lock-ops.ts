@@ -60,7 +60,14 @@
  *   behind the write, as Effect Cluster's message read loop waited behind the writes queued on a busy file);
  * - LO20 an acquire takes the fencing generation of each shard it takes in its own transaction, which commits anyway:
  *   the first activation's take then answers with no write (it was a commit of its own, 290 ms holding the file's
- *   write lock under load), the generation moved on after another runner's, and again after a release.
+ *   write lock under load), the generation moved on after another runner's, and again after a release;
+ * - LO21 a message read of the read loop that finds a message claims it ahead of the writes queued on the connection,
+ *   each waiting for another process's lock: its claim commits after the write holding the connection, before the
+ *   others (it waited behind all of them, and under load a read that found messages waited 12.3 s at the 90th
+ *   percentile for the connection before its claim began);
+ * - LO22 urgent work waiting for another process's lock lends the connection to plain reads between its tries, and
+ *   to nothing else: an empty message read answers at once, and a write waits for the urgent work's end (the read
+ *   waited for the whole lease transaction, and under load the read loop's plain read waited 1.1 s at the median).
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -395,7 +402,8 @@ await check("LO10 a statement interrupted between its tries lends the connection
   }))))
   yield* Effect.sleep("50 millis")
   let other: string | undefined
-  const next = yield* Effect.forkScoped(Effect.andThen(sql.unsafe("select 1"), Effect.sync(() => { other = urgent })))
+  // (a write: a plain read may be lent the connection by the urgent transaction itself, pausing between its tries)
+  const next = yield* Effect.forkScoped(Effect.andThen(sql.unsafe("insert into lo10 values (5)"), Effect.sync(() => { other = urgent })))
   yield* Effect.sleep("100 millis")
   const interrupted = yield* Effect.forkScoped(Fiber.interrupt(write2))
   yield* freed2
@@ -695,6 +703,60 @@ await check("LO20 an acquire takes the fencing generation of each shard it takes
   const g3 = yield* fence.take("default:1", R, false)
   assert.equal(g3, 6, `after a release and a new acquire the take answered generation ${g3}, not 6`)
   return `generations ${g1}, ${g2} in ${took} ms with the file held; ${g3} after a release`
+}))
+
+await check("LO21 a message read that finds a message claims it ahead of the writes queued on the connection, each waiting for another process's lock: its claim commits after the write holding the connection, before the rest", Effect.gen(function* () {
+  const file = join(dir, "lo21.db")
+  const scope = yield* Effect.scope
+  const { sql } = yield* storage(file, R, scope)
+  const client = Layer.succeed(SqlClient.SqlClient, sql)
+  yield* Layer.buildWithScope(SqlMessageStorage.layerMigrations({}).pipe(Layer.provide(client)), scope)
+  const messages = ShemCluster.preReadForTesting.preReading(yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(client, NodeCrypto.layerDigest)), sql)
+  // (one message due on shard 1; the claim, as it marks it read, records how many of the queued writes had landed)
+  read(file, (db) => {
+    db.exec("create table if not exists lo21 (x); create table if not exists lo21_seen (n)")
+    db.exec("create trigger if not exists lo21_claim after update of last_read on cluster_messages begin insert into lo21_seen select count(*) from lo21; end")
+    db.prepare("insert into cluster_messages (id, message_id, shard_id, entity_type, entity_id, kind, tag, payload, headers, processed, request_id, last_read, deliver_at) values (1, 'm1', 'default:1', 'T', 'e', 0, 't', '{}', '{}', 0, 1, NULL, NULL)").run()
+  })
+  const QUEUED = 6
+  // (another process holds the lock 1.5 s; six writes queue on the connection, the first holding it as it tries again)
+  const freed = yield* holder(file, 1500)
+  const writes: Array<Fiber.Fiber<unknown, unknown>> = []
+  for (let i = 0; i < QUEUED; i++) { writes.push(yield* Effect.forkScoped(sql.unsafe(`insert into lo21 values (${i})`))); yield* Effect.sleep("20 millis") }
+  yield* Effect.sleep("100 millis")
+  const [took, found] = yield* ms(messages.unprocessedMessages(["default:1", "default:2"], Date.now()))
+  for (const w of writes) yield* Fiber.join(w)
+  yield* freed
+  const seen = read(file, (db) => db.prepare("select n from lo21_seen").all().map((r) => Number(r.n)))
+  assert.equal(found.length, 1, `the control: the read found ${found.length} messages, not the one due`)
+  assert.equal(read(file, (db) => Number((db.prepare("select count(*) as n from lo21").get() as { n: number }).n)), QUEUED, "the control: not every queued write landed")
+  assert.deepEqual(seen, [1], `the claim committed with ${seen.join(",")} of the ${QUEUED} queued writes landed, not just the one holding the connection`)
+  return `the claim committed after 1 of ${QUEUED} queued writes, ${Math.round(took)} ms after the read began`
+}))
+
+await check("LO22 urgent work waiting for another process's lock lends the connection to plain reads between its tries, and to nothing else: an empty message read answers at once, a write waits for the urgent work's end", Effect.gen(function* () {
+  const file = join(dir, "lo22.db")
+  const scope = yield* Effect.scope
+  const { sql } = yield* storage(file, R, scope)
+  const client = Layer.succeed(SqlClient.SqlClient, sql)
+  yield* Layer.buildWithScope(SqlMessageStorage.layerMigrations({}).pipe(Layer.provide(client)), scope)
+  const messages = ShemCluster.preReadForTesting.preReading(yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(client, NodeCrypto.layerDigest)), sql)
+  read(file, (db) => db.exec("create table if not exists lo22 (x)"))
+  // (another process holds the lock 1.5 s; an urgent transaction waits for it, holding the connection as it tries again)
+  const freed = yield* holder(file, 1500)
+  let urgentEnded = 0
+  const u = yield* Effect.forkScoped(Effect.andThen(ShemCluster.urgentForTesting(sql.withTransaction(sql.unsafe("insert into lo22 values ('urgent')"))), Effect.sync(() => { urgentEnded = performance.now() })))
+  yield* Effect.sleep("200 millis")
+  const [took, found] = yield* ms(messages.unprocessedMessages(["default:1", "default:2"], Date.now()))
+  const w = yield* Effect.forkScoped(sql.unsafe("insert into lo22 values ('normal')"))
+  yield* Fiber.join(u)
+  yield* Fiber.join(w)
+  yield* freed
+  assert.deepEqual(found, [], "the control: the read found a message in an empty table")
+  assert.ok(urgentEnded > 0, "the control: the urgent transaction did not end")
+  assert.deepEqual(read(file, (db) => db.prepare("select x from lo22 order by rowid").all().map((r) => String(r.x))), ["urgent", "normal"], "a write was lent the connection by the urgent work: it landed first")
+  assert.ok(took < 300, `an empty message read waited ${Math.round(took)} ms behind urgent work waiting for another process's lock`)
+  return `an empty message read in ${Math.round(took)} ms while urgent work waited for the lock; the write after it`
 }))
 
 process.exit(failed ? 1 : 0)

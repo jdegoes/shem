@@ -164,7 +164,20 @@ delivers it to the runner that holds the actor's shard.
   statement waits between tries for another process's lock, as a
   refresh is, never while a transaction is open on it, so it reads only
   what is committed. An empty answer misses only a message committed
-  after the plain read, which the next poll finds.
+  after the plain read, which the next poll finds. The read loop's reads
+  (the plain read, and the transaction claiming what it found) take the
+  connection ahead of the other work waiting, after urgent work: one
+  read delivers every message its runner's shards hold, a write only its
+  own. Behind the process's writes, a read that found messages waited
+  1.4 s at the median and 12.3 s at the 90th percentile under load before
+  its claim began. A runner's loop makes one read at a time, so between
+  two holders of other work at most one read of each of this process's
+  runners on the file goes first. Urgent work (a refresh, a heartbeat)
+  waiting for another process's lock lends the connection to plain reads
+  between its tries, and to nothing else. Before, it held the connection
+  from every read: the loop's plain read waited 1.1 s at the median, and
+  in 69% of its waits over 300 ms a lease transaction was waiting for the
+  lock.
   Opening the file switches it to WAL. SQLite does not let that switch
   wait out the busy timeout while another process holds the file's
   write lock, as another runner does while switching a new file. So the
@@ -420,28 +433,40 @@ write-ahead log, X a second. The lock's service time is the time it is
 held per commit, `h = ρ / X`, and `C = 1 / h` the file's capacity in
 commits a second. A commit's expected wait is `E = max(h / (1 − ρ), M)`:
 one server's queue wait at occupancy ρ, or M, the probes' mean wait, if
-longer. Each gate is
+longer. The runners also account for each read of their message read
+loops in a file beside the test's (`accountLoops`). A message handed to
+a runner through its read loop waits for the loop's next read to begin,
+and for that read, which claims it, to end. That is the iteration `I`:
+the mean wait from a moment at random to the next read's start
+(`Σc² / 2Σc` over the gaps c between one loop's reads), plus the mean
+read that found messages. Under load such a read took 4.3 s at the
+median: it waits for the connection behind the process's other writes,
+then for the lock, as no single commit does. Each gate is
 
 ```text
-gate = base + k × min(max(E, in flight), W_MAX)
+gate = base + k × min(max(E, in flight), W_MAX) + hops × min(I, W_MAX)
 ```
 
 where `base` is the bound on a free machine (10 s to every call's
 first element, 55 s to a call's end: its run, the 15 s lease and a run
 again take about 25 s; 90 s to the shards shared; 30 s to settle),
-a probe in flight counts for its time so far, and `k` is how many
-commits the step waits on one after another: 12 to a first element,
-counted from the traced path of an actor's method forwarding a
+a probe in flight counts for its time so far, `k` is how many
+commits the step waits on one after another, and `hops` how many
+messages it waits on, each delivered through its receiver's read loop.
+Both are counted from the traced path of an actor's method forwarding a
 function's elements (each message saved by its sender and claimed by
-its receiver's read loop, each turn's store write: `FIRST_PATH`); 28
-to a call's end through a runner's death (two first elements and 4); 6
-to the shards shared; 4 to settle; 38 for the whole run. On a free
-machine E is a few milliseconds. `W_MAX` is the slowest storage
+its receiver's read loop, each turn's store write: `FIRST_PATH`, whose
+claims are its hops): 8 commits and 4 hops to a first element; 19 and
+9 to a call's end through a runner's death (two first elements, the
+acquire, the call claimed again, its end and its reply); 6 commits to
+the shards shared; 4 to settle; 29 and 9 for the whole run (`GD4`). On
+a free machine E is a few milliseconds, and I about half the 500 ms
+poll. `W_MAX` is the slowest storage
 accepted, the 15 s lease (decision 430: a commit slower than that
 loses a runner's shards whatever the code does), so each gate has a
 ceiling,
-`base + k × W_MAX`. A step that misses its gate is a liveness failure,
-printed with ρ, h, C and E. Once E reaches the lease the storage is
+`base + (k + hops) × W_MAX`. A step that misses its gate is a liveness failure,
+printed with ρ, h, C, E and I. Once E reaches the lease the storage is
 saturated: more is asked of the file than it can commit, and the run
 fails its liveness saying "storage saturated", even if every step met
 its gate. Before (decision 445), the per-commit bound was the worst
@@ -527,7 +552,13 @@ request): it finds a message exactly when Effect Cluster's read does
 (PR1), and the storage made with it answers the same (PR2). After an
 acquire, the first take of each shard it took answers with the file
 held, the generation moved on after another runner's and again after a
-release (LO20).
+release (LO20). A message read that finds a message claims it ahead of
+six writes queued on the connection, each waiting for another
+process's lock: its claim commits after the one write holding the
+connection, before the other five (LO21; it waited behind all six).
+Urgent work waiting for another process's lock lends the connection to
+an empty message read, which answers at once, but not to a write, which
+lands after the urgent work (LO22; the read waited 1.3 s).
 `test/release-flood.ts` has a runner holding all 300 shards hand half
 to a joining runner while each of its releases costs 1.5 s more: held
 as assigned in about 5 s, below the 12 s bound, its releases in 2 or 3

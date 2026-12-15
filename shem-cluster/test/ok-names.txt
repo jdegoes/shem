@@ -81,6 +81,7 @@
 1	GD1 the gate's per-commit bound is the lock's expected wait, from its occupancy, service time and the wait measured, not the worst probe's; at the lease it says the storage saturated (bounds 851, 20, 500, 7600 ms; storage saturated
 1	GD2 on a file another process holds 40% of the time, the probe measures the occupancy, the storage is not saturated, and the bound is the expected wait (storage probe
 1	GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap
+1	GD4 a step's hops add the read loops' iteration as the runners account for it
 1	HB-C1 a function run called through the Cluster provider runs ahead until its caller holds 10,000, then waits for a read
 1	HB-C2 a function run waiting for room is interrupted once its caller goes away
 1	HB-C3 an actor's turn waits while its caller holds 10,000 elements unread, other messages go on, and it is applied once the caller reads
@@ -106,6 +107,8 @@
 1	LO19 an empty message read answers while a write waits for another process's lock, its plain read lent the connection
 1	LO2 a shard released while its acquire is in flight ends released, and no acquire answers it after
 1	LO20 an acquire takes the fencing generation of each shard it takes, in its own transaction
+1	LO21 a message read that finds a message claims it ahead of the writes queued on the connection, each waiting for another process's lock
+1	LO22 urgent work waiting for another process's lock lends the connection to plain reads between its tries, and to nothing else
 1	LO3 a release whose delete fails is answered, and its row, renewed by no refresh, lets another runner take the shard within the lease
 1	LO4 the liveness probe fails while no heartbeat has ended within the lease less 3 s, and succeeds once one has
 1	LO5 on a free file, where a statement ends as it is made, refreshes go on renewing

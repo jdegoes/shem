@@ -140,6 +140,13 @@ finds nothing, so the provider makes it only once a plain read with the
 same conditions finds a message; that read is lent the connection the
 same way, never inside a transaction, and an empty answer misses only
 a message committed after it, which the next poll (500 ms) finds.
+The read loop's reads, the plain read and the claim of what it found,
+take the connection ahead of the runner's other waiting work, after a
+refresh or heartbeat: one read delivers every message the runner's
+shards hold, while a write delivers only its own (behind the runner's
+writes on a busy file, a read waited 12 s before its claim began). A
+refresh or heartbeat waiting for another process's lock lends the
+connection to plain reads between its tries, and to nothing else.
 Acquiring and
 releasing go the same way, in the background with no deadline, in the
 order asked: a runner handing many shards to a joining one on a busy
