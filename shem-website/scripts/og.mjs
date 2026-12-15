@@ -24,8 +24,8 @@ h1 em { color: #ffb48f; }
 p { margin: 28px 0 0; font-size: 28px; color: #c9c0b4; }
 </style></head><body><div class="glow"></div><div class="grid"></div><div class="inner">
 <div class="brand">${logo}Shem</div>
-<h1>Agents that keep<br><em>their word.</em></h1>
-<p>Durable, typed agents on Effect.</p></div></body></html>`
+<h1>Durable actors<br><em>and functions.</em></h1>
+<p>For Effect. Any app, two primitives, zero infrastructure.</p></div></body></html>`
 
 const b = await chromium.launch()
 const p = await b.newPage({ viewport: { width: 1200, height: 630 } })

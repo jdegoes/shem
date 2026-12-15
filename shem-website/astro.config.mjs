@@ -28,7 +28,7 @@ export default defineConfig({
     starlight({
       title: "Shem",
       description:
-        "Durable, typed agents on Effect: actors and functions with Schemas for everything.",
+        "Durable actors and functions for Effect: actors remember each user, order or room; functions finish what they start.",
       logo: { src: "./src/assets/logo.svg", alt: "Shem" },
       favicon: "/favicon.svg",
       head: [

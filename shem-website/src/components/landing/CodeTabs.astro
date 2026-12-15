@@ -1,18 +1,21 @@
 ---
-// A code window with file tabs. Tabs switch with a tiny script; with no
-// script, the first file shows.
+// A code window with tabs (files, or providers). Tabs switch with a tiny
+// script; with no script, the first one shows. `label` names the tab list,
+// shown in the bar before the tabs.
 import { Code } from "astro:components"
 
 interface Props {
   id: string
   files: ReadonlyArray<{ name: string; code: string; caption?: string }>
+  label?: string
 }
-const { id, files } = Astro.props
+const { id, files, label } = Astro.props
 ---
 <div class="window" data-tabs={id}>
   <div class="window-bar">
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-    <div class="tabs" role="tablist">
+    {label && <span class="tabs-label" id={`${id}-label`}>{label}</span>}
+    <div class="tabs" role="tablist" aria-labelledby={label ? `${id}-label` : undefined}>
       {files.map((f, i) => (
         <button
           role="tab"

@@ -9,7 +9,7 @@ export const GET: APIRoute = async () => {
   const lines = [
     "# Shem",
     "",
-    "> Shem is a TypeScript framework for durable, typed agents on Effect: actors and functions with Schemas for everything, run by a provider (memory, SQLite, Effect Cluster, Golem, Cloudflare). It is an early, unpublished preview; the API will change.",
+    "> Shem is a TypeScript library of durable actors and functions for Effect, with Schemas for everything: actors remember each user, order or room; functions finish what they start, even if a crash cuts them short; every function is also a tool for agents. A provider runs them (memory, SQLite, Effect Cluster, Golem, Cloudflare). It is an early, unpublished preview; the API will change.",
     "",
     "Every page is also served as Markdown at its path plus `.md`. The whole documentation, in one file: " + absolute("/llms-full.txt"),
     ""

@@ -1,191 +1,169 @@
 ---
+// The home page. It unfolds from the hero: each section below opens one
+// phrase of it, in the hero's order (decisions 451 to 457). Every code sample
+// is a #region of code/shem/test/home.ts, read verbatim, so each one compiles
+// and runs there; the platform `host` lines are each provider's documented
+// form (see its docs page).
 import "@fontsource-variable/inter"
 import "@fontsource-variable/jetbrains-mono"
 import "@fontsource/instrument-serif/400.css"
 import "@fontsource/instrument-serif/400-italic.css"
 import "../styles/landing.css"
 import { Code } from "astro:components"
+import { readFileSync } from "node:fs"
 import CodeTabs from "../components/landing/CodeTabs.astro"
 import logo from "../assets/logo.svg?raw"
 import { SOURCE_URL, withBase, absolute } from "../site"
 
-const define = `import { Schema } from "effect"
-import { Actor, Fn } from "shem"
+// The hero, in one place.
+const HEADLINE = "Durable actors and functions for Effect."
+const SUBHEAD =
+  "Actors remember each user, order or room, and functions finish what they start, even if a crash cuts them short."
 
-// a function: a name and Schemas, nothing about how it runs
-export const Price = Fn.define("price", {
-  argument: { item: Schema.String },
-  result: Schema.Number,
-  error: Schema.Literal("unknown item")
-})
+// The samples, region by region: dedented, with nested region markers and
+// @ts-expect-error lines (the compile-error sample's) left out.
+const examples = readFileSync("../shem/test/home.ts", "utf8")
+const region = (name: string) => {
+  const m = examples.match(new RegExp(`// #region ${name}\\n([\\s\\S]*?)\\n\\s*// #endregion ${name}`))
+  if (!m) throw new Error(`home: no region ${name} in code/shem/test/home.ts`)
+  const lines = m[1].split("\n").filter((l) => !/^\s*\/\/ #(end)?region /.test(l) && !/@ts-expect-error/.test(l))
+  const indent = Math.min(...lines.filter((l) => l.trim() !== "").map((l) => l.match(/^ */)![0].length))
+  return lines.map((l) => l.slice(indent)).join("\n").replace(/\s+$/, "")
+}
+const imports = (names: string) => `import { ${names} } from "effect"\nimport { Actor, Fn, ShemProvider } from "shem"\n\n`
 
-// an actor: a constructor and methods
-export const Counter = Actor.define("counter", {
-  make: { start: Schema.Number },
-  methods: {
-    next: { result: Schema.Number },
-    add: { argument: { by: Schema.Number } },
-    watch: { emits: Schema.Number }      // streams to the caller
-  }
-})`
+const hero = [
+  { name: "cart.ts", code: `import { Schema } from "effect"\nimport { Actor } from "shem"\n\n${region("cart")}` },
+  { name: "price.ts", code: `import { Effect, Schema } from "effect"\nimport { Fn } from "shem"\n\n${region("price")}` },
+  { name: "test.ts", code: imports("Effect, Layer") + region("test") }
+]
 
-const implement = `import { Effect, Schema } from "effect"
-import { Actor, Fn, Method } from "shem"
-import { Counter, Price } from "./define.js"
-
-// pure: a turn returns the next state and what to do
-export const counter = Actor.implement(Counter)({
-  state: Schema.Number,
-  on: { start: ({ argument }) => ({ state: argument.start }) },
-  methods: {
-    next: ({ state, succeed }) =>
-      ({ state: state + 1, do: [succeed(state + 1)] }),
-    add: ({ state, argument }) => ({ state: state + argument.by }),
-    watch: Method.implement(Counter.methods.watch)({
-      on: { start: ({ emit, succeed }) => [emit(1), emit(2), succeed()] }
-    })
-  }
-})
-
-// effects live in functions, outside the turn; keys make retries safe
-export const price = Fn.implement(Price)(({ item }) =>
-  item === "tea" ? Effect.succeed(3) : Effect.fail("unknown item" as const))`
-
-const run = `import { Effect, Layer } from "effect"
-import { Actor, ShemProvider } from "shem"
-import { Counter } from "./define.js"
-import { counter } from "./implement.js"
-
-// every turn is saved; restart and pick up where you left off
-const env = ShemProvider.host(counter).pipe(
-  Layer.provideMerge(ShemProvider.persistent),
-  Layer.provide(ShemProvider.sqliteStore("shem.db")))
-
-const program = Effect.gen(function* () {
-  const c = Actor.client(Counter)({ start: 0 })
-  yield* c.add({ by: 5 })
-  yield* c.add.triggerAt(new Date(Date.now() + 60_000), { by: 1 })
-  return yield* c.next()                // 6 on the first run
-})
-
-Effect.runPromise(program.pipe(Effect.provide(env)))`
-
-const agent = `const ws = yield* Actor.create(Workspace.Workspace)(
-  { name: "repo" })
-const h = yield* Actor.create(Harness.Harness)({
-  instructions: "You maintain this repository.",
-  workspace: Actor.idOf(ws)
-})
-
-// stream the prompt: text, tool calls, their results
-yield* Ch.runForEach(h.prompt({ text: "Fix the README" }),
-  (e: Harness.Event) => Effect.log(e))
-
-yield* h.steer.trigger({ text: "Be brief." }) // next step
-yield* h.compact()                            // summarize
-
-// a Schema in, decoded data out
-const { data } = yield* Harness.structured(h, Report)(
-  "Review it.")`
-
-
-const pains = [
+// Only these lines change between providers.
+const where = [
+  { name: "Memory", code: region("memory"), caption: "Tests and local runs." },
+  { name: "SQLite", code: `// durable on one machine\n${region("sqlite")}`, caption: "One process, durable." },
   {
-    pain: "The agent died at step seven. Where was it?",
-    title: "Durable turns",
-    body: "Each turn's state is saved with its open requests. A new process restores the actor and resends unfinished work, with the same keys.",
-    href: withBase("/docs/guides/durability/")
+    name: "Effect Cluster",
+    code: `// shem-cluster: runners share one SQLite file\nconst app = host({ actors: [cart], functions: price,\n  sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8431 } })`,
+    caption: "Several processes, with failover."
   },
   {
-    pain: "The tool was there on your laptop and missing in production.",
-    title: "Availability, checked",
-    body: "An actor's requirements are computed from its implementation. Run it without a function it calls and the program does not compile.",
-    href: withBase("/docs/guides/running/")
+    name: "Cloudflare",
+    code: `// shem-cloudflare: each cart is a Durable Object\nconst { ShemActor, worker } = host({ actors: [cart], functions: price })`,
+    caption: "Durable Objects behind a Worker."
   },
   {
-    pain: "The retry charged the card twice.",
-    title: "Idempotency keys",
-    body: "Requests an actor makes derive their keys from its own, so a replay, or a call retried with the same key, sends the same keys, and the callee can drop the repeat.",
-    href: withBase("/docs/guides/idempotency/")
-  },
-  {
-    pain: "Promises here, streams there, callbacks in between.",
-    title: "One invocation model",
-    body: "Functions and methods share one shape: an argument, elements streamed either way, and exactly one end: a result, an error or an interruption.",
-    href: withBase("/docs/concepts/invocations/")
-  },
-  {
-    pain: "Moving to a new runtime means a rewrite.",
-    title: "One program, five providers",
-    body: "Actors run on memory, SQLite, Effect Cluster, Golem and Cloudflare. You choose the provider where the program runs; your definitions never mention it.",
-    href: withBase("/docs/providers/")
-  },
-  {
-    pain: "Testing the agent means paying for a model.",
-    title: "Deterministic tests",
-    body: "Handlers are pure and replayable. Script a model with Model.scripted and run the agent on the in-memory provider, with no network.",
-    href: withBase("/docs/guides/harnesses/")
+    name: "Golem",
+    code: `// shem-golem: each cart is a Golem agent\nhost({ actors: [cart], functions: price })`,
+    caption: "Agents recovered by Golem."
   }
 ]
 
-const more = [
-  { icon: "▢", title: "Workspaces", body: "Files and a shell for every agent: in memory, on disk, or in a remote sandbox.", href: withBase("/docs/guides/workspaces/") },
-  { icon: "⌥", title: "Tools and MCP", body: "Functions, clients and actors' methods become tools. MCP servers become functions.", href: withBase("/docs/guides/tools/") },
-  { icon: "↗", title: "HTTP and webhooks", body: "Serve actors and functions as endpoints, stream as NDJSON, and verify HMAC-signed webhooks.", href: withBase("/docs/guides/http/") },
-  { icon: "❯", title: "Command line", body: "shem run calls an actor's method from a shell, with the meaning of an HTTP call.", href: withBase("/docs/guides/cli/") },
-  { icon: "◎", title: "Receipts", body: "Submit an invocation, keep its receipt as data, attach to it from any process.", href: withBase("/docs/guides/durability/") },
-  { icon: "◷", title: "Timers and schedules", body: "Durable timers that fire after a restart, and schedules built from them.", href: withBase("/docs/guides/policies/") },
-  { icon: "⟲", title: "Policies and budgets", body: "Retries with derived keys, timeouts, and budgets that model steps spend.", href: withBase("/docs/guides/policies/") },
-  { icon: "⧉", title: "Composition", body: "Compose clients into new ones, with laws, and intercept functions, actors and clients.", href: withBase("/docs/concepts/pieces/") },
-  { icon: "≋", title: "Two forms", body: "Every actor speaks a message form and a method form, translated losslessly.", href: withBase("/docs/concepts/turns/") }
+const replaces = [
+  { was: "A database for per-user state", now: "an actor's state" },
+  { was: "A queue", now: "a message to an actor" },
+  { was: "Cron and schedulers", now: "durable timers, in a cron actor" },
+  { was: "Background-job workers", now: "functions an actor calls" },
+  { was: "An API tier", now: "functions served as endpoints" },
+  { was: "Session and cache stores", now: "actors" },
+  { was: "Agents and tools", now: "actors and functions" }
 ]
 
-const providers = [
-  { name: "Memory", note: "Tests and local runs", detail: "ShemProvider.memory" },
-  { name: "SQLite", note: "One machine, durable", detail: "ShemProvider.persistent" },
-  { name: "Effect Cluster", note: "Runners with failover", detail: "shem-cluster" },
-  { name: "Golem", note: "Durable WebAssembly agents", detail: "shem-golem" },
-  { name: "Cloudflare", note: "Workers and Durable Objects", detail: "shem-cloudflare" }
+const uses = [
+  { name: "Carts", body: "one per user" },
+  { name: "Rate limiters", body: "one per API key" },
+  { name: "Chat rooms", body: "one per room" },
+  { name: "Agents", body: "one per conversation" },
+  { name: "Long-running flows", body: "an actor with a run method" }
 ]
 
-const faqs = [
+const kinds = [
+  { name: "Endpoints", body: "Serve any function over HTTP.", code: "POST /fn/price" },
+  { name: "Scheduled jobs", body: "A cron actor triggers them on a durable timer.", code: "trigger.report(…)" },
+  { name: "Model calls", body: "A model step is a function, so it is saved and retried like one.", code: "Model.Step" },
+  { name: "Tools", body: "Every function is a tool for Effect AI and for Shem's agents.", code: "Fn.toolkit" }
+]
+
+const guarantees = [
+  { title: "One turn at a time", body: "An actor handles one message at a time, over its own state." },
+  { title: "Nothing lost", body: "Every message is applied at least once; a retry with the same key is dropped." },
+  { title: "Calls finish", body: "A call cut short runs again with the same key; its caller hears one result." },
+  { title: "Timers survive", body: "Timers and scheduled calls are stored, fire after a restart, and never early." },
+  { title: "No hidden order", body: "Messages may arrive in any order; let state say what comes next." },
+  { title: "Bounded streams", body: "A slow reader holds back its producer, at 10,000 unread elements." }
+]
+
+const providers = ["Memory", "SQLite", "Effect Cluster", "Cloudflare", "Golem"]
+const matrix = [
+  { row: "Best for", cells: ["tests, local runs", "one durable process", "several processes", "Workers and Durable Objects", "Golem agents"] },
+  { row: "State survives a crash", cells: ["no: lives in the process", "yes", "yes", "yes", "yes"] },
+  { row: "A call a crash cuts short", cells: ["runs again", "runs again", "runs again", "runs again", "resumes after its last finished step"] },
+  { row: "Callers outside", cells: ["Http.handler", "Http.handler", "the runners' HTTP routes", "the Worker's routes", "Golem's router"] },
+  { row: "Platform limits", cells: ["one process", "one process", "runners share one SQLite file; failover after 15 s", "snapshots in 60,000-character chunks; alarms end in 2189", "agent names compared in kebab-case; effect pinned to its SDK"] }
+]
+
+const rivals = [
   {
-    q: "Is Shem ready for production?",
-    a: "No. Shem is an early preview: a working seed of the design, tested heavily but unpublished, with an API that will change. It is being built as part of a talk on harnessing AI models with Effect."
+    name: "Temporal",
+    is: "A workflow engine, with a service to run or Temporal Cloud.",
+    adds: "Actors that keep state, typed by Schema, tested in memory with no server.",
+    wins: "Years in production, SDKs in many languages, a web UI, workflow versioning."
   },
   {
-    q: "Do I need to know Effect?",
-    a: "It helps. Shem's programs are Effects, its function implementations are Layers, and its values are Effect Schemas. If you know Effect.gen and Layer, you know enough to start."
+    name: "Restate",
+    is: "A durable runtime with its own server; handlers journal each step.",
+    adds: "No server of its own: the same code on five providers, typed by Effect.",
+    wins: "Production users, step-by-step journaling everywhere, a UI."
   },
   {
-    q: "How is an agent an actor?",
-    a: "A harness is an actor whose methods are prompt, steer, interrupt, compact and history. Its model steps and tool calls are requests it makes, so they are saved, retried and replayed like any other. On a durable provider, a crash mid-prompt resumes the loop, not the conversation from scratch."
+    name: "Durable Objects",
+    is: "Cloudflare's stateful objects, one per key, with storage and alarms.",
+    adds: "The same actors off Cloudflare too, and tests in memory.",
+    wins: "WebSockets and every platform feature, with no Shem writes per turn on your bill."
   },
   {
-    q: "Which models can I use?",
-    a: "Any Effect AI LanguageModel through Harness.loop, or Claude Code itself through ClaudeAgent.harness, which implements the same Harness definition over the Claude Agent SDK. Callers do not change when you swap."
-  },
-  {
-    q: "What does a provider do?",
-    a: "It runs actors and function calls: it hosts implementations, routes invocations, keeps state and timers, and answers callers outside. Every provider runs actors through the same host, so their behavior matches."
-  },
-  {
-    q: "Why the name?",
-    a: "In the old story, a shem is the name written on a golem that brings it to life. Here it is the definition: a name and its Schemas, which a provider brings to life."
+    name: "Effect Cluster and Workflow",
+    is: "Effect's entities (Shem's Cluster provider runs on them) and its durable workflows.",
+    adds: "Actors and functions over entities, definitions apart from implementations, four more providers, tools for agents.",
+    wins: "No layer in between: use them directly when Cluster is your only target or you want many durable steps."
   }
 ]
+
+const gaps = [
+  {
+    title: "Deploying with work in flight",
+    body: "What a deploy does to calls still running is designed but not built.",
+    href: `${SOURCE_URL}/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md`,
+    link: "Ticket 13"
+  },
+  { title: "No production references", body: "Nobody runs Shem in production yet." },
+  { title: "Early", body: "The packages are unpublished, and the API will change." },
+  { title: "Little tooling", body: "No dashboard for a stuck call yet; events come as a stream, ShemProvider.events." }
+]
+
+const transcript = `$ node shop.js
+› order o-7: run, 500 cents
+› charge 500 cents               key A
+› payment API: charged ch_1
+✕ process killed before charge answers
+
+$ node shop.js                   same shem.db
+› order o-7 resumes
+› charge 500 cents               key A, again
+› payment API: key A seen, returns ch_1
+✓ run answers "paid: ch_1: 500 cents"`
 ---
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Shem: agents that keep their word</title>
-    <meta name="description" content="Shem is a TypeScript framework for durable, typed agents on Effect: actors and functions with Schemas for everything, on any provider." />
+    <title>Shem: durable actors and functions for Effect</title>
+    <meta name="description" content={SUBHEAD} />
     <link rel="icon" href={withBase("/favicon.svg")} type="image/svg+xml" />
     <meta name="theme-color" content="#0e0c0a" />
-    <meta property="og:title" content="Shem: agents that keep their word" />
-    <meta property="og:description" content="Durable, typed agents on Effect: actors and functions with Schemas for everything." />
+    <meta property="og:title" content="Shem: durable actors and functions for Effect" />
+    <meta property="og:description" content={SUBHEAD} />
     <meta property="og:type" content="website" />
     <meta property="og:image" content={absolute("/og.png")} />
     <meta name="twitter:card" content="summary_large_image" />
@@ -201,9 +179,9 @@ const faqs = [
         </a>
         <nav class="nav-links" aria-label="Main">
           <a href={withBase("/docs/")}>Docs</a>
-          <a href={withBase("/docs/the-model/")}>The model</a>
-          <a href={withBase("/docs/guides/harnesses/")}>Agents</a>
+          <a href="#guarantees">Guarantees</a>
           <a href={withBase("/docs/providers/")}>Providers</a>
+          <a href="#compare">Compare</a>
           <a href={withBase("/docs/reference/modules/")}>Reference</a>
         </nav>
         <div class="nav-end">
@@ -216,243 +194,222 @@ const faqs = [
     </header>
 
     <main id="main">
-      <!-- hero -->
-      <section class="hero">
+      <!-- the hero: every section below unfolds one of its phrases -->
+      <section class="hero hero-split">
         <div class="glow" aria-hidden="true"></div>
-        <div class="wrap hero-inner">
-          <a class="pill" href={withBase("/docs/")}>
-            <span class="pill-tag">Preview</span>
-            Actors and functions on Effect
-            <span aria-hidden="true">→</span>
-          </a>
-          <h1>Agents that keep <em>their word.</em></h1>
-          <p class="lede">
-            Shem is a TypeScript framework for durable agents on Effect. Declare
-            actors and functions with Schemas for everything; every call is typed,
-            every turn can be saved, and the same code runs on any provider.
-          </p>
-          <div class="ctas">
-            <a class="btn btn-primary" href={withBase("/docs/quickstart/")}>Get started <span aria-hidden="true">→</span></a>
-            <a class="btn btn-ghost" href={withBase("/docs/the-model/")}>Read the model</a>
-            <button class="prompt" type="button" data-copy-prompt>
-              <span class="prompt-label">Copy prompt for your coding agent</span>
-              <span class="prompt-done" aria-live="polite"></span>
-            </button>
+        <div class="wrap hero-grid">
+          <div class="hero-text">
+            <p class="pill"><span class="pill-tag">Preview</span> TypeScript · Effect</p>
+            <h1>{HEADLINE}</h1>
+            <p class="lede">{SUBHEAD}</p>
+            <div class="ctas">
+              <a class="btn btn-primary" href={withBase("/docs/quickstart/")}>Get started <span aria-hidden="true">→</span></a>
+              <a class="btn btn-ghost" href={withBase("/docs/")}>Read the guide</a>
+              <a class="btn btn-ghost" href={SOURCE_URL}>GitHub</a>
+              <button class="prompt" type="button" data-copy-prompt>
+                <span class="prompt-label">Copy a prompt for your coding agent</span>
+                <span class="prompt-done" aria-live="polite"></span>
+              </button>
+            </div>
           </div>
-        </div>
-        <div class="wrap hero-code">
-          <CodeTabs id="hero" files={[
-            { name: "define.ts", code: define },
-            { name: "implement.ts", code: implement },
-            { name: "run.ts", code: run }
-          ]} />
+          <div class="hero-stack">
+            <CodeTabs id="hero" files={hero} />
+            <CodeTabs id="where" label="Runs on" files={where} />
+          </div>
         </div>
       </section>
 
-      <!-- runs on -->
-      <section class="runs-on" aria-label="Providers">
+      <!-- the hero's claim as a whole: two primitives in place of infrastructure -->
+      <section class="section replaces" id="primitives">
         <div class="wrap">
-          <p class="eyebrow center">// one program, every provider</p>
-          <ul class="provider-strip">
-            {providers.map((p) => <li>{p.name}</li>)}
+          <div class="section-head home-head">
+            <p class="eyebrow center">actors and functions</p>
+            <h2>Any app. Two primitives. <em>Zero infrastructure.</em></h2>
+            <p class="section-sub">
+              An actor exists once you call it, and is restored from its store when needed: you never
+              start or stop one. A function is stateless work. Together they replace the stack.
+            </p>
+          </div>
+          <ul class="mapping" aria-label="What actors and functions replace">
+            {replaces.map((r) => <li><span class="was">{r.was}</span><span class="arrow" aria-hidden="true">→</span><span class="now">{r.now}</span></li>)}
           </ul>
+          <p class="fine center">Runs in memory, on a SQLite file, Effect Cluster, Cloudflare or Golem.</p>
         </div>
       </section>
 
-      <!-- the model -->
-      <section class="section">
+      <!-- "Durable actors ... remember each user, order or room" -->
+      <section class="section" id="actors">
         <div class="wrap split">
           <div class="split-text">
-            <p class="eyebrow">// the model</p>
-            <h2>Every call has <em>one shape.</em></h2>
+            <p class="eyebrow">“actors remember each user, order or room”</p>
+            <h2>One actor per user, <em>order or room.</em></h2>
             <p>
-              Calling a function or an actor's method opens an <strong>invocation</strong>:
-              one argument, any number of elements streamed each way, and exactly one end.
+              An actor keeps its own state and saves it after every turn. Stop the process,
+              start another, and each actor picks up where it was.
             </p>
-            <p>
-              An actor handles one message per <strong>turn</strong>. It decides, evolves its
-              state, then produces outputs, whose requests run outside it. That is the whole model:
-              everything else in Shem is built from it.
-            </p>
-            <a class="more" href={withBase("/docs/the-model/")}>The model on one page <span aria-hidden="true">→</span></a>
-          </div>
-          <figure class="diagram" aria-label="An invocation: an argument, elements both ways, and one end">
-            <div class="lane">
-              <span class="node caller">caller</span>
-              <div class="wires">
-                <div class="wire w-arg"><span>argument</span></div>
-                <div class="wire w-yield"><span>emits · · ·</span></div>
-                <div class="wire w-recv"><span>· · · receives</span></div>
-              </div>
-              <span class="node callee">callee</span>
-            </div>
-            <div class="ends">
-              <span class="ends-label">exactly one end</span>
-              <div class="end ok"><b>result</b><small>it succeeded</small></div>
-              <div class="end err"><b>error</b><small>a typed failure</small></div>
-              <div class="end int"><b>interruption</b><small>it was stopped</small></div>
-            </div>
-            <div class="turn">
-              <span class="turn-label">one turn</span>
-              <ol>
-                <li><b>decide</b><small>read the message</small></li>
-                <li><b>evolve</b><small>next state, saved</small></li>
-                <li><b>outputs</b><small>requests, sent after</small></li>
-              </ol>
-            </div>
-          </figure>
-        </div>
-      </section>
-
-      <!-- what it solves -->
-      <section class="section">
-        <div class="wrap">
-          <div class="section-head">
-            <p class="eyebrow">// what shem solves</p>
-            <h2>The hard parts of agents, <em>by construction.</em></h2>
-          </div>
-          <div class="pain-grid">
-            {pains.map((p) => (
-              <a class="pain" href={p.href}>
-                <p class="pain-q">{p.pain}</p>
-                <h3>{p.title}</h3>
-                <p>{p.body}</p>
-              </a>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <!-- agents -->
-      <section class="section band">
-        <div class="wrap split reverse">
-          <div class="split-text">
-            <p class="eyebrow">// agents</p>
-            <h2>The agent loop, <em>as an actor.</em></h2>
-            <p>
-              A <strong>harness</strong> runs the loop: model steps and tool calls are requests
-              it makes, so on a durable provider a crash mid-prompt resumes where it stopped. Give it a workspace, tools
-              from your functions, and MCP servers.
-            </p>
-            <ul class="checks">
-              <li>Stream every event: text, tool calls, their results</li>
-              <li>Steer a running prompt, interrupt it, compact the history</li>
-              <li>Ask for a Schema and get decoded, typed data back</li>
-              <li>Swap in the Claude Agent SDK; callers do not change</li>
+            <ul class="uses" aria-label="What actors are for">
+              {uses.map((u) => <li><b>{u.name}</b><span>{u.body}</span></li>)}
             </ul>
-            <a class="more" href={withBase("/docs/guides/harnesses/")}>Agents and harnesses <span aria-hidden="true">→</span></a>
+            <a class="more" href={withBase("/docs/guides/durability/")}>Durability <span aria-hidden="true">→</span></a>
           </div>
-          <div class="agent-visual">
-            <div class="window solo">
-              <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">agent.ts</span></div>
-              <Code code={agent} lang="ts" theme="vesper" />
-            </div>
-            <ol class="events" aria-label="Events a prompt streams">
-              <li class="ev text"><span class="ev-k">text</span>Reading README.md first.</li>
-              <li class="ev call"><span class="ev-k">tool</span>exec <code>cat README.md</code></li>
-              <li class="ev res"><span class="ev-k">result</span><code>code 0</code> · 1 file</li>
-              <li class="ev call"><span class="ev-k">tool</span>edit <code>README.md</code></li>
-              <li class="ev steer"><span class="ev-k">steer</span>Be brief.</li>
-              <li class="ev reply"><span class="ev-k">reply</span>Fixed the install section.</li>
-            </ol>
+          <div class="window solo">
+            <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">restart.ts</span></div>
+            <Code code={region("restart")} lang="ts" theme="vesper" />
           </div>
         </div>
       </section>
 
-      <!-- compile time -->
-      <section class="section">
+      <!-- "functions finish what they start, even if a crash cuts them short" -->
+      <section class="section band" id="crash">
+        <div class="wrap">
+          <div class="section-head home-head">
+            <p class="eyebrow center">“functions finish what they start”</p>
+            <h2>Even if a crash <em>cuts them short.</em></h2>
+            <p class="section-sub">
+              A call a crash cuts short is not dropped: it runs again until it finishes, and its
+              caller hears one result.
+            </p>
+          </div>
+          <div class="crash-grid">
+            <CodeTabs id="crash-code" files={[
+              { name: "charge.ts", code: region("charge") },
+              { name: "order.ts", code: region("order") }
+            ]} />
+            <figure class="window solo terminal">
+              <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">two runs, one charge</span></div>
+              <pre class="transcript">{transcript}</pre>
+              <figcaption class="caption">
+                This run is a test: <a href={`${SOURCE_URL}/blob/main/shem/test/home.ts`}>home.ts</a>, H4.
+              </figcaption>
+            </figure>
+          </div>
+          <dl class="rules">
+            <div><dt>The rule</dt><dd>A call cut short runs again from the start, with the same key. Side effects should tolerate running twice: pass the key on.</dd></div>
+            <div><dt>Over HTTP</dt><dd>A client gets the same by sending an <code>Idempotency-Key</code> header and retrying.</dd></div>
+            <div><dt>On Golem</dt><dd>A call resumes after its last finished step instead.</dd></div>
+          </dl>
+          <p class="center-link"><a class="more" href={withBase("/docs/guides/idempotency/")}>Idempotency keys <span aria-hidden="true">→</span></a></p>
+        </div>
+      </section>
+
+      <!-- "functions": more than endpoints (decision 455) -->
+      <section class="section" id="functions">
+        <div class="wrap">
+          <div class="section-head home-head">
+            <p class="eyebrow center">“and functions”</p>
+            <h2>Endpoints, jobs, <em>model calls, tools.</em></h2>
+            <p class="section-sub">A function is any stateless work. One definition serves all four.</p>
+          </div>
+          <ul class="tiles">
+            {kinds.map((k) => <li><h3>{k.name}</h3><p>{k.body}</p><code>{k.code}</code></li>)}
+          </ul>
+          <div class="fn-code">
+            <CodeTabs id="fn-code" files={[
+              { name: "price.ts", code: region("functions") },
+              { name: "nightly.ts", code: region("cron") }
+            ]} />
+          </div>
+          <p class="closing">
+            Agents are actors. <em>Tools are functions.</em>
+          </p>
+          <p class="center-link"><a class="more" href={withBase("/docs/guides/tools/")}>Tools and agents <span aria-hidden="true">→</span></a></p>
+        </div>
+      </section>
+
+      <!-- "for Effect" -->
+      <section class="section" id="effect">
         <div class="wrap split">
           <div class="split-text">
-            <p class="eyebrow">// checked at compile time</p>
-            <h2>A missing piece <em>does not compile.</em></h2>
+            <p class="eyebrow">“for Effect”</p>
+            <h2>Typed from end <em>to end.</em></h2>
             <p>
-              Typed code needs only definitions. Shem computes what each actor may call and create
-              from its implementation, transitively, and asks the program that runs it to provide
-              all of it.
+              Definitions are Effect Schemas, implementations are Layers, programs are Effects.
+              Shem works out what each actor calls, so a missing implementation does not compile.
             </p>
             <p>
-              Forget an implementation, misspell a method, end an invocation with an error it does
-              not declare, or await a child you never declared: TypeScript tells you, before anything
-              runs.
+              Tests run on the memory provider: no database, no server, no cluster.
             </p>
             <a class="more" href={withBase("/docs/reference/checks/")}>Everything the compiler checks <span aria-hidden="true">→</span></a>
           </div>
           <div class="window solo errwin">
             <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">main.ts</span></div>
-            <pre class="hand"><code><span class="k">const</span> env = ShemProvider.<span class="f">host</span>(shop).<span class="f">pipe</span>(
-  Layer.<span class="f">provideMerge</span>(ShemProvider.memory))
-
-Effect.<span class="f">runPromise</span>(<span class="bad">program.<span class="f">pipe</span>(Effect.<span class="f">provide</span>(env))</span>)</code></pre>
+            <Code code={region("missing")} lang="ts" theme="vesper" />
             <div class="diag" role="note">
               <span class="diag-icon" aria-hidden="true">✕</span>
               <div>
-                <p class="diag-msg">Type <code>FnAvailable&lt;"price", ...&gt;</code> is not assignable to type <code>never</code>.</p>
-                <p class="diag-hint">The shop calls <code>price</code>; provide its implementation where the program runs.</p>
+                <p class="diag-msg">Type <code>FnAvailable&lt;"charge", ...&gt;</code> is not assignable to type <code>never</code>.</p>
+                <p class="diag-hint">The order calls <code>charge</code>; provide its implementation where the program runs.</p>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- everything else -->
-      <section class="section">
+      <!-- "durable", stated precisely -->
+      <section class="section" id="guarantees">
         <div class="wrap">
-          <div class="section-head">
-            <p class="eyebrow">// in the box</p>
-            <h2>Everything an agent touches.</h2>
+          <div class="section-head home-head">
+            <p class="eyebrow center">“durable”, precisely</p>
+            <h2>What Shem <em>guarantees.</em></h2>
+            <p class="section-sub">The same on every provider. A difference between providers is a bug; the ones a platform makes unfixable are listed.</p>
           </div>
-          <div class="more-grid">
-            {more.map((m) => (
-              <a class="feature" href={m.href}>
-                <span class="feature-icon" aria-hidden="true">{m.icon}</span>
-                <h3>{m.title}</h3>
-                <p>{m.body}</p>
-              </a>
-            ))}
+          <ul class="guarantees">
+            {guarantees.map((g) => <li><h3>{g.title}</h3><p>{g.body}</p></li>)}
+          </ul>
+          <div class="table-wrap">
+            <table class="matrix">
+              <caption>The five providers</caption>
+              <thead>
+                <tr><td></td>{providers.map((p) => <th scope="col">{p}</th>)}</tr>
+              </thead>
+              <tbody>
+                {matrix.map((m) => <tr><th scope="row">{m.row}</th>{m.cells.map((c) => <td>{c}</td>)}</tr>)}
+              </tbody>
+            </table>
+          </div>
+          <p class="fine">
+            Memory, SQLite and HTTP are checked against one reference model; Effect Cluster and
+            Cloudflare by parity tests; Golem by end-to-end checks on a local Golem server.{" "}
+            <a href={withBase("/docs/providers/#what-differs-between-providers")}>Every difference, listed</a>.
+          </p>
+        </div>
+      </section>
+
+      <!-- compared -->
+      <section class="section" id="compare">
+        <div class="wrap">
+          <div class="section-head home-head">
+            <p class="eyebrow center">compared</p>
+            <h2>How Shem <em>compares.</em></h2>
+          </div>
+          <div class="table-wrap">
+            <table class="compare">
+              <thead>
+                <tr><td></td><th scope="col">What it is</th><th scope="col">What Shem adds</th><th scope="col">Where it wins</th></tr>
+              </thead>
+              <tbody>
+                {rivals.map((r) => <tr><th scope="row">{r.name}</th><td>{r.is}</td><td>{r.adds}</td><td class="wins">{r.wins}</td></tr>)}
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
 
-      <!-- providers -->
-      <section class="section">
+      <!-- the gaps -->
+      <section class="section" id="gaps">
         <div class="wrap">
-          <div class="section-head">
-            <p class="eyebrow">// providers</p>
-            <h2>Write it once. <em>Run it where it belongs.</em></h2>
-            <p class="section-sub">
-              Start in memory, keep it on SQLite, spread it across a cluster or a platform.
-              You choose the provider where the program runs, and your actors never mention it.
-            </p>
+          <div class="section-head home-head">
+            <p class="eyebrow center">early</p>
+            <h2>What isn't <em>there yet.</em></h2>
           </div>
-          <ol class="provider-path">
-            {providers.map((p, i) => (
+          <ul class="gaps">
+            {gaps.map((g) => (
               <li>
-                <span class="step">{String(i + 1).padStart(2, "0")}</span>
-                <h3>{p.name}</h3>
-                <p>{p.note}</p>
-                <code>{p.detail}</code>
+                <h3>{g.title}</h3>
+                <p>{g.body}{g.href && <> <a href={g.href}>{g.link}</a>.</>}</p>
               </li>
             ))}
-          </ol>
-        </div>
-      </section>
-
-      <!-- faq -->
-      <section class="section">
-        <div class="wrap faq-layout">
-          <div class="section-head left">
-            <p class="eyebrow">// questions</p>
-            <h2>Asked, <em>answered.</em></h2>
-            <p class="section-sub">Something else? The docs cover the model, every guide and every provider.</p>
-          </div>
-          <div class="faq">
-            {faqs.map((f) => (
-              <details>
-                <summary>{f.q}</summary>
-                <p>{f.a}</p>
-              </details>
-            ))}
-          </div>
+          </ul>
         </div>
       </section>
 
@@ -460,11 +417,11 @@ Effect.<span class="f">runPromise</span>(<span class="bad">program.<span class="
       <section class="final">
         <div class="glow low" aria-hidden="true"></div>
         <div class="wrap final-inner">
-          <h2>Give your agents <em>a name.</em></h2>
-          <p>Define it, implement it, and let a provider bring it to life.</p>
+          <h2>Start with <em>a test.</em></h2>
+          <p>An actor, a function, and the memory provider. Choose where it runs later.</p>
           <div class="ctas center">
             <a class="btn btn-primary" href={withBase("/docs/quickstart/")}>Get started <span aria-hidden="true">→</span></a>
-            <a class="btn btn-ghost" href={withBase("/docs/")}>Browse the docs</a>
+            <a class="btn btn-ghost" href={withBase("/docs/")}>Read the guide</a>
           </div>
         </div>
       </section>
@@ -477,32 +434,32 @@ Effect.<span class="f">runPromise</span>(<span class="bad">program.<span class="
             <span class="brand-mark" set:html={logo} />
             <span class="brand-name">Shem</span>
           </a>
-          <p>Durable, typed agents on Effect.</p>
+          <p>Durable actors and functions for Effect.</p>
         </div>
         <div class="footer-cols">
           <div>
-            <h4>Start</h4>
+            <h2 class="footer-h">Start</h2>
             <a href={withBase("/docs/")}>Introduction</a>
             <a href={withBase("/docs/quickstart/")}>Quickstart</a>
             <a href={withBase("/docs/why-shem/")}>Why Shem</a>
             <a href={withBase("/docs/the-model/")}>The model</a>
           </div>
           <div>
-            <h4>Guides</h4>
-            <a href={withBase("/docs/guides/harnesses/")}>Agents</a>
-            <a href={withBase("/docs/guides/workspaces/")}>Workspaces</a>
+            <h2 class="footer-h">Guides</h2>
             <a href={withBase("/docs/guides/durability/")}>Durability</a>
+            <a href={withBase("/docs/guides/idempotency/")}>Idempotency keys</a>
             <a href={withBase("/docs/guides/http/")}>HTTP</a>
+            <a href={withBase("/docs/guides/harnesses/")}>Agents</a>
           </div>
           <div>
-            <h4>Providers</h4>
+            <h2 class="footer-h">Providers</h2>
             <a href={withBase("/docs/providers/memory-sqlite/")}>Memory and SQLite</a>
             <a href={withBase("/docs/providers/cluster/")}>Effect Cluster</a>
-            <a href={withBase("/docs/providers/golem/")}>Golem</a>
             <a href={withBase("/docs/providers/cloudflare/")}>Cloudflare</a>
+            <a href={withBase("/docs/providers/golem/")}>Golem</a>
           </div>
           <div>
-            <h4>Project</h4>
+            <h2 class="footer-h">Project</h2>
             <a href={SOURCE_URL}>Source</a>
             <a href={withBase("/docs/reference/modules/")}>Reference</a>
             <a href={withBase("/llms.txt")}>llms.txt</a>
@@ -519,7 +476,7 @@ Effect.<span class="f">runPromise</span>(<span class="bad">program.<span class="
     <script>
       const btn = document.querySelector<HTMLButtonElement>("[data-copy-prompt]")
       btn?.addEventListener("click", async () => {
-        const text = `Read ${location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/llms.txt, then help me build my first Shem actor.`
+        const text = `Read ${location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/llms.txt, then help me build my first Shem actor and function.`
         const done = btn.querySelector(".prompt-done")
         try {
           await navigator.clipboard.writeText(text)
