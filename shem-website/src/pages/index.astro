@@ -231,14 +231,14 @@ const lineKind = (l: string) =>
             <h2>Any app. Two primitives. <em>Zero infrastructure.</em></h2>
             <p class="section-sub">
               An actor exists once you call it and suspends to zero when idle: no CPU, no memory, until
-              its next message. A function is stateless work, and on Cloudflare and Golem it scales to
+              its next message. A function is stateless work, and on some providers it scales to
               zero too. Together they replace the stack.
             </p>
           </div>
           <ul class="mapping" aria-label="What actors and functions replace">
             {replaces.map((r) => <li><span class="was">{r.was}</span><span class="arrow" aria-hidden="true">→</span><span class="now">{r.now}</span></li>)}
           </ul>
-          <p class="statement">No database to set up: no tables, no indexes, no migrations. On Cloudflare and Golem, nothing runs until a message arrives.</p>
+          <p class="statement">No database to set up: no tables, no indexes, no migrations. On some providers, nothing runs until a message arrives.</p>
           <p class="fine">Runs in memory, on a SQLite file, Effect Cluster, Cloudflare or Golem.</p>
         </div>
       </section>
