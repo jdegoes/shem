@@ -153,6 +153,9 @@ $ node shop.js                   same shem.db
 › charge 500 cents               key A, again
 › payment API: key A seen, returns ch_1
 ✓ run answers "paid: ch_1: 500 cents"`
+// each line styled by its mark: a command, a step, the crash, the answer
+const lineKind = (l: string) =>
+  l.startsWith("$") ? "cmd" : l.startsWith("✕") ? "err" : l.startsWith("✓") ? "ok" : l === "" ? "gap" : "step"
 ---
 <!doctype html>
 <html lang="en">
@@ -203,10 +206,10 @@ $ node shop.js                   same shem.db
             <p class="pill"><span class="pill-tag">Preview</span> TypeScript · Effect</p>
             <h1>{HEADLINE}</h1>
             <p class="lede">{SUBHEAD}</p>
-            <div class="ctas">
+            <div class="ctas hero-ctas">
               <a class="btn btn-primary" href={withBase("/docs/quickstart/")}>Get started <span aria-hidden="true">→</span></a>
               <a class="btn btn-ghost" href={withBase("/docs/")}>Read the guide</a>
-              <a class="btn btn-ghost" href={SOURCE_URL}>GitHub</a>
+              <a class="btn btn-ghost btn-gh" href={SOURCE_URL}>GitHub</a>
               <button class="prompt" type="button" data-copy-prompt>
                 <span class="prompt-label">Copy a prompt for your coding agent</span>
                 <span class="prompt-done" aria-live="polite"></span>
@@ -224,7 +227,7 @@ $ node shop.js                   same shem.db
       <section class="section replaces" id="primitives">
         <div class="wrap">
           <div class="section-head home-head">
-            <p class="eyebrow center">actors and functions</p>
+            <p class="eyebrow">Primitives</p>
             <h2>Any app. Two primitives. <em>Zero infrastructure.</em></h2>
             <p class="section-sub">
               An actor exists once you call it and suspends to zero when idle: no CPU, no memory, until
@@ -235,8 +238,8 @@ $ node shop.js                   same shem.db
           <ul class="mapping" aria-label="What actors and functions replace">
             {replaces.map((r) => <li><span class="was">{r.was}</span><span class="arrow" aria-hidden="true">→</span><span class="now">{r.now}</span></li>)}
           </ul>
-          <p class="no-db center">No database to set up: no tables, no indexes, no migrations. On Cloudflare and Golem, nothing runs until a message arrives.</p>
-          <p class="fine center">Runs in memory, on a SQLite file, Effect Cluster, Cloudflare or Golem.</p>
+          <p class="statement">No database to set up: no tables, no indexes, no migrations. On Cloudflare and Golem, nothing runs until a message arrives.</p>
+          <p class="fine">Runs in memory, on a SQLite file, Effect Cluster, Cloudflare or Golem.</p>
         </div>
       </section>
 
@@ -244,8 +247,8 @@ $ node shop.js                   same shem.db
       <section class="section" id="actors">
         <div class="wrap split">
           <div class="split-text">
-            <p class="eyebrow">“actors remember each conversation, document or game”</p>
-            <h2>One actor per conversation, <em>document or game.</em></h2>
+            <p class="eyebrow">Actors</p>
+            <h2>Each actor keeps its state, <em>through restarts.</em></h2>
             <p>
               An actor keeps its own state and saves it after every turn. Stop the process,
               start another, and each actor picks up where it was.
@@ -266,8 +269,8 @@ $ node shop.js                   same shem.db
       <section class="section band" id="crash">
         <div class="wrap">
           <div class="section-head home-head">
-            <p class="eyebrow center">“functions finish what they start”</p>
-            <h2>Even if a crash <em>cuts them short.</em></h2>
+            <p class="eyebrow">Durability</p>
+            <h2>Crash mid-call. <em>Still one result.</em></h2>
             <p class="section-sub">
               A call a crash cuts short is not dropped: it runs again until it finishes, and its
               caller hears one result.
@@ -279,7 +282,7 @@ $ node shop.js                   same shem.db
             ]} />
             <figure class="window solo terminal">
               <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">two runs, one charge</span></div>
-              <pre class="transcript">{transcript}</pre>
+              <pre class="transcript">{transcript.split("\n").map((l, i, all) => <span class={`t-${lineKind(l)}`}>{l}{i < all.length - 1 ? "\n" : ""}</span>)}</pre>
               <figcaption class="caption">
                 Every commit runs this crash as <a href={`${SOURCE_URL}/blob/main/shem/test/home.ts`}>a test</a>.
               </figcaption>
@@ -290,7 +293,7 @@ $ node shop.js                   same shem.db
             <div><dt>Over HTTP</dt><dd>A client gets the same by sending an <code>Idempotency-Key</code> header and retrying.</dd></div>
             <div><dt>On Golem</dt><dd>A call resumes after its last finished step instead.</dd></div>
           </dl>
-          <p class="center-link"><a class="more" href={withBase("/docs/guides/idempotency/")}>Idempotency keys <span aria-hidden="true">→</span></a></p>
+          <p class="section-link"><a class="more" href={withBase("/docs/guides/idempotency/")}>Idempotency keys <span aria-hidden="true">→</span></a></p>
         </div>
       </section>
 
@@ -298,7 +301,7 @@ $ node shop.js                   same shem.db
       <section class="section" id="functions">
         <div class="wrap">
           <div class="section-head home-head">
-            <p class="eyebrow center">“and functions”</p>
+            <p class="eyebrow">Functions</p>
             <h2>Endpoints, jobs, <em>model calls, tools.</em></h2>
             <p class="section-sub">A function is any stateless work. One definition serves all four.</p>
           </div>
@@ -314,7 +317,7 @@ $ node shop.js                   same shem.db
           <p class="closing">
             Agents are actors. <em>Tools are functions.</em>
           </p>
-          <p class="center-link"><a class="more" href={withBase("/docs/guides/tools/")}>Tools and agents <span aria-hidden="true">→</span></a></p>
+          <p class="section-link"><a class="more" href={withBase("/docs/guides/tools/")}>Tools and agents <span aria-hidden="true">→</span></a></p>
         </div>
       </section>
 
@@ -322,7 +325,7 @@ $ node shop.js                   same shem.db
       <section class="section band" id="calls">
         <div class="wrap">
           <div class="section-head home-head">
-            <p class="eyebrow center">calls</p>
+            <p class="eyebrow">Calls</p>
             <h2>Actors call actors. <em>Functions call functions.</em></h2>
           </div>
           <div class="fn-code">
@@ -331,7 +334,7 @@ $ node shop.js                   same shem.db
               { name: "quote.ts", code: region("call-function-function") }
             ]} />
           </div>
-          <p class="fine center">Checked by the compiler on both sides, across processes. Inside an actor, a call is a step of its turn: <a href={withBase("/docs/concepts/calls-and-modes/")}>how actors call</a>.</p>
+          <p class="fine">Checked by the compiler on both sides, across processes. Inside an actor, a call is a step of its turn: <a href={withBase("/docs/concepts/calls-and-modes/")}>how actors call</a>.</p>
         </div>
       </section>
 
@@ -339,7 +342,7 @@ $ node shop.js                   same shem.db
       <section class="section" id="effect">
         <div class="wrap split">
           <div class="split-text">
-            <p class="eyebrow">“for Effect”</p>
+            <p class="eyebrow">Types</p>
             <h2>Typed from end <em>to end.</em></h2>
             <p>
               Definitions are Effect Schemas, implementations are Layers, programs are Effects.
@@ -368,7 +371,7 @@ $ node shop.js                   same shem.db
       <section class="section" id="guarantees">
         <div class="wrap">
           <div class="section-head home-head">
-            <p class="eyebrow center">“durable”, precisely</p>
+            <p class="eyebrow">Guarantees</p>
             <h2>What Shem <em>guarantees.</em></h2>
             <p class="section-sub">The same on every provider. A difference between providers is a bug; the ones a platform makes unfixable are listed.</p>
           </div>
@@ -398,7 +401,7 @@ $ node shop.js                   same shem.db
       <section class="section" id="compare">
         <div class="wrap">
           <div class="section-head home-head">
-            <p class="eyebrow center">compared</p>
+            <p class="eyebrow">Compared</p>
             <h2>How Shem <em>compares.</em></h2>
           </div>
           <div class="table-wrap">
@@ -418,7 +421,7 @@ $ node shop.js                   same shem.db
       <section class="section" id="gaps">
         <div class="wrap">
           <div class="section-head home-head">
-            <p class="eyebrow center">early</p>
+            <p class="eyebrow">Early</p>
             <h2>What isn't <em>there yet.</em></h2>
           </div>
           <ul class="gaps">
