@@ -78,9 +78,9 @@
 1	DROP306-C an element that arrives after its stream's end is dropped on Effect Cluster
 1	Effect Cluster, with restarts, answers each failing callee as the table says
 2	Effect Cluster, with restarts, gives the model's outcomes and final state
-1	GD1 the gate's per-commit bound is the lock's expected wait, from its occupancy, service time and the wait measured, not the worst probe's; at the lease it says the storage saturated (bounds 851, 20, 500 ms; storage saturated
+1	GD1 the gate's per-commit bound is the lock's expected wait, from its occupancy, service time and the wait measured, not the worst probe's; at the lease it says the storage saturated (bounds 851, 20, 500, 7600 ms; storage saturated
 1	GD2 on a file another process holds 40% of the time, the probe measures the occupancy, the storage is not saturated, and the bound is the expected wait (storage probe
-1	GD3 on a file whose lock three writers keep taking back, asking as the provider's writes ask, the probe is not starved
+1	GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap
 1	HB-C1 a function run called through the Cluster provider runs ahead until its caller holds 10,000, then waits for a read
 1	HB-C2 a function run waiting for room is interrupted once its caller goes away
 1	HB-C3 an actor's turn waits while its caller holds 10,000 elements unread, other messages go on, and it is applied once the caller reads
@@ -113,6 +113,8 @@
 1	LO7 a refresh never waits behind the work queued for the file's connection
 1	LO8 the connection is lent to urgent work only between a statement's tries, never inside a transaction open on it
 1	LO9 urgent work never starves other work
+1	LT1 a statement of the SQL client, asked while another process runs a queue of transactions back to back, lands within two of its commits
+1	LT2 a write of the Store, asked while another process runs a queue of transactions back to back, lands within two of its commits
 1	PC1 Cluster
 1	PC1 Effect Cluster
 1	PC2 Cluster

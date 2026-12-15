@@ -249,8 +249,8 @@ is among `actors`, since every runner hosts every actor type.
   the write failed "database is locked". A `Store` write made during a
   transaction is made in it, and made again if it rolls back. A `Store`
   write waits for another process's lock without blocking the event
-  loop (tried with no busy timeout, again after a pause of 2 ms doubling
-  to 50 ms), the store's writes in order behind it, and nothing that
+  loop (tried with no busy timeout, and again every 2 ms), the store's
+  writes in order behind it, and nothing that
   depends on it leaves the runner before it is made. Writes that waited
   together are made in one transaction, one commit for them all (a
   refused one refused alone). A write of an actor
@@ -258,6 +258,12 @@ is among `actors`, since every runner hosts every actor type.
   lapses it is refused (`Fenced`) and the entity stops there. The
   collector of old messages never waits for the lock: a sweep that meets
   another process's lock is left to the next one.
+  Processes take the file's write lock in turn: one waiting for it says
+  so in a file beside the database (`<file>-shem-turn`), and one that
+  has just let the lock go leaves it to the waiter, for up to 50 ms,
+  before its next write. Without this, a process with writes queued
+  took the lock back as it let it go, and another process's write
+  waited behind its whole queue.
 - `provider`: the `ShemProvider`, needing `Sharding` and a `Store`.
 - with `http`, a port answering as `Http.handler` does.
 

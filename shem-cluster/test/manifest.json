@@ -18,6 +18,7 @@
     "release-flood": {"oks": 1, "wall": 15, "cpu": 2, "kind": "timer", "deadline": 204},
     "gates-hang": {"oks": 1, "wall": 18, "cpu": 1, "kind": "timer", "deadline": 204},
     "gates-derive": {"oks": 3, "wall": 21, "cpu": 1, "kind": "timer", "deadline": 204},
+    "lock-turn": {"oks": 2, "wall": 10, "cpu": 2, "kind": "timer", "deadline": 204},
     "ticket27-end": {"oks": 2, "wall": 16.6, "cpu": 2.3, "kind": "timer", "deadline": 204},
     "ticket28": {"oks": 2, "wall": 16.9, "cpu": 1.8, "kind": "timer", "deadline": 204},
     "fencing": {"oks": 1, "wall": 45, "cpu": 3, "kind": "timer", "deadline": 204},

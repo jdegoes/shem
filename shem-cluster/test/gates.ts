@@ -9,19 +9,21 @@
  * Liveness (a call has its first element, a call ends, the runners share the shards) is gated by a bound derived from
  * a probe of the run's storage: a child process that, at random times 100 to 300 ms apart, makes one write transaction
  * on the test's SQLite file (`begin immediate`, one row, `commit`, at `synchronous = FULL` as the runners' connections
- * are), asking for the lock as the provider's writes do: with no busy timeout, again after a pause of 2 ms doubling to
- * 50. Each probe records:
+ * are), asking for the lock with no busy timeout, and again every 2 ms while it is held, saying it waits as the
+ * provider's writes do (shem-cluster.ts, `Turn`); a sample that comes while a probe still waits finds the lock held.
+ * What it measures:
  *
- * - whether the file's write lock was held when it asked (its first `begin immediate`, with no busy timeout, met
- *   SQLITE_BUSY): the fraction held over the run is the lock's occupancy `ρ` (probes at random times see the time
- *   average);
- * - its hold, from taking the lock to its commit's end: the lock's service time for one commit; their mean is `h`, and
- *   `C = 1 / h` the file's capacity in commits a second;
- * - its latency, from asking to its commit's end: their mean is `M`, the wait a commit met.
+ * - whether the file's write lock was held at each sample (a probe's first `begin immediate`, with no busy timeout,
+ *   met SQLITE_BUSY, or a probe still waited): the fraction held over the run is the lock's occupancy `ρ` (samples at
+ *   random times, on a clock of their own, see the time average);
+ * - the file's commits, by every process, counted from its write-ahead log (`walCommits`): X a second; the lock's
+ *   service time, the time it is held per commit, is `h = ρ / X`, and `C = 1 / h` the file's capacity in commits a
+ *   second. (The probe's own one-row hold stood for it before: in ticket 27 under load 135 to 208 ms, against the
+ *   runners' 412 ms, so E read a third of the wait a commit met);
+ * - each probe's latency, from asking to its commit's end: their mean is `M`, the wait a commit met.
  *
  * A commit's expected wait is `E = max(h / (1 − ρ), M)`: the wait of one server's queue at occupancy ρ, with service
- * time h, or the wait measured if longer (the runners' commits hold the lock longer than the probe's one row: in ticket
- * 27 under load 200 to 600 ms against its 70). The gate for a step is
+ * time h, or the wait measured if longer. The gate for a step is
  *
  *     gate = base + k × min(L, W_MAX),   L = max(E, the probe in flight's time so far)
  *
@@ -43,14 +45,34 @@
  */
 import { spawn } from "node:child_process"
 import { Effect, Exit, Fiber } from "effect"
+import { TURN_SUFFIX } from "../src/shem-cluster.js"
 
-/** A first element of a call: the caller's save of the request, the shard's fencing take, the actor's or the run's
- *  first saves (two), the element's reply: 5 commits. */
-export const K_FIRST = 5
-/** A call's end through a runner's death: its first element (5), the handover once the dead runner's locks expire
- *  (the acquire and the fencing take, 2), the run again to its first element (5), its end and its reply (2): 14. The
- *  lease's expiry itself is time, not commits: it is in the base. */
-export const K_CALL = 14
+/**
+ * The commits a first element waits on, one after another, on the longest path (an actor's method forwarding a
+ * function's elements, ticket 27's `Fwd.relay`), as traced statement by statement (each message saved by its sender
+ * and claimed by its receiver's read loop; each turn's store write behind the output gate). The fencing takes are no
+ * commits of their own (decision 444). 5 were counted before the trace, which missed every claim and two store writes.
+ */
+export const FIRST_PATH = [
+  "the caller's save of its call's Open",
+  "the claim of the Open, by the call's runner",
+  "the call's record (~call)",
+  "the call's save of its Deliver to the actor",
+  "the claim of the Deliver, by the actor's runner",
+  "the actor's turn (its snapshot)",
+  "the actor's save of its Run of the function",
+  "the claim of the Run, by the function's runner",
+  "the run's record (~fnrun)",
+  "the run's save of its first element's Deliver to the actor",
+  "the claim of that Deliver, by the actor's runner",
+  "the actor's turn that emits the element"
+] as const
+/** A first element of a call: `FIRST_PATH`'s commits, 12. */
+export const K_FIRST = FIRST_PATH.length
+/** A call's end through a runner's death: its first element (`K_FIRST`), the handover once the dead runner's locks
+ *  expire (the acquire, its fencing take in it, and the claim of the call again, 2), the run again to its first
+ *  element (`K_FIRST`), its end and its reply (2). The lease's expiry itself is time, not commits: it is in the base. */
+export const K_CALL = K_FIRST + 2 + K_FIRST + 2
 /** The runners sharing the shards as assigned: each child's registration (1), the releases of what it is due (one
  *  batch, 1), its acquire (1), the fencing of nothing (no call yet), each made again within an interval if missed
  *  behind a busy file (×2): 6. */
@@ -63,15 +85,22 @@ export const K_ALL = K_SHARE + K_CALL + K_SETTLE
 /** The slowest storage accepted (one commit): the lease, `shardingDefaults`' 15 s. */
 export const W_MAX = 15_000
 
-/** One probe: its latency (asking to its commit's end), its hold (taking the lock to its commit's end), and whether the
- *  lock was held when it asked (1) or not (0). */
-export interface Sample { readonly latency: number; readonly hold: number; readonly busy: number }
-/** What the probes so far say of the file's write lock (see above), a probe in flight `inFlight` ms so far. */
-export const derive = (samples: ReadonlyArray<Sample>, inFlight: number) => {
+/** One sample of the lock: whether it was held (1) or not (0), and for a probe made then, its latency (asking to its
+ *  commit's end) and its hold (taking the lock to its commit's end); a sample taken while a probe still waits has
+ *  neither. */
+export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number }
+/** The file's commits, by every process, counted from its write-ahead log: how many, over how long (ms). */
+export interface Rate { readonly commits: number; readonly ms: number }
+/** What the probes so far say of the file's write lock (see above), a probe in flight `inFlight` ms so far, and the
+ *  file's commits meanwhile (`rate`): its service time is the time the lock is held per commit, `ρ / X` (X the commits
+ *  a second), or, with no commits counted, the probe's own hold. */
+export const derive = (samples: ReadonlyArray<Sample>, inFlight: number, rate?: Rate) => {
   const n = samples.length
+  const made = samples.filter((s) => s.latency !== undefined && s.hold !== undefined)
   const rho = n === 0 ? 0 : samples.reduce((a, s) => a + s.busy, 0) / n
-  const h = n === 0 ? 0 : samples.reduce((a, s) => a + s.hold, 0) / n
-  const m = n === 0 ? 0 : samples.reduce((a, s) => a + s.latency, 0) / n
+  const own = made.length === 0 ? 0 : made.reduce((a, s) => a + s.hold!, 0) / made.length
+  const h = rate !== undefined && rate.commits > 0 && rho > 0 ? rho * rate.ms / rate.commits : own
+  const m = made.length === 0 ? 0 : made.reduce((a, s) => a + s.latency!, 0) / made.length
   const queued = rho >= 1 ? Infinity : h / (1 - rho)
   const expected = Math.max(queued, m)
   const saturated = n > 0 && expected >= W_MAX
@@ -86,6 +115,35 @@ export const derive = (samples: ReadonlyArray<Sample>, inFlight: number) => {
   }
 }
 
+/**
+ * The commits made to a file in WAL mode from now on, by every process, counted from its write-ahead log: each frame
+ * that ends a transaction has a nonzero commit size (bytes 4 to 8 of its 24-byte header), and the frames of the log's
+ * present generation carry its header's salts (bytes 16 to 24 of the 32-byte header; a checkpoint's restart writes new
+ * salts, and frames are written again from the start). Read as far as it was written each time it is asked.
+ */
+export const walCommits = (path: string): (() => number) => {
+  const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs")
+  let salts = "", offset = 32, counted = 0, fd: number | undefined
+  const head = Buffer.alloc(32), frame = Buffer.alloc(24)
+  return () => {
+    try {
+      fd ??= fs.openSync(path, "r")
+      if (fs.readSync(fd, head, 0, 32, 0) < 32) return counted
+      const page = head.readUInt32BE(8), now = head.toString("hex", 16, 24)
+      // (the log at the start of a generation the probe has not read: from its first frame; frames before the probe
+      // began, in the generation it began in, are not counted)
+      const first = salts === ""
+      if (now !== salts) { salts = now; offset = 32 }
+      for (;;) {
+        if (fs.readSync(fd, frame, 0, 24, offset) < 24 || frame.toString("hex", 8, 16) !== salts) break
+        if (!first && frame.readUInt32BE(4) !== 0) counted++
+        offset += 24 + page
+      }
+    } catch { /* (no log yet: none counted) */ }
+    return counted
+  }
+}
+
 /** The probe of `sqlite`'s write lock, from now until this process exits. */
 export const probe = (sqlite: string) => {
   let worst = 0
@@ -95,34 +153,53 @@ export const probe = (sqlite: string) => {
   const child = spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite")
     const db = new DatabaseSync(${JSON.stringify(sqlite)})
-    // (the lock asked for with no busy timeout, and asked again after a pause of 2 ms doubling to 50, as the provider's
-    // writes ask: in SQLite's busy handler, whose sleeps grow to 100 ms, the probe lost the lock to every runner's quicker
-    // tries and waited up to 93 s, 2 to 12 commits in a 100 s run, ticket 27 under load)
+    // (the lock asked for with no busy timeout, and asked again every 2 ms: the probe measures how long a commit asked
+    // promptly waits, not its own pacing. In SQLite's busy handler, whose sleeps grow to 100 ms, it missed the gaps
+    // between the runners' commits and waited up to 93 s, 2 to 12 commits in a 100 s run, ticket 27 under load; with
+    // a pause doubling to 50 ms it misses them as well, test/gates-derive.ts GD3)
     db.exec("pragma busy_timeout = 0")
     const isBusy = (e) => /locked|busy/i.test(String(e))
-    const retried = (sql) => { for (let pause = 2;; pause = Math.min(pause * 2, 50)) { try { db.exec(sql); return } catch (e) { if (!isBusy(e)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause) } } }
+    const retried = (sql) => { for (;;) { const pause = 2; try { db.exec(sql); return } catch (e) { if (!isBusy(e)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause) } } }
     retried("pragma journal_mode = wal")
     db.exec("pragma synchronous = full")
     retried("create table if not exists t_probe (k integer primary key, at real not null)")
     const put = db.prepare("insert or replace into t_probe (k, at) values (1, ?)")
+    // (waiting, it says so beside the file as the provider's writes do, so a process that just let the lock go leaves
+    // it its turn: shem-cluster.ts, Turn)
+    const fs = require("node:fs")
+    let turn; try { turn = fs.openSync(${JSON.stringify(sqlite)} + ${JSON.stringify(TURN_SUFFIX)}, "a+"); fs.closeSync(turn); turn = fs.openSync(${JSON.stringify(sqlite)} + ${JSON.stringify(TURN_SUFFIX)}, "r+") } catch { turn = undefined }
+    let said = 0
+    const say = (v) => { if (turn !== undefined) try { fs.writeSync(turn, v.padEnd(16), 0) } catch {} }
+    // (samples at random times 100 to 300 ms apart on a clock of their own, not after the probe's commits: those land
+    // as another process lets the lock go, and asks timed from them fell in step with its holds, ρ 0.59 on a file held
+    // 40% of the time, GD2; a sample while a probe still waits finds the lock held)
+    let inFlight = false
+    const tick = () => {
+      if (inFlight) process.stdout.write("b\\n"); else once()
+      setTimeout(tick, 100 + Math.random() * 200)
+    }
     const once = () => {
+      inFlight = true
       process.stdout.write("s\\n")
       const t = performance.now()
-      let busy = 0, pause = 2
+      let busy = 0
       const attempt = () => {
         try { db.exec("begin immediate") } catch (e) {
           if (!isBusy(e)) throw e
-          busy = 1; setTimeout(attempt, pause); pause = Math.min(pause * 2, 50); return
+          busy = 1
+          const now = Date.now(); if (now - said >= 5) { said = now; say(String(now)) }
+          setTimeout(attempt, 2); return
         }
         const took = performance.now()
+        if (busy) { said = 0; say("0") }
         put.run(Date.now()); db.exec("commit")
         const end = performance.now()
+        inFlight = false
         process.stdout.write("e " + (end - t) + " " + (end - took) + " " + busy + "\\n")
-        setTimeout(once, 100 + Math.random() * 200)
       }
       attempt()
     }
-    once()`], { stdio: ["ignore", "pipe", "inherit"] })
+    tick()`], { stdio: ["ignore", "pipe", "inherit"] })
   child.unref()
   ;(child.stdout as unknown as { unref?: () => void }).unref?.()
   process.on("exit", () => { if (child.exitCode === null) child.kill("SIGKILL") })
@@ -133,6 +210,7 @@ export const probe = (sqlite: string) => {
     buffered = lines.pop()!
     for (const l of lines) {
       if (l === "s") since = performance.now()
+      else if (l === "b") probes.push({ busy: 1 })
       else if (l.startsWith("e ")) {
         const [ms, hold, busy] = l.slice(2).split(" ").map(Number) as [number, number, number]
         samples.push(ms); worst = Math.max(worst, ms); since = undefined
@@ -141,7 +219,11 @@ export const probe = (sqlite: string) => {
     }
   })
   const inFlight = () => since === undefined ? 0 : performance.now() - since
-  const now = () => derive(probes, inFlight())
+  const wal = walCommits(`${sqlite}-wal`)
+  // (read every 100 ms as well: a checkpoint's restart writes the log again from its start, over frames not yet read)
+  setInterval(wal, 100).unref()
+  const began = performance.now()
+  const now = () => derive(probes, inFlight(), { commits: wal(), ms: performance.now() - began })
   return {
     /** The per-commit bound so far, `L` (ms). */
     worst: () => now().l,
@@ -150,6 +232,8 @@ export const probe = (sqlite: string) => {
     why: () => now().why,
     saturated: () => now().saturated,
     rho: () => now().rho,
+    /** The lock's service time so far (ms): the time it is held per commit, by every process. */
+    h: () => now().h,
     expected: () => now().expected,
     /** Whether the storage stopped (the probe in flight at `W_MAX`): a gate missed now is a hang. */
     hung: () => inFlight() >= W_MAX,

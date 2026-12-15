@@ -1,17 +1,22 @@
 /**
  * The liveness gates' per-commit bound (`gates.ts`), derived from the file's write lock: its occupancy ρ (the
- * fraction of probes that found it held when they asked), its service time h (a probe's hold), and the wait measured,
- * M: a commit's expected wait `E = max(h / (1 − ρ), M)`, the gate `base + k × min(max(E, in flight), W_MAX)`.
+ * fraction of samples that found it held), its service time h (the time it is held per commit, `ρ / X`, X the file's
+ * commits a second by every process, from its write-ahead log), and the wait measured, M: a commit's expected wait
+ * `E = max(h / (1 − ρ), M)`, the gate `base + k × min(max(E, in flight), W_MAX)`.
  *
  * - GD1 from probes given: one probe that waited 85 s among a hundred of 10 ms widens no gate to its ceiling (the
  *   bound was the worst latency seen, and on a saturated file, whose busy handler is not fair, one probe's 85 s wait
  *   put every gate at its ceiling); a lock held half the time doubles the service time; an expected wait of the lease
- *   or more is the storage saturated, and a gate missed then says so, with ρ, h, C and E;
+ *   or more is the storage saturated, and a gate missed then says so, with ρ, h, C and E; the service time is the
+ *   file's (ρ over its commit rate), not the probe's own one-row hold;
  * - GD2 on a file another process holds 40% of the time (60 ms in every 150): the probe measures ρ about 0.4, not
- *   saturated, and the gate's bound is its expected wait, not the worst probe's latency;
- * - GD3 on a file three writers keep taking back (asking as the provider's writes ask), the probe is not starved: it
- *   asks for the lock as they do, where in SQLite's busy handler (sleeps growing to 100 ms) it lost to their quicker
- *   tries and, under load, waited up to 93 s.
+ *   saturated, the service time about 35 ms (the other's 60 ms holds among the probe's own), and the gate's bound is
+ *   its expected wait, not the worst probe's latency. The probe's own hold, under a millisecond here, stood for the
+ *   service time before, and under load was a third of the runners' (135 to 208 ms against 412);
+ * - GD3 on a file another process holds 100 ms in every 110, the probe is not starved: asking every 2 ms, it takes
+ *   the lock within the next 10 ms gap. Asking in SQLite's busy handler (sleeps growing to 100 ms, as the probe once
+ *   did) or after a pause doubling to 50 ms, its tries seldom fall in a gap: it waited seconds here, and up to 93 s in
+ *   ticket 27 under load.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -49,7 +54,12 @@ await check("GD1 the gate's per-commit bound is the lock's expected wait, from i
   // (a probe in flight past the lease: hung, whatever was measured before)
   const hung = derive([{ latency: 5, hold: 5, busy: 0 }], W_MAX + 1)
   assert.ok(hung.why.startsWith("the storage hung"), hung.why)
-  return `bounds ${Math.round(outlier.l)}, ${half.expected}, ${longer.expected} ms; ${full.why}`
+  // (the service time from the file's commits: held 95% of 10 s over 25 commits, 380 ms each, however short the
+  // probe's own one-row holds; E = 380 / 0.05 = 7.6 s)
+  const busy = derive(Array.from({ length: 100 }, (_, i) => ({ latency: 100, hold: 1, busy: i < 95 ? 1 : 0 })), 0, { commits: 25, ms: 10_000 })
+  assert.equal(Math.round(busy.h), 380, `the service time read ${busy.h} ms, not the file's 380`)
+  assert.equal(Math.round(busy.expected), 7600, `the expected wait read ${busy.expected} ms, not 7600`)
+  return `bounds ${Math.round(outlier.l)}, ${half.expected}, ${longer.expected}, ${Math.round(busy.expected)} ms; ${full.why}`
 }))
 
 await check("GD2 on a file another process holds 40% of the time, the probe measures the occupancy, the storage is not saturated, and the bound is the expected wait", Effect.gen(function* () {
@@ -70,33 +80,37 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
   assert.ok(rho > 0.25 && rho < 0.55, `on a file held 40% of the time the probe measured ρ ${rho.toFixed(2)} (${gauge.state()})`)
   assert.ok(!gauge.saturated(), `the storage read as saturated: ${gauge.state()}`)
   assert.ok(gauge.worst() < 1000, `the bound was ${Math.round(gauge.worst())} ms`)
+  // (the holds the file serves, the other's 60 ms among the probe's own of under a millisecond: about 35 ms a commit,
+  // not the probe's own hold, which stood for the runners' and under load was a third of theirs)
+  const h = gauge.h()
+  assert.ok(h > 20 && h < 60, `the service time read ${h.toFixed(1)} ms, not the file's holds (${gauge.state()})`)
   return gauge.summary()
 }).pipe(Effect.scoped))
 
-await check("GD3 on a file whose lock three writers keep taking back, asking as the provider's writes ask, the probe is not starved: it commits through the run, and no probe waits near the lease", Effect.gen(function* () {
+await check("GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap: no probe waits half a second", Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
-  const file = join(dir, "contended.db")
+  const file = join(dir, "gaps.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
-  // (each writer: 40 ms holds 10 ms apart, and while busy asked again after 2 ms doubling to 50)
-  for (let i = 0; i < 3; i++) yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
+  // (the contender: the lock held 100 ms, let go for 10 ms; while the probe holds it, asked again every millisecond)
+  const holder = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite")
     const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 0")
     const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-    let pause = 2
+    console.log("on")
     for (;;) {
-      try { db.exec("begin immediate") } catch { wait(pause); pause = Math.min(pause * 2, 50); continue }
-      pause = 2; db.exec("insert into w values (1)"); wait(40); db.exec("commit"); wait(10)
-    }`], { stdio: ["ignore", "ignore", "inherit"] })),
+      try { db.exec("begin immediate") } catch { wait(1); continue }
+      db.exec("insert into w values (1)"); wait(100); db.exec("commit"); wait(10)
+    }`], { stdio: ["ignore", "pipe", "inherit"] })),
     (p) => Effect.sync(() => { p.kill("SIGKILL") }))
-  yield* Effect.sleep("500 millis")
+  yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })
   const gauge = probe(file)
   yield* Effect.sleep("10 seconds")
   const s = gauge.summary()
   const commits = Number(/(\d+) commits/.exec(s)![1])
   const worst = Number(/worst (\d+) ms/.exec(s)![1])
-  assert.ok(gauge.rho() > 0.5, `the control: the lock was not kept busy (${s})`)
-  assert.ok(commits >= 10, `the probe made ${commits} commits in 10 s on a contended file: starved (${s})`)
-  assert.ok(worst < 3000, `a probe waited ${worst} ms (${s})`)
+  assert.ok(gauge.rho() > 0.5, `the control: the lock was not found held (${s})`)
+  assert.ok(commits >= 20, `the probe made ${commits} commits in 10 s: starved (${s})`)
+  assert.ok(worst < 500, `a probe waited ${worst} ms for a lock let go every 110 ms (${s})`)
   return s
 }).pipe(Effect.scoped))
 

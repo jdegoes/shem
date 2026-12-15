@@ -125,8 +125,17 @@ delivers it to the runner that holds the actor's shard.
   transaction is open is made in it, and made again if it rolls back.
   A `Store` write waits for another process's write lock without
   blocking the event loop: each is tried with no busy timeout and again
-  after a pause (2 ms, doubling to 50 ms), the store's writes in order
-  behind it, the store reading them meanwhile. With the 5 s busy timeout
+  every 2 ms, the store's writes in order behind it, the store reading
+  them meanwhile. The lock is taken in turn with other processes: a
+  process waiting for it says so in a file beside the database
+  (`<file>-shem-turn`), and a process that has just let the lock go
+  leaves it to the waiter, for up to 50 ms, before its next write.
+  SQLite gives the lock to whoever asks first once it is free, and the
+  process letting it go asked first for its next queued write. In
+  ticket 27 under load, a write that waited over 1 s saw 12 others take
+  the lock meanwhile, two in three of them by a process taking it back
+  as it let it go. A store write waited 20 s. The SQL client's
+  statements wait the same way. With the 5 s busy timeout
   a write behind another runner's lock stopped the whole runner, and one
   that waited it out threw "database is locked", which a function call's
   caller heard as its answer (ticket 27 under load). Nothing that
@@ -399,15 +408,19 @@ whatever the run did, even when a gate is missed or the run is cut
 off: every answer one run's elements, each once, in order, and a
 result only that run's. Liveness (a first element, every call's end,
 the shards shared, runs settled) is gated by bounds derived from the
-run's own storage (`test/gates.ts`). A child process makes one write
-transaction on the test's file at random times 100 to 300 ms apart, at
-`synchronous = FULL` as the runners do. It asks for the write lock
-first with no busy timeout, so the fraction of probes that find it
-held is the lock's occupancy ρ; its hold, from taking the lock to the
-commit's end, is the lock's service time, h on average, and
-`C = 1 / h` the file's capacity in commits a second. A commit's
-expected wait is `E = max(h / (1 − ρ), M)`, one server's queue wait at
-occupancy ρ, or M, the mean wait measured, if longer. Each gate is
+run's own storage (`test/gates.ts`). A child process samples the
+test's file at random times 100 to 300 ms apart, on a clock of its own.
+At each sample it makes one write transaction, at `synchronous = FULL`
+as the runners do, asking for the write lock with no busy timeout and
+again every 2 ms. It says it is waiting, as the provider's writes do,
+so it gets its turn. A sample that finds the lock held, or a probe
+still waiting, counts as held, and the fraction held is the lock's
+occupancy ρ. The file's commits, by every process, are counted from its
+write-ahead log, X a second. The lock's service time is the time it is
+held per commit, `h = ρ / X`, and `C = 1 / h` the file's capacity in
+commits a second. A commit's expected wait is `E = max(h / (1 − ρ), M)`:
+one server's queue wait at occupancy ρ, or M, the probes' mean wait, if
+longer. Each gate is
 
 ```text
 gate = base + k × min(max(E, in flight), W_MAX)
@@ -417,12 +430,16 @@ where `base` is the bound on a free machine (10 s to every call's
 first element, 55 s to a call's end: its run, the 15 s lease and a run
 again take about 25 s; 90 s to the shards shared; 30 s to settle),
 a probe in flight counts for its time so far, and `k` is how many
-commits the step waits on one after another: 5 to a first element, 14
-to a call's end through a runner's death, 6 to the shards shared, 4 to
-settle, 24 for the whole run. On a free machine E is a few
-milliseconds. `W_MAX` is the slowest storage accepted, the 15 s lease
-(decision 430: a commit slower than that loses a runner's shards
-whatever the code does), so each gate has a ceiling,
+commits the step waits on one after another: 12 to a first element,
+counted from the traced path of an actor's method forwarding a
+function's elements (each message saved by its sender and claimed by
+its receiver's read loop, each turn's store write: `FIRST_PATH`); 28
+to a call's end through a runner's death (two first elements and 4); 6
+to the shards shared; 4 to settle; 38 for the whole run. On a free
+machine E is a few milliseconds. `W_MAX` is the slowest storage
+accepted, the 15 s lease (decision 430: a commit slower than that
+loses a runner's shards whatever the code does), so each gate has a
+ceiling,
 `base + k × W_MAX`. A step that misses its gate is a liveness failure,
 printed with ρ, h, C and E. Once E reaches the lease the storage is
 saturated: more is asked of the file than it can commit, and the run
@@ -431,7 +448,13 @@ its gate. Before (decision 445), the per-commit bound was the worst
 probe latency seen: SQLite's busy handler is not fair, and on a file
 whose lock was held 98% of the time one probe waited 85 s, so every
 gate stood at its ceiling and the run read as a hang
-(`test/gates-derive.ts` GD1 to GD3). `test/gates-hang.ts` freezes the
+(`test/gates-derive.ts` GD1 to GD3). Decision 446 found three more
+faults. The probe's own one-row hold stood for the service time, and
+under load it was a third of the runners' (135 to 208 ms against 412).
+Its asks, timed from its own commits, fell in step with another
+process's holds. Its pause, doubling to 50 ms, missed the gaps. And
+k = 5 had missed every claim and two store writes on the path.
+`test/gates-hang.ts` freezes the
 file (another process keeps its write lock) and checks that a gated
 step and a gated wait both fail at their 16 s ceiling; with no cap
 they never did. The checks start their calls once
@@ -523,6 +546,11 @@ again, and collects once the lock is let go (SB-5). Twenty-four writes
 that waited together behind it are made in one commit once it is let
 go, counted from the file's write-ahead log, in order, a fenced one
 refused alone (SB-6; each was its own commit, 23 of them).
+`test/lock-turn.ts` runs a queue of 30 transactions back to back in
+another process, each holding the lock 100 ms. A statement of the SQL
+client (LT1) and a `Store` write (LT2), asked meanwhile, each land
+within two of its commits. Before the turn, each waited behind the
+whole queue: 29 or 30 commits, 3.1 to 3.3 s.
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over
