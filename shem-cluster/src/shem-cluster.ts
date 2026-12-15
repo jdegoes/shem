@@ -1938,8 +1938,99 @@ const withErrno = (cause: unknown): unknown => {
   const errcode = (cause as { errcode: unknown }).errcode
   return typeof errcode === "number" ? Object.assign(cause, { errno: errcode }) : cause
 }
+/**
+ * Set on the fibers of the work that must never wait behind the file's other work: a refresh of the runner's shard
+ * locks, and its heartbeat (`leased`). Effect Cluster's message storage queues many statements on the file's one
+ * connection, each holding it while it waits for another process's lock (up to `BUSY_TIMEOUT`), so a refresh queued
+ * behind them waited for all of them: on a busy file a runner whose event loop never stopped for more than 4.5 s kept
+ * no heartbeat for 22 s, and lost its shards (ticket 27 under load; `test/lock-ops.ts` LO7).
+ */
+const Urgent = Context.Reference<boolean>("shem/cluster/urgent", { defaultValue: () => false })
+/**
+ * The file's one connection, held by one statement or transaction at a time (the semaphore of the SQL client's
+ * acquirers, `makeSqliteAcquirers`): urgent work (`Urgent`) takes it next, ahead of all other work waiting, and the rest
+ * takes it in the order asked. Urgent work waits only for what holds the connection, and not even for that while it
+ * waits for another process's lock between tries outside a transaction (`pause`): then the connection is free, and is
+ * lent to the urgent work waiting, the statement trying again once it is given back.
+ *
+ * Neither starves the other. Once urgent work lets the connection go, other work waiting takes it before any more
+ * urgent work does: between two holders of other work, at most one urgent holder takes the connection (and those lent
+ * it run only while a holder pauses, which waits at most for the one in flight when its pause ends). Urgent work is
+ * itself bounded: a runner's lease keeping has at most one refresh and one heartbeat at a time (`single`), each one
+ * transaction or statement, so urgent work waits behind at most what holds the connection and the other runners' of
+ * this process on the file. The connection is lent only between tries outside a transaction (`run`), never while a
+ * transaction is open on it (`test/lock-ops.ts` LO8, LO9).
+ */
+const connectionLock = () => {
+  let held: "normal" | "urgent" | undefined
+  // (the normal holder pausing between tries, outside a transaction: the connection lent to urgent work meanwhile)
+  let lendable = false
+  let lent = false
+  let given: (() => void) | undefined
+  // (each waiter told whether it was given the connection lent)
+  const normal: Array<(lent: boolean) => void> = []
+  const urgent: Array<(lent: boolean) => void> = []
+  // (the last holder was urgent work: other work waiting goes next, so urgent work never starves it)
+  let afterUrgent = false
+  const next = () => {
+    if (held === undefined) {
+      const u = afterUrgent && normal.length > 0 ? undefined : urgent.shift()
+      if (u !== undefined) { held = "urgent"; return u(false) }
+      const n = normal.shift()
+      if (n !== undefined) { held = "normal"; afterUrgent = false; n(false) }
+    } else if (held === "normal" && lendable && !lent) {
+      const u = urgent.shift()
+      if (u !== undefined) { lent = true; u(true) }
+    }
+  }
+  const release = (borrowed: boolean) => Effect.sync(() => {
+    if (borrowed) {
+      lent = false
+      // (back to the statement that lent it, if its pause is over; else lent again, while it pauses)
+      if (given !== undefined) { const g = given; given = undefined; return g() }
+      return next()
+    }
+    afterUrgent = held === "urgent"
+    held = undefined
+    next()
+  })
+  // (answers whether the connection was lent, so its release gives it back)
+  const take = Effect.withFiber((fiber) => {
+    const queue = Context.get(fiber.context, Urgent) ? urgent : normal
+    return Effect.callback<boolean>((resume) => {
+      let granted: boolean | undefined
+      const entry = (borrowed: boolean) => { granted = borrowed; resume(Effect.succeed(borrowed)) }
+      queue.push(entry)
+      next()
+      // (interrupted while waiting: out of the queue; or, given the connection as it was interrupted, it gives it back)
+      return Effect.suspend(() => {
+        const i = queue.indexOf(entry)
+        if (i >= 0) { queue.splice(i, 1); return Effect.void }
+        return granted === undefined ? Effect.void : release(granted)
+      })
+    })
+  })
+  return {
+    takeScoped: (_n: number) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (borrowed) => Effect.addFinalizer(() => release(borrowed)))),
+    withPermit: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (borrowed) => Effect.ensuring(restore(effect), release(borrowed)))),
+    /** `sleep`, the pause of a statement holding the connection between tries outside a transaction: the connection is
+     *  lent to urgent work meanwhile, and taken back once it is given back. */
+    pause: (sleep: Effect.Effect<void>) => Effect.suspend(() => {
+      if (held !== "normal" || lent) return sleep
+      lendable = true
+      next()
+      return Effect.andThen(sleep, Effect.callback<void>((resume) => {
+        lendable = false
+        if (!lent) return resume(Effect.void)
+        given = () => resume(Effect.void)
+      }))
+    })
+  }
+}
+type ConnectionLock = ReturnType<typeof connectionLock>
+
 /** An Effect SQL connection on the file's one connection (as `@effect/sql-sqlite-node` makes one on its own). */
-const connectionOf = (db: import("node:sqlite").DatabaseSync) => {
+const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLock) => {
   const prepared = new Map<string, import("node:sqlite").StatementSync>()
   const prepare = (sql: string) => {
     let statement = prepared.get(sql)
@@ -1974,9 +2065,10 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync) => {
    * Effect Cluster gives a refresh: on a busy file every overrun dropped all the runner's shards. Inside a transaction
    * (begun with `BEGIN IMMEDIATE`, so holding the write lock) a statement waits for nothing and is made once, as
    * before, and the `Store`'s synchronous writes keep the synchronous wait. Statements keep their order: each holds
-   * the SQL client's one permit while it waits (`makeSqliteAcquirers`' semaphore), and a transaction holds it from
-   * its `BEGIN` to its end, so nothing of the client's runs between a statement's tries or inside another's
-   * transaction (`test/sqlite-async-busy.ts`).
+   * the file's connection while it waits (`connectionLock`, the SQL client's acquirers' semaphore), and a transaction
+   * holds it from its `BEGIN` to its end, so nothing of the client's runs inside another's transaction, and only
+   * urgent work (a refresh, a heartbeat: `Urgent`) runs between a statement's tries, the connection lent to it
+   * (`test/sqlite-async-busy.ts`, `test/lock-ops.ts` LO7).
    */
   const run = (sql: string, params: ReadonlyArray<unknown>, how: How) => Effect.withFiber((fiber) => {
     const safe = Context.get(fiber.context, SqlClient.SafeIntegers)
@@ -1987,7 +2079,7 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync) => {
       }
       db.exec("pragma busy_timeout = 0")
       try { return Effect.succeed(once(sql, params, how, safe)) } catch (cause) {
-        if (isBusy(cause) && performance.now() < until) return Effect.andThen(realSleep(pause), go(Math.min(pause * 2, 50)))
+        if (isBusy(cause) && performance.now() < until) return Effect.andThen(lock.pause(realSleep(pause)), go(Math.min(pause * 2, 50)))
         return Effect.fail(failed(cause))
       } finally { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
     })
@@ -2008,8 +2100,9 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync) => {
 /** The file's SQL client: made once per file in this process, on its one connection. */
 const clientOf = (f: OpenFile): SqlClient.SqlClient => {
   if (f.client !== undefined) return f.client
-  const connection = connectionOf(f.db)
-  const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(connection), semaphore: Semaphore.makeUnsafe(1), isTransaction: (c) => c.isTransaction() })
+  const lock = connectionLock()
+  const connection = connectionOf(f.db, lock)
+  const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(connection), semaphore: lock as unknown as Semaphore.Semaphore, isTransaction: (c) => c.isTransaction() })
   const client = Effect.runSync(SqlClient.make({
     driver: "sqlite-node",
     acquirer: acquirers.acquirer,
@@ -2176,9 +2269,13 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
     const serial = Semaphore.makeUnsafe(1)
     let order = 0
     const background = <A, E>(op: Effect.Effect<A, E>) => Effect.suspend(() => { order++; return Effect.forkIn(serial.withPermits(1)(unblocked(op)), scope, { startImmediately: true }) })
+    // (a refresh and a heartbeat: never behind the other lock operations, nor behind the file's other work
+    // (`Urgent`, `connectionLock`); a refresh only renews what this runner holds here when it begins, and a release
+    // since is kept by `found`, so it may run ahead of a release or an acquire asked before it)
+    const urgently = <A, E>(op: Effect.Effect<A, E>) => Effect.forkIn(Effect.provideService(unblocked(op), Urgent, true), scope, { startImmediately: true })
     /** One operation of a kind at a time: `start` forks one unless one runs, and answers the one running (or just
      *  ended: on a free file a statement ends as it is forked, so what runs is marked before the fork, cleared by it). */
-    const single = <A, E>() => {
+    const single = <A, E>(fork: (op: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>> = background) => {
       let mark: object | undefined
       let current: Fiber.Fiber<A, E> | undefined
       return {
@@ -2187,17 +2284,17 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
           if (mark !== undefined && current !== undefined) return Effect.succeed(current)
           const m = {}
           mark = m
-          return Effect.tap(background(Effect.ensuring(op, Effect.sync(() => { if (mark === m) { mark = undefined; current = undefined } }))),
+          return Effect.tap(fork(Effect.ensuring(op, Effect.sync(() => { if (mark === m) { mark = undefined; current = undefined } }))),
             (f) => Effect.sync(() => { if (mark === m) current = f }))
         })
       }
     }
-    const refreshes = single<void, never>()
+    const refreshes = single<void, never>(urgently)
     const quoted = (shards: Iterable<string>) => [...shards].map((s) => `'${s.replace(/'/g, "''")}'`).join(",")
     const persistence = (cause: unknown) => new ClusterError.PersistenceError({ cause })
     // (the start of the last heartbeat of this runner that ended: what the liveness probe answers from)
     let beat = -Infinity
-    const heartbeats = single<void, never>()
+    const heartbeats = single<void, never>(urgently)
     const heartbeat = (start: number) => Effect.suspend(() => {
       return Effect.tap(sql.unsafe("update cluster_runners set last_heartbeat = CURRENT_TIMESTAMP where address = ?", [runner]), () => Effect.sync(() => { beat = Math.max(beat, start) }))
     })
@@ -2327,6 +2424,9 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
 /** The tests' handle on the lease keeping (not API): `leased(runner, lease, interval)`, over a `SqlRunnerStorage` and
  *  the file's SQL client (`test/lock-ops.ts`). */
 export const leasedForTesting = leased
+/** The tests' handle on urgent work (not API): an Effect run with it set takes the file's connection as a refresh
+ *  does (`test/lock-ops.ts`). */
+export const urgentForTesting = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.provideService(effect, Urgent, true)
 
 const FENCE = Symbol.for("shem/cluster/fence")
 interface Fencing {

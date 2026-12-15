@@ -15,7 +15,16 @@
  *   finished before its fiber was kept was, let every shard lapse 12 s after it was taken);
  * - LO6 releases asked while an acquire is in flight, behind a release batch made before that acquire, join that batch:
  *   one delete for all of them (each acquire in flight once split them, so on a busy file, with acquires asked each
- *   second, releases went one delete per acquire, each a commit, behind the others).
+ *   second, releases went one delete per acquire, each a commit, behind the others);
+ * - LO7 a refresh (and the liveness probe's heartbeat) never waits behind the work queued for the file's one
+ *   connection, only behind what holds it: with 8 s of other transactions queued, each holding it 1 s, a shard
+ *   refreshed each second stays held and the probe answers (each refresh queued behind them, a refresh behind the
+ *   message storage's statements on a busy file kept no heartbeat for 22 s, ticket 27 under load);
+ * - LO8 the connection is lent to urgent work while a transaction's BEGIN waits between tries for another process's
+ *   lock, and never once the transaction is open, though it is held open across yields;
+ * - LO9 urgent work never starves other work: beside urgent transactions queued without end, each holding the
+ *   connection 100 ms, every other statement takes it after at most one of them (bound 1 s, ten of them; urgent work
+ *   always first starved them for as long as it was queued).
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -24,7 +33,7 @@ import { spawn } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Context, Effect, Exit, Layer, Scope } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Scope } from "effect"
 import { RunnerStorage, ShardId, ShardingConfig, SqlRunnerStorage } from "effect/cluster"
 import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
@@ -55,7 +64,7 @@ const storage = (file: string, runner: string, scope: Scope.Scope, statement?: (
   const ctx = yield* Layer.buildWithScope(layer as never, scope) as Effect.Effect<Context.Context<RunnerStorage.RunnerStorage | ShemProvider.Store>>
   const rs = Context.get(ctx, RunnerStorage.RunnerStorage)
   const store = Context.get(ctx, ShemProvider.Store) as unknown as { readonly [k: symbol]: { take: (shard: string, runner: string, dead: boolean) => Effect.Effect<number | undefined> } }
-  return { rs, fence: store[Symbol.for("shem/cluster/fence")]! }
+  return { rs, fence: store[Symbol.for("shem/cluster/fence")]!, sql: Context.get(ctx as unknown as Context.Context<SqlClient.SqlClient>, SqlClient.SqlClient) }
 })
 /** Another process holding `file`'s write lock for `ms`, from once it said so. */
 const holder = (file: string, ms: number) => Effect.gen(function* () {
@@ -195,14 +204,16 @@ await check("LO5 on a free file, where a statement ends as it is made, refreshes
 
 await check("LO6 releases asked while an acquire is in flight join the batch made before it: one delete for them all", Effect.gen(function* () {
   const file = join(dir, "lo6.db")
+  // (the deletes of shards 1 to 5: shard 6's, the one in flight first, apart)
   let deletes = 0
-  const { rs } = yield* storage(file, R, yield* Effect.scope, (sql) => { if (sql.startsWith("delete from cluster_locks")) deletes++ })
+  const { rs } = yield* storage(file, R, yield* Effect.scope, (sql) => { if (sql.startsWith("delete from cluster_locks") && sql.includes("'default:1'")) deletes++ })
   const address = { host: "localhost", port: 1 } as never
-  const shards = [1, 2, 3, 4, 5].map(shard)
-  assert.deepEqual((yield* rs.acquire(address, shards)).map(String).sort(), shards.map(String).sort(), "the control: shards 1 to 5 not taken")
-  // the file held: a refresh in flight, a release behind it (its batch made), an acquire behind that, then four more
+  const shards = [1, 2, 3, 4, 5, 6].map(shard)
+  assert.deepEqual((yield* rs.acquire(address, shards)).map(String).sort(), shards.map(String).sort(), "the control: shards 1 to 6 not taken")
+  // the file held: a release in flight (shard 6's), a release behind it (its batch made), an acquire behind that, then
+  // four more (a release, not a refresh, in flight first: a refresh runs ahead of the lock operations, LO7)
   const freed = yield* holder(file, 4000)
-  yield* rs.refresh(address, shards)
+  yield* rs.release(address, shard(6))
   yield* rs.release(address, shard(1))
   yield* rs.acquire(address, [shard(9)])
   for (const n of [2, 3, 4, 5]) yield* rs.release(address, shard(n))
@@ -212,6 +223,90 @@ await check("LO6 releases asked while an acquire is in flight join the batch mad
   assert.equal(deletes, 1, `five releases behind one acquire made ${deletes} deletes, not one`)
   for (const n of [1, 2, 3, 4, 5]) assert.equal(lockOf(file, `default:${n}`), undefined, `shard ${n}, released, is still held`)
   return "five releases, one delete"
+}))
+
+await check("LO7 a refresh never waits behind the work queued for the file's connection: a shard stays held, and the probe answers, while 8 s of other transactions wait", Effect.gen(function* () {
+  const file = join(dir, "lo7.db")
+  const { rs, sql } = yield* storage(file, R, yield* Effect.scope)
+  const address = { host: "localhost", port: 1 } as never
+  assert.deepEqual((yield* rs.acquire(address, [shard(8)])).map(String), ["default:8"], "the control: shard 8 not taken")
+  // (eight transactions of the runner's other work, each holding the connection 1 s, queued at once: 8 s of it, as
+  // the message storage's statements queue on a busy file)
+  const WORK = 8
+  let ended = 0
+  for (let i = 0; i < WORK; i++) yield* Effect.forkScoped(Effect.ensuring(sql.withTransaction(Effect.andThen(sql.unsafe("select 1"), Effect.sleep("1 second"))), Effect.sync(() => { ended++ })))
+  yield* Effect.yieldNow
+  // (each second meanwhile, a refresh, as Effect Cluster makes one: the confirmation of the acquire lapses after 3 s,
+  // the lease less its margin, so a refresh that waits behind the queue answers the shard gone; one waiting behind the
+  // transaction holding the connection only, at most 1 s, keeps it)
+  const t = performance.now()
+  const heard: Array<string> = []
+  while (ended < WORK - 1) {
+    const held = (yield* rs.refresh(address, [shard(8)])).map(String)
+    const probe = yield* Effect.exit(rs.refresh(address, []))
+    const at = Math.round(performance.now() - t)
+    heard.push(`${at} ms: ${held.length > 0 ? "held" : "gone"}${Exit.isSuccess(probe) ? "" : ", probe failed"}`)
+    assert.deepEqual(held, ["default:8"], `shard 8 answered gone ${at} ms into the queued work, its refreshes waiting behind it (${heard.join("; ")})`)
+    assert.ok(Exit.isSuccess(probe), `the liveness probe failed ${at} ms into the queued work (${heard.join("; ")})`)
+    yield* Effect.sleep(INTERVAL)
+  }
+  assert.ok(performance.now() - t >= 5000, `the control: the queued work ended within ${Math.round(performance.now() - t)} ms`)
+  return `${heard.length} refreshes over ${Math.round(performance.now() - t)} ms of queued work, each held`
+}))
+
+await check("LO8 the connection is lent to urgent work only between a statement's tries, never inside a transaction open on it", Effect.gen(function* () {
+  const file = join(dir, "lo8.db")
+  const { sql } = yield* storage(file, R, yield* Effect.scope)
+  // (another process holds the lock 1.5 s: a transaction's BEGIN IMMEDIATE waits, trying again, holding the connection)
+  const freed = yield* holder(file, 1500)
+  let phase: "waiting" | "inside" | "done" = "waiting"
+  const tx = yield* Effect.forkScoped(sql.withTransaction(Effect.gen(function* () {
+    phase = "inside"
+    yield* sql.unsafe("select 1")
+    // (held open across yields, as Effect Cluster's transactions are)
+    yield* Effect.sleep("1 second")
+    yield* sql.unsafe("select 1")
+    phase = "done"
+  })))
+  yield* Effect.yieldNow
+  // (urgent statements every 50 ms meanwhile, each noting the transaction's phase once its statement ran)
+  const seen: Array<string> = []
+  const end = performance.now() + 3500
+  while (performance.now() < end) {
+    yield* Effect.forkScoped(ShemCluster.urgentForTesting(Effect.andThen(sql.unsafe("select 1"), Effect.sync(() => { seen.push(phase) }))))
+    yield* Effect.sleep("50 millis")
+  }
+  yield* freed
+  yield* Fiber.join(tx)
+  const count = (p: string) => seen.filter((s) => s === p).length
+  assert.equal(count("inside"), 0, `${count("inside")} urgent statement(s) ran inside the open transaction (${seen.join(" ")})`)
+  assert.ok(count("waiting") > 0, `the control: no urgent statement ran while the transaction's BEGIN waited between tries (the connection never lent): ${seen.join(" ")}`)
+  assert.ok(count("done") > 0, `the control: no urgent statement ran after the transaction (${seen.join(" ")})`)
+  return `${count("waiting")} lent while its BEGIN waited, none inside it, ${count("done")} after`
+}))
+
+await check("LO9 urgent work never starves other work: with urgent transactions queued without end, other statements still each take the connection after at most one", Effect.gen(function* () {
+  const file = join(dir, "lo9.db")
+  const { sql } = yield* storage(file, R, yield* Effect.scope)
+  // (eight urgent loops, each a transaction holding the connection 100 ms, again and again: always one waiting)
+  let stop = false
+  let urgents = 0
+  const loop: Effect.Effect<void, unknown> = Effect.suspend(() => stop ? Effect.void : Effect.andThen(ShemCluster.urgentForTesting(sql.withTransaction(Effect.andThen(sql.unsafe("select 1"), Effect.sleep("100 millis")))), Effect.sync(() => { urgents++ })).pipe(Effect.andThen(loop)))
+  for (let i = 0; i < 8; i++) yield* Effect.forkScoped(loop)
+  yield* Effect.sleep("300 millis")
+  // (five other statements, one after another: each waits for the urgent transaction holding the connection, at most)
+  const t = performance.now()
+  const took: Array<number> = []
+  for (let i = 0; i < 5; i++) {
+    const s = performance.now()
+    yield* sql.unsafe("select 1")
+    took.push(Math.round(performance.now() - s))
+  }
+  const all = Math.round(performance.now() - t)
+  stop = true
+  assert.ok(urgents > 0, "the control: no urgent transaction ran")
+  for (const ms of took) assert.ok(ms < 1000, `a statement waited ${ms} ms behind urgent work queued without end (${took.join(", ")} ms)`)
+  return `five statements in ${all} ms (${took.join(", ")} ms each) beside urgent transactions queued without end`
 }))
 
 process.exit(failed ? 1 : 0)

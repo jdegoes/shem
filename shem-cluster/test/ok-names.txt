@@ -96,6 +96,9 @@
 1	LO4 the liveness probe fails while no heartbeat has ended within the lease less 3 s, and succeeds once one has
 1	LO5 on a free file, where a statement ends as it is made, refreshes go on renewing
 1	LO6 releases asked while an acquire is in flight join the batch made before it
+1	LO7 a refresh never waits behind the work queued for the file's connection
+1	LO8 the connection is lent to urgent work only between a statement's tries, never inside a transaction open on it
+1	LO9 urgent work never starves other work
 1	PC1 Cluster
 1	PC1 Effect Cluster
 1	PC2 Cluster

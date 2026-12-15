@@ -119,7 +119,12 @@ then on. Once its storage answers again it takes them back under a new
 generation; while it does not, its heartbeat (a write like a refresh)
 ages, and a lease after the last one the other runners take its shards
 over, though it still answers their health checks: a runner alive but
-cut off from its storage holds its shards from no one. Acquiring and
+cut off from its storage holds its shards from no one. A refresh and a
+heartbeat never wait behind the runner's other work on the file: they
+take its connection next, ahead of every statement waiting for it, and
+wait only for what holds it (behind the message storage's
+statements on a busy file, a runner kept no heartbeat for 22 s).
+Acquiring and
 releasing go the same way, in the background with no deadline, in the
 order asked: a runner handing many shards to a joining one on a busy
 file releases them together in one statement, answered within half a

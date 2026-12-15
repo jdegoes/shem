@@ -177,7 +177,19 @@ delivers it to the runner that holds the actor's shard.
   and registration are writes like its refreshes, so while its storage
   stays stalled it ages out of the runners (a lease after its last
   heartbeat), and the others take its shards over, though it still
-  answers their health checks. The other lock operations go the same
+  answers their health checks. A refresh and a heartbeat never wait
+  behind the runner's other work on the file. They take its one
+  connection next, ahead of every statement waiting for it (the message
+  storage's, the other lock operations'), and wait only for what holds
+  it. A statement that holds it while it waits between tries for
+  another process's lock lends it to them meanwhile (never once a
+  transaction is open). They never starve other work: once one lets the
+  connection go, other work waiting takes it first, and each runner has
+  at most one refresh and one heartbeat at a time. Queued behind the
+  message storage's statements on a busy file, each waiting up to 5 s,
+  a runner whose event loop never stopped for more than 4.5 s kept no
+  heartbeat for 22 s and lost its shards. The other lock operations go
+  the same
   way, each a statement of the provider's own, made in the background
   with no deadline, one at a time in the order asked: Effect Cluster
   gave each release its own second, counting the wait for the file's
@@ -405,7 +417,14 @@ released while its acquire is in flight ends released (LO2); a release
 whose delete fails frees the shard within the lease (LO3); the probe
 (LO4); on a free file, each operation made again each time (LO5); and
 five releases asked around an acquire in flight made in one delete, two
-before they were joined across it (LO6).
+before they were joined across it (LO6). On a free file with 8 s of
+other transactions queued for the connection, each holding it 1 s, a
+shard refreshed each second stays held and the probe answers (LO7);
+queued behind them, the probe failed at the first refresh. The
+connection is lent to urgent work while a transaction's `BEGIN` waits
+between tries, never once the transaction is open (LO8). Beside urgent
+transactions queued without end, every other statement takes the
+connection after at most one of them (LO9).
 `test/release-flood.ts` has a runner holding all 300 shards hand half
 to a joining runner while each of its releases costs 1.5 s more: held
 as assigned in about 5 s, below the 12 s bound, its releases in 2 or 3
