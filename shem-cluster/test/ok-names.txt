@@ -131,6 +131,7 @@
 1	SB-4 a fenced write behind another process's lock held past the lease fails Fenced within the lease, landing nothing
 1	SB-5 the message storage's collector never waits for another process's lock, the event loop ticking, and collects once it is let go
 1	SB-6 store writes that waited together behind another process's lock are made in one commit once it is let go, in order, a fenced write refused alone
+1	SB-7 a store write made while another fiber's SQL transaction is open is answered only once that commits, or once made again after it rolls back
 1	SQ1 a Store write while this process's SQL transaction is suspended
 1	SQ2 two runners in one process on one file
 1	SQ3 a Store write made while a transaction was open is kept when that transaction rolls back

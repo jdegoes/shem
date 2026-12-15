@@ -123,6 +123,13 @@ delivers it to the runner that holds the actor's shard.
   transaction was suspended stopped the thread until its 5 s busy timeout,
   then failed "database is locked". A `Store` write made while a
   transaction is open is made in it, and made again if it rolls back.
+  One made by another fiber than the transaction's is answered only once
+  the transaction commits (or once made again, if it rolls back): from
+  decision 426 it was answered at once, so an actor's reply or element
+  could leave before its write was durable, and a runner killed before
+  the commit lost a write its caller had already acted on. A fiber's own
+  write inside its transaction is answered at once, as the fiber goes on
+  with the transaction that makes it durable.
   A `Store` write waits for another process's write lock without
   blocking the event loop: each is tried with no busy timeout and again
   every 2 ms, the store's writes in order behind it, the store reading
@@ -576,7 +583,10 @@ collector never waits for the lock, its sweeps failing at once and made
 again, and collects once the lock is let go (SB-5). Twenty-four writes
 that waited together behind it are made in one commit once it is let
 go, counted from the file's write-ahead log, in order, a fenced one
-refused alone (SB-6; each was its own commit, 23 of them).
+refused alone (SB-6; each was its own commit, 23 of them). A store
+write made while another fiber's SQL transaction is open is answered
+only once that commits, as another connection reads the file, or, if
+it rolls back, once made again (SB-7; answered at once before).
 `test/lock-turn.ts` runs a queue of 30 transactions back to back in
 another process, each holding the lock 100 ms. A statement of the SQL
 client (LT1) and a `Store` write (LT2), asked meanwhile, each land

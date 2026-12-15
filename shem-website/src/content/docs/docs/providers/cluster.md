@@ -254,7 +254,10 @@ is among `actors`, since every runner hosts every actor type.
   `node:sqlite` waits for a lock synchronously, and a SQL transaction
   holds the lock across fiber yields, so the thread stopped for 5 s, then
   the write failed "database is locked". A `Store` write made during a
-  transaction is made in it, and made again if it rolls back. A `Store`
+  transaction is made in it, and made again if it rolls back; unless
+  the transaction is its own fiber's, it is answered only once the
+  transaction commits, so nothing depending on it leaves before it is
+  durable. A `Store`
   write waits for another process's lock without blocking the event
   loop (tried with no busy timeout, and again every 2 ms), the store's
   writes in order behind it, and nothing that

@@ -39,17 +39,21 @@ const storage = (file: string, scope: Scope.Scope) => Layer.buildWithScope(Layer
 const seen = (file: string, id: string) => { const db = new DatabaseSync(file); try { return (db.prepare("select snapshot from shem_actors where id = ?").get(id) as { snapshot?: string } | undefined)?.snapshot } finally { db.close() } }
 const timed = <A>(f: () => A) => { const t = Date.now(); const a = f(); return { a, ms: Date.now() - t } }
 
-const sq1 = check("SQ1 a Store write while this process's SQL transaction is suspended: at once, and kept once it commits", Effect.scoped(Effect.gen(function* () {
+const sq1 = check("SQ1 a Store write while this process's SQL transaction is suspended: made in it, the store reading it at once, and answered once it commits", Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "sq1.db")
   const { sql, store } = yield* storage(file, yield* Effect.scope)
   yield* sql`create table t (n integer)`
   const tx = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(sql`insert into t values (1)`, Effect.sleep("300 millis"))))
   yield* Effect.sleep("50 millis")
-  const { ms } = timed(() => Effect.runSync(store.save("sq1", "v")))
+  // (answered once the transaction commits, not at once: answered at once, it could be lost with the transaction)
+  const saved = yield* Effect.forkChild(store.save("sq1", "v"), { startImmediately: true })
+  assert.equal(store.load("sq1"), "v", "the store did not read its write made in the transaction")
+  const t = Date.now()
+  yield* Fiber.join(saved)
+  const ms = Date.now() - t
+  assert.equal(seen(file, "sq1"), "v", "the write was answered before its transaction committed")
   assert.ok(ms < 1000, `the write waited ${ms} ms`)
-  assert.equal(store.load("sq1"), "v")
   assert.ok(Exit.isSuccess(yield* Fiber.await(tx)))
-  assert.equal(seen(file, "sq1"), "v")
 })))
 
 // (the second runner's transaction and Store write wait for the first's transaction, on the one connection, then

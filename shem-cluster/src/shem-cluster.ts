@@ -1790,7 +1790,12 @@ interface OpenFile {
   retry: ReturnType<typeof setTimeout> | undefined
   /** The file's write lock taken in turn with other processes (`Turn`). */
   readonly turn: Turn
+  /** The SQL client's transaction a fiber is in (Effect SQL's `TransactionConnection`, this file's): a `Store` write
+   *  made inside it is its own (`StoreWrite.own`). */
+  readonly transaction: ReturnType<typeof SqlClient.TransactionConnection>
 }
+// (the files' clients' transaction ids: below Effect SQL's own, which count up from 0)
+let transactionIds = 0
 /**
  * A write of the `Store`: `make` makes it (one statement, so it is atomic; a fenced write's compare-and-set on its
  * token is that statement), throwing if it is refused; `entry` names the entry it writes and `value` what it leaves
@@ -1801,6 +1806,11 @@ interface StoreWrite {
   readonly value: string | undefined
   readonly make: () => void
   readonly done?: (ok: boolean, error?: unknown) => void
+  /** Made by a fiber inside the SQL client's transaction: made in it, and answered once made (the fiber, which goes on
+   *  with its transaction, waits for it). Any other write made while a transaction is open on the connection is made in
+   *  it too, but answered only once it commits: answered at once, an actor's reply or element could leave before the
+   *  write was durable, and a runner killed before the commit lost it (since decision 426; `test/group-commit.ts` GC5). */
+  readonly own?: boolean
   /** Why the write can no longer be made, if it cannot (a fenced write once its runner's lease of the shard has
    *  lapsed here): asked of every waiting write while the file is busy, so a write never waits longer than it could
    *  land. */
@@ -1899,7 +1909,7 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
     const db = new DatabaseSync(path)
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
     toWal(db)
-    f = { key, db, users: 0, client: undefined, joined: undefined, writes: [], overlay: new Map(), retry: undefined, turn: turnOf(path) }
+    f = { key, db, users: 0, client: undefined, joined: undefined, writes: [], overlay: new Map(), retry: undefined, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
     openFiles.set(key, f)
   }
   f.users++
@@ -1931,8 +1941,13 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
  * connection, which then holds the write lock), it is made in it, and made again if it rolls back (`joined`).
  */
 const storeWrite = (f: OpenFile, entry: string, value: string | undefined, make: () => void, lapsed?: () => unknown): Effect.Effect<void, unknown> =>
-  Effect.callback<void, unknown>((resume) => {
-    enqueue(f, { entry, value, make, lapsed, done: (ok, error) => { resume(ok ? Effect.void : Effect.die(error)) } })
+  Effect.withFiber((fiber) => {
+    const own = Option.isSome(Context.getOption(fiber.context, f.transaction))
+    return Effect.callback<void, unknown>((resume) => {
+      // (answered once: a write made again after a savepoint's rollback is in the transaction twice)
+      let answered = false
+      enqueue(f, { entry, value, make, lapsed, own, done: (ok, error) => { if (answered) return; answered = true; resume(ok ? Effect.void : Effect.die(error)) } })
+    })
   })
 const enqueue = (f: OpenFile, w: StoreWrite): void => {
   f.writes.push(w)
@@ -1954,7 +1969,11 @@ const pump = (f: OpenFile): void => {
     const w = f.writes[0]!
     let ok = true, error: unknown
     try {
-      if (f.db.isTransaction) { w.make(); (f.joined ??= []).push(w) }
+      if (f.db.isTransaction) {
+        w.make(); (f.joined ??= []).push(w)
+        // (answered once the transaction commits, `clientOf`)
+        if (!w.own) { f.writes.shift(); if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry); continue }
+      }
       else {
         f.db.exec("pragma busy_timeout = 0")
         try { w.make(); f.turn.took(); f.turn.released() } finally { f.db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
@@ -2329,6 +2348,8 @@ const clientOf = (f: OpenFile): SqlClient.SqlClient => {
   }
   const client = Effect.runSync(SqlClient.make({
     driver: "sqlite-node",
+    // (so a `Store` write knows it is made inside a transaction of this client, `StoreWrite.own`)
+    transactionService: f.transaction,
     acquirer: acquirers.acquirer,
     borrower: (f) => f(gated as never),
     compiler: Statement.makeCompilerSqlite(),
@@ -2347,8 +2368,12 @@ const clientOf = (f: OpenFile): SqlClient.SqlClient => {
     if (!f.db.isTransaction) f.joined = undefined
     // (made again first, before the writes waiting, in order; a fenced write refused now is not made: the entity that
     // made it is stopped where it was refused first)
+    // (a write of another fiber, made in it, is answered once the outermost transaction commits, or once made again)
+    if (Exit.isSuccess(exit) && joined !== undefined && !f.db.isTransaction) {
+      for (const w of joined) if (!w.own) { try { w.done?.(true) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) } }
+    }
     if (Exit.isFailure(exit) && joined !== undefined) {
-      const again: Array<StoreWrite> = joined.map((w) => ({ entry: w.entry, value: w.value, make: w.make, done: (ok, e) => { if (!ok && !(e instanceof Fenced)) console.error(`the store's write of ${w.entry}, made again after a rollback, was refused: ${e instanceof Error ? e.message : String(e)}`) } }))
+      const again: Array<StoreWrite> = joined.map((w) => !w.own ? { entry: w.entry, value: w.value, make: w.make, done: w.done, lapsed: w.lapsed } : { entry: w.entry, value: w.value, make: w.make, done: (ok, e) => { if (!ok && !(e instanceof Fenced)) console.error(`the store's write of ${w.entry}, made again after a rollback, was refused: ${e instanceof Error ? e.message : String(e)}`) } })
       f.writes.unshift(...again)
       for (const w of again) if (!f.overlay.has(w.entry)) f.overlay.set(w.entry, { write: w, value: w.value })
       pump(f)

@@ -18,7 +18,11 @@
  *   and are made again), the event loop ticking meanwhile; once the lock is let go it collects;
  * - SB-6: writes that waited together behind the lock are made in one commit once it is let go (counted from the file's
  *   write-ahead log), in order, a fenced one refused alone: each was its own commit, and on a loaded disk each commit
- *   held the file's write lock 200 to 600 ms.
+ *   held the file's write lock 200 to 600 ms;
+ * - SB-7: a write made while another fiber's SQL transaction is open on the file's one connection is made in it, and
+ *   answered only once that transaction commits, as another process (or this one after a crash) reads the file; in one
+ *   that rolls back, it is made again and answered once that lands. Answered at once (since decision 426), an actor's
+ *   reply or element could leave before its write was durable, and a runner killed before the commit lost it.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -30,6 +34,7 @@ import { tmpdir } from "node:os"
 import { Cause, Context, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { RunnerStorage, ShardId, ShardingConfig, SqlRunnerStorage } from "effect/cluster"
 import { Actor, ShemProvider } from "shem"
+import * as SqlClient from "effect/sql/SqlClient"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { portBlock } from "./ports.js"
 import { tempDir } from "./temp.js"
@@ -246,6 +251,29 @@ const sb6 = check("SB-6 store writes that waited together behind another process
   assert.equal(made, 1, `24 writes that waited together were made in ${made} commit(s), not one`)
 })))
 
+const sb7 = check("SB-7 a store write made while another fiber's SQL transaction is open is answered only once that commits, or once made again after it rolls back", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sb7.db")
+  const ctx = yield* Layer.build(Layer.merge(ShemCluster.sqliteClient(file), ShemCluster.sqliteStore(file))) as Effect.Effect<Context.Context<SqlClient.SqlClient | ShemProvider.Store>>
+  const sql = Context.get(ctx, SqlClient.SqlClient), store = Context.get(ctx, ShemProvider.Store)
+  yield* sql.unsafe("create table t (k integer primary key)")
+  yield* store.save("sb7/warm", "x")
+  // (a transaction held open 300 ms, committed or failed; meanwhile another fiber saves to the store)
+  const around = (id: string, fails: boolean) => Effect.gen(function* () {
+    const t = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.andThen(sql.unsafe("insert into t (k) values (null)"), Effect.andThen(Effect.sleep("300 millis"), fails ? Effect.fail("refused") : Effect.void)))))
+    yield* Effect.sleep("50 millis")
+    const asked = performance.now()
+    yield* store.save(id, "made")
+    const waited = performance.now() - asked
+    const landed = seen(file, id)
+    yield* Fiber.join(t)
+    assert.equal(landed, "made", `the write in a transaction that ${fails ? "rolled back" : "committed"} was answered ${Math.round(waited)} ms after it was asked, before it was durable`)
+    assert.ok(waited >= 150, `the write was answered after ${Math.round(waited)} ms, not once the transaction ended`)
+  })
+  yield* around("sb7/committed", false)
+  yield* around("sb7/rolled", true)
+  assert.equal(store.load("sb7/rolled"), "made", "the control: the store reads its write")
+})))
+
 await Effect.runPromise(Effect.gen(function* () {
   yield* sb1
   yield* sb2
@@ -253,5 +281,6 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* sb3
   yield* sb5
   yield* sb6
+  yield* sb7
 }))
 if (failed) process.exit(1)
