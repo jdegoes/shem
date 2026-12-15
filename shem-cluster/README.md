@@ -426,8 +426,26 @@ Those checks (ticket 27, its end, 28, 30, 31 and audit 4's end kill)
 print two results each. Safety, over everything heard, is checked
 whatever the run did, even when a gate is missed or the run is cut
 off: every answer one run's elements, each once, in order, and a
-result only that run's. Liveness (a first element, every call's end,
-the shards shared, runs settled) is gated by bounds derived from the
+result only that run's. A call heard through an actor that forwards
+the function's stream is judged by the contract instead
+(`forwardedSafety`, in `test/forwarded-safety.ts`; tickets 27, 30 and
+31): a stream's elements and its end may reach the actor in any order,
+and an element that arrives after its end is dropped (decisions 293
+and 307). So its elements are one run's, never two, each at most once,
+each one of that run's, in any order. A result with elements missing
+passes only where the file shows each missing one processed after its
+run's end, by the reply ids, which are time-ordered snowflakes. A call
+that did not end with its run's result need not be complete.
+`test/forwarded-order.ts` holds the forwarder's delivery of element 2
+at the transport and sends it after element 3, then after the run's
+end. The contract's check keeps both, and the strict check refuses
+both. It refuses an element dropped before its end, and another run's
+element spliced in. Under load, lease lapses made Effect Cluster
+deliver elements so: in one round 2 of 8 copies had elements processed
+after their run's end.
+
+Liveness (a first element, every call's end, the shards shared, runs
+settled) is gated by bounds derived from the
 run's own storage (`test/gates.ts`). A child process samples the
 test's file at random times 100 to 300 ms apart, on a clock of its own.
 At each sample it makes one write transaction, at `synchronous = FULL`

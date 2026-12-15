@@ -63,6 +63,7 @@
     "adversarial114": {"oks": 3, "wall": 5.3, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "adversarial115": {"oks": 1, "wall": 4, "cpu": 0.4, "kind": "timer", "deadline": 204},
     "adversarial-drop307": {"oks": 2, "wall": 11.6, "cpu": 0.6, "kind": "timer", "deadline": 204},
+    "forwarded-order": {"oks": 4, "wall": 3.1, "cpu": 0.8, "kind": "timer", "deadline": 204},
     "adversarial116": {"oks": 1, "wall": 7.6, "cpu": 0.6, "kind": "timer", "deadline": 204},
     "adversarial120": {"oks": 1, "wall": 0.8, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "adversarial121": {"oks": 1, "wall": 13.3, "cpu": 0.6, "kind": "timer", "deadline": 204},

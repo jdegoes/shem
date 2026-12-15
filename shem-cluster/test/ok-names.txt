@@ -158,6 +158,7 @@
 1	failover-timers-fire-once
 1	failover-victim-held-work
 1	fencing
+4	forwarded order
 1	function
 1	gates
 1	receives

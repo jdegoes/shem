@@ -28,6 +28,7 @@ import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
+import { forwardedSafety } from "./forwarded-safety.js"
 import { endOf, K_ALL, K_CALL, K_SHARE, probe, report, runsSafety, unanswered, within } from "./gates.js"
 
 const CALLS = 24
@@ -83,6 +84,7 @@ const body = Effect.gen(function* () {
 const exit = await Effect.runPromise(Effect.exit(within(body, () => gauge.gate(180_000, K_ALL))))
 const name = "ticket 30: an actor whose runner dies after its turn was saved and answered, its end not yet sent, still sends it: every forwarded call ends (one run's elements, then its end, or interruption) by its deadline"
 // (safety over everything heard, whatever the run did; then its liveness, against gates from its storage's latency)
-if (report(name, runsSafety(heard, COUNT), exit, gauge)) failed = true
+// (the actor's forwarded calls by the contract: `forwardedSafety`)
+if (report(name, [...runsSafety(heard.filter((h) => !h.what.startsWith("Fwd ")), COUNT), ...forwardedSafety(sqlite, heard.filter((h) => h.what.startsWith("Fwd ")), COUNT)], exit, gauge)) failed = true
 for (const c of children) { try { console.log(`# ${c.name}'s log:\n${readFileSync(c.log, "utf8").split("\n").filter((l) => l !== "").slice(-12).map((l) => `#   ${l}`).join("\n")}`) } catch { /* none */ } }
 process.exit(failed ? 1 : 0)

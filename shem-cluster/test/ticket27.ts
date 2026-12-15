@@ -13,7 +13,9 @@
  * A real cluster: two runner processes (`ticket27-runner.ts`) and one in this process, on one SQLite file in a
  * temporary directory. Many calls start at once from this process; once each has an element, the child runner running
  * the most of them is killed (SIGKILL); every call is then awaited. The function's elements name their run
- * (`<runner>:<run>:<i>`), so an answer holding two runs shows. Prints `ok - <name>` or `not ok - <name>`; any failure
+ * (`<runner>:<run>:<i>`), so an answer holding two runs shows. A call heard through the actor forwarding the function's
+ * stream is judged by the contract (`forwarded-safety.ts`): its elements may reach the actor in any order, and one
+ * arriving after its end is dropped. Prints `ok - <name>` or `not ok - <name>`; any failure
  * exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -31,6 +33,7 @@ import { DEADLINE, diagnose, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
+import { forwardedSafety } from "./forwarded-safety.js"
 import { endOf, K_ALL, K_CALL, K_FIRST, K_SHARE, probe, report, runsSafety, unanswered, until, within } from "./gates.js"
 
 let failed = false
@@ -96,7 +99,10 @@ const body = Effect.gen(function* () {
 const exit = await Effect.runPromise(Effect.exit(within(body, () => gauge.gate(180_000, K_ALL))))
 const name = "ticket 27: a streaming call whose runner dies mid-stream is heard as one run (each element once, then its end) or as interruption, never two runs spliced (a function's caller, and an actor forwarding it)"
 // (safety over everything heard, whatever the run did; then its liveness, against gates from its storage's latency)
-if (report(name, runsSafety(heard, COUNT), exit, gauge)) failed = true
+// (Effect code's own calls of the function: one run's elements, each once, in order; the actor's forwarded calls by the
+// contract, which keeps no order between a stream's elements and drops one arriving after its end: `forwardedSafety`)
+const forwarded = (h: Heard) => h.what.startsWith("Fwd ")
+if (report(name, [...runsSafety(heard.filter((h) => !forwarded(h)), COUNT), ...forwardedSafety(sqlite, heard.filter(forwarded), COUNT)], exit, gauge)) failed = true
 if (failed) {
   for (const c of children) { try { console.log(`# ${c.name}'s log:\n${readFileSync(c.log, "utf8").split("\n").slice(-15).join("\n")}`) } catch { /* none */ } }
 }
