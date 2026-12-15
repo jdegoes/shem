@@ -55,6 +55,8 @@ httpApi:
         agents:
           ShemHttp: {}
           DeployProbe: {}
+          # (the other component's router, at /shem-other, not traced: router-cancel-untraced)
+          ShemOtherHttp: {}
 
 # Golem's REST API, for deleting each call's helper agents when it ends (host's `cleanup`, read by
 # cleanupFromEnv): here the local server (its URL from the deploying environment's
@@ -797,6 +799,20 @@ agents:
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushAll"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCallAll"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : waitRoom"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-other/ShemOtherReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-other/ShemOtherWaker(*)) @ ?agent : invoke : wake"
+          - "agent(?env/shemgolem:effect-other/ShemOtherSettler(*)) @ ?agent : invoke : settle"
+  ShemOhang:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
+          - "agent(?env/shemgolem:effect-other/ShemOhang(*)) @ ?agent : invoke : deliver"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
           - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
           - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"

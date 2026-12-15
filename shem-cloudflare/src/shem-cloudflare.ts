@@ -52,6 +52,7 @@ import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, Ca
 import type { Provider } from "shem/internal/launch"
 import { Context } from "effect"
 import { refuseUnknownKeys } from "shem/internal/function"
+import { WATCHDOG } from "./watchdog.js"
 import { shown } from "shem/internal/options"
 
 /** The parts of the Workers runtime this provider uses. */
@@ -388,9 +389,6 @@ class WriteRefused extends Error {
   constructor(readonly refusal: unknown) { super(`the storage refused a write: ${refusal instanceof Error ? refusal.message : String(refusal)}`) }
   override get cause(): unknown { return this.refusal }
 }
-/** How long a function object running calls waits before its alarm checks on them (an eviction loses a running call
- *  with its memory; the alarm runs it again). */
-const WATCHDOG = 10_000
 const chunks = (s: string): Array<string> => {
   const out: Array<string> = []
   for (let i = 0; i < s.length; i += CHUNK) out.push(s.slice(i, i + CHUNK))

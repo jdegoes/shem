@@ -58,6 +58,10 @@ export const withStorePeek = (handler) => ({
     const url = new URL(request.url)
     if (!url.pathname.startsWith("/store-peek/")) return handler.fetch(request, env, ctx)
     const name = decodeURIComponent(url.pathname.slice("/store-peek/".length))
+    // (a look the object fails, or the runtime refuses, answered 503 with what was thrown, so the test says why:
+    // `store-peek.mjs` reports it; a Durable Object reset or overloaded throws here)
+    const began = Date.now()
     return env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/store-peek", { method: "POST", body: request.body })
+      .catch((e) => new Response(JSON.stringify({ peekFailed: String(e?.stack ?? e), overloaded: e?.overloaded === true, retryable: e?.retryable === true, ms: Date.now() - began }), { status: 503 }))
   }
 })

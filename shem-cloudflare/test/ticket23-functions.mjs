@@ -34,9 +34,16 @@ import { Cause, Effect, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Idempotency } from "shem"
 import { host } from "./shem-cloudflare.js"
+import { WATCHDOG } from "./watchdog.js"
 ${definitions}
 // (what each run did, in the isolate every object shares on Miniflare)
 const record = (r) => { (globalThis.__runs23 ??= []).push(r); return r }
+// (the first run of an id the test evicts waits where the test cuts it, until it is evicted: "evicted" (T23-CF5) before
+// its end, "drip" (T23-CF6) after its first element, "early" (T23-CF7) before its first. Cut at fixed times instead,
+// on a loaded machine (8 copies beside 24 busy loops and 8 disk hogs, 2026-12-15) the eviction came before the call
+// had reached its object, or after its end, and nothing was cut: the call ran to its end once)
+const holds = { evicted: Infinity, drip: 1, early: 0 }
+const firstRun = (id) => (globalThis.__runs23 ?? []).every((r) => r.id !== id)
 // (a running total of what it is sent, from start, each emitted; 0 ends it with the total)
 const total = Fn.implement(Total)(({ start }) => Ch.fromTransform((input) => Effect.sync(() => {
   let sum = start
@@ -46,14 +53,16 @@ const keyed = Fn.implement(Keyed)(({ tag }) => Effect.map(Effect.service(Idempot
 const ticks = Fn.implement(Ticks)(({ to }) => Ch.fromIterable((function* () { for (let i = 1; i <= to; i++) yield i; return "done" })()))
 const fails = Fn.implement(Fails)((s) => Effect.fail("no " + s))
 const slow = Fn.implement(Slow)(({ id, millis }) => Effect.flatMap(Effect.service(Idempotency.IdempotencyKey), (key) => {
+  const held = firstRun(id) && holds[id] === Infinity
   const run = record({ id, key, done: false, interrupted: false })
-  return Effect.as(Effect.sleep(millis), "slept").pipe(Effect.tap(() => Effect.sync(() => { run.done = true })), Effect.onInterrupt(() => Effect.sync(() => { run.interrupted = true })))
+  return Effect.as(held ? Effect.never : Effect.sleep(millis), "slept").pipe(Effect.tap(() => Effect.sync(() => { run.done = true })), Effect.onInterrupt(() => Effect.sync(() => { run.interrupted = true })))
 }))
 const note = Fn.implement(Note)(({ n }) => Effect.map(Effect.service(Idempotency.IdempotencyKey), (key) => (record({ n, key, at: Date.now() }), n)))
 // (1 to n, one each millis, recording how many it has sent)
 const drip = Fn.implement(Drip)(({ id, n, millis }) => Ch.fromTransform(() => Effect.sync(() => {
+  const held = firstRun(id) ? holds[id] : undefined
   const run = record({ id, sent: 0 })
-  return Effect.suspend(() => run.sent >= n ? Cause.done("done") : Effect.as(Effect.sleep(millis), run.sent + 1).pipe(Effect.tap((i) => Effect.sync(() => { run.sent = i }))))
+  return Effect.suspend(() => run.sent >= n ? Cause.done("done") : run.sent === held ? Effect.never : Effect.as(Effect.sleep(millis), run.sent + 1).pipe(Effect.tap((i) => Effect.sync(() => { run.sent = i }))))
 })))
 const Echo = Actor.define("echo23cf", { methods: { echo: { argument: Schema.String, result: Schema.String } } })
 const echo = Actor.implement(Echo)({ methods: { echo: ({ argument, succeed }) => [succeed(argument)] } })
@@ -72,6 +81,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url)
     if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runs23 ?? []))
+    // (the function object's watchdog, as the provider has it: a call run again by it is waited for that long)
+    if (url.pathname === "/watchdog") return new Response(String(WATCHDOG))
     if (url.pathname.startsWith("/evictfn/")) { try { await env.SHEM.get(env.SHEM.idFromString(globalThis.__objects23.get(url.pathname.slice("/evictfn/".length)))).fetch("https://shem/evict", { method: "POST", body: "{}" }) } catch {} return new Response("evicted") }
     // /drive/<rest>: the real Worker, given a request whose signal this test aborts 300 ms in, as the platform does
     // when a client goes away (Miniflare's local server does not notice a disconnect; see ticket4-abort)
@@ -104,10 +115,22 @@ const check = async (name, f) => {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const post = async (mf, path, body, headers = {}, ms = 10000) => {
-  const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", headers, signal: AbortSignal.timeout(ms), ...(body === undefined ? {} : { body }) })
+  // (`ms`: a time, or an AbortSignal a check aborts once it knows how long to wait)
+  const signal = typeof ms === "number" ? AbortSignal.timeout(ms) : ms
+  const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", headers, signal, ...(body === undefined ? {} : { body }) })
   return { status: r.status, text: await r.text() }
 }
 const runs = async (mf) => JSON.parse((await post(mf, "/runs")).text)
+/** Until a run of `id` is recorded (`ok` of it, if given); answers how long that took from `since`: what this machine
+ *  takes now to get a call to its object and begun, the scheduling a later wait is measured by. */
+const begun = async (mf, id, since, ok = () => true) => {
+  for (const end = Date.now() + 30_000; !(await runs(mf)).some((r) => r.id === id && ok(r));) { if (Date.now() > end) throw new Error(`the run of ${id} never began`); await sleep(20) }
+  return Date.now() - since
+}
+/** How long to wait for a call that the function object's watchdog may run again: the watchdog (read from the
+ *  provider, `/watchdog`), then the run's own time, each step given four times what beginning the first run took
+ *  (`lag`, measured; at least 250 ms): the alarm, the run again, and the end delivered. */
+const pastWatchdog = async (mf, lag, runMs) => Number((await post(mf, "/watchdog")).text) + runMs + 4 * Math.max(lag, 250)
 /** A client process over the Worker: `gone()` makes its fetch refuse, as a process that has ended does. */
 const caller = (mf) => {
   let alive = true
@@ -158,46 +181,63 @@ try {
       assert.deepEqual(seen, [{ id: "control", done: true, interrupted: false }, { id: "cut", done: false, interrupted: true }])
     })
     await check("T23-CF5 a call is kept in its function object as an actor's is: evicted mid-call, it runs again with its key, and its caller hears its real end, as a receipt's would", async () => {
-      const answer = post(mf, "/fn/slow23cf", JSON.stringify({ id: "evicted", millis: 800 }), { "idempotency-key": "t23-kept" })
-      await sleep(300)
+      // (its answer awaited past the watchdog, `pastWatchdog`: run again by the function object's watchdog alarm or at
+      // its caller's asking; a fixed 10 s timed out under load, 2 of 8 copies beside 24 busy loops and 8 disk hogs)
+      const ac = new AbortController(), sent = Date.now()
+      const answer = post(mf, "/fn/slow23cf", JSON.stringify({ id: "evicted", millis: 800 }), { "idempotency-key": "t23-kept" }, ac.signal)
+      // (evicted once its run has begun, seen in what it records: the run waits until then, `holds`)
+      const lag = await begun(mf, "evicted", sent)
       assert.equal((await post(mf, "/evictfn/evicted")).text, "evicted")
-      assert.deepEqual(await answer, { status: 200, text: '"slept"' }, "its caller did not hear the end of the call run again")
+      const wait = await pastWatchdog(mf, lag, 800)
+      const timer = setTimeout(() => ac.abort(new Error(`no answer ${wait} ms after the eviction (the watchdog, the run, and 4 times the ${lag} ms its first run took to begin)`)), wait)
+      try { assert.deepEqual(await answer, { status: 200, text: '"slept"' }, "its caller did not hear the end of the call run again") } finally { clearTimeout(timer) }
       const again = (await runs(mf)).filter((r) => r.id === "evicted")
       assert.deepEqual(again.map(({ key, done }) => ({ key, done })), [{ key: "t23-kept", done: false }, { key: "t23-kept", done: true }], `not run again with its key: ${JSON.stringify(again)}`)
-      // (and once: not again from the watchdog alarm, ten seconds on)
-      await sleep(11000)
+      // (and once: not again from the watchdog alarm, a watchdog on)
+      await sleep(await pastWatchdog(mf, lag, 0))
       assert.equal((await runs(mf)).filter((r) => r.id === "evicted").length, 2, "a finished call ran again")
     })
     await check("T23-CF6 a stream evicted after an element: its caller hears that run's elements, each once, then interruption (the run it heard was lost; another need not be the same), and the call, run again, is interrupted with it, so the later run goes on unheard no further", async () => {
-      const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "drip", n: 4, millis: 250 }))
-      await sleep(650)
+      // (evicted once its caller has heard its first element, read as it comes: the run waits after it, `holds`)
+      const r = await mf.dispatchFetch("http://shem/fn/drip23cf", { method: "POST", body: JSON.stringify({ id: "drip", n: 4, millis: 250 }), signal: AbortSignal.timeout(60_000) })
+      assert.equal(r.status, 200)
+      const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
+      let text = ""
+      while (!text.includes("\n")) { const { done, value } = await reader.read(); if (done) break; text += value }
       assert.equal((await post(mf, "/evictfn/drip")).text, "evicted")
-      const got = await answer
-      assert.equal(got.status, 200)
+      for (;;) { const { done, value } = await reader.read(); if (done) break; text += value }
+      const got = { text }
       const lines = got.text.trim().split("\n")
       assert.equal(lines.at(-1), '{"interrupted":true}', got.text)
       assert.deepEqual(lines.slice(0, -1), lines.slice(0, -1).map((_, i) => `{"element":${i + 1}}`), `not one run's elements, each once: ${got.text}`)
       assert.ok(lines.length >= 2 && lines.length <= 4, got.text)
-      await sleep(1500)
-      const seen = (await runs(mf)).filter((r) => r.id === "drip")
+      // (run again: seen in what the runs record, not after a fixed 1.5 s, which a loaded machine can take to begin it)
+      let seen = []
+      for (const end = Date.now() + 30_000; (seen = (await runs(mf)).filter((r) => r.id === "drip")).length < 2 && Date.now() < end;) await sleep(50)
       assert.equal(seen.length, 2, `not cut off mid-stream and run again: ${JSON.stringify(seen)}`)
+      // (and stopped by the interruption its caller heard: no element more over a second)
+      await sleep(1000)
+      seen = (await runs(mf)).filter((r) => r.id === "drip")
       assert.ok(seen[0].sent >= 1 && seen[0].sent < 4 && seen[1].sent < 4, `the later run went on to its end: ${JSON.stringify(seen)}`)
       // (stopped: no further element and no further run, a second on)
       await sleep(1000)
       assert.deepEqual((await runs(mf)).filter((r) => r.id === "drip"), seen, "the later run went on after its caller heard interruption")
     })
     await check("T23-CF7 a stream evicted before its first element: its caller hears the run again in full, each element once, then its end", async () => {
-      // (its answer awaited past the watchdog: a run lost before its first element may be run again by the function
-      // object's watchdog alarm, 10 s on (WATCHDOG), rather than at its caller's asking; a 10 s wait, the watchdog's
-      // own, timed out on a loaded machine)
-      const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "early", n: 3, millis: 1000 }), {}, 60_000)
+      // (its answer awaited past the watchdog, `pastWatchdog`: a run lost before its first element may be run again by
+      // the function object's watchdog alarm (WATCHDOG) rather than at its caller's asking; a wait of the watchdog's
+      // own 10 s timed out on a loaded machine)
+      const ac = new AbortController(), sent = Date.now()
+      const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "early", n: 3, millis: 1000 }), {}, ac.signal)
       // (evicted once its run has begun and before its first element: seen in what the run records, not at a fixed
       // time, which on a loaded machine fell before the call had reached its object, and nothing was evicted)
-      for (const end = Date.now() + 30_000; !(await runs(mf)).some((r) => r.id === "early");) { if (Date.now() > end) throw new Error("the run never began"); await sleep(20) }
+      const lag = await begun(mf, "early", sent)
       assert.equal((await post(mf, "/evictfn/early")).text, "evicted")
+      const wait = await pastWatchdog(mf, lag, 3000)
+      const timer = setTimeout(() => ac.abort(new Error(`no answer ${wait} ms after the eviction (the watchdog, the run, and 4 times the ${lag} ms its first run took to begin)`)), wait)
       const first = (await runs(mf)).find((r) => r.id === "early")
       assert.equal(first.sent, 0, `the control: evicted after its first element (sent ${first.sent}), not before`)
-      assert.deepEqual(await answer, { status: 200, text: '{"element":1}\n{"element":2}\n{"element":3}\n{"result":"done"}\n' })
+      try { assert.deepEqual(await answer, { status: 200, text: '{"element":1}\n{"element":2}\n{"element":3}\n{"result":"done"}\n' }) } finally { clearTimeout(timer) }
       assert.equal((await runs(mf)).filter((r) => r.id === "early").length, 2, "not cut off and run again")
     })
     await check("T21-CF1 through Http.provider, a function's triggerAt is kept by the Worker: run once, with its key, at its time, its caller gone", async () => {
@@ -231,19 +271,36 @@ try {
     })
   } finally { await mf.dispose() }
   await check("T21-CF3 a function's triggerAt sent through Http.provider and due after a restart of the runtime runs once, with its key", async () => {
-    const persist = join(dir, "state")
-    const first = make(persist)
-    try {
-      const c = caller(first)
-      await Effect.runPromise(Effect.provide(Idempotency.withIdempotencyKey(Fn.client(Note).triggerAt(new Date(Date.now() + 1500), { n: 7 }), "t21-cf-restart"), c.layer))
-      assert.deepEqual(await runs(first), [], "the control: it is not due before the restart")
-    } finally { await first.dispose() }
+    // (due once the runtime is restarted: its time set ahead by what sending it, looking and stopping the runtime took,
+    // as measured. Under load, 8 copies beside 24 busy loops and 8 disk hogs, those took past a fixed 1.5 s, and it ran,
+    // rightly, before the restart, in all 8 (2026-12-15). A run seen before its time fails the check; a runtime
+    // stopped only after its time had passed is the case missed, made again with its time that much further ahead)
+    let persist, due, ahead = 1500
+    const tries = []
+    for (;;) {
+      persist = join(dir, `state-${tries.length}`)
+      const first = make(persist)
+      const began = Date.now()
+      due = began + ahead
+      try {
+        const c = caller(first)
+        await Effect.runPromise(Effect.provide(Idempotency.withIdempotencyKey(Fn.client(Note).triggerAt(new Date(due), { n: 7 }), "t21-cf-restart"), c.layer))
+        const seen = await runs(first)
+        assert.deepEqual(seen.filter((r) => r.at < due), [], `it ran before its time, ${due}`)
+        if (Date.now() < due) assert.deepEqual(seen, [], "the control: it is not due before the restart")
+      } finally { await first.dispose() }
+      const stopped = Date.now()
+      tries.push(`${ahead} ms ahead: stopped ${stopped - began} ms in`)
+      if (stopped < due) break
+      if (tries.length >= 3) throw new Error(`its time came before the runtime had stopped each time: ${tries.join("; ")}`)
+      ahead = 3 * (stopped - began)
+    }
     const second = make(persist)
     try {
       // (nothing touches the function object: its alarm wakes it)
       let seen = []
       const t0 = Date.now()
-      while (Date.now() - t0 < 6000 && seen.length === 0) { await sleep(200); seen = await runs(second) }
+      while (Date.now() - Math.max(t0, due) < 6000 && seen.length === 0) { await sleep(200); seen = await runs(second) }
       assert.deepEqual(seen.map(({ n, key }) => ({ n, key })), [{ n: 7, key: "t21-cf-restart" }], "a triggerAt due after a restart was lost")
       await sleep(800)
       assert.equal((await runs(second)).length, 1, "it ran again")

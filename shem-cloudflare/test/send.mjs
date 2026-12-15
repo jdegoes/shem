@@ -26,5 +26,17 @@ export const send = async (mf, input, init = {}) => {
   url.protocol = entry.protocol
   url.host = entry.host
   url.hash = ""
-  return fetch(url, { ...options, headers })
+  // (a request that fails says why: `fetch` throws "fetch failed" and puts the reason, a socket closed, a refused
+  // connection, in its `cause`, which a check that prints the message alone dropped, adversarial84 and 85 under load)
+  const began = Date.now()
+  try { return await fetch(url, { ...options, headers }) }
+  catch (e) { throw new Error(`${e?.message ?? e} (${options.method ?? "GET"} ${target.pathname}, ${Date.now() - began} ms in: ${causeOf(e)})`, { cause: e }) }
+}
+
+/** The chain of an error's causes, each with its code: what `fetch` failed for. */
+export const causeOf = (e) => {
+  const parts = []
+  for (let c = e?.cause, i = 0; c !== undefined && c !== null && i < 5; c = c.cause, i++)
+    parts.push([c.name, c.code, c.message].filter((x) => x !== undefined && x !== "").join(" "))
+  return parts.length > 0 ? parts.join("; caused by ") : "no cause given"
 }

@@ -96,7 +96,7 @@ declare module "shem/meta" {
   }
 }
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Schema, Scope, Semaphore, Stream } from "effect"
-import { Agents, defineAgent, Http, HttpRouter, method, Principal, Quota, Reflection, Retry, Snapshot, WitTypes } from "@golemcloud/effect-golem"
+import { Agents, defineAgent, Http, HttpRouter, method, Oplog, Principal, Quota, Reflection, Retry, Snapshot, WitTypes } from "@golemcloud/effect-golem"
 import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Budget, Http as ShemHttp, Idempotency, ShemProvider, Timer } from "shem"
 import { CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson } from "shem/provider"
@@ -514,6 +514,18 @@ const InboxStateSchema = Schema.Struct({
  */
 const WATCH_PACE = 3000
 const POLL_MAX = 250
+/**
+ * How often a router looks in its own oplog for Golem's cancel of its invocation (`cancelled`). Golem takes a client
+ * gone by interrupting its router and cancelling the request's invocation, together; it drops the interrupt of a
+ * router whose invocation it has picked up but not yet started ("Attempted interrupting worker which is idle"), and
+ * then the router runs on, sending the call and renewing its caller's lease, until Golem stops it about 60 s later.
+ * The cancel is still recorded in the router's oplog (`cancel-pending-invocation`) while the invocation is pending, so
+ * a router that finds it there takes its caller for gone, stops its call, and ends (README, Disconnects).
+ */
+const CANCEL_LOOK = 1000
+/** The pages (of 100 entries, Golem's) a router's look reads at most: each look's own reads add entries to the oplog
+ *  it reads, so a look that read until none were left would never end. */
+const CANCEL_PAGES = 3
 /** How often a single call's inbox kept for a fenced call looks whether its time is up (a caller that comes back and
  *  reads its end closes it; it is deleted at the look after). */
 const KEPT_LOOK = 60_000
@@ -2850,14 +2862,56 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // for more only once all a poll gave is written, and each poll, and each touch meanwhile, says how many elements
     // (and characters) Golem has taken, so what its client has not read holds its producer back, as through
     // Http.handler: `Waiting`, `reading`, `bounds.ts`)
+    /**
+     * Whether Golem has cancelled this router's invocation, its client gone (`CANCEL_LOOK`): looked for in its own
+     * oplog at most once each `CANCEL_LOOK` (the first a `CANCEL_LOOK` in, so a call answered at once looks not at
+     * all), from where the last look stopped, and true for good once found. The search is a pattern whose own text it
+     * does not match (`[a]`): each search is recorded in the oplog with its pattern. A look that fails (the oplog
+     * unreadable) finds nothing: the lease and the watch still let the caller go.
+     */
+    // (`inject`, for tests only (router-cancel): ms after which the search also yields a cancel of this invocation,
+    // shaped as Golem writes it, so the router's reaction is tested without Golem's race, which a test cannot make)
+    const cancelled = (mark: Mark, inject?: number) => Effect.sync(() => {
+      let found = false, at = Date.now()
+      const injectAt = inject === undefined ? undefined : at + inject
+      let reader: Oplog.OplogSearchReader | undefined
+      const injected = (): ReadonlyArray<readonly [bigint, { readonly tag: string }]> => injectAt !== undefined && Date.now() >= injectAt
+        ? [[0n, { tag: "cancel-pending-invocation", val: { timestamp: { seconds: BigInt(Math.floor(injectAt / 1000)), nanoseconds: 0 }, idempotencyKey: "injected-by-router-cancel" } } as { readonly tag: string }]] : []
+      return Effect.gen(function* () {
+        if (found || Date.now() - at < CANCEL_LOOK) return found
+        at = Date.now()
+        if (reader === undefined) reader = yield* Oplog.searchReader({ agentId: (yield* Agents.getSelfMetadata).agentId, text: "/^cancel-invoc[a]tion$/" })
+        for (let page = 0; page < CANCEL_PAGES && !found; page++) {
+          const real = yield* reader.next
+          const got = [...(real ?? []), ...(page === 0 ? injected() : [])]
+          if (got.some(([, entry]) => entry.tag === "cancel-pending-invocation")) found = true
+          if (real === undefined) break
+        }
+        if (found) {
+          mark("router: found Golem's cancel of its invocation")
+          // (said in Golem's log of this router: the case is Golem's, and rare)
+          yield* Effect.logWarning("Golem cancelled this router's invocation, its client gone, and its interrupt did not stop the router: the call is stopped here")
+        }
+        return found
+      }).pipe(Effect.catch((e) => Effect.as(Effect.sync(() => mark(`router: its oplog not searched: ${String((e as { message?: unknown })?.message ?? e)}`)), found))) as Effect.Effect<boolean>   // (in the router's invocation, which has the host's services, as `poll`)
+    })
+
     const answering = (o: {
       readonly poll: (from: number, as?: PollAs) => Effect.Effect<Polled>
       readonly close: Effect.Effect<void>
       readonly stop: Effect.Effect<void>
       readonly streams: boolean
+      /** false: no look for Golem's cancel (`cancelled`; for tests only, the control of `router-cancel`) */
+      readonly looks?: boolean
+      /** ms after which the look finds an injected cancel (`cancelled`; for tests only, router-cancel) */
+      readonly injectCancel?: number
     }, mark: Mark = noMark) => Effect.gen(function* () {
       const r = reading()
       const poll = (from: number, touch = false) => Effect.map(o.poll(from, { read: r.read(), ...(touch ? { touch } : {}) }), (got) => { r.asked(got.waits); return got })
+      const gone = o.looks === false ? Effect.succeed(false) : yield* cancelled(mark, o.injectCancel)
+      // (its caller gone and Golem's interrupt of this router dropped: the call stopped here, as a caller that goes
+      // away stops it, and the router ends; no one reads its answer)
+      const left = Effect.andThen(Effect.sync(() => mark("router: Golem cancelled its invocation, its caller gone")), o.stop)
       const endOf = (end: string) => httpEnd((fromJson(end) as Extract<Wire, { t: "end" }>).exit ?? { _tag: "Interrupt" })
       // polled every 25 ms while things arrive, backing off to `POLL_MAX` when nothing does
       const next = (wait: number, got: boolean) => got ? 25 : Math.min(POLL_MAX, wait * 2)
@@ -2865,6 +2919,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       let from = 0, wait = 25
       let first = yield* poll(0)
       while (!o.streams && first.end === null) {
+        if (yield* gone) { yield* left; return interrupted(false) }
         yield* Effect.sleep(wait)
         first = yield* poll(0)
         wait = next(wait, false)
@@ -2897,6 +2952,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           yield* o.close
           return Stream.concat(lines(got.elements), line(endOf(got.end)))
         }
+        if (got.elements.length === 0 && (yield* gone)) { ended = true; yield* left; return Stream.empty }
         if (got.elements.length === 0) yield* Effect.sleep(wait)
         wait = next(wait, got.elements.length > 0)
         return Stream.concat(lines(got.elements), Stream.unwrap(Effect.map(poll(from), loop)))
@@ -3267,7 +3323,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         poll: stall > 0 ? stalling : poll,
         close: pool !== undefined ? closeCall(invocation.handle) : closeInbox(invocation.handle),
         stop: interrupt(actor, prepared.key, invocation.handle),
-        streams: streams || receives
+        streams: streams || receives,
+        // (for tests, traced only: `x-shem-test-no-cancel-look` makes this router not look for Golem's cancel, the
+        // control of router-cancel)
+        looks: !(traced() && request.headers["x-shem-test-no-cancel-look"] === "1"),
+        // (for tests, traced only: `x-shem-test-inject-cancel: <ms>` has this router's look find a cancel of its
+        // invocation, as Golem records one, that many ms in: router-cancel)
+        ...(traced() && request.headers["x-shem-test-inject-cancel"] !== undefined ? { injectCancel: Number(request.headers["x-shem-test-inject-cancel"]) } : {})
       }, mark)
     }).pipe(Effect.orDie)   // in the request's scope, which lasts until the response (a stream) is consumed
     // (a defect of the router itself, as one whose call to an agent of its own fails, is answered 500 with a defect, as

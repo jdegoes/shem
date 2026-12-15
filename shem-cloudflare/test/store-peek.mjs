@@ -9,7 +9,9 @@ export const watch = (mf, name, find = []) => {
   let heard
   return async () => {
     const r = await send(mf, `http://shem/store-peek/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify({ after: heard, find }) })
-    heard = await r.text()
+    const text = await r.text()
+    if (r.status !== 200) throw new Error(`the look at ${name} failed: ${r.status} ${text.slice(0, 2000)}`)
+    heard = text
     return JSON.parse(heard)
   }
 }

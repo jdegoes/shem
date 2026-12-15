@@ -133,6 +133,8 @@
 1	router-actor-trigger-at-provider
 1	router-actor-trigger-at-routes
 1	router-caller-gone-then-end
+1	router-cancel
+1	router-cancel-untraced
 1	router-defect
 1	router-fn-interrupt
 1	router-fn-provider

@@ -96,7 +96,10 @@ definitions of actor types other components host in `host`'s `remote`
 as `Http.handler` serves the definitions it is given, checking method,
 argument and key (an actor type a component neither hosts nor lists is
 404 there, as one `Http.handler` is not given), and its function
-implementations resolve them. A
+implementations resolve them. It also hosts `ohang`, whose call never
+answers, behind a router of its own, `ShemOtherHttp` at `/shem-other`.
+That router runs without `SHEM_GOLEM_TRACE`, so `router-cancel-untraced`
+checks that a router that is not traced ignores the test headers. A
 multi-component Golem app keeps one source directory and `tsconfig.json`
 per component and shares the root `package.json`.
 
@@ -2127,38 +2130,37 @@ call that came just after a sweep was missed by the watcher until the
 next one: 1,642 ms (`deploy-check-1797186833680`). So the watch now
 sweeps every 500 ms.
 
-With this code, in the deploy checks of 2026-12-13 that passed, the
-end wires came 13 ms to 960 ms after Golem's interrupt, with Golem's
-proven part taken off. The end wire came at most 2,773 ms after its
-caller went. One case is Golem's, and Shem cannot see it. In
-`deploy-check-1797205646371` (on the main server, at Golem's default
-log level), Golem logged its interrupt of router
-`ShemHttp()[e8e94185-...]` as "Attempted interrupting worker which is
-idle", 166 ms after it began the request's invocation on that router
-(`invoke_agent_session`, ended 23:48:52.262); it then cancelled the
-invocation (`cancel_invocation`, 23:48:52.449), and the call's end wire
-came 60,650 ms later. The router was not idle and was not stopped: when
-Golem moved its oplog out of its ephemeral layer, 60.5 s later, the
-oplog held 5,097 entries, a router polling its pool inbox every 250 ms
-for those 60 s (the inbox's oplog shows an invocation about every
-260 ms through them), so the watcher rightly took its caller for there.
-The earlier guess, that the call was left marked as sending, is wrong:
-the router's polls after its send clear that mark. On a throwaway
-server at DEBUG (`golem deploy` of a new revision, then 60 requests
-whose callers went 0 s to 2.5 s after sending them, 2026-12-14), Golem
-did the same once: it picked up the request's invocation on its router
-(`Re-acquiring concurrent-agent permit` at 01:34:10.948), dropped its
-interrupt 18 ms later as "idle" ("HTTP session terminated, category:
-cancelled", then the interrupt and the cancel, at 10.966), and the
-router's code went on running (its host calls from 11.013). Golem
-takes an agent whose invocation is picked up but still waiting for its
-permit for idle, drops the interrupt, and its cancel no longer stops an
-invocation already picked up; it records nothing in the router that the
-router's code or the watcher could read. Golem's own record of the
-caller going is in its server log only. That router had sent nothing
-yet, so nothing was left running; the main server's had, and its call
-ran until the router stopped, about 60 s on. The check fails on such a
-case.
+With this code, in the deploy checks of 2026-12-13 that passed, the end
+wires came 13 ms to 960 ms after Golem's interrupt, with Golem's proven
+part taken off. The end wire came at most 2,773 ms after its caller
+went. One case is Golem's, and Shem cannot see it. In
+`deploy-check-1797205646371` (on the main server, at Golem's default log
+level), Golem logged its interrupt of router `ShemHttp()[e8e94185-...]`
+as "Attempted interrupting worker which is idle", 166 ms after it began
+the request's invocation on that router (`invoke_agent_session`, ended
+23:48:52.262); it then cancelled the invocation (`cancel_invocation`,
+23:48:52.449), and the call's end wire came 60,650 ms later. The router
+was not idle and was not stopped: when Golem moved its oplog out of its
+ephemeral layer, 60.5 s later, the oplog held 5,097 entries, a router
+polling its pool inbox every 250 ms for those 60 s (the inbox's oplog
+shows an invocation about every 260 ms through them), so the watcher
+rightly took its caller for there. The earlier guess, that the call was
+left marked as sending, is wrong: the router's polls after its send
+clear that mark. On a throwaway server at DEBUG (`golem deploy` of a new
+revision, then 60 requests whose callers went 0 s to 2.5 s after sending
+them, 2026-12-14), Golem did the same once: it picked up the request's
+invocation on its router (`Re-acquiring concurrent-agent permit` at
+01:34:10.948), dropped its interrupt 18 ms later as "idle" ("HTTP
+session terminated, category: cancelled", then the interrupt and the
+cancel, at 10.966), and the router's code went on running (its host
+calls from 11.013). Golem takes an agent whose invocation is picked up
+but still waiting for its permit for idle, drops the interrupt, and its
+cancel no longer stops an invocation already picked up. (That it
+recorded nothing the router could read was wrong: a cancel that finds
+the invocation still pending writes it into the router's oplog, which
+the router now searches; see below.) That router had sent nothing yet,
+so nothing was left running; the main server's had, and its call ran
+until the router stopped, about 60 s on. The check fails on such a case.
 
 `router-interrupt` (`scripts/router-checks.mjs`) failed once on
 2026-12-14, in a sequential `npm test`, while another script was
@@ -2177,6 +2179,56 @@ own, so one call left open fails only its own check. A failure also
 says how many `interrupt_worker` calls Golem logged while the check
 ran, and how many it dropped as "worker which is idle", with their
 times.
+
+A router no longer depends on that interrupt landing. Golem ends a
+request whose client went with two calls at once, a cancel of the
+request's invocation and an interrupt of its router
+(`golem-worker-service`, `custom_api/http_session/transport.rs`,
+`cleanup`). The interrupt is ignored while the router's status is
+idle (`golem-worker-executor`, `worker/lifecycle.rs`,
+`interrupt_decision`), and its status stays idle until the invocation
+starts. The cancel of an invocation still pending writes a
+`cancel-pending-invocation` entry, with its time and idempotency key,
+into the router's own oplog (`grpc/mod.rs`,
+`cancel_invocation_internal`, and `worker/mod.rs`,
+`cancel_invocation`; `golem:api/oplog`'s
+`CancelPendingInvocationParameters`). So while a router waits on its
+call, it searches its own oplog for that entry, at most once a second
+(`CANCEL_LOOK`), from where its last search stopped. The search pattern
+is `/^cancel-invoc[a]tion$/`, which matches the entry's
+`cancel-invocation` (`golem-common`, `model/oplog/matcher.rs`) and not
+the text of the search itself, recorded in the oplog with each search.
+A router that finds the entry stops its call, as a caller that goes
+away stops it, logs a warning, and ends. A call answered at once does
+not search. `router-cancel` (`scripts/router-checks.mjs`) checks this.
+Golem's race cannot be made on purpose, so the entry is injected into
+the router's search, shaped as Golem writes it (the traced-only
+`x-shem-test-inject-cancel` header). The router then answers its
+still-connected caller `409 {"interrupted":true}`, and its call closes.
+The control (`x-shem-test-no-cancel-look`) does not search, and its
+call stays open. Without the search, the check fails.
+
+The test headers (`x-shem-test-inject-cancel`,
+`x-shem-test-no-cancel-look`, and the others named `x-shem-test-*`) are
+read only by a traced router. Each read is gated by `traced()`, which is
+true only when the component's environment has `SHEM_GOLEM_TRACE` set to
+`"1"`. This test app's `golem.yaml` sets it for the main component only;
+a deployment that does not set it ignores the headers. So a client
+cannot inject a cancel into a production router.
+`router-cancel-untraced` sends the other component's router, which is
+not traced, the same injected cancel. Its call must still be open, with
+its caller still waiting, twice as long as the traced router took to
+end.
+
+The case itself was looked for on a throwaway server with its memory
+cut to 1,500 MB (`--memory=1500MB`), 48 callers going 0 ms to 800 ms
+after sending (2026-12-15). Golem dropped 19 interrupts as idle. In 4
+of them the router had been evicted before its request started, and
+Golem's cancel removed the pending invocation. In 15 the cancel found
+no invocation ("Invocation not found"). No router ran on after its
+interrupt was dropped. The case that hangs, a cancel that succeeds on
+an invocation Golem has already picked up, was seen once on the main
+server (above), and is left to the check above.
 
 ### Leases
 

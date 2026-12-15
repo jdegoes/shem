@@ -40,8 +40,9 @@ await check("router-key", async () => {
 // has an actor of its own (its key), so a call one leaves open is not counted by the other.
 // Golem can drop its interrupt of a router whose invocation it has picked up but which still waits for its permit
 // ("Attempted interrupting worker which is idle" in its server log): the router then runs, sends the call and polls for
-// it until Golem stops it about 60 s on, so the call stays open (README, Disconnects). Shem cannot see that case; the
-// check fails on it, and says whether Golem logged such a dropped interrupt while it ran.
+// it until Golem stops it about 60 s on, so the call stays open (README, Disconnects). The router now looks for Golem's
+// cancel of its invocation in its own oplog and ends then (router-cancel); a failure still says whether Golem logged
+// such a dropped interrupt while it ran.
 const openAfter = async (key, ms) => { await sleep(ms); return go(Actor.client(Hangs)({ run: key }).open()) }
 const logPath = process.env.SHEM_GOLEM_SERVER_LOG
 const logSize = () => { try { return logPath === undefined ? 0 : statSync(logPath).size } catch { return 0 } }
@@ -74,6 +75,63 @@ await check("router-interrupt-stream", async () => {
   let open = -1
   for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(run + 1, 1000)
   if (open !== 0) throw new Error(`${open} still open 15 s after the stream was dropped; ${golemInterrupts(from)}`)
+})
+
+// a router whose look finds Golem's cancel of its invocation stops its call and ends, its caller still connected. Golem
+// drops its interrupt of a router whose invocation it has picked up but not started ("worker which is idle"), and that
+// router ran on, its call open until Golem stopped it 60 s later; Golem's cancel of the invocation, sent with the
+// interrupt, is still recorded in the router's oplog (`cancel-pending-invocation`), and the router looks for it
+// (`cancelled`, README, Disconnects). Golem's race cannot be made on purpose, so the cancel is injected into the
+// router's look (`x-shem-test-inject-cancel`, traced only) as Golem writes it; the control (`x-shem-test-no-cancel-look`)
+// does not look, and its call stays open while its caller stays: without the look, this check fails.
+const hangRaw = (key, headers, signal) => fetch(`${base}/hangs/${encodeURIComponent(`arg:{"run":${key}}`)}/hang`, { method: "POST", body: "", headers, signal })
+let cancelTook
+await check("router-cancel", async () => {
+  const control = new AbortController()
+  const kept = hangRaw(run + 3, { "x-shem-test-inject-cancel": "1000", "x-shem-test-no-cancel-look": "1" }, control.signal).catch(() => null)
+  try {
+    // (the control's call open first, seen: so its count below is of a call that was there)
+    let opened = -1
+    for (let i = 0; i < 30 && opened !== 1; i++) opened = await openAfter(run + 3, i === 0 ? 0 : 500)
+    if (opened !== 1) throw new Error(`the control's call never opened (${opened})`)
+    const began = Date.now()
+    // (a far deadline only so that a router that never ends fails the check rather than hanging it)
+    const r = await hangRaw(run + 2, { "x-shem-test-inject-cancel": "1000" }, AbortSignal.timeout(60_000))
+    const text = await r.text(), took = Date.now() - began
+    cancelTook = took
+    if (r.status !== 409 || text !== '{"interrupted":true}') throw new Error(`the router answered ${r.status} ${text}`)
+    let open = -1
+    for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(run + 2, i === 0 ? 0 : 1000)
+    if (open !== 0) throw new Error(`the router ended ${took} ms in, but its call was still open 15 s later`)
+    // (the control, its caller still there, looked at as long again: its call still open)
+    await sleep(took)
+    const still = await openAfter(run + 3, 0)
+    if (still !== 1) throw new Error(`the control: ${still} calls open ${2 * took} ms in, not 1 (the injected cancel ended a router that does not look?)`)
+  } finally { control.abort(); await kept }
+})
+
+// the test headers are read only by a router traced (`traced()`, SHEM_GOLEM_TRACE "1" in its component's env, which
+// golem.yaml gives this test app's main component only): a client cannot inject a cancel into a router that is not.
+// The other component's router (/shem-other, not traced) is sent the same injected cancel: its call is still open, and
+// its caller still waits, twice as long as the traced router took to end (router-cancel)
+await check("router-cancel-untraced", async () => {
+  if (cancelTook === undefined) throw new Error("router-cancel did not measure how long its router took")
+  const other = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem-other`
+  const key = encodeURIComponent(`arg:{"run":${run}}`)
+  const ac = new AbortController()
+  let answered
+  const call = fetch(`${other}/ohang/${key}/hang`, { method: "POST", body: "", headers: { "x-shem-test-inject-cancel": "0" }, signal: ac.signal })
+    .then(async (r) => { answered = `${r.status} ${await r.text()}` }, () => {})
+  const openOf = async () => Number(await (await fetch(`${other}/ohang/${key}/open`, { method: "POST" })).text())
+  try {
+    let opened = -1
+    for (let i = 0; i < 30 && opened !== 1; i++) { if (i > 0) await sleep(500); opened = await openOf() }
+    if (opened !== 1) throw new Error(`its call never opened (${opened})`)
+    await sleep(2 * cancelTook)
+    if (answered !== undefined) throw new Error(`the router not traced answered ${answered}: it took the injected cancel`)
+    const still = await openOf()
+    if (still !== 1) throw new Error(`${still} calls open ${2 * cancelTook} ms in, not 1`)
+  } finally { ac.abort(); await call }
 })
 
 // a stream's first element arrives before its end, three seconds later (through Http.provider, and as raw NDJSON)
