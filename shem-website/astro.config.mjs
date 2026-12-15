@@ -43,20 +43,14 @@ export default defineConfig({
         "./src/styles/theme.css"
       ],
       components: {
+        Header: "./src/components/docs/Header.astro",
         SocialIcons: "./src/components/DocsNav.astro",
+        ThemeProvider: "./src/components/docs/ThemeProvider.astro",
+        ThemeSelect: "./src/components/docs/ThemeSelect.astro",
+        Footer: "./src/components/docs/Footer.astro",
         PageTitle: "./src/components/PageTitle.astro"
       },
-      expressiveCode: {
-        themes: ["github-dark-default", "github-light-default"],
-        styleOverrides: {
-          borderRadius: "12px",
-          borderColor: "var(--shem-line)",
-          codeFontFamily: "'JetBrains Mono Variable', ui-monospace, monospace",
-          codeFontSize: "0.86rem",
-          codeLineHeight: "1.7",
-          frames: { shadowColor: "transparent" }
-        }
-      },
+      // Code blocks: configured in ec.config.mjs (it holds functions).
       lastUpdated: false,
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       sidebar: [

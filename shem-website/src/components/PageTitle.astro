@@ -35,7 +35,7 @@ const isSplash = entry.data.template === "splash"
   }
   .page-sub {
     margin: 0;
-    font-size: 1.15rem;
+    font-size: 1.1875rem;
     line-height: 1.6;
     color: var(--sl-color-gray-2);
     max-width: 40rem;
@@ -48,12 +48,13 @@ const isSplash = entry.data.template === "splash"
   .page-actions a,
   .page-actions button {
     font: inherit;
-    font-size: 0.78rem;
+    font-family: var(--shem-mono);
+    font-size: 0.75rem;
     font-weight: 500;
     color: var(--sl-color-gray-3);
     text-decoration: none;
     background: transparent;
-    border: 1px solid var(--shem-line);
+    border: 1px solid var(--shem-line-2);
     border-radius: 999px;
     padding: 0.25rem 0.75rem;
     cursor: pointer;
@@ -62,6 +63,6 @@ const isSplash = entry.data.template === "splash"
   .page-actions a:hover,
   .page-actions button:hover {
     color: var(--sl-color-white);
-    border-color: var(--sl-color-gray-4);
+    border-color: var(--shem-line-3);
   }
 </style>

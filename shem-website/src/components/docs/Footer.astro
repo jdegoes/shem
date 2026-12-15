@@ -1,0 +1,31 @@
+---
+// Starlight's footer (pagination) with the home page's footer line under it.
+import Pagination from "virtual:starlight/components/Pagination"
+---
+
+<footer class="sl-flex">
+  <Pagination />
+  <div class="footer-base">
+    <span>An early preview. The API will change. Apache License 2.0.</span>
+    <span>Built with Effect, Astro and Starlight.</span>
+  </div>
+</footer>
+
+<style>
+  footer {
+    flex-direction: column;
+    gap: 1.5rem;
+    margin-top: 3rem;
+  }
+  .footer-base {
+    margin-top: 2rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--shem-line);
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    flex-wrap: wrap;
+    font-size: 0.82rem;
+    color: var(--sl-color-gray-3);
+  }
+</style>

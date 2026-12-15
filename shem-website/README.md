@@ -70,8 +70,10 @@ them; `golem.jpg` from the Golem logo) and the Effect logo.
 | `src/pages/index.astro` | the landing page |
 | `src/styles/landing.css` | the landing page's styles |
 | `src/content/docs/docs/` | the docs, one Markdown file per page |
-| `src/styles/theme.css` | the docs theme over Starlight |
+| `src/styles/theme.css` | the landing page's system for the docs, dark first |
+| `ec.config.mjs` | the docs' code blocks, framed as on the landing page |
 | `src/components/` | header links, page title, landing code tabs |
+| `src/components/docs/` | header, theme toggle, footer |
 | `src/pages/llms.txt.ts` | `/llms.txt`, an index for coding agents |
 | `src/pages/llms-full.txt.ts` | `/llms-full.txt`, every page in one file |
 | `src/pages/[...slug].md.ts` | each docs page as Markdown, at `<path>.md` |
