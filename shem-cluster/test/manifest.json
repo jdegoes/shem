@@ -13,7 +13,7 @@
     "ticket25": {"oks": 1, "wall": 4.8, "cpu": 0.7, "kind": "timer", "deadline": 204},
     "ticket27": {"oks": 2, "wall": 13.3, "cpu": 1.7, "kind": "timer", "deadline": 204},
     "shard-move": {"oks": 1, "wall": 25, "cpu": 2, "kind": "timer", "deadline": 204},
-    "lock-ops": {"oks": 9, "wall": 65, "cpu": 2, "kind": "timer", "deadline": 204},
+    "lock-ops": {"oks": 10, "wall": 67, "cpu": 2, "kind": "timer", "deadline": 204},
     "release-flood": {"oks": 1, "wall": 15, "cpu": 2, "kind": "timer", "deadline": 204},
     "gates-hang": {"oks": 1, "wall": 18, "cpu": 1, "kind": "timer", "deadline": 204},
     "ticket27-end": {"oks": 2, "wall": 16.6, "cpu": 2.3, "kind": "timer", "deadline": 204},

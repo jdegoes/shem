@@ -24,7 +24,11 @@
  *   lock, and never once the transaction is open, though it is held open across yields;
  * - LO9 urgent work never starves other work: beside urgent transactions queued without end, each holding the
  *   connection 100 ms, every other statement takes it after at most one of them (bound 1 s, ten of them; urgent work
- *   always first starved them for as long as it was queued).
+ *   always first starved them for as long as it was queued);
+ * - LO10 a statement interrupted between its tries (a timeout) lends the connection no more, and lets it go only once
+ *   it has it back: no urgent work runs inside a transaction opened after it, and no other work takes the connection
+ *   while urgent work lent it still uses it (interrupted in its pause, it left the connection lendable, and urgent work
+ *   ran inside the next holder's transaction).
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -307,6 +311,60 @@ await check("LO9 urgent work never starves other work: with urgent transactions 
   assert.ok(urgents > 0, "the control: no urgent transaction ran")
   for (const ms of took) assert.ok(ms < 1000, `a statement waited ${ms} ms behind urgent work queued without end (${took.join(", ")} ms)`)
   return `five statements in ${all} ms (${took.join(", ")} ms each) beside urgent transactions queued without end`
+}))
+
+await check("LO10 a statement interrupted between its tries lends the connection no more: urgent work runs inside no transaction opened after it", Effect.gen(function* () {
+  const file = join(dir, "lo10.db")
+  const { sql } = yield* storage(file, R, yield* Effect.scope)
+  read(file, (db) => db.exec("create table if not exists lo10 (x)"))
+  // (another process holds the lock 600 ms: a write waits, trying again, and is interrupted in a pause, as a timeout does)
+  const freed = yield* holder(file, 600)
+  const write = yield* Effect.forkScoped(sql.unsafe("insert into lo10 values (1)"))
+  yield* Effect.sleep("300 millis")
+  yield* Fiber.interrupt(write)
+  yield* freed
+  // (a transaction then, on the free file: its BEGIN takes the lock at once, no pause; held open across a yield)
+  let phase: "before" | "inside" | "done" = "before"
+  const tx = yield* Effect.forkScoped(sql.withTransaction(Effect.gen(function* () {
+    phase = "inside"
+    yield* sql.unsafe("insert into lo10 values (2)")
+    yield* Effect.sleep("500 millis")
+    phase = "done"
+  })))
+  yield* Effect.sleep("100 millis")
+  const seen: Array<string> = []
+  for (let i = 0; i < 5; i++) {
+    yield* Effect.forkScoped(ShemCluster.urgentForTesting(Effect.andThen(sql.unsafe("select 1"), Effect.sync(() => { seen.push(phase) }))))
+    yield* Effect.sleep("50 millis")
+  }
+  yield* Fiber.join(tx)
+  yield* Effect.sleep("100 millis")
+  const inside = seen.filter((s) => s === "inside").length
+  assert.ok(seen.length > 0, "the control: no urgent statement ran")
+  assert.equal(inside, 0, `${inside} urgent statement(s) ran inside the transaction opened after the interrupted statement (${seen.join(" ")})`)
+  // (interrupted while the connection is lent: an urgent transaction, lent it, waits between its BEGIN's tries; the
+  // statement that lent it is interrupted then; other work waiting takes the connection only once it is given back)
+  const freed2 = yield* holder(file, 700)
+  let urgent: "waiting" | "inside" | "done" = "waiting"
+  const write2 = yield* Effect.forkScoped(sql.unsafe("insert into lo10 values (3)"))
+  yield* Effect.sleep("50 millis")
+  const borrower = yield* Effect.forkScoped(ShemCluster.urgentForTesting(sql.withTransaction(Effect.gen(function* () {
+    urgent = "inside"
+    yield* sql.unsafe("insert into lo10 values (4)")
+    yield* Effect.sleep("300 millis")
+    urgent = "done"
+  }))))
+  yield* Effect.sleep("50 millis")
+  let other: string | undefined
+  const next = yield* Effect.forkScoped(Effect.andThen(sql.unsafe("select 1"), Effect.sync(() => { other = urgent })))
+  yield* Effect.sleep("100 millis")
+  const interrupted = yield* Effect.forkScoped(Fiber.interrupt(write2))
+  yield* freed2
+  yield* Fiber.join(borrower)
+  yield* Fiber.join(next)
+  yield* Fiber.join(interrupted)
+  assert.equal(other, "done", `other work took the connection while the urgent transaction lent it was ${other} (the statement that lent it interrupted then)`)
+  return `${seen.length} urgent statements, all after the transaction; other work waited for the lent connection's return`
 }))
 
 process.exit(failed ? 1 : 0)

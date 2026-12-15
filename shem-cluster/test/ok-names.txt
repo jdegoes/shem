@@ -91,6 +91,7 @@
 1	LL1 lease lapse
 1	LL2 lease lapse
 1	LO1 an acquire that ends after its answer is answered by the next, and moves the shard's fencing generation on as one in time does
+1	LO10 a statement interrupted between its tries lends the connection no more
 1	LO2 a shard released while its acquire is in flight ends released, and no acquire answers it after
 1	LO3 a release whose delete fails is answered, and its row, renewed by no refresh, lets another runner take the shard within the lease
 1	LO4 the liveness probe fails while no heartbeat has ended within the lease less 3 s, and succeeds once one has

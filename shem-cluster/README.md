@@ -424,7 +424,13 @@ queued behind them, the probe failed at the first refresh. The
 connection is lent to urgent work while a transaction's `BEGIN` waits
 between tries, never once the transaction is open (LO8). Beside urgent
 transactions queued without end, every other statement takes the
-connection after at most one of them (LO9).
+connection after at most one of them (LO9). A statement interrupted
+between its tries (a timeout) lends the connection no more, and lets
+it go only once urgent work lent it has given it back: no urgent work
+runs inside a transaction opened after it, and no other work takes the
+connection while urgent work still uses it (LO10; interrupted in its
+pause, it left the connection lendable, and urgent work ran inside the
+next holder's transaction).
 `test/release-flood.ts` has a runner holding all 300 shards hand half
 to a joining runner while each of its releases costs 1.5 s more: held
 as assigned in about 5 s, below the 12 s bound, its releases in 2 or 3

@@ -1959,7 +1959,8 @@ const Urgent = Context.Reference<boolean>("shem/cluster/urgent", { defaultValue:
  * itself bounded: a runner's lease keeping has at most one refresh and one heartbeat at a time (`single`), each one
  * transaction or statement, so urgent work waits behind at most what holds the connection and the other runners' of
  * this process on the file. The connection is lent only between tries outside a transaction (`run`), never while a
- * transaction is open on it (`test/lock-ops.ts` LO8, LO9).
+ * transaction is open on it, and a statement interrupted in its pause takes the connection back before it lets it
+ * go (`test/lock-ops.ts` LO8, LO9, LO10).
  */
 const connectionLock = () => {
   let held: "normal" | "urgent" | undefined
@@ -2014,12 +2015,15 @@ const connectionLock = () => {
     takeScoped: (_n: number) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (borrowed) => Effect.addFinalizer(() => release(borrowed)))),
     withPermit: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (borrowed) => Effect.ensuring(restore(effect), release(borrowed)))),
     /** `sleep`, the pause of a statement holding the connection between tries outside a transaction: the connection is
-     *  lent to urgent work meanwhile, and taken back once it is given back. */
+     *  lent to urgent work meanwhile, and taken back once it is given back, even if the statement is interrupted in its
+     *  pause (a timeout): it lends no more, and lets the connection go only once it has it back. (Interrupted in its
+     *  sleep, it once left the connection lendable, and lent it to urgent work inside the next holder's transaction;
+     *  interrupted while lent, it let the connection go while the urgent work still used it: `test/lock-ops.ts` LO10.) */
     pause: (sleep: Effect.Effect<void>) => Effect.suspend(() => {
       if (held !== "normal" || lent) return sleep
       lendable = true
       next()
-      return Effect.andThen(sleep, Effect.callback<void>((resume) => {
+      return Effect.ensuring(sleep, Effect.callback<void>((resume) => {
         lendable = false
         if (!lent) return resume(Effect.void)
         given = () => resume(Effect.void)
