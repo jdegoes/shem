@@ -1583,6 +1583,15 @@ main {
   font-size: 0.9rem;
 }
 
+.no-db {
+  margin: 2.25rem auto 0;
+  max-width: 46rem;
+  color: var(--text);
+  font-size: 1.15rem;
+  line-height: 1.55;
+}
+
+.no-db.center,
 .fine.center,
 .center-link {
   text-align: center;
