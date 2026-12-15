@@ -164,10 +164,19 @@ delivers it to the runner that holds the actor's shard.
   statements wait for the lock without blocking the event loop (with no
   busy timeout, tried again after a pause, for up to 5 s, outside a
   transaction; the `Store`'s writes wait so too, see above), and the
-  runner's storage answers a refresh within half a
-  second from what its last successful refresh confirmed, while that
-  provably holds: from the refresh's start on the monotonic clock, the
-  lease less 3 s (whole-second timestamps). The answer can only leave
+  runner's storage answers a refresh at once from what its last
+  successful refresh confirmed, while that provably holds: from when the
+  refresh's transaction began (holding the write lock) on the monotonic
+  clock, the lease less 3 s (whole-second timestamps). Answered at once,
+  a refresh cannot overrun the deadline Effect Cluster gives it (the
+  refresh interval, 1 s) however long the event loop stalls: waited for
+  half a second, it lost to that deadline whenever an fsync stalled the
+  loop past it, and the overrun marked lock storage unhealthy, which
+  released every shard (`test/lock-ops.ts` LO11, LO12). An acquire's
+  shards are confirmed so too: confirmed from when it was asked, an
+  acquire that waited behind a forced release's delete on a busy file
+  took its shards and was answered nothing, and no runner held them for
+  up to 55 s (LO13, LO14). The answer can only leave
   shards out, never add one. A runner keeps its shards while some
   refresh succeeds within 12 s; one that cannot refresh for that long
   lets them go (a failover, spurious if it was only slow), and its

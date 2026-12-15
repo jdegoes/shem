@@ -28,7 +28,20 @@
  * - LO10 a statement interrupted between its tries (a timeout) lends the connection no more, and lets it go only once
  *   it has it back: no urgent work runs inside a transaction opened after it, and no other work takes the connection
  *   while urgent work lent it still uses it (interrupted in its pause, it left the connection lendable, and urgent work
- *   ran inside the next holder's transaction).
+ *   ran inside the next holder's transaction);
+ * - LO11 a refresh, and the liveness probe, is answered at once from what this runner has confirmed: with the file held
+ *   and the event loop stalled 1.5 s during it, it overruns no deadline that Effect Cluster's Sharding gives it (the
+ *   refresh interval), whose overrun marks lock storage unhealthy and releases every shard (waited for half the
+ *   interval, its own timer lost the race to Sharding's when the loop woke);
+ * - LO12 and that answer is never late: after a refresh whose transaction stays open 1.5 s past its lock row's write
+ *   (a slow commit), with the file then held so that no refresh can confirm the shard, refreshes made as Sharding makes
+ *   them, stalls between, answer it held only before that write plus the lease less the 3 s margin (confirmed from
+ *   its transaction's end, it was answered held up to 1.5 s late);
+ * - LO13 an acquire that waited its turn behind a delete waiting for the file, past the lease less the margin, is
+ *   answered with what it took (confirmed from when it was asked, it took the lock and was answered nothing: after a
+ *   forced release under load, no runner held the shards for up to 55 s);
+ * - LO14 a refresh that waited for the file past the lease less the margin since the last confirmation keeps the shard
+ *   it renewed (confirmed from when it was asked, the shard was answered lost, though its lock was renewed).
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -37,7 +50,7 @@ import { spawn } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Context, Effect, Exit, Fiber, Layer, Scope } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Schedule, Scope } from "effect"
 import { RunnerStorage, ShardId, ShardingConfig, SqlRunnerStorage } from "effect/cluster"
 import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
@@ -50,11 +63,13 @@ const R = "localhost:1", R2 = "localhost:2"
 const sharding = { ...ShemCluster.shardingDefaults, shardLockExpiration: "6 seconds", shardLockRefreshInterval: "1 second" } as never
 
 /** A runner's storage on `file` (as `runner()` builds it), and the file's store. */
-const storage = (file: string, runner: string, scope: Scope.Scope, statement?: (sql: string) => void) => Effect.gen(function* () {
-  // (the lease keeping's statements, each told to `statement`)
+const storage = (file: string, runner: string, scope: Scope.Scope, statement?: (sql: string) => void, beforeCommit?: () => void) => Effect.gen(function* () {
+  // (the lease keeping's statements, each told to `statement`; `beforeCommit` run as each of its transactions ends,
+  // before its commit)
   const told = Layer.effect(SqlClient.SqlClient, Effect.map(SqlClient.SqlClient, (client) => new Proxy(client, {
     get: (target, key) => {
       if (key === "unsafe") return (sql: string, params?: ReadonlyArray<unknown>) => { statement?.(sql); return target.unsafe(sql, params as never) }
+      if (key === "withTransaction" && beforeCommit !== undefined) return <A, E, R>(effect: Effect.Effect<A, E, R>) => target.withTransaction(Effect.tap(effect, Effect.sync(beforeCommit)))
       const v = Reflect.get(target, key, target)
       return typeof v === "function" ? v.bind(target) : v
     }
@@ -234,6 +249,9 @@ await check("LO7 a refresh never waits behind the work queued for the file's con
   const { rs, sql } = yield* storage(file, R, yield* Effect.scope)
   const address = { host: "localhost", port: 1 } as never
   assert.deepEqual((yield* rs.acquire(address, [shard(8)])).map(String), ["default:8"], "the control: shard 8 not taken")
+  // (a heartbeat on the free file first, as a runner's registration writes one: the probe is answered at once, from
+  // the heartbeats that have ended)
+  assert.ok(Exit.isSuccess(yield* Effect.exit(rs.refresh(address, []))), "the control: the probe failed on the free file")
   // (eight transactions of the runner's other work, each holding the connection 1 s, queued at once: 8 s of it, as
   // the message storage's statements queue on a busy file)
   const WORK = 8
@@ -365,6 +383,128 @@ await check("LO10 a statement interrupted between its tries lends the connection
   yield* Fiber.join(interrupted)
   assert.equal(other, "done", `other work took the connection while the urgent transaction lent it was ${other} (the statement that lent it interrupted then)`)
   return `${seen.length} urgent statements, all after the transaction; other work waited for the lent connection's return`
+}))
+
+/** The event loop stalled for `ms`, `after` ms from now, as a synchronous fsync stalls it; answers how long it stalled. */
+const stall = (after: number, ms: number) => Effect.callback<number>((resume) => {
+  setTimeout(() => { const t = performance.now(); while (performance.now() < t + ms) { /* stalled */ } resume(Effect.succeed(performance.now() - t)) }, after)
+})
+/** A lock refresh as Effect Cluster's Sharding makes one (effect 4.1.2 `cluster/Sharding.ts`, `refreshShardLocks`):
+ *  retried 5 times 50 ms apart, within the refresh interval; an overrun there marks lock storage unhealthy, which
+ *  releases every shard the runner holds. */
+const asSharding = <A, E>(refresh: Effect.Effect<A, E>) => refresh.pipe(Effect.retry({ times: 5, schedule: Schedule.spaced(50) }), Effect.timeout(INTERVAL))
+const R_ADDRESS = { host: "localhost", port: 1 } as never
+
+await check("LO11 a refresh is answered at once: an event loop stalled 1.5 s while the file is held overruns no deadline of Effect Cluster's, for a refresh or the probe", Effect.gen(function* () {
+  const file = join(dir, "lo11.db")
+  const { rs } = yield* storage(file, R, yield* Effect.scope)
+  const took = yield* rs.acquire(R_ADDRESS, [shard(1)])
+  assert.deepEqual(took.map(String), ["default:1"], `the control: the acquire took ${took.map(String)}`)
+  yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
+  // (the file held 4 s by another process: no refresh's statement can end; the loop stalled 1.5 s, 100 ms into each)
+  const freed = yield* holder(file, 4000)
+  const stalled = yield* Effect.forkScoped(stall(100, 1500))
+  const refreshed = yield* Effect.exit(asSharding(rs.refresh(R_ADDRESS, [shard(1)])))
+  const s1 = yield* Fiber.join(stalled)
+  const stalled2 = yield* Effect.forkScoped(stall(100, 1500))
+  const probed = yield* Effect.exit(asSharding(rs.refresh(R_ADDRESS, [])))
+  const s2 = yield* Fiber.join(stalled2)
+  yield* freed
+  assert.ok(s1 >= 1500 && s2 >= 1500, `the control: the loop stalled ${Math.round(s1)} and ${Math.round(s2)} ms`)
+  assert.ok(Exit.isSuccess(refreshed), `a refresh overran Effect Cluster's deadline during a 1.5 s stall (lock storage then unhealthy, every shard released): ${Exit.isFailure(refreshed) ? String(refreshed.cause).split("\n")[0] : ""}`)
+  assert.deepEqual(refreshed.value.map(String), ["default:1"], `a refresh during a stall answered ${refreshed.value.map(String)}, not the shard held`)
+  assert.ok(Exit.isSuccess(probed), `the probe overran Effect Cluster's deadline during a 1.5 s stall: ${Exit.isFailure(probed) ? String(probed.cause).split("\n")[0] : ""}`)
+  return `stalls of ${Math.round(s1)} and ${Math.round(s2)} ms: the refresh kept the shard, the probe answered`
+}))
+
+await check("LO12 a refresh never answers a shard held past its lease less the margin since its lock row was last written, while the file is held so that no refresh confirms it, stalls between", Effect.gen(function* () {
+  const file = join(dir, "lo12.db")
+  // (the model: a shard is held until its lock row was last written plus the lease less the margin, 3 s. Its last
+  // write here is a refresh's, on the free file, whose transaction then stays open 1.5 s before its commit, as a slow
+  // fsync holds it: `written` is taken after the row's update, so no later than its time)
+  let arm = false
+  let written = -Infinity
+  const { rs } = yield* storage(file, R, yield* Effect.scope, undefined, () => {
+    if (!arm) return
+    arm = false
+    written = performance.now()
+    const end = written + 1500
+    while (performance.now() < end) { /* the commit, slow */ }
+  })
+  const took = yield* rs.acquire(R_ADDRESS, [shard(1)])
+  assert.deepEqual(took.map(String), ["default:1"], `the control: the acquire took ${took.map(String)}`)
+  arm = true
+  const renewed = yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
+  assert.ok(written > -Infinity, "the control: the refresh's transaction was not held open")
+  assert.deepEqual(renewed.map(String), ["default:1"], `the control: the refresh answered ${renewed.map(String)}`)
+  const until = written + LEASE - 3000
+  const freed = yield* holder(file, 6000)
+  // (refreshes as Sharding makes them, about every 150 ms, a stall of up to 400 ms before some, until 2 s past the lapse)
+  let seed = 12
+  const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+  const answers: Array<{ at: number; held: boolean }> = []
+  let stalls = 0
+  while (performance.now() < until + 2000) {
+    if (random() < 0.3) { stalls++; const end = performance.now() + Math.round(random() * 400); while (performance.now() < end) { /* stalled */ } }
+    const exit = yield* Effect.exit(asSharding(rs.refresh(R_ADDRESS, [shard(1)])))
+    // (measured once it returns: an answer made before; held at `at`, it was held when made, or later than that)
+    const at = performance.now()
+    if (Exit.isSuccess(exit)) answers.push({ at, held: exit.value.map(String).includes("default:1") })
+    yield* Effect.sleep("150 millis")
+  }
+  yield* freed
+  // (an answer made at or after the lapse returns after it: one answered held then is late; `at` may also be after
+  // the lapse for an answer made just before it, so a held answer within 20 ms past is not counted)
+  const late = answers.filter((a) => a.held && a.at >= until + 20)
+  assert.equal(late.length, 0, `${late.length} refresh(es) answered the shard held after its lease lapsed by the model (${late.map((a) => `${Math.round(a.at - until)} ms past`).join(", ")})`)
+  const before = answers.filter((a) => a.at < until - 300)
+  assert.ok(before.length > 0 && before.every((a) => a.held), `the control: refreshes before the lapse answered ${before.map((a) => a.held).join(" ")}`)
+  assert.ok(answers.some((a) => a.at >= until + 20), "the control: no refresh was answered after the lapse")
+  assert.ok(stalls > 0, "the control: no stall")
+  return `${before.length} held before the lapse, ${answers.filter((a) => a.at >= until + 20).length} after it, none held (${stalls} stalls)`
+}))
+
+await check("LO13 an acquire that waited its turn past the lease less the margin, behind a delete waiting for the file, is answered with what it took: it is confirmed from when its transaction began", Effect.gen(function* () {
+  const file = join(dir, "lo13.db")
+  const { rs } = yield* storage(file, R, yield* Effect.scope)
+  const first = yield* rs.acquire(R_ADDRESS, [shard(9)])
+  assert.deepEqual(first.map(String), ["default:9"], `the control: the first acquire took ${first.map(String)}`)
+  // (the file held 4 s: a release's delete waits for it, and an acquire asked after waits its turn behind the delete)
+  const freed = yield* holder(file, 4000)
+  const asked = performance.now()
+  yield* rs.release(R_ADDRESS, shard(9))
+  const late = yield* rs.acquire(R_ADDRESS, [shard(1)])
+  assert.deepEqual(late.map(String), [], `the control: the acquire behind the delete was answered ${late.map(String)} at once`)
+  yield* freed
+  yield* Effect.sleep("1 second")
+  // (asked of no shard: the answer is only what acquires took and no answer has given yet)
+  const answered = yield* rs.acquire(R_ADDRESS, [])
+  const waited = Math.round(performance.now() - asked)
+  assert.equal(lockOf(file, "default:1"), R, `the control: the acquire did not take the lock (${lockOf(file, "default:1")})`)
+  assert.deepEqual(answered.map(String), ["default:1"], `an acquire that waited its turn past the lease less the margin took the lock and was answered ${answered.map(String)} (${waited} ms after it was asked)`)
+  return `taken and answered ${waited} ms after it was asked`
+}))
+
+await check("LO14 a refresh that waited for the file past the lease less the margin since the last confirmation keeps the shard it renewed: it is confirmed from when its transaction began", Effect.gen(function* () {
+  const file = join(dir, "lo14.db")
+  const { rs } = yield* storage(file, R, yield* Effect.scope)
+  const t0 = performance.now()
+  const took = yield* rs.acquire(R_ADDRESS, [shard(1)])
+  assert.deepEqual(took.map(String), ["default:1"], `the control: the acquire took ${took.map(String)}`)
+  // (the file held 4 s: a refresh asked now renews the lock once it is free, past the 3 s the acquire confirmed)
+  const freed = yield* holder(file, 4000)
+  const first = yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
+  assert.deepEqual(first.map(String), ["default:1"], `the control: the refresh asked as the file was held answered ${first.map(String)}`)
+  yield* freed
+  yield* Effect.sleep("300 millis")
+  // (the file held again: the refresh asked next cannot renew it, so its answer is what the one that waited confirmed)
+  const freedAgain = yield* holder(file, 1500)
+  const at = Math.round(performance.now() - t0)
+  assert.ok(at > LEASE - 3000, `the control: asked again ${at} ms after the acquire, within its confirmation`)
+  const second = yield* asSharding(rs.refresh(R_ADDRESS, [shard(1)]))
+  yield* freedAgain
+  assert.deepEqual(second.map(String), ["default:1"], `a refresh that renewed the lock after waiting for the file left the shard answered ${second.map(String)}, ${at} ms after the acquire`)
+  return `held ${at} ms after the acquire, renewed by the refresh that waited for the file`
 }))
 
 process.exit(failed ? 1 : 0)

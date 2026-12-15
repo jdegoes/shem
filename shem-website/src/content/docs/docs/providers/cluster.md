@@ -110,9 +110,11 @@ one interval to finish and drops every shard of a runner whose refresh
 overruns; on a busy file a refresh (two statements, each waiting for
 another process's write lock) took up to 9.9 s. So a runner's
 statements wait for the lock without stopping its event loop, and a
-refresh is answered within half a second from what the last successful
-one confirmed, while that provably holds (the lease less 3 s, from that
-refresh's start). The answer can only leave shards out. A runner keeps
+refresh is answered at once from what the last successful one
+confirmed, while that provably holds (the lease less 3 s, from when
+that refresh's transaction began, holding the write lock), so no stall
+of the event loop makes it overrun its deadline. The answer can only
+leave shards out. A runner keeps
 its shards while some refresh succeeds within 12 s; one that cannot
 refresh for that long lets them go, and its writes are refused from
 then on. Once its storage answers again it takes them back under a new

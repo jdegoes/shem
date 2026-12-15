@@ -27,7 +27,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Fn } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { COUNT, Fwd, fwd, Stream, stream } from "./ticket27-app.js"
-import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
+import { DEADLINE, diagnose, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
@@ -67,6 +67,12 @@ const body = Effect.gen(function* () {
   for (let i = 0; i < 8; i++) listen(`Fwd a${i}.relay`, [`arg:{"k":"a${i}"}`], Actor.client(Fwd)({ k: `a${i}` }).relay({ call: `a${i}` }) as never)
   // (once every call has an element, the child runner running most of them dies)
   const first = yield* until(() => !heard.some((h) => h.elements.length === 0 && h.end === undefined), () => gauge.gate(10_000, K_FIRST))
+  // (a call with no element at its gate: what the file holds for the first such, so the miss shows where it waits)
+  const none = heard.find((h) => h.elements.length === 0 && h.end === undefined)
+  if (!first.done && none !== undefined) {
+    const needles = none.what.startsWith("Fwd ") ? [`arg:{"k":"${none.what.slice(4, none.what.indexOf("."))}"}`] : [`"call":"${none.what.split(" ").pop()}"`]
+    console.log(`NO ELEMENT: ${none.what} at its gate, ${Math.round(first.ms)} ms\n${diagnose(sqlite, needles, children)}`.split("\n").map((l) => `# ${l}`).join("\n"))
+  }
   assert.ok(first.done, `the control: some calls had no element ${Math.round(first.ms)} ms after they began (${heard.filter((h) => h.elements.length === 0 && h.end === undefined).map((h) => h.what).join(", ")})`)
   const running = (name: string) => heard.filter((h) => h.elements[0]?.startsWith(`${name}:`)).length
   const victim = running("r1") >= running("r2") ? children[0]! : children[1]!

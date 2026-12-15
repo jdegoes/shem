@@ -2174,8 +2174,9 @@ export class Fenced extends Error {
  * Effect Cluster: it confirms the shard lock in storage before saving a persisted reply, and a runner that lost it
  * leaves the message for the owner (`entityManager`'s `abandonFenced`).
  */
-/** A runner's shard leases as this process last confirmed them: each shard's confirmation (the start, on this
- *  process's monotonic clock, of the last refresh or acquire that found it this runner's), and the lease (ms). */
+/** A runner's shard leases as this process last confirmed them: each shard's confirmation (when the transaction of
+ *  the last refresh or acquire that found it this runner's began, on this process's monotonic clock), and the lease
+ *  (ms). */
 interface Leases {
   readonly lease: number
   readonly confirmed: Map<string, number>
@@ -2203,8 +2204,23 @@ const takeDead = (runner: string, shard: string): boolean => runnerLeases.get(ru
 const markDead = (runner: string, shard: string): void => { runnerLeases.get(runner)?.dead.add(shard) }
 /** The test hook of the lease keeping (not API): `blockLocks()`, while true, holds back every write this process makes
  *  to the runner storage (refresh, heartbeat, registration, health, acquire, release) until it is false, as a file so
- *  busy that none completes does. */
-const leaseTesting = (): { blockLocks?: () => boolean } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
+ *  busy that none completes does; `trace(line)` hears each lock operation Effect Cluster asks and what it was answered
+ *  (what Sharding holds as it sees it: a refresh asks every shard it holds). */
+const leaseTesting = (): { blockLocks?: () => boolean; trace?: (line: string) => void } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
+const traced = (runner: string, what: string, asked: ReadonlyArray<unknown>, answered?: ReadonlyArray<unknown>): void => {
+  const trace = leaseTesting()?.trace
+  if (trace === undefined) return
+  const n = (xs: ReadonlyArray<unknown>) => xs.map((s) => String(s).replace(/^default:/, "")).join(",")
+  trace(`${runner} ${what} asked=[${n(asked)}]${answered === undefined ? "" : ` answered=[${n(answered)}]`}`)
+}
+/** The trace of a lock operation's own statement once it ends (`what`, then how long since it was asked, from `start`,
+ *  and what it found, or why it failed). */
+const tracedEnd = <A, E>(runner: string, what: string, asked: ReadonlyArray<unknown>, start: number, found: (a: A) => ReadonlyArray<unknown>) => (op: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+  leaseTesting()?.trace === undefined ? op : Effect.onExit(op, (exit) => Effect.sync(() => {
+    const ms = Math.round(performance.now() - start)
+    if (Exit.isSuccess(exit)) traced(runner, `${what} ended ${ms}ms`, asked, found(exit.value))
+    else traced(runner, `${what} failed ${ms}ms (${Cause.pretty(exit.cause).split("\n")[0]!.slice(0, 120).replace(/\s+/g, " ")})`, asked)
+  }))
 /** A lock operation, held back while the test hook blocks lock operations (none, but in a test). */
 const unblocked = <A, E>(op: Effect.Effect<A, E>): Effect.Effect<A, E> => {
   const wait: Effect.Effect<void> = Effect.suspend(() => leaseTesting()?.blockLocks?.() === true ? Effect.andThen(realSleep(100), wait) : Effect.void)
@@ -2221,9 +2237,10 @@ const unblocked = <A, E>(op: Effect.Effect<A, E>): Effect.Effect<A, E> => {
  * loops and disk hogs), and runners at a 1 s interval dropped all their shards over and over; the runners of a test
  * never came to share them.
  *
- * Here a refresh runs in the background, with no deadline, one at a time, and is waited for half the interval. Its
- * answer is what this process has confirmed: each shard asked about whose last confirmation has not lapsed (its
- * refresh's start, on the monotonic clock, plus the lease, less `LEASE_MARGIN`). While it has not, no other runner can
+ * Here a refresh runs in the background, with no deadline, one at a time, and is answered at once, without waiting
+ * for it. Its answer is what this process has confirmed: each shard asked about whose last confirmation has not lapsed
+ * (when its refresh's transaction began, holding the file's write lock, on the monotonic clock, plus the lease, less
+ * `LEASE_MARGIN`). While it has not, no other runner can
  * have taken the lock (it takes only an expired one), so the answer is true however late the refresh comes. It can only
  * leave shards out: a shard is in it only if a refresh or acquire found it this runner's, and one that found it gone
  * removes it, as a release does when it begins. Once a shard's confirmation lapses with no refresh having come, it is
@@ -2258,14 +2275,19 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
     const leases: Leases = { lease, confirmed: new Map(), dead: new Set() }
     runnerLeases.set(runner, leases)
     yield* Effect.addFinalizer(() => Effect.sync(() => { if (runnerLeases.get(runner) === leases) runnerLeases.delete(runner) }))
-    // (what a refresh or acquire begun at `start` found of the shards it asked about: a later finding wins)
+    // (what a refresh or acquire asked at `start` found of the shards it asked about: a later finding, by when it was
+    // asked, wins; a shard found this runner's is confirmed from `at`, when its transaction began, holding the file's
+    // write lock: its lock row's time, written in that transaction, is no earlier. Confirmed from when it was asked, a
+    // lock operation that waited its turn behind others on a busy file, or for the file, past the lease less the
+    // margin, took or renewed the lock and was answered nothing: acquires after a forced release answered nothing for
+    // up to 55 s, the shards held by no runner (ticket 27 under load; `test/lock-ops.ts` LO13, LO14).)
     const updated = new Map<string, number>()
-    const found = (start: number, asked: ReadonlyArray<string>, held: ReadonlyArray<string>) => {
+    const found = (start: number, at: number, asked: ReadonlyArray<string>, held: ReadonlyArray<string>) => {
       const mine = new Set(held)
       for (const s of asked) {
         if ((updated.get(s) ?? -Infinity) > start) continue
         updated.set(s, start)
-        if (mine.has(s)) leases.confirmed.set(s, start); else { if (leases.confirmed.delete(s)) leases.dead.add(s) }
+        if (mine.has(s)) leases.confirmed.set(s, at); else { if (leases.confirmed.delete(s)) leases.dead.add(s) }
       }
     }
     let lapsedSaid = false
@@ -2306,7 +2328,7 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
     let releases: { readonly shards: Set<string>; readonly done: Deferred.Deferred<void> } | undefined
     const releasing = (batch: NonNullable<typeof releases>) => Effect.suspend(() => {
       if (releases === batch) releases = undefined
-      return sql.unsafe(`delete from cluster_locks where address = ? and shard_id in (${quoted(batch.shards)})`, [runner])
+      return sql.unsafe(`delete from cluster_locks where address = ? and shard_id in (${quoted(batch.shards)})`, [runner]).pipe(tracedEnd(runner, "release", [...batch.shards], performance.now(), () => []))
     }).pipe(Effect.tapCause((cause) => Effect.sync(() => console.error(`releasing ${batch.shards.size} shard(s) of ${runner} failed (their locks lapse within the lease): ${Cause.pretty(cause).split("\n")[0]}`))),
       Effect.ignore, Effect.ensuring(Deferred.done(batch.done, Exit.void)))
     // (shards' deletes, joined to the batch pending or made in a new one: forked now, so after whatever runs)
@@ -2325,30 +2347,33 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
     // (when each shard was last released, and last asked of an acquire: by call time)
     const releasedAt = new Map<string, number>()
     const askedAt = new Map<string, number>()
-    // (`start`: when it was asked, before it waited its turn: a release asked after wins over it, and its confirmation
-    // is the older, the safer)
+    // (`start`: when it was asked, before it waited its turn: a release asked after wins over it; its confirmation is
+    // from when its transaction began)
     const acquiringOf = (asked: ReadonlyArray<string>, start: number): Effect.Effect<ReadonlyArray<string>, unknown> => Effect.suspend(() => {
       const seconds = Math.ceil(lease / 1000)
       // (a shard released since it was asked is not taken: a release joins whatever batch is pending, which may run
       // before this acquire; one released while its transaction runs is released again after it, below)
       const releasedSince = (s: string) => (releasedAt.get(s) ?? -Infinity) > start
+      traced(runner, `acquire began ${Math.round(performance.now() - start)}ms`, asked)
       // (as SqlRunnerStorage takes locks on SQLite: each asked shard whose lock is this runner's, free, or expired)
+      let began = start
       return sql.withTransaction(Effect.suspend(() => {
+        began = performance.now()
         const taking = asked.filter((s) => !releasedSince(s))
         if (taking.length === 0) return Effect.succeed([] as ReadonlyArray<{ readonly shard_id: string }>)
         const values = taking.map((s) => `(${quoted([s])}, ${quoted([runner])}, CURRENT_TIMESTAMP)`).join(",")
         return Effect.andThen(
           sql.unsafe(`with source(shard_id, address, acquired_at) as (values ${values}) insert into cluster_locks (shard_id, address, acquired_at) select source.shard_id, source.address, source.acquired_at from source where not exists (select 1 from cluster_locks where shard_id = source.shard_id and address != ? and (strftime('%s', CURRENT_TIMESTAMP) - strftime('%s', acquired_at)) <= ${seconds}) on conflict(shard_id) do update set address = ?, acquired_at = CURRENT_TIMESTAMP`, [runner, runner]),
           sql.unsafe<{ readonly shard_id: string }>(`select shard_id from cluster_locks where address = ? and acquired_at >= datetime(CURRENT_TIMESTAMP, '-${seconds} seconds') and shard_id in (${quoted(taking)})`, [runner]))
-      })).pipe(Effect.flatMap((rows) => {
+      })).pipe(tracedEnd(runner, "acquire", asked, start, (rows) => rows.map((r) => r.shard_id)), Effect.flatMap((rows) => {
         const took = rows.map((r) => r.shard_id)
-        found(start, asked, took)
+        found(start, began, asked, took)
         // (taken, but released while the transaction ran: released again, in a batch made after this acquire; not one a
         // later acquire asked for since, which takes it anyway)
         const again = took.filter((s) => releasedSince(s) && (askedAt.get(s) ?? start) <= start)
         return Effect.as(again.length === 0 ? Effect.void : Effect.asVoid(releaseLater(again)),
           // (what it took and still holds: not a shard released since it was asked, found no longer this runner's)
-          took.filter((s) => leases.confirmed.get(s) === start))
+          took.filter((s) => leases.confirmed.get(s) === began))
       }))
     })
     // (a refresh as `SqlRunnerStorage` makes one on SQLite, the runner's heartbeat and then its locks, but with no
@@ -2358,16 +2383,22 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
       const held = asked.filter((s) => leases.confirmed.has(s))
       // (the heartbeat and the locks in one transaction: one commit, the costly part on a slow disk; what it found kept
       // once committed)
+      let began = start
       return sql.withTransaction(Effect.gen(function* () {
+        began = performance.now()
         yield* sql.unsafe("update cluster_runners set last_heartbeat = CURRENT_TIMESTAMP where address = ?", [runner])
         return held.length === 0 ? [] : yield* sql.unsafe<{ readonly shard_id: string }>(`update cluster_locks set acquired_at = CURRENT_TIMESTAMP where address = ? and shard_id in (${quoted(held)}) returning shard_id`, [runner])
-      })).pipe(Effect.tap((rows) => Effect.sync(() => { beat = Math.max(beat, start); found(start, held, rows.map((r) => r.shard_id)) })), Effect.ignore)
+      })).pipe(tracedEnd(runner, "refresh", held, start, (rows) => rows.map((r) => r.shard_id)), Effect.tap((rows) => Effect.sync(() => { beat = Math.max(beat, began); found(start, began, held, rows.map((r) => r.shard_id)) })), Effect.ignore)
     })
     return RunnerStorage.RunnerStorage.of({
       ...inner,
       // (registering writes the runner's heartbeat, as a refresh does: held back with the lock operations, so a runner
       // whose storage stopped answering ages out of the runners the others share the shards among)
-      register: (r, healthy) => unblocked(inner.register(r, healthy)),
+      // (and it is a heartbeat: the probe, answered at once, finds one ended once the runner has registered)
+      register: (r, healthy) => Effect.suspend(() => {
+        const start = performance.now()
+        return Effect.tap(unblocked(inner.register(r, healthy)), () => Effect.sync(() => { beat = Math.max(beat, start) }))
+      }),
       unregister: (address) => unblocked(inner.unregister(address)),
       setRunnerHealth: (address, healthy) => unblocked(inner.setRunnerHealth(address, healthy)),
       acquire: (_address, shardIds) => Effect.gen(function* () {
@@ -2382,32 +2413,39 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
         // (what acquires took and no answer has given yet: kept by this runner still)
         const took = [...late].filter((s) => stillHeld(runner, s)).map((s) => { const i = s.lastIndexOf(":"); return ShardId.make(s.slice(0, i), Number(s.slice(i + 1))) })
         late.clear()
+        traced(runner, "acquire", asked, took)
         return took
       }),
       refresh: (address, shardIds) => {
         const asked = [...shardIds]
         // (the liveness probe Effect Cluster sends while lock storage is unhealthy: answered by storage itself)
         // (the liveness probe, and the heartbeat of a runner holding no shard: a lock operation like any other)
+        // (answered at once, without waiting for the heartbeat or refresh it starts, which on a free file ends as it
+        // starts, so its answer includes it: a refresh that waited was beaten by Effect Cluster's deadline whenever the
+        // event loop stalled past it, and an overrun there releases every shard the runner holds (`test/lock-ops.ts`
+        // LO11); an answer made without yielding cannot be, as Effect's timeout forks the effect first and runs it at
+        // once, starting its timer only if it has not ended)
         if (asked.length === 0) return Effect.gen(function* () {
-          const fiber = yield* heartbeats.start(Effect.ignore(heartbeat(performance.now())))
-          yield* Effect.timeoutOption(Fiber.await(fiber), interval / 2)
+          yield* heartbeats.start(Effect.ignore(heartbeat(performance.now())))
           if (performance.now() >= beat + lease - LEASE_MARGIN) return yield* Effect.fail(persistence(new Error(`no heartbeat of ${runner} ended within ${lease - LEASE_MARGIN} ms`)))
           return []
         })
         const names = asked.map(String)
         return Effect.gen(function* () {
-          const fiber = yield* refreshes.start(refreshing(names, performance.now()))
-          yield* Effect.timeoutOption(Fiber.await(fiber), interval / 2)
+          yield* refreshes.start(refreshing(names, performance.now()))
           const lapsed = names.filter((s) => leases.confirmed.has(s) && !stillHeld(runner, s))
           for (const s of lapsed) leases.dead.add(s)
           if (lapsed.length > 0 && !lapsedSaid) { lapsedSaid = true; console.error(`lease lapsed at ${new Date().toISOString()}: ${runner} confirmed none of ${lapsed.length} shard(s) within ${lease - LEASE_MARGIN} ms of its last refresh; they are released, and their writes refused`) }
           if (lapsed.length === 0) lapsedSaid = false
-          return asked.filter((s) => stillHeld(runner, String(s)))
+          const kept = asked.filter((s) => stillHeld(runner, String(s)))
+          traced(runner, "refresh", asked, kept)
+          return kept
         })
       },
       release: (_address, shardId) => Effect.gen(function* () {
         const s = String(shardId)
         const now = performance.now()
+        traced(runner, "release", [s])
         leases.confirmed.delete(s); leases.dead.add(s); updated.set(s, now); releasedAt.set(s, now); late.delete(s)
         // (joined to the batch pending, even one made before an acquire still to run: that acquire takes no shard
         // released since it was asked, and releases again one released while it ran, so none is left held unrenewed)
@@ -2416,9 +2454,10 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
       }),
       releaseAll: (_address) => Effect.gen(function* () {
         const now = performance.now()
+        traced(runner, "releaseAll", [...leases.confirmed.keys()])
         for (const s of leases.confirmed.keys()) { updated.set(s, now); releasedAt.set(s, now); leases.dead.add(s) }
         leases.confirmed.clear(); late.clear()
-        const fiber = yield* background(sql.unsafe("delete from cluster_locks where address = ?", [runner]).pipe(
+        const fiber = yield* background(sql.unsafe("delete from cluster_locks where address = ?", [runner]).pipe(tracedEnd(runner, "releaseAll", [], now, () => []),
           Effect.tapCause((cause) => Effect.sync(() => console.error(`releasing every shard of ${runner} failed (their locks lapse within the lease): ${Cause.pretty(cause).split("\n")[0]}`))), Effect.ignore))
         yield* Effect.timeoutOption(Fiber.await(fiber), interval)
       })
