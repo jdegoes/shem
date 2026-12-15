@@ -96,6 +96,11 @@
 1	LO12 a refresh never answers a shard held past its lease less the margin since its lock row was last written, while the file is held so that no refresh confirms it, stalls between
 1	LO13 an acquire that waited its turn past the lease less the margin, behind a delete waiting for the file, is answered with what it took
 1	LO14 a refresh that waited for the file past the lease less the margin since the last confirmation keeps the shard it renewed
+1	LO15 an activation on a shard its runner still holds, its generation not dead, takes the generation with no write
+1	LO16 a shard that moved to another runner and back
+1	LO17 no take answers from the cache once the shard was released, or once its lease lapsed here (released
+1	LO18 a statement that lends the connection waits for another process's lock no longer than its own deadline
+1	LO19 an empty message read answers while a write waits for another process's lock, its plain read lent the connection
 1	LO2 a shard released while its acquire is in flight ends released, and no acquire answers it after
 1	LO3 a release whose delete fails is answered, and its row, renewed by no refresh, lets another runner take the shard within the lease
 1	LO4 the liveness probe fails while no heartbeat has ended within the lease less 3 s, and succeeds once one has
@@ -108,7 +113,9 @@
 1	PC1 Effect Cluster
 1	PC2 Cluster
 1	PC2 Effect Cluster
+1	PR1 the plain read finds a message exactly when Effect Cluster's read does, in every class of table state (1985 states
 5	PR2 Effect Cluster provider
+1	PR2 the storage made with the plain read answers what Effect Cluster's read answers, in every class of table state
 1	SB-1 store writes behind another process's lock wait in order, the event loop ticking, and land once it is let go
 1	SB-2 a fenced write that waited behind another process's lock is refused if the shard's generation moved on meanwhile
 1	SB-3 a call made while another process holds the file's lock answers its real result, the event loop ticking meanwhile

@@ -140,6 +140,18 @@ delivers it to the runner that holds the actor's shard.
   for the lock: a sweep begins with no busy timeout, and one that meets
   another process's lock is left to the next sweep (with the busy
   timeout, a sweep stopped the whole runner for up to 5 s).
+  Effect Cluster's read of a runner's unprocessed messages is one write
+  transaction, its `SELECT` and the `UPDATE` claiming what it found
+  together, even when it finds nothing; each runner's read loop makes
+  one every poll (500 ms), and on a busy file each waited behind the
+  writes queued for the connection (the loop polled once in 5 to 15 s
+  under load). The provider makes it only once a plain read, with the
+  same conditions and no write, finds a message. A plain read (a
+  `SELECT` outside a transaction) is lent the connection while a
+  statement waits between tries for another process's lock, as a
+  refresh is, never while a transaction is open on it, so it reads only
+  what is committed. An empty answer misses only a message committed
+  after the plain read, which the next poll finds.
   Opening the file switches it to WAL. SQLite does not let that switch
   wait out the busy timeout while another process holds the file's
   write lock, as another runner does while switching a new file. So the
@@ -192,7 +204,11 @@ delivers it to the runner that holds the actor's shard.
   storage's, the other lock operations'), and wait only for what holds
   it. A statement that holds it while it waits between tries for
   another process's lock lends it to them meanwhile (never once a
-  transaction is open). They never starve other work: once one lets the
+  transaction is open). Work lent the connection that waits between its
+  own tries gives it back once the lender's pause is over, so what a
+  statement lends never keeps it past its own 5 s deadline (a release
+  that lent it held the connection 31 s and 40 s under load). They
+  never starve other work: once one lets the
   connection go, other work waiting takes it first, and each runner has
   at most one refresh and one heartbeat at a time. Queued behind the
   message storage's statements on a busy file, each waiting up to 5 s,
@@ -226,7 +242,15 @@ delivers it to the runner that holds the actor's shard.
   (moving it on if another runner took the last, or this runner's
   generation lapsed or was released since), and every write it
   makes to Shem's store is a compare-and-set on that generation; a take
-  that fails fails the activation, never running it unfenced. A stale
+  that fails fails the activation, never running it unfenced. The
+  runner keeps the generation it took while it holds the shard: later
+  activations there take it with no write, until its lease lapses here,
+  the shard is released, its lock is found another's, or it is
+  confirmed again only after its last confirmation lapsed (another
+  runner may have taken it meanwhile); the next take then makes the
+  transaction again. Each take was a write, made in Effect Cluster's
+  message read loop as it built the entity, and on a busy file the loop
+  polled once in 5 to 15 s. A stale
   runner's write is refused and throws `Fenced`, which ends its turn
   before it sends anything (a turn's sends go once its snapshot is
   saved) and has Effect Cluster restart the entity, dropping its
@@ -439,7 +463,26 @@ it go only once urgent work lent it has given it back: no urgent work
 runs inside a transaction opened after it, and no other work takes the
 connection while urgent work still uses it (LO10; interrupted in its
 pause, it left the connection lendable, and urgent work ran inside the
-next holder's transaction).
+next holder's transaction). An activation on a shard its runner still
+holds takes the generation with no write: ten takes answer at once
+with the file held (LO15). A shard that moved to another runner and
+back is taken under a new generation, after the other's, and a write
+under the old one is refused (LO16); no take answers from the cache
+once the shard was released or its lease lapsed (LO17). A statement
+that lends the connection late in its wait gives up at its own
+deadline, 5 s from its start: the urgent transaction lent it gives it
+back between its own tries (LO18; it kept it to its own deadline, and
+the lender waited 7.5 s). An empty message read answers at once while
+a write waits for another process's lock; the plain read lent the
+connection sees nothing of that write, never runs inside a transaction
+open on the connection, and the store still reads its own waiting
+writes (LO19; it waited behind the write). `test/pre-read.ts` checks
+the plain read against Effect Cluster's own read over every class of
+table state (processed or not, last read never, long ago or just now,
+on a shard asked for or not, each kind of reply, delivered at no time,
+before, at or after now; one, two and three messages, some sharing a
+request): it finds a message exactly when Effect Cluster's read does
+(PR1), and the storage made with it answers the same (PR2).
 `test/release-flood.ts` has a runner holding all 300 shards hand half
 to a joining runner while each of its releases costs 1.5 s more: held
 as assigned in about 5 s, below the 12 s bound, its releases in 2 or 3

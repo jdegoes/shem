@@ -41,7 +41,23 @@
  *   answered with what it took (confirmed from when it was asked, it took the lock and was answered nothing: after a
  *   forced release under load, no runner held the shards for up to 55 s);
  * - LO14 a refresh that waited for the file past the lease less the margin since the last confirmation keeps the shard
- *   it renewed (confirmed from when it was asked, the shard was answered lost, though its lock was renewed).
+ *   it renewed (confirmed from when it was asked, the shard was answered lost, though its lock was renewed);
+ * - LO15 an activation on a shard its runner still holds, its generation not dead, takes the generation with no write:
+ *   ten takes answer at once with the file held (each was a write transaction, made in Effect Cluster's message read
+ *   loop as it built the entity, and on a busy file the loop polled once in 5 to 15 s);
+ * - LO16 decision 428 still holds: a shard that moved to another runner and back (the old holder stalled past its
+ *   lease, the other took it, then released it) is taken under a new generation, after the other's, not the one the
+ *   old holder took before, and a write under that old one is refused;
+ * - LO17 no take answers from the cache once the shard was released (the generation moves on) or once its lease lapsed
+ *   here (the take writes again);
+ * - LO18 a statement that lends the connection waits for another process's lock no longer than its own deadline
+ *   (`BUSY_TIMEOUT` from its start): urgent work lent it late in its wait gives it back between its own tries (it kept
+ *   the connection to its own deadline, and the lender waited 7.5 s; under load releases held it 31 and 40 s);
+ * - LO19 an empty message read answers while a write waits for another process's lock: Effect Cluster's read, a write
+ *   transaction, is made only once a plain read finds a message, and the plain read (a `SELECT` outside a transaction)
+ *   is lent the connection while the write pauses between its tries; it reads only what is committed, never running
+ *   inside a transaction open on the connection, and the store still reads its own waiting writes (the read waited
+ *   behind the write, as Effect Cluster's message read loop waited behind the writes queued on a busy file).
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -51,7 +67,8 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Context, Effect, Exit, Fiber, Layer, Schedule, Scope } from "effect"
-import { RunnerStorage, ShardId, ShardingConfig, SqlRunnerStorage } from "effect/cluster"
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
+import { RunnerStorage, ShardId, ShardingConfig, SqlMessageStorage, SqlRunnerStorage } from "effect/cluster"
 import * as SqlClient from "effect/sql/SqlClient"
 import { ShemProvider } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
@@ -83,7 +100,8 @@ const storage = (file: string, runner: string, scope: Scope.Scope, statement?: (
   const ctx = yield* Layer.buildWithScope(layer as never, scope) as Effect.Effect<Context.Context<RunnerStorage.RunnerStorage | ShemProvider.Store>>
   const rs = Context.get(ctx, RunnerStorage.RunnerStorage)
   const store = Context.get(ctx, ShemProvider.Store) as unknown as { readonly [k: symbol]: { take: (shard: string, runner: string, dead: boolean) => Effect.Effect<number | undefined> } }
-  return { rs, fence: store[Symbol.for("shem/cluster/fence")]!, sql: Context.get(ctx as unknown as Context.Context<SqlClient.SqlClient>, SqlClient.SqlClient) }
+  const sql = Context.get(ctx as unknown as Context.Context<SqlClient.SqlClient>, SqlClient.SqlClient)
+  return { rs, fence: store[Symbol.for("shem/cluster/fence")]!, sql, store: Context.get(ctx, ShemProvider.Store) }
 })
 /** Another process holding `file`'s write lock for `ms`, from once it said so. */
 const holder = (file: string, ms: number) => Effect.gen(function* () {
@@ -505,6 +523,151 @@ await check("LO14 a refresh that waited for the file past the lease less the mar
   yield* freedAgain
   assert.deepEqual(second.map(String), ["default:1"], `a refresh that renewed the lock after waiting for the file left the shard answered ${second.map(String)}, ${at} ms after the acquire`)
   return `held ${at} ms after the acquire, renewed by the refresh that waited for the file`
+}))
+
+const R2_ADDRESS = { host: "localhost", port: 2 } as never
+/** The fenced store of `runner`'s generation `token` of `shard` (the store's fencing handle, as an activation gets it). */
+type FenceHandle = { take: (shard: string, runner: string, dead: boolean) => Effect.Effect<number | undefined>; store: (entity: string, shard: string, token: number, runner: string) => ShemProvider.Store["Service"] }
+const fenced = (fence: unknown) => fence as FenceHandle
+
+await check("LO15 an activation on a shard its runner still holds, its generation not dead, takes the generation with no write: with the file held by another process, ten takes answer at once", Effect.gen(function* () {
+  const file = join(dir, "lo15.db")
+  const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
+  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: shard 1 not taken")
+  const g = yield* fence.take("default:1", R, false)
+  assert.ok(typeof g === "number" && g > 0, `the control: the first take answered ${g}`)
+  // (another process holds the file 2 s: a take that wrote would wait for it)
+  const freed = yield* holder(file, 2000)
+  const t = performance.now()
+  for (let i = 0; i < 10; i++) {
+    const token = yield* fence.take("default:1", R, false)
+    assert.equal(token, g, `take ${i + 1} answered generation ${token}, not ${g}`)
+  }
+  const took = Math.round(performance.now() - t)
+  yield* freed
+  assert.ok(took < 300, `ten takes of a held shard took ${took} ms with the file held: each made a write`)
+  return `ten takes in ${took} ms with the file held, each generation ${g}`
+}))
+
+await check("LO16 a shard that moved to another runner and back: the old holder takes a new generation, not the one it took before, and a write under that old one is refused", Effect.gen(function* () {
+  const file = join(dir, "lo16.db")
+  const scope = yield* Effect.scope
+  const a = yield* storage(file, R, scope)
+  const b = yield* storage(file, R2, scope)
+  assert.deepEqual((yield* a.rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: R did not take shard 1")
+  const gA = (yield* a.fence.take("default:1", R, false))!
+  // (R stalls past its lease, refreshing nothing; R2 takes the shard over, then releases it, and R takes it back)
+  yield* Effect.sleep("8 seconds")
+  assert.deepEqual((yield* b.rs.acquire(R2_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: R2 did not take shard 1 once R's lock expired")
+  const gB = (yield* b.fence.take("default:1", R2, false))!
+  assert.ok(gB > gA, `the control: R2's take answered ${gB}, after R's ${gA}`)
+  yield* b.rs.release(R2_ADDRESS, shard(1))
+  assert.deepEqual((yield* a.rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: R did not take shard 1 back")
+  const gA2 = (yield* a.fence.take("default:1", R, false))!
+  assert.ok(gA2 > gB, `R took shard 1 back and its take answered generation ${gA2}, not after R2's ${gB} (R's old one was ${gA})`)
+  const old = yield* Effect.exit(fenced(a.fence).store("t/lo16", "default:1", gA, R).save("lo16-old", "old"))
+  assert.ok(Exit.isFailure(old), `a write under R's old generation ${gA} landed after R2's ${gB}`)
+  const now = yield* Effect.exit(fenced(a.fence).store("t/lo16", "default:1", gA2, R).save("lo16-new", "new"))
+  assert.ok(Exit.isSuccess(now), `the control: a write under R's new generation ${gA2} was refused`)
+  return `generations ${gA} (R), ${gB} (R2), ${gA2} (R again); the write under ${gA} refused`
+}))
+
+await check("LO17 no take answers from the cache once the shard was released, or once its lease lapsed here", Effect.gen(function* () {
+  const file = join(dir, "lo17.db")
+  const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
+  // (released and taken back: the generation moves on)
+  yield* rs.acquire(R_ADDRESS, [shard(1)])
+  const g = (yield* fence.take("default:1", R, false))!
+  yield* rs.release(R_ADDRESS, shard(1))
+  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: shard 1 not taken back")
+  const g2 = yield* fence.take("default:1", R, false)
+  assert.equal(g2, g + 1, `after a release and a new acquire the take answered generation ${g2}, not ${g + 1}`)
+  // (lapsed here, with no refresh: the take makes its write again, waiting for the file another process holds)
+  yield* rs.acquire(R_ADDRESS, [shard(2)])
+  const h = (yield* fence.take("default:2", R, false))!
+  yield* Effect.sleep(`${LEASE - 3000 + 300} millis`)
+  const freed = yield* holder(file, 1000)
+  const t = performance.now()
+  const h2 = yield* fence.take("default:2", R, false)
+  const waited = Math.round(performance.now() - t)
+  yield* freed
+  assert.ok(waited >= 700, `a take after the lease lapsed answered ${h2} in ${waited} ms with the file held: from the cache`)
+  return `released: ${g} -> ${g2}; lapsed: the take waited ${waited} ms for the file (generation ${h} -> ${h2})`
+}))
+
+await check("LO18 a statement that lends the connection waits for another process's lock no longer than its own deadline: urgent work lent it late in its wait gives it back between its own tries", Effect.gen(function* () {
+  const file = join(dir, "lo18.db")
+  const { sql } = yield* storage(file, R, yield* Effect.scope)
+  read(file, (db) => db.exec("create table if not exists lo18 (x)"))
+  const BUSY = ShemCluster.busyTimeoutForTesting
+  // (another process holds the lock past both deadlines: a write waits, trying again, from t0)
+  const freed = yield* holder(file, BUSY + 4000)
+  const t0 = performance.now()
+  let wrote: number | undefined
+  const write = yield* Effect.forkScoped(Effect.ensuring(Effect.exit(sql.unsafe("insert into lo18 values (1)")), Effect.sync(() => { wrote = performance.now() - t0 })))
+  // (urgent work early in its wait, lent the connection: the control)
+  yield* Effect.sleep("1 second")
+  const [early] = yield* ms(ShemCluster.urgentForTesting(sql.unsafe("select 1")))
+  assert.ok(early < 300, `the control: an urgent statement took ${Math.round(early)} ms while the write paused between tries (not lent)`)
+  // (an urgent transaction half way through its wait: its BEGIN waits too, lent the connection, to its own deadline)
+  yield* Effect.sleep(`${BUSY / 2 - 1000} millis`)
+  const borrower = yield* Effect.forkScoped(Effect.exit(ShemCluster.urgentForTesting(sql.withTransaction(sql.unsafe("select 1")))))
+  const w = yield* Fiber.join(write)
+  const b = yield* Fiber.join(borrower)
+  yield* freed
+  assert.ok(Exit.isFailure(w), "the control: the write landed with the lock held")
+  assert.ok(Exit.isFailure(b), "the control: the urgent transaction began with the lock held")
+  // (its own deadline, BUSY_TIMEOUT from its start, and its last pause and the borrower's, 50 ms each, and a turn)
+  assert.ok(wrote! < BUSY + 250, `the write waited ${Math.round(wrote!)} ms for the lock, past its ${BUSY} ms deadline, the connection lent`)
+  return `the write gave up after ${Math.round(wrote!)} ms (deadline ${BUSY} ms), lending as it waited`
+}))
+
+await check("LO19 an empty message read answers while a write waits for another process's lock, its plain read lent the connection: it reads only what is committed, never inside a transaction open on the connection, and the store still reads its own waiting writes", Effect.gen(function* () {
+  const file = join(dir, "lo19.db")
+  const scope = yield* Effect.scope
+  const { sql, store } = yield* storage(file, R, scope)
+  // (Effect Cluster's message storage as a runner makes it: its read made after a plain read finds a message)
+  const client = Layer.succeed(SqlClient.SqlClient, sql)
+  yield* Layer.buildWithScope(SqlMessageStorage.layerMigrations({}).pipe(Layer.provide(client)), scope)
+  const messages = ShemCluster.preReadForTesting.preReading(yield* Effect.provide(SqlMessageStorage.makeEncodedStorage(), Layer.merge(client, NodeCrypto.layerDigest)), sql)
+  read(file, (db) => db.exec("create table if not exists lo19 (x)"))
+  const count = Effect.map(sql.unsafe<{ n: number }>("select count(*) as n from lo19"), (r) => Number(r[0]!.n))
+  const now = Date.now()
+  // (another process holds the lock 3 s: a write waits, trying again, holding the connection; and a store write waits)
+  const freed = yield* holder(file, 3000)
+  const write = yield* Effect.forkScoped(ms(sql.unsafe("insert into lo19 values (1)")))
+  const saved = yield* Effect.forkScoped(store.save("lo19", "pending"))
+  yield* Effect.sleep("300 millis")
+  const [took, found] = yield* ms(messages.unprocessedMessages(["default:1", "default:2"], now))
+  const [counted, before] = yield* ms(count)
+  assert.equal(store.load("lo19"), "pending", "the store read the file, not its own waiting write")
+  const [wrote] = yield* Fiber.join(write)
+  yield* Fiber.join(saved)
+  yield* freed
+  assert.ok(took < 300, `an empty message read waited ${Math.round(took)} ms behind a write waiting for another process's lock (the write took ${Math.round(wrote)} ms)`)
+  assert.deepEqual(found, [], "the control: the message read found a message in an empty table")
+  assert.ok(counted < 300, `a plain read waited ${Math.round(counted)} ms behind the write`)
+  assert.equal(before, 0, `the read lent the connection saw ${before} rows of a write not yet made`)
+  assert.ok(wrote > 2000, `the control: the write waited only ${Math.round(wrote)} ms`)
+  assert.equal(yield* count, 1, "the control: the write did not land")
+  // (a transaction open on the connection, its row not yet committed: plain reads meanwhile wait for its end)
+  let phase: "inside" | "done" = "inside"
+  const tx = yield* Effect.forkScoped(sql.withTransaction(Effect.gen(function* () {
+    yield* sql.unsafe("insert into lo19 values (2)")
+    yield* Effect.sleep("500 millis")
+    phase = "done"
+  })))
+  yield* Effect.sleep("100 millis")
+  const seen: Array<string> = []
+  for (let i = 0; i < 4; i++) {
+    yield* Effect.forkScoped(Effect.andThen(count, (n) => Effect.sync(() => { seen.push(`${phase}:${n}`) })))
+    yield* Effect.sleep("50 millis")
+  }
+  yield* Fiber.join(tx)
+  yield* Effect.sleep("100 millis")
+  assert.equal(seen.length, 4, `the control: ${seen.length} of 4 reads ran`)
+  assert.deepEqual(seen.filter((x) => x !== "done:2"), [], `a plain read ran inside the open transaction (${seen.join(" ")})`)
+  return `an empty message read in ${Math.round(took)} ms while the write waited ${Math.round(wrote)} ms; reads beside a transaction: ${seen.join(" ")}`
 }))
 
 process.exit(failed ? 1 : 0)

@@ -85,7 +85,11 @@ a generation, which moves on when a runner other than the last takes it,
 or the last takes it back after its lease lapsed.
 An entity's activation takes it, in one transaction that first finds the
 shard's lock held by this runner, and every write the entity makes to
-Shem's store is a compare-and-set on that generation:
+Shem's store is a compare-and-set on that generation. The runner keeps
+the generation it took while it holds the shard, so later activations
+there take it with no write; once its lease lapses, the shard is
+released, or the shard is confirmed again only after a lapse, the next
+take makes the transaction again:
 
 ```ts
 // a runner c stalls 20 s in a turn of a ledger; runner p takes the
@@ -125,7 +129,15 @@ cut off from its storage holds its shards from no one. A refresh and a
 heartbeat never wait behind the runner's other work on the file: they
 take its connection next, ahead of every statement waiting for it, and
 wait only for what holds it (behind the message storage's
-statements on a busy file, a runner kept no heartbeat for 22 s).
+statements on a busy file, a runner kept no heartbeat for 22 s). A
+statement waiting between tries for another process's lock lends the
+connection to them, and has it back between their own tries, so it
+never waits past its own 5 s for what it lends. Effect Cluster's read
+of a runner's unprocessed messages is a write transaction even when it
+finds nothing, so the provider makes it only once a plain read with the
+same conditions finds a message; that read is lent the connection the
+same way, never inside a transaction, and an empty answer misses only
+a message committed after it, which the next poll (500 ms) finds.
 Acquiring and
 releasing go the same way, in the background with no deadline, in the
 order asked: a runner handing many shards to a joining one on a busy

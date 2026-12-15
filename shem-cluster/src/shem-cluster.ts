@@ -271,9 +271,11 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     const shard = address.shardId.toString()
     const runner = `${runnerAt.host}:${runnerAt.port}`
     if (!stillHeld(runner, shard)) return fencing.store(entity, shard, -1, runner)
-    const dead = takeDead(runner, shard)
-    // (a take that fails leaves the generation dead, for the next to move on)
-    const token = yield* Effect.onError(fencing.take(shard, runner, dead), () => Effect.sync(() => { if (dead) markDead(runner, shard) }))
+    // (the take moves the generation on if this runner's is dead here, and answers from its cache while it holds the
+    // shard with the generation it took)
+    const took = performance.now()
+    const token = yield* fencing.take(shard, runner, false)
+    if (performance.now() - took > 50) leaseTesting()?.trace?.(`${runner} activation take ${entity.slice(0, 30)} shard=${shard} ${Math.round(performance.now() - took)}ms`)
     return token === undefined ? store : fencing.store(entity, shard, token, runner)
   })
   /**
@@ -1947,11 +1949,23 @@ const withErrno = (cause: unknown): unknown => {
  */
 const Urgent = Context.Reference<boolean>("shem/cluster/urgent", { defaultValue: () => false })
 /**
+ * Set on the fibers of a plain read, a `SELECT` outside a transaction (`clientOf`'s borrower): it is lent the
+ * connection while a holder pauses between its tries, as urgent work is (after the urgent work waiting), never while a
+ * transaction is open on it, so it reads only what is committed. Effect Cluster's message read loop reads its
+ * unprocessed messages so, and queued behind the writes waiting for another process's lock (each up to `BUSY_TIMEOUT`)
+ * it waited for all of them: in ticket 27 under load an empty read took 0.7 s at the 90th percentile and 18.6 s at
+ * most, and the loop, which reads again only once it has sent what it read, polled once in 5 to 15 s
+ * (`test/lock-ops.ts` LO19).
+ */
+const PlainRead = Context.Reference<boolean>("shem/cluster/plain-read", { defaultValue: () => false })
+const plainRead = (sql: string): boolean => /^\s*select\b/i.test(sql)
+/**
  * The file's one connection, held by one statement or transaction at a time (the semaphore of the SQL client's
  * acquirers, `makeSqliteAcquirers`): urgent work (`Urgent`) takes it next, ahead of all other work waiting, and the rest
  * takes it in the order asked. Urgent work waits only for what holds the connection, and not even for that while it
  * waits for another process's lock between tries outside a transaction (`pause`): then the connection is free, and is
- * lent to the urgent work waiting, the statement trying again once it is given back.
+ * lent to the urgent work waiting, then to the plain reads waiting (`PlainRead`), the statement trying again once it
+ * is given back.
  *
  * Neither starves the other. Once urgent work lets the connection go, other work waiting takes it before any more
  * urgent work does: between two holders of other work, at most one urgent holder takes the connection (and those lent
@@ -1960,77 +1974,124 @@ const Urgent = Context.Reference<boolean>("shem/cluster/urgent", { defaultValue:
  * transaction or statement, so urgent work waits behind at most what holds the connection and the other runners' of
  * this process on the file. The connection is lent only between tries outside a transaction (`run`), never while a
  * transaction is open on it, and a statement interrupted in its pause takes the connection back before it lets it
- * go (`test/lock-ops.ts` LO8, LO9, LO10).
+ * go (`test/lock-ops.ts` LO8, LO9, LO10). Work lent it gives it back between its own tries once the lender's pause is
+ * over, so no statement waits past its own deadline for what it lends (`pause`, LO18).
  */
 const connectionLock = () => {
   let held: "normal" | "urgent" | undefined
   // (the normal holder pausing between tries, outside a transaction: the connection lent to urgent work meanwhile)
   let lendable = false
-  let lent = false
+  // (the holder the connection is lent to, and the lender's pause, over, waiting for it back)
+  let lent: Holder | undefined
   let given: (() => void) | undefined
   // (each waiter told whether it was given the connection lent)
-  const normal: Array<(lent: boolean) => void> = []
-  const urgent: Array<(lent: boolean) => void> = []
+  const normal: Array<Waiter> = []
+  const urgent: Array<Waiter> = []
   // (the last holder was urgent work: other work waiting goes next, so urgent work never starves it)
   let afterUrgent = false
+  // (the test hook's trace: each hold over 200 ms, with the statements made in it, and each wait over 500 ms)
+  let since = 0, count = 0
+  let notes: Array<string> = []
+  const holding = () => { since = performance.now(); count = 0; notes = [] }
   const next = () => {
     if (held === undefined) {
       const u = afterUrgent && normal.length > 0 ? undefined : urgent.shift()
-      if (u !== undefined) { held = "urgent"; return u(false) }
+      if (u !== undefined) { held = "urgent"; holding(); return u.give(false) }
       const n = normal.shift()
-      if (n !== undefined) { held = "normal"; afterUrgent = false; n(false) }
-    } else if (held === "normal" && lendable && !lent) {
-      const u = urgent.shift()
-      if (u !== undefined) { lent = true; u(true) }
+      if (n !== undefined) { held = "normal"; afterUrgent = false; holding(); n.give(false) }
+    } else if (held === "normal" && lendable && lent === undefined) {
+      let u = urgent.shift()
+      if (u === undefined) { const i = normal.findIndex((w) => w.read); if (i >= 0) u = normal.splice(i, 1)[0] }
+      if (u !== undefined) u.give(true)
     }
   }
-  const release = (borrowed: boolean) => Effect.sync(() => {
-    if (borrowed) {
-      lent = false
-      // (back to the statement that lent it, if its pause is over; else lent again, while it pauses)
-      if (given !== undefined) { const g = given; given = undefined; return g() }
-      return next()
-    }
+  /** Back to the statement that lent it, its pause over; else lent again, while it pauses. */
+  const giveBack = () => {
+    lent = undefined
+    if (given !== undefined) { const g = given; given = undefined; return g() }
+    next()
+  }
+  const release = (h: Holder) => Effect.sync(() => {
+    const borrowed = h.borrowed
+    h.borrowed = undefined
+    if (borrowed === undefined) return
+    if (borrowed) return giveBack()
     afterUrgent = held === "urgent"
+    const trace = leaseTesting()?.trace
+    if (trace !== undefined && performance.now() - since > 200) trace(`conn ${held} held ${Math.round(performance.now() - since)}ms, ${count} statement(s) [${notes.join(" | ")}], waiting ${normal.length} normal ${urgent.length} urgent`)
     held = undefined
     next()
   })
-  // (answers whether the connection was lent, so its release gives it back)
-  const take = Effect.withFiber((fiber) => {
-    const queue = Context.get(fiber.context, Urgent) ? urgent : normal
-    return Effect.callback<boolean>((resume) => {
-      let granted: boolean | undefined
-      const entry = (borrowed: boolean) => { granted = borrowed; resume(Effect.succeed(borrowed)) }
-      queue.push(entry)
-      next()
-      // (interrupted while waiting: out of the queue; or, given the connection as it was interrupted, it gives it back)
-      return Effect.suspend(() => {
-        const i = queue.indexOf(entry)
-        if (i >= 0) { queue.splice(i, 1); return Effect.void }
-        return granted === undefined ? Effect.void : release(granted)
-      })
+  /** A waiter of `h`, put on `queue` (at its head if `first`), until it is given the connection or interrupted; `then`
+   *  runs once it waits (by default, the connection goes to the next waiter if it is free). */
+  const wait = (h: Holder, queue: Array<Waiter>, first: boolean, then: () => void = next) => Effect.callback<void>((resume) => {
+    const asked = performance.now()
+    const w: Waiter = {
+      read: h.read,
+      give: (borrowed) => {
+        h.borrowed = borrowed
+        if (borrowed) lent = h
+        const waited = performance.now() - asked
+        if (waited > 500) leaseTesting()?.trace?.(`conn wait ${queue === urgent ? "urgent" : "normal"}${borrowed ? " (lent)" : ""} ${Math.round(waited)}ms`)
+        resume(Effect.void)
+      }
+    }
+    if (first) queue.unshift(w); else queue.push(w)
+    then()
+    // (interrupted while waiting: out of the queue; or, given the connection as it was interrupted, it gives it back)
+    return Effect.suspend(() => {
+      const i = queue.indexOf(w)
+      if (i >= 0) { queue.splice(i, 1); return Effect.void }
+      return release(h)
     })
   })
+  // (answers the holder, so its release gives the connection back if it was lent)
+  const take = Effect.withFiber((fiber) => {
+    const u = Context.get(fiber.context, Urgent)
+    const h: Holder = { borrowed: undefined, urgent: u, read: !u && Context.get(fiber.context, PlainRead) }
+    return Effect.as(wait(h, h.urgent ? urgent : normal, false), h)
+  })
   return {
-    takeScoped: (_n: number) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (borrowed) => Effect.addFinalizer(() => release(borrowed)))),
-    withPermit: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (borrowed) => Effect.ensuring(restore(effect), release(borrowed)))),
+    /** The test hook's note of a statement made on the connection. */
+    note: (sql: string) => { count++; if (notes.length < 4) notes.push(sql.slice(0, 60).replace(/\s+/g, " ")) },
+    takeScoped: (_n: number) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (h) => Effect.addFinalizer(() => release(h)))),
+    withPermit: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (h) => Effect.ensuring(restore(effect), release(h)))),
     /** `sleep`, the pause of a statement holding the connection between tries outside a transaction: the connection is
      *  lent to urgent work meanwhile, and taken back once it is given back, even if the statement is interrupted in its
      *  pause (a timeout): it lends no more, and lets the connection go only once it has it back. (Interrupted in its
      *  sleep, it once left the connection lendable, and lent it to urgent work inside the next holder's transaction;
-     *  interrupted while lent, it let the connection go while the urgent work still used it: `test/lock-ops.ts` LO10.) */
+     *  interrupted while lent, it let the connection go while the urgent work still used it: `test/lock-ops.ts` LO10.)
+     *
+     *  Work lent the connection that pauses between its own tries gives it back at the end of its pause if the
+     *  lender's pause is over, and waits to be lent it again (at its next pause) or given it (once the lender lets it
+     *  go), ahead of other urgent work. So what a holder lends delays it by at most the borrower's try in flight, and
+     *  the holder waits for another process's lock no longer than its own deadline, `BUSY_TIMEOUT` from its start
+     *  (`run`). A borrower kept the connection for all its tries, up to its own `BUSY_TIMEOUT`: a release that lent
+     *  it as its own wait ended held the connection 31 s and 40 s, ticket 27 under load (`test/lock-ops.ts` LO18). */
     pause: (sleep: Effect.Effect<void>) => Effect.suspend(() => {
-      if (held !== "normal" || lent) return sleep
+      if (held !== "normal") return sleep
+      if (lent !== undefined) {
+        const h = lent
+        return Effect.andThen(sleep, Effect.suspend(() => {
+          if (given === undefined || lent !== h) return Effect.void
+          // (waiting first, so the lender, letting the connection go at once, gives it to this borrower next)
+          h.borrowed = undefined
+          return wait(h, h.urgent ? urgent : normal, true, giveBack)
+        }))
+      }
       lendable = true
       next()
       return Effect.ensuring(sleep, Effect.callback<void>((resume) => {
         lendable = false
-        if (!lent) return resume(Effect.void)
+        if (lent === undefined) return resume(Effect.void)
         given = () => resume(Effect.void)
       }))
     })
   }
 }
+/** A holder of the connection, or one waiting for it (`borrowed` unset: it holds nothing), and whether it was lent it. */
+type Holder = { borrowed: boolean | undefined; readonly urgent: boolean; readonly read: boolean }
+type Waiter = { readonly give: (borrowed: boolean) => void; readonly read: boolean }
 type ConnectionLock = ReturnType<typeof connectionLock>
 
 /** An Effect SQL connection on the file's one connection (as `@effect/sql-sqlite-node` makes one on its own). */
@@ -2075,6 +2136,7 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLo
    * (`test/sqlite-async-busy.ts`, `test/lock-ops.ts` LO7).
    */
   const run = (sql: string, params: ReadonlyArray<unknown>, how: How) => Effect.withFiber((fiber) => {
+    lock.note(sql)
     const safe = Context.get(fiber.context, SqlClient.SafeIntegers)
     const until = performance.now() + BUSY_TIMEOUT
     const go = (pause: number): Effect.Effect<any, SqlError> => Effect.suspend(() => {
@@ -2107,10 +2169,21 @@ const clientOf = (f: OpenFile): SqlClient.SqlClient => {
   const lock = connectionLock()
   const connection = connectionOf(f.db, lock)
   const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(connection), semaphore: lock as unknown as Semaphore.Semaphore, isTransaction: (c) => c.isTransaction() })
+  // (a statement outside a transaction takes the connection knowing its SQL: a plain read, `PlainRead`, is lent it)
+  const each = <A>(sql: string, use: (c: typeof connection) => Effect.Effect<A, SqlError>) =>
+    Effect.provideService(acquirers.borrower((c) => use(c as typeof connection)), PlainRead, plainRead(sql))
+  const gated = {
+    ...connection,
+    execute: (sql: string, params: ReadonlyArray<unknown>, t: any) => each(sql, (c) => c.execute(sql, params, t)),
+    executeUnprepared: (sql: string, params: ReadonlyArray<unknown> | undefined, t: any) => each(sql, (c) => c.executeUnprepared(sql, params, t)),
+    executeRaw: (sql: string, params: ReadonlyArray<unknown>) => each(sql, (c) => c.executeRaw(sql, params)),
+    executeValues: (sql: string, params: ReadonlyArray<unknown>) => each(sql, (c) => c.executeValues(sql, params)),
+    executeValuesUnprepared: (sql: string, params: ReadonlyArray<unknown>) => each(sql, (c) => c.executeValuesUnprepared(sql, params))
+  }
   const client = Effect.runSync(SqlClient.make({
     driver: "sqlite-node",
     acquirer: acquirers.acquirer,
-    borrower: acquirers.borrower,
+    borrower: (f) => f(gated as never),
     compiler: Statement.makeCompilerSqlite(),
     transactionAcquirer: acquirers.transactionAcquirer,
     onCommitFailure: acquirers.onCommitFailure,
@@ -2180,8 +2253,9 @@ export class Fenced extends Error {
 interface Leases {
   readonly lease: number
   readonly confirmed: Map<string, number>
-  /** The shards whose generation is dead here: lapsed, found another's, or released since this runner last took one
-   *  of their tokens. The next activation on one takes the next generation, even if this runner took the last. */
+  /** The shards whose generation is dead here: lapsed, found another's, released, or confirmed again after a lapse,
+   *  since this runner last took one of their tokens. The next activation on one takes the next generation (a write),
+   *  even if this runner took the last; until then its activations take the generation it took, from its cache. */
   readonly dead: Set<string>
 }
 /** Each runner's leases in this process (by its address, `host:port`), kept by `leased`. */
@@ -2287,7 +2361,13 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
       for (const s of asked) {
         if ((updated.get(s) ?? -Infinity) > start) continue
         updated.set(s, start)
-        if (mine.has(s)) leases.confirmed.set(s, at); else { if (leases.confirmed.delete(s)) leases.dead.add(s) }
+        if (mine.has(s)) {
+          // (confirmed again only after its last confirmation lapsed: another runner may have taken it meanwhile, so
+          // the generation this runner took is dead)
+          const before = leases.confirmed.get(s)
+          if (before !== undefined && at >= before + lease - LEASE_MARGIN) leases.dead.add(s)
+          leases.confirmed.set(s, at)
+        } else { if (leases.confirmed.delete(s)) leases.dead.add(s) }
       }
     }
     let lapsedSaid = false
@@ -2469,6 +2549,8 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
 export const leasedForTesting = leased
 /** The tests' handle on urgent work (not API): an Effect run with it set takes the file's connection as a refresh
  *  does (`test/lock-ops.ts`). */
+/** For tests: how long a statement of the SQL client waits for another process's lock (`run`). */
+export const busyTimeoutForTesting = BUSY_TIMEOUT
 export const urgentForTesting = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.provideService(effect, Urgent, true)
 
 const FENCE = Symbol.for("shem/cluster/fence")
@@ -2519,10 +2601,26 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
     console.error(e.message)
     throw e
   }
+  // (each runner's generation of each shard it took here, `${runner}\0${shard}`: an activation on a shard this runner
+  // still holds, its generation not dead, takes it from here, with no write. A take was a write transaction on every
+  // activation, made in Effect Cluster's message read loop (which builds an entity before it reads on), and on a busy
+  // file each waited for another process's write lock: in ticket 27 under load 223 takes took 1.6 s at the median and
+  // 31 s at most, the loop polling once in 5 to 15 s. The generation it answers is the one it took while the shard has
+  // stayed this runner's since: anything after which another runner may have taken it (a lapse, a release, a lock
+  // found another's, a confirmation that came after the last one lapsed) leaves the generation dead, `found`, and the
+  // next take makes the write again, moving it on. `test/lock-ops.ts` LO15 to LO17.)
+  const tokens = new Map<string, number>()
   const fencing: Fencing = {
-    take: (shard, runner, dead) => {
+    take: (shard, runner, force) => {
       const client = f.client
       if (client === undefined) return Effect.succeed(undefined)
+      const key = `${runner}\u0000${shard}`
+      const dead = takeDead(runner, shard) || force
+      if (!dead && runnerLeases.has(runner) && stillHeld(runner, shard)) {
+        const token = tokens.get(key)
+        if (token !== undefined) return Effect.succeed(token)
+      }
+      tokens.delete(key)
       return Effect.orDie(client.withTransaction(Effect.gen(function* () {
         const locks = yield* client.unsafe("select 1 from sqlite_master where type = 'table' and name = 'cluster_locks'")
         if (locks.length === 0) return undefined
@@ -2532,7 +2630,10 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
         // (and moves on if this runner's generation of it is dead here: lapsed, lost or released since)
         const next = yield* client.unsafe<{ readonly gen: number | bigint }>("insert into shem_fence (shard, taker, gen) values (?, ?, 1) on conflict(shard) do update set gen = case when taker = excluded.taker and ? = 0 then gen else gen + 1 end, taker = excluded.taker returning gen", [shard, runner, dead ? 1 : 0])
         return Number(next[0]!.gen)
-      })))
+      }))).pipe(
+        Effect.tap((token) => Effect.sync(() => { if (token !== undefined && token > 0) tokens.set(key, token) })),
+        // (a take that fails leaves the generation dead, for the next to move on)
+        Effect.onError(() => Effect.sync(() => { if (dead) markDead(runner, shard) })))
     },
     // (a write is refused, before it is tried, once this runner's lease of the shard has lapsed here: `stillHeld`)
     store: (entity, shard, token, runner) => {
@@ -2619,6 +2720,51 @@ const collector = (path: string, retention: number): Layer.Layer<never> => Layer
 /** The tests' handle on the message storage's collector (not API): `collector(path, retention)` (`test/store-busy.ts`). */
 export const collectorForTesting = collector
 
+/**
+ * Whether any message on `shardIds` is unprocessed and due at `now`, as Effect Cluster's message read finds them: its
+ * SQLite query (effect 4.1.2 `cluster/SqlMessageStorage.ts`, `getUnprocessedMessagesForDialect`'s `orElse`, lines
+ * 495 to 511), the same conditions on `cluster_messages` (its `LEFT JOIN` of the last reply drops no row, and its
+ * `ORDER BY` and `LIMIT` none of a first), with no write: a plain read (`PlainRead`), outside any transaction.
+ * `test/pre-read.ts` checks it against Effect Cluster's own read, over every class of table state.
+ */
+const anyUnprocessed = (sql: SqlClient.SqlClient, shardIds: ReadonlyArray<string>, now: number) =>
+  Effect.map(sql.unsafe<{ readonly one: number }>(`SELECT 1 AS one
+    FROM cluster_messages m
+    WHERE m.shard_id IN (${shardIds.map(() => "?").join(",")})
+    AND NOT EXISTS (
+      SELECT 1 FROM cluster_replies
+      WHERE request_id = m.request_id
+      AND (kind = 0 OR acked = 0)
+    )
+    AND processed = 0
+    AND (m.last_read IS NULL OR m.last_read < DATETIME('now', '-10 minute'))
+    AND (m.deliver_at IS NULL OR m.deliver_at <= ?)
+    LIMIT 1`, [...shardIds, now]), (rows) => rows.length > 0)
+/**
+ * Effect Cluster's message storage on the file, its read of unprocessed messages made only once a plain read
+ * (`anyUnprocessed`) finds one. Its read is one write transaction, its `SELECT` and the `UPDATE` claiming what it found
+ * together (`BEGIN IMMEDIATE` on this client), even when it finds nothing; each runner's read loop makes one every
+ * poll (500 ms), and on a busy file each waited behind the other writes queued for the connection, each waiting for
+ * another process's lock: in ticket 27 under load an empty read took 0.7 s at the 90th percentile and 18.6 s at most,
+ * and the loop polled once in 5 to 15 s. The plain read is lent the connection while a write pauses between its tries,
+ * and reads only what is committed; when it finds a message, Effect Cluster's read is made as before, reading again
+ * under the write lock, so what it claims is unchanged. An empty answer misses only a message committed after the
+ * plain read, as a read made just before that commit did: the next poll finds it (`test/lock-ops.ts` LO19). A read of
+ * given addresses (an entity's) is made as before.
+ */
+const messageStorage = Layer.effect(MessageStorage.MessageStorage, Effect.gen(function* () {
+  const encoded = yield* SqlMessageStorage.makeEncodedStorage()
+  return yield* MessageStorage.makeEncoded(preReading(encoded, yield* SqlClient.SqlClient))
+})).pipe(Layer.provide(Snowflake.layerGenerator), Layer.provide(SqlMessageStorage.layerMigrations({})))
+const preReading = (encoded: MessageStorage.Encoded, sql: SqlClient.SqlClient): MessageStorage.Encoded => ({
+  ...encoded,
+  unprocessedMessages: (shardIds, now, options) => options?.addresses !== undefined || shardIds.length === 0
+    ? encoded.unprocessedMessages(shardIds, now, options)
+    : Effect.flatMap(ClusterError.PersistenceError.refail(anyUnprocessed(sql, shardIds, now)), (any) => any ? encoded.unprocessedMessages(shardIds, now, options) : Effect.succeed([]))
+})
+/** For tests: the plain read of whether a message is unprocessed and due (`anyUnprocessed`), and the storage made with it. */
+export const preReadForTesting = { anyUnprocessed, preReading }
+
 export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | MessageStorage.MessageStorage | ShemProvider.Store, unknown> => {
   refuseNonObject("runner", options)
   refuseRunner("runner", (options ?? {}) as never)
@@ -2632,7 +2778,7 @@ export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | 
   // (a runner keeps a shard for the lease less `LEASE_MARGIN` since its last refresh began: a shorter lease keeps none)
   if (lease <= LEASE_MARGIN + interval) throw new Error(`runner: sharding.shardLockExpiration of ${lease} ms is too short: a runner keeps a shard for the lease less ${LEASE_MARGIN} ms since its last lock refresh began, so the lease must exceed ${LEASE_MARGIN} ms and the refresh interval (${interval} ms) together`)
   const storage = Layer.merge(
-    SqlMessageStorage.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+    messageStorage.pipe(Layer.provide(NodeCrypto.layerDigest)),
     leased(`${address.host}:${address.port}`, lease, interval).pipe(Layer.provide(Layer.orDie(SqlRunnerStorage.layer)))
   ).pipe(Layer.provide(Layer.orDie(ShardingConfig.layerFromEnv(shardingConfig))))
   const cluster = NodeClusterSocket.layer({ storage: "byo", shardingConfig }).pipe(
