@@ -9,9 +9,9 @@ import { Cause, Effect, Exit, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method } from "shem"
 
-/** How many elements a run gives, and how far apart (ms). */
+/** How many elements a run gives, and how far apart (ms; `T27_GAP` sets it, 600 by default). */
 export const COUNT = 6
-export const GAP = 600
+export const GAP = Number(process.env.T27_GAP ?? 600)
 /**
  * With `T27_RUNS_DB=<sqlite>` (ticket 31's test), each run is recorded in that file's `t27_runs` table (its call, its
  * runner, whether it is a run again of the call, and its state: `running`, `holding`, `ended` or `stopped`), and a run

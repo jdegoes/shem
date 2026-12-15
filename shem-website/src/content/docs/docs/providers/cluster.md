@@ -73,6 +73,63 @@ there is one. At the call's time the runner that set it tells the
 entity's runner to read its due messages, so it starts on time rather
 than at the next poll.
 
+## One owner at a time
+
+An actor, a call's record and a function call each have one owner at a
+time, as on Cloudflare and Golem. A runner that stalls past its lease (a
+blocked event loop, a paused process) while another takes its shards
+over still holds their entities in memory, and Effect Cluster's shard
+lock is a lease with no fencing token. Without more, the stale runner
+resumed mid-turn and saved over the new owner's turns. So each shard has
+a generation, which moves on when a runner other than the last takes it,
+or the last takes it back after its lease lapsed.
+An entity's activation takes it, in one transaction that first finds the
+shard's lock held by this runner, and every write the entity makes to
+Shem's store is a compare-and-set on that generation:
+
+```ts
+// a runner c stalls 20 s in a turn of a ledger; runner p takes the
+// ledger's shard, applies the turn again (c never answered it) and a later one
+await book.add({ tag: "b1" })      // applied by p
+// c resumes and saves its turn: refused ("fenced: ..."), c stops the ledger
+await book.log()                   // ["a0", "s", "b1"]: each tag once
+```
+
+The refused write throws `Fenced`, which ends the stale turn before it
+sends anything (a turn's sends go once its snapshot is saved) and has
+Effect Cluster restart the entity there, dropping its memory. Effect
+Cluster fences the turn's reply itself: it confirms the shard's lock in
+storage before saving a persisted reply, and a runner that lost it
+leaves the message to the owner. The law: whatever a runner's stall, the
+store holds only writes made while their writer owned the entity, so
+every turn is applied once, in one order, as if no runner had stalled.
+
+The lease is 15 s, refreshed each second (`shardingDefaults`), so a
+runner gone is noticed in about 15 s. Effect Cluster gives each refresh
+one interval to finish and drops every shard of a runner whose refresh
+overruns; on a busy file a refresh (two statements, each waiting for
+another process's write lock) took up to 9.9 s. So a runner's
+statements wait for the lock without stopping its event loop, and a
+refresh is answered within half a second from what the last successful
+one confirmed, while that provably holds (the lease less 3 s, from that
+refresh's start). The answer can only leave shards out. A runner keeps
+its shards while some refresh succeeds within 12 s; one that cannot
+refresh for that long lets them go, and its writes are refused from
+then on. Once its storage answers again it takes them back under a new
+generation; while it does not, its heartbeat (a write like a refresh)
+ages, and a lease after the last one the other runners take its shards
+over, though it still answers their health checks: a runner alive but
+cut off from its storage holds its shards from no one. Acquiring and
+releasing go the same way, in the background with no deadline, in the
+order asked: a runner handing many shards to a joining one on a busy
+file releases them together in one statement, answered within half a
+second, so the handover takes seconds rather than retrying each shard
+against its own one-second deadline. A release that fails leaves a lock
+nothing renews, free within the lease. Fencing makes
+any lease safe: a shorter one costs only
+spurious failovers, and the lease only says how soon a runner gone is
+noticed.
+
 Messages are fire-and-forget sends, so entities never wait on each other:
 two actors calling each other do not deadlock. Shem still keeps no order
 between messages, and each actor runs one turn at a time over its own
@@ -161,7 +218,7 @@ is among `actors`, since every runner hosts every actor type.
 - `runner(options)`: Effect Cluster's socket runner and Shem's `Store`
   (`sqliteStore`) in the same file, with the collector of processed
   messages (`retention`). `shardingDefaults` makes the cluster notice a
-  runner gone within seconds.
+  runner gone in about fifteen seconds (see One owner at a time).
 - `sqliteClient(path)` and `sqliteStore(path)`: the SQL client the
   runner's Sharding keeps its messages and shard locks with, and Shem's
   `Store`. Both use one connection to the file per process, which every
@@ -236,7 +293,7 @@ says which.
   receiver saves which run it hears with what it heard, in one write,
   so a receiver whose own runner dies hears the same message again, not
   a new run.
-- A killed runner's actors resume once its shard locks expire (five
+- A killed runner's actors resume once its shard locks expire (fifteen
   seconds with `shardingDefaults`).
 
 :::note[Dependencies]

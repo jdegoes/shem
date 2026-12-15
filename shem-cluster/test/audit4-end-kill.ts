@@ -23,13 +23,17 @@ import * as ShemCluster from "../src/shem-cluster.js"
 import { recv, Sender, sender } from "./ticket28-app.js"
 import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
+import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
+import { endOf, K_ALL, K_CALL, K_SHARE, probe, report, within, wordsSafety } from "./gates.js"
 
 const CALLS = 12
 const WORDS = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"]
 let failed = false
 const dir = tempDir(join(tmpdir(), "shem-cluster-audit4-end-"))
 const sqlite = join(dir, "a4.db")
+const gauge = probe(sqlite)
+const heard: Array<Heard> = []
 const base = await portBlock(20)
 const children: Array<{ name: string; proc: ChildProcess; log: string }> = []
 process.on("exit", () => { for (const c of children) if (c.proc.exitCode === null && c.proc.signalCode === null) c.proc.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })
@@ -43,16 +47,15 @@ for (const [i, name] of ["r1", "r2"].entries()) {
 const body = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const hosted = yield* Layer.buildWithScope(ShemCluster.host({ actors: [sender], functions: recv, sqlite, runner: { port: base } }) as never, scope)
-  yield* Effect.sleep("6 seconds")   // (the three runners share the shards)
-  const heard: Array<Heard> = []
+  yield* shardsShared(sqlite, [0, 1, 2].map((i) => `localhost:${base + i}`), () => gauge.gate(90_000, K_SHARE))   // (the three runners share the shards)
   const fibers: Array<Fiber.Fiber<void>> = []
   for (let i = 0; i < CALLS; i++) {
     const h: Heard = { what: `Sender s${i}.send`, elements: [] }
     heard.push(h)
-    watch(h, [`arg:{"k":"s${i}"}`], sqlite, children)
+    watch(h, [`arg:{"k":"s${i}"}`], sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
     const call = Actor.client(Sender)({ k: `s${i}` }).send({ words: WORDS }) as unknown as Effect.Effect<string>
-    fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(Effect.timeout(call, "90 seconds")),
-      (x) => Effect.sync(() => { h.end = Exit.isSuccess(x) ? `result ${x.value}` : Exit.hasInterrupts(x) ? "interrupted" : `failed ${String(x.cause).split("\n")[0]}` })), hosted as never) as Effect.Effect<void>))
+    fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(call, () => gauge.gate(90_000, K_CALL))),
+      (x) => Effect.sync(() => { h.end = endOf(x) })), hosted as never) as Effect.Effect<void>))
   }
   for (const f of fibers) yield* Fiber.await(f)
   yield* Scope.close(scope, Exit.void)
@@ -62,21 +65,15 @@ const body = Effect.gen(function* () {
   assert.ok(refused.length > 0, "the control: no child refused a run's end")
   console.log(`# ${refused.map((c) => c.name).join(" and ")} refused a run's end and died`)
   const wrong: Array<string> = []
-  for (const h of heard) if (h.late) wrong.push(`${h.what} had not ended ${DEADLINE / 1000} s after it began (it ended ${h.end}): see its DEADLINE report above`)
-  for (const h of heard) {
-    const m = /^result (\S+)\|(.*)$/.exec(h.end ?? "")
-    if (m === null) { wrong.push(`${h.what} ended ${h.end}`); continue }
-    if (m[2] !== WORDS.join(",")) wrong.push(`${h.what}'s run ${m[1]} got ${m[2] || "nothing"}, not ${WORDS.join(",")}`)
-  }
+  for (const h of heard) if (h.late) wrong.push(`${h.what} had not ended within its deadline (${Math.round(gauge.gate(DEADLINE, K_CALL) / 1000)} s) after it began (it ended ${h.end}): see its DEADLINE report above`)
+  // (safety, over what was heard, is checked after the run, whatever it did: `wordsSafety`; here, its liveness)
+  for (const h of heard) if (!h.end?.startsWith("result ")) wrong.push(`${h.what} was not answered: ${h.end ?? "no end"}`)
   assert.deepEqual(wrong, [], wrong.join("\n"))
 }) as unknown as Effect.Effect<void, unknown, never>
 
-const exit = await Effect.runPromise(Effect.exit(Effect.timeout(body, "180 seconds")))
+const exit = await Effect.runPromise(Effect.exit(within(body, () => gauge.gate(180_000, K_ALL))))
 const name = "audit 4 (Cluster): a function call's runner that dies after its run's end is made and before it is saved leaves a run again its whole input"
-if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
-else {
-  failed = true
-  console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
-}
+// (safety over everything heard, whatever the run did; then its liveness, against gates from its storage's latency)
+if (report(name, wordsSafety(heard, WORDS), exit, gauge, "every result its run's whole input, each element once, in order")) failed = true
 for (const c of children) { try { console.log(`# ${c.name}'s log:\n${readFileSync(c.log, "utf8").split("\n").filter((l) => l !== "").slice(-12).map((l) => `#   ${l}`).join("\n")}`) } catch { /* none */ } }
 process.exit(failed ? 1 : 0)

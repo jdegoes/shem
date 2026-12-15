@@ -85,18 +85,25 @@ export const diagnose = (sqlite: string, needles: ReadonlyArray<string>, logs: R
   return out.join("\n")
 }
 
-/** How long a call of ticket 27's tests may take: its run (3.6 s), a runner's shard locks expiring (5 s) and a run again
- *  take about 15 s; past this, it is taken as hung (`T27_DEADLINE`, in ms, sets another: a short one shows the report). */
-export const DEADLINE = Number(process.env.T27_DEADLINE ?? 45_000)
+/** How long a call of ticket 27's tests may take on a free machine: its run (3.6 s), a runner's shard locks expiring
+ *  (15 s, `shardingDefaults`) and a run again take about 25 s; past this, about twice that, it is taken as hung
+ *  (`T27_DEADLINE`, in ms, sets another: a short one shows the report). The tests widen it by their storage's latency
+ *  (`gates.ts`: `DEADLINE + K_CALL × W`). */
+export const DEADLINE = Number(process.env.T27_DEADLINE ?? 55_000)
 /** What one call heard; `late`: it had not ended by its deadline. */
 export interface Heard { readonly what: string; readonly elements: Array<string>; end?: string; late?: true }
-/** Once `DEADLINE` has passed since now, a call not yet ended is marked late and its state printed (`diagnose`). */
-export const watch = (h: Heard, needles: ReadonlyArray<string>, sqlite: string, logs: ReadonlyArray<{ readonly name: string; readonly log: string }>): void => {
-  const t = setTimeout(() => {
-    if (h.end !== undefined) return
+/** Once `deadline()` (read as time goes on: `DEADLINE`, by default) has passed since now, a call not yet ended is
+ *  marked late and its state printed (`diagnose`). */
+export const watch = (h: Heard, needles: ReadonlyArray<string>, sqlite: string, logs: ReadonlyArray<{ readonly name: string; readonly log: string }>, deadline: () => number = () => DEADLINE): void => {
+  const start = performance.now()
+  const t = setInterval(() => {
+    if (h.end !== undefined) { clearInterval(t); return }
+    const d = deadline()
+    if (performance.now() - start <= d) return
+    clearInterval(t)
     h.late = true
-    const report = `DEADLINE: ${h.what} has not ended ${DEADLINE / 1000} s after it began (heard ${h.elements.join(" ") || "nothing"})\n${diagnose(sqlite, needles, logs)}`
+    const report = `DEADLINE: ${h.what} has not ended ${Math.round(d / 1000)} s after it began (heard ${h.elements.join(" ") || "nothing"})\n${diagnose(sqlite, needles, logs)}`
     console.log(report.split("\n").map((l) => `# ${l}`).join("\n"))
-  }, DEADLINE)
+  }, 250)
   t.unref()
 }

@@ -794,7 +794,16 @@ keep Sharding's messages and Shem's store in one SQLite file through
 `sqliteClient(path)` and `sqliteStore(path)`, which share one connection
 per file per process: `node:sqlite` waits for a lock synchronously, so a
 second connection writing during a transaction stopped the thread and
-failed "database is locked". There, what a
+failed "database is locked". An actor or call has one owner at a time
+there too, as on Cloudflare and Golem: a runner that stalls past its
+lease (15 s, so a runner gone is noticed in about that) while another
+takes its shards over writes nothing more of what it held. Each shard
+has a generation, moved on when a runner other than the last takes it
+(or the last takes it back after its lease lapsed);
+an activation takes it under a check that the shard's lock is this
+runner's, and every write to Shem's store is a compare-and-set on it, so
+the stale runner's writes are refused and the entity is stopped there
+(`Fenced`). There, what a
 caller sends a function call is answered as it comes, so an entity's
 mailbox never fills, and kept in Shem's store until the call is over,
 so a run again gets all of it, however its runner died; a later run

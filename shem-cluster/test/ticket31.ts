@@ -41,11 +41,15 @@ import * as ShemCluster from "../src/shem-cluster.js"
 import { COUNT, Fwd, fwd, stream } from "./ticket27-app.js"
 import { DEADLINE, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
+import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
+import { endOf, K_ALL, K_CALL, K_FIRST, K_SETTLE, K_SHARE, probe, report, runsSafety, unanswered, until, within } from "./gates.js"
 
 let failed = false
 const dir = tempDir(join(tmpdir(), "shem-cluster-ticket31-"))
 const sqlite = join(dir, "t27.db")
+const gauge = probe(sqlite)
+const heard: Array<Heard> = []
 // (each run recorded, a run again held until stopped: `ticket27-app.ts`; read at each run, so this process's too)
 process.env.T27_RUNS_DB = join(dir, "runs.db")
 const base = await portBlock(20)
@@ -58,7 +62,6 @@ for (const [i, name] of ["r1", "r2"].entries()) {
   children.push({ name, proc, log })
 }
 
-const runOf = (e: string) => e.split(":").slice(0, 2).join(":")
 /** The runs recorded so far (`ticket27-app.ts`). */
 type Run = { readonly run: string; readonly call: string; readonly runner: string; readonly again: number; readonly state: string }
 const runs = (): Array<Run> => {
@@ -84,20 +87,19 @@ const body = Effect.gen(function* () {
   const hosted = yield* Layer.buildWithScope(ShemCluster.host({ actors: [fwd], functions: stream, sqlite, runner: { port: base } }) as never, scope)
   // (Effect code here calls the function through the cluster: its implementation, built over the runner's provider)
   const ctx = yield* Layer.buildWithScope((stream as Layer.Layer<any, never, any>).pipe(Layer.provideMerge(Layer.succeedContext(hosted as never))) as never, scope)
-  yield* Effect.sleep("6 seconds")   // (the three runners share the shards)
-  const heard: Array<Heard> = []
+  yield* shardsShared(sqlite, [0, 1, 2].map((i) => `localhost:${base + i}`), () => gauge.gate(90_000, K_SHARE))   // (the three runners share the shards)
   const fibers: Array<Fiber.Fiber<void>> = []
   const listen = (what: string, needles: ReadonlyArray<string>, call: Ch.Channel<string, unknown, string, unknown, unknown, unknown, any>) => {
     const h: Heard = { what, elements: [] }
     heard.push(h)
-    watch(h, needles, sqlite, children)
-    fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(Effect.timeout(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), "120 seconds")),
-      (x) => Effect.sync(() => { h.end = Exit.isSuccess(x) ? `result ${String(x.value)}` : Exit.hasInterrupts(x) ? "interrupted" : `failed ${String(x.cause).split("\n")[0]}` })), ctx as never) as Effect.Effect<void>))
+    watch(h, needles, sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
+    fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), () => gauge.gate(120_000, K_CALL))),
+      (x) => Effect.sync(() => { h.end = endOf(x) })), ctx as never) as Effect.Effect<void>))
   }
   for (let i = 0; i < 24; i++) listen(`Fwd a${i}.relay`, [`arg:{"k":"a${i}"}`], Actor.client(Fwd)({ k: `a${i}` }).relay({ call: `a${i}` }) as never)
   // (once every call has an element, the child runner running most of them dies)
-  for (let i = 0; i < 200 && heard.some((h) => h.elements.length === 0 && h.end === undefined); i++) yield* Effect.sleep(50)
-  assert.ok(!heard.some((h) => h.elements.length === 0 && h.end === undefined), `the control: some calls had no element 10 s after they began (${heard.filter((h) => h.elements.length === 0 && h.end === undefined).map((h) => h.what).join(", ")})`)
+  const first = yield* until(() => !heard.some((h) => h.elements.length === 0 && h.end === undefined), () => gauge.gate(10_000, K_FIRST))
+  assert.ok(first.done, `the control: some calls had no element ${Math.round(first.ms)} ms after they began (${heard.filter((h) => h.elements.length === 0 && h.end === undefined).map((h) => h.what).join(", ")})`)
   const running = (name: string) => heard.filter((h) => h.elements[0]?.startsWith(`${name}:`)).length
   const victim = running("r1") >= running("r2") ? children[0]! : children[1]!
   const cut = heard.filter((h) => h.elements[0]?.startsWith(`${victim.name}:`)).map((h) => h.what)
@@ -109,7 +111,7 @@ const body = Effect.gen(function* () {
   const local = () => runs().filter((r) => r.runner === "r0")
   const unfinished = () => local().filter((r) => r.state !== "ended" && r.state !== "stopped")
   const settling = () => [...keys("~in/"), ...keys("~fnend/"), ...keys("~fnrun/")]
-  for (let i = 0; i < 600 && (unfinished().length > 0 || settling().length > 0); i++) yield* Effect.sleep(50)
+  const settled = yield* until(() => unfinished().length === 0 && settling().length === 0, () => gauge.gate(30_000, K_SETTLE))
   const all = runs()
   const left = unfinished()
   const unstopped = local().filter((r) => r.again === 1 && r.state !== "stopped")
@@ -118,21 +120,14 @@ const body = Effect.gen(function* () {
   console.log(`# killed ${victim.name} with ${cut.length} call(s) running there: ${cut.join(", ")}`)
   for (const h of heard) console.log(`# ${h.what}: ${h.elements.join(" ")} -> ${h.end}`)
   console.log(`# runs: ${all.map((r) => `${r.run}${r.again ? " (again)" : ""} ${r.state}`).join(", ")}`)
-  // every answer holds one run's elements, each once, in order; an end that is a result is that run's
+  // (liveness: every call answered within its gate)
   const wrong: Array<string> = []
-  if (left.length > 0) wrong.push(`runs in this process neither ended nor stopped 30 s after every call ended: ${left.map((r) => `${r.run} ${r.state}`).join(", ")}`)
+  if (left.length > 0) wrong.push(`runs in this process neither ended nor stopped ${Math.round(settled.ms / 1000)} s after every call ended: ${left.map((r) => `${r.run} ${r.state}`).join(", ")}`)
   if (unstopped.length > 0) wrong.push(`runs again in this process not stopped: ${unstopped.map((r) => `${r.run} ${r.state}`).join(", ")}`)
-  if (kept.length > 0) wrong.push(`30 s after every call ended, the store keeps ${kept.length} key(s) of function calls: ${kept.slice(0, 10).join(", ")}`)
-  for (const h of heard) if (h.late) wrong.push(`${h.what} had not ended ${DEADLINE / 1000} s after it began (it ended ${h.end}): see its DEADLINE report above`)
-  for (const h of heard) {
-    const runs = [...new Set(h.elements.map(runOf))]
-    if (runs.length > 1) { wrong.push(`${h.what} spliced runs ${runs.join(" and ")}: ${h.elements.join(" ")}`); continue }
-    const want = h.elements.map((_, i) => `${runs[0]}:${i + 1}`)
-    if (h.elements.join(" ") !== want.join(" ")) wrong.push(`${h.what} heard ${h.elements.join(" ")}, not one run's elements in order, each once`)
-    if (h.end?.startsWith("result ")) {
-      if (h.end !== `result ${runs[0]}` || h.elements.length !== COUNT) wrong.push(`${h.what} ended ${h.end} after ${h.elements.join(" ")}`)
-    } else if (h.end !== "interrupted") wrong.push(`${h.what} ended ${h.end}`)
-  }
+  if (kept.length > 0) wrong.push(`${Math.round(settled.ms / 1000)} s after every call ended, the store keeps ${kept.length} key(s) of function calls: ${kept.slice(0, 10).join(", ")}`)
+  for (const h of heard) if (h.late) wrong.push(`${h.what} had not ended within its deadline (${Math.round(gauge.gate(DEADLINE, K_CALL) / 1000)} s) after it began (it ended ${h.end}): see its DEADLINE report above`)
+  // (safety, over what was heard, is checked after the run, whatever it did: `runsSafety`; here, its liveness)
+  for (const h of heard) if (unanswered(h.end)) wrong.push(`${h.what} was not answered: ${h.end ?? "no end"}`)
   assert.deepEqual(wrong, [], wrong.join("\n"))
   // (the control: the runner left died right after saving a turn that heard a later run)
   const other = children.find((c) => c !== victim)!
@@ -140,12 +135,11 @@ const body = Effect.gen(function* () {
   assert.ok(all.some((r) => r.again === 1), "the control: no call ran again")
 }) as unknown as Effect.Effect<void, unknown, never>
 
-const exit = await Effect.runPromise(Effect.exit(Effect.timeout(body, "180 seconds")))
+const exit = await Effect.runPromise(Effect.exit(within(body, () => gauge.gate(180_000, K_ALL))))
 const name = "ticket 31: a receiver's runner killed right after saving the interruption it heard (a later run), before the run's stop is sent, still hears one run or interruption, never two runs spliced"
-if (Exit.isSuccess(exit)) console.log(`ok - ${name}`)
-else {
-  failed = true
-  console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
+// (safety over everything heard, whatever the run did; then its liveness, against gates from its storage's latency)
+if (report(name, runsSafety(heard, COUNT), exit, gauge)) failed = true
+if (failed) {
   for (const c of children) { try { console.log(`# ${c.name}'s log:\n${readFileSync(c.log, "utf8").split("\n").slice(-15).join("\n")}`) } catch { /* none */ } }
 }
 process.exit(failed ? 1 : 0)

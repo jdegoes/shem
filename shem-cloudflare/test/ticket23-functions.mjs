@@ -103,8 +103,8 @@ const check = async (name, f) => {
   catch (e) { failed = true; console.log(`not ok - ${name}\n  ${String(e?.stack ?? e?.message ?? e).split("\n").slice(0, 12).join("\n  ")}`) }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const post = async (mf, path, body, headers = {}) => {
-  const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", headers, signal: AbortSignal.timeout(10000), ...(body === undefined ? {} : { body }) })
+const post = async (mf, path, body, headers = {}, ms = 10000) => {
+  const r = await mf.dispatchFetch(`http://shem${path}`, { method: "POST", headers, signal: AbortSignal.timeout(ms), ...(body === undefined ? {} : { body }) })
   return { status: r.status, text: await r.text() }
 }
 const runs = async (mf) => JSON.parse((await post(mf, "/runs")).text)
@@ -187,9 +187,16 @@ try {
       assert.deepEqual((await runs(mf)).filter((r) => r.id === "drip"), seen, "the later run went on after its caller heard interruption")
     })
     await check("T23-CF7 a stream evicted before its first element: its caller hears the run again in full, each element once, then its end", async () => {
-      const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "early", n: 3, millis: 400 }))
-      await sleep(150)
+      // (its answer awaited past the watchdog: a run lost before its first element may be run again by the function
+      // object's watchdog alarm, 10 s on (WATCHDOG), rather than at its caller's asking; a 10 s wait, the watchdog's
+      // own, timed out on a loaded machine)
+      const answer = post(mf, "/fn/drip23cf", JSON.stringify({ id: "early", n: 3, millis: 1000 }), {}, 60_000)
+      // (evicted once its run has begun and before its first element: seen in what the run records, not at a fixed
+      // time, which on a loaded machine fell before the call had reached its object, and nothing was evicted)
+      for (const end = Date.now() + 30_000; !(await runs(mf)).some((r) => r.id === "early");) { if (Date.now() > end) throw new Error("the run never began"); await sleep(20) }
       assert.equal((await post(mf, "/evictfn/early")).text, "evicted")
+      const first = (await runs(mf)).find((r) => r.id === "early")
+      assert.equal(first.sent, 0, `the control: evicted after its first element (sent ${first.sent}), not before`)
       assert.deepEqual(await answer, { status: 200, text: '{"element":1}\n{"element":2}\n{"element":3}\n{"result":"done"}\n' })
       assert.equal((await runs(mf)).filter((r) => r.id === "early").length, 2, "not cut off and run again")
     })

@@ -81,12 +81,13 @@ import { Cause, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Laye
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
-import { ClusterSchema, DeliverAt, Entity, EntityAddress, MessageStorage, RunnerAddress, ShardId, Sharding, ShardingConfig, Snowflake } from "effect/cluster"
+import { ClusterError, ClusterSchema, DeliverAt, Entity, EntityAddress, MessageStorage, RunnerAddress, RunnerStorage, ShardId, Sharding, ShardingConfig, Snowflake, SqlMessageStorage, SqlRunnerStorage } from "effect/cluster"
 import { Rpc } from "effect/rpc"
 import { createServer } from "node:http"
 import type { Server } from "node:http"
 import { Readable } from "node:stream"
 import * as NodeClusterSocket from "@effect/platform-node/NodeClusterSocket"
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as Semaphore from "effect/Semaphore"
 import * as SqlClient from "effect/sql/SqlClient"
@@ -260,6 +261,21 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const sharding = yield* Sharding.Sharding
   const messages = yield* MessageStorage.MessageStorage
   const store = yield* ShemProvider.Store
+  // (the store an entity writes with: fenced by a token its activation takes, where the store fences, `Fenced`; the
+  // runner it runs on named as Effect Cluster's lock rows name it, `host:port`)
+  const fencing = (store as { readonly [FENCE]?: Fencing })[FENCE]
+  const storeOf = (address: EntityAddress.EntityAddress): Effect.Effect<typeof store, never, Entity.CurrentRunnerAddress> => Effect.gen(function* () {
+    if (fencing === undefined) return store
+    const runnerAt = yield* Entity.CurrentRunnerAddress
+    const entity = `${address.entityType}/${address.entityId}`
+    const shard = address.shardId.toString()
+    const runner = `${runnerAt.host}:${runnerAt.port}`
+    if (!stillHeld(runner, shard)) return fencing.store(entity, shard, -1, runner)
+    const dead = takeDead(runner, shard)
+    // (a take that fails leaves the generation dead, for the next to move on)
+    const token = yield* Effect.onError(fencing.take(shard, runner, dead), () => Effect.sync(() => { if (dead) markDead(runner, shard) }))
+    return token === undefined ? store : fencing.store(entity, shard, token, runner)
+  })
   // (an earlier version's list of collected calls, no longer read: ticket 16)
   if (store.remove && store.load(ENDED_CALLS) !== undefined) store.remove(ENDED_CALLS)
   // once the provider's scope ends it writes nothing more to the store (a new provider may be using it)
@@ -555,6 +571,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    */
   yield* sharding.registerEntity(CallEntity, Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
+    // (its writes fenced: a runner that lost this entity's shard writes nothing more of it, `Fenced`)
+    const store = yield* storeOf(address)
     const handle = address.entityId
     const headKey = `~call/${handle}`
     const openId = `open:${handle}`
@@ -832,6 +850,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    */
   yield* sharding.registerEntity(FnEntity, Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
+    // (its writes fenced: a runner that lost this entity's shard writes nothing more of it, `Fenced`)
+    const store = yield* storeOf(address)
     const entity = address.entityId
     const runId = `call:${entity}`
     const endKey = `~fnend/${entity}`
@@ -1032,6 +1052,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       const entity = entityOf(name)
       yield* sharding.registerEntity(entity, Effect.gen(function* () {
         const address = yield* Entity.CurrentAddress
+        // (its writes fenced: a runner that lost this entity's shard writes nothing more of it, `Fenced`)
+        const store = yield* storeOf(address)
         const id = { actor: name, key: address.entityId } as ActorId<string>
         const self = `${name}/${id.key}`
         let host: ActorHost | undefined
@@ -1654,19 +1676,30 @@ export interface RunnerOptions {
    *  minute. */
   readonly retention?: Duration.Input
 }
-/**
- * Sharding settings that notice a runner gone within seconds (the cluster's
- * defaults take a minute): shard locks refreshed each second and expiring
- * after five, runners checked every two seconds, due messages polled twice a
- * second.
- */
 /** Effect Cluster's sharding settings but the runner's addresses, which `runner` gives (refused even
  *  from a variable, decision 277). */
 export type ShardingSettings = Partial<Omit<ShardingConfig.ShardingConfig["Service"], "runnerAddress" | "runnerListenAddress">>
   & { readonly runnerAddress?: never; readonly runnerListenAddress?: never }
+/** How long a statement waits for another process's write lock (SQLite's `busy_timeout`). */
+const BUSY_TIMEOUT = 5000
+/**
+ * Sharding settings that notice a runner gone in about fifteen seconds (the cluster's defaults take a minute): shard
+ * locks refreshed each second and expiring after fifteen, runners checked every two seconds, due messages polled twice
+ * a second.
+ *
+ * A live runner keeps its shards while some refresh of its locks succeeds within the lease less `LEASE_MARGIN`, 12 s:
+ * a refresh is answered within half a second from what the last successful one confirmed (`leased`), and its
+ * statements wait for another process's write lock without blocking the event loop (`connectionOf`). Without those,
+ * Effect Cluster gave each refresh the refresh interval to finish and dropped every shard when one overran: with eight
+ * three-runner tests beside 24 busy loops and 8 disk hogs, refreshes took 0.9 s at the median, 7.2 s at the 90th
+ * percentile and 9.9 s at most (two statements each waiting the 5 s `BUSY_TIMEOUT`), so runners at a 1 s interval,
+ * and at 5 s, dropped their shards over and over. A runner that cannot refresh for 12 s fails over (spuriously, if it
+ * was only slow), and one stalled past the lease (a paused process) loses its shards; either way it is fenced
+ * (`Fenced`): the lease bounds how soon a runner gone is noticed, never what a stale one may write.
+ */
 export const shardingDefaults: ShardingSettings = {
   shardLockRefreshInterval: "1 second",
-  shardLockExpiration: "5 seconds",
+  shardLockExpiration: "15 seconds",
   refreshAssignmentsInterval: "1 second",
   runnerHealthCheckInterval: "2 seconds",
   entityMessagePollInterval: "500 millis",
@@ -1700,11 +1733,13 @@ const openFiles = new Map<string, OpenFile>()
  * made or found made by the other (then it is a read, which waits as any read does). (Runners started at once on a new
  * file failed so, "database is locked", at their start: Cluster's e2e.mjs.)
  */
+/** SQLite's SQLITE_BUSY (another process holds the write lock), as `node:sqlite` throws it. */
+const isBusy = (e: unknown): boolean => ((((e as { errcode?: number }).errcode ?? 0) & 0xff) === 5)
 const toWal = (db: import("node:sqlite").DatabaseSync): void => {
-  const until = Date.now() + 5000
+  const until = Date.now() + BUSY_TIMEOUT
   for (;;) {
     try { db.exec("pragma journal_mode = wal"); return } catch (e) {
-      if ((((e as { errcode?: number }).errcode ?? 0) & 0xff) !== 5 || Date.now() >= until) throw e
+      if (!isBusy(e) || Date.now() >= until) throw e
       // (a pause, as SQLite's own busy handler makes, and synchronous as it is: this open is synchronous)
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
     }
@@ -1716,7 +1751,7 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
   if (f === undefined) {
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
     const db = new DatabaseSync(path)
-    db.exec("pragma busy_timeout = 5000")
+    db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
     toWal(db)
     f = { key, db, users: 0, client: undefined, joined: undefined }
     openFiles.set(key, f)
@@ -1753,23 +1788,48 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync) => {
     return statement
   }
   type How = "rows" | "raw" | "values" | "rowsUnprepared" | "valuesUnprepared"
-  const run = (sql: string, params: ReadonlyArray<unknown>, how: How) => Effect.withFiber((fiber) => Effect.try({
-    try: (): any => {
-      const statement = how === "rowsUnprepared" || how === "valuesUnprepared" ? db.prepare(sql) : prepare(sql)
-      statement.setReadBigInts(Context.get(fiber.context, SqlClient.SafeIntegers))
-      const args = params as Array<import("node:sqlite").SQLInputValue>
-      if (how === "values" || how === "valuesUnprepared") {
-        statement.setReturnArrays(true)
-        try { return statement.all(...args) } finally { statement.setReturnArrays(false) }
+  const once = (sql: string, params: ReadonlyArray<unknown>, how: How, safe: boolean): any => {
+    const statement = how === "rowsUnprepared" || how === "valuesUnprepared" ? db.prepare(sql) : prepare(sql)
+    statement.setReadBigInts(safe)
+    const args = params as Array<import("node:sqlite").SQLInputValue>
+    if (how === "values" || how === "valuesUnprepared") {
+      statement.setReturnArrays(true)
+      try { return statement.all(...args) } finally { statement.setReturnArrays(false) }
+    }
+    if (how === "raw" && statement.columns().length === 0) {
+      const r = statement.run(...args)
+      return { changes: r.changes, lastInsertRowid: r.lastInsertRowid }
+    }
+    return statement.all(...args)
+  }
+  const failed = (cause: unknown) => new SqlError({ reason: classifySqliteError(withErrno(cause), { message: "Failed to execute statement", operation: "execute" }) })
+  /**
+   * A statement of the SQL client (Sharding's, the fencing's), outside a transaction: it waits for another process's
+   * write lock without blocking the event loop. It runs with no busy timeout, failing at once with SQLITE_BUSY while
+   * another process writes, and is made again after a pause, for up to `BUSY_TIMEOUT`. With the busy timeout
+   * (`node:sqlite` waits synchronously) a lock refresh that waited stopped the whole runner, and with it the timer
+   * Effect Cluster gives a refresh: on a busy file every overrun dropped all the runner's shards. Inside a transaction
+   * (begun with `BEGIN IMMEDIATE`, so holding the write lock) a statement waits for nothing and is made once, as
+   * before, and the `Store`'s synchronous writes keep the synchronous wait. Statements keep their order: each holds
+   * the SQL client's one permit while it waits (`makeSqliteAcquirers`' semaphore), and a transaction holds it from
+   * its `BEGIN` to its end, so nothing of the client's runs between a statement's tries or inside another's
+   * transaction (`test/sqlite-async-busy.ts`).
+   */
+  const run = (sql: string, params: ReadonlyArray<unknown>, how: How) => Effect.withFiber((fiber) => {
+    const safe = Context.get(fiber.context, SqlClient.SafeIntegers)
+    const until = performance.now() + BUSY_TIMEOUT
+    const go = (pause: number): Effect.Effect<any, SqlError> => Effect.suspend(() => {
+      if (db.isTransaction) {
+        try { return Effect.succeed(once(sql, params, how, safe)) } catch (cause) { return Effect.fail(failed(cause)) }
       }
-      if (how === "raw" && statement.columns().length === 0) {
-        const r = statement.run(...args)
-        return { changes: r.changes, lastInsertRowid: r.lastInsertRowid }
-      }
-      return statement.all(...args)
-    },
-    catch: (cause) => new SqlError({ reason: classifySqliteError(withErrno(cause), { message: "Failed to execute statement", operation: "execute" }) })
-  }))
+      db.exec("pragma busy_timeout = 0")
+      try { return Effect.succeed(once(sql, params, how, safe)) } catch (cause) {
+        if (isBusy(cause) && performance.now() < until) return Effect.andThen(realSleep(pause), go(Math.min(pause * 2, 50)))
+        return Effect.fail(failed(cause))
+      } finally { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
+    })
+    return go(2)
+  })
   const rows = (how: How) => (sql: string, params: ReadonlyArray<unknown>, transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined) =>
     transformRows ? Effect.map(run(sql, params, how), transformRows) : run(sql, params, how)
   return {
@@ -1805,7 +1865,8 @@ const clientOf = (f: OpenFile): SqlClient.SqlClient => {
   ;(client as { withTransaction: typeof within }).withTransaction = ((effect: Effect.Effect<unknown, unknown, unknown>) => Effect.onExit(within(effect), (exit) => Effect.sync(() => {
     const joined = f.joined
     if (!f.db.isTransaction) f.joined = undefined
-    if (Exit.isFailure(exit) && joined !== undefined) for (const write of joined) write()
+    // (a fenced write refused now is not made: the entity that made it is stopped where it was refused first)
+    if (Exit.isFailure(exit) && joined !== undefined) for (const write of joined) { try { write() } catch (e) { if (!(e instanceof Fenced)) throw e } }
   }))) as typeof within
   f.client = client
   return client
@@ -1818,21 +1879,318 @@ const clientOf = (f: OpenFile): SqlClient.SqlClient => {
  */
 export const sqliteClient = (path: string): Layer.Layer<SqlClient.SqlClient> => Layer.effect(SqlClient.SqlClient, Effect.map(openFile(path), clientOf))
 
+/** A `Store` write refused by fencing: the entity making it no longer holds its generation (another runner took it). */
+export class Fenced extends Error {
+  constructor(readonly entity: string, readonly id: string) {
+    super(`fenced: ${entity} wrote ${id} after another runner took it over (the write is refused, and the entity stopped here)`)
+    this.name = "Fenced"
+  }
+}
+/**
+ * Fencing (decision 428): one owner of an entity at a time, as on Cloudflare and Golem, even while a runner that lost
+ * the entity's shard still runs it. A runner that stalls past its lease (a blocked event loop, a paused process) keeps
+ * the entity in memory and resumes mid-turn; meanwhile another runner took the shard over and applied newer turns.
+ * Effect Cluster's shard lock is a lease with no fencing token, and its owner learns it lost the lease only at its next
+ * refresh, so the resumed runner's writes landed over the new owner's (the fencing test lost a turn so).
+ *
+ * Each shard has a generation and the runner that last took it (`shem_fence`, one row a shard: per entity, a row a
+ * call, it would grow for ever, and could not be collected while the entity might still write). An activation takes
+ * its shard's generation in one transaction that first reads the shard's lock and finds it held by this runner (else
+ * it takes none, -1, and every write it makes is refused): the same generation if this runner took the last, else the
+ * next, this runner now its taker. So the new owner's first activation on the shard, after it took the lock, moves the
+ * generation past every token the old owner holds, and the old owner's writes are refused from then on. One that
+ * lands before is ordered before the new owner's: nothing of the new owner's has read the shard's state yet. Every
+ * `Store` write an entity makes is a compare-and-set on its token: refused, it does not land, and `Fenced` is thrown
+ * (a defect), which ends the turn before it sends anything (what a turn sends is sent once its snapshot is saved) and
+ * has Effect Cluster restart the entity, dropping its memory; rebuilt, it finds the lock another's and writes nothing.
+ * A take that fails (the file busy past `BUSY_TIMEOUT`) fails the activation, which Effect Cluster makes again: an
+ * entity never runs unfenced on a file with shard locks. Effect Cluster's own write of the turn's reply is fenced by
+ * Effect Cluster: it confirms the shard lock in storage before saving a persisted reply, and a runner that lost it
+ * leaves the message for the owner (`entityManager`'s `abandonFenced`).
+ */
+/** A runner's shard leases as this process last confirmed them: each shard's confirmation (the start, on this
+ *  process's monotonic clock, of the last refresh or acquire that found it this runner's), and the lease (ms). */
+interface Leases {
+  readonly lease: number
+  readonly confirmed: Map<string, number>
+  /** The shards whose generation is dead here: lapsed, found another's, or released since this runner last took one
+   *  of their tokens. The next activation on one takes the next generation, even if this runner took the last. */
+  readonly dead: Set<string>
+}
+/** Each runner's leases in this process (by its address, `host:port`), kept by `leased`. */
+const runnerLeases = new Map<string, Leases>()
+/** How much earlier than its lease a confirmation is taken to lapse: the lock row's time is SQLite's
+ *  `CURRENT_TIMESTAMP`, whole seconds, so up to a second before the refresh began, and the expiry compares whole
+ *  seconds, up to a second early; a third second for the clocks. */
+const LEASE_MARGIN = 3000
+/** Whether `runner` still provably holds `shard`: a confirmation not yet lapsed. True where the runner keeps no
+ *  leases here (no `leased` storage: Effect's in-process test runner). */
+const stillHeld = (runner: string, shard: string): boolean => {
+  const l = runnerLeases.get(runner)
+  if (l === undefined) return true
+  const at = l.confirmed.get(shard)
+  return at !== undefined && performance.now() < at + l.lease - LEASE_MARGIN
+}
+/** Whether `runner`'s generation of `shard` is dead here (see `Leases.dead`), forgetting it: the take that asks moves
+ *  the generation on. */
+const takeDead = (runner: string, shard: string): boolean => runnerLeases.get(runner)?.dead.delete(shard) ?? false
+const markDead = (runner: string, shard: string): void => { runnerLeases.get(runner)?.dead.add(shard) }
+/** The test hook of the lease keeping (not API): `blockLocks()`, while true, holds back every write this process makes
+ *  to the runner storage (refresh, heartbeat, registration, health, acquire, release) until it is false, as a file so
+ *  busy that none completes does. */
+const leaseTesting = (): { blockLocks?: () => boolean } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
+/** A lock operation, held back while the test hook blocks lock operations (none, but in a test). */
+const unblocked = <A, E>(op: Effect.Effect<A, E>): Effect.Effect<A, E> => {
+  const wait: Effect.Effect<void> = Effect.suspend(() => leaseTesting()?.blockLocks?.() === true ? Effect.andThen(realSleep(100), wait) : Effect.void)
+  return leaseTesting()?.blockLocks === undefined ? op : Effect.andThen(wait, op)
+}
+
+/**
+ * Effect Cluster's runner storage (`SqlRunnerStorage`) with its lock operations answered in time.
+ *
+ * Effect Cluster gives a refresh of its shard locks, and the check that a shard is still held before a reply is saved,
+ * its refresh interval (at most a third of the lease) to finish; one that overruns marks lock storage unhealthy, which
+ * releases every shard the runner holds. On a file other processes keep busy a refresh (the runner's heartbeat, then
+ * its locks: two statements, each waiting for the write lock) took up to 9.9 s (eight three-runner tests beside busy
+ * loops and disk hogs), and runners at a 1 s interval dropped all their shards over and over; the runners of a test
+ * never came to share them.
+ *
+ * Here a refresh runs in the background, with no deadline, one at a time, and is waited for half the interval. Its
+ * answer is what this process has confirmed: each shard asked about whose last confirmation has not lapsed (its
+ * refresh's start, on the monotonic clock, plus the lease, less `LEASE_MARGIN`). While it has not, no other runner can
+ * have taken the lock (it takes only an expired one), so the answer is true however late the refresh comes. It can only
+ * leave shards out: a shard is in it only if a refresh or acquire found it this runner's, and one that found it gone
+ * removes it, as a release does when it begins. Once a shard's confirmation lapses with no refresh having come, it is
+ * answered gone, and Effect Cluster releases it and stops its entities; Shem's store refuses any write of it from then
+ * on (`stillHeld`, checked by the fenced store), so its fencing generation is dead here at once. A runner on a busy
+ * file thus keeps its shards for as long as some refresh succeeds within lease − margin, 12 s at the 15 s lease, and
+ * a runner that cannot refresh for that long fails over, spuriously if it was only slow, never unsafely (fencing).
+ *
+ * The other lock operations go the same way: `SqlRunnerStorage` gives each its own deadline of the interval, which
+ * counts the wait for the file's one connection. A runner handing 100 shards to a joining one released them one
+ * statement each, each given a second, on a busy file: they timed out faster than they ended, were made again, and none
+ * ended for 80 s (a livelock: eight three-runner tests beside busy loops and disk hogs), while the runner's refreshes
+ * queued behind them lapsed. So every lock operation here is a statement of this layer's own, made in the background,
+ * with no deadline, one at a time in the order asked (`serial`), and answered within a bound:
+ * - a release is forgotten here at once (its shard no longer refreshed, its writes refused) and its delete made with the
+ *   releases asked meanwhile, in one statement, even across acquires asked in between (splitting the batch at each one
+ *   made a delete, a commit, per acquire: on a busy file, with acquires each second, releases went one by one);
+ *   answered once made or after half the interval, and never failed: a delete that fails leaves a row no refresh
+ *   renews, expired within the lease;
+ * - an acquire takes no shard released since it was asked (its delete may come before it in order), and one released
+ *   while its transaction ran it releases again, after it, unless a later acquire asked for it; it is answered with
+ *   what it took if it ends within half the interval, else with nothing; what it took later is answered by the next
+ *   acquire (Effect Cluster releases what it no longer wants), but for a shard released since;
+ * - a refresh of no shards (the liveness probe, and the heartbeat of a runner holding none) succeeds if a heartbeat of
+ *   this runner began within lease − margin and ended, else fails, as one storage did not answer.
+ */
+const leased = (runner: string, lease: number, interval: number): Layer.Layer<RunnerStorage.RunnerStorage, never, RunnerStorage.RunnerStorage | SqlClient.SqlClient> =>
+  Layer.effect(RunnerStorage.RunnerStorage, Effect.gen(function* () {
+    const inner = yield* RunnerStorage.RunnerStorage
+    const sql = yield* SqlClient.SqlClient
+    const scope = yield* Effect.scope
+    const leases: Leases = { lease, confirmed: new Map(), dead: new Set() }
+    runnerLeases.set(runner, leases)
+    yield* Effect.addFinalizer(() => Effect.sync(() => { if (runnerLeases.get(runner) === leases) runnerLeases.delete(runner) }))
+    // (what a refresh or acquire begun at `start` found of the shards it asked about: a later finding wins)
+    const updated = new Map<string, number>()
+    const found = (start: number, asked: ReadonlyArray<string>, held: ReadonlyArray<string>) => {
+      const mine = new Set(held)
+      for (const s of asked) {
+        if ((updated.get(s) ?? -Infinity) > start) continue
+        updated.set(s, start)
+        if (mine.has(s)) leases.confirmed.set(s, start); else { if (leases.confirmed.delete(s)) leases.dead.add(s) }
+      }
+    }
+    let lapsedSaid = false
+    // (the lock operations, one at a time in the order asked: each takes the permit when asked, as it is forked)
+    const serial = Semaphore.makeUnsafe(1)
+    let order = 0
+    const background = <A, E>(op: Effect.Effect<A, E>) => Effect.suspend(() => { order++; return Effect.forkIn(serial.withPermits(1)(unblocked(op)), scope, { startImmediately: true }) })
+    /** One operation of a kind at a time: `start` forks one unless one runs, and answers the one running (or just
+     *  ended: on a free file a statement ends as it is forked, so what runs is marked before the fork, cleared by it). */
+    const single = <A, E>() => {
+      let mark: object | undefined
+      let current: Fiber.Fiber<A, E> | undefined
+      return {
+        running: () => mark !== undefined,
+        start: (op: Effect.Effect<A, E>) => Effect.suspend(() => {
+          if (mark !== undefined && current !== undefined) return Effect.succeed(current)
+          const m = {}
+          mark = m
+          return Effect.tap(background(Effect.ensuring(op, Effect.sync(() => { if (mark === m) { mark = undefined; current = undefined } }))),
+            (f) => Effect.sync(() => { if (mark === m) current = f }))
+        })
+      }
+    }
+    const refreshes = single<void, never>()
+    const quoted = (shards: Iterable<string>) => [...shards].map((s) => `'${s.replace(/'/g, "''")}'`).join(",")
+    const persistence = (cause: unknown) => new ClusterError.PersistenceError({ cause })
+    // (the start of the last heartbeat of this runner that ended: what the liveness probe answers from)
+    let beat = -Infinity
+    const heartbeats = single<void, never>()
+    const heartbeat = (start: number) => Effect.suspend(() => {
+      return Effect.tap(sql.unsafe("update cluster_runners set last_heartbeat = CURRENT_TIMESTAMP where address = ?", [runner]), () => Effect.sync(() => { beat = Math.max(beat, start) }))
+    })
+    // (releases asked and not yet made: made together, in one statement)
+    let releases: { readonly shards: Set<string>; readonly done: Deferred.Deferred<void> } | undefined
+    const releasing = (batch: NonNullable<typeof releases>) => Effect.suspend(() => {
+      if (releases === batch) releases = undefined
+      return sql.unsafe(`delete from cluster_locks where address = ? and shard_id in (${quoted(batch.shards)})`, [runner])
+    }).pipe(Effect.tapCause((cause) => Effect.sync(() => console.error(`releasing ${batch.shards.size} shard(s) of ${runner} failed (their locks lapse within the lease): ${Cause.pretty(cause).split("\n")[0]}`))),
+      Effect.ignore, Effect.ensuring(Deferred.done(batch.done, Exit.void)))
+    // (shards' deletes, joined to the batch pending or made in a new one: forked now, so after whatever runs)
+    const releaseLater = (shards: ReadonlyArray<string>): Effect.Effect<Deferred.Deferred<void>> => Effect.gen(function* () {
+      let batch = releases
+      if (batch === undefined) {
+        batch = { shards: new Set(shards), done: Deferred.makeUnsafe<void>() }
+        releases = batch
+        yield* background(releasing(batch))
+      } else for (const s of shards) batch.shards.add(s)
+      return batch.done
+    })
+    // (an acquire running, and what acquires that ended after their answer took, for the next to answer)
+    const acquires = single<void, never>()
+    const late = new Set<string>()
+    // (when each shard was last released, and last asked of an acquire: by call time)
+    const releasedAt = new Map<string, number>()
+    const askedAt = new Map<string, number>()
+    // (`start`: when it was asked, before it waited its turn: a release asked after wins over it, and its confirmation
+    // is the older, the safer)
+    const acquiringOf = (asked: ReadonlyArray<string>, start: number): Effect.Effect<ReadonlyArray<string>, unknown> => Effect.suspend(() => {
+      const seconds = Math.ceil(lease / 1000)
+      // (a shard released since it was asked is not taken: a release joins whatever batch is pending, which may run
+      // before this acquire; one released while its transaction runs is released again after it, below)
+      const releasedSince = (s: string) => (releasedAt.get(s) ?? -Infinity) > start
+      // (as SqlRunnerStorage takes locks on SQLite: each asked shard whose lock is this runner's, free, or expired)
+      return sql.withTransaction(Effect.suspend(() => {
+        const taking = asked.filter((s) => !releasedSince(s))
+        if (taking.length === 0) return Effect.succeed([] as ReadonlyArray<{ readonly shard_id: string }>)
+        const values = taking.map((s) => `(${quoted([s])}, ${quoted([runner])}, CURRENT_TIMESTAMP)`).join(",")
+        return Effect.andThen(
+          sql.unsafe(`with source(shard_id, address, acquired_at) as (values ${values}) insert into cluster_locks (shard_id, address, acquired_at) select source.shard_id, source.address, source.acquired_at from source where not exists (select 1 from cluster_locks where shard_id = source.shard_id and address != ? and (strftime('%s', CURRENT_TIMESTAMP) - strftime('%s', acquired_at)) <= ${seconds}) on conflict(shard_id) do update set address = ?, acquired_at = CURRENT_TIMESTAMP`, [runner, runner]),
+          sql.unsafe<{ readonly shard_id: string }>(`select shard_id from cluster_locks where address = ? and acquired_at >= datetime(CURRENT_TIMESTAMP, '-${seconds} seconds') and shard_id in (${quoted(taking)})`, [runner]))
+      })).pipe(Effect.flatMap((rows) => {
+        const took = rows.map((r) => r.shard_id)
+        found(start, asked, took)
+        // (taken, but released while the transaction ran: released again, in a batch made after this acquire; not one a
+        // later acquire asked for since, which takes it anyway)
+        const again = took.filter((s) => releasedSince(s) && (askedAt.get(s) ?? start) <= start)
+        return Effect.as(again.length === 0 ? Effect.void : Effect.asVoid(releaseLater(again)),
+          // (what it took and still holds: not a shard released since it was asked, found no longer this runner's)
+          took.filter((s) => leases.confirmed.get(s) === start))
+      }))
+    })
+    // (a refresh as `SqlRunnerStorage` makes one on SQLite, the runner's heartbeat and then its locks, but with no
+    // deadline: it ends when the file lets it, and what it finds is kept)
+    const refreshing = (asked: ReadonlyArray<string>, start: number): Effect.Effect<void> => Effect.suspend(() => {
+      // (only what this runner still holds here: a shard released is renewed no more, whatever became of its delete)
+      const held = asked.filter((s) => leases.confirmed.has(s))
+      // (the heartbeat and the locks in one transaction: one commit, the costly part on a slow disk; what it found kept
+      // once committed)
+      return sql.withTransaction(Effect.gen(function* () {
+        yield* sql.unsafe("update cluster_runners set last_heartbeat = CURRENT_TIMESTAMP where address = ?", [runner])
+        return held.length === 0 ? [] : yield* sql.unsafe<{ readonly shard_id: string }>(`update cluster_locks set acquired_at = CURRENT_TIMESTAMP where address = ? and shard_id in (${quoted(held)}) returning shard_id`, [runner])
+      })).pipe(Effect.tap((rows) => Effect.sync(() => { beat = Math.max(beat, start); found(start, held, rows.map((r) => r.shard_id)) })), Effect.ignore)
+    })
+    return RunnerStorage.RunnerStorage.of({
+      ...inner,
+      // (registering writes the runner's heartbeat, as a refresh does: held back with the lock operations, so a runner
+      // whose storage stopped answering ages out of the runners the others share the shards among)
+      register: (r, healthy) => unblocked(inner.register(r, healthy)),
+      unregister: (address) => unblocked(inner.unregister(address)),
+      setRunnerHealth: (address, healthy) => unblocked(inner.setRunnerHealth(address, healthy)),
+      acquire: (_address, shardIds) => Effect.gen(function* () {
+        const asked = [...shardIds].map(String)
+        const now = performance.now()
+        for (const s of asked) askedAt.set(s, now)
+        if (acquires.running() || asked.length > 0) {
+          const fiber = yield* acquires.start(acquiringOf(asked, now).pipe(
+            Effect.tap((took) => Effect.sync(() => { for (const s of took) late.add(s) })), Effect.ignore))
+          yield* Effect.timeoutOption(Fiber.await(fiber), interval / 2)
+        }
+        // (what acquires took and no answer has given yet: kept by this runner still)
+        const took = [...late].filter((s) => stillHeld(runner, s)).map((s) => { const i = s.lastIndexOf(":"); return ShardId.make(s.slice(0, i), Number(s.slice(i + 1))) })
+        late.clear()
+        return took
+      }),
+      refresh: (address, shardIds) => {
+        const asked = [...shardIds]
+        // (the liveness probe Effect Cluster sends while lock storage is unhealthy: answered by storage itself)
+        // (the liveness probe, and the heartbeat of a runner holding no shard: a lock operation like any other)
+        if (asked.length === 0) return Effect.gen(function* () {
+          const fiber = yield* heartbeats.start(Effect.ignore(heartbeat(performance.now())))
+          yield* Effect.timeoutOption(Fiber.await(fiber), interval / 2)
+          if (performance.now() >= beat + lease - LEASE_MARGIN) return yield* Effect.fail(persistence(new Error(`no heartbeat of ${runner} ended within ${lease - LEASE_MARGIN} ms`)))
+          return []
+        })
+        const names = asked.map(String)
+        return Effect.gen(function* () {
+          const fiber = yield* refreshes.start(refreshing(names, performance.now()))
+          yield* Effect.timeoutOption(Fiber.await(fiber), interval / 2)
+          const lapsed = names.filter((s) => leases.confirmed.has(s) && !stillHeld(runner, s))
+          for (const s of lapsed) leases.dead.add(s)
+          if (lapsed.length > 0 && !lapsedSaid) { lapsedSaid = true; console.error(`lease lapsed at ${new Date().toISOString()}: ${runner} confirmed none of ${lapsed.length} shard(s) within ${lease - LEASE_MARGIN} ms of its last refresh; they are released, and their writes refused`) }
+          if (lapsed.length === 0) lapsedSaid = false
+          return asked.filter((s) => stillHeld(runner, String(s)))
+        })
+      },
+      release: (_address, shardId) => Effect.gen(function* () {
+        const s = String(shardId)
+        const now = performance.now()
+        leases.confirmed.delete(s); leases.dead.add(s); updated.set(s, now); releasedAt.set(s, now); late.delete(s)
+        // (joined to the batch pending, even one made before an acquire still to run: that acquire takes no shard
+        // released since it was asked, and releases again one released while it ran, so none is left held unrenewed)
+        const done = yield* releaseLater([s])
+        yield* Effect.timeoutOption(Deferred.await(done), interval / 2)
+      }),
+      releaseAll: (_address) => Effect.gen(function* () {
+        const now = performance.now()
+        for (const s of leases.confirmed.keys()) { updated.set(s, now); releasedAt.set(s, now); leases.dead.add(s) }
+        leases.confirmed.clear(); late.clear()
+        const fiber = yield* background(sql.unsafe("delete from cluster_locks where address = ?", [runner]).pipe(
+          Effect.tapCause((cause) => Effect.sync(() => console.error(`releasing every shard of ${runner} failed (their locks lapse within the lease): ${Cause.pretty(cause).split("\n")[0]}`))), Effect.ignore))
+        yield* Effect.timeoutOption(Fiber.await(fiber), interval)
+      })
+    })
+  }))
+
+/** The tests' handle on the lease keeping (not API): `leased(runner, lease, interval)`, over a `SqlRunnerStorage` and
+ *  the file's SQL client (`test/lock-ops.ts`). */
+export const leasedForTesting = leased
+
+const FENCE = Symbol.for("shem/cluster/fence")
+interface Fencing {
+  /** The generation of `shard`, if this runner (`runner`, as Effect Cluster's lock rows name it) holds its lock now
+   *  (moved on if another runner took the last); -1 if another does (every write then refused); undefined where there
+   *  are no shard locks (no SQL runner on the file). */
+  readonly take: (shard: string, runner: string, dead: boolean) => Effect.Effect<number | undefined>
+  /** The store as `entity`, on `shard`, holding `token` writes it: each write a compare-and-set on the shard's
+   *  generation. */
+  readonly store: (entity: string, shard: string, token: number, runner: string) => ShemProvider.Store["Service"]
+}
+
 /**
  * A `Store` in a SQLite file several processes share (Node's `node:sqlite`, in WAL mode, waiting up to five seconds
- * for another process's writer), on the file's one connection in this process (see `sqliteClient`).
+ * for another process's writer), on the file's one connection in this process (see `sqliteClient`), and fenced on a
+ * runner (see `Fenced`).
  */
 export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => Layer.effect(ShemProvider.Store, Effect.map(openFile(path), (f) => {
   const db = f.db
   db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null)")
   db.exec("create table if not exists shem_runtime (k text primary key, v text not null)")
+  db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)")
   const put = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do update set snapshot = excluded.snapshot")
   const get = db.prepare("select snapshot from shem_actors where id = ?")
   const all = db.prepare("select id from shem_actors")
   const del = db.prepare("delete from shem_actors where id = ?")
   const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
   const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
-  return {
+  // (a fenced write: one statement, so the generation it compares is the one it writes under)
+  const putFenced = db.prepare("insert into shem_actors (id, snapshot) select ?, ? where (select gen from shem_fence where shard = ?) = ? on conflict(id) do update set snapshot = excluded.snapshot")
+  const delFenced = db.prepare("delete from shem_actors where id = ? and (select gen from shem_fence where shard = ?) = ?")
+  const genOf = db.prepare("select gen from shem_fence where shard = ?")
+  const base: ShemProvider.Store["Service"] = {
     save: (id: string, snap: string) => written(f, () => { put.run(id, snap) }),
     remove: (id: string) => written(f, () => { del.run(id) }),
     load: (id: string) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
@@ -1840,6 +2198,39 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
     saveClients: (json: string) => written(f, () => { putClients.run(json) }),
     loadClients: () => (getClients.get() as { v?: string } | undefined)?.v
   }
+  const refused = (entity: string, id: string): never => {
+    const e = new Fenced(entity, id)
+    console.error(e.message)
+    throw e
+  }
+  const fencing: Fencing = {
+    take: (shard, runner, dead) => {
+      const client = f.client
+      if (client === undefined) return Effect.succeed(undefined)
+      return Effect.orDie(client.withTransaction(Effect.gen(function* () {
+        const locks = yield* client.unsafe("select 1 from sqlite_master where type = 'table' and name = 'cluster_locks'")
+        if (locks.length === 0) return undefined
+        const lock = yield* client.unsafe<{ readonly address: string }>("select address from cluster_locks where shard_id = ?", [shard])
+        if (lock[0]?.address !== runner) return -1
+        // (in an upsert's `set`, a bare column is the row's value before it: the generation moves on if another took it)
+        // (and moves on if this runner's generation of it is dead here: lapsed, lost or released since)
+        const next = yield* client.unsafe<{ readonly gen: number | bigint }>("insert into shem_fence (shard, taker, gen) values (?, ?, 1) on conflict(shard) do update set gen = case when taker = excluded.taker and ? = 0 then gen else gen + 1 end, taker = excluded.taker returning gen", [shard, runner, dead ? 1 : 0])
+        return Number(next[0]!.gen)
+      })))
+    },
+    // (a write is refused, before it is tried, once this runner's lease of the shard has lapsed here: `stillHeld`)
+    store: (entity, shard, token, runner) => ({
+      ...base,
+      save: (id: string, snap: string) => written(f, () => { if (!stillHeld(runner, shard) || putFenced.run(id, snap, shard, token).changes === 0) refused(entity, id) }),
+      remove: (id: string) => written(f, () => {
+        if (!stillHeld(runner, shard)) refused(entity, id)
+        if (delFenced.run(id, shard, token).changes > 0) return
+        const now = (genOf.get(shard) as { gen?: number | bigint } | undefined)?.gen
+        if (now === undefined || Number(now) !== token) refused(entity, id)
+      })
+    })
+  }
+  return Object.assign(base, { [FENCE]: fencing })
 }))
 
 /**
@@ -1909,10 +2300,20 @@ export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | 
   const retention = retentionOf("runner", options.retention)
   const address = RunnerAddress.make(options.runner.host ?? "localhost", options.runner.port)
   const listen = options.runner.listenHost != null ? Option.some(RunnerAddress.make(options.runner.listenHost, options.runner.port)) : Option.none()
-  const cluster = NodeClusterSocket.layer({
-    storage: "sql",
-    shardingConfig: { ...shardingDefaults, ...options.sharding, runnerAddress: Option.some(address), runnerListenAddress: listen }
-  }).pipe(Layer.provide(sqliteClient(options.sqlite)))
+  const shardingConfig = { ...shardingDefaults, ...options.sharding, runnerAddress: Option.some(address), runnerListenAddress: listen }
+  // (the storage `storage: "sql"` makes, with the runner's lock refreshes answered in time: `leased`)
+  const lease = Duration.toMillis(Duration.fromInputUnsafe(shardingConfig.shardLockExpiration ?? "15 seconds"))
+  const interval = Math.min(Duration.toMillis(Duration.fromInputUnsafe(shardingConfig.shardLockRefreshInterval ?? "1 second")), lease / 3)
+  // (a runner keeps a shard for the lease less `LEASE_MARGIN` since its last refresh began: a shorter lease keeps none)
+  if (lease <= LEASE_MARGIN + interval) throw new Error(`runner: sharding.shardLockExpiration of ${lease} ms is too short: a runner keeps a shard for the lease less ${LEASE_MARGIN} ms since its last lock refresh began, so the lease must exceed ${LEASE_MARGIN} ms and the refresh interval (${interval} ms) together`)
+  const storage = Layer.merge(
+    SqlMessageStorage.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+    leased(`${address.host}:${address.port}`, lease, interval).pipe(Layer.provide(Layer.orDie(SqlRunnerStorage.layer)))
+  ).pipe(Layer.provide(Layer.orDie(ShardingConfig.layerFromEnv(shardingConfig))))
+  const cluster = NodeClusterSocket.layer({ storage: "byo", shardingConfig }).pipe(
+    Layer.provideMerge(storage),
+    Layer.provide(sqliteClient(options.sqlite))
+  )
   return Layer.mergeAll(cluster, sqliteStore(options.sqlite), collector(options.sqlite, retention)) as never
 }
 

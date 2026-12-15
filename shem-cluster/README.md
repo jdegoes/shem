@@ -129,12 +129,73 @@ delivers it to the runner that holds the actor's shard.
   switch is made again, for up to 5 s, rather than failing "database is
   locked" (runners started at once on a new file).
   `shardingDefaults`
-  makes the cluster notice a runner gone within seconds; pass `sharding`
+  makes the cluster notice a runner gone in about fifteen seconds (its
+  shard locks expire after 15 s, refreshed each second). Pass `sharding`
   to change any setting but the runner's addresses, which `runner` gives.
   The message storage keeps a message once processed (its id is how one
   sent again is dropped); each runner deletes those processed more than
   `retention` ago (default `"1 hour"`, any `Duration.Input`), with their
   replies, and never one not yet processed.
+- Lock refreshes on a busy file. Effect Cluster gives a refresh of the
+  runner's shard locks, and the check that a shard is still held before
+  a reply is saved, the refresh interval (1 s) to finish, and one that
+  overruns drops every shard the runner holds. A refresh is two
+  statements, each waiting for another process's write lock: with eight
+  three-runner tests beside busy loops and disk hogs, refreshes took
+  0.9 s at the median, 7.2 s at the 90th percentile and 9.9 s at most,
+  and runners dropped their shards over and over. So the SQL client's
+  statements wait for the lock without blocking the event loop (with no
+  busy timeout, tried again after a pause, for up to 5 s, outside a
+  transaction; the `Store`'s synchronous writes keep the synchronous
+  wait), and the runner's storage answers a refresh within half a
+  second from what its last successful refresh confirmed, while that
+  provably holds: from the refresh's start on the monotonic clock, the
+  lease less 3 s (whole-second timestamps). The answer can only leave
+  shards out, never add one. A runner keeps its shards while some
+  refresh succeeds within 12 s; one that cannot refresh for that long
+  lets them go (a failover, spurious if it was only slow), and its
+  store refuses their writes from then on. Its generation of each is
+  then dead: once its storage answers again and it takes a shard back,
+  the generation moves on, even though it took the last. Its heartbeat
+  and registration are writes like its refreshes, so while its storage
+  stays stalled it ages out of the runners (a lease after its last
+  heartbeat), and the others take its shards over, though it still
+  answers their health checks. The other lock operations go the same
+  way, each a statement of the provider's own, made in the background
+  with no deadline, one at a time in the order asked: Effect Cluster
+  gave each release its own second, counting the wait for the file's
+  connection, and a runner handing 150 shards to a joining one on a busy
+  file retried them for 80 s with none ending, while its refreshes
+  queued behind them lapsed. A release is forgotten at once (no longer
+  renewed, its writes refused), made with the releases asked meanwhile
+  in one statement, even across acquires asked in between (split at
+  each, they went one commit per acquire), and answered once made or
+  after half a second; a delete that fails leaves a row nothing renews,
+  free within the lease. An acquire takes no shard released since it
+  was asked, releases again one released while it ran, and is answered
+  with what it took within half a second, or by the next acquire if
+  later, but never with a shard released after it was asked. The
+  liveness probe succeeds while a heartbeat ended within the lease less
+  3 s. A lease no longer than 3 s and the interval together is refused.
+- Fencing: one owner of an entity at a time. A runner that stalls past
+  its lease (a blocked event loop, a paused process) while another runner
+  takes its shards over still holds their entities in memory, and Effect
+  Cluster's shard lock has no fencing token: it resumed mid-turn and saved
+  over the new owner's turns (`test/fencing.ts` lost a turn so). Each
+  shard has a generation and the runner that last took it (`shem_fence`,
+  one row a shard). An entity's activation takes the shard's generation
+  in one transaction that first finds the shard's lock this runner's
+  (moving it on if another runner took the last, or this runner's
+  generation lapsed or was released since), and every write it
+  makes to Shem's store is a compare-and-set on that generation; a take
+  that fails fails the activation, never running it unfenced. A stale
+  runner's write is refused and throws `Fenced`, which ends its turn
+  before it sends anything (a turn's sends go once its snapshot is
+  saved) and has Effect Cluster restart the entity, dropping its
+  memory; rebuilt, it finds the lock another's and writes nothing.
+  Effect Cluster fences the turn's reply itself: it confirms the shard's
+  lock in storage before saving a persisted reply, and a runner that
+  lost it leaves the message to the owner.
 - `provider`: the `ShemProvider`, needing `Sharding`, the cluster's
   `MessageStorage` (it asks whether a call's `Run`, or a record's
   `Open`, still waits for its reply) and a `Store`. The store needs no
@@ -259,9 +320,82 @@ long a poll waits for news, through the provider's internal test hook
 (`testing`, under `Symbol.for("shem/internal/system")`, not API):
 `test/audit4-killed.ts` sets a 3 s hold, and `test/audit4.ts` a 2 s
 one for its caller whose `Done` never arrives. A call in those
-three-runner checks that has not ended within 45 s prints its state
-(`test/ticket27-diagnose.ts`: its messages and replies, run marks, the
-shard's holder, the runners' logs).
+three-runner checks that has not ended within its deadline prints its
+state (`test/ticket27-diagnose.ts`: its messages and replies, run
+marks, the shard's holder, the runners' logs).
+
+Those checks (ticket 27, its end, 28, 30, 31 and audit 4's end kill)
+print two results each. Safety, over everything heard, is checked
+whatever the run did, even when a gate is missed or the run is cut
+off: every answer one run's elements, each once, in order, and a
+result only that run's. Liveness (a first element, every call's end,
+the shards shared, runs settled) is gated by bounds derived from the
+run's own storage (`test/gates.ts`). A child process makes one write
+transaction on the test's file every 200 ms, at `synchronous = FULL`
+as the runners do; its latency is the wait for the write lock plus
+the commit's fsync. Each gate is
+
+```text
+gate = base + k × min(W, W_MAX)
+```
+
+where `base` is the bound on a free machine (10 s to every call's
+first element, 55 s to a call's end: its run, the 15 s lease and a run
+again take about 25 s; 90 s to the shards shared; 30 s to settle),
+`W` is the worst probe latency so far in the run (one in flight counts
+for its time so far), and `k` is how many commits the step waits on
+one after another: 5 to a first element, 14 to a call's end through a
+runner's death, 6 to the shards shared, 4 to settle, 24 for the whole
+run. On a free machine W is a few milliseconds. `W_MAX` is the
+slowest storage accepted, the 15 s lease (a commit slower than that
+loses a runner's shards whatever the code does), so each gate has a
+ceiling, `base + k × W_MAX`, past which it fails as a hang: a storage
+or probe that stops altogether does not stretch the gates for ever.
+`test/gates-hang.ts` freezes the file (another process keeps its write
+lock) and checks that a gated step and a gated wait both fail at their
+16 s ceiling; with no cap they never did. The checks start their calls once
+every shard is held by its assigned runner, read from the file's lock
+rows (`test/shards.ts`), not after a fixed wait: under
+load the child runners had not started within 6 s, and every call ran
+on the test's own runner.
+Those checks start their calls once every shard is held by the runner
+Effect Cluster's assignment gives it (its hash ring of the runners), so
+no shard moves before the kill. `test/shard-move.ts` moves shards
+mid-call on purpose: a third runner joins while 32 streaming calls run
+(ticket 27's application, its runs slowed to 15 s), and each call is
+still heard as one run, each element once, then its end, or as
+interruption (the actor's call whose shard moved, its run stopped with
+it), never two runs spliced.
+`test/fencing.ts` (with `test/fencing-app.ts` and
+`test/fencing-runner.ts`) forces split brain: a child runner stalls its
+event loop 20 s in a ledger's turn, past a 6 s lease, while the test's
+runner takes the ledger's shard, applies the turn again and a later one.
+Before fencing the stalled runner's save landed over the newer one (the
+ledger lost `b1`); now it is refused (`fenced: ...` in its log) and the
+ledger holds each tag once. `test/lease-lapse.ts` holds back every
+storage write of a child runner (refresh, heartbeat, registration,
+acquire, release), on the default leases, while a ledger on its shard
+is sent a stamp every 250 ms, and never kills it: the runner keeps its
+shards for 9 s at least, says its lease lapsed 10 to 14 s after the
+block, and no stamp it applied after the lapse is in the ledger, each
+sent once. In LL1 its writes go through again 2 s after the lapse and
+the ledger's shard is held again within 5 s, under a new generation;
+in LL2 they never do, and the other runner holds the shard within 25 s
+of the block. `test/lock-ops.ts` checks the lock operations on a file
+another process holds: a late acquire answered by the next, the fencing
+generation moved on after it as after one in time (LO1); a shard
+released while its acquire is in flight ends released (LO2); a release
+whose delete fails frees the shard within the lease (LO3); the probe
+(LO4); on a free file, each operation made again each time (LO5); and
+five releases asked around an acquire in flight made in one delete, two
+before they were joined across it (LO6).
+`test/release-flood.ts` has a runner holding all 300 shards hand half
+to a joining runner while each of its releases costs 1.5 s more: held
+as assigned in about 5 s, below the 12 s bound, its releases in 2 or 3
+commits; made one by one, they missed it. `test/sqlite-one-writer.ts`'s
+SQ6 holds the file's write lock from another process for 1.5 s: the SQL
+client's statements wait without stopping the event loop, in the order
+made, a transaction's together.
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over
@@ -416,7 +550,7 @@ once.
   calls take a new lease. Actors' records stay, and so do a submitted call's records,
   which back its receipt (as on memory and SQLite), and the old run
   sequence's one key (`~fnruns`), if an earlier version made it.
-- A killed runner's actors resume once its shard locks expire (five
+- A killed runner's actors resume once its shard locks expire (fifteen
   seconds with `shardingDefaults`).
 - After a runner ends, its timers come from the cluster's poll for due
   messages (every 500 ms with `shardingDefaults`), which does not order

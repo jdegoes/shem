@@ -8,8 +8,11 @@
  * failed, the entity restarted, its caller never heard). Each check forces the contention: a transaction suspended
  * mid-way while another writer of this process writes. And runners started at once on a new file: one switching it to
  * WAL holds its write lock, and another's switch, which SQLite does not let wait out the busy timeout, failed "database
- * is locked" at once (Cluster's e2e.mjs, under the parallel runner); SQ5 holds that lock from another process. Prints `ok - <name>` or `not ok - <name>`; any failure exits
- * non-zero.
+ * is locked" at once (Cluster's e2e.mjs, under the parallel runner); SQ5 holds that lock from another process. And
+ * the SQL client's statements wait for another process's lock asynchronously (SQ6): a lock refresh that waited
+ * synchronously stopped the runner, timers and all, and on a busy file every refresh that overran dropped the runner's
+ * shards; their order is kept, a transaction's statements together. Prints `ok - <name>` or `not ok - <name>`; any
+ * failure exits non-zero.
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
@@ -120,10 +123,52 @@ const sq5 = check("SQ5 a new file whose write lock another process holds (as a r
   assert.equal(seen(file, "sq5"), "v")
 })))
 
+/** Another process holding `file`'s write lock for `ms` (with a row of its own, `other`), ended before the check's
+ *  folder goes; once it says it holds the lock. */
+const holder = (file: string, ms: number) => Effect.gen(function* () {
+  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 5000")
+    db.exec("begin immediate"); db.exec("insert into t (tag) values ('other')"); console.log("held")
+    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${ms})`], { stdio: ["ignore", "pipe", "inherit"] })),
+  (p) => Effect.callback<void>((resume) => {
+    if (p.exitCode !== null || p.signalCode !== null) return resume(Effect.void)
+    p.once("exit", () => resume(Effect.void)); p.kill("SIGKILL")
+  }))
+  yield* Effect.callback<void>((resume) => { other.stdout!.once("data", () => resume(Effect.void)) })
+})
+
+const sq6 = check("SQ6 the SQL client waits for another process's write lock without blocking the event loop, its statements in the order made and a transaction's together", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sq6.db")
+  const { sql, store } = yield* storage(file, yield* Effect.scope)
+  yield* sql`create table t (id integer primary key, tag text)`
+  yield* holder(file, 1500)
+  // (the event loop's ticks while the lock is held: none while a statement waits synchronously, as it did)
+  let ticks = 0
+  const timer = setInterval(() => { ticks++ }, 20)
+  const t = Date.now()
+  // a transaction (yielding mid-way), then two statements made after it began, then a Store write meanwhile
+  const tx = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(sql`insert into t (tag) values ('a1')`, Effect.andThen(Effect.yieldNow, sql`insert into t (tag) values ('a2')`))))
+  yield* Effect.yieldNow
+  const after = yield* Effect.forkChild(Effect.andThen(sql`insert into t (tag) values ('b1')`, sql`insert into t (tag) values ('b2')`))
+  yield* Fiber.join(tx)
+  yield* Fiber.join(after)
+  clearInterval(timer)
+  const waited = Date.now() - t
+  assert.ok(waited >= 1000, `the statements did not wait for the other process's lock (${waited} ms)`)
+  // (a tick every 20 ms: half of those due, at least, while the statements waited; a synchronous wait runs none)
+  assert.ok(ticks >= waited / 20 / 2, `the event loop ran ${ticks} ticks of 20 ms in the ${waited} ms the statements waited`)
+  assert.deepEqual((yield* sql<{ tag: string }>`select tag from t order by id`).map((r) => r.tag), ["other", "a1", "a2", "b1", "b2"])
+  store.save("sq6", "v")
+  assert.equal(seen(file, "sq6"), "v")
+  console.log(`# SQ6 waited ${waited} ms; the event loop ran ${ticks} of ${Math.floor(waited / 20)} ticks meanwhile`)
+})))
+
 Effect.runPromise(Effect.gen(function* () {
   yield* sq1
   yield* sq2
   yield* sq3
   yield* sq4
   yield* sq5
+  yield* sq6
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

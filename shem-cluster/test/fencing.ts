@@ -1,0 +1,124 @@
+/**
+ * Fencing: a runner that stalls past its lease, while another runner takes its shard over, lands no write after the
+ * takeover, and no effect of it shows twice or out of place (decision 391: one owner at a time, as on Cloudflare and
+ * Golem).
+ *
+ * Two runners on one SQLite file, with short leases (`fencing-app.ts`): this process (p) and a child (c,
+ * `fencing-runner.ts`) whose first `slow` turn blocks its event loop for 20 s, as SQLite's synchronous wait for another
+ * process's write lock blocked runners on a loaded disk. A ledger held by c is sent `a0` (applied by c), then `slow`
+ * (c stalls in that turn, before saving it); c's leases lapse and p takes its shards over, applying `slow` again
+ * (redelivered: c never answered it) and then `b1`. Then c resumes, in the middle of its `slow` turn, still holding the
+ * ledger in memory as it was before `b1`. Without fencing c saved that turn over p's, and `b1` was lost: the ledger
+ * read `a0,s`. With it, c's save is refused (the ledger's generation moved on when p took it), c stops the ledger
+ * instead, and the ledger reads `a0`, `s` and `b1`, each once.
+ *
+ * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
+ */
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { openSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { fileURLToPath } from "node:url"
+import { Context, Effect, Exit, Fiber, Layer, Scope } from "effect"
+import { Sharding } from "effect/cluster"
+import { Actor } from "shem"
+import * as ShemCluster from "../src/shem-cluster.js"
+import { Ledger, ledger, sharding } from "./fencing-app.js"
+import { portBlock } from "./ports.js"
+import { tempDir } from "./temp.js"
+
+const STALL = 20_000
+const dir = tempDir(join(tmpdir(), "shem-cluster-fencing-"))
+const sqlite = join(dir, "fence.db")
+const base = await portBlock(20)
+const here = dirname(fileURLToPath(import.meta.url))
+const log = join(dir, "c.log")
+const child = spawn(process.execPath, [join(here, "fencing-runner.js"), sqlite, String(base + 1)], {
+  env: { ...process.env, FENCE_STALL_MS: String(STALL) }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")]
+})
+process.on("exit", () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })
+const cLog = () => { try { return readFileSync(log, "utf8") } catch { return "" } }
+const P = `localhost:${base}`, C = `localhost:${base + 1}`
+
+/** Who holds a shard's lock now, read from the file (as Sharding's own storage keeps it). */
+const lockOf = (shard: string): string | undefined => {
+  const db = new DatabaseSync(sqlite)
+  try {
+    db.exec("pragma busy_timeout = 5000")
+    return (db.prepare("select address from cluster_locks where shard_id = ?").get(shard) as { address?: string } | undefined)?.address
+  } catch { return undefined } finally { db.close() }
+}
+const until = async (ok: () => boolean | Promise<boolean>, ms: number, what: string | (() => string)) => {
+  const end = Date.now() + ms
+  while (Date.now() < end) { if (await ok()) return; await new Promise((r) => setTimeout(r, 100)) }
+  throw new Error(`${typeof what === "string" ? what : what()}, in ${ms} ms`)
+}
+
+const body = Effect.gen(function* () {
+  const scope = yield* Scope.make()
+  const ctx = yield* Layer.buildWithScope(ShemCluster.host({ actors: [ledger], sqlite, runner: { port: base }, sharding }) as never, scope) as Effect.Effect<Context.Context<never>>
+  const inCtx = <A>(e: Effect.Effect<A, unknown, unknown>) => Effect.runPromise(Effect.provide(e, ctx) as Effect.Effect<A>)
+  const shardOf = (key: string) => inCtx(Effect.gen(function* () { const s = yield* Sharding.Sharding; return s.getShardId(key as never, "default").toString() }))
+  // (the shards spread over both runners: c holds some)
+  const held = (who: string) => { const db = new DatabaseSync(sqlite); try { return (db.prepare("select count(*) as n from cluster_locks where address = ?").get(who) as { n: number }).n } catch { return 0 } finally { db.close() } }
+  yield* Effect.promise(() => until(() => held(C) >= 50, 60_000, () => `the control: c never held 50 shards (it holds ${held(C)}, p ${held(P)})`))
+  // a ledger whose shard c holds, sent `a0`, then `slow`, until c stalls in a `slow` turn (shards still moving between
+  // the runners may take one to p first, which applies its `slow` without stalling: another ledger is tried)
+  let k = "", shard = "", next = 0
+  let book = Actor.client(Ledger)({ k: "none" })
+  let slow: Fiber.Fiber<unknown> | undefined
+  for (let attempt = 0; attempt < 8 && slow === undefined; attempt++) {
+    k = ""
+    for (; next < 400; next++) {
+      const s = yield* Effect.promise(() => shardOf(`arg:{"k":"l${next}"}`))
+      if (lockOf(s) === C) { k = `l${next++}`; shard = s; break }
+    }
+    assert.ok(k !== "", "the control: c held no ledger's shard")
+    book = Actor.client(Ledger)({ k })
+    // (each ledger's first tag its own, so c's log tells which ledger c applied it to)
+    const first = `a0-${k}`
+    yield* Effect.promise(() => inCtx(book.add({ tag: first })))
+    if (!cLog().includes(`applied ${first} after nothing`)) continue   // (p applied it: another ledger)
+    // `slow`: c stalls in its turn; p takes the shard over
+    const f = Effect.runFork(Effect.provide(Effect.exit(book.slow({ tag: "s" })), ctx) as Effect.Effect<unknown>)
+    const began = yield* Effect.promise(() => until(() => /stalling/.test(cLog()), 10_000, "").then(() => true, () => false))
+    if (began) slow = f
+  }
+  assert.ok(slow !== undefined, "the control: c never stalled in a slow turn (8 ledgers tried)")
+  yield* Effect.promise(() => until(() => lockOf(shard) === P, STALL - 1000, "the control: p never took the ledger's shard while c stalled"))
+  assert.ok(!/resumed/.test(cLog()), "the control: c resumed before p took the shard")
+  yield* Effect.promise(() => inCtx(book.add({ tag: "b1" })))
+  const seen = yield* Effect.promise(() => inCtx(book.log()))
+  assert.ok(seen.includes("b1"), `the control: p applied b1 (${seen.join(",")})`)
+  assert.ok(!/resumed/.test(cLog()), "the control: c resumed before p applied b1")
+  // c resumes, mid-turn; then whatever it does lands or is refused
+  yield* Effect.promise(() => until(() => /resumed/.test(cLog()), STALL + 10_000, "c never resumed"))
+  yield* Fiber.await(slow)
+  yield* Effect.sleep("4 seconds")
+  const after = yield* Effect.promise(() => inCtx(book.log()))
+  const stored = (() => {
+    const db = new DatabaseSync(sqlite)
+    try { return (db.prepare("select snapshot from shem_actors where id = ?").get(`fence-ledger/arg:{"k":"${k}"}`) as { snapshot?: string } | undefined)?.snapshot } finally { db.close() }
+  })()
+  yield* Scope.close(scope, Exit.void)
+  const counts = (tags: ReadonlyArray<string>) => [`a0-${k}`, "s", "b1"].map((t) => `${t} ${tags.filter((x) => x === t).length}`).join(", ")
+  assert.deepEqual([...after].sort(), [`a0-${k}`, "b1", "s"], `after c resumed the ledger reads ${after.join(",")} (${counts(after)}), not a0, s and b1 once each; stored: ${stored?.slice(0, 300)}`)
+  // (and c's write was the one refused: its save of the slow turn, after p's)
+  const refusal = cLog().split("\n").find((l) => l.startsWith(`fenced: Shem/fence-ledger/arg:{"k":"${k}"}`))
+  assert.ok(refusal !== undefined, "the control: c's save was never refused (no split brain came)")
+  return `c stalled ${STALL} ms in its slow turn while p took the ledger over; c's save was refused; the ledger reads ${after.join(",")}`
+}) as unknown as Effect.Effect<string, unknown, never>
+
+const name = "fencing: a runner stalled past its lease while another takes its shard lands no write after the takeover (the ledger keeps every tag once)"
+const exit = await Effect.runPromise(Effect.exit(Effect.timeout(body, "120 seconds")))
+let failed = false
+if (Exit.isSuccess(exit)) console.log(`ok - ${name} (${exit.value})`)
+else {
+  failed = true
+  console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 20).join("\n  ")}`)
+  console.log(`# c's log:\n${cLog().split("\n").filter((l) => /^\[|^stall|^resumed|^runner/.test(l)).slice(-30).map((l) => `#   ${l}`).join("\n")}`)
+}
+child.kill("SIGKILL")
+process.exit(failed ? 1 : 0)

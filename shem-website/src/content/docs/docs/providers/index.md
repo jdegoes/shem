@@ -120,8 +120,9 @@ what you get.
   is Effect Cluster's job.
 - Effect Cluster's runners share one SQLite file (one machine, or a
   filesystem SQLite trusts) and host the same actor types; a killed
-  runner's actors resume once its shard locks expire (five seconds by
-  default).
+  runner's actors resume once its shard locks expire (fifteen seconds by
+  default), and a runner only stalled that long is fenced: it writes
+  nothing more of what it held.
 - Effect Cluster takes a process whose calls from Effect code wait as
   gone once it has not renewed its lease for ten seconds, and no runner
   can tell a process gone from one only stalled that long (a GC pause,
