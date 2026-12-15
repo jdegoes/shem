@@ -99,7 +99,7 @@ const providers = ["Memory", "SQLite", "Effect Cluster", "Cloudflare", "Golem"]
 const matrix = [
   { row: "Runs as", cells: ["your process", "your process, with a SQLite file", "Effect Cluster runners", "Workers and Durable Objects", "Golem agents"] },
   { row: "State survives a crash", cells: ["no: lives in the process", "yes", "yes", "yes", "yes"] },
-  { row: "A call a crash cuts short", cells: ["runs again", "runs again", "runs again", "runs again", "resumes after its last finished step"] },
+  { row: "A call interrupted by a crash", cells: ["runs again", "runs again", "runs again", "runs again", "resumes after its last finished step"] },
   { row: "Callers outside", cells: ["Http.handler", "Http.handler", "the runners' HTTP routes", "the Worker's routes", "Golem's router"] }
 ]
 
@@ -234,9 +234,9 @@ const lineKind = (l: string) =>
             <p class="eyebrow">Primitives</p>
             <h2>Any app. Two primitives. <em>Zero infrastructure.</em></h2>
             <p class="section-sub">
-              An actor exists once you call it and suspends to zero when idle: no CPU, no memory, until
-              its next message. A function is stateless work, and on some providers it scales to
-              zero too. Together they replace the stack.
+              Actors suspend to zero when idle: no CPU, no memory, until their next message. Functions
+              are stateless work, and on some providers they scale to zero too. Together they replace
+              the stack.
             </p>
           </div>
           <ul class="mapping" aria-label="What actors and functions replace">
@@ -276,7 +276,7 @@ const lineKind = (l: string) =>
             <p class="eyebrow">Durability</p>
             <h2>Crash mid-call. <em>Still one result.</em></h2>
             <p class="section-sub">
-              A call a crash cuts short is not dropped: it runs again until it finishes, and its
+              A call interrupted by a crash is not dropped: it runs again until it finishes, and its
               caller hears one result.
             </p>
           </div>
