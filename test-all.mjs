@@ -42,7 +42,7 @@
 // --logs=<dir>        keep each part's whole output in <dir> (made if missing)
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statfsSync, writeFileSync, closeSync, copyFileSync } from "node:fs"
-import { availableParallelism, loadavg, setPriority } from "node:os"
+import { availableParallelism, cpus, loadavg, setPriority } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire } from "./shem/test/lock.mjs"
@@ -203,8 +203,21 @@ if (procs < LIMITS.processesPerUser) problems.push(`processes per user ${procs} 
 if (portFirst < LIMITS.portsFirst) problems.push(`the ephemeral ports start at ${portFirst} (net.inet.ip.portrange.first), inside the runners' blocks; at least ${LIMITS.portsFirst}`)
 if (timeWait > (portLast - portFirst + 1) * LIMITS.timeWaitShare) problems.push(`${timeWait} ports in TIME_WAIT, more than ${LIMITS.timeWaitShare * 100}% of the ephemeral range ${portFirst}-${portLast}`)
 if (disk < LIMITS.diskGiB) problems.push(`${disk.toFixed(0)} GiB free under /private/tmp, at least ${LIMITS.diskGiB}`)
-say(`cores ${CORES}, budget ${BUDGET}${golemOn ? ` (Golem's run up to ${GOLEM_BUDGET} of it)` : ""}, load ${loadavg()[0].toFixed(1)}; open files ${openFiles}, processes per user ${procs}, ephemeral ports ${portFirst}-${portLast} (${timeWait} in TIME_WAIT), ${disk.toFixed(0)} GiB free`)
+// (the machine's own load, busy cores over 2 s before anything runs: the budget leaves CORES - BUDGET for it. Sampled
+// beside a run's first 120 s, the machine was 30 to 32 cores busy on a budget of 28: the run's processes 24.8 cores,
+// its short ones, gone between two looks, 2.6 more (what /usr/bin/time accounted over what was sampled), the rest the
+// machine's own, 3.0 idle before the run, fseventsd 1.1 of it, 2026-12-15. The run kept to its budget; a machine whose
+// own load is more than the budget leaves is said, as a run beside it is not one to judge by.)
+const own = await (async () => {
+  const busy = () => cpus().reduce((a, c) => { const t = c.times; return { idle: a.idle + t.idle, all: a.all + t.user + t.nice + t.sys + t.idle + t.irq } }, { idle: 0, all: 0 })
+  const a = busy()
+  await new Promise((r) => setTimeout(r, 2000))
+  const b = busy()
+  return CORES * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all))
+})()
+say(`cores ${CORES}, budget ${BUDGET}${golemOn ? ` (Golem's run up to ${GOLEM_BUDGET} of it)` : ""}, the machine's own ${own.toFixed(1)} busy, load ${loadavg()[0].toFixed(1)}; open files ${openFiles}, processes per user ${procs}, ephemeral ports ${portFirst}-${portLast} (${timeWait} in TIME_WAIT), ${disk.toFixed(0)} GiB free`)
 if (problems.length > 0) { for (const p of problems) console.log(`not ok - test-all: ${p}`); process.exit(1) }
+if (own > CORES - BUDGET) say(`warning: the machine's own load, ${own.toFixed(1)} cores, is more than the ${CORES - BUDGET} the budget leaves it: its cores will be oversubscribed, and a run beside such load is not one to judge timings by`)
 for (const [part, files] of chosen) say(`${part}${files.length > 0 ? `: ${files.join(", ")}` : ""}`)
 if (dry) { say("dry run: nothing built or run"); process.exit(0) }
 

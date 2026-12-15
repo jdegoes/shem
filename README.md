@@ -63,7 +63,10 @@ It answers whether `code/` is green:
   apps and refreshes its copy of core, and builds Cluster (reinstall,
   build) and Cloudflare (reinstall, typecheck, build) side by side.
 - **One elastic CPU budget.** `--budget=<cores>` (default seven eighths
-  of the machine's, 28 on 32), served to every part by one broker
+  of the machine's, 28 on 32; the rest is the machine's own, about 3
+  cores idle on the 32-core machine, which the run measures over 2 s at
+  its start and warns of when it is more than the budget leaves),
+  served to every part by one broker
   (`shem/test/budget.mjs`). Golem's run is the long pole, so it asks
   first: its builds and each of its servers are granted ahead of every
   file, up to `--golem=<cores>` at once (default the whole budget). A
