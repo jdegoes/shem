@@ -100,8 +100,7 @@ const matrix = [
   { row: "Best for", cells: ["tests, local runs", "one durable process", "several processes", "Workers and Durable Objects", "Golem agents"] },
   { row: "State survives a crash", cells: ["no: lives in the process", "yes", "yes", "yes", "yes"] },
   { row: "A call a crash cuts short", cells: ["runs again", "runs again", "runs again", "runs again", "resumes after its last finished step"] },
-  { row: "Callers outside", cells: ["Http.handler", "Http.handler", "the runners' HTTP routes", "the Worker's routes", "Golem's router"] },
-  { row: "Platform limits", cells: ["one process", "one process", "runners share one SQLite file; failover after 15 s", "snapshots in 60,000-character chunks; alarms end in 2189", "agent names compared in kebab-case; effect pinned to its SDK"] }
+  { row: "Callers outside", cells: ["Http.handler", "Http.handler", "the runners' HTTP routes", "the Worker's routes", "Golem's router"] }
 ]
 
 const rivals = [
@@ -276,8 +275,7 @@ $ node shop.js                   same shem.db
           </div>
           <div class="crash-grid">
             <CodeTabs id="crash-code" files={[
-              { name: "charge.ts", code: region("charge") },
-              { name: "order.ts", code: region("order") }
+              { name: "charge.ts", code: region("charge") }
             ]} />
             <figure class="window solo terminal">
               <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">two runs, one charge</span></div>
@@ -309,8 +307,7 @@ $ node shop.js                   same shem.db
           </ul>
           <div class="fn-code">
             <CodeTabs id="fn-code" files={[
-              { name: "price.ts", code: region("functions") },
-              { name: "nightly.ts", code: region("cron") }
+              { name: "price.ts", code: region("functions") }
             ]} />
           </div>
           <p class="closing">
