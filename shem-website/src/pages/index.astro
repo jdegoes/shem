@@ -97,7 +97,7 @@ const guarantees = [
 
 const providers = ["Memory", "SQLite", "Effect Cluster", "Cloudflare", "Golem"]
 const matrix = [
-  { row: "Best for", cells: ["tests, local runs", "one durable process", "several processes", "Workers and Durable Objects", "Golem agents"] },
+  { row: "Runs as", cells: ["your process", "your process, with a SQLite file", "Effect Cluster runners", "Workers and Durable Objects", "Golem agents"] },
   { row: "State survives a crash", cells: ["no: lives in the process", "yes", "yes", "yes", "yes"] },
   { row: "A call a crash cuts short", cells: ["runs again", "runs again", "runs again", "runs again", "resumes after its last finished step"] },
   { row: "Callers outside", cells: ["Http.handler", "Http.handler", "the runners' HTTP routes", "the Worker's routes", "Golem's router"] }
