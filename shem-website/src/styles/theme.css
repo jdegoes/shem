@@ -230,6 +230,11 @@ h1#_top,
   text-wrap: balance;
 }
 
+h1#_top em {
+  font-style: italic;
+  color: var(--sl-color-accent-high);
+}
+
 h1#_top {
   line-height: 1.02;
   letter-spacing: -0.02em;
@@ -379,9 +384,24 @@ h1#_top {
 /* on a phone a table scrolls sideways inside its frame; columns keep a
    readable width instead of wrapping a word to a line */
 @media (max-width: 50rem) {
+  .sl-markdown-content table {
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
   .sl-markdown-content th,
   .sl-markdown-content td {
-    min-width: 9rem;
+    min-width: 8rem;
+    padding: 0.6rem 0.8rem;
+  }
+  /* the first column (what each row is) stays in view while the rest scrolls */
+  .sl-markdown-content th:first-child,
+  .sl-markdown-content td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 7rem;
+    background: var(--shem-surface);
+    box-shadow: 1px 0 0 var(--shem-line);
   }
 }
 

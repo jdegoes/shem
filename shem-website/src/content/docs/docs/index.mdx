@@ -6,7 +6,9 @@ description: What Shem is, what it gives you, and where to start reading.
 import { Card, CardGrid } from "@astrojs/starlight/components"
 import LinkCard from "../../../components/LinkCard.astro"
 
-Shem is a TypeScript framework for building durable agents on [Effect](https://effect.website).
+Shem is durable actors and functions for [Effect](https://effect.website):
+actors remember each conversation, document or game, and functions finish
+what they start, even if a crash interrupts them.
 You describe your system as **actors** and **functions**, each with Schemas for
 every value it takes and gives, and Shem runs it: in memory while you test, on
 SQLite on one machine, or across Effect Cluster, Golem or Cloudflare, without

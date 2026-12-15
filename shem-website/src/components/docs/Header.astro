@@ -11,7 +11,10 @@ import { withBase } from "../../site"
 
 <div class="header">
   <div class="title-wrapper sl-flex"><SiteTitle /></div>
-  <div class="sl-flex print:hidden"><Search /></div>
+  <div class="sl-flex print:hidden search-group">
+    <Search />
+    <a class="get-started phone-only" href={withBase("/docs/quickstart/")}>Get started</a>
+  </div>
   <div class="sl-hidden md:sl-flex print:hidden right-group">
     <div class="sl-flex social-icons"><SocialIcons /></div>
     <ThemeSelect />
@@ -33,6 +36,18 @@ import { withBase } from "../../site"
     padding: 0.25rem;
     margin: -0.25rem;
     min-width: 0;
+  }
+
+  /* on a phone the right group is hidden, so Get started sits by search */
+  @media (min-width: 50rem) {
+    .get-started.phone-only {
+      display: none;
+    }
+  }
+
+  .search-group {
+    gap: 0.75rem;
+    align-items: center;
   }
 
   .right-group,

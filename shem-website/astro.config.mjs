@@ -32,7 +32,10 @@ export default defineConfig({
       logo: { src: "./src/assets/logo.svg", alt: "Shem" },
       favicon: "/favicon.svg",
       head: [
-        { tag: "meta", attrs: { property: "og:image", content: `${site}${base}/og.png` } },
+        { tag: "meta", attrs: { property: "og:image", content: `${site}${base}/og-card.png` } },
+        { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },
+        { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
+        { tag: "meta", attrs: { name: "twitter:image", content: `${site}${base}/og-card.png` } },
         { tag: "link", attrs: { rel: "alternate", type: "text/plain", title: "llms.txt", href: `${base}/llms.txt` } }
       ],
       customCss: [

@@ -175,8 +175,17 @@ const lineKind = (l: string) =>
     <meta property="og:title" content="Shem: durable actors and functions for Effect" />
     <meta property="og:description" content={SUBHEAD} />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content={absolute("/og.png")} />
+    <meta property="og:url" content={absolute("/")} />
+    <meta property="og:site_name" content="Shem" />
+    <meta property="og:image" content={absolute("/og-card.png")} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Shem: durable actors and functions for Effect." />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Shem: durable actors and functions for Effect" />
+    <meta name="twitter:description" content={SUBHEAD} />
+    <meta name="twitter:image" content={absolute("/og-card.png")} />
+    <link rel="canonical" href={absolute("/")} />
     <link rel="alternate" type="text/plain" title="llms.txt" href={withBase("/llms.txt")} />
   </head>
   <body>

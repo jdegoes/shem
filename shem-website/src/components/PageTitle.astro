@@ -1,13 +1,17 @@
 ---
-// Starlight's page title, with the page's description as a subtitle and
+// The page title (its last word in the home page's clay italic accent), with the page's description as a subtitle and
 // links to its Markdown source (for people and for coding agents).
-import Default from "@astrojs/starlight/components/PageTitle.astro"
 import { withBase } from "../site"
 const { entry } = Astro.locals.starlightRoute
 const md = withBase(`/${entry.id}.md`)
 const isSplash = entry.data.template === "splash"
+// the home page's heading style: the last word in the clay italic accent
+const title = entry.data.title
+const cut = title.lastIndexOf(" ")
+const lead = cut < 0 ? "" : title.slice(0, cut + 1)
+const last = cut < 0 ? title : title.slice(cut + 1)
 ---
-<Default />
+<h1 id="_top">{lead}<em>{last}</em></h1>
 {!isSplash && (
   <div class="page-meta">
     {entry.data.description && <p class="page-sub">{entry.data.description}</p>}
@@ -30,6 +34,12 @@ const isSplash = entry.data.template === "splash"
 </script>
 
 <style>
+  h1 {
+    margin-top: 1rem;
+    font-size: var(--sl-text-h1);
+    line-height: var(--sl-line-height-headings);
+    color: var(--sl-color-white);
+  }
   .page-meta {
     margin-top: 1rem;
   }

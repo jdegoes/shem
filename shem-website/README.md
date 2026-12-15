@@ -97,7 +97,8 @@ node scripts/section-shots.mjs http://localhost:4321/shem/ 390 ".diagram"
 
 Screenshots land in `shots/` (ignored by git), at 1440 and 390 pixels
 wide; each run reports pages that scroll sideways. `npm run og`
-re-renders the social card, `public/og.png`.
+re-renders the social card, `public/og-card.png` (renamed when it
+changes, so X and other sites that cache cards by URL fetch the new one).
 
 ## Writing docs
 
