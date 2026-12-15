@@ -241,7 +241,7 @@ Effect Cluster and Golem alike, over HTTP too (see
   permissions.
 - **Cloudflare** for actors on Durable Objects behind a Worker.
 
-:::note[Early preview]
+:::note[Preview]
 The provider packages live beside Shem in its repository and depend
 on it as a local package. None of them is published.
 :::

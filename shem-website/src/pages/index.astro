@@ -10,13 +10,16 @@ import "@fontsource/instrument-serif/400.css"
 import "@fontsource/instrument-serif/400-italic.css"
 import "../styles/landing.css"
 import { Code } from "astro:components"
+import { vesperShem } from "../code-themes.mjs"
 import { readFileSync } from "node:fs"
 import CodeTabs from "../components/landing/CodeTabs.astro"
-import logo from "../assets/logo.svg?raw"
+import SiteHeader from "../components/landing/SiteHeader.astro"
+import SiteFooter from "../components/landing/SiteFooter.astro"
 import { SOURCE_URL, withBase, absolute } from "../site"
 
 // The hero, in one place.
-const HEADLINE = "Durable actors and functions for Effect."
+const HEADLINE = "Durable actors and functions"
+const HEADLINE_ACCENT = "for Effect."
 const SUBHEAD =
   "Actors remember each conversation, document or game, and functions finish what they start, even if a crash cuts them short."
 
@@ -190,25 +193,7 @@ const lineKind = (l: string) =>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header class="nav">
-      <div class="nav-inner">
-        <a class="brand" href={withBase("/")} aria-label="Shem home">
-          <span class="brand-mark" set:html={logo} />
-          <span class="brand-name">Shem</span>
-        </a>
-        <nav class="nav-links" aria-label="Main">
-          <a href={withBase("/docs/")}>Docs</a>
-          <a href={withBase("/docs/providers/")}>Providers</a>
-          <a href={withBase("/docs/reference/modules/")}>Reference</a>
-        </nav>
-        <div class="nav-end">
-          <a class="icon-link" href={SOURCE_URL} aria-label="Source on GitHub">
-            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-          </a>
-          <a class="btn btn-small" href={withBase("/docs/quickstart/")}>Get started</a>
-        </div>
-      </div>
-    </header>
+    <SiteHeader />
 
     <main id="main">
       <!-- the hero: every section below unfolds one of its phrases -->
@@ -217,7 +202,7 @@ const lineKind = (l: string) =>
         <div class="wrap hero-grid">
           <div class="hero-text">
             <p class="pill"><span class="pill-tag">Preview</span> TypeScript · Effect</p>
-            <h1>{HEADLINE}</h1>
+            <h1>{HEADLINE} <em>{HEADLINE_ACCENT}</em></h1>
             <p class="lede">{SUBHEAD}</p>
             <div class="ctas hero-ctas">
               <a class="btn btn-primary" href={withBase("/docs/quickstart/")}>Get started <span aria-hidden="true">→</span></a>
@@ -273,7 +258,7 @@ const lineKind = (l: string) =>
           </div>
           <div class="window solo">
             <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">restart.ts</span></div>
-            <Code code={region("restart")} lang="ts" theme="vesper" />
+            <Code code={region("restart")} lang="ts" theme={vesperShem as any} />
           </div>
         </div>
       </section>
@@ -368,7 +353,7 @@ const lineKind = (l: string) =>
           </div>
           <div class="window solo errwin">
             <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">main.ts</span></div>
-            <Code code={region("missing")} lang="ts" theme="vesper" />
+            <Code code={region("missing")} lang="ts" theme={vesperShem as any} />
             <div class="diag" role="note">
               <span class="diag-icon" aria-hidden="true">✕</span>
               <div>
@@ -423,7 +408,7 @@ const lineKind = (l: string) =>
                 <tr><td></td><th scope="col">What it is</th><th scope="col">What Shem adds</th><th scope="col">Where it wins</th></tr>
               </thead>
               <tbody>
-                {rivals.map((r) => <tr><th scope="row">{r.name}</th><td>{r.is}</td><td>{r.adds}</td><td class="wins">{r.wins}</td></tr>)}
+                {rivals.map((r) => <tr><th scope="row">{r.name}</th><td>{r.is}</td><td>{r.adds}</td><td>{r.wins}</td></tr>)}
               </tbody>
             </table>
           </div>
@@ -462,51 +447,7 @@ const lineKind = (l: string) =>
       </section>
     </main>
 
-    <footer class="footer">
-      <div class="wrap footer-inner">
-        <div class="footer-brand">
-          <a class="brand" href={withBase("/")} aria-label="Shem home">
-            <span class="brand-mark" set:html={logo} />
-            <span class="brand-name">Shem</span>
-          </a>
-          <p>Durable actors and functions for Effect.</p>
-        </div>
-        <div class="footer-cols">
-          <div>
-            <h2 class="footer-h">Start</h2>
-            <a href={withBase("/docs/")}>Introduction</a>
-            <a href={withBase("/docs/quickstart/")}>Quickstart</a>
-            <a href={withBase("/docs/why-shem/")}>Why Shem</a>
-            <a href={withBase("/docs/the-model/")}>The model</a>
-          </div>
-          <div>
-            <h2 class="footer-h">Guides</h2>
-            <a href={withBase("/docs/guides/durability/")}>Durability</a>
-            <a href={withBase("/docs/guides/idempotency/")}>Idempotency keys</a>
-            <a href={withBase("/docs/guides/http/")}>HTTP</a>
-            <a href={withBase("/docs/guides/harnesses/")}>Agents</a>
-          </div>
-          <div>
-            <h2 class="footer-h">Providers</h2>
-            <a href={withBase("/docs/providers/memory-sqlite/")}>Memory and SQLite</a>
-            <a href={withBase("/docs/providers/cluster/")}>Effect Cluster</a>
-            <a href={withBase("/docs/providers/cloudflare/")}>Cloudflare</a>
-            <a href={withBase("/docs/providers/golem/")}>Golem</a>
-          </div>
-          <div>
-            <h2 class="footer-h">Project</h2>
-            <a href={SOURCE_URL}>Source</a>
-            <a href={withBase("/docs/reference/modules/")}>Reference</a>
-            <a href={withBase("/llms.txt")}>llms.txt</a>
-            <a href="https://effect.website">Effect</a>
-          </div>
-        </div>
-      </div>
-      <div class="wrap footer-base">
-        <span>An early preview. The API will change. Apache License 2.0.</span>
-        <span>Built with Effect, Astro and Starlight.</span>
-      </div>
-    </footer>
+    <SiteFooter />
 
     <script>
       const btn = document.querySelector<HTMLButtonElement>("[data-copy-prompt]")

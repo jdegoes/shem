@@ -3,6 +3,7 @@
 // script; with no script, the first one shows. `label` names the tab list,
 // shown in the bar before the tabs.
 import { Code } from "astro:components"
+import { vesperShem } from "../../code-themes.mjs"
 
 interface Props {
   id: string
@@ -36,7 +37,7 @@ const { id, files, label } = Astro.props
       aria-labelledby={`${id}-tab-${i}`}
       hidden={i !== 0}
     >
-      <Code code={f.code} lang="ts" theme="vesper" />
+      <Code code={f.code} lang="ts" theme={vesperShem as any} />
       {f.caption && <p class="caption">{f.caption}</p>}
     </div>
   ))}

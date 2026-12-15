@@ -14,7 +14,7 @@ every value it takes and gives, and Shem runs it: in memory while you test, on
 SQLite on one machine, or across Effect Cluster, Golem or Cloudflare, without
 changing a line of your actors.
 
-:::note[Early preview]
+:::note[Preview]
 Shem is a working seed of the design, not a published package. The API is
 provisional and will change. It lives in the
 [`jdegoes/shem`](https://github.com/jdegoes/shem) repository under
@@ -24,21 +24,21 @@ provisional and will change. It lives in the
 ## What Shem gives you
 
 <CardGrid>
-  <Card title="Typed contracts" icon="seti:typescript">
+  <Card title="Typed contracts">
     A definition names a function or an actor and gives its Schemas. Callers
     need only the definition; a missing implementation is a compile error.
   </Card>
-  <Card title="Pure actors" icon="puzzle">
+  <Card title="Pure actors">
     An actor handles one input per turn (a message or a signal): decide,
     evolve, then produce
     outputs. Handlers are pure, so turns replay exactly.
   </Card>
-  <Card title="Durable turns" icon="random">
+  <Card title="Durable turns">
     On a persistent provider, each turn's state is saved. Timers, triggers and
     pending requests survive a restart, and a receipt lets any process rejoin
     an invocation.
   </Card>
-  <Card title="Agents as actors" icon="rocket">
+  <Card title="Agents as actors">
     A harness runs the agent loop as an actor, with a workspace, tools and
     MCP, over Effect AI or the Claude Agent SDK.
   </Card>

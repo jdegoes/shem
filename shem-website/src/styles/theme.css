@@ -28,7 +28,7 @@
   --sl-color-accent-high: #ffb48f; /* links: 11.3:1 */
 
   --sl-color-text-accent: var(--sl-color-accent-high);
-  --sl-color-bg-nav: rgba(14, 12, 10, 0.72);
+  --sl-color-bg-nav: rgba(14, 12, 10, 0.88);
   --sl-color-bg-sidebar: var(--sl-color-black);
   --sl-color-bg-inline-code: var(--sl-color-gray-6);
   --sl-color-hairline: var(--shem-line);
@@ -40,7 +40,6 @@
   --shem-line-3: rgba(255, 236, 214, 0.22);
   --shem-card: linear-gradient(180deg, rgba(255, 240, 225, 0.035), rgba(255, 240, 225, 0.01));
   --shem-surface: #171411;
-  --shem-btn-hover: #fff;
   --shem-sage: #9fc4a4;
   --shem-gold: #e9c27a;
   --shem-rose: #ef8f8f;
@@ -72,12 +71,15 @@
   --sl-color-gray-1: #2a251f;
   --sl-color-white: #1a1612; /* text: 17.0:1 */
 
-  --sl-color-accent-low: #f8e3d6;
-  --sl-color-accent: #b4441a; /* labels: 5.2:1 */
-  --sl-color-accent-high: #9c3a14; /* links: 6.5:1 */
+  /* one clay hue (the brand's #f08a5d, 19deg): the brand orange stays on the
+     primary button; a darker shade of it for labels and links; a pale tint
+     of it on cream for fills */
+  --sl-color-accent-low: #faede4; /* fills: 10% clay on cream */
+  --sl-color-accent: #9c441c; /* labels and links: 6.1:1 on the page, 5.5 on a surface, 5.6 on a fill */
+  --sl-color-accent-high: var(--sl-color-accent);
 
   --sl-color-text-accent: var(--sl-color-accent-high);
-  --sl-color-bg-nav: rgba(251, 248, 243, 0.78);
+  --sl-color-bg-nav: rgba(251, 248, 243, 0.88);
   --sl-color-bg-sidebar: var(--sl-color-black);
   --sl-color-bg-inline-code: var(--sl-color-gray-6);
 
@@ -86,7 +88,6 @@
   --shem-line-3: rgba(40, 28, 16, 0.26);
   --shem-card: linear-gradient(180deg, rgba(40, 28, 16, 0.025), rgba(40, 28, 16, 0.01));
   --shem-surface: #f3ede4;
-  --shem-btn-hover: #000;
   --shem-sage: #376b43;
   --shem-gold: #835511;
   --shem-rose: #a8323a;
@@ -129,6 +130,21 @@ header.header {
 .site-title img {
   height: 28px;
   width: auto;
+}
+
+/* the phone menu button: the quiet outline of the theme toggle, so the bar's
+   only filled button is Get started */
+.sl-menu-button,
+:root[data-theme="light"] .sl-menu-button {
+  background: var(--sl-color-black);
+  color: var(--sl-color-gray-2);
+  border: 1px solid var(--shem-line-2);
+  box-shadow: none;
+}
+
+.sl-menu-button:has(~ :popover-open),
+:root[data-theme="light"] .sl-menu-button:has(~ :popover-open) {
+  background: var(--sl-color-gray-6);
 }
 
 /* the search box: a quiet pill, its shortcut in mono */
@@ -186,6 +202,11 @@ nav.sidebar a[aria-current="page"]:hover {
   font-weight: 560;
 }
 
+:root[data-theme="light"] nav.sidebar a[aria-current="page"],
+:root[data-theme="light"] nav.sidebar a[aria-current="page"]:hover {
+  background: var(--sl-color-accent-low);
+}
+
 /* ---------- table of contents ---------- */
 
 starlight-toc h2,
@@ -228,11 +249,6 @@ h1#_top,
   font-weight: 400;
   color: var(--sl-color-white);
   text-wrap: balance;
-}
-
-h1#_top em {
-  font-style: italic;
-  color: var(--sl-color-accent-high);
 }
 
 h1#_top {
@@ -431,31 +447,60 @@ h1#_top {
 
 /* ---------- asides: one card, coloured by kind ---------- */
 
+/* note in clay, tip in sage, caution in gold, danger in rose: each the same
+   hue family in both themes. --shem-aside tints the card and its rule;
+   the label takes the kind's text tone (AA on the tinted card). */
+:root {
+  --shem-aside-clay: #f08a5d;
+  --shem-aside-sage: #9fc4a4;
+  --shem-aside-gold: #e9c27a;
+  --shem-aside-rose: #ef8f8f;
+}
+
+:root[data-theme="light"] {
+  /* brighter than the light text tones, so a tint reads as the hue on
+     cream; clay is the brand orange itself */
+  --shem-aside-clay: #f08a5d;
+  --shem-aside-sage: #5f9a6b;
+  --shem-aside-gold: #c99a3a;
+  --shem-aside-rose: #d0595f;
+}
+
 .starlight-aside {
-  --shem-aside: var(--sl-color-accent);
+  --shem-aside: var(--shem-aside-clay);
   border: 1px solid color-mix(in srgb, var(--shem-aside) 30%, transparent);
   border-radius: var(--shem-radius);
   background: color-mix(in srgb, var(--shem-aside) 6%, var(--sl-color-black));
   padding: 1.1rem 1.4rem 1.2rem;
 }
 
+:root[data-theme="light"] .starlight-aside {
+  border-color: color-mix(in srgb, var(--shem-aside) 32%, var(--sl-color-black));
+  background: color-mix(in srgb, var(--shem-aside) 8%, var(--sl-color-black));
+}
+
 .starlight-aside--note {
-  --shem-aside: var(--sl-color-accent);
+  --shem-aside: var(--shem-aside-clay);
   --sl-color-asides-text-accent: var(--sl-color-accent);
 }
 
+/* a note on cream: the clay fill tint itself */
+:root[data-theme="light"] .starlight-aside--note {
+  background: var(--sl-color-accent-low);
+}
+
 .starlight-aside--tip {
-  --shem-aside: var(--shem-sage);
+  --shem-aside: var(--shem-aside-sage);
   --sl-color-asides-text-accent: var(--shem-sage);
 }
 
 .starlight-aside--caution {
-  --shem-aside: var(--shem-gold);
+  --shem-aside: var(--shem-aside-gold);
   --sl-color-asides-text-accent: var(--shem-gold);
 }
 
 .starlight-aside--danger {
-  --shem-aside: var(--shem-rose);
+  --shem-aside: var(--shem-aside-rose);
   --sl-color-asides-text-accent: var(--shem-rose);
 }
 
@@ -478,6 +523,11 @@ h1#_top {
 .starlight-aside p,
 .starlight-aside li {
   color: var(--sl-color-gray-2);
+}
+
+/* the label keeps its kind's tone over the prose colour above */
+.sl-markdown-content .starlight-aside .starlight-aside__title {
+  color: var(--sl-color-asides-text-accent);
 }
 
 /* ---------- cards: the home page's one card ---------- */

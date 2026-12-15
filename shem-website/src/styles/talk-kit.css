@@ -26,6 +26,9 @@
   background: var(--bg);
 }
 
+/* Display headings take the site's display rule (landing.css .hero h1):
+   line-height 0.98, letter-spacing -0.022em. */
+
 /* ── Type scale ───────────────────────────────────────────────────────── */
 .serif {
   font-family: var(--serif);
@@ -47,6 +50,44 @@
 }
 .muted {
   color: var(--muted);
+}
+
+/* ── Eyebrow: the site's one label (landing.css .eyebrow) ─────────────────
+   Clay mono caps at the site's weight (500) and tracking (0.14em), at twice
+   the site's size and rule, a short leading rule. The title slides'
+   event line and every content slide's section tag share it. */
+.k-title .event,
+.k-content .tag,
+.tag-abs {
+  display: inline-flex;
+  align-items: center;
+  gap: 20px;
+  font: 500 24px/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--clay);
+}
+.k-title .event::before,
+.k-content .tag::before,
+.tag-abs::before {
+  content: "";
+  flex: none;
+  width: 36px;
+  height: 2px;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+/* ── The mark: the site's logo tile, on title and section slides only ──── */
+.k-title::after,
+.k-div::after {
+  content: "";
+  position: absolute;
+  left: 128px;
+  top: 96px;
+  width: 36px;
+  height: 36px;
+  background: url("../assets/logo.svg") center / contain no-repeat;
 }
 
 /* ── Full-bleed images (title, dividers) ──────────────────────────────── */
@@ -71,14 +112,12 @@
   width: 980px;
 }
 .k-title .event {
-  font: 500 26px var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--gold);
+  color: var(--clay);
 }
 .k-title h1 {
   margin-top: 40px;
-  font: 180px/0.92 var(--serif);
+  font: 180px/0.98 var(--serif);
+  letter-spacing: -0.022em;
   color: var(--text);
 }
 .k-title .sub {
@@ -111,7 +150,8 @@
   position: absolute;
   left: 128px;
   top: 110px;
-  font: 76px var(--serif);
+  font: 76px/0.98 var(--serif);
+  letter-spacing: -0.022em;
 }
 .k-agenda ol {
   position: absolute;
@@ -127,7 +167,8 @@
   display: grid;
   grid-template-columns: 200px 130px 1fr;
   align-items: center;
-  font: 68px/1 var(--serif);
+  font: 68px/0.98 var(--serif);
+  letter-spacing: -0.022em;
 }
 .k-agenda li img {
   width: 176px;
@@ -155,7 +196,8 @@
 }
 .k-div .name {
   margin-top: 26px;
-  font: 120px/1 var(--serif);
+  font: 120px/0.98 var(--serif);
+  letter-spacing: -0.022em;
   color: var(--text);
 }
 
@@ -166,7 +208,8 @@
   right: 128px;
   top: 50%;
   transform: translateY(-50%);
-  font: 150px/1.05 var(--serif);
+  font: 150px/0.98 var(--serif);
+  letter-spacing: -0.022em;
   color: var(--text);
 }
 .k-big .line em {
@@ -186,24 +229,18 @@
   top: 92px;
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
 }
 .k-content .hd h2 {
-  font: 80px/1 var(--serif);
+  font: 80px/0.98 var(--serif);
+  letter-spacing: -0.022em;
 }
 .k-content .hd h2 em {
   font-style: italic;
   color: var(--clay-2);
 }
-.k-content .tag {
-  font: 500 22px var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
 .k-content .tag b {
   font-weight: 500;
-  color: var(--clay);
 }
 .k-content .body {
   position: absolute;
@@ -275,7 +312,7 @@
 .cmp .who {
   margin-bottom: 26px;
   font: 500 24px var(--mono);
-  letter-spacing: 0.1em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 .cmp .flue .who {
@@ -291,7 +328,7 @@
 .cmp .band-label {
   margin: 18px 0 8px;
   font: 500 18px var(--mono);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -395,7 +432,8 @@
   height: 20px;
 }
 .k-think .thought {
-  font: 104px/1.1 var(--serif);
+  font: 104px/0.98 var(--serif);
+  letter-spacing: -0.022em;
 }
 
 /* ── Badges, chips, cards ─────────────────────────────────────────────── */

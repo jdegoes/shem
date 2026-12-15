@@ -1,17 +1,14 @@
 ---
-// The page title (its last word in the home page's clay italic accent), with the page's description as a subtitle and
-// links to its Markdown source (for people and for coding agents).
+// The page title, roman in the serif (the italic clay accent marks an
+// authored payoff phrase, which docs titles do not have), with the page's
+// description as a subtitle and links to its Markdown source (for people and
+// for coding agents).
 import { withBase } from "../site"
 const { entry } = Astro.locals.starlightRoute
 const md = withBase(`/${entry.id}.md`)
 const isSplash = entry.data.template === "splash"
-// the home page's heading style: the last word in the clay italic accent
-const title = entry.data.title
-const cut = title.lastIndexOf(" ")
-const lead = cut < 0 ? "" : title.slice(0, cut + 1)
-const last = cut < 0 ? title : title.slice(cut + 1)
 ---
-<h1 id="_top">{lead}<em>{last}</em></h1>
+<h1 id="_top">{entry.data.title}</h1>
 {!isSplash && (
   <div class="page-meta">
     {entry.data.description && <p class="page-sub">{entry.data.description}</p>}
@@ -50,6 +47,7 @@ const last = cut < 0 ? title : title.slice(cut + 1)
     color: var(--sl-color-gray-2);
     max-width: 40rem;
   }
+  /* tertiary controls: the mono ghost pill, as the home page's prompt */
   .page-actions {
     margin-top: 1rem;
     display: flex;
@@ -61,6 +59,7 @@ const last = cut < 0 ? title : title.slice(cut + 1)
     font-family: var(--shem-mono);
     font-size: 0.75rem;
     font-weight: 500;
+    line-height: 1.5;
     color: var(--sl-color-gray-3);
     text-decoration: none;
     background: transparent;

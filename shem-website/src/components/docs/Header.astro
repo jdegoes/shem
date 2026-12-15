@@ -1,7 +1,8 @@
 ---
-// Starlight's header, ordered like the home page's top bar: brand, then
-// search, then Docs, Providers, Reference, GitHub, the theme toggle and
-// Get started.
+// Starlight's header, in the same slots as the home page's top bar
+// (components/landing/SiteHeader.astro): brand on the left; Docs, Providers,
+// Reference, GitHub and Get started on the right. The docs add search and
+// the theme toggle, in the middle, so the right-hand slots line up.
 import Search from "virtual:starlight/components/Search"
 import SiteTitle from "virtual:starlight/components/SiteTitle"
 import SocialIcons from "virtual:starlight/components/SocialIcons"
@@ -13,11 +14,11 @@ import { withBase } from "../../site"
   <div class="title-wrapper sl-flex"><SiteTitle /></div>
   <div class="sl-flex print:hidden search-group">
     <Search />
+    <div class="sl-hidden md:sl-flex"><ThemeSelect /></div>
     <a class="get-started phone-only" href={withBase("/docs/quickstart/")}>Get started</a>
   </div>
   <div class="sl-hidden md:sl-flex print:hidden right-group">
     <div class="sl-flex social-icons"><SocialIcons /></div>
-    <ThemeSelect />
     <a class="get-started" href={withBase("/docs/quickstart/")}>Get started</a>
   </div>
 </div>
@@ -60,7 +61,8 @@ import { withBase } from "../../site"
     gap: 0.75rem;
   }
 
-  /* the home page's small button: light ink on dark, dark ink on light */
+  /* the site's one primary button, the clay pill (landing.css .btn-primary),
+     the same in both themes; flat in the bar */
   .get-started {
     display: inline-flex;
     align-items: center;
@@ -71,14 +73,15 @@ import { withBase } from "../../site"
     font-weight: 560;
     white-space: nowrap;
     text-decoration: none;
-    background: var(--sl-color-white);
-    color: var(--sl-color-black);
-    transition: transform 0.15s, background 0.15s;
+    background: linear-gradient(180deg, #f6a06f, #e36c3c);
+    color: #1d0f07;
+    box-shadow: 0 0 0 1px rgba(255, 190, 150, 0.35) inset;
+    transition: transform 0.15s;
   }
 
   .get-started:hover {
     transform: translateY(-1px);
-    background: var(--shem-btn-hover);
+    color: #1d0f07;
   }
 
   @media (min-width: 50rem) {

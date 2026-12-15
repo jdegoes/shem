@@ -67,12 +67,16 @@ them; `golem.jpg` from the Golem logo) and the Effect logo.
 
 | Path | Contents |
 | --- | --- |
+| `BRAND.md` | the brand kit: colour, type, labels, imagery, components |
+| `src/code-themes.mjs` | the code themes, shared by landing and docs |
 | `src/pages/index.astro` | the landing page |
+| `src/pages/404.astro` | the 404, served by GitHub Pages as `404.html` |
 | `src/styles/landing.css` | the landing page's styles |
 | `src/content/docs/docs/` | the docs, one Markdown file per page |
 | `src/styles/theme.css` | the landing page's system for the docs, dark first |
-| `ec.config.mjs` | the docs' code blocks, framed as on the landing page |
-| `src/components/` | header links, page title, landing code tabs |
+| `ec.config.mjs` | docs code blocks: a window bar only with a file name |
+| `src/components/` | header links, page title, landing parts |
+| `src/components/landing/` | landing and 404 top bar, footer, code tabs |
 | `src/components/docs/` | header, theme toggle, footer |
 | `src/pages/llms.txt.ts` | `/llms.txt`, an index for coding agents |
 | `src/pages/llms-full.txt.ts` | `/llms-full.txt`, every page in one file |

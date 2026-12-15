@@ -175,7 +175,13 @@ const { title } = Astro.props
         fromHash()
         render(false)
       }
-      stage.classList.add("ready")
+      // Reveal the stage once its faces have loaded: the fonts swap in, so an
+      // early reveal paints the first slide in the wider fallback serif.
+      const faces = ["180px 'Instrument Serif'", "italic 64px 'Instrument Serif'", "40px 'Inter Variable'", "24px 'JetBrains Mono Variable'"]
+      Promise.race([
+        Promise.all(faces.map((f) => document.fonts.load(f))),
+        new Promise((done) => setTimeout(done, 3000)),
+      ]).finally(() => stage.classList.add("ready"))
     </script>
   </body>
 </html>

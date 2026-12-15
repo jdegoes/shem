@@ -95,8 +95,8 @@ body {
   font-family: var(--serif);
   font-weight: 400;
   font-size: 96px;
-  line-height: 1.05;
-  letter-spacing: -0.01em;
+  line-height: 0.98;
+  letter-spacing: -0.022em;
   margin: 0 0 48px;
 }
 .slide h1 em {
@@ -151,7 +151,7 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 4px;
+  height: 2px;
   background: transparent;
 }
 .progress span {
@@ -159,7 +159,6 @@ body {
   height: 100%;
   width: 0;
   background: var(--clay);
-  opacity: 0.5;
   transition: width 0.3s ease;
 }
 

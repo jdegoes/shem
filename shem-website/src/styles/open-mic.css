@@ -230,7 +230,7 @@
 }
 .om-tree .legend text {
   font: 500 24px var(--mono);
-  letter-spacing: 0.1em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 .om-tree .legend .actor {
@@ -261,7 +261,7 @@
 }
 .om-engine .dsl .k {
   font: 500 26px var(--mono);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--clay);
 }
@@ -314,7 +314,7 @@
 .om-define .k {
   margin-bottom: 22px;
   font: 500 22px var(--mono);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--clay);
 }
@@ -655,7 +655,7 @@
 .om-req .err .lab {
   margin-bottom: 14px;
   font: 500 22px var(--mono);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--rose);
 }
@@ -709,7 +709,7 @@
 .om-cli .codecard .k {
   margin-bottom: 14px;
   font: 500 22px var(--mono);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--clay);
 }

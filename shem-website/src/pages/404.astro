@@ -1,0 +1,52 @@
+---
+// The 404, in the home page's system: its top bar, hero glow and grid, the
+// one primary button, a clay still and the footer. Starlight's own 404 is
+// off (disable404Route in astro.config.mjs); Astro writes this to
+// dist/404.html, which GitHub Pages serves for any missing path under /shem/.
+// Every asset URL is absolute, so it renders at any depth.
+import "@fontsource-variable/inter"
+import "@fontsource-variable/jetbrains-mono"
+import "@fontsource/instrument-serif/400.css"
+import "@fontsource/instrument-serif/400-italic.css"
+import "../styles/landing.css"
+import { Image } from "astro:assets"
+import SiteHeader from "../components/landing/SiteHeader.astro"
+import SiteFooter from "../components/landing/SiteFooter.astro"
+import clay from "../assets/clay-lit.jpg"
+import { withBase } from "../site"
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Page not found | Shem</title>
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href={withBase("/favicon.svg")} type="image/svg+xml" />
+    <meta name="theme-color" content="#0e0c0a" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <SiteHeader />
+    <main id="main">
+      <section class="hero lost">
+        <div class="glow" aria-hidden="true"></div>
+        <div class="wrap lost-grid">
+          <div class="lost-text">
+            <p class="eyebrow">404</p>
+            <h1>Page not found. <em>Nothing else was lost.</em></h1>
+            <p class="lede">The page may have moved. Every actor and every call is where you left it.</p>
+            <div class="ctas hero-ctas">
+              <a class="btn btn-primary" href={withBase("/")}>Home</a>
+              <a class="btn btn-ghost" href={withBase("/docs/")}>Docs</a>
+            </div>
+          </div>
+          <figure class="lost-still">
+            <Image src={clay} alt="A lump of clay on a plinth, glowing from inside." widths={[480, 720, 960]} sizes="(max-width: 960px) 90vw, 480px" loading="eager" />
+          </figure>
+        </div>
+      </section>
+    </main>
+    <SiteFooter />
+  </body>
+</html>

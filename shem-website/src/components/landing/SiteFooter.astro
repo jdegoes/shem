@@ -1,0 +1,50 @@
+---
+// The site's footer outside the docs (the home page, the 404).
+import logo from "../../assets/logo.svg?raw"
+import { SOURCE_URL, withBase } from "../../site"
+---
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href={withBase("/")} aria-label="Shem home">
+        <span class="brand-mark" set:html={logo} />
+        <span class="brand-name">Shem</span>
+      </a>
+      <p>Durable actors and functions for Effect.</p>
+    </div>
+    <div class="footer-cols">
+      <div>
+        <h2 class="footer-h">Start</h2>
+        <a href={withBase("/docs/")}>Introduction</a>
+        <a href={withBase("/docs/quickstart/")}>Quickstart</a>
+        <a href={withBase("/docs/why-shem/")}>Why Shem</a>
+        <a href={withBase("/docs/the-model/")}>The model</a>
+      </div>
+      <div>
+        <h2 class="footer-h">Guides</h2>
+        <a href={withBase("/docs/guides/durability/")}>Durability</a>
+        <a href={withBase("/docs/guides/idempotency/")}>Idempotency keys</a>
+        <a href={withBase("/docs/guides/http/")}>HTTP</a>
+        <a href={withBase("/docs/guides/harnesses/")}>Agents</a>
+      </div>
+      <div>
+        <h2 class="footer-h">Providers</h2>
+        <a href={withBase("/docs/providers/memory-sqlite/")}>Memory and SQLite</a>
+        <a href={withBase("/docs/providers/cluster/")}>Effect Cluster</a>
+        <a href={withBase("/docs/providers/cloudflare/")}>Cloudflare</a>
+        <a href={withBase("/docs/providers/golem/")}>Golem</a>
+      </div>
+      <div>
+        <h2 class="footer-h">Project</h2>
+        <a href={SOURCE_URL}>Source</a>
+        <a href={withBase("/docs/reference/modules/")}>Reference</a>
+        <a href={withBase("/llms.txt")}>llms.txt</a>
+        <a href="https://effect.website">Effect</a>
+      </div>
+    </div>
+  </div>
+  <div class="wrap footer-base">
+    <span>An early preview. The API will change. Apache License 2.0.</span>
+    <span>Built with Effect, Astro and Starlight.</span>
+  </div>
+</footer>

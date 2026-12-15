@@ -31,6 +31,8 @@ export default defineConfig({
         "Durable actors and functions for Effect: actors remember each conversation, document or game; functions finish what they start.",
       logo: { src: "./src/assets/logo.svg", alt: "Shem" },
       favicon: "/favicon.svg",
+      // The site's own 404 (src/pages/404.astro) replaces Starlight's.
+      disable404Route: true,
       head: [
         { tag: "meta", attrs: { property: "og:image", content: `${site}${base}/og-card.png` } },
         { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },

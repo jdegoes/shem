@@ -7,7 +7,7 @@ This page builds Shem from source and runs a first program: a counter actor
 and a price function, hosted on the in-memory provider. It takes a few
 minutes and needs only Node.js and npm.
 
-:::caution[Unpublished preview]
+:::note[Preview]
 Shem is not on npm. It is a provisional seed of the design, open source
 under Apache 2.0, that lives in the public
 [`jdegoes/shem`](https://github.com/jdegoes/shem) repository under `shem`.

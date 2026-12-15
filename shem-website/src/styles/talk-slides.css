@@ -98,18 +98,14 @@
 }
 
 /* ── Would they support Golem? / But they competed ────────────────────── */
+/* the section tag where every content slide's header puts it */
 .tag-abs {
   position: absolute;
   right: 128px;
-  top: 104px;
-  font: 500 22px var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
+  top: 119px;
 }
 .tag-abs b {
   font-weight: 500;
-  color: var(--clay);
 }
 .s-support .cloud {
   top: 170px;
@@ -137,22 +133,27 @@
 }
 .s-support .fw {
   position: relative;
-  padding: 18px 24px;
-  border-radius: 16px;
-  background: #e7ddcf;
-  font: 500 32px var(--sans);
+  padding: 19px 12px;
+  border: 2px solid rgba(26, 18, 12, 0.16);
+  border-radius: 999px;
+  font: 500 24px/1.2 var(--mono);
+  text-align: center;
+  white-space: nowrap;
   color: #2a1d14;
 }
+/* the site's pill tag (landing.css .pill-tag), in clay */
 .s-support .fw i {
   position: absolute;
-  right: 14px;
-  top: -16px;
-  padding: 4px 14px;
+  right: 18px;
+  top: -17px;
+  padding: 6px 14px;
   border-radius: 999px;
-  background: var(--clay-deep);
-  font: 500 18px var(--mono);
+  background: var(--clay);
+  font: 500 16px/1 var(--mono);
   font-style: normal;
-  color: #fff;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #1a0e08;
 }
 .s-support .golem-sm {
   position: absolute;
@@ -276,7 +277,7 @@
 .s-types .err .lab {
   margin-bottom: 12px;
   font: 500 20px var(--mono);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--clay);
 }
