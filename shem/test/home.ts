@@ -3,7 +3,7 @@
 // every snippet on it compiles and runs here: a conversation actor and a price function tested in memory, the conversation's state
 // surviving a restart on SQLite, an order whose charge is cut off by a crash and runs again with the same key, a
 // cron actor triggering a function, a function as an endpoint, a toolkit and an agent's tools, and the compile error
-// a missing implementation gives.
+// a missing implementation gives, and the typed calls between actors and functions.
 import assert from "node:assert/strict"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -237,3 +237,82 @@ export const missing = () => {
   // #endregion missing
 }
 ok("H7 a missing implementation does not compile")
+
+// The typed calls (the section after the functions): the page shows the client call sites (region "calls") and a
+// function calling a function; the actor-side calls (an actor calling a function, and an actor by its id, inside
+// its turn) are kept and run here, for the docs, but are not on the home page.
+const Reply = Fn.define("reply", { argument: { text: Schema.String }, result: Schema.String })
+const reply = Fn.implement(Reply)(({ text }) => Effect.succeed(`you said: ${text}`))
+const Quote = Fn.define("quote", { argument: { items: Schema.Array(Schema.String) }, result: Schema.Number })
+const Assistant = Actor.define("assistant", {
+  methods: {
+    ask: { argument: { text: Schema.String }, result: Schema.String },
+    post: { argument: { thread: Schema.String, text: Schema.String } }
+  }
+})
+
+// #region call-function
+// an actor calls a function, typed both ways
+const ask = Method.implement(Assistant.methods.ask)({
+  calls: { reply: Call.one(Reply) },
+  on: {
+    start: ({ argument, request }) =>
+      [request.reply({ text: argument.text })],
+    response: {
+      reply: ({ response, succeed }) => [succeed(
+        Exit.isSuccess(response) ? response.value : "no reply")]
+    }
+  }
+})
+// #endregion call-function
+
+// #region call-actor
+// an actor calls an actor by its id,
+// which its make arguments give
+const post = Method.implement(Assistant.methods.post)({
+  calls: { say: Call.one(Conversation.methods.say) },
+  on: {
+    start: ({ argument, request }) => [request.say(
+      { text: argument.text },
+      Actor.idFor(Conversation)({ thread: argument.thread }))],
+    response: { say: ({ succeed }) => [succeed()] }
+  }
+})
+// #endregion call-actor
+
+// #region call-function-function
+// a function calls a function
+const quote = Fn.implement(Quote)(({ items }) =>
+  Effect.forEach(items, (item) => Fn.client(Price)({ item })).pipe(
+    Effect.map((prices) => prices.reduce((a, b) => a + b, 0))))
+// #endregion call-function-function
+
+const assistant = Actor.implement(Assistant)({ methods: { ask, post } })
+const system = ShemProvider.host(assistant, conversation).pipe(
+  Layer.provideMerge(Layer.merge(reply, quote.pipe(Layer.provideMerge(price)))),
+  Layer.provideMerge(ShemProvider.memory))
+await Effect.runPromise(Effect.gen(function* () {
+  const bot = Actor.client(Assistant)()
+  const answer: string = yield* bot.ask({ text: "hi" })
+  assert.equal(answer, "you said: hi")
+  yield* bot.post({ thread: "c9", text: "hello" })
+  // #region calls
+  // an actor, by identity: the same thread is the same actor, anywhere
+  const chat = Actor.client(Conversation)({ thread: "c9" })
+  yield* chat.say({ text: "again" })
+  const history = yield* chat.history()        // string[]
+
+  // a new actor, with a fresh id
+  const fresh = yield* Actor.create(Conversation)({ thread: "c9" })
+
+  // a function, by name
+  const total = yield* Fn.client(Quote)({ items: ["tea", "cake"] })   // number
+  // #endregion calls
+  assert.deepEqual(history, ["hello", "again"])
+  assert.equal(total, 8)
+  assert.deepEqual(Actor.idOf(chat), Actor.idFor(Conversation)({ thread: "c9" }))
+  assert.notDeepEqual(Actor.idOf(fresh), Actor.idOf(chat))
+  assert.deepEqual(yield* fresh.history(), [])
+}).pipe(Effect.provide(system)))
+ok("H8 typed calls: an actor calls a function and an actor by id, a function calls a function")
+ok("H9 identities: make arguments give one actor, Actor.create a fresh one")

@@ -319,6 +319,23 @@ $ node shop.js                   same shem.db
         </div>
       </section>
 
+      <!-- actors and functions call each other, typed -->
+      <section class="section band" id="calls">
+        <div class="wrap">
+          <div class="section-head home-head">
+            <p class="eyebrow center">calls</p>
+            <h2>Actors call actors. <em>Functions call functions.</em></h2>
+          </div>
+          <div class="fn-code">
+            <CodeTabs id="calls-code" files={[
+              { name: "calls.ts", code: region("calls") },
+              { name: "quote.ts", code: region("call-function-function") }
+            ]} />
+          </div>
+          <p class="fine center">Checked by the compiler on both sides, across processes. Inside an actor, a call is a step of its turn: <a href={withBase("/docs/concepts/calls-and-modes/")}>how actors call</a>.</p>
+        </div>
+      </section>
+
       <!-- "for Effect" -->
       <section class="section" id="effect">
         <div class="wrap split">
