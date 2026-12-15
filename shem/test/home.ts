@@ -8,7 +8,8 @@ import assert from "node:assert/strict"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit, Layer, Schema } from "effect"
-import { Actor, Call, Fn, Harness, Http, Idempotency, Invocation, Method, ShemProvider, Timer } from "../src/shem/index.js"
+import * as Ch from "effect/Channel"
+import { Actor, Call, Fn, Harness, Http, Idempotency, Invocation, Method, Model, ShemProvider, Timer } from "../src/shem/index.js"
 import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -316,3 +317,23 @@ await Effect.runPromise(Effect.gen(function* () {
 }).pipe(Effect.provide(system)))
 ok("H8 typed calls: an actor calls a function and an actor by id, a function calls a function")
 ok("H9 identities: make arguments give one actor, Actor.create a fresh one")
+
+// The agent tab: an agent is an actor (Harness.loop); its tools are functions. The model is scripted here; in an app it
+// is any Effect AI provider's LanguageModel (Model.languageModel).
+const scripted = Model.scripted((a) =>
+  a.messages.some((m) => m.role === "tool")
+    ? { text: "Tea costs 3." }
+    : { text: "", calls: [{ id: "c1", name: "price", params: { item: "tea" } }] })
+await Effect.runPromise(Effect.gen(function* () {
+  // #region agent
+  // an agent is an actor: one per conversation, with functions as its tools
+  const support = yield* Actor.create(Harness.Harness)({
+    instructions: "You answer questions about prices.", workspace: null })
+
+  const reply = yield* Ch.runDrain(
+    support.prompt({ text: "What does tea cost?" }))   // the model calls price
+  // #endregion agent
+  assert.deepEqual([reply.text, reply.steps], ["Tea costs 3.", 2])
+}).pipe(Effect.provide(ShemProvider.host(Harness.loop({ tools: [Price] })).pipe(
+  Layer.provide(scripted), Layer.provideMerge(price), Layer.provideMerge(ShemProvider.memory)))))
+ok("H10 an agent answers with a tool call: an actor, with a function as its tool")

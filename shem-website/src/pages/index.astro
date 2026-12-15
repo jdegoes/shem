@@ -120,7 +120,7 @@ const rivals = [
     name: "Durable Objects",
     is: "Cloudflare's stateful objects, one per key, with storage and alarms.",
     adds: "The same actors off Cloudflare too, and tests in memory.",
-    wins: "WebSockets, hibernation, and no Shem writes per turn on your bill."
+    wins: "WebSockets with hibernation today (Shem streams now; its WebSockets come next), and no Shem writes per turn on your bill."
   },
   {
     name: "Effect Cluster and Workflow",
@@ -307,7 +307,8 @@ $ node shop.js                   same shem.db
           </ul>
           <div class="fn-code">
             <CodeTabs id="fn-code" files={[
-              { name: "price.ts", code: region("functions") }
+              { name: "price.ts", code: region("functions") },
+              { name: "agent.ts", code: region("agent") }
             ]} />
           </div>
           <p class="closing">

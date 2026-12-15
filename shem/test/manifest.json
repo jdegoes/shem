@@ -27,7 +27,7 @@
     "claude-agent": {"oks": 8, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "claude-agent-tools": {"oks": 9, "wall": 0.5, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "open-mic": {"oks": 4, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
-    "home": {"oks": 9, "wall": 0.5, "cpu": 0.3, "kind": "timer", "deadline": 204},
+    "home": {"oks": 10, "wall": 0.5, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "guide": {"oks": 7, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "machine": {"oks": 7, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "modes": {"oks": 9, "wall": 1.3, "cpu": 0.3, "kind": "timer", "deadline": 204},
