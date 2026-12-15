@@ -670,10 +670,14 @@ that exist before any request comes:
   its trigger while the deploy's `pool` made reapers
   (`deploy-disconnect-prompt`, bound 1,000 ms). `handover-prompt` forces
   that case: a router interrupted within 100 ms of its watcher's turn's
-  end during a deploy has its call ended within 200 ms of Shem's (one
-  100 ms look interval and two sweeps' runs, see
-  [Disconnects](#disconnects)); the hand-over before slept 500 ms
-  alone. An inbox still takes a `release:` sweep, from a watcher of
+  end during a deploy has its call ended by the watch's own steps: by a
+  watcher of its slot, in the look under way or the next, with at most
+  two sweeps between, the end wire in the first sweep after the read
+  that found the router ended (see [Disconnects](#disconnects)). Its
+  time is said beside what those steps take on a quiet machine (200 ms
+  of Shem's), not judged by it: at load 27.4, Shem's part was 219 ms
+  with every step in order (2026-12-15). The hand-over before slept
+  500 ms alone. An inbox still takes a `release:` sweep, from a watcher of
   an earlier revision during a deploy. A watch that went on as long as
   calls kept coming held both. In a parallel run (the machine's load
   about 28, 2026-12-14), deploy-check's streams kept `pool-2-1`'s watch
@@ -1320,26 +1324,31 @@ agents by type, counted the same way.
 check Shem's delivery rules on Golem with the shared property suite's
 actors, which a copy of this app hosts (`scripts/ordering-copy.mjs`
 builds and deploys it on the run's own server, with the handlers in
-`ordering/ordering.ts`). The restart part interrupts one agent of
-each case in one of its turns and resumes it, at once ("crash"
-cases) or after 0.2 s to 1 s
-("interrupt" cases). Golem ignores an interrupt for an agent with no
-invocation running (it logs "Attempted interrupting worker which is
-idle" and records nothing), so the copy's handlers each spin for about
-0.4 s first, each interrupt is made once its agent is seen running (by
-each case in its own time, not one case at a time, which left a case
-waiting behind the others' pauses until its turn had ended), and
-each must be proven to have landed by an `Interrupted` entry in that
-agent's own oplog. A case whose interrupt never landed fails, and is
-not run again. Before, a "crash" case used Golem's simulated crash and
-took a rise in the server-wide restart count as proof that it landed,
-which another agent's restart could give: a simulated crash leaves
-nothing on the agent it lands on, its oplog and metadata the same as
-with none (`evidence/crash/`); and a case with no landed restart was
+`ordering/ordering.ts`). The restart part interrupts one agent of each
+case in one of its turns and resumes it, at once ("crash" cases) or
+after 0.2 s to 1 s ("interrupt" cases). Golem ignores an interrupt for
+an agent with no invocation running (it logs "Attempted interrupting
+worker which is idle" and records nothing), so the copy's handlers each
+spin for about 0.4 s first, each interrupt is made once its agent is
+seen running (by each case in its own time, not one case at a time,
+which left a case waiting behind the others' pauses until its turn had
+ended), and each must be proven to have landed by an `Interrupted` entry
+in that agent's own oplog. An attempt that did not land says what
+Golem's server log says of it: dropped as idle (Golem had picked up the
+turn but not yet its permit to run, or the turn had ended) or no record.
+A case whose interrupt never landed, Golem having dropped every attempt
+as idle, is run again as a new case of the same shape, at most three
+runs in all, each said; one that never landed for another reason, or on
+its third run, fails. At load 27, a callee's two short turns were both
+dropped so (2026-12-15). Before, a "crash" case used Golem's simulated
+crash and took a rise in the server-wide restart count as proof that it
+landed, which another agent's restart could give: a simulated crash
+leaves nothing on the agent it lands on, its oplog and metadata the same
+as with none (`evidence/crash/`); and a case with no landed restart was
 run a second time. Without the spin, turns last milliseconds, and in
-about half of the cases no restart landed even when made this way (13
-of 26, twice each); before, restarts were not made at a turn, and none
-was checked.
+about half of the cases no restart landed even when made this way (13 of
+26, twice each); before, restarts were not made at a turn, and none was
+checked.
 
 ```sh
 golem agent invoke -L 'ShemCall("c1")' \
@@ -1352,20 +1361,21 @@ golem agent invoke -L 'ShemCall("c2")' \
 
 ### In parallel
 
-`npm run test:parallel` (`scripts/parallel.mjs`) runs `npm test` and
-the three property suites at once, on ten throwaway servers, with the
-same checks. `npm test` and `npm run properties…` still run them one
-by one. Each app is built once: this one, after `test.sh`'s setup part;
-the earlier revision, in a copy rewritten by
-`scripts/old-revision/apply.sh`; and the ordering copy
+`npm run test:parallel` (`scripts/parallel.mjs`) runs `npm test` and the
+three property suites at once, on ten throwaway servers, with the same
+checks. `npm test` and `npm run properties…` still run them one by one.
+`SHEM_GOLEM_SERVERS=S10,S11` (say) runs only the servers named, to check
+them on their own, without comparing the `ok` names. Each app is built
+once: this one, after `test.sh`'s setup part; the earlier revision, in a
+copy rewritten by `scripts/old-revision/apply.sh`; and the ordering copy
 (`ordering-copy.mjs --build`). Each server then gets its own `cp -c`
 clone of this directory, with `../shem` and `../shem-cloudflare` linked
 beside it, because `golem-server-ports.yaml`, `golem-temp/` and the
 rewrites of `src/` and `golem.yaml` belong to one directory. A clone's
 deploy builds nothing. Golem's CLI skips a build step when
-`golem-temp/task-results/` holds a marker for it, but a marker names
-the step by absolute paths, so a clone at another path rebuilt every
-step at first (tsc, rollup and the QuickJS steps of each component).
+`golem-temp/task-results/` holds a marker for it, but a marker names the
+step by absolute paths, so a clone at another path rebuilt every step at
+first (tsc, rollup and the QuickJS steps of each component).
 `scripts/build-markers.mjs` writes each marker again for the clone's
 path, named and hashed (BLAKE3) as Golem names it. A deploy that still
 builds fails the run.
@@ -2042,9 +2052,12 @@ or else the next, reads that router. From Golem's interrupt to the end
 wire, the watcher adds one 100 ms sleep between two looks and at most
 two sweeps (one due before the look that finds the router, and the one
 that sweeps it), besides Golem's reads and queues. `handover-prompt`
-holds Shem's part to that: 100 ms plus 50 ms for each sweep's run (a
-sweep's inbox run took 40.7 ms at most, in a deploy on a quiet
-machine).
+holds each case to those steps, read in order from Golem's server log,
+and says Shem's part of its time beside what they take on a quiet
+machine: 100 ms plus 50 ms for each sweep's run (a sweep's inbox run
+took 40.7 ms at most, in a deploy on a quiet machine). A timer fires
+late and a run takes longer on a loaded machine, so the time is not
+the judge.
 
 The look used to read only routers that had not polled for 300 ms by
 the last sweep's account, the stalest first. A router polls at least

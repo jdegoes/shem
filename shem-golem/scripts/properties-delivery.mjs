@@ -31,7 +31,12 @@
 //   Golem's simulated crash (`recovery-immediately`) is not used: nothing on the agent shows that one landed (its oplog
 //   and metadata are the same with and without one), and the server's restart count it was proven by before is the
 //   whole server's, not the agent's (the fifth audit). One that does not land (its turn ended first) is made again at
-//   the agent's next turn, until the case's work is done; a case whose restart never landed fails.
+//   the agent's next turn, until the case's work is done. Each attempt that did not land says why, from Golem's server
+//   log (SHEM_GOLEM_SERVER_LOG): Golem dropped the interrupt as idle (it had picked up the turn but not yet its
+//   permit to run, or the turn had ended), or no record of it. A case whose restart never landed, every attempt of it
+//   dropped by Golem as idle, is run again, a new case of the same shape, at most RERUNS times in all, each said (a
+//   short turn at load 27 was dropped so twice, 2026-12-15); one that never landed for any other reason, or on its
+//   last run, fails.
 //
 // Generation (decision 289): each part's dimensions list their shapes; rows cover every pair of shapes of every two
 // dimensions (greedy pairwise, as shapes.ts), randomness only picks a representative (a tail of further sends, the
@@ -43,8 +48,9 @@
 // SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG (each run on stderr), SHEM_GOLEM_ORDERING_CASE (one main case's JSON, as a
 // failure prints it, run SHEM_PROPERTY_RUNS times).
 import { need } from "./env.mjs"
+import { forEachRecord } from "./golem-log.mjs"
 import { execFile } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import http from "node:http"
 import { Effect, Layer, Schema } from "effect"
@@ -156,9 +162,11 @@ const restart = async (how, receiver, sender, done) => {
   const id = how.endsWith("receiver") ? receiver : sender
   const crash = how.startsWith("crash")
   const lines = []
+  let dropped = 0
   for (let attempts = 0; !done();) {
     if ((await statusOf(id)) !== "Running") { await sleep(20); continue }
     const got = await (async () => {
+      const from = logSize()
       const at = Date.now()
       const res = await workers(id, "/interrupt", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
       const said = res.status === 200 ? "ok" : `${res.status} ${(await res.text()).slice(0, 200)}`
@@ -168,17 +176,42 @@ const restart = async (how, receiver, sender, done) => {
       if (!crash) await sleep(200 + Math.floor(r() * 800))
       const back = await workers(id, "/resume", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
       const resumed = back.status === 200 ? "resumed" : `resume ${back.status} ${(await back.text()).slice(0, 160)}`
-      return landed ? { at, said: `${said}, ${resumed}` } : { said: `${said}, ${resumed}` }
+      return landed ? { at, said: `${said}, ${resumed}` } : { said: `${said}, ${resumed}`, golem: golemOnInterrupt(id, from) }
     })()
     if (got.at !== undefined) {
       lines.push(`${crash ? "crash" : "interrupt"} ${id} landed on attempt ${attempts} (an Interrupted entry in its oplog): ${got.said}`)
       return { lines, landed: got.at }
     }
-    lines.push(`${crash ? "crash" : "interrupt"} ${id} attempt ${attempts} did not land (${got.said})`)
+    if (got.golem === "dropped as idle") dropped++
+    unlandedSaid.set(got.golem, (unlandedSaid.get(got.golem) ?? 0) + 1)
+    lines.push(`${crash ? "crash" : "interrupt"} ${id} attempt ${attempts} did not land (${got.said}; Golem's log: ${got.golem})`)
   }
   lines.push(`${how}: never landed (${id} was not seen running a turn that a restart landed in before the case's work was done)`)
-  return { lines }
+  // (every attempt dropped by Golem as idle, at least one made: the observed reason a case is run again)
+  return { lines, dropped: lines.length > 1 && dropped === lines.length - 1 }
 }
+const logPath = process.env.SHEM_GOLEM_SERVER_LOG
+const logSize = () => { try { return logPath === undefined ? 0 : statSync(logPath).size } catch { return 0 } }
+/** What Golem's server log says, since byte `from`, of an interrupt of agent `id` that did not land: "dropped as
+ *  idle" (its "Attempted interrupting worker which is idle", in a record naming the agent), or that it has no record
+ *  of one. (The agent named by its actor and its case's run id: the log quotes the key its own way.) */
+const golemOnInterrupt = (id, from) => {
+  if (logPath === undefined) return "not read (SHEM_GOLEM_SERVER_LOG unset)"
+  const actor = id.slice(0, id.indexOf("(") + 1), rid = /\\?"r\\?":\\?"([^"\\]+)/.exec(id)?.[1]
+  let idle = false
+  try {
+    forEachRecord(logPath, from, (rec) => {
+      if (idle || !rec.msg.includes("Attempted interrupting worker which is idle")) return
+      const text = [rec.msg, ...rec.spans].join(" ")
+      if (text.includes(actor) && rid !== undefined && text.includes(rid)) idle = true
+    })
+  } catch (e) { return `not read (${String(e).slice(0, 120)})` }
+  return idle ? "dropped as idle" : "no record of a dropped interrupt"
+}
+const RERUNS = 3
+/** The attempts that did not land, by what Golem's log said of them, and the cases run again: said at the end. */
+const unlandedSaid = new Map()
+let rerun = 0
 const unlanded = (c, x) => c.restart !== "none" && x.restart.landed === undefined ? `the restart never landed: ${x.restart.lines.join("; ")}` : undefined
 
 // ---------------------------------------------------------------- main: the handler sender and Effect code to one receiver
@@ -332,11 +365,18 @@ const pass = async (name, coverage, rows, toCase, runCase, judgeRun, showCase, s
   const worker = async () => {
     while (i < cs.length) {
       const c = cs[i++]
-      const x = await runCase(c)
-      if (debug) console.error(`# ${showCase(c)}\n#   ${showRun(x)}`)
+      let x, why
+      for (let n = 1; ; n++) {
+        x = await runCase(c)
+        if (debug) console.error(`# ${showCase(c)}\n#   ${showRun(x)}`)
+        why = judgeRun(c, x)
+        // (run again only on the observed reason: its restart never landed, Golem having dropped every attempt as idle)
+        if (why === undefined || n >= RERUNS || c.restart === "none" || x.restart?.landed !== undefined || x.restart?.dropped !== true) break
+        rerun++
+        notes.push(`${showCase(c).split("\n")[0]}: run ${n} (${x.rid}) run again: its restart never landed, Golem dropped each attempt as idle (${x.restart.lines.join("; ")})`)
+      }
       const d = dupsOf(x)
       if (d.length > 0) notes.push(`${showCase(c).split("\n")[0]}: applied again ${show(d)}`)
-      const why = judgeRun(c, x)
       if (why === undefined) continue
       // (a failing case fails: it is not run again, and so never passed by a second run that held)
       fails.push(`${showCase(c)}\n    why: ${why}\n    ${showRun(x)}`)
@@ -385,6 +425,7 @@ if (parts.includes("restart")) {
   await pass("Golem callee to caller across a crash or an interrupt (callee or caller agent): triggers, requests, elements and the end each at least once",
     new Coverage("golem callee to caller across a restart", rbDims), pairwise(rbDims), backCase, runBack, (c, x) => unlanded(c, x) ?? judgeBack(c, x.log, true), showBack, showBackRun, (x) => duplicates(x.log))
 }
+if (parts.includes("restart")) console.log(`# restarts: ${[...unlandedSaid.values()].reduce((a, b) => a + b, 0)} attempts did not land (Golem's log: ${[...unlandedSaid].map(([k, v]) => `${k} ${v}`).join(", ") || "none"}); ${rerun} cases run again for it`)
 if (restartsDone > 0) console.log(`# ${restartsMidRun} of ${restartsDone} handler-sender restarts landed before \`go\` answered (the rest after its end, while late sends and Effect code's may still be in flight)`)
 console.log(`# parts ${parts.join(",")} on ${app} (${domain}); ran in ${Math.round((Date.now() - started) / 1000)} s`)
 process.exit(failed ? 1 : 0)

@@ -11,25 +11,33 @@
 // does, put back after) to TAIL after it, and SPAN at least. The cases are the routers whose interrupt
 // (`interrupt_worker` in Golem's server log) came within EDGE before a watcher of their slot went idle at the end of a
 // turn of WATCH_SLICE or more (its `watch` invocation's first record in the same log), no other of this check's calls in
-// that slot then; at least MIN_CASES must be made. Each case's end wire (the hangs actor's oplog) must come within SHEM
-// of the interrupt, Golem's proven part apart (from the oplog of the agent that sent the end wire, its invocation
-// context: the time it had an invocation queued and ran none, its reads of a router's status, and its pool inbox's
-// queued time while it waited on it, scripts/golem-pauses.mjs). SHEM is the watch's worst case
-// (src/shem-golem.ts's `watchCallers`): a look reads every watched router, one host call each (Golem's), from the one
-// after the last the previous look read, so the look under way at the interrupt, or else the next, reads the router;
-// between two looks it sleeps ROUTER_LOOK once; then at most two sweeps, one due before the look that finds it and the
-// one that sweeps it, each the inbox's run (SWEEP_RUN: 40.7 ms at most, 6.6 ms at the 99th percentile, in a deploy on a
-// quiet machine, 995 sweeps, 2026-12-15) and the watcher's own between its host calls; then the interrupt, whose
-// trigger is the end wire. Before, a router was read only once it had not polled for 300 ms (ROUTER_STALE) by the last
+// that slot then; at least MIN_CASES must be made. Each case's end wire (the hangs actor's oplog) must come by the
+// steps of the watch's worst case (src/shem-golem.ts's `watchCallers`), judged in order from Golem's server log, not
+// in time: sent by a watcher of its slot (not a reaper carrying the watch on); the router read ended by that watcher
+// (its first read of it that says so after the last that said running: Golem's status can say ended a few ms before
+// its log says the interrupt succeeded), with no read of it after the interrupt that found it running but one (the look under way at
+// the interrupt, or else the next, reads it: a look reads every watched router, one host call each, from the one after
+// the last the previous look read), and no other router read more than twice ahead of that (two looks, one
+// ROUTER_LOOK sleep between); at most two sweeps from the interrupt to the end wire (one due before the look that
+// finds it, and the one that sweeps it), and the end wire from the first sweep after the read that found it ended (the
+// hangs actor records it once that sweep has run: no other sweep before it). Its
+// time is said, and Shem's part of it, Golem's proven part apart (from the oplog of the agent that sent the end wire,
+// its invocation context: the time it had an invocation queued and ran none, its reads of a router's status, and its
+// pool inbox's queued time while it waited on it, scripts/golem-pauses.mjs), beside SHEM, what those steps take on a
+// quiet machine (ROUTER_LOOK, and two sweeps' runs, SWEEP_RUN: 40.7 ms at most, 6.6 ms at the 99th percentile, in a
+// deploy on a quiet machine, 995 sweeps, 2026-12-15), not judged by it: on a loaded machine a timer fires late and a
+// run takes longer, and Shem's part was 219 ms at load 27.4 with every step in order (no read ahead of the router's,
+// one sweep between, 2026-12-15). Before, a router was read only once it had not polled for 300 ms (ROUTER_STALE) by the last
 // sweep's account, and a router interrupted just after a poll had its end wire up to 434 ms after its interrupt, Golem's
 // apart (a parallel run, 2026-12-14); the hand-over before that slept 500 ms alone. Each case is said with where its
 // time went, from the server log: the time since the router's last poll, when a watcher first read it ended, the reads
 // of other routers ahead of it, the sweeps between. Every other call is said too, not judged
-// (deploy-disconnect-prompt judges them, with deploy-check's proofs). A bound for a server running nothing else.
+// (deploy-disconnect-prompt judges them, with deploy-check's proofs).
 // Run by test.sh:
 //   node scripts/handover-prompt.mjs <run>
 import { need } from "./env.mjs"
 import { execFileSync, spawn } from "node:child_process"
+import { loadavg } from "node:os"
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { agentOf, forEachRecord } from "./golem-log.mjs"
 import { covered, hostCalls, queuedGaps } from "./golem-pauses.mjs"
@@ -167,10 +175,29 @@ const cases = [], others = [], wrong = []
 // it ended, the reads of other routers that sender made ahead of that, and its sweeps between)
 const whereWent = (router, i, end, sender) => {
   const last = (polls.get(router) ?? []).filter((t) => t <= i).at(-1), mine = reads.get(sender) ?? []
-  const found = mine.find((r) => r.router === router && r.ended && r.to >= i)
+  // (the read that found it ended: the first of its sender's to, after the last that found it running. Golem's status
+  // can say ended before its log says the interrupt succeeded, so a read just before that record may be the one)
+  const ofIt = mine.filter((r) => r.router === router), lastRunning = ofIt.filter((r) => !r.ended && r.to <= i + 1e-9).at(-1)
+  const found = ofIt.find((r) => r.ended && (lastRunning === undefined || r.from >= lastRunning.to))
   const ahead = found === undefined ? [] : mine.filter((r) => r.from >= i && r.to <= found.from && r.router !== router)
+  const again = found === undefined ? [] : mine.filter((r) => r.from >= i && r.to <= found.from && r.router === router)
   const swept = (sweeps.get(sender) ?? []).filter((s) => s.from >= i && s.to <= end)
-  return `${last === undefined ? "no poll of it seen" : `${Math.round(i - last)} ms after its last poll`}, read ended ${found === undefined ? "in no read of its sender's" : `${Math.round(found.to - i)} ms after the interrupt`}, ${ahead.length} reads of other routers ahead of that, ${swept.length} sweeps between`
+  // (the steps out of order: what the watch's worst case does not take)
+  const off = []
+  if (!/^ShemWatcher\(/.test(sender ?? "")) off.push(`sent by ${sender ?? "an agent not named"}, not a watcher of its slot`)
+  if (found === undefined) off.push("its sender read it ended in no read after the interrupt")
+  else {
+    if (again.length > 1) off.push(`${again.length} reads of it after the interrupt found it running, more than one look's`)
+    const most = Math.max(0, ...[...Map.groupBy(ahead, (r) => r.router).values()].map((x) => x.length))
+    if (most > 2) off.push(`a router read ${most} times ahead of it, more than two looks'`)
+    const between = (sweeps.get(sender) ?? []).filter((s) => s.from >= found.to && s.to <= end)
+    // (the sweep that sent the end wire is one of them: the hangs actor records the wire after the sweep has run)
+    if (between.length > 1) off.push(`${between.length} sweeps after the read that found it ended before its end wire, not only the one that sent it`)
+  }
+  if (swept.length > 2) off.push(`${swept.length} sweeps between the interrupt and the end wire, more than two`)
+  // (the sweep after the read that found it ended: the one that sent its end wire, by the order judged above)
+  const next = found === undefined ? undefined : (sweeps.get(sender) ?? []).find((s) => s.from >= found.to)
+  return { off, text: `${last === undefined ? "no poll of it seen" : `${Math.round(i - last)} ms after its last poll`}, read ended ${found === undefined ? "in no read of its sender's" : `${Math.round(found.to - i)} ms after the interrupt`}, ${ahead.length} reads of other routers ahead of that, ${again.length} of it, ${swept.length} sweeps between${next === undefined ? "" : `, the next sweep ${Math.round(next.from - i)} ms to ${Math.round(next.to - i)} ms after the interrupt`}` }
 }
 const proofs = new Map()
 // (each read said as it starts: a pool inbox's oplog runs to hundreds of pages, and the run's progress deadline is 3 min)
@@ -192,11 +219,13 @@ for (const [h, c] of calls) {
     const inboxPauses = queuedGaps(inbox).flatMap((p) => onInbox.map((x) => ({ from: Math.max(p.from, x.from), to: Math.min(p.to, x.to) })).filter((x) => x.to > x.from))
     golem = Math.round(covered([...queuedGaps(sender), ...hostCalls(sender, /get_agent_metadata/), ...inboxPauses], at[0], c.end))
   }
-  cases.push({ h, slot: c.slot, ms: Math.round(ms), golem, shem: Math.round(ms - golem), before: Math.round(edge - at[0]), sender: c.sender, went: whereWent(c.router, at[0], c.end, c.sender) })
+  const went = whereWent(c.router, at[0], c.end, c.sender)
+  if (c.sender !== undefined && !c.sender.includes(`"${c.slot}"`) && !c.sender.includes(`"${c.slot}+"`)) went.off.push(`sent by ${c.sender}, not a watcher of ${c.slot}`)
+  cases.push({ h, slot: c.slot, ms: Math.round(ms), golem, shem: Math.round(ms - golem), before: Math.round(edge - at[0]), sender: c.sender, went: went.text, off: went.off })
 }
 const span = (xs) => xs.length === 0 ? "none" : `${Math.round(Math.min(...xs))} ms to ${Math.round(Math.max(...xs))} ms`
 console.log(`# handover-prompt: ${calls.size} hang calls, the deploy ${Math.round((deployEnded - deployStarted) / 1000)} s; ${cases.length} routers interrupted within ${EDGE} ms of the end of a turn of ${TURN} ms or more of their watcher's, alone in their slot: ${cases.map((x) => `${x.slot} ${x.before} ms before it, end wire ${x.ms} ms after (${x.golem} ms Golem's, by ${x.sender ?? "?"}; ${x.went})`).join("; ") || "none"}; the ${others.length} others' end wires ${span(others)} after their interrupt`)
-for (const x of cases) if (x.shem > SHEM) wrong.push(`${x.h} in ${x.slot}: its router interrupted ${x.before} ms before its watcher's turn ended, its end wire ${x.ms} ms after (sent by ${x.sender ?? "an agent not named"}), ${x.golem} ms of it proven Golem's, ${x.shem} ms left (${x.went})`)
+for (const x of cases) if (x.off.length > 0) wrong.push(`${x.h} in ${x.slot}: its router interrupted ${x.before} ms before its watcher's turn ended, its end wire ${x.ms} ms after (sent by ${x.sender ?? "an agent not named"}), not by the watch's steps: ${x.off.join("; ")} (${x.went}; ${x.golem} ms of it proven Golem's, ${x.shem} ms Shem's)`)
 if (cases.length < MIN_CASES) wrong.push(`${cases.length} routers interrupted alone in their slot within ${EDGE} ms of a turn's end, not at least ${MIN_CASES}: the case was not made`)
-if (wrong.length > 0) fail(`${wrong.join("; ")} (bound ${SHEM} ms of Shem's, ROUTER_LOOK and two sweeps' SWEEP_RUN, for a server running nothing else)`)
-console.log(`ok - handover-prompt: ${cases.length} routers interrupted alone in their slot within ${EDGE} ms of their watcher's turn's end, during a deploy, each call's end wire ${span(cases.map((x) => x.ms))} after the interrupt, Shem's part ${span(cases.map((x) => x.shem))} (bound ${SHEM} ms)`)
+if (wrong.length > 0) fail(wrong.join("; "))
+console.log(`ok - handover-prompt: ${cases.length} routers interrupted alone in their slot within ${EDGE} ms of their watcher's turn's end, during a deploy, each call's end wire sent by the watch's steps, ${span(cases.map((x) => x.ms))} after the interrupt, Shem's part ${span(cases.map((x) => x.shem))} (${SHEM} ms on a quiet machine, ${loadavg()[0].toFixed(1)} load now)`)

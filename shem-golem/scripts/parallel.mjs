@@ -46,7 +46,8 @@
 // every server that failed without one, and every server whose deploy built again, is reported at the end; and the ok
 // names, with how many times each is said, must equal a sequential run's (scripts/parallel-names.txt, made with
 // --names-from from the logs of npm test and the three property suites; run-agents-deleted is said once per swept
-// server, so only its presence is compared).
+// server, so only its presence is compared). SHEM_GOLEM_SERVERS=<ids> (S10,S11, say) runs only those servers, for a
+// check of them on their own: the ok names are then not compared.
 //
 // Clean-up: the run's directory (/private/tmp/shem-golem-parallel-<random>: the builds, the clones, the logs) is deleted
 // at its end. SIGINT, SIGTERM or SIGHUP stops every server's runner (SIGTERM to its process group: it stops its command
@@ -400,6 +401,10 @@ try {
     { id: "S4", what: "watch-held", flags: ["--prebuilt"], ...test("watch-held"), weight: 3 },
     { id: "S6", what: "throughput", flags: ["--prebuilt"], ...test("throughput"), weight: 3, quiet: true },
     { id: "S5", what: "leases, timer-prompt, interrupt-prompt (latency part)", flags: ["--prebuilt"], ...test("latency"), weight: 2, quiet: true }]
+  // (only some, SHEM_GOLEM_SERVERS)
+  const onlyThese = (process.env.SHEM_GOLEM_SERVERS ?? "").split(",").filter(Boolean)
+  for (const id of onlyThese) if (!servers.some((s) => s.id === id)) { console.log(`not ok - SHEM_GOLEM_SERVERS: no server ${id}`); process.exit(2) }
+  if (onlyThese.length > 0) servers.splice(0, servers.length, ...servers.filter((s) => onlyThese.includes(s.id)))
   for (const s of servers) { s.state = "waiting"; s.log = join(run, `${s.id}.log`) }
   // (a server is past its deploy once golem-server.mjs or ordering-copy.mjs says it deployed, or its first check ends)
   // (S1's deploys are its old phase's: over once test.sh says so)
@@ -458,7 +463,8 @@ if (stopping !== undefined) await new Promise(() => {})
 const wall = Date.now() - t0
 console.log("")
 say(`wall ${secs(wall)}; ${results.filter((r) => /^S/.test(r.id)).map((r) => `${r.id} ${secs(r.ms)}${r.code ? ` (exit ${r.code})` : ""}`).join(", ")}`)
-if (!existsSync(NAMES)) failures.push(`no ${NAMES}: the ok names of a sequential run (--names-from) to check this run's against`)
+if ((process.env.SHEM_GOLEM_SERVERS ?? "") !== "") say(`ok names: not compared, only ${process.env.SHEM_GOLEM_SERVERS} run`)
+else if (!existsSync(NAMES)) failures.push(`no ${NAMES}: the ok names of a sequential run (--names-from) to check this run's against`)
 else {
   const want = new Map(read(NAMES).split("\n").filter((l) => l && !l.startsWith("#")).map((l) => { const [c, ...n] = l.split("\t"); return [n.join("\t"), Number(c)] }))
   const diff = []
