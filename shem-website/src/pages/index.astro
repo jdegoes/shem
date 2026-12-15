@@ -133,9 +133,9 @@ const rivals = [
 const gaps = [
   {
     title: "Deploying with work in flight",
-    body: "What a deploy does to calls still running is designed but not built.",
+    body: "What a deploy does to calls still running is designed and being built.",
     href: `${SOURCE_URL}/blob/main/shem-tickets/0013-deploying-new-code-while-work-is-in-flight-has-no-story.md`,
-    link: "Ticket 13"
+    link: "The design"
   },
   { title: "No production references", body: "Nobody runs Shem in production yet." },
   { title: "Early", body: "The packages are unpublished, and the API will change." },
@@ -281,7 +281,7 @@ $ node shop.js                   same shem.db
               <div class="window-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file">two runs, one charge</span></div>
               <pre class="transcript">{transcript}</pre>
               <figcaption class="caption">
-                This run is a test: <a href={`${SOURCE_URL}/blob/main/shem/test/home.ts`}>home.ts</a>, H4.
+                Every commit runs this crash as <a href={`${SOURCE_URL}/blob/main/shem/test/home.ts`}>a test</a>.
               </figcaption>
             </figure>
           </div>
