@@ -280,14 +280,14 @@ type StoreService = ShemProvider.Store["Service"]
 /** A store over `inner` that lets `limit` writes land and drops the rest (the process died after its limit-th). */
 const dying = (inner: StoreService, limit: number | undefined, counter: { writes: number; last: string }, onDeath: () => void): StoreService => {
   let dead = false
-  const write = <A extends Array<unknown>>(f: ((...a: A) => void) | undefined, what?: string) => f && ((...a: A) => {
-    if (dead) return
-    if (limit !== undefined && counter.writes >= limit) { dead = true; onDeath(); return }
+  const write = <A extends Array<unknown>>(f: ((...a: A) => Effect.Effect<void, unknown>) | undefined, what?: string) => f && ((...a: A) => Effect.suspend(() => {
+    if (dead) return Effect.void
+    if (limit !== undefined && counter.writes >= limit) { dead = true; onDeath(); return Effect.void }
     counter.writes++
     counter.last = what ?? (a.length === 1 ? "~clients" : String(a[0]))
     if (process.env.SHEM_CRASHES_TRACE) process.stderr.write(`# write ${counter.writes}${limit !== undefined ? ` (limit ${limit})` : ""}: ${String(a[0]).slice(0, 60)} ${String(a[1] ?? "").slice(0, 400)}\n`)
-    f(...a)
-  })
+    return f(...a)
+  }))
   return {
     ...inner,
     save: write(inner.save.bind(inner))!,
@@ -300,7 +300,7 @@ const dying = (inner: StoreService, limit: number | undefined, counter: { writes
 const mapStore = (): StoreService => {
   const m = new Map<string, string>()
   let clients: string | undefined
-  return { save: (id, s) => { m.set(id, s) }, load: (id) => m.get(id), ids: () => [...m.keys()], saveClients: (j) => { clients = j }, loadClients: () => clients } as StoreService
+  return { save: (id, s) => Effect.sync(() => { m.set(id, s) }), load: (id) => m.get(id), ids: () => [...m.keys()], saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients } as StoreService
 }
 
 // ---------------------------------------------------------------- running a case

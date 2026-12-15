@@ -130,21 +130,22 @@ const napper = Actor.implement(Napper)({
 const adv5 = Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined
-  const inner: StoreService = { save: (id, s) => { m.set(id, s) }, load: (id) => m.get(id), ids: () => [...m.keys()], saveClients: (j) => { clients = j }, loadClients: () => clients } as StoreService
+  const inner: StoreService = { save: (id, s) => Effect.sync(() => { m.set(id, s) }), load: (id) => m.get(id), ids: () => [...m.keys()], saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients } as StoreService
   let dead = false
   let armed = false
   const dying: StoreService = {
     ...inner,
-    save: (id, s) => {
-      if (dead) return
-      inner.save(id, s)
-      // (the timer list saved holding the sleep, then saved again without it: the process dies right after)
-      if (id === "~timers" && s !== "[]") armed = true
-      else if (id === "~timers" && armed) dead = true
-      // (and since pass 104, each timer an entry of its own: saved holding the sleep, then saved empty, removed)
-      else if (id.startsWith("~timer/") && s !== "") armed = true
-      else if (id.startsWith("~timer/") && armed) dead = true
-    }
+    save: (id, s) => Effect.suspend(() => {
+      if (dead) return Effect.void
+      return Effect.tap(inner.save(id, s), () => Effect.sync(() => {
+        // (the timer list saved holding the sleep, then saved again without it: the process dies right after)
+        if (id === "~timers" && s !== "[]") armed = true
+        else if (id === "~timers" && armed) dead = true
+        // (and since pass 104, each timer an entry of its own: saved holding the sleep, then saved empty, removed)
+        else if (id.startsWith("~timer/") && s !== "") armed = true
+        else if (id.startsWith("~timer/") && armed) dead = true
+      }))
+    })
   } as StoreService
   const app = ShemProvider.host(napper).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet))
   const first = yield* Scope.make()
@@ -177,9 +178,9 @@ const teller = Actor.implement(Teller)({ calls: { note: Call.one(Notes.methods.n
 const adv7 = Effect.gen(function* () {
   const m = new Map<string, string>()
   let clients: string | undefined
-  const inner: StoreService = { save: (id, s) => { m.set(id, s) }, load: (id) => m.get(id), ids: () => [...m.keys()], saveClients: (j) => { clients = j }, loadClients: () => clients } as StoreService
+  const inner: StoreService = { save: (id, s) => Effect.sync(() => { m.set(id, s) }), load: (id) => m.get(id), ids: () => [...m.keys()], saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients } as StoreService
   let dead = false
-  const dying: StoreService = { ...inner, save: (id, s) => { if (id.startsWith("adv103notes/")) dead = true; if (!dead) inner.save(id, s) }, saveClients: (j) => { if (!dead) inner.saveClients!(j) } } as StoreService
+  const dying: StoreService = { ...inner, save: (id, s) => Effect.suspend(() => { if (id.startsWith("adv103notes/")) dead = true; return dead ? Effect.void : inner.save(id, s) }), saveClients: (j) => Effect.suspend(() => dead ? Effect.void : inner.saveClients!(j)) } as StoreService
   const app = Layer.mergeAll(ShemProvider.host(notes), ShemProvider.host(teller)).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet))
   const first = yield* Scope.make()
   const ctx1 = yield* Layer.buildWithScope(app.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, dying))) as unknown as Layer.Layer<never>, first)

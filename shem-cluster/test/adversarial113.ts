@@ -78,7 +78,7 @@ const scenario = (direction: "emit" | "send", reload: "runner death" | "refused 
   const inner = Context.get(base as any, ShemProvider.Store as any) as StoreSvc
   const sender = direction === "emit" ? "adv113ce/" : "adv113cp/"
   const st = { refuseNext: false, refused: 0 }
-  const store: StoreSvc = { ...inner, save: (key, v) => { if (st.refuseNext && key.startsWith(sender)) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") } inner.save(key, v) } }
+  const store: StoreSvc = { ...inner, save: (key, v) => Effect.suspend(() => { if (st.refuseNext && key.startsWith(sender)) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") } return inner.save(key, v) }) }
   const storage = Context.add(base as Context.Context<any>, ShemProvider.Store as any, store)
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(config))
   const hosted = (ShemProvider.host as any)(e, r, k, p) as Layer.Layer<never, never, any>

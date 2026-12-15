@@ -22,7 +22,7 @@ const quiet = Logger.layer([])
 const unlisted = () => {
   const m = new Map<string, string>()
   let clients: string | undefined
-  const store: StoreService = { save: (k, v) => { m.set(k, v) }, load: (k) => m.get(k), remove: (k) => { m.delete(k) }, saveClients: (j) => { clients = j }, loadClients: () => clients }
+  const store: StoreService = { save: (k, v) => Effect.sync(() => { m.set(k, v) }), load: (k) => m.get(k), remove: (k) => Effect.sync(() => { m.delete(k) }), saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients }
   return { m, store }
 }
 
@@ -97,7 +97,7 @@ const u2 = Effect.gen(function* () {
 const u3 = Effect.gen(function* () {
   const { m, store } = unlisted()
   let indexWrites = 0
-  const counted: StoreService = { ...store, save: (k, v) => { if (k.startsWith("~actor/")) indexWrites++; store.save(k, v) } }
+  const counted: StoreService = { ...store, save: (k, v) => Effect.suspend(() => { if (k.startsWith("~actor/")) indexWrites++; return store.save(k, v) }) }
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(ShemProvider.host(b).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, counted)), Layer.provide(quiet)))
     for (let i = 0; i < 50; i++) yield* Effect.provide(Actor.client(B)().work(), ctx)

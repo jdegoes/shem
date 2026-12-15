@@ -31,7 +31,7 @@ const refused = (op: Op) => Effect.runPromise(Effect.gen(function* () {
   const store = yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")), storeScope)
   const inner = Context.get(store, ShemProvider.Store)
   const refuse = { next: false }
-  const refusing: ShemProvider.Store["Service"] = { ...inner, save: (id, v) => { if (refuse.next) { refuse.next = false; throw new Error("the store refused the save") } inner.save(id, v) } }
+  const refusing: ShemProvider.Store["Service"] = { ...inner, save: (id, v) => Effect.suspend(() => { if (refuse.next) { refuse.next = false; throw new Error("the store refused the save") } return inner.save(id, v) }) }
   const env = ShemProvider.host(note).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, refusing)))
   let scope = yield* Scope.make()
   let ctx = (yield* Layer.buildWithScope(env as unknown as Layer.Layer<never>, scope)) as Context.Context<never>

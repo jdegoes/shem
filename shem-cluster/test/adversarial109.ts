@@ -17,7 +17,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 })
 const mapStore = () => {
   const m = new Map<string, string>()
-  return { m, store: { save: (id: string, s: string) => { m.set(id, s) }, load: (id: string) => m.get(id), remove: (id: string) => { m.delete(id) }, ids: () => [...m.keys()], saveClients: () => {}, loadClients: () => undefined } }
+  return { m, store: { save: (id: string, s: string) => Effect.sync(() => { m.set(id, s) }), load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { m.delete(id) }), ids: () => [...m.keys()], saveClients: () => Effect.void, loadClients: () => undefined } }
 }
 type Internals = { readonly tails: Map<unknown, unknown>; readonly fibers: Set<unknown> }
 const internalsOf = (ctx: Context.Context<any>) => (Context.get(ctx, ShemProvider.ShemProvider as any) as unknown as Record<symbol, Internals | undefined>)[Symbol.for("shem/internal/system")]

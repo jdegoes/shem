@@ -73,9 +73,9 @@ const refusingStore = (inner: Svc, refusing: Refusing): Svc => {
   }
   return {
     ...inner,
-    save: (id: string, s: string) => { guard(id); inner.save(id, s) },
-    ...(inner.remove ? { remove: (id: string) => { guard(id); inner.remove!(id) } } : {}),
-    ...(inner.saveClients ? { saveClients: (j: string) => { guard("~clients"); inner.saveClients!(j) } } : {})
+    save: (id: string, s: string) => Effect.suspend(() => { guard(id); return inner.save(id, s) }),
+    ...(inner.remove ? { remove: (id: string) => Effect.suspend(() => { guard(id); return inner.remove!(id) }) } : {}),
+    ...(inner.saveClients ? { saveClients: (j: string) => Effect.suspend(() => { guard("~clients"); return inner.saveClients!(j) }) } : {})
   } as Svc
 }
 

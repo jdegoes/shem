@@ -99,8 +99,8 @@ const adv83 = check("ADV8-3 a sleep that never ends does not end after a restart
   const saved = new Map<string, string>()
   let clients: string | undefined
   const disk = Layer.succeed(ShemProvider.Store, {
-    save: (id: string, snap: string) => { saved.set(id, snap) }, load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
-    saveClients: (json: string) => { clients = json }, loadClients: () => clients
+    save: (id: string, snap: string) => Effect.sync(() => { saved.set(id, snap) }), load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
+    saveClients: (json: string) => Effect.sync(() => { clients = json }), loadClients: () => clients
   })
   const boot = () => ShemProvider.host(waiter3).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(disk))
   const before = yield* Effect.gen(function* () {

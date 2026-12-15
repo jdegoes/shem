@@ -42,8 +42,8 @@ const w1 = Actor.implement(W1)({
 const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { clients: string | undefined } = { clients: undefined }
-  const base = { save: (k: string, v: string) => { m.set(k, v) }, load: (k: string) => m.get(k), saveClients: (j: string) => { st.clients = j }, loadClients: () => st.clients }
-  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) } } : base
+  const base = { save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k), saveClients: (j: string) => Effect.sync(() => { st.clients = j }), loadClients: () => st.clients }
+  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : base
   const env = () => ShemProvider.host(w1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const receipt = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
@@ -69,10 +69,10 @@ const adv1b = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { clients: string | undefined; refuseNext: boolean; refused: number } = { clients: undefined, refuseNext: false, refused: 0 }
   const base = {
-    save: (k: string, v: string) => { if (st.refuseNext && k.startsWith("adv113w1/")) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) },
-    load: (k: string) => m.get(k), saveClients: (j: string) => { st.clients = j }, loadClients: () => st.clients
+    save: (k: string, v: string) => Effect.sync(() => { if (st.refuseNext && k.startsWith("adv113w1/")) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) }),
+    load: (k: string) => m.get(k), saveClients: (j: string) => Effect.sync(() => { st.clients = j }), loadClients: () => st.clients
   }
-  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) } } : base
+  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : base
   const env = () => ShemProvider.host(w1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const elements = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
@@ -127,10 +127,10 @@ const adv2 = (listed: boolean, how: "restart" | "refused turn") => silently(Effe
   const m = new Map<string, string>()
   const st = { refuseNext: false, refused: 0 }
   const base = {
-    save: (k: string, v: string) => { if (st.refuseNext && k.startsWith("adv113p2/")) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) },
-    load: (k: string) => m.get(k), saveClients: (_: string) => {}, loadClients: () => undefined
+    save: (k: string, v: string) => Effect.sync(() => { if (st.refuseNext && k.startsWith("adv113p2/")) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) }),
+    load: (k: string) => m.get(k), saveClients: (_: string) => Effect.void, loadClients: () => undefined
   }
-  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) } } : base
+  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : base
   const env = () => ShemProvider.host(p2, k2).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const first = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())

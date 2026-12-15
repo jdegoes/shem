@@ -701,6 +701,24 @@ A `Store` without `ids` cannot list what it holds, so Shem names each
 actor it stores in the store itself (one entry per actor, written once),
 and hosting a type resumes those actors' pending work as with any store.
 
+A `Store` reads synchronously and writes as an Effect: `save(id,
+snapshot)`, `remove(id)` and `saveClients(json)` each return
+`Effect<void, unknown>`, run at once. A write that completes at once
+(the memory and SQLite stores', on a free file) is used at once; one that
+suspends (a file another process holds the write lock of) closes an
+output gate until it ends. While it is closed, nothing that depends on
+the write leaves: no reply, no request or element a turn sends, no later
+delivery, and no other write, so every write is made in order, one at a
+time, and a caller never hears of a turn before it is stored. A write
+that fails, at once or late, refuses its turn as a refused save always
+did: the actor goes back to its last snapshot, nothing the turn made is
+sent, and its caller hears interruption, whatever the failure (a defect
+or a typed error, as a fencing store's `Fenced`). An entry point that
+writes before it answers (`Actor.create`, `submit`, `trigger`,
+`triggerAt`) answers once its write is made, and fails if it is refused.
+A store reads its own writes, made or waiting. `test/output-gate.ts`
+checks each over a store that holds a chosen write.
+
 ```ts
 const receipt = yield* c.add.submit({ by: 5 })            // durable; data
 const call = yield* Invocation.attach(Counter)(receipt)   // any process
@@ -815,10 +833,17 @@ keep Sharding's messages and Shem's store in one SQLite file through
 `sqliteClient(path)` and `sqliteStore(path)`, which share one connection
 per file per process: `node:sqlite` waits for a lock synchronously, so a
 second connection writing during a transaction stopped the thread and
-failed "database is locked". An actor or call has one owner at a time
-there too, as on Cloudflare and Golem: a runner that stalls past its
-lease (15 s, so a runner gone is noticed in about that) while another
-takes its shards over writes nothing more of what it held. Each shard
+failed "database is locked". The store's writes wait for another
+process's lock without blocking the event loop: each is tried with no
+busy timeout and tried again after a pause (2 ms, doubling to 50 ms),
+in order, so a busy file holds the runner's output back but never
+answers a caller with "database is locked". A write of an actor or call
+waits no longer than its runner's lease of the shard: once that lapses
+the write is refused (`Fenced`) and the entity stops there. An actor or
+call has one owner at a time there too, as on Cloudflare and Golem: a
+runner that stalls past its lease (15 s, so a runner gone is noticed in
+about that) while another takes its shards over writes nothing more of
+what it held. Each shard
 has a generation, moved on when a runner other than the last takes it
 (or the last takes it back after its lease lapsed);
 an activation takes it under a check that the shard's lock is this
@@ -1781,5 +1806,8 @@ under a CPU budget (`SHEM_TEST_WIDTH`; `1` runs them one at a time),
 each in a temporary folder and a block of ports of its own, checked
 against `test/manifest.json` (how many `ok` lines each prints, its hang
 deadline, its measured times). A hang, a wrong count or a file left
-behind fails the suite, and every failure is reported. `code/README.md`
+behind fails the suite, and every failure is reported, with its whole
+output kept on disk past the run, outside every temporary folder
+(`~/.shem-test-failures`, or `SHEM_TEST_FAILURES`; the summary names
+it, `kept: <path>`). `code/README.md`
 says more.

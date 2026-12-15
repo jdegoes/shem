@@ -49,7 +49,7 @@ type StoreService = ShemProvider.Store["Service"]
 const mapStore = (): StoreService => {
   const m = new Map<string, string>()
   let clients: string | undefined
-  return { save: (id: string, v: string) => { m.set(id, v) }, load: (id: string) => m.get(id), ids: () => [...m.keys()], remove: (id: string) => { m.delete(id) }, saveClients: (j: string) => { clients = j }, loadClients: () => clients } as never
+  return { save: (id: string, v: string) => Effect.sync(() => { m.set(id, v) }), load: (id: string) => m.get(id), ids: () => [...m.keys()], remove: (id: string) => Effect.sync(() => { m.delete(id) }), saveClients: (j: string) => Effect.sync(() => { clients = j }), loadClients: () => clients } as never
 }
 const quiet = <X, E>(body: Effect.Effect<X, E>): Effect.Effect<X, E> => process.env.SHEM_CONSISTENCY_LOUD ? body : Effect.suspend(() => {
   const saved = { log: console.log, error: console.error, warn: console.warn, info: console.info }

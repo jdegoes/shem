@@ -23,10 +23,10 @@ const silently = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
 const storeOf = (listed: boolean, faults: { readonly refuse?: (k: string) => boolean; readonly lose?: (k: string) => boolean }) => {
   const m = new Map<string, string>()
   const base = {
-    save: (k: string, v: string) => { if (faults.refuse?.(k)) throw new Error("the store is busy"); if (!faults.lose?.(k)) m.set(k, v) },
-    load: (k: string) => m.get(k), saveClients: (_: string) => {}, loadClients: () => undefined
+    save: (k: string, v: string) => Effect.sync(() => { if (faults.refuse?.(k)) throw new Error("the store is busy"); if (!faults.lose?.(k)) m.set(k, v) }),
+    load: (k: string) => m.get(k), saveClients: (_: string) => Effect.void, loadClients: () => undefined
   }
-  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => { if (!faults.lose?.(k)) m.delete(k) } } : base
+  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { if (!faults.lose?.(k)) m.delete(k) }) } : base
   return { m, store }
 }
 
@@ -178,8 +178,8 @@ const adv4 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { refuseClients: boolean; clients: string | undefined } = { refuseClients: false, clients: undefined }
   const store: ShemProvider.Store["Service"] = {
-    save: (k: string, v: string) => { m.set(k, v) }, load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) },
-    saveClients: (j: string) => { if (st.refuseClients) { st.refuseClients = false; throw new Error("the store is busy") } st.clients = j },
+    save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }),
+    saveClients: (j: string) => Effect.sync(() => { if (st.refuseClients) { st.refuseClients = false; throw new Error("the store is busy") } st.clients = j }),
     loadClients: () => st.clients
   }
   const env = () => ShemProvider.host(t4).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))

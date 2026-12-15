@@ -132,8 +132,8 @@ const adv4 = Effect.gen(function* () {
   let clients: string | undefined
   let bytes = 0
   const store: StoreService = {
-    save: (id, s) => { if (id === "~triggered") bytes += s.length; m.set(id, s) }, load: (id) => m.get(id), ids: () => [...m.keys()],
-    saveClients: (j) => { clients = j }, loadClients: () => clients
+    save: (id, s) => Effect.sync(() => { if (id === "~triggered") bytes += s.length; m.set(id, s) }), load: (id) => m.get(id), ids: () => [...m.keys()],
+    saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients
   } as StoreService
   const app = Layer.mergeAll(ShemProvider.host(tally), ShemProvider.host(fan)).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet), Layer.provide(Layer.succeed(ShemProvider.Store, store)))
   const count = yield* Effect.provide(Effect.gen(function* () {
@@ -185,8 +185,8 @@ const adv6 = Effect.gen(function* () {
   let clients: string | undefined
   let bytes = 0
   const store: StoreService = {
-    save: (id, s) => { if (id.startsWith("~timer")) bytes += s.length; m.set(id, s) }, load: (id) => m.get(id), ids: () => [...m.keys()],
-    remove: (id) => { m.delete(id) }, saveClients: (j) => { clients = j }, loadClients: () => clients
+    save: (id, s) => Effect.sync(() => { if (id.startsWith("~timer")) bytes += s.length; m.set(id, s) }), load: (id) => m.get(id), ids: () => [...m.keys()],
+    remove: (id) => Effect.sync(() => { m.delete(id) }), saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients
   } as StoreService
   const app = ShemProvider.host(naps).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(quiet), Layer.provide(Layer.succeed(ShemProvider.Store, store)))
   const done = yield* Effect.provide(Actor.client(Naps)().go(n), app as unknown as Layer.Layer<never>)

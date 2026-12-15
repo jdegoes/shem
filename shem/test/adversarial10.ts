@@ -98,7 +98,7 @@ const day3 = Actor.implement(Day3)({
 })
 const adv103 = check("ADV10-3 a method tool's call through Fn.toolkit starts no second actor for its key", Effect.gen(function* () {
   const saved = new Map<string, string>()
-  const store = Layer.succeed(ShemProvider.Store, { save: (id: string, snap: string) => { saved.set(id, snap) }, load: (id: string) => saved.get(id), ids: () => [...saved.keys()] })
+  const store = Layer.succeed(ShemProvider.Store, { save: (id: string, snap: string) => Effect.sync(() => { saved.set(id, snap) }), load: (id: string) => saved.get(id), ids: () => [...saved.keys()] })
   // the constructor argument { day: 2026-01-01 }, as a person (or a URL) spells it
   const target = { actor: "day103", key: `arg:{"day":"2026-01-01"}` }
   const { toolkit, handlers } = Fn.toolkit(Actor.tool(Day3.methods.add, { to: target as never }))

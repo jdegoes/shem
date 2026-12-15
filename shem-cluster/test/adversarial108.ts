@@ -32,8 +32,8 @@ const c1 = Effect.gen(function* () {
   const m = new Map<string, string>()
   let full = false, hits = 0
   const store = {
-    save: (id: string, s: string) => { if (full && id.startsWith("adv108cnap/")) { hits++; full = false; throw new Error("the store is full") } m.set(id, s) },
-    load: (id: string) => m.get(id), remove: (id: string) => { m.delete(id) }, ids: () => [...m.keys()], saveClients: () => {}, loadClients: () => undefined
+    save: (id: string, s: string) => Effect.sync(() => { if (full && id.startsWith("adv108cnap/")) { hits++; full = false; throw new Error("the store is full") } m.set(id, s) }),
+    load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { m.delete(id) }), ids: () => [...m.keys()], saveClients: () => Effect.void, loadClients: () => undefined
   }
   const env = ShemProvider.host(nap).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(Logger.layer([])))
   const r: Exit.Exit<string, unknown> = yield* (Effect.scoped(Effect.provide(Effect.gen(function* () {

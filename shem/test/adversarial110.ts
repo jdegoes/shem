@@ -42,7 +42,7 @@ const a1 = (Actor.implement(A1) as any)({
 })
 const unlisted = () => {
   const m = new Map<string, string>()
-  return { m, store: { save: (k: string, v: string) => { m.set(k, v) }, load: (k: string) => m.get(k), saveClients: () => {}, loadClients: () => undefined } }
+  return { m, store: { save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k), saveClients: () => Effect.void, loadClients: () => undefined } }
 }
 const adv1 = silently(Effect.gen(function* () {
   const { m, store } = unlisted()
@@ -89,11 +89,11 @@ const adv2 = silently(Effect.gen(function* () {
   // (the first rewrite of `~timers` that drops a timer is refused, once)
   const state = { armed: true, refused: 0 }
   const store = {
-    save: (k: string, v: string) => {
+    save: (k: string, v: string) => Effect.sync(() => {
       if (state.armed && k === "~timers" && (JSON.parse(v) as Array<unknown>).length < (JSON.parse(m.get(k) ?? "[]") as Array<unknown>).length) { state.armed = false; state.refused++; throw new Error("the store is busy") }
       m.set(k, v)
-    },
-    load: (k: string) => m.get(k), saveClients: () => {}, loadClients: () => undefined
+    }),
+    load: (k: string) => m.get(k), saveClients: () => Effect.void, loadClients: () => undefined
   }
   const got = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build((ShemProvider.host as any)(a2).pipe(Layer.provide(f2), Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>)
@@ -167,9 +167,9 @@ const adv4 = silently(Effect.gen(function* () {
   // (the process dies just after A's snapshot of `cut` lands: every later write is lost)
   const state = { dieAfterA: false, dead: false }
   const store = {
-    save: (k: string, v: string) => { if (state.dead) return; m.set(k, v); if (state.dieAfterA && k.startsWith("adv110a4/")) state.dead = true },
-    load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => { if (!state.dead) m.delete(k) },
-    saveClients: () => {}, loadClients: () => undefined
+    save: (k: string, v: string) => Effect.sync(() => { if (state.dead) return; m.set(k, v); if (state.dieAfterA && k.startsWith("adv110a4/")) state.dead = true }),
+    load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { if (!state.dead) m.delete(k) }),
+    saveClients: () => Effect.void, loadClients: () => undefined
   }
   const env = () => (ShemProvider.host as any)(a4, b4).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
   yield* Effect.scoped(Effect.gen(function* () {
@@ -213,8 +213,8 @@ const adv5 = silently(Effect.gen(function* () {
   // (the process dies just after the turn's `~triggered` write: its snapshot, and every later write, is lost)
   const state = { dead: false, armed: true }
   const store = {
-    save: (k: string, v: string) => { if (state.dead) return; m.set(k, v); if (state.armed && k === "~triggered" && v !== "[]") { state.armed = false; state.dead = true } },
-    load: (k: string) => m.get(k), saveClients: (j: string) => { if (!state.dead) clients = j }, loadClients: () => clients
+    save: (k: string, v: string) => Effect.sync(() => { if (state.dead) return; m.set(k, v); if (state.armed && k === "~triggered" && v !== "[]") { state.armed = false; state.dead = true } }),
+    load: (k: string) => m.get(k), saveClients: (j: string) => Effect.sync(() => { if (!state.dead) clients = j }), loadClients: () => clients
   }
   const env = () => (ShemProvider.host as any)(a5, b5).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
   yield* Effect.scoped(Effect.gen(function* () {
@@ -247,8 +247,8 @@ const adv6 = silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const state = { armed: false, refused: 0 }
   const store = {
-    save: (k: string, v: string) => { if (state.armed && k.startsWith("adv110b6/")) { state.armed = false; state.refused++; throw new Error("the store is full") } m.set(k, v) },
-    load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) }, saveClients: () => {}, loadClients: () => undefined
+    save: (k: string, v: string) => Effect.sync(() => { if (state.armed && k.startsWith("adv110b6/")) { state.armed = false; state.refused++; throw new Error("the store is full") } m.set(k, v) }),
+    load: (k: string) => m.get(k), ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }), saveClients: () => Effect.void, loadClients: () => undefined
   }
   const log = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build((ShemProvider.host as any)(b6).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>)

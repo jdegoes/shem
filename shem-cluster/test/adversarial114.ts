@@ -49,7 +49,7 @@ const scenario = (refused: Refused) => Effect.gen(function* () {
     const h = JSON.parse(v) as { count: number; end?: unknown }
     return refused === "the record's head after an element" ? h.count === 2 && h.end === undefined : h.end !== undefined
   }
-  const store: StoreSvc = { ...inner, save: (key, v) => { if (refuses(key, v)) { st.refused++; throw new Error("the store is busy") } inner.save(key, v) } }
+  const store: StoreSvc = { ...inner, save: (key, v) => Effect.suspend(() => { if (refuses(key, v)) { st.refused++; throw new Error("the store is busy") } return inner.save(key, v) }) }
   const storage = Context.add(base as Context.Context<any>, ShemProvider.Store as any, store)
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(config))
   const hosted = ShemProvider.host(w) as Layer.Layer<never, never, any>

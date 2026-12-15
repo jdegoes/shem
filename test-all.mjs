@@ -28,8 +28,12 @@
 //   `scripts/parallel-names.txt` (its parallel run checks that one itself, and `--names shem-golem` writes it). With
 //   `--only`, the names are not checked (a part of a suite says only part of them). Machines and the website pass by
 //   their exit code.
+// - **Installed first.** Every package a chosen part runs, and every one its suites type-check against or build with,
+//   must have its dependencies installed (each one in its node_modules), or it stops before anything runs, naming them.
 // - **Never a stack trace.** A folder of the run left without its owner's write permission is unlocked, deleted and
 //   reported (shem/test/remove.mjs); an error of test-all's own is a `not ok` line, its parts stopped.
+// - **Failures located.** A part's runner keeps each failing file's whole output (`kept: <dir>`, outside the run's
+//   folders: shem/test/run-file.mjs); the summary names that folder beside the part's failures.
 // - **Nothing left.** Each suite gets a folder of the run for its own (`SHEM_TEST_BASE`), which must be empty when it
 //   ends; Golem's run directory and its servers' (named by their `owner` file) must be gone; and no process that
 //   carries the run's id (`SHEM_TEST_ALL_RUN`, inherited by everything it starts) may be left. ^C or SIGTERM stops
@@ -203,6 +207,21 @@ if (procs < LIMITS.processesPerUser) problems.push(`processes per user ${procs} 
 if (portFirst < LIMITS.portsFirst) problems.push(`the ephemeral ports start at ${portFirst} (net.inet.ip.portrange.first), inside the runners' blocks; at least ${LIMITS.portsFirst}`)
 if (timeWait > (portLast - portFirst + 1) * LIMITS.timeWaitShare) problems.push(`${timeWait} ports in TIME_WAIT, more than ${LIMITS.timeWaitShare * 100}% of the ephemeral range ${portFirst}-${portLast}`)
 if (disk < LIMITS.diskGiB) problems.push(`${disk.toFixed(0)} GiB free under /private/tmp, at least ${LIMITS.diskGiB}`)
+// (the dependencies of every package a chosen part runs, and of those its suites type-check against: core's type suites
+// compile the providers' sources, Golem's build borrows Cloudflare's esbuild, every provider holds a copy of core. A
+// package not installed failed deep in a run, a type suite with "Cannot find module", `npm test` with "tsc: command not
+// found"; it is said here, before anything runs)
+const NEEDS = { shem: ["shem", "shem-cluster", "shem-cloudflare", GOLEM], "shem-cluster": ["shem-cluster", "shem"], "shem-cloudflare": ["shem-cloudflare", "shem"],
+  [GOLEM]: [GOLEM, "shem-cloudflare", "shem"], "shem-machines": ["shem-machines"], "shem-website": ["shem-website"] }
+const uninstalled = (pkg) => {
+  try {
+    const pj = JSON.parse(readFileSync(join(CODE, pkg, "package.json"), "utf8"))
+    return Object.keys({ ...pj.dependencies, ...pj.devDependencies }).some((d) => !existsSync(join(CODE, pkg, "node_modules", d, "package.json")))
+  } catch { return true }
+}
+const scriptOf = (pkg) => { try { return JSON.parse(readFileSync(join(CODE, pkg, "package.json"), "utf8")).scripts?.reinstall !== undefined ? "npm run reinstall" : "npm install" } catch { return "npm install" } }
+for (const pkg of [...new Set([...chosen.keys()].flatMap((part) => NEEDS[part.split("/")[0]] ?? []))].sort())
+  if (uninstalled(pkg)) problems.push(`code/${pkg}: dependencies not installed (${scriptOf(pkg)} there)`)
 // (the machine's own load, busy cores over 2 s before anything runs: the budget leaves CORES - BUDGET for it. Sampled
 // beside a run's first 120 s, the machine was 30 to 32 cores busy on a budget of 28: the run's processes 24.8 cores,
 // its short ones, gone between two looks, 2.6 more (what /usr/bin/time accounted over what was sampled), the rest the
@@ -265,9 +284,13 @@ const piece = async (name, pkg, cmd, extra = {}) => {
   const text = existsSync(logOf(name)) ? readFileSync(logOf(name), "utf8") : ""
   const notOk = text.split("\n").filter((l) => l.startsWith("not ok - ") && !l.includes(" # TODO "))
   say(`${name}: ${stopping ? `stopped (${stopping}), ` : ""}exit ${code}, ${secs(Date.now() - s)}`)
+  // (where the part's runner kept each failing file's whole output, test/run-file.mjs: named with its failures, so the
+  // location is in the summary, not only in the part's log)
+  const kept = [...new Set(text.split("\n").filter((l) => l.startsWith("kept: ")))]
   if (code !== 0 && !stopping) {
-    failures.push(`${name}: exit ${code}${notOk.length > 0 ? `: ${notOk.length} not ok` : ""}`)
+    failures.push(`${name}: exit ${code}${notOk.length > 0 ? `: ${notOk.length} not ok` : ""}${kept.length > 0 ? ` (${kept.join("; ")})` : ""}`)
     for (const l of notOk.length > 0 ? notOk : tail(logOf(name))) console.log(`#   ${l}`)
+    for (const l of kept) console.log(`#   ${l}`)
   }
   return { code, text }
 }

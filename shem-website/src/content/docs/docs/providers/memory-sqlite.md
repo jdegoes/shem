@@ -34,6 +34,40 @@ const env = app.pipe(
 that restart a provider within one process; with `sqliteStore` it is the
 durable provider for one machine.
 
+## Writing a store
+
+A `Store` reads synchronously and writes as an Effect, so a store over
+storage that can be busy waits without blocking the event loop:
+
+```ts
+const m = new Map<string, string>()
+const store: ShemProvider.Store["Service"] = {
+  save: (id, snapshot) => Effect.sync(() => { m.set(id, snapshot) }),
+  load: (id) => m.get(id),
+  ids: () => [...m.keys()],                       // optional
+  remove: (id) => Effect.sync(() => { m.delete(id) })  // optional
+}
+const env = app.pipe(Layer.provideMerge(ShemProvider.persistent),
+  Layer.provide(Layer.succeed(ShemProvider.Store, store)))
+```
+
+What Shem keeps, whatever the store:
+
+- **One write at a time, in order.** A write that completes at once is
+  used at once; one that suspends closes an output gate until it ends,
+  and the next write waits behind it.
+- **Nothing leaves before its write.** While the gate is closed no
+  reply, no request or element a turn sends, and no later delivery goes
+  out, so a caller never hears of a turn that is not stored.
+- **A refused write refuses its turn.** A write that fails, at once or
+  late, by a defect or a typed error, puts the actor back to its last
+  snapshot, sends nothing the turn made, and its caller hears
+  interruption.
+- **Entry points answer after their write.** `Actor.create`, `submit`,
+  `trigger` and `triggerAt` answer once their write is made, and fail if
+  it is refused.
+- **A store reads its own writes**, made or still waiting.
+
 ## How Shem maps onto it
 
 | Shem | Memory / SQLite |

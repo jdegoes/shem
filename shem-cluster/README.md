@@ -123,6 +123,23 @@ delivers it to the runner that holds the actor's shard.
   transaction was suspended stopped the thread until its 5 s busy timeout,
   then failed "database is locked". A `Store` write made while a
   transaction is open is made in it, and made again if it rolls back.
+  A `Store` write waits for another process's write lock without
+  blocking the event loop: each is tried with no busy timeout and again
+  after a pause (2 ms, doubling to 50 ms), the store's writes in order
+  behind it, the store reading them meanwhile. With the 5 s busy timeout
+  a write behind another runner's lock stopped the whole runner, and one
+  that waited it out threw "database is locked", which a function call's
+  caller heard as its answer (ticket 27 under load). Nothing that
+  depends on a write leaves before it is made (an output gate, as on
+  memory and SQLite): an entity's replies and sends wait for its writes,
+  and every send waits for the writes made before it. A write of an
+  actor or call waits no longer than its runner's lease of the shard:
+  once that lapses here it could no longer land safely, so it is
+  refused (`Fenced`) and the entity stops; a write of no shard waits
+  until the file is free. The message storage's collector never waits
+  for the lock: a sweep begins with no busy timeout, and one that meets
+  another process's lock is left to the next sweep (with the busy
+  timeout, a sweep stopped the whole runner for up to 5 s).
   Opening the file switches it to WAL. SQLite does not let that switch
   wait out the busy timeout while another process holds the file's
   write lock, as another runner does while switching a new file. So the
@@ -146,8 +163,8 @@ delivers it to the runner that holds the actor's shard.
   and runners dropped their shards over and over. So the SQL client's
   statements wait for the lock without blocking the event loop (with no
   busy timeout, tried again after a pause, for up to 5 s, outside a
-  transaction; the `Store`'s synchronous writes keep the synchronous
-  wait), and the runner's storage answers a refresh within half a
+  transaction; the `Store`'s writes wait so too, see above), and the
+  runner's storage answers a refresh within half a
   second from what its last successful refresh confirmed, while that
   provably holds: from the refresh's start on the monotonic clock, the
   lease less 3 s (whole-second timestamps). The answer can only leave
@@ -395,7 +412,15 @@ as assigned in about 5 s, below the 12 s bound, its releases in 2 or 3
 commits; made one by one, they missed it. `test/sqlite-one-writer.ts`'s
 SQ6 holds the file's write lock from another process for 1.5 s: the SQL
 client's statements wait without stopping the event loop, in the order
-made, a transaction's together.
+made, a transaction's together. `test/store-busy.ts` holds it for 3 s
+while the `Store` writes: its writes wait in order with the event loop
+ticking, read meanwhile (SB-1); a fenced write that waited is still
+refused once the shard's generation moved on (SB-2); one waiting past
+its runner's lease, behind a write of no shard, fails `Fenced` within
+the lease and lands nothing (SB-4); a call to a runner answers its
+real result once the lock is let go (SB-3); and the message storage's
+collector never waits for the lock, its sweeps failing at once and made
+again, and collects once the lock is let go (SB-5).
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over
@@ -470,8 +495,8 @@ once.
 
 - Every runner hosts the same actor types and functions: an actor's
   entity, or a function call's, runs on whichever runner holds its shard.
-- Shem's `Store` is synchronous, so it is a SQLite file the runners share:
-  one machine, or a shared filesystem SQLite trusts. Across machines,
+- Shem's `Store` is a SQLite file the runners share: one machine, or a
+  shared filesystem SQLite trusts. Across machines,
   `runner`'s pieces take any SQL database for the cluster
   (`NodeClusterSocket.layer({ storage: "sql" })`), but Shem's store would
   need an adapter of its own (not provided).

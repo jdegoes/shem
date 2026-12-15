@@ -605,6 +605,18 @@
 1	MO7 next is refused when built for a machine without modes, a key or target that is no mode, or a Schema mode
 2	Mcp.serve, then Mcp.tools, arrives as memory's direct call, answering r's JSON
 2	Mcp.tools imports a tool's JSON Schema as an argument Schema checkJson accepts
+1	OG-1 a suspended snapshot save holds the turn's reply, the request it sends, and later deliveries
+1	OG-2 a suspended save that dies refuses the turn, with nothing of it out
+1	OG-3 a suspended save refused by a typed failure (Fenced) refuses the turn, with nothing of it out
+1	OG-4 with every write suspending, an actor's snapshots are written in turn order
+1	OG-4 with every write suspending, many turns end as over a synchronous store, one write in flight at a time
+1	OG-5 a create whose write suspends answers once it is made
+1	OG-5 a create whose write suspends answers once it is refused
+1	OG-5 a submit whose write suspends answers once it is made
+1	OG-5 a submit whose write suspends answers once it is refused
+1	OG-5 a triggerAt whose write suspends answers once it is made
+1	OG-5 a triggerAt whose write suspends answers once it is refused
+1	OG-6 while a write is in flight no later delivery's handler starts; once it is made each runs once, in order
 1	OM1 ask thinks, searches, thinks again and answers
 1	OM2 the actor hears each ask end (ended.ask) and counts it
 1	OM3 modes

@@ -204,11 +204,11 @@ const refusingStore = (inner: Svc, refusing: { test?: (key: string) => boolean; 
     if (refusing.test?.(key)) { refusing.hits++; if (refusing.once) refusing.test = undefined; throw Object.assign(new Error(`the store is full (writing ${key})`), { code: "SQLITE_FULL" }) }
   }
   return {
-    save: (id, s) => { guard(id); inner.save(id, s) },
+    save: (id, s) => Effect.suspend(() => { guard(id); return inner.save(id, s) }),
     load: (id) => inner.load(id),
     ids: () => inner.ids?.() ?? [],
-    ...(inner.remove ? { remove: (id: string) => { guard(id); inner.remove!(id) } } : {}),
-    saveClients: (json) => { guard("~clients"); inner.saveClients?.(json) },
+    ...(inner.remove ? { remove: (id: string) => Effect.suspend(() => { guard(id); return inner.remove!(id) }) } : {}),
+    saveClients: (json) => Effect.suspend(() => { guard("~clients"); return inner.saveClients?.(json) ?? Effect.void }),
     loadClients: () => inner.loadClients?.()
   }
 }

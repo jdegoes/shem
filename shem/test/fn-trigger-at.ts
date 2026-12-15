@@ -105,9 +105,9 @@ const t4 = Effect.gen(function* () {
   /** When set, the provider stops just after the actor's snapshot is saved (as if the process ended there). */
   let stopAfterActor: (() => void) | undefined
   const store: StoreService = {
-    save: (k, v) => { m.set(k, v); if (stopAfterActor && k.startsWith("ticket1kick/")) { const s = stopAfterActor; stopAfterActor = undefined; s() } },
-    load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => { m.delete(k) },
-    saveClients: (j) => { clients = j }, loadClients: () => clients
+    save: (k, v) => Effect.sync(() => { m.set(k, v); if (stopAfterActor && k.startsWith("ticket1kick/")) { const s = stopAfterActor; stopAfterActor = undefined; s() } }),
+    load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => Effect.sync(() => { m.delete(k) }),
+    saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients
   }
   const env = () => ShemProvider.host(kick).pipe(Layer.provide(note), Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.gen(function* () {

@@ -52,8 +52,8 @@ const advC1 = Effect.gen(function* () {
   for (const k of Object.keys(messages)) { const f = messages[k]; if (typeof f === "function" && k !== "withTransaction") messages[k] = (...a: Array<any>) => { if (process.env.ADV_TRACE && /save/.test(k)) process.stderr.write(`# ${gate.frozen ? "frozen " : ""}${k} ${JSON.stringify(a[0], (_k, v) => typeof v === "bigint" ? String(v) : v).replace(/"~effect[^"]*":"[^"]*",?/g, "").slice(0, 200)}\n`); return gate.frozen ? Effect.never : f.apply(messages, a) } }
   const dying: ShemProvider.Store["Service"] = {
     ...store,
-    save: (id, v) => { if (process.env.ADV_TRACE) process.stderr.write(`# store ${gate.frozen ? "frozen " : ""}${id.slice(0, 60)}\n`); if (gate.dieAtWrite > 0 && ++gate.writes >= gate.dieAtWrite) gate.frozen = true; if (!gate.frozen) store.save(id, v); if (gate.dieAfterSnapshot && id.startsWith("adv107cwaiter/")) gate.frozen = true },
-    ...(store.remove ? { remove: (id: string) => { if (!gate.frozen) store.remove!(id) } } : {})
+    save: (id, v) => Effect.suspend(() => { if (process.env.ADV_TRACE) process.stderr.write(`# store ${gate.frozen ? "frozen " : ""}${id.slice(0, 60)}\n`); if (gate.dieAtWrite > 0 && ++gate.writes >= gate.dieAtWrite) gate.frozen = true; return Effect.tap(gate.frozen ? Effect.void : store.save(id, v), () => Effect.sync(() => { if (gate.dieAfterSnapshot && id.startsWith("adv107cwaiter/")) gate.frozen = true })) }),
+    ...(store.remove ? { remove: (id: string) => Effect.suspend(() => gate.frozen ? Effect.void : store.remove!(id)) } : {})
   }
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope((ShemProvider.host as any)(waiter).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),

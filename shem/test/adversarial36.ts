@@ -57,8 +57,8 @@ const adv362 = check("ADV36-2 SQLite/persistent: a client-created actor that can
   const saved = new Map<string, string>()
   let clients: string | undefined
   const disk = Layer.succeed(ShemProvider.Store, {
-    save: (id: string, snap: string) => { saved.set(id, snap) }, load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
-    saveClients: (json: string) => { clients = json }, loadClients: () => clients
+    save: (id: string, snap: string) => Effect.sync(() => { saved.set(id, snap) }), load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
+    saveClients: (json: string) => Effect.sync(() => { clients = json }), loadClients: () => clients
   })
   const boot = () => ShemProvider.host(thr1, maker1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(disk))
   // process 1: a client creates one, an actor creates another

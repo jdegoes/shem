@@ -45,14 +45,16 @@ const sq1 = check("SQ1 a Store write while this process's SQL transaction is sus
   yield* sql`create table t (n integer)`
   const tx = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(sql`insert into t values (1)`, Effect.sleep("300 millis"))))
   yield* Effect.sleep("50 millis")
-  const { ms } = timed(() => store.save("sq1", "v"))
+  const { ms } = timed(() => Effect.runSync(store.save("sq1", "v")))
   assert.ok(ms < 1000, `the write waited ${ms} ms`)
   assert.equal(store.load("sq1"), "v")
   assert.ok(Exit.isSuccess(yield* Fiber.await(tx)))
   assert.equal(seen(file, "sq1"), "v")
 })))
 
-const sq2 = check("SQ2 two runners in one process on one file: one's statement while the other's transaction is suspended, at once", Effect.scoped(Effect.gen(function* () {
+// (the second runner's transaction and Store write wait for the first's transaction, on the one connection, then
+// complete: within a second, the event loop ticking meanwhile; a second connection stopped the thread 5 s)
+const sq2 = check("SQ2 two runners in one process on one file: one's transaction and Store write complete after the other's suspended transaction, the event loop ticking", Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "sq2.db")
   const a = yield* storage(file, yield* Effect.scope)
   const b = yield* storage(file, yield* Effect.scope)
@@ -60,9 +62,14 @@ const sq2 = check("SQ2 two runners in one process on one file: one's statement w
   const tx = yield* Effect.forkChild(a.sql.withTransaction(Effect.andThen(a.sql`insert into t values (1)`, Effect.sleep("300 millis"))))
   yield* Effect.sleep("50 millis")
   const t = Date.now()
+  let last = performance.now(), gap = 0
+  const tick = setInterval(() => { const now = performance.now(); gap = Math.max(gap, now - last); last = now }, 10)
   yield* b.sql.withTransaction(b.sql`insert into t values (2)`)
-  b.store.save("sq2", "w")
+  yield* b.store.save("sq2", "w")
+  clearInterval(tick)
+  gap = Math.max(gap, performance.now() - last)
   assert.ok(Date.now() - t < 1000, `the second runner waited ${Date.now() - t} ms`)
+  assert.ok(gap < 1000, `the event loop stopped for ${Math.round(gap)} ms while the second runner waited`)
   assert.ok(Exit.isSuccess(yield* Fiber.await(tx)))
   assert.deepEqual((yield* a.sql<{ n: number }>`select n from t order by n`).map((r) => r.n), [1, 2])
   assert.equal(seen(file, "sq2"), "w")
@@ -72,12 +79,12 @@ const sq3 = check("SQ3 a Store write made while a transaction was open is kept w
   const file = join(dir, "sq3.db")
   const { sql, store } = yield* storage(file, yield* Effect.scope)
   yield* sql`create table t (n integer)`
-  store.save("sq3", "before")
+  yield* store.save("sq3", "before")
   const tx = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(sql`insert into t values (1)`, Effect.andThen(Effect.sleep("200 millis"), Effect.fail("rolled back")))))
   yield* Effect.sleep("50 millis")
-  store.save("sq3", "after")
-  store.save("sq3b", "made")
-  if (store.remove) store.remove("sq3gone")
+  yield* store.save("sq3", "after")
+  yield* store.save("sq3b", "made")
+  if (store.remove) yield* store.remove("sq3gone")
   assert.ok(Exit.isFailure(yield* Fiber.await(tx)))
   assert.deepEqual((yield* sql<{ n: number }>`select n from t`).length, 0, "the transaction's own insert stays rolled back")
   assert.deepEqual([store.load("sq3"), store.load("sq3b"), seen(file, "sq3"), seen(file, "sq3b")], ["after", "made", "after", "made"])
@@ -91,7 +98,7 @@ const sq4 = check("SQ4 two runners in one process, each in a tight loop of trans
   const t = Date.now()
   yield* Effect.forEach(runners, ({ sql, store }, r) => Effect.forEach(Array.from({ length: 200 }, (_, i) => i), (i) => Effect.gen(function* () {
     yield* sql.withTransaction(Effect.andThen(sql`insert into t values (${r}, ${i})`, Effect.andThen(Effect.yieldNow, sql`insert into t values (${r}, ${-i - 1})`)))
-    store.save(`sq4/${r}/${i}`, String(i))
+    yield* store.save(`sq4/${r}/${i}`, String(i))
     yield* Effect.yieldNow
   }), { concurrency: 4, discard: true }), { concurrency: "unbounded", discard: true })
   assert.ok(Date.now() - t < 20_000, `took ${Date.now() - t} ms`)
@@ -116,7 +123,7 @@ const sq5 = check("SQ5 a new file whose write lock another process holds (as a r
   yield* Effect.callback<void>((resume) => { other.stdout!.once("data", () => resume(Effect.void)) })
   const t = Date.now()
   const { sql, store } = yield* storage(file, yield* Effect.scope)
-  store.save("sq5", "v")
+  yield* store.save("sq5", "v")
   assert.ok(Date.now() - t >= 500, `opened after ${Date.now() - t} ms, while the lock was held`)
   assert.deepEqual((yield* sql<{ journal_mode: string }>`pragma journal_mode`)[0]!.journal_mode, "wal")
   assert.deepEqual((yield* sql<{ n: number }>`select n from t`).map((r) => r.n), [1])
@@ -159,7 +166,7 @@ const sq6 = check("SQ6 the SQL client waits for another process's write lock wit
   // (a tick every 20 ms: half of those due, at least, while the statements waited; a synchronous wait runs none)
   assert.ok(ticks >= waited / 20 / 2, `the event loop ran ${ticks} ticks of 20 ms in the ${waited} ms the statements waited`)
   assert.deepEqual((yield* sql<{ tag: string }>`select tag from t order by id`).map((r) => r.tag), ["other", "a1", "a2", "b1", "b2"])
-  store.save("sq6", "v")
+  yield* store.save("sq6", "v")
   assert.equal(seen(file, "sq6"), "v")
   console.log(`# SQ6 waited ${waited} ms; the event loop ran ${ticks} of ${Math.floor(waited / 20)} ticks meanwhile`)
 })))

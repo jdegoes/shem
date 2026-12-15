@@ -226,7 +226,15 @@ is among `actors`, since every runner hosts every actor type.
   `node:sqlite` waits for a lock synchronously, and a SQL transaction
   holds the lock across fiber yields, so the thread stopped for 5 s, then
   the write failed "database is locked". A `Store` write made during a
-  transaction is made in it, and made again if it rolls back.
+  transaction is made in it, and made again if it rolls back. A `Store`
+  write waits for another process's lock without blocking the event
+  loop (tried with no busy timeout, again after a pause of 2 ms doubling
+  to 50 ms), the store's writes in order behind it, and nothing that
+  depends on it leaves the runner before it is made. A write of an actor
+  or call waits no longer than its runner's lease of the shard: once that
+  lapses it is refused (`Fenced`) and the entity stops there. The
+  collector of old messages never waits for the lock: a sweep that meets
+  another process's lock is left to the next one.
 - `provider`: the `ShemProvider`, needing `Sharding` and a `Store`.
 - with `http`, a port answering as `Http.handler` does.
 
@@ -275,8 +283,8 @@ says which.
   with its fenced call. A runner's HTTP port writes the answer only as
   the client takes it, so an HTTP client that does not read holds the
   actor back too.
-- Shem's `Store` is synchronous, so it is a SQLite file the runners share:
-  one machine, or a shared filesystem SQLite trusts.
+- Shem's `Store` is a SQLite file the runners share: one machine, or a
+  shared filesystem SQLite trusts.
 - A function call cut off by its runner's end runs again from the start,
   with the same idempotency key (at least once). A function that
   receives, run again, gets its whole input again from the first

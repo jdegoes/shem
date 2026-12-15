@@ -36,7 +36,7 @@ type Maps = Record<string, Map<unknown, unknown> | Set<unknown> | Array<unknown>
 const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.promise(async () => {
   const m = new Map<string, string>()
   const listing = cs.store === "lists its ids"
-  const sys = new LocalSystem({ save: (key, v) => { m.set(key, v) }, load: (key) => m.get(key), ...(listing ? { ids: () => [...m.keys()], remove: (key: string) => { m.delete(key) } } : {}) })
+  const sys = new LocalSystem({ save: (key, v) => Effect.sync(() => { m.set(key, v) }), load: (key) => m.get(key), ...(listing ? { ids: () => [...m.keys()], remove: (key: string) => Effect.sync(() => { m.delete(key) }) } : {}) })
   sys.executor = (wire, answer) => {
     const how = (wire.argument as { how: string }).how
     let gone = false
@@ -137,10 +137,10 @@ const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect
   const listing = prov !== "memory-durable, cannot list ids"
   const inner: StoreService | undefined = !durable ? undefined : dir
     ? Context.get(yield* Layer.buildWithScope(ShemProvider.sqliteStore(join(dir, "shem.db")) as unknown as Layer.Layer<ShemProvider.Store>, outer), ShemProvider.Store) as StoreService
-    : { save: (k: string, v: string) => { m.set(k, v) }, load: (k: string) => m.get(k), saveClients: (j: string) => { clients = j }, loadClients: () => clients, ...(listing ? { ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) } } : {}) } as StoreService
+    : { save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k), saveClients: (j: string) => Effect.sync(() => { clients = j }), loadClients: () => clients, ...(listing ? { ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : {}) } as StoreService
   // (a refusal: the caller's first snapshot in each round, once)
   const refusal = { armed: false }
-  const store: StoreService | undefined = inner && { ...inner, save: (k: string, v: string) => { if (refusal.armed && k.startsWith("bkk/")) { refusal.armed = false; throw Object.assign(new Error("the store is full"), { code: "SQLITE_FULL" }) } inner.save(k, v) } } as StoreService
+  const store: StoreService | undefined = inner && { ...inner, save: (k: string, v: string) => Effect.suspend(() => { if (refusal.armed && k.startsWith("bkk/")) { refusal.armed = false; throw Object.assign(new Error("the store is full"), { code: "SQLITE_FULL" }) } return inner.save(k, v) }) } as StoreService
   const ids = () => inner?.ids?.() ?? [...m.keys()]
   const server = () => Layer.mergeAll((ShemProvider.host as any)(c).pipe(Layer.provide(fnImpl)), (ShemProvider.host as any)(k).pipe(Layer.provide(fnImpl)))
     .pipe(Layer.provideMerge(store ? ShemProvider.persistent.pipe(Layer.provide(Layer.succeed(ShemProvider.Store, store))) : ShemProvider.memory)) as unknown as Layer.Layer<never>

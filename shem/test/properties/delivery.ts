@@ -420,7 +420,7 @@ type StoreSvc = ShemProvider.Store["Service"]
 const mapStore = (): StoreSvc => {
   const m = new Map<string, string>()
   let clients: string | undefined
-  return { save: (id, v) => { m.set(id, v) }, load: (id) => m.get(id), remove: (id) => { m.delete(id) }, ids: () => [...m.keys()], saveClients: (j) => { clients = j }, loadClients: () => clients }
+  return { save: (id, v) => Effect.sync(() => { m.set(id, v) }), load: (id) => m.get(id), remove: (id) => Effect.sync(() => { m.delete(id) }), ids: () => [...m.keys()], saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients }
 }
 /** `inner`, dying at `point` (by the sender's and the receiver's store keys); `death.dead` once it has. `recovery`: the
  *  provider recovering after a first death, which dies at its third write. */
@@ -444,15 +444,16 @@ const dying = (inner: StoreSvc, point: RestartPoint | undefined, sender: string,
       case "stopped mid-outbox": return key.startsWith(sender) ? "land and stop" : "land"
     }
   }
-  const write = <A extends Array<any>>(key: (...a: A) => string, f: ((...a: A) => void) | undefined) => f && ((...a: A) => {
+  const write = <A extends Array<any>>(key: (...a: A) => string, f: ((...a: A) => Effect.Effect<void, unknown>) | undefined) => f && ((...a: A) => Effect.suspend(() => {
     const d = decide(key(...a))
     if (process.env.SHEM_ORDERING_TRACE) process.stderr.write(`# ${recovery ? "recovery " : ""}write ${key(...a).slice(0, 80)}: ${d} ${String(a[1] ?? a[0]).slice(0, 300)}\n`)
-    if (d === "drop") { death.dead = true; return }
-    f(...a)
-    if (d === "land and die") death.dead = true
-    // (a stop: the provider's scope closes; `dead` ends the first provider's part, and later writes still land)
-    if (d === "land and stop") { death.dead = true; stopped = true; death.stop?.() }
-  })
+    if (d === "drop") { death.dead = true; return Effect.void }
+    return Effect.tap(f(...a), () => Effect.sync(() => {
+      if (d === "land and die") death.dead = true
+      // (a stop: the provider's scope closes; `dead` ends the first provider's part, and later writes still land)
+      if (d === "land and stop") { death.dead = true; stopped = true; death.stop?.() }
+    }))
+  }))
   return {
     ...inner,
     save: write((id: string, _v: string) => id, inner.save.bind(inner))!,

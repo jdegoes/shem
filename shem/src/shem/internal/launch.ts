@@ -321,11 +321,11 @@ export const memoryStore: Layer.Layer<Store> = Layer.sync(Store, () => {
   const m = new Map<string, string>()
   let clients: string | undefined
   return {
-    save: (id, snap) => { m.set(id, snap) },
+    save: (id, snap) => Effect.sync(() => { m.set(id, snap) }),
     load: (id) => m.get(id),
-    remove: (id) => { m.delete(id) },
+    remove: (id) => Effect.sync(() => { m.delete(id) }),
     ids: () => [...m.keys()],
-    saveClients: (json) => { clients = json },
+    saveClients: (json) => Effect.sync(() => { clients = json }),
     loadClients: () => clients
   }
 })
@@ -342,11 +342,11 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Stor
   const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
   const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
   return {
-    save: (id, snap) => { put.run(id, snap) },
-    remove: (id) => { del.run(id) },
+    save: (id, snap) => Effect.sync(() => { put.run(id, snap) }),
+    remove: (id) => Effect.sync(() => { del.run(id) }),
     load: (id) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
     ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
-    saveClients: (json) => { putClients.run(json) },
+    saveClients: (json) => Effect.sync(() => { putClients.run(json) }),
     loadClients: () => (getClients.get() as { v?: string } | undefined)?.v
   }
 })
@@ -360,6 +360,12 @@ const encodeWith = toJson
 const decodeWith = fromJson
 import { fromJson, toJson } from "./json.js"
 
+/** An entry point of the in-process system that answers once its store writes have completed (at once, for a store
+ *  whose writes complete synchronously; else once the output gate lets them through): a failure, or a throw, dies, as
+ *  a throw inside `Effect.sync` does. */
+const awaiting = <A>(go: (ok: (a: A) => void, fail: (e: unknown) => void) => void): Effect.Effect<A> => Effect.callback<A>((resume) => {
+  try { go((a) => resume(Effect.succeed(a)), (e) => resume(Effect.die(e))) } catch (e) { resume(Effect.die(e)) }
+})
 const makeProvider = (store?: StoreService): Provider => {
   const core = coreFunctions()
   const sys = new LocalSystem(store)
@@ -424,21 +430,20 @@ const makeProvider = (store?: StoreService): Provider => {
     register: (f) => Effect.sync(() => { registered.set(f.definition.name, f); sys.functionsChanged() }),
     implemented: (f) => { implementations.set(f.definition.name, f); sys.functionsChanged() },
     // kept in the store as a timer whose wire is the call, until the call has ended (with a store, it survives a restart)
-    triggerFunction: (f, argument, at, key) => Effect.sync(() => {
+    triggerFunction: (f, argument, at, key) => awaiting<void>((ok, fail) => {
       const handle = `ft-${fresh()}`
       triggeredWith.set(handle, f)
-      try { sys.callAt(f.definition.name, argument, at.getTime(), key, handle) } catch (e) { triggeredWith.delete(handle); throw e }
+      sys.callAt(f.definition.name, argument, at.getTime(), key, handle, (made, e) => { if (made) return ok(); triggeredWith.delete(handle); fail(e) })
     }),
-    start: (actor, how) => Effect.sync(() => {
+    start: (actor, how) => awaiting<ActorId<string>>((ok, fail) => {
       if (!hosted.has(actor)) throw new Error(`no implementation of ${actor} is hosted`)
-      if ("create" in how) return sys.create(actor, how.create, how.definition)
+      if ("create" in how) return sys.create(actor, how.create, how.definition, (id, e) => id ? ok(id) : fail(e))
       // the key respelled through the definition, as every delivery respells it (a tool's `to`, a receipt's id)
       const id = { actor: how.id.actor, key: respelled(hosted.get(actor)!.impl.definition, how.id.key) } as ActorId<string>
       // an argument id whose actor cannot start (its `init` throws, its state does not encode) is still its id: calls
       // to it end interrupted, as on every other provider; a created id that names no actor is none
       // (and a created id whose creation is recorded, its actor unable to start, likewise)
-      if (!sys.ensure(id) && !id.key.startsWith("arg:") && !sys.created(id)) throw new Error(`no actor ${id.actor}/${id.key}`)
-      return id
+      sys.ensure(id, (exists) => !exists && !id.key.startsWith("arg:") && !sys.created(id) ? fail(new Error(`no actor ${id.actor}/${id.key}`)) : ok(id))
     }),
     client: (d, id) => sys.messageClient(d, id),
     call: (name, argument) => {
@@ -455,15 +460,18 @@ const makeProvider = (store?: StoreService): Provider => {
       if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" }))
       return Effect.void
     },
-    submit: (d, id, message, key) => Effect.sync(() => sys.open(d, id, message._tag, message.argument, key ?? fresh(), true)),
+    submit: (d, id, message, key) => awaiting<string>((ok, fail) => {
+      sys.open(d, id, message._tag, message.argument, key ?? fresh(), true, undefined, (handle, e) => handle !== undefined ? ok(handle) : fail(e))
+    }),
     attach: (d, method, handle) => portFor(d, method, handle),
     events: Stream.fromPubSub(pubsub),
-    trigger: (d, id, message, at, key) => Effect.sync(() => {
+    trigger: (d, id, message, at, key) => awaiting<void>((ok, fail) => {
+      const done = (made: boolean, e?: unknown) => made ? ok() : fail(e)
       // with a time: a durable timer (with a store, it survives a restart), a time already passed too, so a call
       // triggered for a time already passed does not overtake one triggered before it, due no later and still waiting on its
       // timer (its due time comes first, and ties go in the order set, adversarial pass 103); without one: at once
-      if (at) sys.invokeAt(d, id, message._tag, message.argument, at.getTime(), key ?? fresh())
-      else sys.fire(d, id, message._tag, message.argument, key ?? fresh())
+      if (at) sys.invokeAt(d, id, message._tag, message.argument, at.getTime(), key ?? fresh(), done)
+      else sys.fire(d, id, message._tag, message.argument, key ?? fresh(), done)
     })
   }
   // (its in-process system, for the bookkeeping property to read on a real provider, pass 109: not API)

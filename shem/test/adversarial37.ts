@@ -20,8 +20,8 @@ const diskOf = () => {
   return {
     saved,
     layer: Layer.succeed(ShemProvider.Store, {
-      save: (id: string, snap: string) => { saved.set(id, snap) }, load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
-      saveClients: (json: string) => { clients = json }, loadClients: () => clients
+      save: (id: string, snap: string) => Effect.sync(() => { saved.set(id, snap) }), load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
+      saveClients: (json: string) => Effect.sync(() => { clients = json }), loadClients: () => clients
     })
   }
 }

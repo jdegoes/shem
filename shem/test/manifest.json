@@ -177,6 +177,7 @@
     "adversarial124": {"oks": 4, "wall": 3.5, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "adversarial125": {"oks": 3, "wall": 5, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "adversarial125-policy": {"oks": 2, "wall": 0.3, "cpu": 0.2, "kind": "cpu", "deadline": 204},
+    "output-gate": {"oks": 12, "wall": 5.6, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "adversarial126-policy": {"oks": 2, "wall": 0.5, "cpu": 0.2, "kind": "timer", "deadline": 204},
     "adversarial127": {"oks": 4, "wall": 0.3, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "adversarial127-twins": {"oks": 3, "wall": 0.3, "cpu": 0.3, "kind": "cpu", "deadline": 204},

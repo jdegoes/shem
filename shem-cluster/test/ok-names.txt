@@ -101,6 +101,11 @@
 1	PC2 Cluster
 1	PC2 Effect Cluster
 5	PR2 Effect Cluster provider
+1	SB-1 store writes behind another process's lock wait in order, the event loop ticking, and land once it is let go
+1	SB-2 a fenced write that waited behind another process's lock is refused if the shard's generation moved on meanwhile
+1	SB-3 a call made while another process holds the file's lock answers its real result, the event loop ticking meanwhile
+1	SB-4 a fenced write behind another process's lock held past the lease fails Fenced within the lease, landing nothing
+1	SB-5 the message storage's collector never waits for another process's lock, the event loop ticking, and collects once it is let go
 1	SQ1 a Store write while this process's SQL transaction is suspended
 1	SQ2 two runners in one process on one file
 1	SQ3 a Store write made while a transaction was open is kept when that transaction rolls back

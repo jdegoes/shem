@@ -49,8 +49,8 @@ const advC1 = Effect.gen(function* () {
   }
   const dying: ShemProvider.Store["Service"] = {
     ...store,
-    save: (id, v) => { if (!gate.frozen) store.save(id, v) },
-    ...(store.remove ? { remove: (id: string) => { if (!gate.frozen) store.remove!(id) } } : {})
+    save: (id, v) => Effect.suspend(() => gate.frozen ? Effect.void : store.save(id, v)),
+    ...(store.remove ? { remove: (id: string) => Effect.suspend(() => gate.frozen ? Effect.void : store.remove!(id)) } : {})
   }
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(counter).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),

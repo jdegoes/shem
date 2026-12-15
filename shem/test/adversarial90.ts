@@ -18,7 +18,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 /** A store shared by two "processes" (providers), whose snapshots a test can rewrite between them. */
 const sharedStore = () => {
   const m = new Map<string, string>()
-  const layer = Layer.succeed(ShemProvider.Store, { save: (id: string, s: string) => { m.set(id, s) }, load: (id: string) => m.get(id), ids: () => [...m.keys()], saveClients: () => {}, loadClients: () => undefined } as never)
+  const layer = Layer.succeed(ShemProvider.Store, { save: (id: string, s: string) => Effect.sync(() => { m.set(id, s) }), load: (id: string) => m.get(id), ids: () => [...m.keys()], saveClients: () => Effect.void, loadClients: () => undefined } as never)
   /** Rewrite every stored actor snapshot's JSON (`f` mutates each object in it). */
   const rewrite = (f: (o: Record<string, unknown>) => void): void => {
     for (const [k, v] of m) {

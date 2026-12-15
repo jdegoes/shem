@@ -566,7 +566,7 @@ const onLayer = (c: Case, sqlite: boolean): Effect.Effect<Trace> => quiet((lines
   const saved = new Map<string, string>()
   const platform: Layer.Layer<any> = sqlite
     ? ShemProvider.persistent.pipe(Layer.provide(Layer.effect(ShemProvider.Store, Effect.map(Effect.service(ShemProvider.Store), (s) => ({
-        ...s, save: (id: string, snap: string) => { s.save(id, snap); saved.set(id, snap) }
+        ...s, save: (id: string, snap: string) => Effect.tap(s.save(id, snap), () => Effect.sync(() => { saved.set(id, snap) }))
       }))).pipe(Layer.provide(ShemProvider.sqliteStore(join(dir!, "shem.db"))))))
     : ShemProvider.memory
   const app = Layer.mergeAll((ShemProvider.host as any)(a).pipe(Layer.provide(functions)), (ShemProvider.host as any)(b).pipe(Layer.provide(functions))).pipe(Layer.provideMerge(platform))

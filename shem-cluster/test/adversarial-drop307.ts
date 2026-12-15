@@ -124,7 +124,7 @@ type StoreSvc = ShemProvider.Store["Service"]
 const mapStore = (): StoreSvc & { readonly map: Map<string, string> } => {
   const m = new Map<string, string>()
   let clients: string | undefined
-  return { map: m, save: (k, v) => { m.set(k, v) }, load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => { m.delete(k) }, saveClients: (j) => { clients = j }, loadClients: () => clients }
+  return { map: m, save: (k, v) => Effect.sync(() => { m.set(k, v) }), load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => Effect.sync(() => { m.delete(k) }), saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients }
 }
 /** What the store still holds of streams that have all ended: should be nothing. */
 const leftovers = (store: ReturnType<typeof mapStore>): Array<string> => {

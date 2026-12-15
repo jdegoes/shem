@@ -41,8 +41,8 @@ const adv21 = check("ADV2-1 a provider that went does not overwrite the store wh
   const saved = new Map<string, string>()
   let clients: string | undefined
   const store = Layer.succeed(ShemProvider.Store, {
-    save: (id: string, snap: string) => { saved.set(id, snap) }, load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
-    saveClients: (json: string) => { clients = json }, loadClients: () => clients
+    save: (id: string, snap: string) => Effect.sync(() => { saved.set(id, snap) }), load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
+    saveClients: (json: string) => Effect.sync(() => { clients = json }), loadClients: () => clients
   })
   const boot = () => ShemProvider.host(acc).pipe(Layer.provide(slow), Layer.provideMerge(ShemProvider.persistent), Layer.provide(store))
   // process 1: the call to `slow` is in flight when the provider goes

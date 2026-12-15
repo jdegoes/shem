@@ -55,8 +55,8 @@ const adv2 = Effect.gen(function* () {
   const m = new Map<string, string>()
   let full = false
   const store = {
-    save: (id: string, s: string) => { if (full && id.startsWith("adv107cap/")) throw new Error("the store is full"); m.set(id, s) },
-    load: (id: string) => m.get(id), remove: (id: string) => { m.delete(id) }, ids: () => [...m.keys()], saveClients: () => {}, loadClients: () => undefined
+    save: (id: string, s: string) => Effect.sync(() => { if (full && id.startsWith("adv107cap/")) throw new Error("the store is full"); m.set(id, s) }),
+    load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { m.delete(id) }), ids: () => [...m.keys()], saveClients: () => Effect.void, loadClients: () => undefined
   }
   const env = () => ShemProvider.host(cap).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const first = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
@@ -128,8 +128,8 @@ const refusingStore = (refuse: { test?: (k: string) => boolean }) => {
   const m = new Map<string, string>()
   const guard = (k: string) => { if (refuse.test?.(k)) { refuse.test = undefined; throw new Error(`the store is full (${k})`) } }
   return {
-    save: (id: string, s: string) => { guard(id); m.set(id, s) }, load: (id: string) => m.get(id),
-    remove: (id: string) => { guard(id); m.delete(id) }, ids: () => [...m.keys()], saveClients: () => {}, loadClients: () => undefined
+    save: (id: string, s: string) => Effect.sync(() => { guard(id); m.set(id, s) }), load: (id: string) => m.get(id),
+    remove: (id: string) => Effect.sync(() => { guard(id); m.delete(id) }), ids: () => [...m.keys()], saveClients: () => Effect.void, loadClients: () => undefined
   }
 }
 const capEnv = (store: ReturnType<typeof refusingStore>) => ShemProvider.host(cap, fwd).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
@@ -225,9 +225,9 @@ const adv7 = Effect.gen(function* () {
   // (dies once the receiver's first snapshot is written: every write after it is dropped, the process gone)
   let dead = false, armed = false
   const store = {
-    save: (id: string, v: string) => { if (dead) return; m.set(id, v); if (armed && id.startsWith("adv107r7/")) dead = true },
-    load: (id: string) => m.get(id), remove: (id: string) => { if (!dead) m.delete(id) }, ids: () => [...m.keys()],
-    saveClients: (j: string) => { if (dead) return; clients = j; armed = true }, loadClients: () => clients
+    save: (id: string, v: string) => Effect.sync(() => { if (dead) return; m.set(id, v); if (armed && id.startsWith("adv107r7/")) dead = true }),
+    load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { if (!dead) m.delete(id) }), ids: () => [...m.keys()],
+    saveClients: (j: string) => Effect.sync(() => { if (dead) return; clients = j; armed = true }), loadClients: () => clients
   }
   const env = () => ShemProvider.host(r7, s7).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
@@ -275,9 +275,9 @@ const adv8 = Effect.gen(function* () {
   // (dies at the caller's snapshot holding the element: that write and every later one dropped)
   let dead = false
   const store = {
-    save: (id: string, v: string) => { if (!dead && id.startsWith("adv107a8/") && v.includes("an element")) dead = true; if (!dead) m.set(id, v) },
-    load: (id: string) => m.get(id), remove: (id: string) => { if (!dead) m.delete(id) }, ids: () => [...m.keys()],
-    saveClients: (j: string) => { if (!dead) clients = j }, loadClients: () => clients
+    save: (id: string, v: string) => Effect.sync(() => { if (!dead && id.startsWith("adv107a8/") && v.includes("an element")) dead = true; if (!dead) m.set(id, v) }),
+    load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { if (!dead) m.delete(id) }), ids: () => [...m.keys()],
+    saveClients: (j: string) => Effect.sync(() => { if (!dead) clients = j }), loadClients: () => clients
   }
   const env = () => ShemProvider.host(a8, b8).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   yield* Effect.scoped(Effect.provide(Effect.gen(function* () {

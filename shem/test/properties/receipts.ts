@@ -67,16 +67,16 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     let records: string | undefined
     const inner: StoreService = dir
       ? Context.get(yield* Layer.build(ShemProvider.sqliteStore(join(dir, "shem.db"))), ShemProvider.Store)
-      : { save: (k, v) => { m.set(k, v) }, load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => { m.delete(k) }, saveClients: (j) => { records = j }, loadClients: () => records }
+      : { save: (k, v) => Effect.sync(() => { m.set(k, v) }), load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => Effect.sync(() => { m.delete(k) }), saveClients: (j) => Effect.sync(() => { records = j }), loadClients: () => records }
     const st = { armed: true, refused: 0, dead: false }
     const holdsNew = (j: string) => cs.save === "the one holding the outcome" ? j.includes("\"outcome\"") : j.includes("\"outcome\"") || /"elements":\[[^\]]/.test(j)
-    const alive = <X extends Array<unknown>>(f: (...a: X) => void) => (...a: X) => { if (!st.dead) f(...a) }
+    const alive = <X extends Array<unknown>>(f: (...a: X) => Effect.Effect<void, unknown>) => (...a: X) => Effect.suspend(() => st.dead ? Effect.void : f(...a))
     const store: StoreService = {
       save: alive((k: string, v: string) => inner.save(k, v)), load: (k) => inner.load(k),
-      ...(cs.store === "lists its ids" ? { ids: () => inner.ids?.() ?? [], remove: alive((k: string) => inner.remove?.(k)) } : {}),
+      ...(cs.store === "lists its ids" ? { ids: () => inner.ids?.() ?? [], remove: alive((k: string) => inner.remove?.(k) ?? Effect.void) } : {}),
       saveClients: alive((j: string) => {
         if (st.armed && holdsNew(j)) { st.armed = false; st.refused++; if (cs.after === "the process dies at once") st.dead = true; throw new Error("the store is busy") }
-        inner.saveClients?.(j)
+        return inner.saveClients?.(j) ?? Effect.void
       }),
       loadClients: () => inner.loadClients?.()
     }

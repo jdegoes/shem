@@ -19,6 +19,8 @@
  *   prefix of the final log ending with its own id; the answers, sorted by length, are then one serialization of the
  *   turns (a lost update or two turns at once leaves an answer that is no prefix, or a log missing an entry).
  */
+import { Effect } from "effect"
+
 // (a response or outcome, an Effect Exit, read by its tag: the model is given no Effect module)
 const succeeded = (e: any): boolean => e._tag === "Success"
 
@@ -435,14 +437,14 @@ export const drive = (d: Driver, c: Case, r: string, faults: { readonly refused:
 
 /** A store service refusing, once each, the first snapshot of `cnsact` whose log holds one of `ids` (the turn applying
  *  that message); `refused` records the refusals that fell. */
-export const refusing = <S extends { readonly save: (key: string, v: string) => void }>(inner: S, ids: ReadonlyArray<string>, refused: Array<string>): S => ({
+export const refusing = <S extends { readonly save: (key: string, v: string) => Effect.Effect<void, unknown> }>(inner: S, ids: ReadonlyArray<string>, refused: Array<string>): S => ({
   ...inner,
-  save: (key: string, v: string) => {
+  save: (key: string, v: string) => Effect.suspend(() => {
     if (key.startsWith("cnsact/") || key.startsWith("Shem/cnsact")) {
       const m = /"log":\[([^\]]*)\]/.exec(v)
       const log = m ? (JSON.parse(`[${m[1]}]`) as Array<string>) : []
       for (const id of ids) if (!refused.includes(id) && log.includes(id)) { refused.push(id); throw Object.assign(new Error(`the store is full (writing ${key})`), { code: "SQLITE_FULL" }) }
     }
-    inner.save(key, v)
-  }
+    return inner.save(key, v)
+  })
 })

@@ -47,7 +47,7 @@ const slowRunner = Effect.gen(function* () {
   messages.saveRequest = (...a: Array<any>) => Effect.andThen(Effect.sleep("300 millis"), saveRequest.apply(messages, a))
   const hook: { afterSave?: (id: string, v: string) => void } = {}
   // (no `ids`: the store cannot list what it holds)
-  const idless: ShemProvider.Store["Service"] = { save: (id, v) => { store.save(id, v); hook.afterSave?.(id, v) }, load: (id) => store.load(id), remove: (id) => store.remove?.(id) }
+  const idless: ShemProvider.Store["Service"] = { save: (id, v) => Effect.tap(store.save(id, v), () => Effect.sync(() => { hook.afterSave?.(id, v) })), load: (id) => store.load(id), remove: (id) => store.remove?.(id) ?? Effect.void }
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(counter, note, poker).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.succeedContext(Context.add(base as any, ShemProvider.Store as any, idless as never) as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)

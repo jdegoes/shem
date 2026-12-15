@@ -55,7 +55,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, statSync,
   unlinkSync, writeFileSync } from "node:fs"
-import { availableParallelism, loadavg, tmpdir } from "node:os"
+import { availableParallelism, homedir, loadavg, tmpdir } from "node:os"
 import { join } from "node:path"
 import { connectBudget } from "./budget.mjs"
 import { remove } from "./remove.mjs"
@@ -256,6 +256,21 @@ export const runSuite = async ({ root, suite, steps }) => {
   // (under SHEM_TEST_BASE if given: code/test-all.mjs gives each suite a folder of its run, checked empty at its end)
   const base = mkdtempSync(join(process.env.SHEM_TEST_BASE || (realTmp.length > 48 ? "/tmp" : realTmp), "shem-run-"))
   const startedAt = Date.now()
+  // (every failing file's whole output, kept on disk past the run, so a not-ok block a filtered or cut console loses is
+  // still there: one folder per run, made at the first failure, named in the summary. Kept outside every temporary
+  // folder (`SHEM_TEST_FAILURES`, else ~/.shem-test-failures): a harness that points TMPDIR at a run folder of its own
+  // and fails on what is left there, as this runner fails a file on what it leaves, sees nothing of it.)
+  let keptDir
+  const keep = (label, output) => {
+    try {
+      const root = process.env.SHEM_TEST_FAILURES || join(homedir(), ".shem-test-failures")
+      mkdirSync(root, { recursive: true })
+      keptDir ??= mkdtempSync(join(root, `${suite}-${new Date().toISOString().replace(/[:.]/g, "-")}-`))
+      const file = join(keptDir, `${label.replace(/[^A-Za-z0-9._-]+/g, "_")}.log`)
+      writeFileSync(file, output, { flag: "a" })
+      return file
+    } catch { return undefined }
+  }
   // (how many shards a file runs as: its measured wall time over the time a shard aims at, if the manifest marks it
   // shardable; at width 1, whole)
   const shardSeconds = Number(process.env.SHEM_TEST_SHARD_SECONDS ?? 0) || 120
@@ -380,7 +395,8 @@ export const runSuite = async ({ root, suite, steps }) => {
           const body = r.output.endsWith("\n") || r.output === "" ? r.output : `${r.output}\n`
           process.stdout.write(`[run] ---- ${s.label} ----\n${body}[run] ---- ${s.label}: ${verdict} (${times}) ----\n`)
         }
-        for (const p of problems) { failures.push(`${s.label}: ${p}`); console.log(`not ok - ${s.label}: ${p}`) }
+        const kept = problems.length > 0 ? keep(s.label, r.output) : undefined
+        for (const p of problems) { failures.push(`${s.label}: ${p}${kept ? ` (output: ${kept})` : ""}`); console.log(`not ok - ${s.label}: ${p}`) }
         if (problems.length === 0 && s.copy === 1 && !s.shard) measured.set(s.name, { ...r, passed })
         if (s.shard) {
           const g = s.shard.group
@@ -444,7 +460,7 @@ export const runSuite = async ({ root, suite, steps }) => {
 
   const seconds = ((Date.now() - startedAt) / 1000).toFixed(0)
   const summary = failures.length > 0
-    ? `FAILED: ${failures.length} failure${failures.length === 1 ? "" : "s"} in ${suite} (${files} files, ${seconds} s, width ${budget}):\n${failures.map((f) => `  ${f}`).join("\n")}\n`
+    ? `FAILED: ${failures.length} failure${failures.length === 1 ? "" : "s"} in ${suite} (${files} files, ${seconds} s, width ${budget}):\n${failures.map((f) => `  ${f}`).join("\n")}\n${keptDir ? `kept: ${keptDir}\n` : ""}`
     : `all ${total} passed${todo > 0 ? ` (and ${todo} checks of known bugs marked TODO)` : ""}, ${suite}: ${files} files, ${seconds} s, width ${budget}\n`
   await new Promise((r) => process.stdout.write(summary, r))
   process.exit(failures.length > 0 ? 1 : 0)

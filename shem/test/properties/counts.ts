@@ -122,7 +122,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     let records: string | undefined
     const inner: StoreService = dir
       ? Context.get(yield* Layer.build(ShemProvider.sqliteStore(join(dir, "shem.db"))), ShemProvider.Store)
-      : { save: (key, v) => { m.set(key, v) }, load: (key) => m.get(key), ids: () => [...m.keys()], remove: (key) => { m.delete(key) }, saveClients: (j) => { records = j }, loadClients: () => records }
+      : { save: (key, v) => Effect.sync(() => { m.set(key, v) }), load: (key) => m.get(key), ids: () => [...m.keys()], remove: (key) => Effect.sync(() => { m.delete(key) }), saveClients: (j) => Effect.sync(() => { records = j }), loadClients: () => records }
     // (the sender: the actor whose second element follows the reload)
     const sender = cs.direction === "callee emits to an actor caller" ? "pcnte/" : cs.direction === "actor emits to a submitted invocation" ? "pcnte/" : "pcntp/"
     const st = { refuseNext: false, refused: 0, laterDue: Number.POSITIVE_INFINITY }
@@ -135,14 +135,14 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       for (const t of ts) if (t.to.kind === "actor" && sender === `${t.to.actor}/` && t.at >= Date.now() + LATER / 2) st.laterDue = Math.min(st.laterDue, t.at)
     }
     const store: StoreService = {
-      save: (key, v) => {
+      save: (key, v) => Effect.suspend(() => {
         noteTimers(key, v)
         if (st.refuseNext && key.startsWith(sender) && Date.now() >= st.laterDue) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") }
-        inner.save(key, v)
-      },
+        return inner.save(key, v)
+      }),
       load: (key) => inner.load(key),
-      ...(cs.store === "lists its ids" ? { ids: () => inner.ids?.() ?? [], remove: (key: string) => inner.remove?.(key) } : {}),
-      saveClients: (j) => inner.saveClients?.(j), loadClients: () => inner.loadClients?.()
+      ...(cs.store === "lists its ids" ? { ids: () => inner.ids?.() ?? [], remove: (key: string) => inner.remove?.(key) ?? Effect.void } : {}),
+      saveClients: (j) => inner.saveClients?.(j) ?? Effect.void, loadClients: () => inner.loadClients?.()
     }
     const env = () => ShemProvider.host(e, r, k, p).pipe(Layer.provide(sum), Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(Logger.layer([])))
     // (the store refuses the sender's next turn once its sleep is due: the sleep's end, which sends the second element)

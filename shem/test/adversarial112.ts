@@ -40,12 +40,12 @@ const adv1 = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { refuseOutcome: boolean; refused: number; clients: string | undefined } = { refuseOutcome: false, refused: 0, clients: undefined }
   const base = {
-    save: (k: string, v: string) => { m.set(k, v) }, load: (k: string) => m.get(k),
+    save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k),
     // (the store refuses the first record save that holds an outcome)
-    saveClients: (j: string) => { if (st.refuseOutcome && j.includes("\"outcome\"")) { st.refuseOutcome = false; st.refused++; throw new Error("the store is busy") } st.clients = j },
+    saveClients: (j: string) => Effect.sync(() => { if (st.refuseOutcome && j.includes("\"outcome\"")) { st.refuseOutcome = false; st.refused++; throw new Error("the store is busy") } st.clients = j }),
     loadClients: () => st.clients
   }
-  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) } } : base
+  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : base
   const env = () => ShemProvider.host(t1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const receipt = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
@@ -88,12 +88,12 @@ const adv2 = (listed: boolean) => silently(Effect.gen(function* () {
   const m = new Map<string, string>()
   const st: { refuseFirst: boolean; refused: number; clients: string | undefined } = { refuseFirst: false, refused: 0, clients: undefined }
   const base = {
-    save: (k: string, v: string) => { m.set(k, v) }, load: (k: string) => m.get(k),
+    save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k),
     // (the store refuses the first record save that holds the first element)
-    saveClients: (j: string) => { if (st.refuseFirst && j.includes("\"elements\":[1]")) { st.refuseFirst = false; st.refused++; throw new Error("the store is busy") } st.clients = j },
+    saveClients: (j: string) => Effect.sync(() => { if (st.refuseFirst && j.includes("\"elements\":[1]")) { st.refuseFirst = false; st.refused++; throw new Error("the store is busy") } st.clients = j }),
     loadClients: () => st.clients
   }
-  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => { m.delete(k) } } : base
+  const store: ShemProvider.Store["Service"] = listed ? { ...base, ids: () => [...m.keys()], remove: (k: string) => Effect.sync(() => { m.delete(k) }) } : base
   const env = () => ShemProvider.host(w2).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const receipt = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())

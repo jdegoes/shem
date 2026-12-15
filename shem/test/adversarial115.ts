@@ -48,10 +48,10 @@ const adv1 = (lists: boolean) => Effect.gen(function* () {
   let clients: string | undefined
   const st = { armed: false, refused: 0 }
   const store: ShemProvider.Store["Service"] = {
-    save: (k, v) => { if (st.armed && k.startsWith("adv115b/")) { st.armed = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) },
-    load: (k) => m.get(k), remove: (k) => { m.delete(k) },
+    save: (k, v) => Effect.sync(() => { if (st.armed && k.startsWith("adv115b/")) { st.armed = false; st.refused++; throw new Error("the store is busy") } m.set(k, v) }),
+    load: (k) => m.get(k), remove: (k) => Effect.sync(() => { m.delete(k) }),
     ...(lists ? { ids: () => [...m.keys()] } : {}),
-    saveClients: (j) => { clients = j }, loadClients: () => clients
+    saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients
   }
   const env = ShemProvider.host(a, b).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
   const first = yield* Scope.make()

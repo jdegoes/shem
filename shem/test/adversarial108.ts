@@ -21,9 +21,9 @@ const mapStore = (onSave: (id: string, v: string) => "refuse" | "drop" | undefin
   return {
     map: m,
     store: {
-      save: (id: string, v: string) => { const how = onSave(id, v); if (how === "refuse") throw new Error(`the store is full (${id})`); if (how !== "drop") m.set(id, v) },
-      load: (id: string) => m.get(id), remove: (id: string) => { if (onSave(id, "") !== "drop") m.delete(id) }, ids: () => [...m.keys()],
-      saveClients: () => {}, loadClients: () => undefined
+      save: (id: string, v: string) => Effect.sync(() => { const how = onSave(id, v); if (how === "refuse") throw new Error(`the store is full (${id})`); if (how !== "drop") m.set(id, v) }),
+      load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { if (onSave(id, "") !== "drop") m.delete(id) }), ids: () => [...m.keys()],
+      saveClients: () => Effect.void, loadClients: () => undefined
     }
   }
 }

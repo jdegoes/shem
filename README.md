@@ -57,7 +57,12 @@ It answers whether `code/` is green:
   the cores of the budget, at least 65,536 open files (`ulimit -n`) and
   2,048 processes per user, an ephemeral port range starting at 40000 or
   above (the runners' port blocks are 20000 to 39999) with at most half
-  of it in TIME_WAIT, and 40 GiB free under `/private/tmp`.
+  of it in TIME_WAIT, and 40 GiB free under `/private/tmp`. It also
+  fails, naming each one (`code/<pkg>: dependencies not installed (npm
+  run reinstall there)`), unless every package a chosen part runs is
+  installed, with those its suites type-check against or build with:
+  core's type suites compile every provider's source, and Golem's build
+  borrows Cloudflare's esbuild.
 - **Builds once, core first.** It holds every package's lock for the
   run and builds core. Then it starts Golem's run, which builds its own
   apps and refreshes its copy of core, and builds Cluster (reinstall,
@@ -165,7 +170,13 @@ side through one runner, `shem/test/run-file.mjs`:
   naming the case or the shard.
 - **Every failure reported.** Every file runs, and each one's output is
   printed whole when it ends. A file that fails, hangs, prints the wrong
-  number of `ok` lines or leaves files behind is listed at the end.
+  number of `ok` lines or leaves files behind is listed at the end, with
+  its whole output kept on disk past the run, so a filtered or cut
+  console loses nothing: in `~/.shem-test-failures` (or
+  `SHEM_TEST_FAILURES`), outside every temporary folder, so a harness
+  that fails on what a run leaves in its folder sees none of it; the
+  summary names it (`kept: <path>`), and so does `test-all.mjs`'s, beside
+  that part's failures.
 - **Hangs fail.** A file that prints nothing for longer than its
   deadline (about three times its longest silence measured alone, then
   1.7 times that for a loaded machine, and that times the highest load

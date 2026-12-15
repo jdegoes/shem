@@ -39,7 +39,7 @@ const slowRunner = Effect.gen(function* () {
     return Effect.andThen(Effect.sleep("300 millis"), saveRequest.apply(messages, a))
   }
   const hook: { afterSave?: (id: string, v: string) => void } = {}
-  const watched: ShemProvider.Store["Service"] = { ...store, save: (id, v) => { store.save(id, v); hook.afterSave?.(id, v) } }
+  const watched: ShemProvider.Store["Service"] = { ...store, save: (id, v) => Effect.tap(store.save(id, v), () => Effect.sync(() => { hook.afterSave?.(id, v) })) }
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(note, poker).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
     Layer.provide(Layer.succeedContext(Context.add(base as any, ShemProvider.Store as any, watched as never) as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)

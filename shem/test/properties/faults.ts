@@ -442,8 +442,8 @@ const eligible = (inj: Injector, key: string, op: "save" | "remove" | "clients")
   : inj.recovering
 /** A store over `inner` whose faults fall at their eligible writes. */
 const faulty = (inner: StoreService, inj: Injector): StoreService => {
-  const write = <X extends Array<unknown>>(f: ((...a: X) => void) | undefined, op: "save" | "remove" | "clients", keyOf: (...a: Array<any>) => string) => f && ((...a: X) => {
-    if (inj.dead) return
+  const write = <X extends Array<unknown>>(f: ((...a: X) => Effect.Effect<void, unknown>) | undefined, op: "save" | "remove" | "clients", keyOf: (...a: Array<any>) => string) => f && ((...a: X) => Effect.suspend(() => {
+    if (inj.dead) return Effect.void
     const key = keyOf(...a)
     let refuse = false, die = false
     // (a turn applying an element: the caller's snapshot holds a new element count)
@@ -479,9 +479,8 @@ const faulty = (inner: StoreService, inj: Injector): StoreService => {
     }
     if (process.env.SHEM_FAULTS_TRACE) process.stderr.write(`# ${refuse ? "refused" : die ? "died at" : "write"} ${op} ${key.slice(0, 40)} ${String(a[1] ?? "").replace(/[0-9a-f-]{36}/g, "H").slice(0, 300)}\n`)
     if (refuse) throw Object.assign(new Error(`the store is full (writing ${key})`), { code: "SQLITE_FULL" })
-    f(...a)
-    if (die) inj.dead = true
-  })
+    return Effect.tap(f(...a), () => Effect.sync(() => { if (die) inj.dead = true }))
+  }))
   return {
     ...inner,
     save: write(inner.save.bind(inner), "save", (k: string) => k)!,
@@ -494,7 +493,7 @@ const faulty = (inner: StoreService, inj: Injector): StoreService => {
 const mapStore = (listing = true): StoreService & { readonly map: Map<string, string> } => {
   const m = new Map<string, string>()
   let clients: string | undefined
-  return { map: m, save: (id: string, s: string) => { m.set(id, s) }, load: (id: string) => m.get(id), ...(listing ? { ids: () => [...m.keys()], remove: (id: string) => { m.delete(id) } } : {}), saveClients: (j: string) => { clients = j }, loadClients: () => clients } as never
+  return { map: m, save: (id: string, s: string) => Effect.sync(() => { m.set(id, s) }), load: (id: string) => m.get(id), ...(listing ? { ids: () => [...m.keys()], remove: (id: string) => Effect.sync(() => { m.delete(id) }) } : {}), saveClients: (j: string) => Effect.sync(() => { clients = j }), loadClients: () => clients } as never
 }
 
 // ---------------------------------------------------------------- running a case

@@ -131,7 +131,7 @@ export const memorySessions: Layer.Layer<Sessions> = Layer.sync(Sessions, () => 
  *  a harness restored after a restart resumes its SDK conversation. */
 export const storeSessions: Layer.Layer<Sessions, never, Store> = Layer.effect(Sessions, Effect.map(Effect.service(Store), (store) => ({
   get: (c: string) => Effect.sync(() => Option.fromUndefinedOr(store.load(`claude.session/${c}`))),
-  set: (c: string, s: string) => Effect.sync(() => store.save(`claude.session/${c}`, s))
+  set: (c: string, s: string) => Effect.orDie(Effect.suspend(() => store.save(`claude.session/${c}`, s)))
 })))
 
 /** The SDK this process runs: its `query` and the options every run uses. */

@@ -86,7 +86,19 @@ const store = Effect.gen(function* () {
     const kept = calls.filter((k) => st.load(`~callee/${k.slice("~call/".length)}`) === undefined)
     return { calls: kept, created: keys.filter((k) => k.startsWith("~created/")) }
   }
-  for (let i = 0; i < 50 && (left().calls.length > 0 || left().created.length > 0); i++) yield* Effect.sleep("100 millis")
+  // (once the cluster is quiet, the records are checked at once: no message waits to be processed, and the provider has no
+  // send, call or caller's end still to hand over; seen so twice, longer than an entity's poll interval apart, so a
+  // message a turn sends between is seen. A record still there then is kept for ever: it fails, it is not waited on. A
+  // cluster that never goes quiet fails as a hang, at the ceiling.)
+  const driver = Context.get(base as any, MessageStorage.MemoryDriver as any) as unknown as { readonly unprocessed: Set<unknown> }
+  const internals = (Context.get(ctx as Context.Context<any>, ShemProvider.ShemProvider as any) as unknown as Record<symbol, { readonly tails: Map<unknown, unknown>; readonly waitingCalls: Map<unknown, unknown>; readonly fibers: Set<unknown> }>)[Symbol.for("shem/internal/system")]!
+  const quiet = () => driver.unprocessed.size === 0 && internals.tails.size === 0 && internals.waitingCalls.size === 0 && internals.fibers.size === 0
+  const ceiling = Date.now() + 60_000
+  for (let seen = 0; seen < 2;) {
+    if (Date.now() > ceiling) return yield* Effect.die(new Error(`the cluster never went quiet: ${driver.unprocessed.size} unprocessed, ${internals.tails.size} sends, ${internals.waitingCalls.size} callers, ${internals.fibers.size} runs`))
+    seen = quiet() ? seen + 1 : 0
+    yield* Effect.sleep("250 millis")
+  }
   const after = left()
   const receiptsKept = st.ids!().filter((k) => k.startsWith("~call/") && !k.slice("~call/".length).includes("/")).length
   const again = yield* inCtx(Effect.all([Effect.flatMap(Invocation.attach(Counter)(receipts[0]), (call) => call), Effect.flatMap(Invocation.attach(Counter)(receipts[1]), (call) => Ch.runCollect(call))]))

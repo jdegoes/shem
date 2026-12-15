@@ -154,15 +154,15 @@ const adv5 = check("ADV5 a creation survives a process that dies right after the
   /** The store as the disk sees it: the process dies right after saving the creator's turn
    *  that holds the created actor's id (nothing later reaches the disk). */
   const dying = Layer.succeed(ShemProvider.Store, {
-    save: (id: string, snap: string) => { if (dead) return; saved.set(id, snap); if (id.startsWith("maker/") && snap.includes('"key":"create:')) dead = true },
+    save: (id: string, snap: string) => Effect.sync(() => { if (dead) return; saved.set(id, snap); if (id.startsWith("maker/") && snap.includes('"key":"create:')) dead = true }),
     load: (id: string) => saved.get(id),
     ids: () => [...saved.keys()],
-    saveClients: (json: string) => { if (!dead) clients = json },
+    saveClients: (json: string) => Effect.sync(() => { if (!dead) clients = json }),
     loadClients: () => clients
   })
   const disk = Layer.succeed(ShemProvider.Store, {
-    save: (id: string, snap: string) => { saved.set(id, snap) }, load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
-    saveClients: (json: string) => { clients = json }, loadClients: () => clients
+    save: (id: string, snap: string) => Effect.sync(() => { saved.set(id, snap) }), load: (id: string) => saved.get(id), ids: () => [...saved.keys()],
+    saveClients: (json: string) => Effect.sync(() => { clients = json }), loadClients: () => clients
   })
   const boot = (store: Layer.Layer<ShemProvider.Store>) =>
     // (typed loosely: only what runs is under test here)

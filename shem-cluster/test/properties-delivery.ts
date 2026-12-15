@@ -411,15 +411,16 @@ const dyingStore = (inner: StoreSvc, point: RestartPoint | undefined, sender: st
       case "stopped mid-outbox": case "stopped mid-wake": return key.startsWith(sender) && value !== undefined && value.includes(`"out":[{`) ? "land and stop" : "land"
     }
   }
-  const write = (key: (...a: Array<any>) => string, f: ((...a: Array<any>) => void) | undefined) => f && ((...a: Array<any>) => {
+  const write = (key: (...a: Array<any>) => string, f: ((...a: Array<any>) => Effect.Effect<void, unknown>) | undefined) => f && ((...a: Array<any>) => Effect.suspend(() => {
     const d = decide(key(...a), typeof a[1] === "string" ? a[1] : undefined)
     if (process.env.SHEM_ORDERING_TRACE) process.stderr.write(`# ${recovery ? "recovery " : ""}write ${key(...a).slice(0, 80)}: ${d}\n`)
-    if (d === "drop") { die(death); return }
-    f(...a)
-    if (d === "land and die") die(death)
-    // (a stop: the runner's scope closes; `dead` ends the first runner's part, and later writes still land)
-    if (d === "land and stop") { death.dead = true; stopped = true; death.stop?.() }
-  })
+    if (d === "drop") { die(death); return Effect.void }
+    return Effect.tap(f(...a), () => Effect.sync(() => {
+      if (d === "land and die") die(death)
+      // (a stop: the runner's scope closes; `dead` ends the first runner's part, and later writes still land)
+      if (d === "land and stop") { death.dead = true; stopped = true; death.stop?.() }
+    }))
+  }))
   return {
     ...inner,
     save: write((id: string) => id, inner.save.bind(inner))!,

@@ -98,22 +98,24 @@ interface Hold { held: Item | undefined; released: boolean; heldHandle?: string 
 /** Hold the last element (value 2) of the direction's stream when the system delivers it, and deliver it right after
  *  the end of its invocation (the same handle) is delivered; `keep`: hold it past the end (a restart delivers it). */
 const reorder = (sys: LocalSystem, d: Direction, keep: boolean): Hold => {
-  const s = sys as unknown as { deliver: (to: Address, wire: Wire, kept?: string) => boolean; queue: Array<Item> }
+  const s = sys as unknown as { deliver: (to: Address, wire: Wire, kept: string | undefined, then: (parked: boolean) => void) => void; queue: Array<Item> }
   const original = s.deliver.bind(sys)
   const hold: Hold = { held: undefined, released: false }
   const late = (to: Address, w: Wire): boolean => w.t === "element" && w.value === 2 && (
     d === "yield to a parent" ? w.toCaller && to.kind === "actor"
       : d === "send to a request" ? !w.toCaller && to.kind === "actor"
         : w.toCaller && to.kind === "client")
-  s.deliver = (to, wire, kept) => {
-    if (hold.held === undefined && !hold.released && late(to, wire)) { hold.held = [to, wire, kept]; hold.heldHandle = wire.t === "element" ? wire.handle : undefined; return false }
-    const parked = original(to, wire, kept)
-    // (the end of that invocation, toward its caller: the held element follows it)
-    if (wire.t === "end" && wire.toCaller && hold.held !== undefined && wire.handle === hold.heldHandle && !hold.released) {
-      hold.released = true
-      if (!keep) { s.queue.push(hold.held); hold.held = undefined }
-    }
-    return parked
+  // (a delivery ends by calling `then`, at once or once its turn's writes are made: the gate, internal/local.ts)
+  s.deliver = (to, wire, kept, then) => {
+    if (hold.held === undefined && !hold.released && late(to, wire)) { hold.held = [to, wire, kept]; hold.heldHandle = wire.t === "element" ? wire.handle : undefined; return then(false) }
+    original(to, wire, kept, (parked) => {
+      // (the end of that invocation, toward its caller: the held element follows it)
+      if (wire.t === "end" && wire.toCaller && hold.held !== undefined && wire.handle === hold.heldHandle && !hold.released) {
+        hold.released = true
+        if (!keep) { s.queue.push(hold.held); hold.held = undefined }
+      }
+      then(parked)
+    })
   }
   return hold
 }
@@ -130,7 +132,7 @@ type StoreSvc = ShemProvider.Store["Service"]
 const mapStore = (): StoreSvc => {
   const m = new Map<string, string>()
   let clients: string | undefined
-  return { save: (k, v) => { m.set(k, v) }, load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => { m.delete(k) }, saveClients: (j) => { clients = j }, loadClients: () => clients }
+  return { save: (k, v) => Effect.sync(() => { m.set(k, v) }), load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => Effect.sync(() => { m.delete(k) }), saveClients: (j) => Effect.sync(() => { clients = j }), loadClients: () => clients }
 }
 /** What the system and its store still hold of streams that have all ended: should be nothing. */
 const leftovers = (sys: LocalSystem, store: StoreSvc | undefined): Array<string> => {

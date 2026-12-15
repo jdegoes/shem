@@ -77,12 +77,12 @@ const a2 = (Actor.implement(A2) as any)({
 const unlisted = () => {
   const m = new Map<string, string>()
   const state = { armed: true, last: "" }
-  return { m, state, store: { save: (k: string, v: string) => {
+  return { m, state, store: { save: (k: string, v: string) => Effect.sync(() => {
     const refuse = state.armed && k.startsWith("adv109a2/") && (state.last === "~triggered" || state.last === "~timers")
     state.last = k
     if (refuse) { state.armed = false; throw new Error("the store is full") }
     m.set(k, v)
-  }, load: (k: string) => m.get(k), saveClients: () => {}, loadClients: () => undefined } }
+  }), load: (k: string) => m.get(k), saveClients: () => Effect.void, loadClients: () => undefined } }
 }
 const adv2 = (what: "trigger" | "timer") => silently(Effect.gen(function* () {
   const { m, store } = unlisted()

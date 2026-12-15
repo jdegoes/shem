@@ -18,7 +18,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit: D
 const quiet = Logger.layer([])
 const memStore = (): ShemProvider.Store["Service"] => {
   const m = new Map<string, string>()
-  return { save: (k, v) => { m.set(k, v) }, load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => { m.delete(k) }, saveClients: () => {}, loadClients: () => undefined }
+  return { save: (k, v) => Effect.sync(() => { m.set(k, v) }), load: (k) => m.get(k), ids: () => [...m.keys()], remove: (k) => Effect.sync(() => { m.delete(k) }), saveClients: () => Effect.void, loadClients: () => undefined }
 }
 
 // ---------------------------------------------------------------- ADV114-1 (noted: cost)
