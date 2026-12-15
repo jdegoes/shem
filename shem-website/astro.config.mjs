@@ -28,7 +28,7 @@ export default defineConfig({
     starlight({
       title: "Shem",
       description:
-        "Durable actors and functions for Effect: actors remember each user, order or room; functions finish what they start.",
+        "Durable actors and functions for Effect: actors remember each conversation, document or game; functions finish what they start.",
       logo: { src: "./src/assets/logo.svg", alt: "Shem" },
       favicon: "/favicon.svg",
       head: [

@@ -1,6 +1,6 @@
 // The examples on the Shem website's home page (code/shem-website/src/pages/index.astro). The page reads each
 // `#region` of this file verbatim (dedented, with nested region markers and `@ts-expect-error` lines left out), so
-// every snippet on it compiles and runs here: a cart actor and a price function tested in memory, the cart's state
+// every snippet on it compiles and runs here: a conversation actor and a price function tested in memory, the conversation's state
 // surviving a restart on SQLite, an order whose charge is cut off by a crash and runs again with the same key, a
 // cron actor triggering a function, a function as an endpoint, a toolkit and an agent's tools, and the compile error
 // a missing implementation gives.
@@ -14,26 +14,26 @@ import { tempDir } from "./temp.js"
 const ok = (name: string) => console.log(`ok - ${name}`)
 process.chdir(tempDir(join(tmpdir(), "shem-home-")))   // the samples write "shem.db" where they run
 
-// #region cart
-// an actor: one per user, its state saved after every turn
-export const Cart = Actor.define("cart", {
-  make: { user: Schema.String },
+// #region conversation
+// an actor: one per conversation, its state saved after every turn
+export const Conversation = Actor.define("conversation", {
+  make: { thread: Schema.String },
   methods: {
-    add: { argument: { item: Schema.String } },
-    items: { result: Schema.Array(Schema.String) }
+    say: { argument: { text: Schema.String } },
+    history: { result: Schema.Array(Schema.String) }
   }
 })
 
-export const cart = Actor.implement(Cart)({
+export const conversation = Actor.implement(Conversation)({
   state: Schema.Array(Schema.String),
   on: { start: () => ({ state: [] }) },
   methods: {
-    add: ({ state, argument }) =>
-      ({ state: [...state, argument.item] }),
-    items: ({ state, succeed }) => [succeed(state)]
+    say: ({ state, argument }) =>
+      ({ state: [...state, argument.text] }),
+    history: ({ state, succeed }) => [succeed(state)]
   }
 })
-// #endregion cart
+// #endregion conversation
 
 // #region price
 // a function: stateless, typed by its Schemas
@@ -49,25 +49,25 @@ export const price = Fn.implement(Price)(({ item }) =>
 // #region test
 // #region memory
 // in memory: no database, no server, no cluster
-const app = ShemProvider.host(cart).pipe(
+const app = ShemProvider.host(conversation).pipe(
   Layer.provideMerge(price),
   Layer.provideMerge(ShemProvider.memory))
 // #endregion memory
 
 const test = Effect.gen(function* () {
-  const ada = Actor.client(Cart)({ user: "ada" })
-  yield* ada.add({ item: "tea" })
-  assert.deepEqual(yield* ada.items(), ["tea"])
+  const chat = Actor.client(Conversation)({ thread: "c1" })
+  yield* chat.say({ text: "hi" })
+  assert.deepEqual(yield* chat.history(), ["hi"])
   assert.equal(yield* Fn.client(Price)({ item: "tea" }), 3)
 })
 
 await Effect.runPromise(test.pipe(Effect.provide(app)))
 // #endregion test
-ok("H1 the hero's test: a cart and a price, in memory")
+ok("H1 the hero's test: a conversation and a price, in memory")
 
 // The hero's provider switcher: the SQLite lines (the other providers' are their packages' `host`).
 // #region sqlite
-const onSqlite = ShemProvider.host(cart).pipe(
+const onSqlite = ShemProvider.host(conversation).pipe(
   Layer.provideMerge(price),
   Layer.provideMerge(ShemProvider.persistent),
   Layer.provide(ShemProvider.sqliteStore("shem.db")))
@@ -76,21 +76,21 @@ await Effect.runPromise(test.pipe(Effect.provide(onSqlite)))
 ok("H2 the same test on SQLite")
 
 // #region restart
-const durable = ShemProvider.host(cart).pipe(
+const durable = ShemProvider.host(conversation).pipe(
   Layer.provideMerge(ShemProvider.persistent),
-  Layer.provide(ShemProvider.sqliteStore("carts.db")))
+  Layer.provide(ShemProvider.sqliteStore("chats.db")))
 
-const bob = Actor.client(Cart)({ user: "bob" })
+const c42 = Actor.client(Conversation)({ thread: "c42" })
 
-// one process adds to bob's cart, then stops
+// one process adds a message to conversation c42, then stops
 await Effect.runPromise(
-  bob.add({ item: "milk" }).pipe(Effect.provide(durable)))
+  c42.say({ text: "hello" }).pipe(Effect.provide(durable)))
 
-// the next process finds the same cart, still holding the milk
-const items = await Effect.runPromise(
-  bob.items().pipe(Effect.provide(durable)))   // ["milk"]
+// the next process finds the same conversation, message and all
+const history = await Effect.runPromise(
+  c42.history().pipe(Effect.provide(durable)))   // ["hello"]
 // #endregion restart
-assert.deepEqual(items, ["milk"])
+assert.deepEqual(history, ["hello"])
 ok("H3 an actor's state survives a restart")
 
 // A payment API that keeps each charge under its idempotency key. The first run of `charge` charges, then the

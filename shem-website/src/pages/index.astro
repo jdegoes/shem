@@ -18,7 +18,7 @@ import { SOURCE_URL, withBase, absolute } from "../site"
 // The hero, in one place.
 const HEADLINE = "Durable actors and functions for Effect."
 const SUBHEAD =
-  "Actors remember each user, order or room, and functions finish what they start, even if a crash cuts them short."
+  "Actors remember each conversation, document or game, and functions finish what they start, even if a crash cuts them short."
 
 // The samples, region by region: dedented, with nested region markers and
 // @ts-expect-error lines (the compile-error sample's) left out.
@@ -33,7 +33,7 @@ const region = (name: string) => {
 const imports = (names: string) => `import { ${names} } from "effect"\nimport { Actor, Fn, ShemProvider } from "shem"\n\n`
 
 const hero = [
-  { name: "cart.ts", code: `import { Schema } from "effect"\nimport { Actor } from "shem"\n\n${region("cart")}` },
+  { name: "conversation.ts", code: `import { Schema } from "effect"\nimport { Actor } from "shem"\n\n${region("conversation")}` },
   { name: "price.ts", code: `import { Effect, Schema } from "effect"\nimport { Fn } from "shem"\n\n${region("price")}` },
   { name: "test.ts", code: imports("Effect, Layer") + region("test") }
 ]
@@ -44,17 +44,17 @@ const where = [
   { name: "SQLite", code: `// durable on one machine\n${region("sqlite")}`, caption: "One process, durable." },
   {
     name: "Effect Cluster",
-    code: `// shem-cluster: runners share one SQLite file\nconst app = host({ actors: [cart], functions: price,\n  sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8431 } })`,
+    code: `// shem-cluster: runners share one SQLite file\nconst app = host({ actors: [conversation], functions: price,\n  sqlite: "cluster.db", runner: { port: 34431 }, http: { port: 8431 } })`,
     caption: "Several processes, with failover."
   },
   {
     name: "Cloudflare",
-    code: `// shem-cloudflare: each cart is a Durable Object\nconst { ShemActor, worker } = host({ actors: [cart], functions: price })`,
+    code: `// shem-cloudflare: each conversation is a Durable Object\nconst { ShemActor, worker } = host({ actors: [conversation], functions: price })`,
     caption: "Durable Objects behind a Worker."
   },
   {
     name: "Golem",
-    code: `// shem-golem: each cart is a Golem agent\nhost({ actors: [cart], functions: price })`,
+    code: `// shem-golem: each conversation is a Golem agent\nhost({ actors: [conversation], functions: price })`,
     caption: "Agents recovered by Golem."
   }
 ]
@@ -70,11 +70,13 @@ const replaces = [
 ]
 
 const uses = [
-  { name: "Carts", body: "one per user" },
-  { name: "Rate limiters", body: "one per API key" },
-  { name: "Chat rooms", body: "one per room" },
-  { name: "Agents", body: "one per conversation" },
-  { name: "Long-running flows", body: "an actor with a run method" }
+  { name: "AI agents", body: "one per conversation" },
+  { name: "Collaborative documents", body: "one per document" },
+  { name: "Game matches", body: "one per match" },
+  { name: "Chat channels", body: "one per channel" },
+  { name: "Rate limits", body: "one per API key" },
+  { name: "Wallets", body: "one per balance" },
+  { name: "Long-running processes", body: "an actor with a run method" }
 ]
 
 const kinds = [
@@ -227,7 +229,8 @@ $ node shop.js                   same shem.db
             <h2>Any app. Two primitives. <em>Zero infrastructure.</em></h2>
             <p class="section-sub">
               An actor exists once you call it and suspends to zero when idle: no CPU, no memory, until
-              its next message. A function is stateless work. Together they replace the stack.
+              its next message. A function is stateless work, and on Cloudflare and Golem it scales to
+              zero too. Together they replace the stack.
             </p>
           </div>
           <ul class="mapping" aria-label="What actors and functions replace">
@@ -237,12 +240,12 @@ $ node shop.js                   same shem.db
         </div>
       </section>
 
-      <!-- "Durable actors ... remember each user, order or room" -->
+      <!-- "Durable actors ... remember each conversation, document or game" -->
       <section class="section" id="actors">
         <div class="wrap split">
           <div class="split-text">
-            <p class="eyebrow">“actors remember each user, order or room”</p>
-            <h2>One actor per user, <em>order or room.</em></h2>
+            <p class="eyebrow">“actors remember each conversation, document or game”</p>
+            <h2>One actor per conversation, <em>document or game.</em></h2>
             <p>
               An actor keeps its own state and saves it after every turn. Stop the process,
               start another, and each actor picks up where it was.
