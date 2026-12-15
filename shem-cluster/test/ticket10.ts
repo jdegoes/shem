@@ -111,8 +111,11 @@ const messages = Effect.gen(function* () {
   for (let i = 0; i < 20; i++) yield* inCtx(c.next())
   const busy = count("select count(*) as n from cluster_messages")
   yield* Effect.sleep("2500 millis")
-  const processed = count("select count(*) as n from cluster_messages where processed = 1")
-  const replies = count("select count(*) as n from cluster_replies")
+  // (the calls' messages, all processed long since; not the triggered call's, kept until it is applied (checked below
+  // by its effect), which a loaded machine, slow at the 20 calls, applied within these 2.5 s, just after a sweep)
+  const later = "(select id from cluster_messages where tag = 'DeliverLater')"
+  const processed = count(`select count(*) as n from cluster_messages where processed = 1 and id not in ${later}`)
+  const replies = count(`select count(*) as n from cluster_replies where request_id not in ${later}`)
   let got = 0
   for (let i = 0; i < 40 && got < 120; i++) { yield* Effect.sleep("100 millis"); got = yield* inCtx(c.get()) }
   db.close()

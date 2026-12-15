@@ -39,12 +39,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Actor, Budget, Fn, Harness, Http, Model, ShemProvider, Timer, Workspace, Call, Method } from "../../src/shem/index.js"
 import { IdempotencyKey, withIdempotencyKey } from "../../src/shem/Idempotency.js"
+import { SYSTEM } from "../../src/shem/internal/launch.js"
 import * as WorkspaceLocal from "../../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../../src/shem/WorkspaceMemory.js"
 import * as WorkspaceRemote from "../../src/shem/WorkspaceRemote.js"
 import type { Failure } from "./common.js"
 import { fail, finish, inContext, seed, show } from "./common.js"
-import { combinations, Coverage, dimension, pick, rng, seedOf, shapePass } from "./shapes.js"
+import { combinations, Coverage, dimension, pick, primary, rng, seedOf, shapePass } from "./shapes.js"
 import type { Row } from "./shapes.js"
 import { tempDir } from "../temp.js"
 
@@ -98,8 +99,15 @@ const yields = (n: number) => Effect.forEach(Array.from({ length: n }), () => Ef
  * recorded.
  */
 const interruptAt = <A, E>(fiber: Fiber.Fiber<A, E>, point: Point, steps: number, progress: () => Effect.Effect<number, unknown> | number, r: () => number): Effect.Effect<{ readonly acked: boolean; readonly exit: Exit.Exit<A, E> | undefined }, GaveUp> => Effect.gen(function* () {
-  const reached = (n: number) => Effect.flatMap(until(() => { const p = progress(); return typeof p === "number" ? p >= n : Effect.map(p, (x) => x >= n) }, 8000),
-    (ok) => ok ? Effect.void : Effect.fail(new GaveUp(`the interruption point was not reached: "${point}" (step ${n} of ${steps}) not reached in 8 s`)))
+  // (the point, or the operation's end short of it, which fails the case; no time limit: under load an operation is
+  // slow, not wrong, and one that neither moves nor ends is a hang, which the runner's deadline names. A limit of 8 s
+  // failed cases on a loaded machine whose 49-file upload was still going)
+  const done = (): Effect.Effect<number, unknown> => Effect.suspend(() => { const p = progress(); return typeof p === "number" ? Effect.succeed(p) : p })
+  const reached = (n: number) => Effect.gen(function* () {
+    yield* until(() => fiber.pollUnsafe() !== undefined ? true : Effect.map(done(), (x) => x >= n), Number.POSITIVE_INFINITY)
+    const at = yield* Effect.orElseSucceed(done(), () => -1)
+    if (at < n) return yield* Effect.fail(new GaveUp(`the interruption point was not reached: "${point}" (step ${n} of ${steps}): the operation ended at step ${at}, ${show(fiber.pollUnsafe())}`))
+  })
   switch (point) {
     case "before start": break
     case "after first step": if (steps > 1) yield* reached(1); else yield* yields(1); break
@@ -158,6 +166,8 @@ interface WsEnv {
   readonly tree: () => Effect.Effect<Tree, unknown>
   /** Temporary files left on disk (WorkspaceLocal's writes). */
   readonly temps: () => ReadonlyArray<string>
+  /** On the actor path, what the memory system still holds about requests (nothing once all have ended). */
+  readonly busy: () => ReadonlyArray<string>
   readonly close: Effect.Effect<void>
 }
 /** Every file under a directory, by path relative to it (temporary files listed apart). */
@@ -220,7 +230,11 @@ const wsEnv = (c: WsCase, scope: Scope.Scope): Effect.Effect<WsEnv, unknown> => 
     return Effect.sync(() => { const d = dir(); return d === undefined ? {} : diskTree(d).tree })
   }
   const temps = () => { const d = dir(); return d === undefined ? [] : diskTree(d).temps }
-  return { op, tree, temps, close: Effect.void }
+  // (the maps of the actor path's system that are about requests in flight: the bookkeeping suite's, empty when quiet)
+  const sys = actorCtx === undefined ? undefined : (Context.get(actorCtx as Context.Context<any>, ShemProvider.ShemProvider as any) as unknown as Record<symbol, Record<string, Map<unknown, unknown> | Set<unknown> | Array<unknown> | undefined>>)[SYSTEM]
+  const busy = () => sys === undefined ? [] : ["got", "emitted", "firing", "triggered", "blocked", "functionPorts", "listeners", "queue", "pendingInit", "parked", "handles"]
+    .flatMap((n) => { const x = sys[n]; const size = x === undefined ? 0 : Array.isArray(x) ? x.length : x.size; return size > 0 ? [`${n} holds ${size}`] : [] })
+  return { op, tree, temps, busy, close: Effect.void }
 }) as unknown as Effect.Effect<WsEnv, unknown>
 /** The operation of a case: its argument, its steps, and the tree it leaves (from a tree before). */
 const wsPlan = (c: WsCase): { readonly a: Record<string, unknown>; readonly steps: number; readonly after: (t: Tree) => Tree; readonly changes: boolean } => {
@@ -257,9 +271,15 @@ const checkWs = (c: WsCase): Effect.Effect<Failure | undefined> => Effect.scoped
   const { acked, exit } = yield* interruptAt(fiber, c.point, plan.steps, progress, streamOf(c))
   if (!acked) return fail("(a) the interruption was not acknowledged in 10 s")
   const direct = c.through === "Sandbox function"
-  // (b) at once in process; behind the actor, once it settles
+  // (b) at once in process; behind the actor, once its system holds nothing about requests (the interrupted invocation
+  // and its sandbox call ended, a WorkspaceLocal write being uninterruptible to its end), then settled. (Settled alone,
+  // two reads 80 ms apart alike, read a loaded machine's upload mid-way, between two of its files, its call still
+  // going.) A write going on outside its call is still seen, here or by (c)
   let now = yield* env.tree()
-  if (!direct) now = yield* settle(env.tree, "the workspace's files")
+  if (!direct) {
+    if (!(yield* until(() => env.busy().length === 0, 30_000))) return fail(`(b) the interrupted operation's requests never ended: ${env.busy().join("; ")}`)
+    now = yield* settle(env.tree, "the workspace's files")
+  }
   const shown = (t: Tree) => show(Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.length > 24 ? `${v.slice(0, 12)}... (${v.length})` : v])))
   const completed = exit !== undefined && Exit.isSuccess(exit)
   if (c.op === "exec") {
@@ -521,8 +541,8 @@ const started = Date.now()
 finish(Effect.gen(function* () {
   if (!only || only === "workspace") {
     const cov = new Coverage("interrupts / workspaces", wsDims)
-    // (Workspace.files has no Sandbox functions: its rows through them are its actor rows, seen and not run twice)
-    const rows = combinations(wsDims, 500, sectionStream("workspace")).filter((row) => { const twice = row["adapter"] === "Workspace.files" && row["through"] === "Sandbox function"; if (twice) cov.saw(row); return !twice })
+    // (Workspace.files has no Sandbox functions: its rows through them are its actor rows, seen, by one shard, and not run twice)
+    const rows = combinations(wsDims, 500, sectionStream("workspace")).filter((row) => { const twice = row["adapter"] === "Workspace.files" && row["through"] === "Sandbox function"; if (twice && primary) cov.saw(row); return !twice })
     yield* shapePass("interrupts / workspaces: every operation on every adapter, interrupted at every point: atomic, nothing running after, the lock released", cov, rows, withStream("workspace", rows, wsCaseOf),
       (c) => Effect.tap(checkWs(c), (f) => Effect.sync(() => debug(`${showWs(c)}: ${f ? f.reason : "holds"}`))), showWs)
     cov.report()

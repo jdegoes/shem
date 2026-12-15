@@ -6,10 +6,13 @@
  * runners in one process (each with its Sharding client), or one runner's Shem `Store` or collector beside its
  * Sharding client, so stalled 5 s and failed (adversarial66's ADV66-2 timed out so: a `ShemCall` entity's `save`
  * failed, the entity restarted, its caller never heard). Each check forces the contention: a transaction suspended
- * mid-way while another writer of this process writes. Prints `ok - <name>` or `not ok - <name>`; any failure exits
+ * mid-way while another writer of this process writes. And runners started at once on a new file: one switching it to
+ * WAL holds its write lock, and another's switch, which SQLite does not let wait out the busy timeout, failed "database
+ * is locked" at once (Cluster's e2e.mjs, under the parallel runner); SQ5 holds that lock from another process. Prints `ok - <name>` or `not ok - <name>`; any failure exits
  * non-zero.
  */
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -94,9 +97,33 @@ const sq4 = check("SQ4 two runners in one process, each in a tight loop of trans
   assert.equal(seen(file, "sq4/1/199"), "199")
 })))
 
+const sq5 = check("SQ5 a new file whose write lock another process holds (as a runner switching it to WAL does): opened once the lock is let go, not failed at once", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sq5.db")
+  // (the other process: the file still in rollback-journal mode, its write lock held 1 s)
+  // (and ended, killed if need be, before the check's folder goes)
+  const other = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("create table t (n integer)")
+    db.exec("begin immediate"); db.exec("insert into t values (1)"); console.log("held")
+    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, 1000)`], { stdio: ["ignore", "pipe", "inherit"] })),
+  (p) => Effect.callback<void>((resume) => {
+    if (p.exitCode !== null || p.signalCode !== null) return resume(Effect.void)
+    p.once("exit", () => resume(Effect.void)); p.kill("SIGKILL")
+  }))
+  yield* Effect.callback<void>((resume) => { other.stdout!.once("data", () => resume(Effect.void)) })
+  const t = Date.now()
+  const { sql, store } = yield* storage(file, yield* Effect.scope)
+  store.save("sq5", "v")
+  assert.ok(Date.now() - t >= 500, `opened after ${Date.now() - t} ms, while the lock was held`)
+  assert.deepEqual((yield* sql<{ journal_mode: string }>`pragma journal_mode`)[0]!.journal_mode, "wal")
+  assert.deepEqual((yield* sql<{ n: number }>`select n from t`).map((r) => r.n), [1])
+  assert.equal(seen(file, "sq5"), "v")
+})))
+
 Effect.runPromise(Effect.gen(function* () {
   yield* sq1
   yield* sq2
   yield* sq3
   yield* sq4
+  yield* sq5
 }) as Effect.Effect<void>).then(() => process.exit(failed ? 1 : 0), (e) => { console.error(e); process.exit(1) })

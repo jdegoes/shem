@@ -1,7 +1,8 @@
 // The consistency model's Worker (shem/test-properties/consistency), instrumented for the property suites
 // (properties-consistency.mjs, properties-faults.mjs): a refused commit (the first put of cnsact whose snapshot's log
 // holds an id in the REFUSE binding, once each), an eviction (EVICT: once, at cnsact's first commit applying another
-// object's wire), and two routes: `/__faults` (what was refused, whether it evicted) and `/__keys?name=<object name>`
+// object's wire), and two routes: `/__faults` (what was refused, whether it evicted; with `?close`, refusing nothing from then on:
+// the read before a restart, so a refusal either is in its answer or never comes) and `/__keys?name=<object name>`
 // (the keys an object's storage holds, for the bookkeeping check). Echo's delays are drawn from a stream of the SEED
 // binding (the property seed and the case, which every `make` names): a failing case replays.
 import { tmpdir } from "node:os"
@@ -26,8 +27,10 @@ export const buildWorker = async (prefix) => {
   const hosted = host({ actors: [cons, src, relay], functions: Fn.implement(Echo)(({ id }) => Effect.as(Effect.suspend(() => Effect.sleep(Math.floor(rand() * 3))), id)) })
   // (a refused commit: the first put of cnsact whose snapshot's log holds an id in REFUSE, once each; an eviction:
   // once, at cnsact's first commit applying another object's wire, when EVICT is set)
+  // (closed: by the read before a restart. A refusal falling while that read was on its way, after its answer was
+  // made, was lost with this Miniflare, and the message it refused, unexcused, judged lost)
   const refused = []
-  let evicted = false
+  let evicted = false, closed = false
   const logOf = (entries) => {
     const text = Object.values(entries).filter((v) => typeof v === "string").join("")
     const m = /"log":\\[([^\\]]*)\\]/.exec(text)
@@ -41,7 +44,7 @@ export const buildWorker = async (prefix) => {
     if (k === "put") return (a, ...r) => {
       if (typeof a === "object" && a !== null && isCons(a)) {
         const log = logOf(a)
-        for (const id of (env.REFUSE ? env.REFUSE.split(",") : [])) if (!refused.includes(id) && log.includes(id)) { refused.push(id); throw new Error("the storage is full (planned refusal of " + id + ")") }
+        if (!closed) for (const id of (env.REFUSE ? env.REFUSE.split(",") : [])) if (!refused.includes(id) && log.includes(id)) { refused.push(id); throw new Error("the storage is full (planned refusal of " + id + ")") }
         if (env.EVICT === "1" && !evicted && Object.keys(a).some((x) => x.startsWith("from:"))) { evicted = true; state.abort("evicted while applying a wire") }
       }
       return v.call(t, a, ...r)
@@ -61,7 +64,7 @@ export const buildWorker = async (prefix) => {
     fetch: (request, env, ctx) => {
       seeded(env)
       const url = new URL(request.url)
-      if (url.pathname === "/__faults") return Response.json({ refused, evicted })
+      if (url.pathname === "/__faults") { if (url.searchParams.has("close")) closed = true; return Response.json({ refused, evicted }) }
       if (url.pathname === "/__keys") return env.SHEM.get(env.SHEM.idFromName(url.searchParams.get("name"))).fetch("https://shem/__keys")
       return hosted.worker.fetch(request, env, ctx)
     },

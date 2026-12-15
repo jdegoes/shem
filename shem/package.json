@@ -74,6 +74,8 @@
     "dist/src",
     "dist/test/properties/shapes-core.js",
     "dist/test/properties/shapes-core.d.ts",
+    "dist/test/properties/shards.js",
+    "dist/test/properties/shards.d.ts",
     "dist/test/properties/consistency-model.js",
     "dist/test/properties/consistency-model.d.ts",
     "dist/test/properties/bookkeeping-model.js",

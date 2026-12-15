@@ -760,8 +760,10 @@ const check = (c: Case, r: Run): Failure | undefined => {
 
 // ---------------------------------------------------------------- the suite
 
-const r = rng(seedOf(`${seed}:faults`))
-const toCase = (row: Row, faults: ReadonlyArray<string>): Case => {
+// (each case from a stream of its own, from the seed, its suite and its index: a case never depends on the cases before
+// it, so a shard of the file, shards.ts, makes the whole run's cases; each suite's rows are picked from a stream of
+// their own)
+const toCase = (row: Row, faults: ReadonlyArray<string>, r: () => number): Case => {
   const where = row["where"] as Where
   const progs = [progOf(r, 1, row["step"] as StepKind, row["end"]!), ...(r() < 0.6 ? [progOf(r, 2, pick(r, KINDS), pick(r, ["end", "end", "fail", "hold"]))] : [])]
   const kinds = [row["first fault"]!, ...(row["second fault"] !== "none" ? [row["second fault"]!] : [])] as Array<FaultKind>
@@ -814,9 +816,9 @@ const suite = (name: string, wheres: ReadonlyArray<string>, faults: ReadonlyArra
   const cov = new Coverage(name, dims)
   // (and which faults really fell, at each point: a fault placed past the writes its run made never falls)
   const firedCov = new Coverage(`${name} / fired`, [dimension("fault at point", [...faults.flatMap((f) => POINTS.map((p) => `${f} @ ${p}`)), "refuse @ an element's turn", "restart @ a sending turn", "refuse @ a sending turn"])])
-  const rows = combinations(dims, 120, r)
+  const rows = combinations(dims, 120, rng(seedOf(`${seed}:faults:${name}:rows`)))
   yield* shapePass(`${name}: generated programs under every fault and pair of faults at every point: the interpreter's outcome, durable, nothing leaked`, cov, rows,
-    (row) => ({ row, c: toCase(row, faults) }),
+    (row, i) => ({ row, c: toCase(row, faults, rng(seedOf(`${seed}:faults:${name}:${i}`))) }),
     ({ c }) => Effect.map(runOf(c), ({ run, c: placed }) => {
       for (const x of run.fired) {
         if (x.includes("an element's turn")) firedCov.see("fault at point", "refuse @ an element's turn")
@@ -829,7 +831,7 @@ const suite = (name: string, wheres: ReadonlyArray<string>, faults: ReadonlyArra
   cov.report()
   // (the fast variant, each shape once, cannot make every fault fall at every point: it says which fell, and the full
   // run requires them all)
-  if (fastMode()) console.log(`ok - ${name} / fired (fast variant, not required): ${firedCov.missing().length} fault-at-point shape(s) did not fall`)
+  if (fastMode()) firedCov.reportOptional(`${name} / fired (fast variant, not required): fault-at-point shapes that did not fall`)
   else firedCov.report()
 })
 

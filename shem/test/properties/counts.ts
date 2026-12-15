@@ -125,14 +125,28 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
       : { save: (key, v) => { m.set(key, v) }, load: (key) => m.get(key), ids: () => [...m.keys()], remove: (key) => { m.delete(key) }, saveClients: (j) => { records = j }, loadClients: () => records }
     // (the sender: the actor whose second element follows the reload)
     const sender = cs.direction === "callee emits to an actor caller" ? "pcnte/" : cs.direction === "actor emits to a submitted invocation" ? "pcnte/" : "pcntp/"
-    const st = { refuseNext: false, refused: 0 }
+    const st = { refuseNext: false, refused: 0, laterDue: Number.POSITIVE_INFINITY }
+    // (the turn refused is the sender's first save once its LATER sleep is due, read from the sleep's timer as the
+    // store is given it: a time the provider sets, not this check. Armed after a fixed wait, a loaded machine's sender
+    // had already saved that turn, and nothing was refused)
+    const noteTimers = (key: string, v: string) => {
+      if (v === "" || !(key.startsWith("~timer/") || key === "~timers")) return
+      const ts = (key === "~timers" ? JSON.parse(v) : [JSON.parse(v)]) as ReadonlyArray<{ readonly at: number; readonly to: { readonly kind: string; readonly actor?: string } }>
+      for (const t of ts) if (t.to.kind === "actor" && sender === `${t.to.actor}/` && t.at >= Date.now() + LATER / 2) st.laterDue = Math.min(st.laterDue, t.at)
+    }
     const store: StoreService = {
-      save: (key, v) => { if (st.refuseNext && key.startsWith(sender)) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") } inner.save(key, v) },
+      save: (key, v) => {
+        noteTimers(key, v)
+        if (st.refuseNext && key.startsWith(sender) && Date.now() >= st.laterDue) { st.refuseNext = false; st.refused++; throw new Error("the store is busy") }
+        inner.save(key, v)
+      },
       load: (key) => inner.load(key),
       ...(cs.store === "lists its ids" ? { ids: () => inner.ids?.() ?? [], remove: (key: string) => inner.remove?.(key) } : {}),
       saveClients: (j) => inner.saveClients?.(j), loadClients: () => inner.loadClients?.()
     }
     const env = () => ShemProvider.host(e, r, k, p).pipe(Layer.provide(sum), Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(Logger.layer([])))
+    // (the store refuses the sender's next turn once its sleep is due: the sleep's end, which sends the second element)
+    if (cs.reload === "refused turn") st.refuseNext = true
     const scope1 = yield* Scope.make()
     const ctx1 = yield* Layer.buildWithScope(env(), scope1)
     type Ctx = typeof ctx1
@@ -158,8 +172,6 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.suspend
     if (cs.between === "another turn of the sender") yield* poke(ctx1)
     let heard: Exit.Exit<ReadonlyArray<number>, unknown>
     if (cs.reload === "refused turn") {
-      // (the store refuses the sender's next turn: the sleep's end, which sends the second element)
-      st.refuseNext = true
       // (and nothing else reaches the sender before it: the sleep ends, its turn is refused and retried)
       yield* Effect.sleep(LATER + 300)
       heard = yield* Effect.exit(hear(ctx1))

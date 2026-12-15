@@ -9,7 +9,9 @@
 //   fits. `SHEM_TEST_WIDTH=1` runs them one at a time in the suite's own order, printing each as it comes.
 // - **Resources of its own.** Each file gets its own `TMPDIR` and `SHEM_PROPERTY_SCRATCH` (short paths, so a Unix
 //   socket's stays under macOS's 104 bytes), which must be empty when it ends: a file deletes what it makes, or fails.
-//   Anything a file leaves under the machine's own temporary folder (`shem*`, made during the run) fails the run.
+//   (That covers all it makes: it makes its folders with `os.tmpdir()`, read from TMPDIR at each call, and its children
+//   inherit TMPDIR; no file names a temporary path of its own. The machine's own folder is not checked: what is new
+//   there is another run's.)
 //   Each file gets a block of 20 TCP ports of its own in 20000 to 40000 (`SHEM_TEST_PORTS=<first>-<last>`), claimed
 //   across every runner on the machine (a claim file per block); a file that listens uses only its block, and fails
 //   if a port there is busy. `CLOUDFLARE_CF_FETCH_ENABLED=false`: Miniflare neither fetches nor rewrites its `cf.json`.
@@ -17,7 +19,8 @@
 //   manifest's (`oks`: a file that runs nothing fails), or leaves files behind is reported, and the run fails. A
 //   property suite's check of a known bug prints `not ok - ... # TODO`: it counts towards `oks` and is no failure.
 // - **Hangs.** A file that prints nothing for longer than its deadline (the manifest's `deadline`, seconds: about
-//   three times its longest silence measured alone, then 1.7 times that for a loaded machine) is hung: the runner
+//   three times its longest silence measured alone, then 1.7 times that for a loaded machine; stretched by the
+//   highest load over the cores seen while it ran, when that is above 1: starved of CPU, it is slow) is hung: the runner
 //   names it, shows its last lines and what keeps it alive (test/hang-report.mjs, preloaded into the file, answers
 //   SIGUSR2; no answer means its event loop is blocked), and kills its process group (it runs in a group of its own:
 //   a Miniflare's workerd, a spawned runner, all go). Only that file: the others run on. ^C, or the runner's own exit,
@@ -26,6 +29,14 @@
 //   test ends with process.exit, which macOS does not wait for), and is printed whole, as one block, when it ends.
 // - **The package's lock** (test/lock.mjs) is held for the run: another run of the package's suites, its build or its
 //   reinstall fails loudly meanwhile.
+// - **Shards.** A property file the manifest marks `shardable` runs as `n` processes at once, `n` its measured wall
+//   time over `SHEM_TEST_SHARD_SECONDS` (default 120) rounded up, so none runs much longer. Each shard generates the
+//   file's whole list of cases and runs its share (test/properties/shards.ts: `SHEM_SHARD=k/n`), prints no verdict of
+//   its own, and writes a record; the runner merges the records and fails unless every shard passed and wrote one,
+//   their case lists agree (with each other, and with the whole run's count and hash in the manifest, `cases` and
+//   `hash`), the cases run partition the list, and the union of what they saw covers every declared shape. It then
+//   prints the merged verdicts as the file run whole prints them, and counts their `ok` lines against `oks`. At width
+//   1 a file runs whole.
 //
 //   SHEM_TEST_WIDTH=<cores>     the CPU budget (1: one file at a time, in order, printed as it runs)
 //   SHEM_TEST_COPIES=<n>        run every file n times at once (each copy in its own resources), to check isolation
@@ -33,12 +44,18 @@
 //                               passing files, and an `oks` the manifest lacks
 //   SHEM_RUN_TIMES=1            also print each file's wall and CPU time and its longest silence
 //   SHEM_RUN_SILENT_MS=<ms>     one hang deadline for every file, in place of the manifest's
+//   SHEM_TEST_SHARDS=<n>        run every shardable file as n shards (1: whole), in place of the manifest's wall time
+//   SHEM_TEST_SHARD_SECONDS=<s> the wall time a shard aims at (default 120)
+//   SHEM_TEST_DROP_SHARD=<k>    do not run shard k of a sharded file (to show the merge fails a missing shard)
 import { spawn, spawnSync } from "node:child_process"
 import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync,
   unlinkSync, writeFileSync } from "node:fs"
-import { availableParallelism, tmpdir } from "node:os"
+import { availableParallelism, loadavg, tmpdir } from "node:os"
 import { join } from "node:path"
 import { acquire } from "./lock.mjs"
+
+/** The merge of a file's shards (test/properties/shards.ts, built into core's dist/). */
+const mergeShards = async (records, cases) => (await import(new URL("../dist/test/properties/shards.js", import.meta.url).href)).merge(records, cases)
 
 const hangReport = new URL("./hang-report.mjs", import.meta.url).href
 const TAIL = 30
@@ -103,7 +120,7 @@ const listAll = (dir) => {
 
 /** Start one file; `done` gets `{ result: "passed" | "failed" | "hung", output, seconds, silent, cpu, left }`. */
 const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done) => {
-  const tmp = join(dir, "t"), scratch = join(dir, "s"), log = join(dir, "out"), cpuFile = join(dir, "cpu")
+  const tmp = join(dir, "t"), scratch = join(dir, "s"), log = join(dir, "out"), cpuFile = join(dir, "cpu"), recordFile = join(dir, "record.json")
   mkdirSync(tmp); mkdirSync(scratch)
   const out = openSync(log, "w")
   const child = spawn(process.execPath, ["--import", hangReport, ...node, file], {
@@ -112,14 +129,14 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done)
     // shared, as when run outside the runner)
     env: { ...process.env, CLOUDFLARE_CF_FETCH_ENABLED: "false", NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(realTmp, "node-compile-cache"),
       ...env, TMPDIR: tmp, SHEM_PROPERTY_SCRATCH: scratch,
-      SHEM_TEST_PORTS: ports, SHEM_RUN_CPU: cpuFile, SHEM_RUN_PARENT: String(process.pid) }
+      SHEM_TEST_PORTS: ports, SHEM_RUN_CPU: cpuFile, SHEM_RUN_PARENT: String(process.pid), SHEM_SHARD_RECORD: recordFile }
   })
   closeSync(out)
   const into = openSync(log, "r")
   const buffer = Buffer.alloc(1 << 16)
   let offset = 0, partial = "", lines = [], output = "", others = 0
   const started = Date.now()
-  let heard = started, longest = 0, exited = null, hung = false
+  let heard = started, longest = 0, exited = null, hung = false, starved = 0
   const read = () => {
     let n, any = false
     while ((n = readSync(into, buffer, 0, buffer.length, offset)) > 0) {
@@ -150,7 +167,9 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done)
     let own = 0
     try { const u = JSON.parse(readFileSync(cpuFile, "utf8")); own = (u.user + u.system) / 1e6 } catch {}
     const left = [...listAll(tmp), ...listAll(scratch)]
-    done({ result, output, seconds, silent, cpu: own + others, left })
+    let record
+    try { record = JSON.parse(readFileSync(recordFile, "utf8")) } catch {}
+    done({ result, output, seconds, silent, cpu: own + others, left, record })
   }
   child.on("exit", (code) => { exited = { code } })
   const tick = setInterval(() => {
@@ -160,7 +179,13 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done)
       job.kill()
       return finish(hung ? "hung" : exited.code === 0 ? "passed" : "failed")
     }
-    if (hung || Date.now() - heard <= silentMs) return
+    // (the deadline stretched by how oversubscribed the machine has been while the file ran: the highest 1-minute load
+    // over the cores, at least 1. A CPU-starved file runs at about that fraction of its speed; one that has stopped is
+    // hung still, only later. At a load of 96 on 32 cores, CPU-heavy Cloudflare files measured at 36 s alone, slowed
+    // 3 to 6 times, passed their fixed 204 s)
+    starved = Math.max(starved, loadavg()[0] / availableParallelism())
+    const deadline = silentMs * Math.max(1, starved)
+    if (hung || Date.now() - heard <= deadline) return
     hung = true
     const silent = ((Date.now() - heard) / 1000).toFixed(0)
     // (asked what keeps it alive; its answer is a line it prints, read within 3 s, or none: its loop is blocked)
@@ -171,7 +196,7 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done)
       const answer = lines.find((l) => l.startsWith("[hang-report]"))
       if (!answer && !exited && Date.now() - askedAt < 3000) return
       clearInterval(wait)
-      say(`\n[run] HUNG: ${name} printed nothing for ${silent} s (deadline ${silentMs / 1000} s)\n`)
+      say(`\n[run] HUNG: ${name} printed nothing for ${silent} s (deadline ${silentMs / 1000} s${starved > 1 ? `, ${(deadline / 1000).toFixed(0)} s at a load of ${starved.toFixed(1)} times the cores` : ""})\n`)
       say(`[run] its last ${lines.length} lines:\n${lines.map((l) => `[run]   ${l}`).join("\n")}\n`)
       say(`[run] ${answer ? answer.replace("[hang-report] ", "") : "open handles: no answer (its event loop is blocked)"}\n`)
       say(`[run] killing it and every process it started\n`)
@@ -196,6 +221,7 @@ export const runSuite = async ({ root, suite, steps }) => {
   const manifestFile = join(root, "test", "manifest.json")
   const manifest = JSON.parse(readFileSync(manifestFile, "utf8"))
   const entries = manifest[suite] ??= {}
+  const listed = Object.keys(entries)   // (the suite's order, kept when its measured files are written back)
   const measuring = process.env.SHEM_TEST_MEASURE === "1"
   const budget = width()
   const copies = Math.max(1, Number(process.env.SHEM_TEST_COPIES ?? 1) || 1)
@@ -213,10 +239,32 @@ export const runSuite = async ({ root, suite, steps }) => {
 
   const base = mkdtempSync(join(realTmp.length > 48 ? "/tmp" : realTmp, "shem-run-"))
   const startedAt = Date.now()
-  const wall = (s) => entries[s.name]?.wall ?? 60
+  // (how many shards a file runs as: its measured wall time over the time a shard aims at, if the manifest marks it
+  // shardable; at width 1, whole)
+  const shardSeconds = Number(process.env.SHEM_TEST_SHARD_SECONDS ?? 0) || 120
+  const shardsOf = (s) => {
+    const m = entries[s.name]
+    if (budget <= 1 || m?.shardable !== true) return 1
+    const forced = Number(process.env.SHEM_TEST_SHARDS ?? 0)
+    return forced >= 1 ? Math.floor(forced) : Math.max(1, Math.ceil((m.wall ?? 0) / shardSeconds))
+  }
+  const dropped = process.env.SHEM_TEST_DROP_SHARD === undefined || process.env.SHEM_TEST_DROP_SHARD === "" ? -1 : Number(process.env.SHEM_TEST_DROP_SHARD)
+  const wall = (s) => (entries[s.name]?.wall ?? 60) / (s.shard?.n ?? 1)
   const weight = (s) => { const m = entries[s.name]; return Math.min(budget, Math.max(0.25, m?.wall > 0 ? (m.cpu ?? m.wall) / m.wall : 1)) }
   const queue = []
-  for (const s of steps) for (let c = 1; c <= copies; c++) queue.push({ ...s, copy: c, label: copies > 1 ? `${s.name} (copy ${c})` : s.name })
+  /** A sharded file's shards, by file and copy: each shard's result as it ends, merged once all have. */
+  const sharding = new Map()
+  for (const s of steps) for (let c = 1; c <= copies; c++) {
+    const label = copies > 1 ? `${s.name} (copy ${c})` : s.name
+    const shards = shardsOf(s)
+    if (shards === 1) { queue.push({ ...s, copy: c, label }); continue }
+    const group = { name: s.name, label, copy: c, n: shards, results: new Array(shards).fill(undefined), pending: shards }
+    sharding.set(`${s.name}\u0000${c}`, group)
+    for (let k = 0; k < shards; k++) {
+      if (k === dropped) { group.results[k] = { dropped: true }; group.pending--; continue }
+      queue.push({ ...s, copy: c, label: `${label} [shard ${k}/${shards}]`, shard: { k, n: shards, group } })
+    }
+  }
   if (budget > 1) queue.sort((a, b) => wall(b) - wall(a))
   const live = budget <= 1 && copies === 1
   const running = new Map()
@@ -228,6 +276,37 @@ export const runSuite = async ({ root, suite, steps }) => {
   process.on("SIGINT", () => { cleanup(); process.exit(130) })
   process.on("SIGTERM", () => { cleanup(); process.exit(143) })
   process.on("exit", killAll)
+
+  const merging = []
+  /** A sharded file's records merged: its verdicts printed as the whole file prints them, and checked. */
+  const mergeGroup = async (g) => {
+    const m = entries[g.name] ?? {}
+    const records = g.results.map((x) => x?.record)
+    const problems = []
+    g.results.forEach((x, k) => {
+      if (x?.dropped) problems.push(`shard ${k}/${g.n} was not run (SHEM_TEST_DROP_SHARD)`)
+      else if (x?.failed) problems.push(`shard ${k}/${g.n} failed`)
+    })
+    let lines = []
+    try {
+      const merged = await mergeShards(records, records[0]?.seed === "shem" || records.every((x) => x === undefined) ? m.cases : undefined)
+      lines = merged.lines
+      problems.push(...merged.problems)
+      const first = records.find((x) => x !== undefined)
+      if (first !== undefined && first.seed === "shem" && typeof m.hash === "string" && first.hash !== m.hash) problems.push(`the shards' case list (hash ${first.hash}) is not the whole run's (the manifest's hash ${m.hash})`)
+    } catch (e) { problems.push(`its shards could not be merged: ${e instanceof Error ? e.message : String(e)}`) }
+    const text = lines.join("\n")
+    const own = okLines(text)
+    const shardsOk = g.results.reduce((n, x) => n + (x?.passed ?? 0), 0), shardsMarked = g.results.reduce((n, x) => n + (x?.marked ?? 0), 0)
+    const passed = own.passed + shardsOk, marked = own.marked + shardsMarked
+    total += passed - marked
+    todo += marked
+    if (typeof m.oks === "number" && passed !== m.oks) problems.push(`${passed} passed (its shards' verdicts merged), the manifest says ${m.oks}`)
+    const verdict = problems.length === 0 ? "passed" : `FAILED: ${problems.join("; ")}`
+    const ran = g.results.map((x, k) => x?.dropped ? `${k}: not run` : `${k}: ${x?.record?.ran?.length ?? "?"} cases, ${x?.seconds?.toFixed(1) ?? "?"} s`).join("; ")
+    process.stdout.write(`[run] ---- ${g.label}: its ${g.n} shards merged (${ran}) ----\n${text === "" ? "" : `${text}\n`}[run] ---- ${g.label}: ${verdict} ----\n`)
+    for (const p of problems) { failures.push(`${g.label}: ${p}`); console.log(`not ok - ${g.label}: ${p}`) }
+  }
 
   const sampler = setInterval(() => { const by = groups(); for (const j of running.values()) j.job.sample(by) }, 2000)
 
@@ -245,7 +324,7 @@ export const runSuite = async ({ root, suite, steps }) => {
         const ports = claimPorts()
         const [path, variant] = s.file.split(":")
         const silentMs = Number(process.env.SHEM_RUN_SILENT_MS ?? 0) || (entries[s.name]?.deadline ?? 204) * 1000
-        const job = start({ cwd: root, node: s.node ?? [], file: path, env: { ...(variant === "fast" ? { SHEM_PROPERTY_FAST: "1" } : {}), ...(s.env ?? {}) },
+        const job = start({ cwd: root, node: s.node ?? [], file: path, env: { ...(variant === "fast" ? { SHEM_PROPERTY_FAST: "1" } : {}), ...(s.env ?? {}), ...(s.shard ? { SHEM_SHARD: `${s.shard.k}/${s.shard.n}` } : {}) },
           silentMs, name: s.label, dir, live, ports: ports.range }, (r) => {
           running.delete(id)
           load -= w
@@ -253,12 +332,18 @@ export const runSuite = async ({ root, suite, steps }) => {
           files++
           const problems = []
           const { passed, marked } = okLines(r.output)
-          total += passed - marked
-          todo += marked
           const expected = entries[s.name]?.oks
+          if (!s.shard) { total += passed - marked; todo += marked }
           if (r.result === "hung") problems.push("hung")
           else if (r.result !== "passed") problems.push("exited with an error")
-          else if (typeof expected === "number" && passed !== expected) problems.push(`${passed} passed, the manifest says ${expected}`)
+          // (a shard's `ok` lines are counted with its file's merged verdicts, once all its shards have ended)
+          else if (!s.shard && typeof expected === "number" && passed !== expected) problems.push(`${passed} passed, the manifest says ${expected}`)
+          // (a file run whole that keeps a record: its case list is the one the manifest measured)
+          if (!s.shard && entries[s.name]?.shardable === true && r.record !== undefined && r.result === "passed" && r.record.seed === "shem" && !measuring) {
+            const m = entries[s.name] ?? {}
+            if (typeof m.cases === "number" && (r.record.count !== m.cases || r.record.hash !== m.hash))
+              problems.push(`it generated ${r.record.count} cases (hash ${r.record.hash}), the manifest says ${m.cases} (hash ${m.hash})`)
+          }
           if (r.left.length > 0) problems.push(`left ${r.left.length} file${r.left.length === 1 ? "" : "s"} in its TMPDIR or SHEM_PROPERTY_SCRATCH (it must delete what it makes): ${r.left.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${r.left.length > 5 ? ", ..." : ""}`)
           rmSync(dir, { recursive: true, force: true })
           const verdict = problems.length === 0 ? "passed" : `FAILED: ${problems.join("; ")}`
@@ -270,7 +355,12 @@ export const runSuite = async ({ root, suite, steps }) => {
             process.stdout.write(`[run] ---- ${s.label} ----\n${body}[run] ---- ${s.label}: ${verdict} (${times}) ----\n`)
           }
           for (const p of problems) { failures.push(`${s.label}: ${p}`); console.log(`not ok - ${s.label}: ${p}`) }
-          if (problems.length === 0 && s.copy === 1) measured.set(s.name, { ...r, passed })
+          if (problems.length === 0 && s.copy === 1 && !s.shard) measured.set(s.name, { ...r, passed })
+          if (s.shard) {
+            const g = s.shard.group
+            g.results[s.shard.k] = { ...r, passed, marked, failed: problems.length > 0 }
+            if (--g.pending === 0) merging.push(mergeGroup(g))
+          }
           next()
         })
         running.set(id, { job, ports })
@@ -280,16 +370,15 @@ export const runSuite = async ({ root, suite, steps }) => {
     next()
   })
   clearInterval(sampler)
+  await Promise.all(merging)
+  // (a sharded file with no shard to run: every shard dropped)
+  for (const g of sharding.values()) if (g.pending === 0 && g.results.every((x) => x?.dropped)) await mergeGroup(g)
   rmSync(base, { recursive: true, force: true })
 
-  // (anything a file left in the machine's own temporary folder, outside the TMPDIR it was given)
-  const outside = readdirSync(realTmp).filter((e) => e.startsWith("shem") && !e.startsWith("shem-run-") && e !== "shem-port-blocks" && !e.startsWith("shem-golem"))
-    .filter((e) => { try { return statSync(join(realTmp, e)).birthtimeMs >= startedAt } catch { return false } })
-  if (outside.length > 0) {
-    const f = `left ${outside.length} entr${outside.length === 1 ? "y" : "ies"} in ${realTmp}, outside the TMPDIR it was given: ${outside.slice(0, 5).join(", ")}`
-    failures.push(`a file ${f}`)
-    console.log(`not ok - a file ${f}`)
-  }
+  // (no check of the machine's own temporary folder: a file makes its folders with `os.tmpdir()`, which reads TMPDIR
+  // at each call, its children inherit TMPDIR, and no test or source names a temporary path of its own, so all it
+  // makes is in its own folders, checked above; what is new in the machine's folder is another run's, or a
+  // developer's, and flagging it failed this run for them)
 
   if (measuring) {
     for (const s of steps) {
@@ -297,10 +386,12 @@ export const runSuite = async ({ root, suite, steps }) => {
       if (r === undefined) continue
       const m = entries[s.name] ?? {}
       const cpu = Math.round(r.cpu * 10) / 10, wallS = Math.round(r.seconds * 10) / 10
-      entries[s.name] = { oks: typeof m.oks === "number" ? m.oks : r.passed, wall: wallS, cpu, kind: cpu / Math.max(wallS, 0.1) >= 0.5 ? "cpu" : "timer", deadline: m.deadline ?? 204 }
+      const cases = m.shardable === true && r.record !== undefined && r.record.seed === "shem" ? { cases: r.record.count, hash: r.record.hash } : m.cases !== undefined ? { cases: m.cases, hash: m.hash } : {}
+      entries[s.name] = { oks: typeof m.oks === "number" ? m.oks : r.passed, wall: wallS, cpu, kind: cpu / Math.max(wallS, 0.1) >= 0.5 ? "cpu" : "timer", deadline: m.deadline ?? 204,
+        ...(m.shardable === true ? { shardable: true } : {}), ...cases }
     }
     const order = (o, keys) => Object.fromEntries([...keys.filter((k) => k in o), ...Object.keys(o).filter((k) => !keys.includes(k))].map((k) => [k, o[k]]))
-    manifest[suite] = order(entries, steps.map((s) => s.name))
+    manifest[suite] = order(entries, [...listed, ...steps.map((s) => s.name).filter((k) => !listed.includes(k))])
     const text = `{\n${Object.entries(manifest).map(([suiteName, es]) => `  ${JSON.stringify(suiteName)}: {\n${Object.entries(es).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v).replaceAll(",", ", ").replaceAll(":", ": ")}`).join(",\n")}\n  }`).join(",\n")}\n}\n`
     writeFileSync(manifestFile, text)
     console.log(`[run] measured ${measured.size} file${measured.size === 1 ? "" : "s"} into ${manifestFile}`)

@@ -4,7 +4,8 @@
 // function, actor to actor, timers, a stream, a self-call), then failover
 // (a runner killed while it holds actors with pending timers and long
 // function calls) and a restart of every runner. Prints `ok - <name>` or
-// `not ok - <name>`; exits non-zero on a failure. Build first (npm run e2e).
+// `not ok - <name>`; exits non-zero on a failure. Build first: `npm run e2e` builds and runs it through Shem's
+// test/run-file.mjs, as the suite `e2e` of test/manifest.json (its ports, its TMPDIR, the package's lock).
 import { spawn } from "node:child_process"
 import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,13 +15,15 @@ import { Effect, Layer } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, ShemProvider } from "shem"
 import { Counter, Ticker } from "../dist/src/app.js"
+import { portBlock } from "../dist/test/ports.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const main = join(here, "..", "dist", "src", "main.js")
 const dir = mkdtempSync(join(tmpdir(), "shem-cluster-e2e-"))
 const sqlite = join(dir, "cluster.db")
-const base = 20000 + Math.floor(Math.random() * 20000)
-const runners = [0, 1, 2].map((i) => ({ name: `r${i + 1}`, port: base + i, http: base + 100 + i, admin: base + 200 + i, proc: undefined }))
+// (its 9 ports from the block its runner gave it, each checked free, as every other file that listens: test/ports.ts)
+const base = await portBlock(9)
+const runners = [0, 1, 2].map((i) => ({ name: `r${i + 1}`, port: base + i, http: base + 3 + i, admin: base + 6 + i, proc: undefined }))
 const run = Date.now()
 let failed = false
 
@@ -164,21 +167,34 @@ try {
   // ------------------------------------------------------------ failover
   // Pending timers (keepers) and long function calls (jobs) across the cluster, then a runner killed (SIGKILL)
   // while it holds some of them. The client talks to r1 only, which stays up.
-  const keepers = Array.from({ length: 12 }, (_, i) => `arg:{"run":${run * 100 + i}}`)
-  const jobs = Array.from({ length: 6 }, (_, i) => `arg:{"run":${run * 100 + i}}`)
+  // (the keys chosen by the runner holding them: 4 keepers and 2 jobs on each, so whichever runner is killed holds
+  // some. Twelve and six keys taken in a row all missed a runner holding few shards, and the runner killed held none.
+  // From `run * 1000 + 100`: apart from the restart's keys, `later`, and below 2^53, where keys a few apart parse equal)
+  const pick = async (actor, each) => {
+    const by = new Map(runners.map((r) => [r, []]))
+    for (let i = 0; i < 1000 && [...by.values()].some((ks) => ks.length < each); i++) {
+      const k = `arg:{"run":${run * 1000 + 100 + i}}`
+      for (const r of runners) if (await owns(r, actor, k)) { if (by.get(r).length < each) by.get(r).push(k); break }
+    }
+    const short = runners.filter((r) => by.get(r).length < each)
+    if (short.length > 0) throw new Error(`of 1000 keys, too few ${actor}s fall on ${short.map((r) => r.name).join(", ")}`)
+    return [...by.values()].flat()
+  }
+  const keepers = await pick("keeper", 4)
+  const jobs = await pick("job", 2)
   const counters = Array.from({ length: 6 }, (_, i) => `arg:{"start":${run * 100 + i}}`)
   for (const k of counters) await call(r1, "counter", k, "add", { by: 5 })
-  for (const k of keepers) expect((await call(r1, "keeper", k, "arm", { millis: 4000 })).status, 200)
-  const t0 = Date.now()
-  const running = jobs.map((k) => call(r1, "job", k, "run", { millis: 3000 }, 90000).then((r) => r.body, (e) => `error: ${e.message}`))
-  await sleep(800)
-  // the victim: of r2 and r3, the one running the most work calls and holding the most of these actors now
   const held = async (r) => {
     let keeping = 0, jobbing = 0
     for (const k of keepers) if (await owns(r, "keeper", k)) keeping++
     for (const k of jobs) if (await owns(r, "job", k)) jobbing++
     return { keeping, jobbing, n: keeping + jobbing }
   }
+  for (const k of keepers) expect((await call(r1, "keeper", k, "arm", { millis: 4000 })).status, 200)
+  const t0 = Date.now()
+  const running = jobs.map((k) => call(r1, "job", k, "run", { millis: 3000 }, 90000).then((r) => r.body, (e) => `error: ${e.message}`))
+  await sleep(800)
+  // the victim: of r2 and r3, the one running the most work calls and holding the most of these actors now
   const working = (r) => { const w = works(r); return w.started - w.done }
   const score = async (r) => working(r) * 100 + (await held(r)).n
   const victim = await score(r3) > await score(r2) ? r3 : r2

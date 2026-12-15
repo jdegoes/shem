@@ -20,12 +20,14 @@
 import { Effect } from "effect"
 import type { Failure } from "./common.js"
 import { markFailed, show } from "./common.js"
+import { take, verdict } from "./shards.js"
 import type { Row } from "./shapes-core.js"
 
 import { Coverage as CoreCoverage } from "./shapes-core.js"
 import type { Dimension } from "./shapes-core.js"
 export type { Dimension, Row } from "./shapes-core.js"
 export { combinations, diagonal, dimension, fastMode, pairwise, pick, product, rng, seedOf } from "./shapes-core.js"
+export { primary, shard, sharded, take, verdict } from "./shards.js"
 /** `Coverage` (shapes-core.ts), failing the suite through Shem's own counter (common.ts's `markFailed`). */
 export class Coverage extends CoreCoverage {
   constructor(suite: string, dims: ReadonlyArray<Dimension>) { super(suite, dims, markFailed) }
@@ -33,24 +35,35 @@ export class Coverage extends CoreCoverage {
 
 /**
  * The shape pass a retrofitted suite runs beside its random property: `check` on the case each row stands for (its
- * representatives picked by `toCase`), every row seen by `coverage`. Prints `ok - <name>` or `not ok - <name>` with
- * the first failing cases (a failure of a known cause, bucketed, is marked TODO and does not fail the file, as
- * `property` marks it).
+ * representatives picked by `toCase`, given the row and its index in `rows`), every row seen by `coverage`. Prints
+ * `ok - <name>` or `not ok - <name>` with the first failing cases (a failure of a known cause, bucketed, is marked TODO
+ * and does not fail the file, as `property` marks it). Each case is the next of the file's whole list (shards.ts):
+ * every shard makes every case, in order, and runs (and sees in `coverage`) only its own; a shard keeps its verdicts
+ * for the runner. `toCase` must draw from a stream of the row's own (from the seed and the index), never one shared
+ * across rows: else a shard's cases would not be the whole run's.
  */
-export const shapePass = <A, R>(name: string, coverage: Coverage, rows: ReadonlyArray<Row>, toCase: (row: Row) => A,
+export const shapePass = <A, R>(name: string, coverage: Coverage, rows: ReadonlyArray<Row>, toCase: (row: Row, index: number) => A,
   check: (a: A) => Failure | undefined | Effect.Effect<Failure | undefined, never, R>, display: (a: A) => string = show): Effect.Effect<void, never, R> =>
   Effect.gen(function* () {
     const unknown: Array<string> = [], known = new Map<string, Array<string>>()
-    for (const row of rows) {
+    for (const [i, row] of rows.entries()) {
+      const a = toCase(row, i)
+      const { mine, planted } = take(`${name}\u0000${JSON.stringify(row)}\u0000${caseText(a)}`)
+      if (!mine) continue
       coverage.saw(row)
-      const a = toCase(row)
       const r = check(a)
-      const f = Effect.isEffect(r) ? yield* r : r
+      const f = planted !== undefined ? { reason: planted } : Effect.isEffect(r) ? yield* r : r
       if (f === undefined) continue
       const line = `${display(a)}\n    why: ${f.reason}`
       if (f.bucket === undefined) unknown.push(line); else known.set(f.bucket, [...(known.get(f.bucket) ?? []), line])
     }
-    if (unknown.length === 0) console.log(`ok - ${name} (every declared shape: ${rows.length} cases)`)
-    else { markFailed(); console.log(`not ok - ${name} (every declared shape)\n  ${unknown.length} of ${rows.length} cases fail; the first ${Math.min(3, unknown.length)}:\n  ${unknown.slice(0, 3).join("\n  ")}`) }
-    for (const [b, ls] of known) console.log(`not ok - ${name} (every declared shape) [${b}] # TODO known\n  ${ls.length} case(s); the first: ${ls[0]}`)
+    if (verdict({ kind: "pass", name, style: "shapes", total: rows.length, failures: unknown })) markFailed()
+    else if (unknown.length > 0) markFailed()   // (a shard's own failing case fails the shard too)
+    for (const [b, ls] of known) verdict({ kind: "pass", name, style: "shapes", total: rows.length, failures: ls, known: { bucket: b } })
   })
+/** A case as text, for the hash of the whole list: its JSON (functions and cycles left out). */
+const caseText = (a: unknown): string => {
+  const seen = new WeakSet<object>()
+  try { return JSON.stringify(a, (_k, v) => typeof v === "function" ? undefined : typeof v === "object" && v !== null ? (seen.has(v) ? "[cycle]" : (seen.add(v), v)) : typeof v === "bigint" ? `${v}n` : v) ?? "undefined" }
+  catch { return show(a) }
+}

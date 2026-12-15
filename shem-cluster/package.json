@@ -10,7 +10,7 @@
     "typecheck": "tsc -p . --noEmit",
     "test": "node ../shem/test/lock.mjs hold test -- 'npm run reinstall && npm run build && node test/run.mjs'",
     "properties": "node ../shem/test/lock.mjs hold test -- 'npm run build && node test/run.mjs properties'",
-    "e2e": "npm run build && node test/e2e.mjs"
+    "e2e": "node ../shem/test/lock.mjs hold test -- 'npm run build && node test/run.mjs e2e'"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.2",

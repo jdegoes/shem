@@ -1692,14 +1692,32 @@ interface OpenFile {
   joined: Array<() => void> | undefined
 }
 const openFiles = new Map<string, OpenFile>()
-const openFile = (path: string): Effect.Effect<OpenFile, never, Scope.Scope> => Effect.acquireRelease(Effect.sync(() => {
+/**
+ * Puts a file in WAL mode. On a file not yet in WAL mode, `journal_mode = wal` takes a read transaction, then upgrades
+ * it to a write to change the file's header; SQLite does not wait out `busy_timeout` for that upgrade (waiting could
+ * deadlock), so while another process holds the file's write lock (another runner opening the same new file, switching
+ * it to WAL) it fails at once with SQLITE_BUSY. It is made again, for as long as `busy_timeout`, until the switch is
+ * made or found made by the other (then it is a read, which waits as any read does). (Runners started at once on a new
+ * file failed so, "database is locked", at their start: Cluster's e2e.mjs.)
+ */
+const toWal = (db: import("node:sqlite").DatabaseSync): void => {
+  const until = Date.now() + 5000
+  for (;;) {
+    try { db.exec("pragma journal_mode = wal"); return } catch (e) {
+      if ((((e as { errcode?: number }).errcode ?? 0) & 0xff) !== 5 || Date.now() >= until) throw e
+      // (a pause, as SQLite's own busy handler makes, and synchronous as it is: this open is synchronous)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    }
+  }
+}
+const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => Effect.acquireRelease(Effect.sync(() => {
   const key = resolvePath(path)
   let f = openFiles.get(key)
   if (f === undefined) {
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
     const db = new DatabaseSync(path)
     db.exec("pragma busy_timeout = 5000")
-    db.exec("pragma journal_mode = wal")
+    toWal(db)
     f = { key, db, users: 0, client: undefined, joined: undefined }
     openFiles.set(key, f)
   }

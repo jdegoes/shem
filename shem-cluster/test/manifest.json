@@ -39,7 +39,7 @@
     "limits": {"oks": 3, "wall": 2, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "adversarial65": {"oks": 1, "wall": 4.5, "cpu": 0.4, "kind": "timer", "deadline": 204},
     "adversarial66": {"oks": 3, "wall": 15.8, "cpu": 1.7, "kind": "timer", "deadline": 204},
-    "sqlite-one-writer": {"oks": 4, "wall": 1.3, "cpu": 0.6, "kind": "cpu", "deadline": 120},
+    "sqlite-one-writer": {"oks": 5, "wall": 1.3, "cpu": 0.6, "kind": "cpu", "deadline": 120},
     "adversarial67": {"oks": 2, "wall": 0.8, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "adversarial78": {"oks": 1, "wall": 0.8, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "adversarial89": {"oks": 1, "wall": 1.3, "cpu": 0.4, "kind": "timer", "deadline": 204},
@@ -72,11 +72,14 @@
     "properties": {"oks": 1, "wall": 9.6, "cpu": 1.7, "kind": "timer", "deadline": 204},
     "properties-unhappy": {"oks": 1, "wall": 4.3, "cpu": 1, "kind": "timer", "deadline": 204},
     "properties-timers": {"oks": 2, "wall": 15.9, "cpu": 2.5, "kind": "timer", "deadline": 204},
-    "properties-delivery": {"oks": 10, "wall": 319.5, "cpu": 8.9, "kind": "timer", "deadline": 765},
+    "properties-delivery": {"oks": 10, "wall": 323.6, "cpu": 10.1, "kind": "timer", "deadline": 765, "shardable": true, "cases": 137, "hash": "1ee3f7f6615bc1"},
     "properties-limits": {"oks": 2, "wall": 70.5, "cpu": 1.9, "kind": "timer", "deadline": 357},
     "properties-consistency": {"oks": 3, "wall": 116.3, "cpu": 5.7, "kind": "timer", "deadline": 510},
     "properties-bookkeeping": {"oks": 2, "wall": 61.9, "cpu": 1.6, "kind": "timer", "deadline": 340},
     "properties-faults": {"oks": 2, "wall": 100.6, "cpu": 2.2, "kind": "timer", "deadline": 510},
     "properties-values": {"oks": 2, "wall": 43.6, "cpu": 3.2, "kind": "timer", "deadline": 255}
+  },
+  "e2e": {
+    "e2e.mjs": {"oks": 18, "wall": 32.2, "cpu": 4.2, "kind": "timer", "deadline": 300}
   }
 }

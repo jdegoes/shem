@@ -173,7 +173,13 @@ const onReal = (cs: PCase): Effect.Effect<Failure | undefined> => quietly(Effect
   const quietProbe = Effect.gen(function* () {
     // (quiet: a refused delivery is retried after 200 ms, a removal the store refused after 100 ms)
     yield* Effect.sleep(cs.end === "refused" ? 450 : 200)
-    return probe(prov === "Http" || prov !== "TestRuntime" ? sysOf() : undefined, ids, (key) => inner ? inner.load(key) : m.get(key), () => inner?.loadClients?.() ?? clients, submits)
+    // (and then until nothing is held, for at most 10 s: a loaded machine's SQLite retried a refused timer's delivery
+    // past 450 ms, and the probe judged it kept. What is still held after 10 s is kept: the check judges it)
+    const once = () => probe(prov === "Http" || prov !== "TestRuntime" ? sysOf() : undefined, ids, (key) => inner ? inner.load(key) : m.get(key), () => inner?.loadClients?.() ?? clients, submits)
+    const end = Date.now() + 10_000
+    let p = once()
+    while (p.open.length > 0 && Date.now() < end) { yield* Effect.sleep(50); p = once() }
+    return p
   })
   const body = Effect.gen(function* (): Generator<any, Failure | undefined, any> {
     for (let i = 0; i < N1; i++) yield* round

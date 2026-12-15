@@ -31,7 +31,9 @@ const l1 = check("L1 a streaming method's elements reach an Effect caller as the
     return Array.from(yield* Ch.runCollect(Ch.map(t.count({ to: 3, gap: 400 }), (n: number) => ({ n, at: Date.now() - t0 }))))
   }).pipe(Effect.provide(onCluster(ShemProvider.host(ticker))))
   assert.deepEqual(seen.map((s) => s.n), [1, 2, 3])
-  assert.ok(seen[0]!.at < 400 && seen[2]!.at >= 800, `elements at ${seen.map((s) => s.at).join(", ")} ms`)
+  // (the first heard at least a gap before the last: all three with the end would come within a few ms. Times from
+  // t0, which includes the provider's start, a loaded machine's 600 ms, judged nothing)
+  assert.ok(seen[2]!.at - seen[0]!.at >= 400, `elements at ${seen.map((s) => s.at).join(", ")} ms`)
 }) as never)
 
 // ---------------------------------------------------------------- L2

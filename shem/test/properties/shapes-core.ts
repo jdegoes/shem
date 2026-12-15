@@ -6,6 +6,9 @@
  * (`shem/test-properties/shapes`), so there is one copy (pass 109: the pasted copies had drifted).
  */
 declare const process: { exitCode?: number | string | undefined }
+import { verdict } from "./shards.js"
+export { merge, primary, shard, sharded, take, verdict } from "./shards.js"
+export type { CoverageVerdict, PassVerdict, ShardRecord, Verdict } from "./shards.js"
 
 /** A dimension: its name, and its shapes. */
 export interface Dimension<S extends string = string> { readonly name: string; readonly shapes: ReadonlyArray<S> }
@@ -110,13 +113,15 @@ export class Coverage {
     for (const [d, m] of this.seen) for (const [s, n] of m) if (n === 0) out.push(`${d}: ${s}`)
     return out
   }
-  /** Prints the coverage per shape, and `ok` or `not ok` (failing the suite) for every declared shape seen. */
-  report(): boolean {
-    for (const [d, m] of this.seen) console.log(`# coverage ${this.suite} / ${d}: ${[...m].map(([s, n]) => `${JSON.stringify(s)} ${n}`).join(", ")}`)
-    const missing = this.missing()
-    if (missing.length === 0) { console.log(`ok - coverage: ${this.suite} generated every declared shape (${this.dims.map((d) => `${d.name} ${d.shapes.length}`).join(", ")})`); return true }
-    this.onMissing()
-    console.log(`not ok - coverage: ${this.suite} never generated ${missing.length} declared shape(s)\n  ${missing.join("\n  ")}`)
-    return false
+  /** Prints the coverage per shape, and `ok` or `not ok` (failing the suite) for every declared shape seen. A shard
+   *  (shards.ts) prints neither: it keeps what it saw, and the runner judges the shards' union. */
+  report(): boolean { return this.judged(true) }
+  /** As `report`, for a coverage not required: its line says how many shapes were not seen, and fails nothing. */
+  reportOptional(label: string): void { this.judged(false, label) }
+  private judged(required: boolean, optional?: string): boolean {
+    const seen = Object.fromEntries([...this.seen].map(([d, m]) => [d, Object.fromEntries(m)]))
+    const failed = verdict({ kind: "coverage", suite: this.suite, dims: this.dims.map((d) => ({ name: d.name, shapes: d.shapes })), seen, required, ...(optional !== undefined ? { optional } : {}) })
+    if (failed) this.onMissing()
+    return !failed
   }
 }

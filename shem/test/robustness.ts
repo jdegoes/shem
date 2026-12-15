@@ -263,8 +263,10 @@ const program = Effect.gen(function* () {
 
   // X15. A new actor begins: its linked children open and its own `on.start` runs (once, not on restore).
   const st = yield* Actor.create(SelfTicker)({ every: 10 })
-  yield* Effect.sleep(80)
-  assert.ok((yield* st.ticks()) >= 3, "the actor's own start began its schedule")
+  // (its ticks read until there are 3, for at most 5 s: 80 ms gave a loaded machine fewer)
+  let ticked = yield* st.ticks()
+  for (let t = Date.now(); ticked < 3 && Date.now() - t < 5000; ticked = yield* st.ticks()) yield* Effect.sleep(20)
+  assert.ok(ticked >= 3, "the actor's own start began its schedule")
   assert.deepEqual(yield* Actor.client(Watched)().kids(), ["t"])
   ok("X15 a new actor begins: its own on.start runs and its linked children open")
 

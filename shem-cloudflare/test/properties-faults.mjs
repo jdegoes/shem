@@ -20,7 +20,7 @@ import { inspect } from "node:util"
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Call, Fn, Http, Method, Mode, ShemProvider, Timer } from "shem"
 import { caseOf, CONCURRENCY, drive, judge, KINDS, makeConsistency } from "shem/test-properties/consistency"
-import { combinations, Coverage, dimension, rng, seedOf } from "shem/test-properties/shapes"
+import { combinations, Coverage, dimension, rng, seedOf, take, verdict as keepVerdict } from "shem/test-properties/shapes"
 import { buildWorker } from "./consistency-worker.mjs"
 import { send } from "./send.mjs"
 import { tempDir } from "./temp.mjs"
@@ -69,8 +69,12 @@ const onWorker = (f) => quiet(async () => {
   const ctx = await Effect.runPromise(Layer.buildWithScope(ShemProvider.remote({ actors: [Cons, Relay] }).pipe(Layer.provideMerge(Http.provider("http://shem", { fetch })), Layer.provide(Logger.layer([]))), scope))
   const inCtx = (e) => Effect.suspend(() => Effect.provide(e, ctx))
   const faults = { refused: [], restarted: false, interrupted: [] }
-  const readFaults = async () => { try { const x = await (await send(mf, "http://shem/__faults")).json(); for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true } catch { /* gone */ } }
-  const restart = Effect.promise(async () => { await readFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0", SEED: `${f.net}:echo:restarted` }) })
+  // (the read before a restart closes the refusals, `?close`, and fails if unanswered: what this Miniflare refused
+  // goes with it. The read after the run finds nothing more to close, the next Miniflare refusing nothing)
+  const takeFaults = (x) => { for (const id of x.refused) if (!faults.refused.includes(id)) faults.refused.push(id); if (x.evicted) faults.restarted = true }
+  const readFaults = async () => { try { takeFaults(await (await send(mf, "http://shem/__faults")).json()) } catch { /* gone */ } }
+  const closeFaults = async () => takeFaults(await (await send(mf, "http://shem/__faults?close")).json())
+  const restart = Effect.promise(async () => { await closeFaults(); await mf.dispose(); mf = make(persist, { REFUSE: "", EVICT: "0", SEED: `${f.net}:echo:restarted` }) })
   // (a failed send or a delay: the network's next requests; a lost request or answer makes its message a maybe)
   const schedule = kinds.flatMap((k, i) => k === "refuse" || k === "eviction" ? [] : [{ after: f.at[i], kind: k === "restart" ? "restart" : k,
     ...(k === "restart" ? { act: restart } : k === "failed send" ? { act: Effect.sync(() => { net.fail = 1; faults.restarted = true }) } : k === "delay" ? { act: Effect.sync(() => { net.delay = 6 }) } : {}) }])
@@ -106,22 +110,28 @@ try {
   } else {
     const dims = [dimension("first fault", FAULTS), dimension("second fault", ["none", ...FAULTS]), dimension("point", POINTS), dimension("kind", KINDS), dimension("concurrency", CONCURRENCY)]
     const cov = new Coverage("cloudflare faults", dims, () => { failures++ })
-    const r = rng(seedOf(`${process.env.SHEM_PROPERTY_SEED ?? "shem"}:cloudflare-faults`))
-    const rows = combinations(dims, 0, r)
+    // (the rows picked from a stream of their own, each case drawn from one of its own, from the seed and its index: a
+    // case never depends on the cases before it, so a shard of this file, shards.ts, makes the whole run's cases)
+    const seed = process.env.SHEM_PROPERTY_SEED ?? "shem"
+    const rows = combinations(dims, 0, rng(seedOf(`${seed}:cloudflare-faults:rows`)))
     const bad = []
     for (const [i, row] of rows.entries()) {
-      cov.saw(row)
+      const r = rng(seedOf(`${seed}:cloudflare-faults:${i}`))
       const refuse = row["first fault"] === "refuse" || row["second fault"] === "refuse"
       const c = caseOf(r, { kind: row.kind, concurrency: row.concurrency, turn: refuse ? "a refused store write" : "one turn" }, (k) => k !== "submit")
       const first = row.point === "early" ? 1 + Math.floor(r() * 3) : 8 + Math.floor(r() * 13)
       const f = { first: row["first fault"], second: row["second fault"], point: row.point, c, at: [first, row.point === "during recovery" ? first + 1 : first + 5 + Math.floor(r() * 10)],
         net: `${process.env.SHEM_PROPERTY_SEED ?? "shem"}:cloudflare-faults:net:${i}` }
-      const why = await check(f)
+      // (the next case of the file's whole list: a shard runs, and sees, only its own)
+      const { mine, planted } = take(`${JSON.stringify(row)}\u0000${JSON.stringify(f)}`)
+      if (!mine) continue
+      cov.saw(row)
+      const why = planted ?? await check(f)
       if (why !== undefined) bad.push(`${why}\n    case: ${showCase(f)}`)
     }
     const name = "cloudflare faults: many messages in flight to one Durable Object under every fault and pair of faults (restart, refuse, eviction, interrupt, failed send, delay) at every point: one serial order, each applied once (at least once after a restart, at most once where cut), none lost, nothing leaked"
-    if (bad.length === 0) console.log(`ok - ${name} (every declared shape: ${rows.length} cases)`)
-    else { failures++; console.log(`not ok - ${name}\n  ${bad.length} of ${rows.length} cases fail; the first ${Math.min(3, bad.length)}:\n  ${bad.slice(0, 3).join("\n  ")}`) }
+    keepVerdict({ kind: "pass", name, style: "shapes", total: rows.length, failures: bad })
+    if (bad.length > 0) failures++
     cov.report()
     console.log(`# ${rows.length} cases; faults ${[...fired].map(([k, n]) => `${k} ${n}`).join(", ")}; ran in ${Date.now() - started} ms`)
   }

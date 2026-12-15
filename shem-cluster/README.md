@@ -123,6 +123,11 @@ delivers it to the runner that holds the actor's shard.
   transaction was suspended stopped the thread until its 5 s busy timeout,
   then failed "database is locked". A `Store` write made while a
   transaction is open is made in it, and made again if it rolls back.
+  Opening the file switches it to WAL. SQLite does not let that switch
+  wait out the busy timeout while another process holds the file's
+  write lock, as another runner does while switching a new file. So the
+  switch is made again, for up to 5 s, rather than failing "database is
+  locked" (runners started at once on a new file).
   `shardingDefaults`
   makes the cluster notice a runner gone within seconds; pass `sharding`
   to change any setting but the runner's addresses, which `runner` gives.
@@ -260,7 +265,10 @@ shard's holder, the runners' logs).
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over
-HTTP, and removes everything after. It checks:
+HTTP, and removes everything after. It runs through the same runner as
+the other suites (the manifest's suite `e2e`), so its nine ports come
+from the block the runner gives it, each checked free (`test/ports.ts`).
+It checks:
 
 - counter state through all three runners, Effect code calling through
   `Http.provider` (a call and a stream), a function, an actor calling

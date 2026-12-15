@@ -27,7 +27,7 @@ import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, Shardin
 import { inspect } from "node:util"
 import { Actor, Call, Fn, Method, Mode, ShemProvider, Timer } from "shem"
 import type { Dimension, Row } from "shem/test-properties/shapes"
-import { combinations, Coverage as CoreCoverage, dimension, pick, rng, seedOf } from "shem/test-properties/shapes"
+import { combinations, Coverage as CoreCoverage, dimension, pick, rng, seedOf, take, verdict } from "shem/test-properties/shapes"
 import * as ShemCluster from "../src/shem-cluster.js"
 
 let unknownFailures = 0
@@ -213,8 +213,13 @@ const dims = [
   dimension("second fx send", FXKINDS)
 ]
 interface Case { readonly where: Where; readonly plan: ReadonlyArray<ReadonlyArray<string>>; readonly fx: ReadonlyArray<Fx>; readonly restartAfter?: number }
-const r = rng(seedOf(seed))
-const casesOf = (): Array<{ row: Record<string, string>; c: Case }> => combinations(dims, 400, r).map((row) => {
+// (each part's rows picked from a stream of its own, and each case drawn from one of its own, from the seed, its part
+// and its index: a case never depends on the cases before it, so a shard of this file, shards.ts, makes the whole
+// run's cases)
+const rowsStream = (part: string) => rng(seedOf(`${seed}:delivery:${part}:rows`))
+const caseStream = (part: string, i: number) => rng(seedOf(`${seed}:delivery:${part}:${i}`))
+const casesOf = (): Array<{ row: Record<string, string>; c: Case }> => combinations(dims, 400, rowsStream("main")).map((row, i) => {
+  const r = caseStream("main", i)
   const a = row["first handler send"]!, b = row["second handler send"]!
   const tail = Array.from({ length: Math.floor(r() * 4) }, () => [pick(r, HKINDS), ...(r() < 0.4 ? [pick(r, HKINDS)] : [])])
   const plan = row["handler turns"] === "one turn" ? [[a, b], ...tail] : [[a], [b], ...tail]
@@ -784,21 +789,25 @@ const refCheck = (c: RefCase): Effect.Effect<{ readonly why: string } | undefine
 }) as Effect.Effect<{ readonly why: string } | undefined>)
 const showRef = (c: RefCase) => `Effect Cluster: the ${c.send}, its save refused ${c.refused}\n    as JSON: ${JSON.stringify(c)}`
 
-/** A shape pass (as shapes.ts's `shapePass`): each row checked, failures of a known cause on their own TODO line. */
-const shapePass = <A>(name: string, coverage: Coverage, rows: ReadonlyArray<Row>, toCase: (row: Row) => A, check: (a: A) => Effect.Effect<{ readonly why: string; readonly bucket?: string } | undefined>, display: (a: A) => string) => Effect.gen(function* () {
+/** A shape pass (as shapes.ts's `shapePass`): each row checked, failures of a known cause on their own TODO line. Each
+ *  case is the next of the file's whole list (shards.ts): a shard runs, and sees, only its own, and keeps its verdicts
+ *  for the runner. `toCase` draws from the row's own stream (`caseStream`). */
+const shapePass = <A>(name: string, coverage: Coverage, rows: ReadonlyArray<Row>, toCase: (row: Row, index: number) => A, check: (a: A) => Effect.Effect<{ readonly why: string; readonly bucket?: string } | undefined>, display: (a: A) => string) => Effect.gen(function* () {
   const unknown: Array<string> = [], known = new Map<string, Array<string>>()
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
+    const a = toCase(row, i)
+    const { mine, planted } = take(`${name}\u0000${JSON.stringify(row)}\u0000${JSON.stringify(a)}`)
+    if (!mine) continue
     coverage.saw(row)
-    const a = toCase(row)
-    const f = yield* check(a)
+    const f = planted !== undefined ? { why: planted } : yield* check(a)
     if (process.env.SHEM_PROPERTY_DEBUG) console.error(`# ${display(a)}: ${f ? f.why : "holds"}`)
     if (f === undefined) continue
     const line = `${display(a)}\n    why: ${f.why}`
     if (f.bucket === undefined) unknown.push(line); else known.set(f.bucket, [...(known.get(f.bucket) ?? []), line])
   }
-  if (unknown.length === 0) console.log(`ok - ${name} (every declared shape: ${rows.length} cases)`)
-  else { unknownFailures++; console.log(`not ok - ${name} (every declared shape)\n  ${unknown.length} of ${rows.length} cases fail; the first ${Math.min(3, unknown.length)}:\n  ${unknown.slice(0, 3).join("\n  ")}`) }
-  for (const [b, ls] of known) console.log(`not ok - ${name} (every declared shape) [${b}] # TODO known\n  ${ls.length} case(s); the first: ${ls[0]}`)
+  verdict({ kind: "pass", name, style: "shapes", total: rows.length, failures: unknown })
+  if (unknown.length > 0) unknownFailures++
+  for (const [b, ls] of known) verdict({ kind: "pass", name, style: "shapes", total: rows.length, failures: ls, known: { bucket: b } })
 })
 
 // ---------------------------------------------------------------- the suite
@@ -839,27 +848,26 @@ Effect.runPromise(Effect.gen(function* () {
   const all = onlyPart === undefined || onlyPart === "main" ? casesOf() : []
   const failures = new Map<string, Array<string>>()
   for (const { row, c } of all) {
+    const { mine, planted } = take(`main\u0000${JSON.stringify(row)}\u0000${JSON.stringify(c)}`)
+    if (!mine) continue
     coverage.saw(row)
-    const why = yield* check(c)
+    const why = planted ?? (yield* check(c))
     if (why !== undefined) { const b = bucketOf(c, why) ?? ""; failures.set(b, [...(failures.get(b) ?? []), `${showCase(c)}\n  why: ${why}`]) }
   }
   const name = "delivery on Effect Cluster (restarted): every send kind, each applied once, none lost, in any order; each reply and each of a child's elements arrives"
   // (a known cause's line is marked TODO: it does not fail the file; its failing regression is adversarial106's)
-  const line = (label: string, fs: ReadonlyArray<string> | undefined, note?: string) => {
-    if (fs === undefined || fs.length === 0) { console.log(`ok - ${label}${note ? " # TODO known, not met in these runs (once fixed, remove the mark)" : ""}`); return }
-    if (!note) unknownFailures++
-    console.log(`not ok - ${label}${note ? ` # TODO known: ${note}` : ""}\n  ${fs.length} of ${all.length} cases fail; the first ${Math.min(3, fs.length)}:\n  ${fs.slice(0, 3).join("\n  ").split("\n").join("\n  ")}`)
-  }
   if (onlyPart === undefined || onlyPart === "main") {
-    line(name, failures.get(""))
-    for (const k of KNOWN) line(`${name} [${k.bucket}]`, failures.get(k.bucket), k.note)
+    verdict({ kind: "pass", name, style: "plain", total: all.length, failures: failures.get("") ?? [] })
+    if ((failures.get("") ?? []).length > 0) unknownFailures++
+    for (const k of KNOWN) verdict({ kind: "pass", name, style: "plain", total: all.length, failures: failures.get(k.bucket) ?? [], known: { bucket: k.bucket, note: k.note } })
     coverage.report()
     console.log(`# ${all.length} cases (every pair of shapes); ran in ${Date.now() - started} ms`)
   }
   if (onlyPart === undefined || onlyPart === "restart") {
     const rpCoverage = new Coverage("delivery on Effect Cluster across a restart point", rpDims)
     yield* shapePass("delivery on Effect Cluster across a restart point: the runner dies before persist, after persist, mid-outbox, after deliver, during recovery or when submit answers, or stops mid-outbox or mid-wake; each send applied at least once, none lost", rpCoverage,
-      combinations(rpDims, 0, r), (row): RpCase => {
+      combinations(rpDims, 0, rowsStream("restart")), (row, i): RpCase => {
+        const r = caseStream("restart", i)
         const a = row["first handler send"]!, b = row["second handler send"]!
         const tail = r() < 0.5 ? [[pick(r, HKINDS)]] : []
         return { point: row["restart point"] as RestartPoint, plan: row["handler turns"] === "one turn" ? [[a, b], ...tail] : [[a], [b], ...tail] }
@@ -869,7 +877,8 @@ Effect.runPromise(Effect.gen(function* () {
   if (onlyPart === undefined || onlyPart === "callee") {
     const backCoverage = new Coverage("delivery on Effect Cluster, the callee to its caller", backDims)
     yield* shapePass("delivery on Effect Cluster, the callee to its caller: its triggered requests, requests, elements and its reply or failure each arrive, none lost, nothing never sent", backCoverage,
-      combinations(backDims, 0, r), (row): BackCase => {
+      combinations(backDims, 0, rowsStream("callee")), (row, i): BackCase => {
+        const r = caseStream("callee", i)
         const a = row["first callee send"]!, b = row["second callee send"]!
         let plan: Array<Array<string>> = row["callee turns"] === "one turn" ? [[a, b]] : [[a], [b]]
         if (r() < 0.4) plan[plan.length - 1]!.push(pick(r, CKINDS))
@@ -881,13 +890,13 @@ Effect.runPromise(Effect.gen(function* () {
   if (onlyPart === undefined || onlyPart === "ack") {
     const ackCoverage = new Coverage("acknowledgements on Effect Cluster", ackDims)
     yield* shapePass("acknowledgements on Effect Cluster: a creation, trigger, triggerAt or submit that answers is applied once, after a stop or a refusal of its save; one that does not answer is applied at most once", ackCoverage,
-      combinations(ackDims, 0, r), (row): AckCase => ({ op: row["operation"] as AckCase["op"], fault: row["fault"] as AckCase["fault"] }), ackCheck, showAck)
+      combinations(ackDims, 0, rowsStream("ack")), (row): AckCase => ({ op: row["operation"] as AckCase["op"], fault: row["fault"] as AckCase["fault"] }), ackCheck, showAck)
     ackCoverage.report()
   }
   if (onlyPart === undefined || onlyPart === "refused") {
     const refCoverage = new Coverage("refused sends on Effect Cluster", refDims)
     yield* shapePass("refused sends on Effect Cluster: every send an actor, a function or Effect code makes, its save refused once or three times, still arrives, once, and its caller is answered", refCoverage,
-      combinations(refDims, 0, r), (row): RefCase => ({ send: row["send"] as RefSend, refused: row["refused"] as RefCase["refused"] }), refCheck, showRef)
+      combinations(refDims, 0, rowsStream("refused")), (row): RefCase => ({ send: row["send"] as RefSend, refused: row["refused"] as RefCase["refused"] }), refCheck, showRef)
     refCoverage.report()
   }
 }) as Effect.Effect<void>).then(() => process.exit(unknownFailures > 0 ? 1 : 0), (e) => { console.error(e); process.exit(1) })

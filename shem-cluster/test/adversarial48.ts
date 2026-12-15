@@ -25,11 +25,19 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effec
 // the flag: each call runs on a fiber forked with `Effect.runForkWith(services)` (`run`, in `send`'s "function"
 // case), detached from the provider's scope and kept in `calls`, which nothing interrupts. So a function an actor
 // called keeps running, and completes its side effect, after its provider is gone.
+// (judged on states, not times: the scope ends once the call has started, and the call, a minute long, can only end
+// by its interruption; under load the scope's end took longer than a 300 ms call, which then ended first)
 const slowLog: Array<string> = []
 const Slow = Fn.define("adv48.slow", {})
-const slow = Fn.implement(Slow)(() => Effect.sleep("300 millis").pipe(
+const slow = Fn.implement(Slow)(() => Effect.sync(() => { slowLog.push("started") }).pipe(
+  Effect.andThen(Effect.sleep("60 seconds")),
   Effect.andThen(Effect.sync(() => { slowLog.push("done") })),
   Effect.onInterrupt(() => Effect.sync(() => { slowLog.push("interrupted") }))))
+/** Waits until `ok()` holds, for at most 3 s. */
+const until = (ok: () => boolean) => Effect.gen(function* () {
+  const end = Date.now() + 3000
+  while (!ok() && Date.now() < end) yield* Effect.sleep("10 millis")
+})
 const Boss = Actor.define("adv48boss", { methods: { go: {} } })
 const boss = Actor.implement(Boss)({ calls: { s: Call.one(Slow) }, methods: { go: ({ request }) => [request.s(undefined)] } })
 const adv2 = check("ADV48-2 Cluster: a function call still running when the provider's scope ends is interrupted, as on memory", Effect.gen(function* () {
@@ -38,15 +46,15 @@ const adv2 = check("ADV48-2 Cluster: a function call still running when the prov
     yield* (Effect.gen(function* () {
       const c = Actor.client(Boss)()
       yield* c.go.trigger()
-      yield* Effect.sleep("100 millis")   // the call is running when the scope ends
+      yield* until(() => slowLog.includes("started"))   // the call is running when the scope ends
     }).pipe(Effect.provide(env)) as Effect.Effect<void>)
-    yield* Effect.sleep("500 millis")     // past the call's end, had it kept running
+    yield* until(() => slowLog.length > 1)
     return [...slowLog]
   })
   const app = ShemProvider.host(boss).pipe(Layer.provide(slow))
   const memory = yield* run(app.pipe(Layer.provideMerge(ShemProvider.memory)) as never)
   const cluster = yield* run(app.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(ShemProvider.memoryStore)) as never)
-  assert.deepEqual({ memory, cluster }, { memory: ["interrupted"], cluster: ["interrupted"] })
+  assert.deepEqual({ memory, cluster }, { memory: ["started", "interrupted"], cluster: ["started", "interrupted"] })
 }) as never)
 
 Effect.runPromise(Effect.gen(function* () {
