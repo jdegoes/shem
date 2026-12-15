@@ -451,7 +451,28 @@ included, stay in the directory, and commands get no input and die with
 their call, but run as this process's user: for trusted work). Every
 implementation follows the same rules: paths are relative to the workspace
 (a leading `/` too), concurrent edits all land, a replacement is text, and
-a listing has a directory's names, dotfiles included. A sandbox in a
+a listing has a directory's names, dotfiles included. A command's result
+(its exit status, zero or not; its stdout; the files it leaves) on
+`WorkspaceMemory` is `sh`'s on `WorkspaceLocal` on the same host. Its
+filesystem walks paths the way the kernel does (`echo x > nodir/f`,
+`> f/g` with `f` a file, `> nodir/../g`: code 1, nothing written) and
+obeys modes (`chmod a-w`) unless run as root. This holds for
+redirections and for `mkdir`, `rm`, `cp`, `mv`, `ln`, `tee` and `touch`;
+just-bash's own filesystem did none of it.
+`rm -f f/x` (with `f` a file) answers as the host's `rm`: 0 with GNU's,
+1 with BSD's (macOS's) unless `-r` is given. Stderr's wording is not part
+of the result: it differs between hosts' shells and tools. On
+`WorkspaceMemory` it is just-bash's, and a redirection into a read-only
+file or directory says "No such file or directory": just-bash's
+redirection opener (`Qn`, just-bash 3.6.1) has text only for ENOENT and
+ENOTDIR, and any other error stops the whole script.
+One limit: `cmd < dir` fails on `WorkspaceMemory` whether or not `cmd`
+reads, where `sh` fails only when it reads (`true < dir` answers 0).
+just-bash reads a redirected input whole before the command runs (`Co`;
+`FdEntry` `{ kind: "input", content }`; `CommandContext.stdin`), so
+"opened, but reads fail" has no representation. Whether a script reads
+its input cannot be decided before it runs. Write commands in POSIX
+`sh`: `&>` is bash's (dash runs `cmd &`, then `> f`). A sandbox in a
 container or VM is reached with `WorkspaceRemote`
 (`shem/workspace-remote`): `WorkspaceRemote.handler` serves any adapter
 over HTTP inside the box, and `WorkspaceRemote.layer(url)` implements the

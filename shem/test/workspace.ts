@@ -11,6 +11,8 @@ import { Actor, Fn, Harness, Http, Model, ShemProvider, Workspace } from "../src
 import * as WorkspaceLocal from "../src/shem/WorkspaceLocal.js"
 import * as WorkspaceRemote from "../src/shem/WorkspaceRemote.js"
 import * as WorkspaceMemory from "../src/shem/WorkspaceMemory.js"
+import { Bash } from "just-bash"
+import { hostRm, rmCommand, StrictFs } from "../src/shem/internal/strict-fs.js"
 import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
@@ -155,7 +157,36 @@ const sameRules = Effect.gen(function* () {
   ok("W6 every workspace implementation (memory, local, in state, remote over HTTP): concurrent edits land, replacements are text, paths and listings agree")
 })
 
-Effect.runPromise(program.pipe(Effect.provide(env), Effect.andThen(local), Effect.andThen(inState), Effect.andThen(sameRules))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
+// W7. Commands fail where sh's do, on WorkspaceMemory as on WorkspaceLocal: a redirection into a missing directory,
+// under a file, into a read-only file or directory, `..` after a missing directory, `rm -f` in a read-only directory
+// (each with status non-zero, nothing written, the script going on). And `rm -f` of an operand under a file answers
+// as the host's `rm`: both flavors run here, whatever the host, through the one switch point (`hostRm`).
+const shellRules = Effect.gen(function* () {
+  const script = [
+    "mkdir d ro; printf old > f; printf old > ro/x; printf old > rof; chmod a-w ro rof",
+    "echo x > nodir/f; echo \"a $?\"", "echo x > f/g; echo \"b $?\"", "echo x > rof; echo \"c $?\"", "echo x >> ro/new; echo \"d $?\"",
+    "echo x > nodir/../g; echo \"e $?\"", "rm -f ro/x; echo \"f $?\"", "mkdir -p ro/sub; echo \"g $?\"", "echo x 2> d/y; echo \"h $?\"",
+    "cat rof ro/x; chmod -R u+w ."
+  ].join("\n")
+  const run = (adapter: "memory" | "local") => Effect.gen(function* () {
+    const ws = yield* Actor.create(Workspace.Workspace)({ name: `w7-${adapter}` })
+    const r = yield* ws.exec({ command: script })
+    return { stdout: r.stdout, tree: yield* ws.list({ path: "/" }), d: yield* ws.list({ path: "d" }) }
+  }).pipe(Effect.provide(confEnv(adapter)))
+  const memory = yield* run("memory"), onDisk = yield* run("local")
+  const asRoot = typeof process.geteuid === "function" && process.geteuid() === 0
+  if (!asRoot) assert.equal(memory.stdout, "a 1\nb 1\nc 1\nd 1\ne 1\nf 1\ng 1\nx\nh 0\noldold")
+  assert.deepEqual(memory, onDisk)
+  assert.deepEqual([hostRm("darwin"), hostRm("freebsd"), hostRm("linux"), hostRm("win32")], ["bsd", "bsd", "gnu", "gnu"])
+  for (const flavor of ["bsd", "gnu"] as const) {
+    const bash = new Bash({ fs: new StrictFs(), cwd: "/", customCommands: [rmCommand(flavor)] })
+    const r = yield* Effect.promise(() => bash.exec("printf x > /f; rm -f /f/x; echo \"$?\"; rm -rf /f/x; echo \"$?\"; rm /f/x; echo \"$?\""))
+    assert.equal(r.stdout, flavor === "bsd" ? "1\n0\n1\n" : "0\n0\n1\n", flavor)
+  }
+  ok("W7 commands fail where sh's do on WorkspaceMemory as on WorkspaceLocal (redirections, modes, `..`); rm -f under a file as the host's rm, both flavors")
+})
+
+Effect.runPromise(program.pipe(Effect.provide(env), Effect.andThen(local), Effect.andThen(inState), Effect.andThen(sameRules), Effect.andThen(shellRules))).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
 
 // ---- Type-only checks (never run).
 export const typeOnly = () => {

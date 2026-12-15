@@ -96,6 +96,53 @@ same way:
 - A replacement is text.
 - A listing has a directory's names, dotfiles included.
 
+## Commands: what is the same
+
+A command's result is its exit status (zero or not), its stdout, and the
+files it leaves. On `WorkspaceMemory` these are the ones `sh` gives on
+`WorkspaceLocal`, on the same host:
+
+```ts
+yield* ws.exec({ command: "echo x > nodir/f" })        // code 1, nothing written
+yield* ws.exec({ command: "chmod a-w f; echo x > f" }) // code 1, f unchanged
+yield* ws.exec({ command: "echo x > nodir/../g" })     // code 1: nodir is missing
+```
+
+just-bash's own filesystem created missing directories, wrote under a
+file and through `..` by text, and ignored modes. Shem's `WorkspaceMemory`
+walks each path the way the kernel does and obeys modes (except when run
+as root, where the kernel ignores them too), for redirections and for
+`mkdir`, `rm`, `cp`, `mv`, `ln`, `tee` and `touch`.
+
+Two things are not part of the result:
+
+- **The wording of stderr.** It differs between hosts' shells
+  (macOS's `sh` says `sh: line 1: f: …`, Linux's dash
+  `cannot create f: …`, even with exit status 2) and between their tools
+  (BSD and GNU). On `WorkspaceMemory` it is just-bash's: `bash: f: …`. A
+  redirection into a read-only file or directory there says "No such
+  file or directory" rather than "Permission denied". just-bash's
+  redirection opener (`Qn` in its bundle, version 3.6.1) has text only for
+  ENOENT and ENOTDIR, and any other error stops the whole script, so
+  Shem reports these errors as ENOENT. The status is still non-zero and
+  nothing is written.
+- **The host's `rm`.** `rm -f f/x`, with `f` a file, answers 0 with GNU's
+  `rm` and 1 with BSD's (macOS's) unless `-r` is given. `WorkspaceMemory`
+  answers as the host's `rm` does, as `WorkspaceLocal` does.
+
+One case cannot match: a command reading a **directory** as input
+(`cmd < dir`). `sh` opens a directory and fails only when the command
+reads it, so `true < dir` answers 0 and `cat < dir` answers 1. just-bash
+reads the whole input before the command runs: the input becomes a
+string (`Co` in its bundle; `FdEntry` `{ kind: "input", content }`;
+`CommandContext.stdin`, already read), so there is no way to represent
+"opened, but reads fail". Whether a command reads its input is a question
+about arbitrary script code, so it cannot be decided before the run. On
+`WorkspaceMemory`, `cmd < dir` fails (code 1) whether or not `cmd` reads.
+
+Write commands in POSIX `sh`: `&>` is bash's (dash runs `cmd &`, then
+`> f`), so use `> f 2>&1`.
+
 ## Workspaces and harnesses
 
 A harness's constructor takes the workspace's actor id:

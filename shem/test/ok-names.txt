@@ -14,8 +14,10 @@
 4	(c) once everything settles and is interrupted, no invocation, request, route or node stays open
 2	(c) rollback
 2	(c) triggerAt(at) on memory, SQLite (restarted) and Http.provider
+2	(d) every redirection (>, >>, 2>, >|, > f 2>&1, under set -C >, >| and >>, and cat <) into every target state, by every spelling of its path, on every adapter
 2	(d) memory store and SQLite
 4	(d) memory, SQLite and TestRuntime give the same trace and final state
+2	(d) mkdir, mkdir -p, rm, rm -f, rm -rf, cp, mv, tee and touch on every target state, on every adapter
 2	A1
 1	A1 voice
 2	A2
@@ -679,6 +681,7 @@
 1	W4 the local-directory adapter
 1	W5 a workspace whose files are its state
 1	W6 every workspace implementation
+1	W7 commands fail where sh's do on WorkspaceMemory as on WorkspaceLocal (redirections, modes, `..`); rm -f under a file as the host's rm, both flavors
 1	WorkspaceRemote.layer refuses a fetch that is no function, headers that are not strings, options that are no object
 1	X1 SQLite
 1	X1 a handler that throws ends its invocation as interrupted; callers, triggers and timers survive it
@@ -725,7 +728,7 @@
 6	claude harness bookkeeping
 2	consistency
 2	counts
-101	coverage
+105	coverage
 2	delivery
 2	delivery across a restart point
 2	delivery, the callee to its caller

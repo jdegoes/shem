@@ -26,18 +26,23 @@
  *
  * - (c) rollback, over every starting shape (decision 289): see its
  *   section below (links, modes, long paths, a fault at each step).
+ * - (d) commands, over every target shape: every redirection form × target
+ *   state × spelling of its path, and every command that makes, removes,
+ *   copies, moves or opens a file × target state (see its section).
  *
  * Documented differences, allowed: `Workspace.files` has no shell (exec
- * answers code 127 and changes nothing); file modes and symbolic links
- * (decisions 274 to 278) are not generated in (a, b), only in (c); names that differ only in case
+ * answers code 127 and changes nothing); symbolic links (decisions 274 to
+ * 278) are not generated in (a, b), only in (c), and modes only as `chmod
+ * a-w` and `u+w` through the shell; names that differ only in case
  * or Unicode normalization are not generated (a case-insensitive
  * filesystem, as macOS's, would take them as one: the host's, not Shem's).
- * Command exit codes are compared as zero or not.
+ * A command's result is its exit status (zero or not), its stdout and the
+ * tree; not stderr's wording, which differs by host (the guide).
  *
  * Environment: `SHEM_PROPERTY_RUNS`, `SHEM_PROPERTY_SEED` (common.ts);
  * `SHEM_PROPERTY_SCRATCH` (the local adapters' folder); `SHEM_PROPERTY_DEBUG`
  * prints each run on stderr; `SHEM_WORKSPACE_CASE=<case JSON>` runs one case;
- * `SHEM_WORKSPACE_ONLY=rollback` runs (c) alone.
+ * `SHEM_WORKSPACE_ONLY=rollback` runs (c) alone, `=commands` (d) alone.
  */
 import { Arbitrary, Effect, Exit, Layer } from "effect"
 import { spawnSync } from "node:child_process"
@@ -50,14 +55,32 @@ import { derive } from "../../src/shem/Idempotency.js"
 import * as WorkspaceLocal from "../../src/shem/WorkspaceLocal.js"
 import * as WorkspaceMemory from "../../src/shem/WorkspaceMemory.js"
 import * as WorkspaceRemote from "../../src/shem/WorkspaceRemote.js"
+import { hostRm, ignoresUnderFile } from "../../src/shem/internal/strict-fs.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, markFailed, property, runs, show } from "./common.js"
-import { combinations, Coverage, dimension, pick, seedOf } from "./shapes.js"
+import type { Row } from "./shapes.js"
+import { combinations, Coverage, dimension, pick, seedOf, shapePass } from "./shapes.js"
 import { tempDir } from "../temp.js"
 
 // ---------------------------------------------------------------- operations
 
-type Cmd = { readonly c: "printf"; readonly p: string; readonly text: string } | { readonly c: "mkdir"; readonly p: string } | { readonly c: "rm"; readonly p: string } | { readonly c: "cat"; readonly p: string }
+/** How `printf` reaches its file: `>`, `>>`, `2>` (its text to stdout, the file made empty), `>|`, `> f 2>&1`, and under
+ *  `set -C` (noclobber) `>`, `>|` and `>>`. (`&>` is bash's, not POSIX: dash, Linux's sh, runs `cmd &` then `> f`.) */
+const FORMS = [">", ">>", "2>", ">|", "both", "C>", "C>|", "C>>"] as const
+type Form = typeof FORMS[number]
+/**
+ * A command. `p` is a key (a plain relative path); `spell`, where given, is the path as the command is given it
+ * (`./<x>/../<p>`, `./<p>/`, `./<p>/.`), whose key the model finds by the kernel's walk; else it is `./<p>`. `cp` and
+ * `mv` take the file `s` as their source.
+ */
+type Cmd =
+  | { readonly c: "printf"; readonly p: string; readonly text: string; readonly form?: Form; readonly spell?: string }
+  | { readonly c: "mkdir"; readonly p: string } | { readonly c: "mkdir1"; readonly p: string }
+  | { readonly c: "rm"; readonly p: string } | { readonly c: "rm!"; readonly p: string } | { readonly c: "rm-rf"; readonly p: string }
+  | { readonly c: "cat"; readonly p: string } | { readonly c: "cat<"; readonly p: string; readonly spell?: string }
+  | { readonly c: "chmod"; readonly p: string; readonly w: boolean }
+  | { readonly c: "cp"; readonly p: string } | { readonly c: "mv"; readonly p: string }
+  | { readonly c: "tee"; readonly p: string; readonly text: string } | { readonly c: "touch"; readonly p: string }
 type Op =
   | { readonly op: "write"; readonly path: string; readonly content: string }
   | { readonly op: "read"; readonly path: string }
@@ -83,11 +106,15 @@ const norm = (path: string): string => {
   return parts.join("/")
 }
 const parentsOf = (k: string): Array<string> => { const ps = k.split("/"); return ps.slice(0, -1).map((_, i) => ps.slice(0, i + 1).join("/")) }
-interface Tree { readonly files: Map<string, string>; readonly dirs: Set<string> }
-const copy = (t: Tree): Tree => ({ files: new Map(t.files), dirs: new Set(t.dirs) })
+/** A tree: its files and directories, and (the model's) the entries made read-only by `chmod a-w`. */
+interface Tree { readonly files: Map<string, string>; readonly dirs: Set<string>; readonly ro?: Set<string> }
+const emptyTree = (): Tree => ({ files: new Map(), dirs: new Set(), ro: new Set() })
+/** Whether this process obeys modes: root's is let through by the kernel, so a read-only entry is writable there. */
+const OBEYS_MODES = !(typeof process.geteuid === "function" && process.geteuid() === 0)
 /** An outcome, as compared: `ok <JSON>`, `error <e>`, `refused` (a defect, or the interruption it becomes), `interrupted` (the caller's own). */
 type Outcome = string
 const REFUSED = "refused"
+const FAILED = "exec fail"
 /** Whether a name is one a filesystem cannot hold (NUL, or a segment over 255 bytes): written only to the in-state workspace. */
 const unholdable = (k: string) => k.includes("\u0000") || k.split("/").some((s) => new TextEncoder().encode(s).length > 255)
 type Flavor = "fs" | "files"
@@ -96,19 +123,65 @@ const namesUnholdable = (o: Op): boolean => {
   const ks = o.op === "upload" ? o.files.map(([p]) => p) : "path" in o ? [o.path] : []
   return ks.some((k) => { try { return unholdable(norm(k)) } catch { return false } })
 }
+/** The kernel's walk of a command's path (relative to the root): its key, or undefined where the walk fails (a `.`,
+ *  `..` or trailing `/` after an entry that is missing or a file, or a component under a file). */
+const walked = (t: Tree, spelled: string): string | undefined => {
+  const isDir = (k: string) => k === "" || t.dirs.has(k)
+  const segs = spelled.split("/"), cur: Array<string> = []
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i]!
+    if (s === "" && i < segs.length - 1) continue
+    if (s === "" || s === "." || s === "..") {
+      if (!isDir(cur.join("/"))) return undefined
+      if (s === "..") { if (cur.pop() === undefined) return undefined }
+      continue
+    }
+    if (cur.length > 0 && !isDir(cur.join("/"))) return undefined
+    cur.push(s)
+  }
+  return cur.join("/")
+}
 /** One operation on the model: its outcome, the tree changed in place (`refuseUnholdable`: such a name is refused). */
 const apply = (t: Tree, o: Op, flavor: Flavor, refuseUnholdable = false): Outcome => {
+  const ro = t.ro ?? new Set<string>()
   const isDir = (k: string) => k === "" || t.dirs.has(k)
+  const parentOf = (k: string) => parentsOf(k).pop() ?? ""
   const placeable = (k: string) => k !== "" && !isDir(k) && parentsOf(k).every((p) => !t.files.has(p)) && !(refuseUnholdable && unholdable(k))
+  /** Whether a workspace's write may make or replace the file `k` (its directories made as needed): a file there
+   *  without `w` may not be replaced, nor an entry added to a directory without `w`. */
+  const writable = (k: string) => {
+    if (t.files.has(k)) return !ro.has(k)
+    const first = [...parentsOf(k), k].find((p) => !isDir(p))
+    return first === undefined || !ro.has(parentOf(first))
+  }
   const put = (k: string, text: string) => { t.files.set(k, text); for (const p of parentsOf(k)) t.dirs.add(p) }
+  const drop = (k: string) => { t.files.delete(k); t.dirs.delete(k); ro.delete(k) }
+  /** An open for writing by the shell: its directory there, the target no directory, `w` where needed (`noclobber`:
+   *  an existing file refused). */
+  const openable = (k: string, noclobber = false) => {
+    const parent = parentOf(k)
+    if (!isDir(parent) || isDir(k)) return false
+    if (t.files.has(k)) return !noclobber && !ro.has(k)
+    return !ro.has(parent)
+  }
+  /** `rm -rf`, as POSIX's: each entry inside first, each on its own, then the directory, if its own all went. */
+  const removeTree = (k: string): boolean => {
+    if (t.files.has(k)) { if (ro.has(parentOf(k))) return false; drop(k); return true }
+    const children = [...new Set([...t.files.keys(), ...t.dirs].filter((x) => x.startsWith(`${k}/`)).map((x) => `${k}/${x.slice(k.length + 1).split("/")[0]!}`))].sort()
+    let all = true
+    for (const c of children) if (!removeTree(c)) all = false
+    if (!all || ro.has(parentOf(k))) return false
+    drop(k); return true
+  }
   try {
     switch (o.op) {
-      case "write": { const k = norm(o.path); if (!placeable(k)) return REFUSED; put(k, o.content); return "ok null" }
+      case "write": { const k = norm(o.path); if (!placeable(k) || !writable(k)) return REFUSED; put(k, o.content); return "ok null" }
       case "read": { const k = norm(o.path); const f = t.files.get(k); return f === undefined ? `error "not found"` : `ok ${JSON.stringify(f)}` }
       case "edit": {
         const k = norm(o.path); const f = t.files.get(k)
         if (f === undefined) return `error "not found"`
         if (!f.includes(o.old)) return `error "no match"`
+        if (!writable(k)) return REFUSED
         put(k, f.replace(o.old, () => o.new)); return "ok null"
       }
       case "list": {
@@ -122,18 +195,82 @@ const apply = (t: Tree, o: Op, flavor: Flavor, refuseUnholdable = false): Outcom
       case "upload": {
         const ks = o.files.map(([p]) => norm(p))
         for (const k of ks) if (!placeable(k) || ks.some((g) => g.startsWith(`${k}/`))) return REFUSED
+        // (written in order, each after the directories of those before it: one that may not be written undoes all)
+        const trial: Tree = { files: new Map(t.files), dirs: new Set(t.dirs), ro: new Set(ro) }
+        for (const [i, [, c]] of o.files.entries()) if (apply(trial, { op: "write", path: ks[i]!, content: c }, flavor) === REFUSED) return REFUSED
         o.files.forEach(([, c], i) => put(ks[i]!, c))
         return "ok null"
       }
       case "exec": {
         if (flavor === "files") return "exec 127"
-        const c = o.cmd, k = c.p
+        const c = o.cmd
         switch (c.c) {
-          case "printf": { const parent = parentsOf(k).pop() ?? ""; if (!isDir(parent) || isDir(k)) return "exec fail"; put(k, c.text); return "exec 0 " }
-          case "mkdir": { if (parentsOf(k).some((p) => t.files.has(p)) || t.files.has(k)) return "exec fail"; t.dirs.add(k); for (const p of parentsOf(k)) t.dirs.add(p); return "exec 0 " }
-          // (a parent that is a file: not a directory, which `rm -f` reports)
-          case "rm": { if (isDir(k) || parentsOf(k).some((p) => t.files.has(p))) return "exec fail"; t.files.delete(k); return "exec 0 " }
-          case "cat": { const f = t.files.get(k); return f === undefined ? "exec fail" : `exec 0 ${f}` }
+          case "printf": {
+            const form = c.form ?? ">"
+            const k = c.spell === undefined ? c.p : walked(t, c.spell)
+            if (k === undefined || k === "" || !openable(k, form === "C>")) return FAILED
+            if (form === "2>") { put(k, ""); return `exec 0 ${c.text}` }
+            put(k, form === ">>" || form === "C>>" ? `${t.files.get(k) ?? ""}${c.text}` : c.text)
+            return "exec 0 "
+          }
+          case "tee": { if (!openable(c.p)) return FAILED; put(c.p, c.text); return `exec 0 ${c.text}` }
+          case "touch": {
+            if (t.files.has(c.p) || isDir(c.p)) return "exec 0 "
+            if (!openable(c.p)) return FAILED
+            put(c.p, ""); return "exec 0 "
+          }
+          case "mkdir": {
+            const k = c.p
+            if (parentsOf(k).some((p) => t.files.has(p)) || t.files.has(k)) return FAILED
+            const first = [...parentsOf(k), k].find((p) => !isDir(p))
+            if (first !== undefined && ro.has(parentOf(first))) return FAILED
+            t.dirs.add(k); for (const p of parentsOf(k)) t.dirs.add(p); return "exec 0 "
+          }
+          case "mkdir1": {
+            const k = c.p
+            if (!isDir(parentOf(k)) || t.files.has(k) || isDir(k) || ro.has(parentOf(k))) return FAILED
+            t.dirs.add(k); return "exec 0 "
+          }
+          // (with `-f`, one not there is nothing to do; one under a file is not there to GNU's `rm -f`, and to BSD's
+          // (macOS's) only with `-r`: the host's, as WorkspaceLocal's shell runs it, `hostRm`)
+          case "rm": case "rm!": {
+            const k = c.p
+            if (isDir(k)) return FAILED
+            if (parentsOf(k).some((p) => t.files.has(p))) return c.c === "rm" && ignoresUnderFile(hostRm(), false) ? "exec 0 " : FAILED
+            if (!t.files.has(k)) return c.c === "rm" ? "exec 0 " : FAILED
+            if (ro.has(parentOf(k))) return FAILED
+            drop(k); return "exec 0 "
+          }
+          case "rm-rf": {
+            const k = c.p
+            if (parentsOf(k).some((p) => t.files.has(p)) || (!t.files.has(k) && !isDir(k))) return "exec 0 "
+            return removeTree(k) ? "exec 0 " : FAILED
+          }
+          case "cat": { const f = t.files.get(c.p); return f === undefined ? FAILED : `exec 0 ${f}` }
+          case "cat<": {
+            const k = c.spell === undefined ? c.p : walked(t, c.spell)
+            const f = k === undefined ? undefined : t.files.get(k)
+            return f === undefined ? FAILED : `exec 0 ${f}`
+          }
+          case "chmod": {
+            const k = c.p
+            if (parentsOf(k).some((p) => t.files.has(p)) || (!t.files.has(k) && !isDir(k))) return FAILED
+            if (OBEYS_MODES) { if (c.w) ro.delete(k); else ro.add(k) }
+            return "exec 0 "
+          }
+          // (the source: the file `s`; into a directory, as `<dir>/s`; a rename replaces a read-only file, needing
+          // only its directories' `w`)
+          case "cp": case "mv": {
+            const src = t.files.get("s")
+            if (src === undefined) return FAILED
+            const k = isDir(c.p) ? `${c.p}/s` : c.p
+            if (!isDir(parentOf(k)) || isDir(k)) return FAILED
+            if (c.c === "cp" ? !openable(k) : ro.has(parentOf(k))) return FAILED
+            const wasRo = ro.has("s")
+            put(k, src)
+            if (c.c === "mv") { drop("s"); ro.delete(k); if (wasRo) ro.add(k) }
+            return "exec 0 "
+          }
         }
       }
       // eslint-disable-next-line no-fallthrough
@@ -200,8 +337,11 @@ const generate = (seed: number): Case => {
     else if (roll < 0.9) {
       const p = safeKey()
       remember(p)
-      const c = pick(["printf", "printf", "mkdir", "rm", "cat", "cat"] as const)
-      ops.push({ op: "exec", cmd: c === "printf" ? { c, p, text: pick(["", "x", "hi there", "two\nlines", "é"]) } : { c, p } })
+      // (a file written by each redirection, a read-only entry (`chmod a-w`, `u+w` undoing it) that later writes,
+      // commands and uploads meet)
+      const c = pick(["printf", "printf", "printf", "mkdir", "rm", "cat", "cat", "chmod"] as const)
+      ops.push({ op: "exec", cmd: c === "printf" ? { c, p, text: pick(["", "x", "hi there", "two\nlines", "é"]), form: pick(FORMS) }
+        : c === "chmod" ? { c, p, w: r() < 0.3 } : { c, p } })
     }
     else if (roll < 0.96) { together++; ops.push({ op: "together", path: `tg${together}.txt`, tokens: 2 + n(4), other: `tgo${together}` }) }
     else ops.push({ op: "killed", p: `killed${i}` })
@@ -223,7 +363,28 @@ const shrinkCase = (c: Case): ReadonlyArray<Case> => {
 // ---------------------------------------------------------------- running a case
 
 const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`
-const command = (c: Cmd): string => c.c === "printf" ? `printf %s ${quote(c.text)} > ${quote(`./${c.p}`)}` : c.c === "mkdir" ? `mkdir -p ${quote(`./${c.p}`)}` : c.c === "rm" ? `rm -f ${quote(`./${c.p}`)}` : `cat ${quote(`./${c.p}`)}`
+const REDIRECT: Record<Form, (target: string) => string> = {
+  ">": (t) => `> ${t}`, ">>": (t) => `>> ${t}`, "2>": (t) => `2> ${t}`, ">|": (t) => `>| ${t}`, "both": (t) => `> ${t} 2>&1`,
+  "C>": (t) => `> ${t}`, "C>|": (t) => `>| ${t}`, "C>>": (t) => `>> ${t}`
+}
+const command = (c: Cmd): string => {
+  const at = quote(`./${c.p}`)
+  switch (c.c) {
+    case "printf": { const form = c.form ?? ">"; return `${form.startsWith("C") ? "set -C; " : ""}printf %s ${quote(c.text)} ${REDIRECT[form](c.spell === undefined ? at : quote(c.spell))}` }
+    case "mkdir": return `mkdir -p ${at}`
+    case "mkdir1": return `mkdir ${at}`
+    case "rm": return `rm -f ${at}`
+    case "rm!": return `rm ${at}`
+    case "rm-rf": return `rm -rf ${at}`
+    case "cat": return `cat ${at}`
+    case "cat<": return `cat < ${c.spell === undefined ? at : quote(c.spell)}`
+    case "chmod": return `chmod ${c.w ? "u+w" : "a-w"} ${at}`
+    case "cp": return `cp ./s ${at}`
+    case "mv": return `mv ./s ${at}`
+    case "tee": return `printf %s ${quote(c.text)} | tee ${at}`
+    case "touch": return `touch ${at}`
+  }
+}
 type AdapterName = "memory" | "local" | "files" | "remote"
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
 const root = tempDir(join(scratch, "shem-ws-props-"))   // (deleted when the process exits: test/temp)
@@ -259,7 +420,7 @@ const onAdapter = (c: Case, a: AdapterName): Effect.Effect<Run, never, never> =>
         const x = yield* timed(ws.exec!({ command: command(o.cmd) }))
         if (Exit.isFailure(x)) { outcomes.push(`exec ${outcomeOf(x)}`); break }
         const v = x.value as { stdout: string; code: number }
-        outcomes.push(v.code === 127 && a === "files" ? "exec 127" : v.code === 0 ? `exec 0 ${o.cmd.c === "cat" ? v.stdout : ""}` : "exec fail")
+        outcomes.push(v.code === 127 && a === "files" ? "exec 127" : v.code === 0 ? `exec 0 ${v.stdout}` : FAILED)
         break
       }
       case "together": {
@@ -297,6 +458,8 @@ const onAdapter = (c: Case, a: AdapterName): Effect.Effect<Run, never, never> =>
     return undefined
   })
   const trouble = yield* walk("", 0)
+  // (every entry writable again, so the scratch folder can be deleted)
+  if (a !== "files" && c.ops.some((o) => o.op === "exec" && o.cmd.c === "chmod")) yield* timed(ws.exec!({ command: "chmod -R u+w ." }))
   return { outcomes, tree: trouble ?? tree }
 }), envs.get(a)!) as unknown as Effect.Effect<Run, never, never>
 const envs = new Map<AdapterName, any>()
@@ -321,25 +484,18 @@ const runOf = (c: Case, a: AdapterName): Effect.Effect<Run> => Effect.suspend(()
 /** The model's outcomes and tree; an operation naming a path some adapters cannot hold follows what the adapter
  *  answered (`got`): refused, it changes nothing; otherwise it is held exactly (refuse-or-exact). */
 const expected = (c: Case, flavor: Flavor, got?: ReadonlyArray<Outcome>): { readonly outcomes: ReadonlyArray<Outcome>; readonly tree: Tree } => {
-  const t: Tree = { files: new Map(), dirs: new Set() }
+  const t = emptyTree()
   return { outcomes: c.ops.map((o, i) => apply(t, o, flavor, namesUnholdable(o) && got?.[i] === REFUSED)), tree: t }
 }
 const showTree = (t: Tree) => show({ files: Object.fromEntries([...t.files].sort()), dirs: [...t.dirs].sort() })
 const sameTree = (a: Tree, b: Tree) => showTree(a) === showTree(b)
-/** Known causes, by the first operation an adapter disagrees on. */
-const bucketOf = (a: AdapterName, o: Op, got: Outcome, want: Outcome, before: ReadonlyArray<readonly [Op, Outcome]>): string | undefined => {
-  void got; void want; void before
-  if (a === "memory" && o.op === "exec") return "just-bash"
-  return undefined
-}
-// (ADV103-3 and ADV103-4, once known causes here, are fixed: a partial upload, directories left by a refused write and
-// a file under a file all fail)
-const KNOWN: ReadonlyArray<Known> = [
-  { bucket: "just-bash", note: "WorkspaceMemory's commands run on just-bash, which differs from sh (a redirection into a missing directory succeeds); third-party, not Shem's" }
-]
+// (No known causes. ADV103-3 and ADV103-4 are fixed: a partial upload, directories left by a refused write and a file
+// under a file all fail. So is "just-bash", WorkspaceMemory's commands disagreeing with sh: a redirection into a
+// missing directory succeeded; its filesystem now walks paths and obeys modes as the kernel does, internal/strict-fs.)
+const KNOWN: ReadonlyArray<Known> = []
 const tally = (c: Case) => {
   stats.cases++
-  const t: Tree = { files: new Map(), dirs: new Set() }
+  const t = emptyTree()
   for (const o of c.ops) {
     stats.ops++
     const r = apply(t, o, "fs")
@@ -357,7 +513,7 @@ const check = (c: Case) => Effect.gen(function* () {
     const want = expected(c, a === "files" ? "files" : "fs", r.outcomes)
     for (let i = 0; i < c.ops.length; i++) {
       const got = r.outcomes[i]!, w = want.outcomes[i]!
-      if (got !== w) return fail(`${a}: operation ${i + 1} (${showOp(c.ops[i]!)}) answered ${show(got)}, the model says ${show(w)}`, bucketOf(a, c.ops[i]!, got, w, c.ops.slice(0, i).map((o, j) => [o, r.outcomes[j]!] as const)))
+      if (got !== w) return fail(`${a}: operation ${i + 1} (${showOp(c.ops[i]!)}) answered ${show(got)}, the model says ${show(w)}`)
     }
     if (typeof r.tree === "string") return fail(`${a}: the tree could not be read: ${r.tree}`)
     if (!sameTree(r.tree, want.tree)) return fail(`${a}: the tree after the case is ${showTree(r.tree)}, the model's ${showTree(want.tree)}`)
@@ -370,6 +526,77 @@ const check = (c: Case) => Effect.gen(function* () {
 const RUNS = runs(30)
 const options = { runs: RUNS, maxShrinks: 0, display: showCase, shrink: shrinkCase, limit: "900 seconds", known: KNOWN }
 const started = Date.now()
+
+// ---------------------------------------------------------------- (d) commands over every target shape
+
+/*
+ * (d) Each way a command reaches a file, over each state its target can be in, on every adapter against the model
+ * (a, b's check): every redirection form (and `cat <`) × every target × every spelling of its path, the full product;
+ * and every other command that makes, removes, copies, moves or opens a file × every target. Not random: the
+ * random cases above met a redirection into a missing directory now and then, and none of the rest (WorkspaceMemory's
+ * just-bash succeeded in each, where sh fails). Not generated: `cmd < dir` with a `cmd` that does not read its input,
+ * which sh lets succeed and WorkspaceMemory cannot (the guide's limits); `cat < dir` (sh's fails too) is.
+ */
+const D_TARGETS = ["missing", "existing file", "read-only file", "directory", "read-only directory", "in a missing directory",
+  "in a nested missing directory", "under a file", "new in a read-only directory", "existing in a read-only directory"] as const
+type DTarget = typeof D_TARGETS[number]
+const D_SPELLINGS = ["plain", "trailing slash", "dot after", "dotdot through missing", "dotdot through file", "dotdot through directory"] as const
+type DSpelling = typeof D_SPELLINGS[number]
+const D_VIA = [...FORMS, "cat <"] as const
+const D_COMMANDS = ["mkdir -p", "mkdir", "rm -f", "rm", "rm -rf", "cp", "mv", "tee", "touch"] as const
+type DCommand = typeof D_COMMANDS[number]
+/** The operations that make a target's state, and its key. */
+const dTarget = (target: DTarget): { readonly setup: ReadonlyArray<Op>; readonly key: string } => {
+  const write = (path: string): Op => ({ op: "write", path, content: "old" })
+  const sh = (cmd: Cmd): Op => ({ op: "exec", cmd })
+  switch (target) {
+    case "missing": return { setup: [], key: "t" }
+    case "existing file": return { setup: [write("t")], key: "t" }
+    case "read-only file": return { setup: [write("t"), sh({ c: "chmod", p: "t", w: false })], key: "t" }
+    case "directory": return { setup: [sh({ c: "mkdir", p: "t" })], key: "t" }
+    case "read-only directory": return { setup: [write("t/in"), sh({ c: "chmod", p: "t", w: false })], key: "t" }
+    case "in a missing directory": return { setup: [], key: "m/t" }
+    case "in a nested missing directory": return { setup: [], key: "m/n/t" }
+    case "under a file": return { setup: [write("f")], key: "f/t" }
+    case "new in a read-only directory": return { setup: [sh({ c: "mkdir", p: "r" }), sh({ c: "chmod", p: "r", w: false })], key: "r/t" }
+    case "existing in a read-only directory": return { setup: [write("r/t"), sh({ c: "chmod", p: "r", w: false })], key: "r/t" }
+  }
+}
+const dSpell = (spelling: DSpelling, key: string): { readonly setup: ReadonlyArray<Op>; readonly spell: string } => {
+  switch (spelling) {
+    case "plain": return { setup: [], spell: `./${key}` }
+    case "trailing slash": return { setup: [], spell: `./${key}/` }
+    case "dot after": return { setup: [], spell: `./${key}/.` }
+    case "dotdot through missing": return { setup: [], spell: `./nx/../${key}` }
+    case "dotdot through file": return { setup: [{ op: "write", path: "xf", content: "x" }], spell: `./xf/../${key}` }
+    case "dotdot through directory": return { setup: [{ op: "exec", cmd: { c: "mkdir", p: "xd" } }], spell: `./xd/../${key}` }
+  }
+}
+const dRedirectCase = (row: Row): Case => {
+  const t = dTarget(row["target"] as DTarget), s = dSpell(row["spelling"] as DSpelling, t.key)
+  const via = row["via"] as typeof D_VIA[number]
+  const cmd: Cmd = via === "cat <" ? { c: "cat<", p: t.key, spell: s.spell } : { c: "printf", p: t.key, text: "new", form: via, spell: s.spell }
+  return { ops: [...t.setup, ...s.setup, { op: "exec", cmd }] }
+}
+const dCommandCase = (row: Row): Case => {
+  const t = dTarget(row["target"] as DTarget), p = t.key
+  const c = row["command"] as DCommand
+  const cmd: Cmd = c === "mkdir -p" ? { c: "mkdir", p } : c === "mkdir" ? { c: "mkdir1", p } : c === "rm -f" ? { c: "rm", p } : c === "rm" ? { c: "rm!", p }
+    : c === "rm -rf" ? { c: "rm-rf", p } : c === "cp" ? { c: "cp", p } : c === "mv" ? { c: "mv", p } : c === "tee" ? { c: "tee", p, text: "new" } : { c: "touch", p }
+  return { ops: [...(c === "cp" || c === "mv" ? [{ op: "write", path: "s", content: "src" } as Op] : []), ...t.setup, { op: "exec", cmd }] }
+}
+const commandsSuite = Effect.gen(function* () {
+  const rdims = [dimension("via", D_VIA), dimension("target", D_TARGETS), dimension("spelling", D_SPELLINGS)]
+  const rcov = new Coverage("(d) redirections", rdims)
+  yield* shapePass("(d) every redirection (>, >>, 2>, >|, > f 2>&1, under set -C >, >| and >>, and cat <) into every target state, by every spelling of its path, on every adapter: the outcome, stdout and tree are the model's (sh's)",
+    rcov, combinations(rdims, 1000), dRedirectCase, check, showCase)
+  rcov.report()
+  const cdims = [dimension("command", D_COMMANDS), dimension("target", D_TARGETS)]
+  const ccov = new Coverage("(d) commands", cdims)
+  yield* shapePass("(d) mkdir, mkdir -p, rm, rm -f, rm -rf, cp, mv, tee and touch on every target state, on every adapter: the outcome, stdout and tree are the model's (sh's)",
+    ccov, combinations(cdims, 1000), dCommandCase, check, showCase)
+  ccov.report()
+})
 // ---------------------------------------------------------------- (c) rollback over every starting shape (decision 289)
 
 /*
@@ -693,10 +920,12 @@ const program = Effect.gen(function* () {
     console.log(`check: ${show(yield* check(c))}`)
     return
   }
-  // (`SHEM_WORKSPACE_ONLY=rollback`: (c) alone)
-  if (process.env.SHEM_WORKSPACE_ONLY !== "rollback") yield* property("(a, b) WorkspaceMemory, WorkspaceLocal, Workspace.files and WorkspaceRemote: each operation's outcome, and the tree after, are the model's", cases, check, options)
-  if (process.env.SHEM_WORKSPACE_ONLY !== "rollback") console.log(`# ${stats.cases} cases, ${stats.ops} operations (${stats.refused} refused, ${stats.uploadsRefused} of them uploads; ${stats.execs} commands, ${stats.together} concurrent groups, ${stats.killed} interrupted commands; ${stats.awkward} with awkward paths); ran in ${Date.now() - started} ms`)
-  yield* rollbackSuite
+  // (`SHEM_WORKSPACE_ONLY=rollback`: (c) alone; `=commands`: (d) alone)
+  const only = process.env.SHEM_WORKSPACE_ONLY
+  if (only === undefined) yield* property("(a, b) WorkspaceMemory, WorkspaceLocal, Workspace.files and WorkspaceRemote: each operation's outcome, and the tree after, are the model's", cases, check, options)
+  if (only === undefined || only === "commands") yield* commandsSuite
+  if (only !== "rollback") console.log(`# ${stats.cases} cases, ${stats.ops} operations (${stats.refused} refused, ${stats.uploadsRefused} of them uploads; ${stats.execs} commands, ${stats.together} concurrent groups, ${stats.killed} interrupted commands; ${stats.awkward} with awkward paths); ran in ${Date.now() - started} ms`)
+  if (only === undefined || only === "rollback") yield* rollbackSuite
 })
 if (rollbackChild !== undefined) runRollbackChild(rollbackChild)
 else finish(Effect.scoped(program) as Effect.Effect<void>)

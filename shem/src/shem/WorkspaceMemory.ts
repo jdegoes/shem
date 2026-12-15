@@ -14,10 +14,11 @@
  */
 import { posix } from "node:path"
 import { Effect, Layer } from "effect"
-import { Bash, InMemoryFs } from "just-bash"
+import { Bash } from "just-bash"
 import { Sandbox } from "./Workspace.js"
 import { implement as implementFn } from "./internal/launch.js"
 import { serialized } from "./internal/serial.js"
+import { rm, StrictFs } from "./internal/strict-fs.js"
 
 const HOME = "/workspace"
 
@@ -26,7 +27,8 @@ export const layer = Layer.unwrap(Effect.sync(() => {
   const shells = new Map<string, Bash>()
   const shell = (ws: string) => {
     let b = shells.get(ws)
-    if (!b) { const fs = new InMemoryFs(); b = new Bash({ fs, cwd: "/" }); shells.set(ws, b) }
+    // (a filesystem and an `rm` that fail as the kernel's and sh's do: internal/strict-fs)
+    if (!b) { const fs = new StrictFs(); b = new Bash({ fs, cwd: "/", customCommands: [rm] }); shells.set(ws, b) }
     return b
   }
   const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`
@@ -85,7 +87,8 @@ export const layer = Layer.unwrap(Effect.sync(() => {
     for (let d = posix.dirname(full); d.length > HOME.length && !(yield* Effect.promise(() => fs.exists(d))); d = posix.dirname(d)) missing = d
     const undo = missing === undefined ? Effect.void : Effect.promise(() => fs.rm(missing!, { recursive: true, force: true }).catch(() => undefined))
     const made = yield* Effect.promise(() => shell(ws).exec(`mkdir -p ${quote(posix.dirname(full))}`))
-    if (made.exitCode !== 0) { yield* undo; return yield* Effect.die(new Error(`cannot write ${path}: a parent of it is a file`)) }
+    // (a parent that is a file, or a directory it may not add to: internal/strict-fs)
+    if (made.exitCode !== 0) { yield* undo; return yield* Effect.die(new Error(`cannot write ${path}: its directories cannot be made (${made.stderr.trim()})`)) }
     const isDir = yield* Effect.promise(() => shell(ws).exec(`test -d ${quote(full)}`))
     if (isDir.exitCode === 0) return yield* Effect.die(new Error(`cannot write ${path}: it is a directory`))
     yield* Effect.onError(Effect.promise(() => shell(ws).writeFile(full, content)), () => undo)
