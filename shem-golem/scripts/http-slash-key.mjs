@@ -1,9 +1,10 @@
 // A key holding "/" through the ShemHttp router, with Http.provider (decision 202: such a key travels as
 // `~` and base64url, since the gateway refuses it in a path): node scripts/http-slash-key.mjs
+import { need } from "./env.mjs"
 import { Effect, Exit, Layer } from "effect"
 import { Actor, Http, ShemProvider, Workspace } from "shem"
 const run = Date.now()
-const env = ShemProvider.remote({ actors: [Workspace.Workspace] }).pipe(Layer.provideMerge(Http.provider(`${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`)))
+const env = ShemProvider.remote({ actors: [Workspace.Workspace] }).pipe(Layer.provideMerge(Http.provider(`${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`)))
 const roundTrip = (name) => Effect.runPromiseExit(Effect.gen(function* () {
   const w = Actor.client(Workspace.Workspace)({ name })
   yield* w.write({ path: "n.md", content: "hello" })

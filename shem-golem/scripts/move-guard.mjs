@@ -20,11 +20,12 @@
 // environment is left on the newer deployment.
 //   node scripts/move-guard.mjs <run>
 // SHEM_GOLEM_HTTP, SHEM_GOLEM_API_URL, SHEM_GOLEM_API_TOKEN and SHEM_GOLEM_DEPLOY_ARGS point it at another server.
+import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 
 const run = process.argv[2] ?? String(Date.now())
-const http = (process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boolean)
 const auth = { authorization: `Bearer ${token}` }

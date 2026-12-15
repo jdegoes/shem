@@ -42,6 +42,7 @@
 // restart; comma-separated; default main,callee), SHEM_GOLEM_ORDERING_PARALLEL (cases at once, default 4),
 // SHEM_PROPERTY_SEED, SHEM_PROPERTY_DEBUG (each run on stderr), SHEM_GOLEM_ORDERING_CASE (one main case's JSON, as a
 // failure prints it, run SHEM_PROPERTY_RUNS times).
+import { need } from "./env.mjs"
 import { execFile } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -122,7 +123,7 @@ const show = (x) => JSON.stringify(x)
 // ---------------------------------------------------------------- restarts
 
 const RESTARTS = ["none", "crash receiver", "crash sender", "interrupt receiver", "interrupt sender"]
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const auth = { authorization: `Bearer ${process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }
 const componentName = /^\s{2}(\S+:effect-main):/m.exec(manifest)?.[1]
 let componentId
@@ -143,9 +144,10 @@ const interruptedSince = async (agent, since) => {
     from = j.next.nextOplogIndex
   }
 }
-// (restarts are made one at a time, across the cases running at once)
-let lane = Promise.resolve()
-const oneAtATime = (f) => { const p = lane.then(f); lane = p.catch(() => {}); return p }
+// (each case's restart is made in its own time, beside the other cases': each landing is proven on its own agent's
+// oplog. They were made one at a time when a crash was proven by the server's restart count, which is the whole
+// server's; kept so after that, a case waited behind the others' interrupts, 0.2 s to 1 s each, and a callee's one
+// short turn ended unseen: "the restart never landed", once on a quiet machine in a parallel run, 2026-12-14)
 /** Crash or interrupt-and-resume one agent in one of its turns (see the top): it is watched (every 20 ms) until it
  *  runs an invocation, then the restart is made and its landing checked, again at a later turn if it did not land,
  *  until `done()`. What was done; `landed` (when, this clock) once one landed. */
@@ -156,7 +158,7 @@ const restart = async (how, receiver, sender, done) => {
   const lines = []
   for (let attempts = 0; !done();) {
     if ((await statusOf(id)) !== "Running") { await sleep(20); continue }
-    const got = await oneAtATime(async () => {
+    const got = await (async () => {
       const at = Date.now()
       const res = await workers(id, "/interrupt", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
       const said = res.status === 200 ? "ok" : `${res.status} ${(await res.text()).slice(0, 200)}`
@@ -167,7 +169,7 @@ const restart = async (how, receiver, sender, done) => {
       const back = await workers(id, "/resume", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
       const resumed = back.status === 200 ? "resumed" : `resume ${back.status} ${(await back.text()).slice(0, 160)}`
       return landed ? { at, said: `${said}, ${resumed}` } : { said: `${said}, ${resumed}` }
-    })
+    })()
     if (got.at !== undefined) {
       lines.push(`${crash ? "crash" : "interrupt"} ${id} landed on attempt ${attempts} (an Interrupted entry in its oplog): ${got.said}`)
       return { lines, landed: got.at }

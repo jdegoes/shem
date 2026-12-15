@@ -2,12 +2,14 @@
 // the actor, a caller that goes away interrupts its invocation, a stream's elements arrive as they are emitted, and a
 // method that receives is sent elements while it runs. Run by test.sh: node scripts/router-checks.mjs <run>
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
+import { need } from "./env.mjs"
+import { closeSync, openSync, readSync, statSync } from "node:fs"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Idempotency, ShemProvider } from "shem"
 
 const run = Number(process.argv[2])
-const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const Keyer = Actor.define("keyer", { make: { run: Schema.Number }, methods: { go: { result: Schema.String } } })
 const Hangs = Actor.define("hangs", { make: { run: Schema.Number }, methods: { hang: { result: Schema.Number }, drip: { emits: Schema.Number }, open: { result: Schema.Number } } })
 const Slow = Actor.define("slow", { make: { run: Schema.Number }, methods: { go: { emits: Schema.Number, result: Schema.String } } })
@@ -34,24 +36,44 @@ await check("router-key", async () => {
 })
 
 // interrupting a call aborts its request, which interrupts the invocation (the actor hears it: no longer open); the
-// router hears no disconnect of a request awaiting its answer, so its call's inbox does, within a few seconds
-const openAfter = async (ms) => { await sleep(ms); return go(Actor.client(Hangs)({ run }).open()) }
+// router hears no disconnect of a request awaiting its answer, so its call's inbox does, within a few seconds. Each check
+// has an actor of its own (its key), so a call one leaves open is not counted by the other.
+// Golem can drop its interrupt of a router whose invocation it has picked up but which still waits for its permit
+// ("Attempted interrupting worker which is idle" in its server log): the router then runs, sends the call and polls for
+// it until Golem stops it about 60 s on, so the call stays open (README, Disconnects). Shem cannot see that case; the
+// check fails on it, and says whether Golem logged such a dropped interrupt while it ran.
+const openAfter = async (key, ms) => { await sleep(ms); return go(Actor.client(Hangs)({ run: key }).open()) }
+const logPath = process.env.SHEM_GOLEM_SERVER_LOG
+const logSize = () => { try { return logPath === undefined ? 0 : statSync(logPath).size } catch { return 0 } }
+/** Golem's interrupts of agents logged since `from` (a byte offset of the server log), and those it dropped as idle. */
+const golemInterrupts = (from) => {
+  if (logPath === undefined) return "(no server log: SHEM_GOLEM_SERVER_LOG unset)"
+  const size = logSize(), fd = openSync(logPath, "r"), buffer = Buffer.alloc(Math.max(0, Math.min(size - from, 64 * 1024 * 1024)))
+  readSync(fd, buffer, 0, buffer.length, from)
+  closeSync(fd)
+  const text = buffer.toString("utf8").replace(/\x1b\[[0-9;]*m/g, "")
+  const idle = text.match(/^\s*\S+Z\s+WARN .*Attempted interrupting worker which is idle/gm) ?? []
+  const interrupts = text.match(/op: "interrupt_worker"/g) ?? []
+  return `Golem's server log while it ran: ${interrupts.length} interrupt_worker call(s), ${idle.length} dropped as "worker which is idle"${idle.length > 0 ? ` (${idle.map((l) => l.trim().split(/\s+/)[0]).join(", ")}: Golem's case, README, Disconnects)` : ""}`
+}
 await check("router-interrupt", async () => {
+  const from = logSize()
   const h = Actor.client(Hangs)({ run })
   const exit = await go(Effect.exit(Effect.timeout(h.hang(), "1 second")))
   if (!Exit.isFailure(exit)) throw new Error("the call ended")
   let open = -1
-  for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(1000)
-  if (open !== 0) throw new Error(`${open} still open 15 s after the request was aborted`)
+  for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(run, 1000)
+  if (open !== 0) throw new Error(`${open} still open 15 s after the request was aborted; ${golemInterrupts(from)}`)
 })
 await check("router-interrupt-stream", async () => {
-  const h = Actor.client(Hangs)({ run })
+  const from = logSize()
+  const h = Actor.client(Hangs)({ run: run + 1 })
   const seen = []
   const exit = await go(Effect.exit(Effect.timeout(Ch.runForEach(h.drip(), (e) => Effect.sync(() => seen.push(e))), "2 seconds")))
   if (!Exit.isFailure(exit) || seen.join() !== "1") throw new Error(`the stream saw ${JSON.stringify(seen)} and ended ${exit._tag}`)
   let open = -1
-  for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(1000)
-  if (open !== 0) throw new Error(`${open} still open 15 s after the stream was dropped`)
+  for (let i = 0; i < 15 && open !== 0; i++) open = await openAfter(run + 1, 1000)
+  if (open !== 0) throw new Error(`${open} still open 15 s after the stream was dropped; ${golemInterrupts(from)}`)
 })
 
 // a stream's first element arrives before its end, three seconds later (through Http.provider, and as raw NDJSON)
@@ -135,7 +157,7 @@ await check("router-caller-gone-then-end", async () => {
 // invoked; the router's own request is one), the fewest over six requests of each kind, as other traffic only adds
 await check("other-component-no-helper-agents", async () => {
   const fresh = async () => Number(/^ephemeral_invocation_attempt_total\{disposition="known-fresh"\} (\d+)/m
-    .exec(await (await fetch(`${(process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")}/metrics`, { signal: AbortSignal.timeout(10000) })).text())?.[1] ?? NaN)
+    .exec(await (await fetch(`${need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")}/metrics`, { signal: AbortSignal.timeout(10000) })).text())?.[1] ?? NaN)
   const made = async (url) => {
     const before = await fresh()
     const r = await fetch(url, { method: "POST", body: JSON.stringify({ to: 1 }), signal: AbortSignal.timeout(60000) })

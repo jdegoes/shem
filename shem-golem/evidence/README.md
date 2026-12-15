@@ -222,6 +222,33 @@ replaced by `<token>` and local paths by `<app>/`, `<scratch>/` or
   record naming that worker from 19:17:46.9 to 19:17:47.25. The read
   is part of the check only when the worker is the agent cut, and a
   failed read now fails the check only then.
+- `watch-slice/`: a deploy's `pool` held behind a pool inbox's watch,
+  on a throwaway Golem 1.6.4 server during a parallel run (the
+  machine's load about 28), 2026-12-14. `deploy-check`'s deploy asked
+  the reaper's `pool` at 23:04:00. At 23:04:16.457 the reaper called
+  `ready` on `ShemWatcher("pool-2-1")`, whose `watch` (started at
+  23:04:11.9 by a router of the check's streams) ran on while calls kept
+  coming. The watcher stayed `Running` until the server stopped at
+  23:08:19, `ready` never ran, and the check was stopped as hung after
+  4 minutes without progress. `server-log-watcher-and-pool.log.gz`
+  holds the records naming that watcher or that reaper from 23:04:00 to
+  23:04:30 and from 23:08:10 on. Since then one `watch` lasts at most
+  `WATCH_SLICE` (README, Pool inboxes).
+- `state-actor-panic/`: a throwaway Golem 1.6.4 server aborting
+  (SIGABRT) during a parallel run (`npm run test:parallel`, the
+  machine's load about 28 of 32 cores), 2026-12-14. `old-agents-check`
+  polled the metadata of a mover, `ShemMover("51be6162…")`, once a
+  second until it was gone. The mover deleted itself: Golem fenced it
+  for deletion at 23:03:34.432 UTC, while an invocation loop of it was
+  still stopping (34.458), and logged the deletion's cascade done at
+  34.663. The next poll, `get_metadata` at 23:03:35.628, panicked the
+  executor: "Worker state actor for … ShemMover(…) terminated
+  unexpectedly" (`state_actor.rs:1061`). Every later request was
+  refused, and each later check failed. A request for an agent being
+  or just deleted should be answered 404, not abort the server; Shem
+  cannot prevent this. `server-log-23-03-33.9-to-end.log.gz` holds the
+  server log from 23:03:33.9 to the panic. `S1-output.txt.gz` is that
+  server's output.
 
 ## Figures and their scripts
 

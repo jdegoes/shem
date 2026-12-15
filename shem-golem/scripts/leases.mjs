@@ -25,6 +25,7 @@
 // (`waiting`); a tally says a turn was applied.
 //   node scripts/leases.mjs <run> [<check>,...]   (HB_TRACE=1: each step said)
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
+import { need } from "./env.mjs"
 import { execFile } from "node:child_process"
 import { request as httpRequest } from "node:http"
 import { Effect, Exit, Layer, Queue, Schema } from "effect"
@@ -33,7 +34,7 @@ import { Actor, Fn, Http, ShemProvider } from "shem"
 import { CALLER_LEASE, END_KEPT } from "shem/provider"
 
 const run = Number(process.argv[2]) * 10 + 5
-const http = (process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")
+const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
 const base = `${http}/shem`
 const HbTally = Actor.define("hbtally", { make: { name: Schema.String }, methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
 const HbTap = Actor.define("hbtap", { make: { run: Schema.Number }, methods: {
@@ -50,7 +51,8 @@ const env = ShemProvider.remote({ actors: [HbTally, HbTap, HbNote], functions: [
  *  every 2 s. It is no bound under load, where each of those steps also waits for the server: sharing a server with
  *  nine other checks (2026-12-14, Golem 1.6.4), LS-1's inbox's checks ran 2.3 s to 3.1 s apart (21.745, 24.670,
  *  27.423, 30.169, 32.485 in Golem's DEBUG log), so none was judged as of a time between the lease's lapse (29.27) and
- *  the router's next poll (31.28): the call was never fenced; in a run under more load LS-3's call was fenced
+ *  the router's next poll (31.28): the call was never fenced (a poll after the lease has lapsed now fences it, as of
+ *  the lapse: LS-1 passed at a load of 73 on 32 cores); in a run under more load LS-3's call was fenced
  *  12,715 ms, and LS-4's 14,606 ms, after their caller's last poll. So LS-1, LS-3 and LS-4 claim the bound
  *  for a server running nothing else (npm test runs them one at a time; a parallel layout must run them alone on
  *  their server). That a caller is never fenced before its lease has lapsed (LS-2, LS-5) holds under any load: each

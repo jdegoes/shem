@@ -27,6 +27,7 @@
 // `held`, read after the tally each time (it only grows).
 //   node scripts/held-bound.mjs <run> [<check>,...]   (HB_TRACE=1: each step said)
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
+import { need } from "./env.mjs"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { request as httpRequest } from "node:http"
@@ -35,7 +36,7 @@ import * as Ch from "effect/Channel"
 import { Actor, Fn, Http, ShemProvider } from "shem"
 
 const run = Number(process.argv[2]) * 10 + 3
-const http = (process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")
+const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
 const base = `${http}/shem`
 const HbTally = Actor.define("hbtally", { make: { name: Schema.String }, methods: { add: { argument: { by: Schema.Number } }, total: { result: Schema.Number } } })
 const HbTap = Actor.define("hbtap", { make: { run: Schema.Number }, methods: {

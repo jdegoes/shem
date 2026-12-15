@@ -58,6 +58,9 @@ for (let i = 0; i < args.length; i++) {
  *  ahead (README, Deploy): ten minutes is over four times that slowest load. */
 const REST_BOUND = 30_000, GOLEM_BOUND = 5 * 60_000, LOAD_BOUND = 10 * 60_000
 const json = (text) => JSON.parse(text.slice(text.search(/[[{]/)))
+/** What a failed CLI call said, for an error: its first lines (the error and its cause; a trap's backtrace follows) and
+ *  its last. Its last 300 characters alone were a trap's backtrace, without the trap's cause (2026-12-14). */
+const cliSaid = (r) => { const t = (r.stderr || r.stdout).replace(/\s+/g, " ").trim(); return t.length <= 1100 ? t : `${t.slice(0, 800)} … ${t.slice(-300)}` }
 const say = (s) => console.log(`shem-golem deploy: ${s}`)
 // (golem.yaml gives the agents SHEM_GOLEM_AGENT_API_URL as their REST API's URL: by default the main local server's; npm
 // test and npm run properties set their throwaway server's, scripts/golem-server.mjs. Not SHEM_GOLEM_API_URL, this
@@ -445,7 +448,7 @@ try {
           : r.stdout.includes('"kind":"invocation-finished"') ? revision : undefined
       } catch { answered = undefined }
       if (answered === revision) return `${component}: revision ${revision} answered in ${Date.now() - t} ms${loadedEarly.has(component) ? "" : " (loaded after the switch)"}`
-      if (Date.now() > DEADLINE) throw new Error(`${component}: revision ${revision} not loaded in ${LOAD_BOUND} ms (last answer: ${answered ?? (r.stderr || r.stdout).slice(-300)})`)
+      if (Date.now() > DEADLINE) throw new Error(`${component}: revision ${revision} not loaded in ${LOAD_BOUND} ms (last answer: ${answered ?? cliSaid(r)})`)
       await sleep(1000)
     }
   }
@@ -459,7 +462,7 @@ try {
     const r = await golem(["agent", "invoke", ...where, "--no-stream", "--format", "json", `${type}()`, "pool"], { bound: Math.max(1000, DEADLINE - Date.now()) })
     let made
     try { made = json(r.stdout.split("\n").filter((l) => l.includes('"agent.invoke"')).pop() ?? "").resultJson?.value?.value } catch { made = undefined }
-    if (made === undefined) throw new Error(`${component}: its pool of inbox agents was not made: ${(r.stderr || r.stdout).slice(-300)}`)
+    if (made === undefined) throw new Error(`${component}: its pool of inbox agents was not made: ${cliSaid(r)}`)
     if (made > 0) say(`${component}: its ${made} pool inboxes are there`)
   }
 } catch (e) {

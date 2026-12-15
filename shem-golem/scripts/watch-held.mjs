@@ -9,12 +9,13 @@
 // inbox, a sweep was queued after a hold began and before that call's next poll (read from the inbox's oplog).
 //   node scripts/watch-held.mjs <run> [<base URL>] [-- <golem args>...]
 // Reads SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN, as helpers-gone.mjs does.
+import { need } from "./env.mjs"
 import { execFile, execFileSync } from "node:child_process"
 
 const dash = process.argv.indexOf("--")
-const [run, base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`] = process.argv.slice(2, dash < 0 ? undefined : dash)
+const [run, base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`] = process.argv.slice(2, dash < 0 ? undefined : dash)
 const golemArgs = dash < 0 ? ["-L"] : process.argv.slice(dash + 1)
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const HOLD = 5000, WAIT = 40_000, CALLS = 6, CYCLES = 4
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

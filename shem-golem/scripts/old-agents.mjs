@@ -13,6 +13,7 @@
 //   node scripts/old-agents.mjs move-long <run>   a call to that ring's actor through the new router (moving its agent)
 //   node scripts/old-agents.mjs check <run> <main component id> <other component id>   checks them on the current revision
 // Prints `ok - <name>` or `not ok - <name>: ...` for each check; exits non-zero on any failure.
+import { need } from "./env.mjs"
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -24,8 +25,8 @@ import { Actor, Http, Invocation, ShemProvider } from "shem"
 
 const [mode, runText, main, otherComponent] = process.argv.slice(2)
 const run = Number(runText)
-const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const notes = new URL(`../golem-temp/old-agents-${run}.json`, import.meta.url)
 const longAnswer = new URL(`../golem-temp/old-agents-long-${run}.json`, import.meta.url)

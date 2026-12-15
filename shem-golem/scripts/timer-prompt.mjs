@@ -17,12 +17,13 @@
 // wake-up sent at 22.004 (the waker found its time already past): 883 ms, of which Shem's own code took none.
 //   node scripts/timer-prompt.mjs <run> [<base URL>] [-- <golem args>...]
 // Reads SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN, as watch-held.mjs does.
+import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 
 const dash = process.argv.indexOf("--")
-const [run, base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`] = process.argv.slice(2, dash < 0 ? undefined : dash)
+const [run, base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`] = process.argv.slice(2, dash < 0 ? undefined : dash)
 const golemArgs = dash < 0 ? ["-L"] : process.argv.slice(dash + 1)
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const CALLS = 24, CONCURRENCY = 4, MILLIS = 100, LATE_MAX = 500
 const keys = Array.from({ length: CALLS }, (_, i) => `arg:{"run":${Number(run) * 100 + 50 + i}}`)

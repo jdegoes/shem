@@ -8,13 +8,14 @@
 // process that then ends.
 // Before the fix the router read neither header: it ran each call at once and answered at its end.
 // Run by test.sh: node scripts/http-trigger-at.mjs <run>. Prints `ok - <name>` or `not ok - <name>: ...`.
+import { need } from "./env.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { Effect, Layer, Schema } from "effect"
 import { Actor, Fn, Http, Idempotency, ShemProvider } from "shem"
 
-const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const Stamp = Fn.define("stamp", { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number })
 const Marker = Actor.define("marker", { methods: { mark: { argument: { run: Schema.String, n: Schema.Number }, result: Schema.Number } } })
 

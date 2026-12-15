@@ -104,9 +104,10 @@ side through one runner, `shem/test/run-file.mjs`:
   only that; ^C kills every file's.
 - **A lock per package** (`shem/test/lock.mjs`). While a package's
   suite, build or reinstall is going, another fails at once, saying
-  which process holds it. Cluster's and Cloudflare's reinstall of
-  `../shem` fails while core is being built, and core's build fails
-  while they copy it. Build core first.
+  which process holds it. Cluster's, Cloudflare's and Golem's reinstall
+  of `../shem` (and Golem's ordering copy's install and build) fails
+  while core is being built, and core's build fails while they copy it.
+  Build core first.
 
 `SHEM_TEST_COPIES=2` runs every file beside a copy of itself, to check
 that files share nothing.
@@ -130,7 +131,9 @@ loaded machine.
 Golem's tests and properties need the `golem` CLI: each run starts a
 fresh Golem server of its own on free ports, under `/private/tmp`, and
 deletes it at the end (`shem-golem/scripts/golem-server.mjs`), leaving
-any server on the default ports alone. They also need the Cloudflare
+any server on the default ports alone. `npm run test:parallel` there
+runs its `npm test` and its three property suites at once, on about ten
+such servers (`shem-golem/scripts/parallel.mjs`). They also need the Cloudflare
 package's dependencies (for `esbuild`). The website's `npm test` builds the site
 and checks its links.
 

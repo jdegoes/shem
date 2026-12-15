@@ -3,8 +3,9 @@
 // Prints `gone <id>` for each agent that is (or becomes, within the wait) unknown to Golem, `left <id> <status>` for
 // each still there; exits non-zero if any is left. Reads SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN (test.sh sets
 // them as golem.yaml does: the local server and its well-known local admin token).
+import { need } from "./env.mjs"
 const [component, seconds, ...names] = process.argv.slice(2)
-const url = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const url = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const status = async (name) => {
   const r = await fetch(`${url}/v1/components/${component}/workers/${encodeURIComponent(name)}`, { headers: { authorization: `Bearer ${token}` } })

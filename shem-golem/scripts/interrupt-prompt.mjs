@@ -15,14 +15,15 @@
 // only once the hold ended), and a call whose inbox was held past its caller's 1.5 s never reached the actor (5 calls, not
 // 6); on four servers each running test.sh alone on the same busy machine, 15 ms to 143 ms. Run by test.sh:
 //   node scripts/interrupt-prompt.mjs <run>
+import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { closeSync, openSync, readSync, statSync } from "node:fs"
 
 const PROMPT = 1000, DROPPED = 1500, CALLS = 6, UNPOLLED = 6000
 const run = Number(process.argv[2]) + 70
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const auth = { authorization: `Bearer ${process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }
-const path = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem/hangs/${encodeURIComponent(`arg:{"run":${run}}`)}`
+const path = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem/hangs/${encodeURIComponent(`arg:{"run":${run}}`)}`
 const agent = `ShemHangs(${JSON.stringify(`arg:{"run":${run}}`)})`
 const fail = (why) => { console.log(`not ok - interrupt-prompt: ${why}`); process.exit(1) }
 const logPath = (() => {

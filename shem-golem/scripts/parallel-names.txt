@@ -1,0 +1,176 @@
+# The ok names of a sequential run (npm test, npm run properties, properties:delivery, properties:restarts), each with
+# how many times it is said; scripts/parallel.mjs checks a parallel run against them. Made with
+# node scripts/parallel.mjs --names-from <their logs>.
+1	Golem
+1	Golem callee to caller across a crash or an interrupt (callee or caller agent)
+1	Golem delivery
+1	Golem delivery across a crash or an interrupt (sender or receiver agent)
+1	Golem delivery, the callee to its caller
+1	HB-C1 a function run called from a function's worker runs ahead until its caller holds 10,000, then waits for a read
+1	HB-C2 a function run waiting for room is interrupted once its caller goes away
+1	HB-C3 an actor's turn waits while its caller holds 10,000 elements unread, other wires go on, and it is applied once the caller reads
+1	HB-C4 a whole turn, and a single element, is admitted where nothing is held
+1	HB-C5 the 8,000,000-character bound
+1	HB-C6 a caller that goes away releases the actor at once
+1	HB-CH1 a client over HTTP that does not read holds the actor's turn back, and lets it go on as it reads
+1	HB-CH2 a client over HTTP paused 90 s, then resumed, gets every element once
+1	LS-1 a router that stalls 12 s while its call runs has the call fenced 10 s after its last poll, then hears interruption
+1	LS-2 a router that stalls 5 s keeps its call
+1	LS-3 a router that stalls 12 s after its call ended has the call fenced and kept 15 minutes, then reads all of it
+1	LS-4 a caller in a worker that vanishes has its call fenced 10 s after its last poll, and the turn that waited on it goes on
+1	LS-5 a caller in a worker stalled 5 s (its agent interrupted, then resumed) keeps its call
+1	actor-fn-cut-once-interrupt-actor
+1	actor-fn-cut-once-interrupt-worker
+1	actor-to-actor
+1	bad-wire
+1	bigint-key
+1	budget
+1	budget-negative
+1	cards current
+1	client-api
+1	client-api-http
+1	counter-1
+1	counter-2
+4	coverage
+1	crash-alive
+1	crash-go
+1	created-other-component
+1	cross-component
+1	deploy-disconnect-interrupted
+1	deploy-disconnect-prompt
+1	deploy-disconnect-slot-unheld
+1	deploy-existing-unheld
+1	deploy-fails-forward
+1	deploy-forward-before-delete
+1	deploy-loaded-before-current
+1	deploy-loads
+1	deploy-mover-creation-held
+1	deploy-nothing-held-after
+1	deploy-pool-calls-nothing
+1	deploy-pool-current
+1	deploy-pool-history-bounded
+1	deploy-rest-bounded
+1	deploy-router-pooled
+1	deploy-router-shem-strict
+1	deploy-router-within-golem-hold
+1	deploy-signal-during-deploy
+1	deploy-signal-held-call-sent
+1	deploy-signal-in-golem-deploy
+1	deploy-signal-mover-made
+1	deploy-signal-when-current
+1	deploy-signal-while-loading
+1	fn-cut-once-interrupt
+1	fn-input-cut-once-interrupt
+1	forged-later
+1	function
+1	function-timeout
+1	handover-prompt
+1	harness
+1	helpers-deleted
+1	http-big-result
+1	http-client
+1	http-key-slash
+1	http-statuses
+1	http-statuses-other-component
+1	intercept-before-after
+1	intercept-refused
+1	interrupt-prompt
+1	live-stream
+1	lock-ordering-copy-during-build
+1	lock-reinstall-during-build
+1	lock-reinstall-without-dist
+1	long-key
+1	long-key-alive
+2	long-key-escaped
+1	long-key-hash
+1	long-key-http
+1	maker-alive
+1	maker-go
+1	move-guard-new-router
+1	move-guard-old-router-reads-new
+1	movers-deleted
+1	names-distinct
+11	names-helper
+2	names-kebab
+1	names-kebab-digit
+1	never-created
+1	never-created-http
+1	never-created-leaves-nothing
+1	old-agent-caller-gone-then-end
+1	old-agent-concurrent-move
+1	old-agent-hung-recovers
+1	old-agent-move-after-failed-move
+1	old-agent-other-component
+1	old-agent-other-component-unmovable-503
+1	old-agent-queued-invocation-kept
+1	old-agent-resume-retried
+1	old-agent-router-gone-mid-move
+1	old-agent-unmovable-503
+1	old-agent-unmovable-mover-deleted
+1	old-receipt-reattach-interrupted
+1	old-router-end-after-move
+1	other-component-key
+1	other-component-no-helper-agents
+1	other-component-read
+1	other-component-stream
+1	over-budget
+1	pairtwo-1
+1	pairtwo-2
+1	pairtwo-3
+1	park
+1	pool-calls-dropped
+1	racer-1
+1	racer-2
+1	receives
+1	respelled-key
+1	rest-call-bounded
+1	router-actor-trigger-at
+1	router-actor-trigger-at-provider
+1	router-actor-trigger-at-routes
+1	router-caller-gone-then-end
+1	router-defect
+1	router-fn-interrupt
+1	router-fn-provider
+1	router-fn-routes
+1	router-fn-trigger-at
+1	router-fn-trigger-at-routes
+1	router-hr1-routes
+1	router-hr2-provider
+1	router-interrupt
+1	router-interrupt-stream
+1	router-key
+1	router-receipt-interrupt
+1	router-receipt-reattach-interrupted
+1	router-receives
+1	router-stream-live
+1	router-stream-live-ndjson
+1	router-trigger-at-protocol
+1	run-agents-deleted
+1	scribe
+1	selfcall
+1	settler-watch-busy-kept
+1	settler-watch-hung-deleted
+1	settler-watch-unread-router-kept
+1	shem-part-proof
+1	spin-kick
+1	spin-stop
+1	spin-stop-lands
+1	stream
+1	throughput
+1	timer
+1	timer-frac
+1	timer-frac-after
+1	timer-prompt
+1	trigger-at-crash
+1	trigger-at-kept
+1	trio-1
+1	trio-2
+1	typecheck
+1	unknown-actor-type
+1	unknown-actor-type-case
+1	unstartable-callee
+1	void-member-no-body
+1	void-member-other-waiter
+1	watch-held-slot
+1	workspace
+1	xorder

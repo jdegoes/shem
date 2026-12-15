@@ -1,8 +1,9 @@
 // The local environment's current deployment revision, for test.sh's roll back and forward (`golem deploy --revision`):
 //   node scripts/deployment.mjs
+import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const out = execFileSync("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
 const env = JSON.parse(out.slice(out.indexOf("{"))).environmentId

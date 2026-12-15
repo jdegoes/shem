@@ -62,11 +62,12 @@
 //     router (`interrupt_worker`, which Golem's HTTP session makes its cleanup timeout, 2 s, after the caller went:
 //     README, Disconnects).
 // DEPLOY=<script> deploys with another script instead (for example an earlier scripts/deploy.mjs), and PLAIN=1 with
-// `golem deploy` alone, to show requests waiting for the load. SHEM_GOLEM_HTTP (default http://shem.localhost:9006),
+// `golem deploy` alone, to show requests waiting for the load. SHEM_GOLEM_HTTP (required, as SHEM_GOLEM_API_URL is: scripts/env.mjs),
 // SHEM_GOLEM_API_URL and SHEM_GOLEM_DEPLOY_ARGS (default -L) point it at another server. SHEM_GOLEM_SERVER_LOG names
 // Golem's server log (by default, the file the process listening on the REST API's port writes its output to, found
 // with lsof: `golem server run > <file> 2>&1`); a late router request fails if it cannot be read. The streams' results,
 // each router agent's creation as logged among them, are written to golem-temp/deploy-check-<probe>.json.
+import { need } from "./env.mjs"
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
@@ -87,7 +88,7 @@ const unexpected = (e) => {
 process.on("uncaughtException", unexpected)
 process.on("unhandledRejection", unexpected)
 
-const http = (process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")
+const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
 const base = `${http}/shem`
 const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boolean)
 // The figures below are recomputed from the kept checks in evidence/ (its README names the script for each).
@@ -158,7 +159,7 @@ const timed = (kind, i, t, p, ok) => p.then(async (x) => {
 // each kept, since a call's helpers are deleted two seconds after it ends. The reads are made one at a time, 250 ms
 // apart, so as not to load the server: a first version, which read every slow request's whole actor oplog every 2 s
 // at once, lengthened the release of the requests Golem held by about 3 s)
-const trailApi = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const trailApi = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const trailAuth = { authorization: `Bearer ${process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"}` }
 const idOf = (name) => { const o = execFileSync("golem", ["component", "get", ...where, name, "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return JSON.parse(o.slice(o.indexOf("{"))).componentId }
 const trailIds = { main: idOf("shemgolem:effect-main"), other: idOf("shemgolem:effect-other") }
@@ -260,7 +261,7 @@ streams.push((async () => {
 })())
 
 // (Golem's REST API: the environment, its components, its current deployment)
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const auth = { authorization: `Bearer ${token}` }
 const getJson = async (path) => (await fetch(`${api}/v1/${path}`, { headers: auth, signal: AbortSignal.timeout(10_000) })).json()
@@ -526,10 +527,11 @@ const golemsWait = (x) => {
     if (handle !== undefined && slot !== undefined && /\\?"method\\?":\\?"hang/.test(e.input) && !calls.has(handle)) calls.set(handle, { slot, t: Date.parse(e.t), router })
   }
   // (each dropped call's interruption, the end wire Shem's watch sends the actor: on a failure, which calls have none)
-  const ends = new Map()
+  // (and which of its slot's two watchers sent it, from its invocation context: src/shem-golem.ts's TAKEOVER)
+  const ends = new Map(), enders = new Map()
   for (const h of calls.keys()) {
     const e = entries.find((x) => x.input.includes(h) && /\\?"t\\?":\\?"end\\?"/.test(x.input))
-    if (e !== undefined) ends.set(h, Date.parse(e.t))
+    if (e !== undefined) { ends.set(h, Date.parse(e.t)); enders.set(h, /ShemWatcher\(\\?"(pool-\d+-\d+\+?)\\?"\)/.exec(e.input)?.[1]) }
   }
   const unended = [...calls].filter(([h]) => !ends.has(h)).map(([h, c]) => `${h} in ${c.slot}, sent at ${at({ at: c.t })}: no end wire`)
   // deploy-disconnect-prompt: Golem tells a router agent nothing of a caller that went away while it waits for a
@@ -552,12 +554,12 @@ const golemsWait = (x) => {
       // scripts/golem-pauses.mjs; what is left is held to PROMPT)
       let left = shem
       if (shem > PROMPT) {
-        const [watcher, inbox] = [await cachedOplog(mainId, `ShemWatcher(${JSON.stringify(c.slot)})`), await cachedOplog(mainId, `ShemInbox(${JSON.stringify(c.slot)})`)]
+        const [wName, iName] = [`ShemWatcher(${JSON.stringify(enders.get(h) ?? c.slot)})`, `ShemInbox(${JSON.stringify(c.slot)})`]
+        const [watcher, inbox] = [await cachedOplog(mainId, wName), await cachedOplog(mainId, iName)]
         // (the inbox's pauses only while the watcher waits on it, inside its call to the inbox; with the times Golem's
         // DEBUG log shows either not running its code while it had work, scripts/golem-pauses.mjs's `loggedPauses`)
         const onInbox = hostCalls(watcher, /invoke_and_await/)
         const inboxPauses = queuedGaps(inbox).flatMap((p) => onInbox.map((w) => ({ from: Math.max(p.from, w.from), to: Math.min(p.to, w.to) })).filter((x) => x.to > x.from))
-        const [wName, iName] = [`ShemWatcher(${JSON.stringify(c.slot)})`, `ShemInbox(${JSON.stringify(c.slot)})`]
         const inboxLogged = loggedPauses(loggedByAgent.get(iName) ?? [], inbox).flatMap((p) => onInbox.map((w) => ({ from: Math.max(p.from, w.from), to: Math.min(p.to, w.to) })).filter((x) => x.to > x.from))
         const golems = [...queuedGaps(watcher), ...inboxPauses, ...hostCalls(watcher, /get_agent_metadata/), ...loggedPauses(loggedByAgent.get(wName) ?? [], watcher), ...inboxLogged]
         const g = Math.round(covered(golems, logged[0].end, ends.get(h)))

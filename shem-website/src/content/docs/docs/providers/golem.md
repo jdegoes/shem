@@ -131,8 +131,9 @@ The router answers as `Http.handler` does:
   Golem tells the router nothing until its HTTP session's cleanup
   timeout, 2 s by default and a server setting. At that point Golem
   interrupts the router agent. Each pool inbox's watcher reads, every
-  100 ms, the status of the routers that have stopped polling, the
-  stalest first. It watches a call from before its invocation is sent,
+  100 ms, the status of every router it watches, taking them in turn
+  from where the last read stopped. It does not wait for a router to
+  miss a poll first. It watches a call from before its invocation is sent,
   and interrupts the invocation once Golem ends the router. During a
   deploy, Golem itself can take over a second to answer one status
   read. The provider's test takes that time off, as Golem's oplogs
@@ -142,6 +143,13 @@ The router answers as `Http.handler` does:
   look it was about 3.3 s after Golem's interrupt. One case is open. A
   router that Golem reported as idle when it interrupted it left its
   invocation running for 60 s, and the test failed on it.
+- A watcher's watch runs in turns of about 5 s, so a deploy's update of
+  the watcher runs between two turns. A watch that ran as long as calls
+  kept coming held a deploy for minutes. Each slot has two watchers,
+  made with the pool. A turn asks the other watcher to take over, and
+  ends only once it has, so a router that ends at any moment is seen
+  by a live watch. When a new agent carried the watch on instead, the
+  time Golem took to make it delayed a call's end by up to 2 s.
 - A defect of the router itself, such as a failed call to one of its
   own agents, is answered 500 with `{"defect":"the router failed"}`, as
   `Http.handler` answers a defect. Left to effect-golem, the router's
@@ -365,8 +373,10 @@ says which.
   router. The same path sets Golem's pace: about 220,000 characters a
   second to a client that reads continuously on Golem 1.6.4 (260,000 on
   1.6.1), which the tests check stays above 150,000. A router whose
-  client reads slowly still polls within its lease (Golem holds it about
-  4 s in each write), so it keeps its call.
+  client reads slowly still polls within its lease, so it keeps its
+  call. Golem holds it about 4 s in writing one 1,000,000-character
+  element, and over 12 s on a busy machine, so it also touches its
+  inbox between two pieces of what it writes.
 - Golem traps an ephemeral agent whose wait for a promise lasts 60 s,
   so a router awaits none: a client may pause a stream for minutes and
   still get every element (the tests pause one 90 s). Golem ends any
@@ -392,9 +402,11 @@ says which.
   at its caller by a check Golem's scheduler runs, about every 2 s on a
   server running nothing else, where the tests hold it to 2.5 s. Under
   load the scheduler's rounds spread out (2.3 s to 3.1 s beside nine
-  other checks), and a fence came 2.7 s to 4.6 s late, or not before
-  the stalled router polled again. A caller is never fenced before its
-  lease has lapsed, under any load.
+  other checks), and a fence came 2.7 s to 4.6 s late. A check could
+  also come only after the stalled router polled again, and the call
+  was never fenced. So a poll that comes after its lease has lapsed
+  fences the call as of the lapse, and the router hears interruption. A
+  caller is never fenced before its lease has lapsed, under any load.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
 - Deploy with `npm run deploy` (`scripts/deploy.mjs`), not with
   `golem deploy` alone. Golem switches traffic to new code at once and
@@ -489,6 +501,43 @@ says which.
   stopped. A submitted call's record is an agent that stays, so a
   receipt can re-attach; the provider's tests delete the agents each run
   makes.
+
+## Testing
+
+The provider's tests run on throwaway Golem servers, never on one on
+the default ports. Each server runs fresh on ports the OS picks, under
+`/private/tmp`, and is deleted at the end. A script run without a
+server's address in its environment fails instead of reaching the
+default server.
+
+```sh
+npm test                      # every check, one by one, on one server
+npm run properties            # the timer properties
+npm run properties:delivery   # the shared delivery properties
+npm run properties:restarts   # the same, each case's agent interrupted or crashed
+npm run test:parallel         # all four at once, on ten servers
+```
+
+`npm run test:parallel` runs the same checks as the other four. It
+builds each app once (the provider's app, an earlier revision of it, and
+the property suites' copy), and gives each server a clone of the build.
+It starts the servers under a CPU budget. The checks whose time bounds
+hold only on a server running nothing else (deploys, throughput,
+latency) each get a server of their own, started once the others have
+deployed. It fetches Golem's built-in artifacts once, so no server
+downloads them as it starts. It takes about 9 minutes where the four one
+by one take 26. A Golem server runs at nice 19, so a CPU hog at nice 0
+beside the run starves its servers: the run's own builds and checks run
+at nice 19 too, and its budget leaves the cores the rest of the machine
+is seen using (`--budget=<cores>` sets the most it takes). A server that
+exits while its checks run fails the run at once, with its last log
+lines. Each server ends by deleting the agents its checks made. The run
+reports every failure, and fails unless its passing checks are those of
+a sequential run. A run that is stopped by a signal deletes all it made
+before it exits, and reports only that it was stopped and anything it
+left; one killed outright is cleaned up by the next one. Shem is copied
+into the app only while its own build is not running, so a run started
+during a build of Shem fails at once instead of copying half a build.
 
 ## See also
 

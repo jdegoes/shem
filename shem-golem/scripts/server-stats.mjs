@@ -2,14 +2,14 @@
 // its executor holds in memory (from /metrics), and the agents that exist, counted from its data directory (one
 // directory per agent, under agents/<environment>/<component>/, named by its type and key), by agent type.
 //   node scripts/server-stats.mjs [--json]
-// SHEM_GOLEM_DATA: the server's data directory (by default macOS's, ~/Library/Application Support/golem).
+// SHEM_GOLEM_DATA and SHEM_GOLEM_API_URL: the server's data directory and REST API (set by scripts/golem-server.mjs; it fails without them, never reading the main server's).
+import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 
-const data = process.env.SHEM_GOLEM_DATA ?? join(homedir(), "Library", "Application Support", "golem")
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const data = need("SHEM_GOLEM_DATA")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 let rssMiB
 try {
   const pid = execFileSync("pgrep", ["-f", "golem server run"], { encoding: "utf8" }).trim().split("\n")[0]

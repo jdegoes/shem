@@ -4,11 +4,12 @@
 // built only inside the caller's Layer); and a run whose worker loses its instance mid-run (interrupted and resumed, proven by its own oplog) is carried on by Golem until it ends, with its key.
 // Before the fix it ran in its caller's agent, a fiber sleeping there, and was lost with it.
 // Run by test.sh: node scripts/trigger-at.mjs <run> <component id>. Prints `ok - <name>` or `not ok - <name>: ...`.
+import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 
 const [run, component] = process.argv.slice(2)
-const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let failed = false
@@ -48,8 +49,11 @@ await check("trigger-at-kept", async () => {
   if (!caller.startsWith("ShemFunction(")) throw new Error(`plan answered ${caller}`)
   await until(`its caller's agent ${caller} was not deleted`, 8000, async () => !(await exists(caller)))
   const early = log("a")
+  // (a log read that ended past its time says nothing of a run before it: seen beside a CPU hog, 2026-12-14, a run at
+  // its time taken for one before it, its caller's deletion and the read slow)
+  const checked = Date.now() - started
+  if (checked > 8500) throw new Error(`too slow to check before its time: its log read ${checked} ms after the plan was asked for, its time 9000 ms after (a bound for a server running nothing else)`)
   if (early.length !== 0) throw new Error(`ran before its time: ${JSON.stringify(early)}`)
-  if (Date.now() - started > 8500) throw new Error("too slow to check before its time")
   await until("it did not run", 25000, async () => log("a").some((e) => e.done))
   await sleep(4000)
   const es = log("a")

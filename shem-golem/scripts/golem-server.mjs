@@ -1,5 +1,6 @@
-// Run a command against a fresh, throwaway Golem server of its own (`npm test` and `npm run properties` run through
-// this): `node scripts/golem-server.mjs [--deploy] [--ordering] -- <command> [args...]`.
+// Run a command against a fresh, throwaway Golem server of its own (`npm test`, `npm run properties` and each server of
+// `npm run test:parallel` run through this):
+// `node scripts/golem-server.mjs [--deploy | --prebuilt] [--ordering | --ordering-from=<dir>] -- <command> [args...]`.
 //
 // The server is never the developer's (the main local server, ports 9881/9006/9007 and macOS's default data
 // directory): it runs with ports the OS picks (`--router-port 0`, `--custom-request-port 0`, `--mcp-port 0`, read back
@@ -17,8 +18,10 @@
 //   SHEM_GOLEM_SERVER_LOG    the server's log
 //   SHEM_GOLEM_PROGRESS      a file scripts/progress.mjs appends each check's progress to
 //
-// --deploy first refreshes the Shem copy, builds and deploys this app (scripts/deploy.mjs); --ordering makes and deploys
-// the ordering copy in the run's directory (scripts/ordering-copy.mjs) and sets SHEM_GOLEM_ORDERING_APP to its golem.yaml.
+// --deploy first refreshes the Shem copy, builds and deploys this app (scripts/deploy.mjs); --prebuilt deploys it as
+// built already (golem-temp/ holding its build: scripts/parallel.mjs builds once and clones the directory per server).
+// --ordering makes and deploys the ordering copy in the run's directory (scripts/ordering-copy.mjs) and sets
+// SHEM_GOLEM_ORDERING_APP to its golem.yaml; --ordering-from=<dir> clones a copy built already there instead.
 //
 // At the end, whatever happens (the command's failure, a failed start or deploy, SIGINT, SIGTERM or SIGHUP), the
 // command's process group is stopped (SIGTERM, then SIGKILL after STOP_BOUND), then the server's (SIGTERM, then
@@ -26,14 +29,24 @@
 // started, the deploy failed, or anything was left behind (the server still listening, its directory still there).
 // SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first.
 //
+// SHEM_GOLEM_ARTIFACTS=<dir>: Golem's built-in artifacts (the `.wasm` files a new server downloads into its data
+// directory's `builtin-artifacts/` as it starts, from the network) copied from there before the server starts, so that
+// it downloads none (the data directory, new, is then not cleaned: `--clean` would delete them); if the directory has
+// none yet, this server's are copied there once it is ready. A download that
+// failed under load stopped a server's start: "failed while downloading built-in artifact 'typescript_tools'".
+//
 // A hang fails instead of sitting silent: if the command prints no progress line (`ok`, `not ok` or `#`) and no check it
 // runs under scripts/progress.mjs records one for --progress=<minutes> (default `PROGRESS_MINUTES`), this says so,
 // names the check running (or that none was, between checks), prints the command's last lines and the server's last
 // log lines, and tears down as above with exit code 1. At the end it says the longest silence of the command and of
-// each check, the measure the deadlines are set from (a few times the longest normal silence). SIGKILL of this script cannot be handled:
-// then the server (its own process group) and its directory are left, and the next run says so (`stale`).
+// each check, the measure the deadlines are set from (a few times the longest normal silence). SIGKILL of this script
+// cannot be handled: then the server (its own process group) and its directory are left, and the next run says so
+// (`stale`; a directory whose runner, this script, is still running is another run's, not stale). The directory
+// records, for a reaper (scripts/parallel.mjs --reap): `runner.pid` (this script), `server.pid`, `step.json` (the step
+// running: its pid and command line), and `owner` (SHEM_GOLEM_PARALLEL_RUN, the parallel run that started this, if one
+// did).
 import { spawn, execFileSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -60,21 +73,24 @@ const argv = process.argv.slice(2)
 const dash = argv.indexOf("--")
 const flags = new Set(dash < 0 ? argv : argv.slice(0, dash))
 const command = dash < 0 ? [] : argv.slice(dash + 1)
-if (command.length === 0) { console.error("usage: golem-server.mjs [--deploy] [--ordering] -- <command> [args...]"); process.exit(2) }
+if (command.length === 0) { console.error("usage: golem-server.mjs [--deploy | --prebuilt] [--ordering | --ordering-from=<dir>] -- <command> [args...]"); process.exit(2) }
 
 // (servers a run killed by SIGKILL left: said, not touched; one this script would never start again is not its own)
 for (const name of readdirSync(ROOT)) {
   if (!name.startsWith(PREFIX)) continue
-  const pidFile = join(ROOT, name, "server.pid")
+  const pidFile = join(ROOT, name, "server.pid"), runnerFile = join(ROOT, name, "runner.pid")
   const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : NaN
-  let alive = false
-  try { if (Number.isInteger(pid)) { process.kill(pid, 0); alive = true } } catch {}
-  say(`stale: ${join(ROOT, name)} is left from an earlier run${alive ? `, its server (pid ${pid}) still running` : ""}`)
+  const alive = (p) => { try { if (Number.isInteger(p)) { process.kill(p, 0); return true } } catch {} return false }
+  // (another run's, going on: a parallel run's other servers)
+  if (existsSync(runnerFile) && alive(Number(readFileSync(runnerFile, "utf8")))) continue
+  say(`stale: ${join(ROOT, name)} is left from an earlier run${alive(pid) ? `, its server (pid ${pid}) still running` : ""}`)
 }
 
 const fragment = join(D, "golem-server-ports.yaml")
 if (existsSync(fragment)) { say(`not ok: ${fragment} is there: another run is using this app (or one was killed); not started`); process.exit(1) }
 const dir = mkdtempSync(join(ROOT, PREFIX))
+writeFileSync(join(dir, "runner.pid"), String(process.pid))
+if (process.env.SHEM_GOLEM_PARALLEL_RUN) writeFileSync(join(dir, "owner"), process.env.SHEM_GOLEM_PARALLEL_RUN)
 const data = join(dir, "data"), portsFile = join(dir, "ports.json"), log = join(dir, "server.log"), progress = join(dir, "progress.log")
 let server, child, signalled, leftBehind = false
 const exited = (p) => new Promise((done) => { if (p.exitCode !== null || p.signalCode !== null) done(); else p.once("exit", () => done()) })
@@ -98,6 +114,16 @@ const stop = async (p, what, bound) => {
     say(`not ok: ${what}'s process group still had ${rest.split("\n").join(", ")} after its leader exited: killed`)
     leftBehind = true
   }
+}
+/** Removes this script's directory with its records last (`owner`, `runner.pid`, `server.pid`, `step.json`): a
+ *  teardown stopped part-way (a parallel run's SIGKILL of a runner past its stop bound) leaves a directory its reaper
+ *  still knows for its run's. Seen without it: two server directories of a run stopped by SIGTERM, 2026-12-14, left with
+ *  only part of `data/`, their `owner` deleted first. */
+const RECORDS = ["owner", "runner.pid", "server.pid", "step.json"]
+const removeOwnedLast = (d) => {
+  for (const n of readdirSync(d)) if (!RECORDS.includes(n)) rmSync(join(d, n), { recursive: true, force: true })
+  for (const n of [...RECORDS].reverse()) rmSync(join(d, n), { force: true })
+  rmSync(d, { recursive: true, force: true })
 }
 /** The last lines of a text, each marked as quoted. */
 const lastLines = (text, n) => text.split("\n").filter((l) => l.trim() !== "").slice(-n).map((l) => `# | ${l.slice(0, 400)}`).join("\n")
@@ -128,12 +154,13 @@ const teardown = async () => {
   }
   rmSync(fragment, { force: true })
   const keep = process.env.SHEM_GOLEM_KEEP_LOG
-  if (keep !== undefined && existsSync(log)) { copyFileSync(log, keep); say(`server log kept: ${keep}`) }
+  // (a clone where the file system makes one, APFS: a log of hundreds of MB kept at once)
+  if (keep !== undefined && existsSync(log)) { copyFileSync(log, keep, constants.COPYFILE_FICLONE); say(`server log kept: ${keep}`) }
   // (absolute: dir is ROOT/PREFIX<random>, made above)
   // (a failure to remove it is said, not thrown: thrown, it ended this script before its report, as a process left
   // writing there did on a busy run of 2026-12-14, ENOTEMPTY)
   let why = ""
-  if (dir.startsWith(`${ROOT}/${PREFIX}`)) try { rmSync(dir, { recursive: true, force: true }) } catch (e) { why = `: ${String(e?.message ?? e).split("\n")[0]}` }
+  if (dir.startsWith(`${ROOT}/${PREFIX}`)) try { removeOwnedLast(dir) } catch (e) { why = `: ${String(e?.message ?? e).split("\n")[0]}` }
   if (existsSync(dir)) { say(`not ok: ${dir} still there${why}`); leftBehind = true }
 }
 let tearing
@@ -153,6 +180,10 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
 const run = (cmd, args, env, opts = {}) => new Promise((done) => {
   if (signalled !== undefined) return done(130)
   child = spawn(cmd, args, { cwd: D, env, stdio: opts.quiet ? ["ignore", "ignore", "inherit"] : opts.watch ? ["inherit", "pipe", "pipe"] : "inherit", detached: true })
+  // (for a reaper: the step's process group and its command line, as ps shows it)
+  if (child.pid !== undefined) try {
+    writeFileSync(join(dir, "step.json"), JSON.stringify({ pid: child.pid, command: execFileSync("ps", ["-o", "command=", "-p", String(child.pid)], { encoding: "utf8" }).trim() }))
+  } catch {}
   child.once("error", (e) => { say(`${cmd}: ${e.message}`); done(1) })
   if (!opts.watch) return void child.once("exit", (code, sig) => done(code ?? (sig === null ? 1 : 128)))
   // (the progress deadline: the command's own progress lines, and the records its checks append to `progress`)
@@ -194,19 +225,37 @@ const run = (cmd, args, env, opts = {}) => new Promise((done) => {
   child.once("exit", (code, sig) => { clearInterval(watch); if (!hung) { longestSilence = Math.max(longestSilence, Date.now() - last); done(code ?? (sig === null ? 1 : 128)) } })
 })
 
+/** The built-in artifacts in a directory (`SHEM_GOLEM_ARTIFACTS`'s, or a data directory's). */
+const wasmIn = (d) => existsSync(d) ? readdirSync(d).filter((n) => n.endsWith(".wasm")) : []
+const ARTIFACTS = process.env.SHEM_GOLEM_ARTIFACTS
+
 const main = async () => {
   writeFileSync(log, "")
+  const builtin = join(data, "builtin-artifacts")
+  const seeded = ARTIFACTS !== undefined && wasmIn(ARTIFACTS).length > 0
+  if (seeded) {
+    mkdirSync(builtin, { recursive: true })
+    for (const n of wasmIn(ARTIFACTS)) copyFileSync(join(ARTIFACTS, n), join(builtin, n), constants.COPYFILE_FICLONE)
+  }
   const out = openSync(log, "a")
   // (run from the server's own directory, so that no golem.yaml's `localServer` is read)
   // (--memory=<size>: the executor's memory for admitting agents, `--system-memory-override`, made small to make agents
   // wait for room to run, as on a loaded server)
   const memory = [...flags].find((f) => f.startsWith("--memory="))?.slice(9)
   server = spawn("golem", ["-vvv", "server", "run", "--data-dir", data, "--router-port", "0", "--custom-request-port", "0",
-    "--mcp-port", "0", "--ports-file", portsFile, "--clean", "-Y", ...(memory ? ["--system-memory-override", memory] : [])],
+    "--mcp-port", "0", "--ports-file", portsFile, ...(seeded ? [] : ["--clean"]), "-Y", ...(memory ? ["--system-memory-override", memory] : [])],
     { cwd: dir, stdio: ["ignore", out, out], detached: true })
   writeFileSync(join(dir, "server.pid"), String(server.pid))
   // (a server that exits before the teardown fails the run, said at once: every later REST call fails for want of it)
-  server.once("exit", (code, sig) => { if (tearing === undefined) { say(`not ok: the server exited (${code ?? sig}) while the command ran`); leftBehind = true } })
+  // (and the command stopped at once, the server's last log lines said: every later call would only wait for it; seen,
+  // 2026-12-14, Golem 1.6.4 shutting itself down when its shard manager could not persist its lease state within 4 s
+  // on a slow disk, "persisting the shard lease state timed out after 4s")
+  server.once("exit", (code, sig) => {
+    if (tearing !== undefined || signalled !== undefined) return
+    say(`not ok: the server exited (${code ?? sig}) while the command ran: the command stopped; the server's last log lines:\n${existsSync(log) ? (serverEvents(readFileSync(log, "utf8").slice(-400_000), 30) || "# | (none)") : "# | (none)"}`)
+    leftBehind = true
+    void finish(1)
+  })
   const t0 = Date.now()
   while (!existsSync(portsFile)) {
     if (signalled !== undefined) return
@@ -218,6 +267,14 @@ const main = async () => {
   for (const p of ["routerPort", "customRequestPort", "mcpPort"]) if (!(ports[p] > 0) || [9881, 9006, 9007].includes(ports[p])) { say(`not ok: ${p} ${ports[p]}`); return finish(1) }
   writeFileSync(fragment, JSON.stringify({ manifestVersion: "1.6.0", localServer: { customRequestPort: ports.customRequestPort, mcpPort: ports.mcpPort } }) + "\n")
   say(`server ready in ${Date.now() - t0} ms: API port ${ports.routerPort}, HTTP port ${ports.customRequestPort}, ${dir}`)
+  // (this server's artifacts kept for the next servers, whole or not at all: copied beside, then renamed in)
+  if (ARTIFACTS && wasmIn(ARTIFACTS).length === 0 && wasmIn(builtin).length > 0) {
+    const tmp = `${ARTIFACTS}.${process.pid}`
+    mkdirSync(tmp, { recursive: true })
+    for (const n of wasmIn(builtin)) copyFileSync(join(builtin, n), join(tmp, n), constants.COPYFILE_FICLONE)
+    // (a rename onto an empty directory replaces it; onto one another server has filled, it fails, and ours is dropped)
+    try { renameSync(tmp, ARTIFACTS) } catch { rmSync(tmp, { recursive: true, force: true }) }
+  }
   const env = {
     ...process.env,
     GOLEM_BUILTIN_LOCAL_URL: `http://127.0.0.1:${ports.routerPort}`,
@@ -228,23 +285,24 @@ const main = async () => {
     SHEM_GOLEM_SERVER_LOG: log,
     SHEM_GOLEM_PROGRESS: progress
   }
-  if (flags.has("--deploy")) {
+  if (flags.has("--deploy") || flags.has("--prebuilt")) {
     const steps = [
-      ["npm", ["install", "--silent", "--no-audit", "--no-fund"], { refresh: true }],
-      ["golem", ["build", "--force-build", "-Y"], { quiet: true }],
+      ...(flags.has("--deploy") ? [
+        // (Shem copied afresh, under code/shem's lock: package.json's reinstall)
+        ["npm", ["run", "--silent", "reinstall"], {}],
+        ["golem", ["build", "--force-build", "-Y"], { quiet: true }]] : []),
       ["node", ["scripts/deploy.mjs", "-L"], {}]
     ]
     for (const [cmd, args, opts] of steps) {
-      // (Shem is copied at install time: the copy refreshed first, as test.sh does)
-      if (opts.refresh) rmSync(join(D, "node_modules", "shem"), { recursive: true, force: true })
       const code = await run(cmd, args, env, opts)
       if (code !== 0) { say(`not ok: ${cmd} ${args.join(" ")} exited ${code}`); return finish(code === 130 ? 130 : 1) }
     }
     say("deployed")
   }
-  if (flags.has("--ordering")) {
+  const orderingFrom = [...flags].find((f) => f.startsWith("--ordering-from="))?.slice(16)
+  if (flags.has("--ordering") || orderingFrom !== undefined) {
     const copy = join(dir, "ordering")
-    const code = await run("node", ["scripts/ordering-copy.mjs", copy], env)
+    const code = await run("node", ["scripts/ordering-copy.mjs", copy, ...(orderingFrom ? [`--from=${orderingFrom}`] : [])], env)
     if (code !== 0) { say(`not ok: the ordering copy's deploy exited ${code}`); return finish(code === 130 ? 130 : 1) }
     env.SHEM_GOLEM_ORDERING_APP = join(copy, "golem.yaml")
   }

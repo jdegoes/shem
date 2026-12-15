@@ -4,6 +4,7 @@
 // elements), methods that receive (an NDJSON body), and functions (`/fn/<name>`), by hand and through Http.provider; and a
 // re-attached caller, or a function's caller, that goes away interrupts the invocation. Run by test.sh: node scripts/http-receipts.mjs <run>.
 // Prints `ok - <name>` or `not ok - <name>: ...` for each; exits non-zero on any failure.
+import { need } from "./env.mjs"
 import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
@@ -11,7 +12,7 @@ import { execFileSync } from "node:child_process"
 import { Actor, Fn, Http, Idempotency, Invocation, ShemProvider } from "shem"
 
 const run = Number(process.argv[2])
-const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const Counter = Actor.define("hrcounter", {
   make: { start: Schema.Number },
   methods: {

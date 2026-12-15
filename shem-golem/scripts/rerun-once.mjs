@@ -20,14 +20,15 @@
 // inside an invocation (trigger-at.mjs), but none here waits so at a point the stream can name, and its oplog records
 // no crash either way. An interruption is the cut Golem records.
 //   node scripts/rerun-once.mjs <run>
-// SHEM_GOLEM_HTTP (default http://shem.localhost:9006), SHEM_GOLEM_API_URL and SHEM_GOLEM_DEPLOY_ARGS (default -L) point it
+// SHEM_GOLEM_HTTP (required, as SHEM_GOLEM_API_URL is: scripts/env.mjs), SHEM_GOLEM_API_URL and SHEM_GOLEM_DEPLOY_ARGS (default -L) point it
 // at another server.
+import { need } from "./env.mjs"
 import { execFile, execFileSync } from "node:child_process"
 
 const run = process.argv[2] ?? String(Date.now())
-const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boolean)
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const comp = execFileSync("golem", ["component", "get", ...where, "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
 const main = JSON.parse(comp.slice(comp.indexOf("{"))).componentId

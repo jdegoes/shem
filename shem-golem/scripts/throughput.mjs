@@ -18,9 +18,10 @@
 // inbox one trigger each, about 11.5 ms an element.
 //   node scripts/throughput.mjs <run> [check]   (TP_SHAPES=large,small picks shapes; TP_RUNS=n)
 // With `check` (test.sh), prints `ok - throughput ...` if every shape's median reaches its `min`, else `not ok - ...`.
+import { need } from "./env.mjs"
 const run = Number(process.argv[2]) * 10 + 7
 const checking = process.argv[3] === "check"
-const base = `${(process.env.SHEM_GOLEM_HTTP ?? "http://shem.localhost:9006").replace(/\/+$/, "")}/shem`
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
 const key = encodeURIComponent(`arg:${JSON.stringify({ run })}`)
 const RUNS = Number(process.env.TP_RUNS ?? 3)
 const SHAPES = [

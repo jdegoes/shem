@@ -611,47 +611,82 @@ that exist before any request comes:
 - An inbox's methods each change its state and return, calling no other
   agent and scheduling nothing, so a call waits behind another only for
   those few map operations (a durable agent runs one invocation at a
-  time). The watch on its callers is its watcher's
-  (`ShemWatcher("pool-2-<n>")`, one per slot, a durable helper made with
-  the pool and, like the inboxes, never deleted but updated to each new
-  revision by snapshot): the router whose poll finds no watch under way
-  triggers its `watch`, which asks the inbox for what to do (`sweep`,
-  itself only a state change), interrupts the invocations whose callers
-  went away and deletes their call agents, and sweeps again every
-  500 ms while the inbox has calls to watch; between two sweeps, every
-  100 ms, it reads the status of the watched calls' routers through
-  Golem's host API, and sweeps at once with those Golem has ended (see
-  [Disconnects](#disconnects)). The watch used to run on a phantom
-  reaper scheduled by the router, which Golem made only when it ran,
-  so nothing was made on the router's path; but that making was held
-  by Golem's creation hold in a deploy (a first sweep 11 s late,
-  `deploy-check-1797185007851`), and so was a watcher deleted and made
-  again for each revision (7.9 s, `deploy-check-1797185648574`). Each
-  sweep used to be a new scheduled invocation, and Golem's scheduler
-  (it looks for due invocations every 2 s) ran them late, once 10.4 s
-  late during a deploy check's deploy, so a gone caller's invocation was
-  interrupted a median 5.9 s and at most 14.9 s after it went (63
-  dropped calls, `deploy-check-1797090711796`), and in the run before
-  two were still open 15 s after the last one went. Only the watch's
-  first sweep is scheduled now. One watch runs per inbox: the poll that
-  starts it names it (`watchId`), and a poll starts another only when
-  no sweep has come for 6 s; a watch replaced so sweeps once and
-  stops. A deploy can end that one invocation: in
-  `deploy-check-1797091450658` the switch ended pool-2-10's watch
-  after its sweep at 16:05:19.1, no sweep came again, and two gone
-  callers' invocations were never interrupted
-  (`evidence/watch/`). So while the inbox watches a call, every 3 s
-  a sweep also asks for a scheduled watch (a backstop, which Golem
-  keeps through a deploy); it sweeps, and carries the watch on if it
-  has lapsed. Before, the
-  inbox did this itself: `checkCall` interrupted invocations and
-  scheduled deletions, and `pollCall` and `arrived` scheduled checks,
-  each a call to another agent inside the inbox's invocation, which
-  Golem's hold during a deploy could stall with every call of that
-  slot behind it. `deploy-pool-calls-nothing` (`deploy-check.mjs`) reads
-  every pool inbox's oplog from the deploy's start and fails on any of
-  Golem's RPC host calls (`golem::rpc::...`) in it; the code before
-  fails it.
+  time). The watch on its callers is its watchers'
+  (`ShemWatcher("pool-2-<n>")` and `ShemWatcher("pool-2-<n>+")`, two per
+  slot, durable helpers made with the pool and, like the inboxes, never
+  deleted but updated to each new revision by snapshot): the router
+  whose poll finds no watch under way triggers its `watch`, which asks
+  the inbox for what to do (`sweep`, itself only a state change),
+  interrupts the invocations whose callers went away and deletes their
+  call agents, and sweeps again every 500 ms while the inbox has calls
+  to watch; between two sweeps, every 100 ms, it reads the status of
+  every watched call's router through Golem's host API, and sweeps at once
+  with those Golem has ended (see [Disconnects](#disconnects)). The
+  watch used to run on a phantom reaper scheduled by the router, which
+  Golem made only when it ran, so nothing was made on the router's path;
+  but that making was held by Golem's creation hold in a deploy (a first
+  sweep 11 s late, `deploy-check-1797185007851`), and so was a watcher
+  deleted and made again for each revision (7.9 s,
+  `deploy-check-1797185648574`). Each sweep used to be a new scheduled
+  invocation, and Golem's scheduler (it looks for due invocations every
+  2 s) ran them late, once 10.4 s late during a deploy check's deploy,
+  so a gone caller's invocation was interrupted a median 5.9 s and at
+  most 14.9 s after it went (63 dropped calls,
+  `deploy-check-1797090711796`), and in the run before two were still
+  open 15 s after the last one went. Only the watch's first sweep is
+  scheduled now. One watch runs per inbox: the poll that starts it names
+  it (`watchId`), and a poll starts another only when no sweep has come
+  for 6 s; a watch replaced so sweeps once and stops. A deploy can end
+  that one invocation: in `deploy-check-1797091450658` the switch ended
+  pool-2-10's watch after its sweep at 16:05:19.1, no sweep came again,
+  and two gone callers' invocations were never interrupted
+  (`evidence/watch/`). So while the inbox watches a call, every 3 s a
+  sweep also asks for a scheduled watch (a backstop, which Golem keeps
+  through a deploy); it sweeps, and carries the watch on if it has
+  lapsed. Before, the inbox did this itself: `checkCall` interrupted
+  invocations and scheduled deletions, and `pollCall` and `arrived`
+  scheduled checks, each a call to another agent inside the inbox's
+  invocation, which Golem's hold during a deploy could stall with every
+  call of that slot behind it. `deploy-pool-calls-nothing`
+  (`deploy-check.mjs`) reads every pool inbox's oplog from the deploy's
+  start and fails on any of Golem's RPC host calls (`golem::rpc::...`)
+  in it; the code before fails it. One `watch` invocation watches for
+  about 5 s (`WATCH_SLICE`), so that what Golem queued for its watcher
+  meanwhile runs: the deploy's `pool` (the watcher's `ready`) and the
+  update the deploy asks for. With calls still watched, it then triggers
+  the slot's other watcher's `watch` with an id prefixed `takeover:`
+  (`TAKEOVER`), and goes on watching. That watch's first sweep makes it
+  the inbox's watch at once, and the next sweep of the one before is
+  told to stop. So a turn ends only once the next is watching: no moment
+  has no live watch, and nothing is made on the way from one turn to the
+  next (the other watcher exists, made with the pool). If the other has
+  not taken over within 5 s more, it is asked again. Before, a turn let
+  the watch go (its id prefixed `release:`) and, with calls still
+  watched, a new phantom reaper carried it on 500 ms later. That put an
+  agent's making on the way from a router's end to its call's: a router
+  Golem interrupted 12 ms before a release had its call interrupted
+  1,337 ms after, and in a parallel run one interrupted 30 ms before a
+  release 2,071 ms after, Golem having started the phantom 1.6 s after
+  its trigger while the deploy's `pool` made reapers
+  (`deploy-disconnect-prompt`, bound 1,000 ms). `handover-prompt` forces
+  that case: a router interrupted within 100 ms of its watcher's turn's
+  end during a deploy has its call ended within 200 ms of Shem's (one
+  100 ms look interval and two sweeps' runs, see
+  [Disconnects](#disconnects)); the hand-over before slept 500 ms
+  alone. An inbox still takes a `release:` sweep, from a watcher of
+  an earlier revision during a deploy. A watch that went on as long as
+  calls kept coming held both. In a parallel run (the machine's load
+  about 28, 2026-12-14), deploy-check's streams kept `pool-2-1`'s watch
+  running for over 4 minutes. The deploy's `pool` waited in that
+  watcher's `ready` from 23:04:16 on, and the check was stopped as hung.
+  The watcher cannot trigger its own `watch` instead: Golem 1.6.4
+  refuses an RPC call to the same agent, and the watcher, trapped on it,
+  is left failed; so the slot has a second watcher. The take-over is in
+  the id, not a field of its own, so an inbox of an earlier revision
+  takes it for another watch's id: it tells the new watch to stop, and
+  the one under way asks again 5 s later, until the deploy has updated
+  that inbox. Each watch's first sweep judges no call gone for want of
+  polls; the next, 500 ms later, does.
 - A call's entry is dropped when the router has its end (`closeCall`),
   and otherwise by that watch: once Golem has ended its router, at once;
   else once its caller's lease has lapsed, 10 s without a poll
@@ -1036,6 +1071,7 @@ npm test                      # build, deploy, and check each mapping (test.sh)
 npm run properties            # generated timer properties
 npm run properties:delivery   # the shared delivery properties (a copy of this app)
 npm run properties:restarts   # the same, each case's agent interrupted or crashed
+npm run test:parallel         # all four at once, on about ten servers (scripts/parallel.mjs)
 ```
 
 Each starts a Golem server of its own (`scripts/golem-server.mjs`) and
@@ -1260,7 +1296,10 @@ unless its first look finds agents the run made, among them those
 component and a relay of the other); before, a wrong data directory, no
 `sqlite3` or a changed layout read as "deleted: 0; left: 0" and passed.
 On an early exit `test.sh` sweeps too, prints the outcome, and fails
-the run if the sweep fails (before, that outcome was discarded). Golem
+the run if the sweep fails (before, that outcome was discarded). Not
+after a signal: `golem-server.mjs` then stops the server and deletes
+its data, so a sweep would delete nothing that stays, and one after a
+deploy cut short failed for pool agents that deploy never made. Golem
 keeps every agent, and an idle one in memory for 8 hours, so runs that
 left theirs filled the server's memory (see Behaviour worth knowing). A
 full run makes about 143 agents (121 actors and 19 receipt records,
@@ -1278,7 +1317,9 @@ cases) or after 0.2 s to 1 s
 ("interrupt" cases). Golem ignores an interrupt for an agent with no
 invocation running (it logs "Attempted interrupting worker which is
 idle" and records nothing), so the copy's handlers each spin for about
-0.4 s first, each interrupt is made once its agent is seen running, and
+0.4 s first, each interrupt is made once its agent is seen running (by
+each case in its own time, not one case at a time, which left a case
+waiting behind the others' pauses until its turn had ended), and
 each must be proven to have landed by an `Interrupted` entry in that
 agent's own oplog. A case whose interrupt never landed fails, and is
 not run again. Before, a "crash" case used Golem's simulated crash and
@@ -1299,6 +1340,145 @@ golem agent invoke -L 'ShemCall("c2")' \
   stream ticker 'arg:' count '{"to":3}'
 # one line per element as it arrives, then the exit
 ```
+
+### In parallel
+
+`npm run test:parallel` (`scripts/parallel.mjs`) runs `npm test` and
+the three property suites at once, on ten throwaway servers, with the
+same checks. `npm test` and `npm run properties…` still run them one
+by one. Each app is built once: this one, after `test.sh`'s setup part;
+the earlier revision, in a copy rewritten by
+`scripts/old-revision/apply.sh`; and the ordering copy
+(`ordering-copy.mjs --build`). Each server then gets its own `cp -c`
+clone of this directory, with `../shem` and `../shem-cloudflare` linked
+beside it, because `golem-server-ports.yaml`, `golem-temp/` and the
+rewrites of `src/` and `golem.yaml` belong to one directory. A clone's
+deploy builds nothing. Golem's CLI skips a build step when
+`golem-temp/task-results/` holds a marker for it, but a marker names
+the step by absolute paths, so a clone at another path rebuilt every
+step at first (tsc, rollup and the QuickJS steps of each component).
+`scripts/build-markers.mjs` writes each marker again for the clone's
+path, named and hashed (BLAKE3) as Golem names it. A deploy that still
+builds fails the run.
+
+| Server | Runs | `SHEM_GOLEM_PARTS` |
+| --- | --- | --- |
+| S1 | the earlier revision's agents, then `old-agents-check` | `old` |
+| S2 | `deploy-check`, then `move-guard` | `deploy` |
+| S3 | `held-bound` | `held-bound` |
+| S4 | `watch-held`, which holds every pool inbox | `watch-held` |
+| S5 | `leases`, `timer-prompt`, `interrupt-prompt` | `latency` |
+| S6 | `throughput` | `throughput` |
+| S7 | the checks that can share a server | `shared` |
+| S8 to S10 | `properties`, `:delivery`, `:restarts` | (`scripts/swept.sh`) |
+
+`test.sh` runs only the parts `SHEM_GOLEM_PARTS` names, in its own
+order, and each part ends with its own sweep of the agents it made.
+Servers start under a CPU budget of 28 (`--budget=<cores>` gives
+another), or of the cores the machine's other processes leave, if fewer,
+and one server always runs: S1, S3, S7, S9, S10, S8 and S4 first, then
+S2, S6 and S5. A server weighs 6 while it starts and deploys, and 2 to 4
+after (S1 and S2, which deploy throughout, always 6). The bounds of
+`deploy-check`, `move-guard`, `throughput` and the latency checks hold
+for a server running nothing else, so S2, S6 and S5 start last: once
+S1's deploys are over and every other server is past its own deploy.
+Started first, S2 failed beside the other servers' deploys
+(`deploy-disconnect-prompt`, and `deploy-existing-unheld` 1,560 ms
+against its 1,500 ms bound), and S6 beside the delivery suites (26,148
+characters a second against 30,000). Each new Golem server downloads its
+built-in artifacts (eight `.wasm` files) as it starts. Such a download
+failed twice in a dozen runs, and stopped that server's start ("failed
+while downloading built-in artifact 'typescript_tools'"). So a server
+that runs nothing fetches them once, beside the builds, into
+`/private/tmp/shem-golem-artifacts-<golem version>`, which later runs
+reuse. Every server gets a copy in its data directory
+(`SHEM_GOLEM_ARTIFACTS`, `golem-server.mjs`) and downloads none.
+
+A Golem 1.6.4 server runs at nice 19: `golem server run` lowers its
+own priority, with no flag to keep it, and an unprivileged user cannot
+raise it again. So any other work on the machine at nice 0 comes first.
+Beside another agent's 16 to 32 busy loops at nice 0 (load 40 to 96 on
+32 cores), servers stopped answering for over 60 s, and checks whose
+bounds hold for a quiet machine failed (`throughput`,
+`interrupt-prompt`, HB-CH1's 3-minute deadline). Even at nice 19, a
+busy loop takes its core from the run: beside eight of them, with
+the budget fixed at 28, the load reached 37 on 32 cores, and
+`throughput`, three of `deploy-check`'s bounds and `leases` failed. So
+the budget counts the cores busy elsewhere, and the run then takes
+longer instead. Those cores are the machine's busy CPU time (every
+core's, `os.cpus()`) less the run's own processes' (`ps`), sampled
+every second, and the budget takes the most of the last 20 s. A sum
+of `ps`'s `%CPU`, as at first, missed short processes and lagged a
+burst: beside two processes at a time of 0.3 s each, it rose by 0 to
+1 core, where this rises by 2. A process of the run that ends between
+samples counts as elsewhere, so the budget errs smaller.
+
+The run, and all it starts, runs at nice 19 too, so none of its
+builds and checks outranks the servers it checks. A run beside other
+packages' tests (the combined run) is to keep those at nice 19 as
+well, and to give this run its cores with `--budget`: then no work at
+nice 0 takes the servers' turn, and the budget holds whatever else
+runs.
+
+A server that exits while its checks run (Golem 1.6.4 shut itself
+down when its shard manager could not persist its lease state within
+4 s on a slow disk, "persisting the shard lease state timed out after
+4s") fails at once: `golem-server.mjs` says so with the server's last
+log lines and stops the command, instead of each later call waiting
+out its own bound.
+
+Measured on that machine (32 cores, macOS, Golem 1.6.4), quiet but for
+the system's own work: `npm test` took 1,311 s and the three suites 40
+s, 147 s and 126 s, 1,624 s (27 min) one after another. Parallel runs
+took 500 s to 536 s (8.3 to 8.9 min), at a load average of 20 to 35,
+every check passing.
+
+Each server's output is printed whole when it ends, with its wall time
+and the load average. At the end the run lists every `not ok` line, and every server
+that failed without one. It also checks the `ok` names, and how many
+times each is said, against a sequential run's
+(`scripts/parallel-names.txt`, made with `--names-from` from the logs
+of `npm test` and the three suites). `run-agents-deleted` is said once
+per swept server, so only its presence is compared.
+
+The scripts reach a server only through the environment that
+`golem-server.mjs` sets (`scripts/env.mjs`). A script run without it
+fails at once instead of falling back to the main server's ports or
+macOS's default data directory. A run's directory,
+`/private/tmp/shem-golem-parallel-*`, holds the builds, the clones and
+the logs, and is deleted at the end. On SIGINT, SIGTERM or SIGHUP the
+run stops each server's runner, which stops its command and its server,
+then deletes the directory. A runner still going after 60 s is
+killed, and the run waits for every process it started to be gone
+before it deletes anything: a process killed while a slow disk held
+it still writes until it ends. Directories are deleted with their
+records last (`run.json`, a server directory's `owner` and pid files),
+so one deleted only in part is still known as the run's. Before that,
+a run stopped by SIGTERM left two server directories, part of their
+`data/` without their `owner`, which no reaper would touch. The clones
+are made by a `cp` of the run's own, not a synchronous call, so a
+signal is acted on while a slow disk holds one. A stopped run
+reports each server as stopped, not its checks' failures (cut off,
+they fail for that), and then only what it left: any process or
+directory of the run's still there, or a runner's report of a process,
+port or directory it left. It exits 130 if it left nothing, 1 if it
+left anything. A run killed so that
+it cannot clean up (SIGKILL) is reaped by the next run, or by
+`node scripts/parallel.mjs --reap`. The reaper reads the server
+directories each runner records: the runner, the step running and the
+server, each by pid and command line. It stops the runners left, kills
+any step or server left, and deletes the directories. It never touches
+the main server, or a server that no parallel run started.
+
+Shem is copied into `node_modules/shem` (and the ordering copy's)
+only under code/shem's lock (`code/shem/test/lock.mjs`), as every
+package does: `npm run reinstall` (run by `test.sh`'s setup and by
+`golem-server.mjs --deploy`) and the ordering copy's install and build
+fail loudly, and copy nothing, while Shem is being built or has no
+`dist/`. `scripts/lock-check.mjs` (in `test.sh`'s setup) checks this on
+a stand-in Shem. The ordering copy also takes this app's `.npmrc`
+(`install-links`): run outside `npm run`, it installed Shem as a link,
+and its build then failed on two copies of `effect`.
 
 ## Calls from outside, over HTTP
 
@@ -1701,9 +1881,13 @@ admitted when it holds nothing.
   at least every 250 ms meanwhile, says how many elements and characters
   its consumer has read. The router counts an element read once Golem
   takes the response's next piece after it (see below for what Golem
-  takes). A poll answers at most 1,000,000
-  characters of elements (at least one element), and the end only with
-  the last of them.
+  takes). While it writes, the router touches between two pieces (of
+  at most 128 KiB) once a touch is due, since its touching fiber does
+  not run then. Golem takes one 1,000,000-character element in about
+  4.5 s, and in 12.6 s on a busy machine, when the router, which had
+  not touched, lost its call to the 10 s lease (HB-CH1, 2026-12-14). A
+  poll answers at most 1,000,000 characters of elements (at least one
+  element), and the end only with the last of them.
 - A turn's elements to one outside caller go to its inbox in one
   trigger (`pushAll`, `pushCallAll`), in order: one trigger per element
   made a turn of 10,000 elements 10,000 of the inbox's invocations,
@@ -1820,12 +2004,34 @@ From Golem's interrupt on, the invocation is Shem's to end. Each pool
 inbox's watcher reads, every 100 ms through Golem's host API, the
 status of the routers of the calls it watches, and sweeps at once with
 any that Golem has ended (interrupted, failed, exited, idle or gone).
-The sweep interrupts that call's invocation. It reads only routers that
-have not polled for 300 ms (a router polls at least every 250 ms while
-it waits), the stalest first, and stops at the first one ended: each
-read is a host call, made one at a time, and Golem took 300 ms to
-850 ms for each during a deploy. Reading every router in turn, the
-watcher once found an ended router 3,545 ms after Golem's interrupt
+The sweep interrupts that call's invocation. Each look reads every
+watched router, whether or not it has polled, starting from the one
+after the last router the previous look read, and stops at the first
+one ended. Each read is a host call, made one at a time: Golem's
+metadata read is synchronous, and its enumeration (`getAgents`) scans
+every agent of the component. So the look under way at an interrupt,
+or else the next, reads that router. From Golem's interrupt to the end
+wire, the watcher adds one 100 ms sleep between two looks and at most
+two sweeps (one due before the look that finds the router, and the one
+that sweeps it), besides Golem's reads and queues. `handover-prompt`
+holds Shem's part to that: 100 ms plus 50 ms for each sweep's run (a
+sweep's inbox run took 40.7 ms at most, in a deploy on a quiet
+machine).
+
+The look used to read only routers that had not polled for 300 ms by
+the last sweep's account, the stalest first. A router polls at least
+every 250 ms while it waits, so one interrupted just after a poll went
+unread for up to 300 ms. Once that account was 300 ms old, every look
+read every live router again, stalest first, ahead of the one just
+interrupted. In a parallel run, a router interrupted 75 ms before its
+watcher's turn ended had its end wire 892 ms after the interrupt, 458
+ms of it Golem's and 434 ms Shem's (2026-12-14). In the quiet run that
+followed, the first read that found a router ended came up to 408 ms
+after the interrupt, with no read of another router ahead of it; the
+reads themselves took 1.4 ms at the median and 10.9 ms at the 99th
+percentile (3,210 reads, 2026-12-15). The 300 ms filter dated from a
+deploy in which each read took 300 ms to 850 ms and reading every
+router in turn found an ended router 3,545 ms after Golem's interrupt
 (`deploy-check-1797189110404`). A router of a re-attached receipt is
 watched the same way, by a reaper's `attachWatch`. Before this change
 the invocation was interrupted only after three seconds without a poll:
@@ -1901,6 +2107,24 @@ yet, so nothing was left running; the main server's had, and its call
 ran until the router stopped, about 60 s on. The check fails on such a
 case.
 
+`router-interrupt` (`scripts/router-checks.mjs`) failed once on
+2026-12-14, in a sequential `npm test`, while another script was
+reading the server's SQLite files. Its `hangs.hang` call was still open
+15 s after the caller went, and so `router-interrupt-stream`, which
+counted the same actor's open calls, failed too. It has passed in every
+run since, sequential or side by side. The server log of that run is
+gone. The cause most consistent with it is the Golem case above
+(inferred, not proven): the request is aborted 1 s after it is sent,
+Golem interrupts its router 2 s later, and under load the router's
+invocation can still be waiting for its permit then. If Golem drops the
+interrupt as "idle", the router sends the call and keeps polling for
+it, renewing its caller's lease, until Golem stops it about 60 s on.
+The 15 s window cannot outlast that. Each check now has an actor of its
+own, so one call left open fails only its own check. A failure also
+says how many `interrupt_worker` calls Golem logged while the check
+ran, and how many it dropped as "worker which is idle", with their
+times.
+
 ### Leases
 
 Where nothing tells, Golem lets a caller go by the rule every provider
@@ -1945,7 +2169,13 @@ call to the inbox. Under load each waits for the server. Sharing a
 server with nine other checks (2026-12-14, Golem 1.6.4), LS-1's inbox's
 checks ran 2.3 s to 3.1 s apart, so none was judged as of a time
 between the lease's lapse and the router's poll 12 s after its last:
-the call was never fenced. Under more load LS-3's call was fenced
+the call was never fenced. So a single call's inbox also judges the
+lease at each poll or take: one that comes `CALLER_LEASE` or more after
+its caller's last finds the lease lapsed, and the call is fenced as of
+the lapse, before the poll is answered. A running call's invocation is
+then interrupted by a `check` asked for at once, and the router hears
+interruption. With it, LS-1 passed in a parallel run at a load of 73
+on 32 cores (2026-12-14). Under more load LS-3's call was fenced
 12,715 ms and LS-4's 14,606 ms after the last poll. That a caller is
 never fenced before its lease has lapsed (LS-2, LS-5) holds under any
 load. On the code before, which has no stall header, LS-1 and LS-3

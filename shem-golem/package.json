@@ -22,8 +22,10 @@
     "effect": "4.0.0"
   },
   "scripts": {
+    "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent --no-audit --no-fund'",
     "deploy": "node scripts/deploy.mjs",
     "test": "node scripts/golem-server.mjs -- bash test.sh",
+    "test:parallel": "node scripts/parallel.mjs",
     "properties": "node scripts/golem-server.mjs --deploy -- node scripts/properties-timers.mjs",
     "properties:delivery": "node scripts/golem-server.mjs --ordering -- node scripts/properties-delivery.mjs",
     "properties:restarts": "node scripts/golem-server.mjs --ordering -- node scripts/properties-restarts.mjs",

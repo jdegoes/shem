@@ -14,7 +14,8 @@
 // kv-store, sqlite3 cannot run, or a database that is still there cannot be read.
 // The agents are found without listing them through Golem: the local server keeps one oplog database per agent in
 // its data directory (kv-store/durable-oplog-<hash>.db), keyed by the agent's full id, `<component id>:<name>`. Only
-// this app's components (shemgolem:effect-main and shemgolem:effect-other) are looked at.
+// this app's components (shemgolem:effect-main and shemgolem:effect-other, or those SHEM_GOLEM_COMPONENTS names) are
+// looked at.
 // Every layer of an agent's oplog is read, as Golem's own scan of a component's agents reads them (golemcloud/golem
 // v1.6.4, MultiLayerOplogService::scan_for_component: the primary, then each archive below it): the primary's entries
 // (namespace `durable-worker-oplog`) and its presence marker (`durable-worker-oplog-present`), and each archive's
@@ -29,16 +30,16 @@
 // src/shem-golem.ts) is kept: it is made once and reused by every call, so it is not swept, only counted, and a sweep
 // that finds more of them than the pool holds fails. An earlier pool's inbox (`pool-1-<n>`, which the reaper's `pool`
 // deletes once it holds no call) is not kept: one the run made is swept as any other agent.
-// SHEM_GOLEM_DATA: the server's data directory (by default macOS's, ~/Library/Application Support/golem).
+// SHEM_GOLEM_DATA and SHEM_GOLEM_API_URL: the server's data directory and REST API (set by scripts/golem-server.mjs; it fails without them, never reading the main server's).
+import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 
 const [mode, file, ...expected] = process.argv.slice(2)
 if (!["snapshot", "sweep"].includes(mode) || file === undefined) { console.error("usage: run-agents.mjs snapshot|sweep <file>"); process.exit(2) }
-const data = process.env.SHEM_GOLEM_DATA ?? join(homedir(), "Library", "Application Support", "golem")
-const api = (process.env.SHEM_GOLEM_API_URL ?? "http://localhost:9881").replace(/\/+$/, "")
+const data = need("SHEM_GOLEM_DATA")
+const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const kv = join(data, "kv-store")
 
@@ -49,7 +50,9 @@ const componentId = (name) => {
     return JSON.parse(out.slice(out.indexOf("{"))).componentId
   } catch { return undefined }
 }
-const names = ["shemgolem:effect-main", "shemgolem:effect-other"]
+// (SHEM_GOLEM_COMPONENTS: another app's components, the router's first, as the ordering copy's for a property suite's
+// server in npm run test:parallel)
+const names = (process.env.SHEM_GOLEM_COMPONENTS ?? "shemgolem:effect-main,shemgolem:effect-other").split(",")
 const ids = new Map(names.map((n) => [n, componentId(n)]))
 try { execFileSync("sqlite3", ["-version"], { stdio: "ignore", timeout: 10_000 }) } catch (e) { fail(`sqlite3 cannot run (${e.message.split("\n")[0]}): the agents cannot be found`) }
 // (a snapshot on a server where this app is not deployed yet, as npm test's fresh one: it has none of this app's
@@ -75,7 +78,10 @@ function agents(ours = (id) => components.has(id.slice(0, id.indexOf(":")))) {
     // as immutable)
     // (an agent's entries, or its presence marker: `durable-worker-oplog` in the primary, `durable-worker-c<n>-oplog`
     // and `durable-worker-b<n>-oplog` in the archives, each with its `-present` twin)
-    const read = (how) => execFileSync("sqlite3", [`file:${join(kv, f)}?${how}`, "select distinct key from index_storage where namespace glob 'durable-worker-oplog' or namespace glob 'durable-worker-oplog-present' or namespace glob 'durable-worker-[cb][0-9]*-oplog' or namespace glob 'durable-worker-[cb][0-9]*-oplog-present'"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 })
+    // (`.timeout`: a database Golem is writing that moment is waited for, SQLite's busy timeout, up to 10 s; without it
+    // a read-only look failed at once with "database is locked", seen once in a parallel run's sweep, 2026-12-14, on a
+    // database whose table was not yet committed)
+    const read = (how) => execFileSync("sqlite3", ["-cmd", ".timeout 10000", `file:${join(kv, f)}?${how}`, "select distinct key from index_storage where namespace glob 'durable-worker-oplog' or namespace glob 'durable-worker-oplog-present' or namespace glob 'durable-worker-[cb][0-9]*-oplog' or namespace glob 'durable-worker-[cb][0-9]*-oplog-present'"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 })
     let out = ""
     try { out = read("mode=ro") } catch (e) {
       if (!existsSync(join(kv, f))) continue   // (deleted meanwhile)
@@ -103,7 +109,8 @@ if (mode === "snapshot") {
   process.exit(0)
 }
 if (!existsSync(file)) fail(`${file} does not exist: no snapshot of the agents before the run`)
-const pooled = (id) => /:Shem[A-Za-z]*(Inbox|Watcher)\("pool-2-\d+"\)$/.test(id)
+// (a slot's second watcher's slot ends in "+": src/shem-golem.ts's TAKEOVER)
+const pooled = (id) => /:Shem[A-Za-z]*Inbox\("pool-2-\d+"\)$/.test(id) || /:Shem[A-Za-z]*Watcher\("pool-2-\d+\+?"\)$/.test(id)
 const before = new Set([...JSON.parse(readFileSync(file, "utf8")), ...[...agents()].filter(pooled)])
 const del = async (id) => {
   const c = id.slice(0, id.indexOf(":")), name = id.slice(id.indexOf(":") + 1)
@@ -133,13 +140,14 @@ const left = [...agents()].filter((id) => !before.has(id))
 const pool = [...agents()].filter(pooled)
 const byType = new Map()
 for (const id of pool) { const t = id.replace(/\("pool.*$/, ""); byType.set(t, (byType.get(t) ?? 0) + 1) }
-const over = [...byType].filter(([, n]) => n > 16)
+// (16 of each inbox type, and two watchers a slot)
+const over = [...byType].filter(([t, n]) => n > (t.endsWith("Watcher") ? 32 : 16))
 if (over.length > 0) { console.log(`# more pool inboxes than the pool holds: ${over.map(([t, n]) => `${t.slice(t.indexOf(":") + 1)} ${n}`).join(", ")}`); process.exit(1) }
-// (the pool is made whole at each deploy, `pool` in src/shem-golem.ts: 16 inboxes and 16 watchers of the router's
+// (the pool is made whole at each deploy, `pool` in src/shem-golem.ts: 16 inboxes and 32 watchers of the router's
 // component. One this look does not find is either not there, or there and not seen, which would make every look of
 // this script doubtful: Golem is asked which, and either fails the sweep)
-const router = ids.get("shemgolem:effect-main")
-const absent = ["ShemInbox", "ShemWatcher"].flatMap((t) => Array.from({ length: 16 }, (_, i) => `${router}:${t}("pool-2-${i}")`)).filter((id) => !pool.includes(id))
+const router = ids.get(names[0])
+const absent = [["ShemInbox", ""], ["ShemWatcher", ""], ["ShemWatcher", "+"]].flatMap(([t, mark]) => Array.from({ length: 16 }, (_, i) => `${router}:${t}("pool-2-${i}${mark}")`)).filter((id) => !pool.includes(id))
 if (absent.length > 0) {
   const said = await Promise.all(absent.map(async (id) => {
     const name = id.slice(id.indexOf(":") + 1)
