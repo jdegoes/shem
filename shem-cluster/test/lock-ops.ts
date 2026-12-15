@@ -57,7 +57,10 @@
  *   transaction, is made only once a plain read finds a message, and the plain read (a `SELECT` outside a transaction)
  *   is lent the connection while the write pauses between its tries; it reads only what is committed, never running
  *   inside a transaction open on the connection, and the store still reads its own waiting writes (the read waited
- *   behind the write, as Effect Cluster's message read loop waited behind the writes queued on a busy file).
+ *   behind the write, as Effect Cluster's message read loop waited behind the writes queued on a busy file);
+ * - LO20 an acquire takes the fencing generation of each shard it takes in its own transaction, which commits anyway:
+ *   the first activation's take then answers with no write (it was a commit of its own, 290 ms holding the file's
+ *   write lock under load), the generation moved on after another runner's, and again after a release.
  *
  * The leases here: 6 s, at a 1 s interval. Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -668,6 +671,30 @@ await check("LO19 an empty message read answers while a write waits for another 
   assert.equal(seen.length, 4, `the control: ${seen.length} of 4 reads ran`)
   assert.deepEqual(seen.filter((x) => x !== "done:2"), [], `a plain read ran inside the open transaction (${seen.join(" ")})`)
   return `an empty message read in ${Math.round(took)} ms while the write waited ${Math.round(wrote)} ms; reads beside a transaction: ${seen.join(" ")}`
+}))
+
+await check("LO20 an acquire takes the fencing generation of each shard it takes, in its own transaction: an activation on one then takes it with no write, the generation moved on as an activation's take moves it", Effect.gen(function* () {
+  const file = join(dir, "lo20.db")
+  const { rs, fence } = yield* storage(file, R, yield* Effect.scope)
+  // (shard 1 last taken by another runner, generation 4; shard 2 never taken)
+  read(file, (db) => { db.exec("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)"); db.exec("insert or replace into shem_fence values ('default:1', 'other', 4)") })
+  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1), shard(2)])).map(String).sort(), ["default:1", "default:2"], "the control: the acquire took both shards")
+  // (another process holds the file: a take that wrote would wait for it)
+  const freed = yield* holder(file, 2000)
+  const t = performance.now()
+  const g1 = yield* fence.take("default:1", R, false)
+  const g2 = yield* fence.take("default:2", R, false)
+  const took = Math.round(performance.now() - t)
+  yield* freed
+  assert.ok(took < 300, `the first takes after the acquire took ${took} ms with the file held: each made a write`)
+  assert.deepEqual([g1, g2], [5, 1], `the takes answered generations ${g1} and ${g2}, not 5 (after the other runner's 4) and 1`)
+  assert.deepEqual(read(file, (db) => db.prepare("select shard, taker, gen from shem_fence order by shard").all().map((r) => `${r.shard}=${r.taker}:${r.gen}`)), ["default:1=localhost:1:5", "default:2=localhost:1:1"], "the file holds other generations")
+  // (released and taken back: the acquire moves the generation on, as a take after a release does)
+  yield* rs.release(R_ADDRESS, shard(1))
+  assert.deepEqual((yield* rs.acquire(R_ADDRESS, [shard(1)])).map(String), ["default:1"], "the control: shard 1 not taken back")
+  const g3 = yield* fence.take("default:1", R, false)
+  assert.equal(g3, 6, `after a release and a new acquire the take answered generation ${g3}, not 6`)
+  return `generations ${g1}, ${g2} in ${took} ms with the file held; ${g3} after a release`
 }))
 
 process.exit(failed ? 1 : 0)

@@ -132,7 +132,11 @@ delivers it to the runner that holds the actor's shard.
   caller heard as its answer (ticket 27 under load). Nothing that
   depends on a write leaves before it is made (an output gate, as on
   memory and SQLite): an entity's replies and sends wait for its writes,
-  and every send waits for the writes made before it. A write of an
+  and every send waits for the writes made before it. Writes that waited
+  together are made in one transaction, one commit for them all, a
+  refused one refused alone: each commit's fsync held the file's write
+  lock 200 to 600 ms on a loaded disk, and two in three of the store's
+  writes came one after another from its queue. A write of an
   actor or call waits no longer than its runner's lease of the shard:
   once that lapses here it could no longer land safely, so it is
   refused (`Fenced`) and the entity stops; a write of no shard waits
@@ -250,7 +254,10 @@ delivers it to the runner that holds the actor's shard.
   runner may have taken it meanwhile); the next take then makes the
   transaction again. Each take was a write, made in Effect Cluster's
   message read loop as it built the entity, and on a busy file the loop
-  polled once in 5 to 15 s. A stale
+  polled once in 5 to 15 s. An acquire takes the generation of each
+  shard it takes in its own transaction, which commits anyway, so the
+  first activation there writes nothing either (each take was a commit
+  of its own, 290 ms holding the file's write lock under load). A stale
   runner's write is refused and throws `Fenced`, which ends its turn
   before it sends anything (a turn's sends go once its snapshot is
   saved) and has Effect Cluster restart the entity, dropping its
@@ -393,29 +400,41 @@ off: every answer one run's elements, each once, in order, and a
 result only that run's. Liveness (a first element, every call's end,
 the shards shared, runs settled) is gated by bounds derived from the
 run's own storage (`test/gates.ts`). A child process makes one write
-transaction on the test's file every 200 ms, at `synchronous = FULL`
-as the runners do; its latency is the wait for the write lock plus
-the commit's fsync. Each gate is
+transaction on the test's file at random times 100 to 300 ms apart, at
+`synchronous = FULL` as the runners do. It asks for the write lock
+first with no busy timeout, so the fraction of probes that find it
+held is the lock's occupancy ρ; its hold, from taking the lock to the
+commit's end, is the lock's service time, h on average, and
+`C = 1 / h` the file's capacity in commits a second. A commit's
+expected wait is `E = max(h / (1 − ρ), M)`, one server's queue wait at
+occupancy ρ, or M, the mean wait measured, if longer. Each gate is
 
 ```text
-gate = base + k × min(W, W_MAX)
+gate = base + k × min(max(E, in flight), W_MAX)
 ```
 
 where `base` is the bound on a free machine (10 s to every call's
 first element, 55 s to a call's end: its run, the 15 s lease and a run
 again take about 25 s; 90 s to the shards shared; 30 s to settle),
-`W` is the worst probe latency so far in the run (one in flight counts
-for its time so far), and `k` is how many commits the step waits on
-one after another: 5 to a first element, 14 to a call's end through a
-runner's death, 6 to the shards shared, 4 to settle, 24 for the whole
-run. On a free machine W is a few milliseconds. `W_MAX` is the
-slowest storage accepted, the 15 s lease (a commit slower than that
-loses a runner's shards whatever the code does), so each gate has a
-ceiling, `base + k × W_MAX`, past which it fails as a hang: a storage
-or probe that stops altogether does not stretch the gates for ever.
-`test/gates-hang.ts` freezes the file (another process keeps its write
-lock) and checks that a gated step and a gated wait both fail at their
-16 s ceiling; with no cap they never did. The checks start their calls once
+a probe in flight counts for its time so far, and `k` is how many
+commits the step waits on one after another: 5 to a first element, 14
+to a call's end through a runner's death, 6 to the shards shared, 4 to
+settle, 24 for the whole run. On a free machine E is a few
+milliseconds. `W_MAX` is the slowest storage accepted, the 15 s lease
+(decision 430: a commit slower than that loses a runner's shards
+whatever the code does), so each gate has a ceiling,
+`base + k × W_MAX`. A step that misses its gate is a liveness failure,
+printed with ρ, h, C and E. Once E reaches the lease the storage is
+saturated: more is asked of the file than it can commit, and the run
+fails its liveness saying "storage saturated", even if every step met
+its gate. Before (decision 445), the per-commit bound was the worst
+probe latency seen: SQLite's busy handler is not fair, and on a file
+whose lock was held 98% of the time one probe waited 85 s, so every
+gate stood at its ceiling and the run read as a hang
+(`test/gates-derive.ts` GD1 to GD3). `test/gates-hang.ts` freezes the
+file (another process keeps its write lock) and checks that a gated
+step and a gated wait both fail at their 16 s ceiling; with no cap
+they never did. The checks start their calls once
 every shard is held by its assigned runner, read from the file's lock
 rows (`test/shards.ts`), not after a fixed wait: under
 load the child runners had not started within 6 s, and every call ran
@@ -482,7 +501,10 @@ table state (processed or not, last read never, long ago or just now,
 on a shard asked for or not, each kind of reply, delivered at no time,
 before, at or after now; one, two and three messages, some sharing a
 request): it finds a message exactly when Effect Cluster's read does
-(PR1), and the storage made with it answers the same (PR2).
+(PR1), and the storage made with it answers the same (PR2). After an
+acquire, the first take of each shard it took answers with the file
+held, the generation moved on after another runner's and again after a
+release (LO20).
 `test/release-flood.ts` has a runner holding all 300 shards hand half
 to a joining runner while each of its releases costs 1.5 s more: held
 as assigned in about 5 s, below the 12 s bound, its releases in 2 or 3
@@ -497,7 +519,10 @@ its runner's lease, behind a write of no shard, fails `Fenced` within
 the lease and lands nothing (SB-4); a call to a runner answers its
 real result once the lock is let go (SB-3); and the message storage's
 collector never waits for the lock, its sweeps failing at once and made
-again, and collects once the lock is let go (SB-5).
+again, and collects once the lock is let go (SB-5). Twenty-four writes
+that waited together behind it are made in one commit once it is let
+go, counted from the file's write-ahead log, in order, a fenced one
+refused alone (SB-6; each was its own commit, 23 of them).
 
 `npm run e2e` (`test/e2e.mjs`) starts three runners of the sample
 application on one SQLite file in a temporary directory, drives them over

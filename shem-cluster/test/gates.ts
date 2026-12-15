@@ -7,20 +7,37 @@
  * checked all the same, and printed as a result of their own. A missed gate never hides a wrong answer.
  *
  * Liveness (a call has its first element, a call ends, the runners share the shards) is gated by a bound derived from
- * a probe of the run's storage: a child process that, every 200 ms, makes one write transaction on the test's SQLite
- * file (`begin immediate`, one row, `commit`, at `synchronous = FULL` as the runners' connections are): its latency is
- * the wait for the file's write lock, behind every runner's writes, plus the commit's fsync. The gate for a step is
+ * a probe of the run's storage: a child process that, at random times 100 to 300 ms apart, makes one write transaction
+ * on the test's SQLite file (`begin immediate`, one row, `commit`, at `synchronous = FULL` as the runners' connections
+ * are), asking for the lock as the provider's writes do: with no busy timeout, again after a pause of 2 ms doubling to
+ * 50. Each probe records:
  *
- *     gate = base + k × min(W, W_MAX)
+ * - whether the file's write lock was held when it asked (its first `begin immediate`, with no busy timeout, met
+ *   SQLITE_BUSY): the fraction held over the run is the lock's occupancy `ρ` (probes at random times see the time
+ *   average);
+ * - its hold, from taking the lock to its commit's end: the lock's service time for one commit; their mean is `h`, and
+ *   `C = 1 / h` the file's capacity in commits a second;
+ * - its latency, from asking to its commit's end: their mean is `M`, the wait a commit met.
  *
- * - `base`: the bound on a free machine, where W is a few milliseconds (the fixed bound each gate had before);
- * - `W`: the worst probe latency seen so far in this run (a probe still in flight counts for as long as it has taken);
- * - `k`: how many commits the step waits on one after another, each of which can take as long as the probe's worst
- *   (each gate's `k` is counted where it is defined, below);
- * - `W_MAX`: the slowest storage accepted, the lease (15 s): a commit slower than that loses a runner's shards
- *   whatever the code does. So each gate has a ceiling, `base + k × W_MAX`, past which it fails as a hang however
- *   slow the storage: a storage, or a probe, that stops altogether does not widen the gates without end
- *   (`test/gates-hang.ts`).
+ * A commit's expected wait is `E = max(h / (1 − ρ), M)`: the wait of one server's queue at occupancy ρ, with service
+ * time h, or the wait measured if longer (the runners' commits hold the lock longer than the probe's one row: in ticket
+ * 27 under load 200 to 600 ms against its 70). The gate for a step is
+ *
+ *     gate = base + k × min(L, W_MAX),   L = max(E, the probe in flight's time so far)
+ *
+ * - `base`: the bound on a free machine, where L is a few milliseconds (the fixed bound each gate had before);
+ * - `k`: how many commits the step waits on one after another (each gate's `k` is counted where it is defined, below);
+ * - `W_MAX`: the slowest storage accepted, the lease (15 s, decision 430): a commit slower than that loses a runner's
+ *   shards whatever the code does. So each gate has a ceiling, `base + k × W_MAX`. A probe still in flight counts for
+ *   as long as it has taken, so a storage, or a probe, that stops altogether reaches the ceiling and fails there as a
+ *   hang (`test/gates-hang.ts`).
+ *
+ * A step that misses its gate is a liveness failure, said with ρ and C. Once E reaches the lease the storage is
+ * saturated: more is asked of the file than it commits, a runner's lease cannot be kept, and a gate missed then fails
+ * saying so ("storage saturated", with ρ, h, C and E); a run that ends saturated fails its liveness so, though every
+ * step met its gate. Before, the per-commit bound was the worst probe latency seen:
+ * SQLite's busy handler is not fair, and on a file whose lock was held 98% of the time it left one probe waiting 85 s,
+ * so every gate stood at its ceiling and the run read as a hang (ticket 27 under load; `test/gates-derive.ts`).
  *
  * A gate is read when it is checked, so a storage slowing mid-run widens the gates still to come, up to its ceiling.
  */
@@ -46,24 +63,64 @@ export const K_ALL = K_SHARE + K_CALL + K_SETTLE
 /** The slowest storage accepted (one commit): the lease, `shardingDefaults`' 15 s. */
 export const W_MAX = 15_000
 
-/** The probe of `sqlite`'s write latency, from now until this process exits. */
+/** One probe: its latency (asking to its commit's end), its hold (taking the lock to its commit's end), and whether the
+ *  lock was held when it asked (1) or not (0). */
+export interface Sample { readonly latency: number; readonly hold: number; readonly busy: number }
+/** What the probes so far say of the file's write lock (see above), a probe in flight `inFlight` ms so far. */
+export const derive = (samples: ReadonlyArray<Sample>, inFlight: number) => {
+  const n = samples.length
+  const rho = n === 0 ? 0 : samples.reduce((a, s) => a + s.busy, 0) / n
+  const h = n === 0 ? 0 : samples.reduce((a, s) => a + s.hold, 0) / n
+  const m = n === 0 ? 0 : samples.reduce((a, s) => a + s.latency, 0) / n
+  const queued = rho >= 1 ? Infinity : h / (1 - rho)
+  const expected = Math.max(queued, m)
+  const saturated = n > 0 && expected >= W_MAX
+  const l = Math.max(expected, inFlight)
+  const fmt = (ms: number) => Number.isFinite(ms) ? `${Math.round(ms)} ms` : "unbounded"
+  const state = `ρ ${rho.toFixed(2)}, h ${h.toFixed(1)} ms, C ${h > 0 ? (1000 / h).toFixed(1) : "unbounded"} commits/s, E ${fmt(expected)} a commit`
+  return {
+    rho, h, expected, saturated, l, state,
+    /** Why a gate missed now was missed: the storage hung, or saturated, or neither (a liveness failure). */
+    why: inFlight >= W_MAX ? `the storage hung: a probe in flight ${Math.round(inFlight)} ms (${state})`
+      : saturated ? `storage saturated: ${state}, at least the lease (${W_MAX} ms)` : `liveness: missed at ${state}`
+  }
+}
+
+/** The probe of `sqlite`'s write lock, from now until this process exits. */
 export const probe = (sqlite: string) => {
   let worst = 0
   let since: number | undefined
   const samples: Array<number> = []
+  const probes: Array<Sample> = []
   const child = spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite")
     const db = new DatabaseSync(${JSON.stringify(sqlite)})
-    db.exec("pragma busy_timeout = 600000")
-    for (;;) { try { db.exec("pragma journal_mode = wal"); break } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10) } }
+    // (the lock asked for with no busy timeout, and asked again after a pause of 2 ms doubling to 50, as the provider's
+    // writes ask: in SQLite's busy handler, whose sleeps grow to 100 ms, the probe lost the lock to every runner's quicker
+    // tries and waited up to 93 s, 2 to 12 commits in a 100 s run, ticket 27 under load)
+    db.exec("pragma busy_timeout = 0")
+    const isBusy = (e) => /locked|busy/i.test(String(e))
+    const retried = (sql) => { for (let pause = 2;; pause = Math.min(pause * 2, 50)) { try { db.exec(sql); return } catch (e) { if (!isBusy(e)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause) } } }
+    retried("pragma journal_mode = wal")
     db.exec("pragma synchronous = full")
-    db.exec("create table if not exists t_probe (k integer primary key, at real not null)")
+    retried("create table if not exists t_probe (k integer primary key, at real not null)")
+    const put = db.prepare("insert or replace into t_probe (k, at) values (1, ?)")
     const once = () => {
       process.stdout.write("s\\n")
       const t = performance.now()
-      db.exec("begin immediate"); db.prepare("insert or replace into t_probe (k, at) values (1, ?)").run(Date.now()); db.exec("commit")
-      process.stdout.write("e " + (performance.now() - t) + "\\n")
-      setTimeout(once, 200)
+      let busy = 0, pause = 2
+      const attempt = () => {
+        try { db.exec("begin immediate") } catch (e) {
+          if (!isBusy(e)) throw e
+          busy = 1; setTimeout(attempt, pause); pause = Math.min(pause * 2, 50); return
+        }
+        const took = performance.now()
+        put.run(Date.now()); db.exec("commit")
+        const end = performance.now()
+        process.stdout.write("e " + (end - t) + " " + (end - took) + " " + busy + "\\n")
+        setTimeout(once, 100 + Math.random() * 200)
+      }
+      attempt()
     }
     once()`], { stdio: ["ignore", "pipe", "inherit"] })
   child.unref()
@@ -76,22 +133,33 @@ export const probe = (sqlite: string) => {
     buffered = lines.pop()!
     for (const l of lines) {
       if (l === "s") since = performance.now()
-      else if (l.startsWith("e ")) { const ms = Number(l.slice(2)); samples.push(ms); worst = Math.max(worst, ms); since = undefined }
+      else if (l.startsWith("e ")) {
+        const [ms, hold, busy] = l.slice(2).split(" ").map(Number) as [number, number, number]
+        samples.push(ms); worst = Math.max(worst, ms); since = undefined
+        probes.push({ latency: ms, hold, busy })
+      }
     }
   })
-  /** The worst latency so far, a probe in flight counting for how long it has taken. */
-  const w = () => Math.max(worst, since === undefined ? 0 : performance.now() - since)
+  const inFlight = () => since === undefined ? 0 : performance.now() - since
+  const now = () => derive(probes, inFlight())
   return {
-    worst: w,
-    /** Whether the storage is slower than any accepted (W at `W_MAX`): a gate missed now is a hang. */
-    hung: () => w() >= W_MAX,
-    /** `base + k × min(W, W_MAX)`, in ms. */
-    gate: (base: number, k: number) => base + k * Math.min(w(), W_MAX),
-    /** The probe's account: its commits, their median and worst. */
+    /** The per-commit bound so far, `L` (ms). */
+    worst: () => now().l,
+    /** What the probes say of the lock so far (ρ, h, C, E), and why a gate missed now was missed. */
+    state: () => now().state,
+    why: () => now().why,
+    saturated: () => now().saturated,
+    rho: () => now().rho,
+    expected: () => now().expected,
+    /** Whether the storage stopped (the probe in flight at `W_MAX`): a gate missed now is a hang. */
+    hung: () => inFlight() >= W_MAX,
+    /** `base + k × min(L, W_MAX)`, in ms. */
+    gate: (base: number, k: number) => base + k * Math.min(now().l, W_MAX),
+    /** The probe's account: its commits, their median and worst latency, and the lock's occupancy and capacity. */
     summary: () => {
       const s = [...samples].sort((a, b) => a - b)
       const median = s.length === 0 ? 0 : s[Math.floor(s.length / 2)]!
-      return `storage probe: ${s.length} commits, median ${Math.round(median)} ms, worst ${Math.round(w())} ms${w() >= W_MAX ? ` (at least W_MAX, ${W_MAX} ms: hung)` : ""}`
+      return `storage probe: ${s.length} commits, median ${Math.round(median)} ms, worst ${Math.round(Math.max(worst, inFlight()))} ms; ${now().state}${now().saturated ? " (saturated)" : ""}`
     }
   }
 }
@@ -131,9 +199,12 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   console.log(`# ${gauge.summary()}`)
   if (safety.length === 0) console.log(`ok - ${name}: safety (${kept})`)
   else console.log(`not ok - ${name}: safety\n  ${safety.join("\n  ")}`)
-  if (Exit.isSuccess(exit)) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms`)
-  else console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms${gauge.hung() ? ", at their ceiling: the storage hung" : ""})\n  ${String(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
-  return safety.length > 0 || !Exit.isSuccess(exit)
+  // (a run on a saturated storage fails its liveness, though every step met its gate: the lease cannot be kept)
+  const live = Exit.isSuccess(exit) && !gauge.saturated()
+  if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${gauge.why()})`)
+  else if (live) console.log(`ok - ${name}: liveness, within gates of base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms (${gauge.state()})`)
+  else if (!Exit.isSuccess(exit)) console.log(`not ok - ${name}: liveness or a control (gates: base + k × ${Math.round(Math.min(gauge.worst(), W_MAX))} ms; ${gauge.why()})\n  ${String(exit.cause).split("\n").slice(0, 40).join("\n  ")}`)
+  return safety.length > 0 || !live
 }
 
 /** How a call ended, as the tests record it: `result <value>`, `interrupted`, `gated ...` (cut off at its gate:

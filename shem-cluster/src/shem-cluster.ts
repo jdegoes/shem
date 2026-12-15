@@ -1879,9 +1879,11 @@ const enqueue = (f: OpenFile, w: StoreWrite): void => {
 /**
  * Make the waiting writes, in order, until none is left or the file is busy (then tried again after a pause). A write's
  * `done` may resume code that writes again, in it: that write, the queue's head once the one done is off it, is made at
- * once (a nested pump), so a write to a free file still completes synchronously after the file was busy.
+ * once (a nested pump), so a write to a free file still completes synchronously after the file was busy. Several
+ * waiting, outside the SQL client's transaction, are made in one transaction (`batch`): one commit, the costly part.
  */
 const pump = (f: OpenFile): void => {
+  if (f.writes.length > 1 && f.retry === undefined && !f.db.isTransaction && !batch(f)) return
   // (and stopped if a nested pump found the file busy: the retry it set goes on)
   while (f.writes.length > 0 && f.retry === undefined) {
     const w = f.writes[0]!
@@ -1907,6 +1909,50 @@ const pump = (f: OpenFile): void => {
     if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry)
     try { w.done?.(ok, error) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) }
   }
+}
+/**
+ * Make every write waiting, in order, in one transaction, its own `BEGIN IMMEDIATE` to `COMMIT`, then tell each its
+ * outcome: one commit for them all. Each was its own commit, and on a loaded disk a commit's fsync held the file's write
+ * lock 200 to 600 ms: in ticket 27 under load the file's lock was held 98% of the time, the store's writes a fifth of
+ * it, two in three of them made one after another from one queue (`test/store-busy.ts` SB-6). A write refused
+ * (`Fenced`) is refused alone, its statement having changed nothing; on any other failure the transaction is rolled
+ * back and the writes are made one at a time, as before. Answers false if the file was busy (a retry is set).
+ */
+const batch = (f: OpenFile): boolean => {
+  const db = f.db
+  // (a file closed meanwhile, or any failure but a busy file: the writes made one at a time, each told its failure)
+  try { db.exec("pragma busy_timeout = 0") } catch { return true }
+  try {
+    try { db.exec("begin immediate") } catch (e) {
+      if (!isBusy(e)) return true
+      f.retry = setTimeout(() => { f.retry = undefined; pump(f) }, f.pause)
+      f.pause = Math.min(f.pause * 2, 50)
+      sweep(f)
+      return false
+    }
+    const made = f.writes.slice()
+    const outcomes: Array<unknown> = []
+    try {
+      for (const w of made) {
+        try { w.make(); outcomes.push(undefined) } catch (e) {
+          if (!(e instanceof Fenced)) throw e
+          outcomes.push(e)
+        }
+      }
+      db.exec("commit")
+    } catch {
+      // (made one at a time instead, each with its own outcome)
+      try { if (db.isTransaction) db.exec("rollback") } catch { /* (closed: made one at a time, each failing) */ }
+      return true
+    }
+    f.pause = 2
+    f.writes.splice(0, made.length)
+    for (const w of made) if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry)
+    made.forEach((w, i) => {
+      try { w.done?.(outcomes[i] === undefined, outcomes[i]) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) }
+    })
+    return true
+  } finally { try { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) } catch { /* (closed) */ } }
 }
 /** Refuse every waiting write that can no longer be made (`lapsed`), keeping the overlay to the writes left. */
 const sweep = (f: OpenFile): void => {
@@ -2257,6 +2303,9 @@ interface Leases {
    *  since this runner last took one of their tokens. The next activation on one takes the next generation (a write),
    *  even if this runner took the last; until then its activations take the generation it took, from its cache. */
   readonly dead: Set<string>
+  /** The generation this runner took of each shard (by an acquire, or an activation's take): what an activation takes,
+   *  with no write, while the shard is held here and its generation not dead. */
+  readonly tokens: Map<string, number>
 }
 /** Each runner's leases in this process (by its address, `host:port`), kept by `leased`. */
 const runnerLeases = new Map<string, Leases>()
@@ -2346,7 +2395,7 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
     const inner = yield* RunnerStorage.RunnerStorage
     const sql = yield* SqlClient.SqlClient
     const scope = yield* Effect.scope
-    const leases: Leases = { lease, confirmed: new Map(), dead: new Set() }
+    const leases: Leases = { lease, confirmed: new Map(), dead: new Set(), tokens: new Map() }
     runnerLeases.set(runner, leases)
     yield* Effect.addFinalizer(() => Effect.sync(() => { if (runnerLeases.get(runner) === leases) runnerLeases.delete(runner) }))
     // (what a refresh or acquire asked at `start` found of the shards it asked about: a later finding, by when it was
@@ -2437,23 +2486,44 @@ const leased = (runner: string, lease: number, interval: number): Layer.Layer<Ru
       traced(runner, `acquire began ${Math.round(performance.now() - start)}ms`, asked)
       // (as SqlRunnerStorage takes locks on SQLite: each asked shard whose lock is this runner's, free, or expired)
       let began = start
+      let generations = new Map<string, number>()
       return sql.withTransaction(Effect.suspend(() => {
         began = performance.now()
+        generations = new Map()
         const taking = asked.filter((s) => !releasedSince(s))
         if (taking.length === 0) return Effect.succeed([] as ReadonlyArray<{ readonly shard_id: string }>)
         const values = taking.map((s) => `(${quoted([s])}, ${quoted([runner])}, CURRENT_TIMESTAMP)`).join(",")
-        return Effect.andThen(
-          sql.unsafe(`with source(shard_id, address, acquired_at) as (values ${values}) insert into cluster_locks (shard_id, address, acquired_at) select source.shard_id, source.address, source.acquired_at from source where not exists (select 1 from cluster_locks where shard_id = source.shard_id and address != ? and (strftime('%s', CURRENT_TIMESTAMP) - strftime('%s', acquired_at)) <= ${seconds}) on conflict(shard_id) do update set address = ?, acquired_at = CURRENT_TIMESTAMP`, [runner, runner]),
-          sql.unsafe<{ readonly shard_id: string }>(`select shard_id from cluster_locks where address = ? and acquired_at >= datetime(CURRENT_TIMESTAMP, '-${seconds} seconds') and shard_id in (${quoted(taking)})`, [runner]))
+        return Effect.gen(function* () {
+          yield* sql.unsafe(`with source(shard_id, address, acquired_at) as (values ${values}) insert into cluster_locks (shard_id, address, acquired_at) select source.shard_id, source.address, source.acquired_at from source where not exists (select 1 from cluster_locks where shard_id = source.shard_id and address != ? and (strftime('%s', CURRENT_TIMESTAMP) - strftime('%s', acquired_at)) <= ${seconds}) on conflict(shard_id) do update set address = ?, acquired_at = CURRENT_TIMESTAMP`, [runner, runner])
+          const rows = yield* sql.unsafe<{ readonly shard_id: string }>(`select shard_id from cluster_locks where address = ? and acquired_at >= datetime(CURRENT_TIMESTAMP, '-${seconds} seconds') and shard_id in (${quoted(taking)})`, [runner])
+          if (rows.length === 0) return rows
+          // (the fencing take of each shard taken, in this transaction, which commits anyway: its generation moves on
+          // if another runner took it last, or this runner's is dead here, as an activation's take moves it; a take
+          // was a commit of its own, on a loaded disk 290 ms holding the file's write lock, ticket 27 under load)
+          const took = rows.map((r) => r.shard_id)
+          const dead = took.filter((s) => { const before = leases.confirmed.get(s); return leases.dead.has(s) || (before !== undefined && began >= before + lease - LEASE_MARGIN) })
+          yield* sql.unsafe("create table if not exists shem_fence (shard text primary key, taker text not null, gen integer not null)")
+          yield* sql.unsafe(`update shem_fence set gen = gen + 1, taker = ? where shard in (${quoted(took)}) and (taker != ?${dead.length > 0 ? ` or shard in (${quoted(dead)})` : ""})`, [runner, runner])
+          yield* sql.unsafe(`insert or ignore into shem_fence (shard, taker, gen) values ${took.map((s) => `(${quoted([s])}, ${quoted([runner])}, 1)`).join(",")}`)
+          const gens = yield* sql.unsafe<{ readonly shard: string; readonly gen: number | bigint }>(`select shard, gen from shem_fence where shard in (${quoted(took)})`)
+          generations = new Map(gens.map((g) => [g.shard, Number(g.gen)]))
+          return rows
+        })
       })).pipe(tracedEnd(runner, "acquire", asked, start, (rows) => rows.map((r) => r.shard_id)), Effect.flatMap((rows) => {
         const took = rows.map((r) => r.shard_id)
         found(start, began, asked, took)
         // (taken, but released while the transaction ran: released again, in a batch made after this acquire; not one a
         // later acquire asked for since, which takes it anyway)
         const again = took.filter((s) => releasedSince(s) && (askedAt.get(s) ?? start) <= start)
-        return Effect.as(again.length === 0 ? Effect.void : Effect.asVoid(releaseLater(again)),
-          // (what it took and still holds: not a shard released since it was asked, found no longer this runner's)
-          took.filter((s) => leases.confirmed.get(s) === began))
+        // (what it took and still holds: not a shard released since it was asked, found no longer this runner's)
+        const kept = took.filter((s) => leases.confirmed.get(s) === began)
+        // (each kept with the generation taken: its activations take it from here, with no write)
+        for (const s of kept) {
+          const g = generations.get(s)
+          if (g === undefined || again.includes(s)) continue
+          leases.dead.delete(s); leases.tokens.set(s, g)
+        }
+        return Effect.as(again.length === 0 ? Effect.void : Effect.asVoid(releaseLater(again)), kept)
       }))
     })
     // (a refresh as `SqlRunnerStorage` makes one on SQLite, the runner's heartbeat and then its locks, but with no
@@ -2616,11 +2686,12 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
       if (client === undefined) return Effect.succeed(undefined)
       const key = `${runner}\u0000${shard}`
       const dead = takeDead(runner, shard) || force
-      if (!dead && runnerLeases.has(runner) && stillHeld(runner, shard)) {
-        const token = tokens.get(key)
+      const leases = runnerLeases.get(runner)
+      if (!dead && leases !== undefined && stillHeld(runner, shard)) {
+        const token = leases.tokens.get(shard) ?? tokens.get(key)
         if (token !== undefined) return Effect.succeed(token)
       }
-      tokens.delete(key)
+      tokens.delete(key); leases?.tokens.delete(shard)
       return Effect.orDie(client.withTransaction(Effect.gen(function* () {
         const locks = yield* client.unsafe("select 1 from sqlite_master where type = 'table' and name = 'cluster_locks'")
         if (locks.length === 0) return undefined

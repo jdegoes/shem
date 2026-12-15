@@ -15,11 +15,15 @@
  * - SB-3: a call to an actor on a runner, made while the lock is held, answers its real result once the lock is let go
  *   (never a defect), with the event loop ticking meanwhile;
  * - SB-5: the message storage's collector, sweeping while the lock is held, never waits for it (its sweeps fail at once
- *   and are made again), the event loop ticking meanwhile; once the lock is let go it collects.
+ *   and are made again), the event loop ticking meanwhile; once the lock is let go it collects;
+ * - SB-6: writes that waited together behind the lock are made in one commit once it is let go (counted from the file's
+ *   write-ahead log), in order, a fenced one refused alone: each was its own commit, and on a loaded disk each commit
+ *   held the file's write lock 200 to 600 ms.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -203,11 +207,51 @@ const sb5 = check("SB-5 the message storage's collector never waits for another 
   assert.equal(n, 1, "the collector did not collect once the lock was let go")
 })))
 
+/** The commits in `file`'s write-ahead log (its valid frames that end a transaction: SQLite's WAL format). */
+const commits = (file: string) => {
+  let wal: Buffer
+  try { wal = readFileSync(`${file}-wal`) } catch { return 0 }
+  if (wal.length < 32) return 0
+  const page = wal.readUInt32BE(8), salt1 = wal.readUInt32BE(16), salt2 = wal.readUInt32BE(20)
+  let n = 0
+  for (let at = 32; at + 24 + page <= wal.length; at += 24 + page) {
+    if (wal.readUInt32BE(at + 8) !== salt1 || wal.readUInt32BE(at + 12) !== salt2) break
+    if (wal.readUInt32BE(at + 4) !== 0) n++
+  }
+  return n
+}
+const sb6 = check("SB-6 store writes that waited together behind another process's lock are made in one commit once it is let go, in order, a fenced write refused alone", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sb6.db")
+  const store = yield* storeOn(file)
+  const fencing = (store as unknown as { readonly [k: symbol]: { readonly store: (entity: string, shard: string, token: number, runner: string) => ShemProvider.Store["Service"] } })[Symbol.for("shem/cluster/fence")]!
+  { const db = new DatabaseSync(file); db.exec("insert into shem_fence (shard, taker, gen) values ('s1', 'r', 2)"); db.close() }
+  yield* store.save("sb6/gone", "x")
+  const released = yield* holder(file, 1000)
+  const before = commits(file)
+  // (twenty writes, one key written twice, a remove, and a fenced write under a generation moved on: refused)
+  const writes = [
+    ...Array.from({ length: 20 }, (_, i) => store.save(`sb6/${i}`, String(i))),
+    store.save("sb6/0", "again"), store.remove!("sb6/gone"),
+    fencing.store("sb6/e", "s1", 1, "sb6:0").save("sb6/fenced", "no"),
+    store.save("sb6/last", "after")
+  ].map((w) => Effect.runFork(w))
+  assert.ok(writes.every((f) => f.pollUnsafe() === undefined), "the control: a write behind another process's lock completed at once")
+  const exits = yield* Fiber.awaitAll(writes)
+  yield* released
+  const made = commits(file) - before
+  const refusedAlone = exits.slice(0, 22).every(Exit.isSuccess) && Exit.isFailure(exits[22]!) && Cause.squash(exits[22]!.cause) instanceof ShemCluster.Fenced && Exit.isSuccess(exits[23]!)
+  assert.ok(refusedAlone, `outcomes: ${exits.map((e) => Exit.isSuccess(e) ? "ok" : String(Cause.squash(e.cause))).join(", ")}`)
+  assert.deepEqual([seen(file, "sb6/0"), seen(file, "sb6/19"), seen(file, "sb6/gone"), seen(file, "sb6/fenced"), seen(file, "sb6/last")], ["again", "19", undefined, undefined, "after"])
+  // (the other process's transaction writes nothing: no frame of its own)
+  assert.equal(made, 1, `24 writes that waited together were made in ${made} commit(s), not one`)
+})))
+
 await Effect.runPromise(Effect.gen(function* () {
   yield* sb1
   yield* sb2
   yield* sb4
   yield* sb3
   yield* sb5
+  yield* sb6
 }))
 if (failed) process.exit(1)

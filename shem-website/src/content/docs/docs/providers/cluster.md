@@ -89,7 +89,9 @@ Shem's store is a compare-and-set on that generation. The runner keeps
 the generation it took while it holds the shard, so later activations
 there take it with no write; once its lease lapses, the shard is
 released, or the shard is confirmed again only after a lapse, the next
-take makes the transaction again:
+take makes the transaction again. An acquire takes the generation of
+each shard it takes in its own transaction, so the first activation on
+one writes nothing either:
 
 ```ts
 // a runner c stalls 20 s in a turn of a ledger; runner p takes the
@@ -249,7 +251,9 @@ is among `actors`, since every runner hosts every actor type.
   write waits for another process's lock without blocking the event
   loop (tried with no busy timeout, again after a pause of 2 ms doubling
   to 50 ms), the store's writes in order behind it, and nothing that
-  depends on it leaves the runner before it is made. A write of an actor
+  depends on it leaves the runner before it is made. Writes that waited
+  together are made in one transaction, one commit for them all (a
+  refused one refused alone). A write of an actor
   or call waits no longer than its runner's lease of the shard: once that
   lapses it is refused (`Fenced`) and the entity stops there. The
   collector of old messages never waits for the lock: a sweep that meets
