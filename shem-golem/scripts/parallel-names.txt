@@ -127,6 +127,8 @@
 1	receives
 1	respelled-key
 1	rest-call-bounded
+1	restart-dropped-as-idle
+1	restart-run-again
 1	router-actor-trigger-at
 1	router-actor-trigger-at-provider
 1	router-actor-trigger-at-routes

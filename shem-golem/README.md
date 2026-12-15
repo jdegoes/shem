@@ -1340,7 +1340,19 @@ A case whose interrupt never landed, Golem having dropped every attempt
 as idle, is run again as a new case of the same shape, at most three
 runs in all, each said; one that never landed for another reason, or on
 its third run, fails. At load 27, a callee's two short turns were both
-dropped so (2026-12-15). Before, a "crash" case used Golem's simulated
+dropped so (2026-12-15). Golem logs the drop ("Attempted interrupting
+worker which is idle") in its executor's `gRPC interrupt_worker` span,
+which names the agent (`Worker::interrupt`, `interrupt_decision`),
+before the executor answers. The harness judges an attempt only once the
+log holds the worker service's account of that answer ("Call to executor
+succeeded", op `interrupt_worker`, for the agent), so "no record" means
+none; it reads again every 100 ms for at most 10 s, and otherwise says
+the attempt was not judged. A forced case checks both before the passes:
+an agent made and idle is restarted by the harness, told it is running,
+and each attempt must be said dropped as idle from the log
+(`restart-dropped-as-idle`); a case so restarted runs again and passes
+once one lands, and one whose attempts were not so dropped fails at once
+(`restart-run-again`). Before, a "crash" case used Golem's simulated
 crash and took a rise in the server-wide restart count as proof that it
 landed, which another agent's restart could give: a simulated crash
 leaves nothing on the agent it lands on, its oplog and metadata the same

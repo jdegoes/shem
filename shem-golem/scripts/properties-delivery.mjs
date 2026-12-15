@@ -157,14 +157,14 @@ const interruptedSince = async (agent, since) => {
 /** Crash or interrupt-and-resume one agent in one of its turns (see the top): it is watched (every 20 ms) until it
  *  runs an invocation, then the restart is made and its landing checked, again at a later turn if it did not land,
  *  until `done()`. What was done; `landed` (when, this clock) once one landed. */
-const restart = async (how, receiver, sender, done) => {
+const restart = async (how, receiver, sender, done, seen = statusOf) => {
   if (how === "none") return { lines: [] }
   const id = how.endsWith("receiver") ? receiver : sender
   const crash = how.startsWith("crash")
   const lines = []
   let dropped = 0
   for (let attempts = 0; !done();) {
-    if ((await statusOf(id)) !== "Running") { await sleep(20); continue }
+    if ((await seen(id)) !== "Running") { await sleep(20); continue }
     const got = await (async () => {
       const from = logSize()
       const at = Date.now()
@@ -176,7 +176,7 @@ const restart = async (how, receiver, sender, done) => {
       if (!crash) await sleep(200 + Math.floor(r() * 800))
       const back = await workers(id, "/resume", { method: "POST" }).catch((e) => ({ status: 0, text: async () => String(e) }))
       const resumed = back.status === 200 ? "resumed" : `resume ${back.status} ${(await back.text()).slice(0, 160)}`
-      return landed ? { at, said: `${said}, ${resumed}` } : { said: `${said}, ${resumed}`, golem: golemOnInterrupt(id, from) }
+      return landed ? { at, said: `${said}, ${resumed}` } : { said: `${said}, ${resumed}`, golem: await golemOnInterrupt(id, from, res.status) }
     })()
     if (got.at !== undefined) {
       lines.push(`${crash ? "crash" : "interrupt"} ${id} landed on attempt ${attempts} (an Interrupted entry in its oplog): ${got.said}`)
@@ -192,21 +192,30 @@ const restart = async (how, receiver, sender, done) => {
 }
 const logPath = process.env.SHEM_GOLEM_SERVER_LOG
 const logSize = () => { try { return logPath === undefined ? 0 : statSync(logPath).size } catch { return 0 } }
-/** What Golem's server log says, since byte `from`, of an interrupt of agent `id` that did not land: "dropped as
- *  idle" (its "Attempted interrupting worker which is idle", in a record naming the agent), or that it has no record
- *  of one. (The agent named by its actor and its case's run id: the log quotes the key its own way.) */
-const golemOnInterrupt = (id, from) => {
+/** What Golem's server log says, since byte `from`, of an interrupt of agent `id` that did not land (answered
+ *  `status`): "dropped as idle" (its "Attempted interrupting worker which is idle", in a record naming the agent), or
+ *  that it has no record of one. Judged only once the log holds the worker service's account of the interrupt's
+ *  answer ("Call to executor succeeded", op interrupt_worker, for the agent), which it writes after the executor has
+ *  answered, so after any drop the executor logged: read again every 100 ms until then, for at most ANSWER_WAIT, else
+ *  not judged. (The agent named by its actor and its case's run id: the log quotes the key its own way.) */
+const ANSWER_WAIT = 10_000
+const golemOnInterrupt = async (id, from, status) => {
   if (logPath === undefined) return "not read (SHEM_GOLEM_SERVER_LOG unset)"
+  if (status !== 200) return `not judged (the interrupt was answered ${status})`
   const actor = id.slice(0, id.indexOf("(") + 1), rid = /\\?"r\\?":\\?"([^"\\]+)/.exec(id)?.[1]
-  let idle = false
-  try {
-    forEachRecord(logPath, from, (rec) => {
-      if (idle || !rec.msg.includes("Attempted interrupting worker which is idle")) return
-      const text = [rec.msg, ...rec.spans].join(" ")
-      if (text.includes(actor) && rid !== undefined && text.includes(rid)) idle = true
-    })
-  } catch (e) { return `not read (${String(e).slice(0, 120)})` }
-  return idle ? "dropped as idle" : "no record of a dropped interrupt"
+  const mine = (rec) => { const text = [rec.msg, ...rec.spans].join(" "); return text.includes(actor) && rid !== undefined && text.includes(rid) }
+  for (const t0 = Date.now(); ;) {
+    let idle = false, answered = false
+    try {
+      forEachRecord(logPath, from, (rec) => {
+        if (!idle && rec.msg.includes("Attempted interrupting worker which is idle") && mine(rec)) idle = true
+        if (!answered && /^Call to executor succeeded,.*op: "interrupt_worker"/.test(rec.msg) && mine(rec)) answered = true
+      })
+    } catch (e) { return `not read (${String(e).slice(0, 120)})` }
+    if (answered) return idle ? "dropped as idle" : "no record of a dropped interrupt"
+    if (Date.now() - t0 >= ANSWER_WAIT) return `not judged (no account of the interrupt's answer in Golem's log ${ANSWER_WAIT / 1000} s on)`
+    await sleep(100)
+  }
 }
 const RERUNS = 3
 /** The attempts that did not land, by what Golem's log said of them, and the cases run again: said at the end. */
@@ -358,6 +367,20 @@ const showBackRun = (x) => `run ${x.rid}: ask answered ${x.ask}\n      restart: 
 // ---------------------------------------------------------------- the passes
 
 /** Runs `rows` `parallel` at a time; each case checked once; prints ok / not ok. */
+/** One case run and judged, run again (at most RERUNS runs) only on the observed reason: its restart never landed,
+ *  Golem having dropped every attempt as idle. Each run again is said in `notes`. */
+const runJudged = async (c, runCase, judgeRun, showCase, showRun, notes) => {
+  let x, why, n
+  for (n = 1; ; n++) {
+    x = await runCase(c)
+    if (debug) console.error(`# ${showCase(c)}\n#   ${showRun(x)}`)
+    why = judgeRun(c, x)
+    if (why === undefined || n >= RERUNS || c.restart === "none" || x.restart?.landed !== undefined || x.restart?.dropped !== true) break
+    rerun++
+    notes.push(`${showCase(c).split("\n")[0]}: run ${n} (${x.rid}) run again: its restart never landed, Golem dropped each attempt as idle (${x.restart.lines.join("; ")})`)
+  }
+  return { x, why, runs: n }
+}
 const pass = async (name, coverage, rows, toCase, runCase, judgeRun, showCase, showRun, dupsOf) => {
   const cs = rows.map((row) => { coverage.saw(row); return toCase(row) })
   const fails = [], notes = []
@@ -365,16 +388,7 @@ const pass = async (name, coverage, rows, toCase, runCase, judgeRun, showCase, s
   const worker = async () => {
     while (i < cs.length) {
       const c = cs[i++]
-      let x, why
-      for (let n = 1; ; n++) {
-        x = await runCase(c)
-        if (debug) console.error(`# ${showCase(c)}\n#   ${showRun(x)}`)
-        why = judgeRun(c, x)
-        // (run again only on the observed reason: its restart never landed, Golem having dropped every attempt as idle)
-        if (why === undefined || n >= RERUNS || c.restart === "none" || x.restart?.landed !== undefined || x.restart?.dropped !== true) break
-        rerun++
-        notes.push(`${showCase(c).split("\n")[0]}: run ${n} (${x.rid}) run again: its restart never landed, Golem dropped each attempt as idle (${x.restart.lines.join("; ")})`)
-      }
+      const { x, why } = await runJudged(c, runCase, judgeRun, showCase, showRun, notes)
       const d = dupsOf(x)
       if (d.length > 0) notes.push(`${showCase(c).split("\n")[0]}: applied again ${show(d)}`)
       if (why === undefined) continue
@@ -416,7 +430,41 @@ if (parts.includes("callee")) {
   await pass("Golem delivery, the callee to its caller: triggers, requests, elements and the reply or failure each arrive, none lost, nothing never sent",
     new Coverage("golem callee to caller", backDims), pairwise(backDims), backCase, runBack, (c, x) => judgeBack(c, x.log, false), showBack, showBackRun, (x) => duplicates(x.log))
 }
+// (forced: an interrupt Golem drops as idle, and the harness's account of it and re-run. Golem ignores an interrupt
+// of an agent whose last known status is Idle, logging "Attempted interrupting worker which is idle" in its executor's
+// `gRPC interrupt_worker` span, which names the agent (`agent_id`; golem-worker-executor's Worker::interrupt and
+// interrupt_decision). An agent made and then idle is interrupted by `restart`, told it is running: each attempt
+// must be said dropped as idle, from the log, and a case so restarted run again; one whose attempts were not so
+// dropped is not. A crash, resumed at once: an interrupt's pause would draw on the cases' random numbers. Its
+// attempts and re-run are not counted in the run's account of the passes'.)
+const forced = async () => {
+  try {
+    if (logPath === undefined) throw new Error("SHEM_GOLEM_SERVER_LOG unset: Golem's log cannot be read")
+    const rid = `i${base}`, key = `arg:${JSON.stringify({ r: rid })}`, id = agentId("ordback", key)
+    await ask(Back, rid, "log")
+    let status
+    for (const t0 = Date.now(); (status = await statusOf(id)) !== "Idle" && Date.now() - t0 < 10_000;) await sleep(50)
+    if (status !== "Idle") throw new Error(`${id} not idle 10 s after its turn: ${status}`)
+    let looks = 0
+    const rs = await restart("crash sender", "", id, () => looks >= 2, async () => { looks++; return "Running" })
+    const said = rs.lines.filter((l) => l.includes("Golem's log: dropped as idle")).length
+    if (rs.landed !== undefined || rs.dropped !== true || said !== 2) throw new Error(`2 attempts on an idle agent, not said dropped as idle twice: ${rs.lines.join("; ")}`)
+    console.log(`ok - restart-dropped-as-idle: an interrupt of ${id}, idle, dropped by Golem as idle twice, so said from its log: ${rs.lines[0]}`)
+    // (the re-run: a case whose restart was so dropped runs again, and passes once one lands; one whose restart was not
+    // so dropped fails at once)
+    const notes = [], c = { restart: "interrupt sender" }, show1 = () => "forced case", none = () => ""
+    let n = 0
+    const again = await runJudged(c, async () => ++n === 1 ? { rid: `${rid}-1`, restart: rs } : { rid: `${rid}-2`, restart: { lines: ["landed"], landed: Date.now() } }, unlanded, show1, none, notes)
+    const once = await runJudged(c, async () => ({ rid: `${rid}-3`, restart: { lines: ["attempt 1 did not land (Golem's log: no record of a dropped interrupt)"], dropped: false } }), unlanded, show1, none, [])
+    if (again.why !== undefined || again.runs !== 2 || !notes.some((x) => x.includes("run again"))) throw new Error(`the case dropped as idle: ${again.runs} runs, ${again.why ?? "passed"}, notes ${JSON.stringify(notes)}`)
+    if (once.why === undefined || once.runs !== 1) throw new Error(`the case not dropped as idle: ${once.runs} runs, ${once.why ?? "passed"}`)
+    console.log(`ok - restart-run-again: a case whose restart Golem dropped as idle ran again and passed on its second run; one whose restart was not so dropped failed on its first (${once.why.slice(0, 120)})`)
+  } catch (e) { failed = true; console.log(`not ok - restart-dropped-as-idle: ${String(e?.message ?? e).split("\n").join(" ")}`) }
+}
 if (parts.includes("restart")) {
+  await forced()
+  unlandedSaid.clear()
+  rerun = 0
   const rDims = [dimension("first handler send", HKINDS), dimension("second handler send", HKINDS), dimension("handler turns", ["one turn", "two turns"]),
     dimension("restart", RESTARTS.slice(1)), dimension("first fx send", ["none", "call", "trigger", "triggerAt-future"])]
   await pass("Golem delivery across a crash or an interrupt (sender or receiver agent): each send applied at least once, none lost; each reply and each of a child's elements arrives",
