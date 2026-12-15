@@ -28,14 +28,17 @@ import * as Ch from "effect/Channel"
 import { Actor, Call, Fn, Method, Timer } from "shem"
 import { host } from "./shem-cloudflare.js"
 import { withLongPoll } from "../test/long-poll-worker.mjs"
-// (\`count\` elements of \`size\` characters after \`first\` ms, a pause of 2 ms every \`every\`, then its end)
-const Many = Fn.define("manysb", { argument: { id: Schema.String, count: Schema.Number, size: Schema.Number, every: Schema.Number, first: Schema.optionalKey(Schema.Number) }, emits: Schema.String, result: Schema.Number })
+// (\`count\` elements of \`size\` characters, a pause of 2 ms every \`every\`, then its end; with \`first\`, the call's first
+// run yields nothing, waiting until its object is evicted, so its caller, cut off, has heard nothing of it, and the run
+// after the eviction streams them. (It waited \`first\` ms: a check that evicted later, beside a busy machine, cut off a
+// caller that had heard elements of the run lost, and so rightly heard interruption, 2026-12-15.))
+const Many = Fn.define("manysb", { argument: { id: Schema.String, count: Schema.Number, size: Schema.Number, every: Schema.Number, first: Schema.optionalKey(Schema.Boolean) }, emits: Schema.String, result: Schema.Number })
 const many = Fn.implement(Many)(({ id, count, size, every, first }) => Ch.suspend(() => {
   const run = { id, done: false, yielded: 0 }
   ;(globalThis.__runsSb ??= []).push(run)
   return Ch.fromAsyncIterable((async function* () {
     const filler = "x".repeat(Math.max(0, size - 8))
-    if (first) await new Promise((r) => setTimeout(r, first))
+    if (first && globalThis.__runsSb.filter((r) => r.id === id).length === 1) await new Promise(() => {})
     for (let i = 0; i < count; i++) { if (i % every === 0) await new Promise((r) => setTimeout(r, 2)); run.yielded = i + 1; yield String(i).padStart(8, "0") + filler }
     run.done = true
     return count
@@ -72,10 +75,25 @@ const refused = (globalThis.__refusedSb ??= new Map())
 const realNow = Date.now.bind(Date)
 const clock = (globalThis.__clockSb ??= { skew: 0 })
 Date.now = () => realNow() + clock.skew
+// (what the objects did about a cut-off caller's lease, by real time: each call opened with its lease, each renewal as
+// its lease's object took it, each lease read and away stamp, each lease check, alarm, attach (refused or let through)
+// and eviction, and each fence with its inputs; printed for a check that fails, \`/trace\`)
+const trace = (globalThis.__traceSb ??= [])
+const note = (e) => { trace.push({ ...e, at: realNow() }) }
+const leaseObjOf = (env, lease) => lease ? env.SHEM.idFromName(\`shem.lease/\${lease}\`).toString() : ""
 export class ShemActor extends hosted.ShemActor {
-  constructor(state, env) { super(state, env); this.cut = state }
+  constructor(state, env) { super(state, env); this.cut = state; this.obj = state.id.toString() }
+  fnCall(wire, signal, lease) { note({ ev: "fncall", obj: this.obj, handle: wire.handle, lease: lease ?? "", leaseObj: leaseObjOf(this.env, lease) }); return super.fnCall(wire, signal, lease) }
+  async renewLease() { note({ ev: "renew", obj: this.obj }); return super.renewLease() }
+  async leaseAt(lease) { const leased = await super.leaseAt(lease); note({ ev: "leaseAt", obj: this.obj, leaseObj: leaseObjOf(this.env, lease), leased: leased === undefined ? "unread" : leased }); return leased }
+  async awayStamp(h) { const since = await super.awayStamp(h); note({ ev: "away", obj: this.obj, handle: h, since: since === undefined ? "none" : since }); return since }
+  async checkLeases() { note({ ev: "checkLeases", obj: this.obj, waiters: [...this.waiters.keys()] }); return super.checkLeases() }
+  async fence(h, fn) { note({ ev: "FENCE", obj: this.obj, handle: h, fn, attached: this.waiters.has(h) }); return super.fence(h, fn) }
+  async alarm() { note({ ev: "alarm", obj: this.obj }); return super.alarm() }
   async fetch(request) {
     const url = new URL(request.url)
+    if (url.pathname === "/fnattach") { const h = (await request.clone().json()).handle; note({ ev: "attach", obj: this.obj, handle: h, refused: Date.now() < (refused.get(handles.get(h)) ?? 0) }) }
+    if (url.pathname === "/evict") note({ ev: "evict", obj: this.obj })
     if (url.pathname === "/evict") { this.cut.abort("evicted"); return new Response("evicted") }
     if (url.pathname === "/keys") return Response.json([...(await this.cut.storage.list()).keys()])
     // (what its runs hold for their callers: elements, and characters of JSON)
@@ -89,7 +107,10 @@ export class ShemActor extends hosted.ShemActor {
       const id = handles.get((await request.clone().json()).handle)
       if (Date.now() < (refused.get(id) ?? 0)) return new Response(new ReadableStream({ start: (c) => c.error(new Error("cut off")) }))
     }
-    return super.fetch(request)
+    if (url.pathname !== "/fnattach") return super.fetch(request)
+    const h = (await request.clone().json()).handle, r = await super.fetch(request)
+    note({ ev: "attached", obj: this.obj, handle: h, status: r.status })
+    return r
   }
 }
 const toObject = (env, id, path) => env.SHEM.get(env.SHEM.idFromString(objects.get(id))).fetch("https://shem" + path, { method: "POST", body: "{}" })
@@ -98,6 +119,7 @@ export default withLongPoll({
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runsSb ?? []))
+    if (url.pathname === "/trace") return new Response(JSON.stringify({ trace, handles: [...handles] }))
     if (url.pathname.startsWith("/skew/")) { clock.skew = Number(url.pathname.slice("/skew/".length)); return new Response("skewed") }
     if (url.pathname.startsWith("/refuse/")) { const [id, ms] = url.pathname.slice("/refuse/".length).split("/"); refused.set(id, Date.now() + Number(ms)); return new Response("refused") }
     if (url.pathname.startsWith("/evictfn/")) { try { await toObject(env, url.pathname.slice("/evictfn/".length), "/evict") } catch {} return new Response("evicted") }
@@ -144,6 +166,16 @@ const peakWhile = async (work, probe, ms = 25) => {
   try { return { result: await work, peak } } finally { running = false; await polling }
 }
 const held = async (id) => JSON.parse((await post(`/held/${id}`)).text)
+// (once call `id`'s first run has begun: what follows cuts off a caller whose call is running, not one still on its way
+// to its object; a fixed 300 ms after the post was not enough beside a full test-all run on 2026-12-15, whose SB-CF3 cut
+// the caller off before its run began, so the call ran once and `/runs` held one run, not two)
+const begun = async (id) => {
+  const by = Date.now() + 30000
+  while (!JSON.parse((await post("/runs")).text).some((r) => r.id === id)) {
+    if (Date.now() > by) throw new Error(`call ${id}'s run had not begun 30 s after it was posted`)
+    await sleep(25)
+  }
+}
 const saved = console.error
 try {
   console.error = () => {}
@@ -173,8 +205,8 @@ try {
       assert.equal((await keys()).count, 0, "elements kept after the caller had its end")
     }],
     ["SB-CF3 a caller cut off (its function object evicted, every reconnect refused for 15 s) while the call, run again, streams 12,000,000 characters: the run holds at most 8,000,000 and waits for room; the caller, back, hears every element once, then the end", async () => {
-      const answer = post("/fn/manysb", JSON.stringify({ id: "cap", count: 120, size: 100000, every: 1, first: 1000 }), 120000)
-      await sleep(300)
+      const answer = post("/fn/manysb", JSON.stringify({ id: "cap", count: 120, size: 100000, every: 1, first: true }), 120000)
+      await begun("cap")
       assert.equal((await post("/refuse/cap/15000")).text, "refused")
       assert.equal((await post("/evictfn/cap")).text, "evicted")
       // (run again from the alarm about 10 s in, it streams while its caller is away)
@@ -190,8 +222,8 @@ try {
       assert.deepEqual(runs.map((r) => r.done), [false, true], "the call did not go on to its end")
     }],
     ["SB-CF5 an element longer than 8,000,000 characters, to a caller cut off: the run holds it alone and waits for room for the next; the caller, back, hears every element once, then the end", async () => {
-      const answer = post("/fn/manysb", JSON.stringify({ id: "alone", count: 3, size: 9000000, every: 1, first: 1000 }), 120000)
-      await sleep(300)
+      const answer = post("/fn/manysb", JSON.stringify({ id: "alone", count: 3, size: 9000000, every: 1, first: true }), 120000)
+      await begun("alone")
       assert.equal((await post("/refuse/alone/15000")).text, "refused")
       assert.equal((await post("/evictfn/alone")).text, "evicted")
       const { result, peak } = await peakWhile(answer, () => held("alone"), 100)
@@ -211,12 +243,34 @@ try {
       assert.deepEqual(lines.at(-1), { result: sizes.length })
     }]
   ]
-  await Promise.all(checks.map(async ([name, f]) => { try { await f(); report(name) } catch (e) { report(name, e) } }))
+  // (a failing check's call, as the objects saw it: its events, its objects' alarms, evictions and lease checks, and its
+  // lease's renewals and reads, by time from its opening)
+  const traceOf = async (id) => {
+    const { trace: all, handles } = JSON.parse((await post("/trace")).text)
+    const handle = handles.find(([, i]) => i === id)?.[0]
+    const open = all.find((e) => e.ev === "fncall" && e.handle === handle)
+    if (open === undefined) return "  (no trace: its call was not seen opening)"
+    const objs = new Set(all.filter((e) => e.handle === handle).map((e) => e.obj))
+    const t = (x) => typeof x === "number" ? `+${((x - open.at) / 1000).toFixed(2)} s` : String(x)
+    const mine = all.filter((e) => e.handle === handle || (e.handle === undefined && objs.has(e.obj) && ["alarm", "evict", "checkLeases"].includes(e.ev)) ||
+      (e.ev === "leaseAt" && e.leaseObj === open.leaseObj) || (e.ev === "renew" && e.obj === open.leaseObj))
+    return mine.map((e) => `  ${t(e.at)} ${e.ev}` + ({
+      fncall: () => ` lease ${e.lease === "" ? "none" : "given"}`, leaseAt: () => ` renewed ${t(e.leased)}`, away: () => ` since ${t(e.since)}`,
+      attach: () => ` refused ${e.refused}`, attached: () => ` answered ${e.status}`, FENCE: () => ` fn ${e.fn}, attached ${e.attached}`, checkLeases: () => ` attached ${e.waiters.includes(handle)}`
+    }[e.ev]?.() ?? "")).join("\n")
+  }
+  await Promise.all(checks.map(async ([name, f]) => {
+    try { await f(); report(name) } catch (e) {
+      report(name, e)
+      const id = /^SB-CF3/.test(name) ? "cap" : /^SB-CF5/.test(name) ? "alone" : undefined
+      if (id !== undefined) console.log(`  (what the objects did about its call, from its opening:)\n${await traceOf(id).catch((x) => `  (no trace: ${x})`)}`)
+    }
+  }))
   // (alone, after the rest: it moves the clock)
   const release = "SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold: the run waits for room while the caller lives (its lease renewed, past the lease's 10 s); once the caller gives up (past its reconnect window, the clock moved on) it hears interruption, its lease lapses, and the call is fenced: the run interrupted, what it held let go, the call forgotten"
   try {
-    const answer = post("/fn/manysb", JSON.stringify({ id: "gone", count: 120, size: 100000, every: 1, first: 1000 }), 120000)
-    await sleep(300)
+    const answer = post("/fn/manysb", JSON.stringify({ id: "gone", count: 120, size: 100000, every: 1, first: true }), 120000)
+    await begun("gone")
     assert.equal((await post("/refuse/gone/3600000")).text, "refused")
     assert.equal((await post("/evictfn/gone")).text, "evicted")
     // (the run again, about 10 s in, fills what it may hold and waits)

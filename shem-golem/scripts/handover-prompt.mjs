@@ -1,4 +1,4 @@
-// handover-prompt (test.sh, deploy part): a router that Golem interrupts in the last moments of its pool inbox's
+// handover-prompt (test.sh, guard part): a router that Golem interrupts in the last moments of its pool inbox's
 // watcher's turn, its call the only one in that inbox, has its call ended as promptly as one interrupted mid-turn: a
 // turn ends only once the slot's other watcher has taken the watch over (src/shem-golem.ts's TAKEOVER), so no moment
 // has no live watch, and nothing is made on the way. Before, a turn let the watch go and a new phantom reaper carried

@@ -1,0 +1,782 @@
+# The ok names of shem's suites run on their own (npm test, then npm run properties), each with how many times it is said;
+# code/test-all.mjs checks a combined run against them. Made with node test-all.mjs --names shem (in code/).
+2	(a) SQLite and memory-durable, the provider killed after a generated number of store writes
+4	(a) TestRuntime
+4	(a) every caller hears exactly one end
+2	(a) memory, SQLite restarted at random points, and TestRuntime
+2	(a, b) WorkspaceMemory, WorkspaceLocal, Workspace.files and WorkspaceRemote
+2	(b) after the crashes, once A's root interrupts what it holds, nothing stays open
+2	(b) memory and SQLite
+2	(b) once A's root interrupts what it holds, nothing stays open
+4	(b) what a caller hears and what the parent's ended or done hears of the invocation agree
+2	(c) after the crashes, one more restart reads back the same
+2	(c) on SQLite, a last restart reads back the same state; on TestRuntime, each actor's log replays to its state
+4	(c) once everything settles and is interrupted, no invocation, request, route or node stays open
+2	(c) rollback
+2	(c) triggerAt(at) on memory, SQLite (restarted) and Http.provider
+2	(d) memory store and SQLite
+4	(d) memory, SQLite and TestRuntime give the same trace and final state
+2	A1
+1	A1 voice
+2	A2
+1	A2 booking
+2	A3
+1	A3 HITL
+2	A4
+1	A4 modes
+1	A5 functions
+1	A6 actor ids
+1	A7 foundation, stopping, and one-turn methods that must end
+1	A8 provided values and linked children
+1	A9 non-JSON state round-trips through its Schema
+1	ADV1 a second call on a Call.one slot leaves no request running once the invocation ends
+1	ADV10-1 a tool named finish is refused, or the model is offered each tool name once
+1	ADV10-2 an implementation made by a second copy of shem is hosted, as its provider and clients interoperate
+1	ADV10-3 a method tool's call through Fn.toolkit starts no second actor for its key
+1	ADV100-1 a loop harness refuses a finish result whose fromJsonString part is not JSON, and the model's next valid result ends the prompt
+1	ADV100-2 a loop harness accepts the caller's own JSON of a structured result (a union with a tagged class
+1	ADV100-3 a structured result of Schema.Void ends when the model calls finish with the empty object its tool takes
+1	ADV100-4 a bigint inside Schema.fromJsonString is refused at define, or carried
+1	ADV101-1 a loop harness answers tool params that decode but cannot be written back with a failed tool entry
+1	ADV102-1 checkJson accepts a union of structs holding Schema.Json (and Mcp.tools' import of an anyOf of object shapes), whose values are plain JSON
+1	ADV102-2 Mode.make refuses an argument Schema checkJson refuses, as every other site does
+1	ADV102-3 Fn.client of a local implementation makes a result its Schema refuses a defect, as every other path does
+1	ADV102-4 a name holding a lone surrogate (no URL spelling) is refused by define, or reached through Http.provider
+1	ADV102-5 Http.mounted refuses a prefix with an encoded dot segment, or can be reached under it
+1	ADV102-6 Fn.implement refuses a timeout that is no duration
+1	ADV102-7 misspelled option keys (Harness.loop, Fn.implement's policy, Model.withBudget, Http.provider) are refused, not ignored
+1	ADV102-8 a client's triggerAt refuses an Invalid Date
+1	ADV103-1 two calls triggered for one time, one after that time has passed, each land once
+1	ADV103-2 calls Http.provider triggers at one Date each land once
+1	ADV103-3 an upload refused for a name the filesystem cannot hold writes nothing
+1	ADV103-4 WorkspaceMemory refuses a write under a file two levels up, as the other adapters do
+1	ADV103-5 a sleep whose timer fired just before a crash still ends after the restart
+1	ADV103-7 a triggered request sent just before a crash arrives after the restart
+1	ADV104-1 WorkspaceLocal
+1	ADV104-2 WorkspaceLocal writes a name over 255 bytes that the filesystem holds
+1	ADV104-3 Http.provider
+1	ADV104-4 triggered requests kept in the store cost linear writes, not the whole pending list per send and per delivery
+1	ADV104-5 WorkspaceLocal
+1	ADV104-6 timers kept in the store cost linear writes, and leave it once fired
+1	ADV105-1 WorkspaceLocal
+1	ADV105-2 WorkspaceLocal
+1	ADV105-3 Http.provider
+1	ADV106-1 a request and a triggered request made in one turn are each applied once
+1	ADV106-2 Http.provider
+1	ADV106-3 WorkspaceLocal
+1	ADV106-4 WorkspaceLocal
+1	ADV106-5 WorkspaceMemory
+1	ADV107-1 WorkspaceMemory
+1	ADV107-2 memory/SQLite providers
+1	ADV107-3 a callee's triggered request, element and end to its caller, made in one turn, are each applied once
+1	ADV107-4 memory/SQLite providers
+1	ADV107-5 memory/SQLite providers
+1	ADV107-6 memory/SQLite providers
+1	ADV107-7 memory-durable/SQLite
+1	ADV107-8 memory-durable/SQLite
+1	ADV108-1 memory/SQLite providers
+1	ADV108-2 memory/SQLite providers
+1	ADV108-3 memory-durable/SQLite
+1	ADV108-4 memory/SQLite providers
+1	ADV108-5 memory/SQLite providers
+1	ADV108-6 memory/SQLite providers
+1	ADV109-1 a function call that fails or dies at once leaves no port in memory
+1	ADV109-2 a refused turn's triggered request leaves memory and the store, and a restart never applies it
+1	ADV109-3 a refused turn's timer leaves memory and the store, and a restart never fires it
+1	ADV11-1 an unbound method tool named like an Object member, not bound here, answers the model 'not bound'
+1	ADV11-2 ClaudeAgent
+1	ADV11-3 Harness.structured with a Date field accepts the model's JSON finish and decodes it
+1	ADV11-4 Model.languageModel leaves a step's tool calls to the harness
+1	ADV11-5 two children awaiting one name with different signatures are refused when built
+1	ADV110-1 a turn's two timers are both stored and both fire after a restart
+1	ADV110-2 a refused rewrite of the one timers entry after a sleep is interrupted is retried
+1	ADV110-3 a function call running when the process ended is re-sent once its actor is restored
+1	ADV110-4 an interruption whose caller's snapshot was saved just before the process ended reaches its callee after the restart
+1	ADV110-5 a triggered request of a turn never saved is not sent after a restart
+1	ADV110-6 a trigger whose turn the store refused is retried, not lost
+2	ADV111-1 an acknowledged trigger whose turn the store refused survives a restart
+2	ADV111-2 elements A sent in a turn saved just before the process ended reach its callee
+1	ADV111-2 the control
+2	ADV111-3 elements A sent a function call in a turn saved just before the process ended reach the re-run call
+1	ADV111-3 the control
+1	ADV111-4 a submission whose record the store refused is not applied after a restart
+2	ADV112-1 a submitted invocation whose outcome's record save the store refused still answers its receipt after a restart
+2	ADV112-2 a submitted invocation's element whose record save the store refused reaches its receipt after a restart
+2	ADV113-1 a submitted stream's element from a turn the store refused once, after its record held the earlier ones, reaches its receipt
+2	ADV113-1 a submitted stream's element sent after a restart, once its record held the earlier ones, reaches its receipt
+2	ADV113-2 an element an actor sends its request after a refused turn, once the callee held the earlier ones, reaches the callee
+2	ADV113-2 an element an actor sends its request after a restart, once the callee held the earlier ones, reaches the callee
+1	ADV114-1 on the memory provider, a running stream between actors keeps no element its caller has had
+2	ADV114-2 a request whose callee's name is hosted as another definition, whose answers do not decode, ends interrupted
+2	ADV115-1 a request re-sent after a restart, whose turn at its callee the store refused, still ends with the callee's outcome
+1	ADV118-1 TestRuntime refuses a message client, a creation and an invoke of another definition of a registered name
+1	ADV118-1 control
+1	ADV119-1 TestRuntime refuses a message client made before the other definition's implementation is registered
+2	ADV119-2 TestRuntime refuses a function implementation of another definition of a name an actor requests
+1	ADV119-2 control
+1	ADV12-1 Fn.toolkit and Mcp.serve read a tool call's JSON params
+1	ADV12-2 Mcp.serve serves a function taking no argument
+1	ADV12-3 WorkspaceMemory refuses writing over a directory or under a file, as WorkspaceLocal does
+1	ADV12-4 two children of one signature (a description, a field order apart) are not refused as split routes
+1	ADV12-5 Http.mounted("/") passes every request through
+3	ADV120-1 TestRuntime
+1	ADV120-2 TestRuntime
+1	ADV121-1 a linked child the types do not see, with no startWith entry, is a defect naming it
+1	ADV121-1 children written { __proto__
+1	ADV121-2 a call to a busy one slot or many key replaces the request there, interrupting its callee
+1	ADV121-2 children written { __proto__
+1	ADV121-3 a method written { __proto__
+1	ADV121-3 literal-keyed modes, linked children and a Call.many fan-out answer the same on memory and TestRuntime
+1	ADV121-4 a child under an own key __proto__ (untyped) still builds and runs
+1	ADV121-5 a uses record written { __proto__
+1	ADV122-1 a loop harness with a creation as a tool is built (it was refused
+1	ADV122-2 the creation tool runs
+2	ADV123-1 SQLite
+1	ADV123-2 SQLite
+4	ADV124-1 SQLite
+3	ADV125-1 SQLite
+1	ADV125-1 a timeout of { seconds
+1	ADV125-2 a DurationObject's field that is NaN or negative is still refused when built, naming it
+1	ADV126-1 a DurationObject with a negative field in a whole of zero or more is taken, as the tuple of the same duration is, and the call answers (it was refused when built
+1	ADV126-2 a DurationObject whose whole is negative is still refused when built, naming its negative field; the timeout is still honoured
+1	ADV127-1 Harness.structured with renamed keys beside two JSON strings (a key renamed to an integer) reads the model's exact JSON back
+1	ADV127-1 Harness.structured with renamed keys beside two JSON strings (keys swapped) reads the model's exact JSON back
+1	ADV127-1 Harness.structured with renamed keys beside two JSON strings (one key renamed) reads the model's exact JSON back
+1	ADV127-1 a remote function hears each element its caller sends as a value of its own Schema
+1	ADV127-2 a loop harness's tool whose argument has renamed keys beside two JSON strings runs with the model's exact JSON
+1	ADV127-2 the same over a persistent provider
+1	ADV127-3 Actor.create through another definition that agrees on JSON encodes its argument with the caller's Schema (it died
+1	ADV128-1 an actor's child calling a function through a twin definition
+1	ADV128-2 an actor's child getting-or-creating and calling an actor through a twin definition
+1	ADV128-3 an actor's child creating and calling an actor through a twin definition
+1	ADV128-4 a streaming method submitted through a twin definition and attached by its receipt
+1	ADV128-T1 an implementation whose Layer was built under one key reads the key of the call made with another
+1	ADV128-T2 the same through Fn.intercept
+1	ADV128-T3 Policy.retry's attempts each read their own key, derived from the call's, wherever the Layer was built
+1	ADV129-1 a call with no key
+1	ADV129-2 a key the caller sets reaches the implementation, and a function it calls keeps it
+1	ADV129-3 Policy.retry from the caller
+1	ADV129-4 an actor's request
+1	ADV13-1 Mcp.serve serves a function whose argument is not an object
+1	ADV13-2 two children whose signatures differ in a field named `description` are refused as split routes
+1	ADV13-3 two children of one signature (an identifier, a literal or union order apart) are not refused as split routes
+1	ADV13-4 Workspace.files refuses writing the workspace root, as WorkspaceMemory does
+1	ADV14-1 Workspace.files answers edit of the workspace root "not found", as WorkspaceMemory does
+1	ADV14-2 an MCP tool whose input schema has $defs (as Mcp.serve publishes) works as a loop harness's tool through Mcp.tools
+1	ADV15-1a a many slot's child keyed "constructor" opens beside another child
+1	ADV15-1b a many slot's child keyed "__proto__" opens beside another child
+1	ADV15-2 an MCP tool whose input schema uses draft-07 definitions keeps its fields through Mcp.tools
+1	ADV15-3 an MCP tool answering several text blocks keeps them all through Mcp.tools
+1	ADV16-1a (control) a root child keyed "a" whose done handler crashes is removed
+1	ADV16-1b a root child keyed "constructor" whose done handler crashes is removed
+1	ADV16-2 an MCP tool whose input schema has a pattern keeps its fields through Mcp.tools
+1	ADV16-3 an MCP tool whose draft-07 input schema has a tuple keeps its element types through Mcp.tools
+1	ADV16-4 a client of one definition does not run another definition's implementation of its name
+1	ADV17-1a (control) an actor whose last node requests another definition of a function name than the one implemented is refused
+1	ADV17-1b an actor whose first node requests another definition of a function name than the one implemented is refused
+1	ADV17-2a an MCP tool whose (zod v3) input schema reuses a field's schema by a #/properties ref keeps its fields through Mcp.tools
+1	ADV17-2b an MCP tool whose (zod v3) input schema is recursive by a #/properties ref keeps its fields through Mcp.tools
+1	ADV17-2c an MCP tool whose draft-07 input schema keeps named schemas under $defs keeps its fields through Mcp.tools
+1	ADV18-1 an MCP tool whose schema names a definition shem.ref0 and has a pointer ref keeps that definition through Mcp.tools
+1	ADV18-2 Http.handler listing one definition of a function name does not serve another definition's implementation of it
+1	ADV19-1 two pointer refs beside a server definition named shem.ref0 each keep their own target through Mcp.tools
+1	ADV2 steering an interrupted prompt took is not given again to the next prompt
+1	ADV2-1 a provider that went does not overwrite the store when a call it started answers
+1	ADV2-2 a chain of 2000 actors, each created by the one before, is created
+1	ADV2-3 entering a second mode in the same turn leaves only that mode's request running
+1	ADV2-4 Workspace.files
+1	ADV2-5 a created actor's Start requests go out without another call
+1	ADV2-6 steering no step took joins the next prompt's first step
+1	ADV2-7 a created actor whose start throws does not stop its creator's invocation
+1	ADV20-1 a registry call of a function that defects is not answered as a typed failure or a Schema error
+1	ADV20-2 keys holding / \ a newline or a leading ~ reach their actors through Http.provider and Http.handler
+1	ADV21-1 an actor named fn whose key holds / is reached through Http.provider and Cli
+1	ADV21-2 two children awaiting one name with different signatures are refused when their Schemas' identifier holds /
+1	ADV21-3 a tool whose object argument's identifier holds / is offered and called as that object, not { value }
+1	ADV21-4 Http.mounted under a prefix holding a character URLs encode (a space, é) reaches its handler
+1	ADV22-1 two children awaiting one name with different signatures are refused when their Schemas' identifier is percent-encoded in refs
+1	ADV22-2 a tool whose object argument's identifier is percent-encoded in refs (a space, é) is offered and called as that object, not { value }
+1	ADV22-3 Http.mounted under a prefix holding ? or # reaches its handler at that prefix
+1	ADV22-4 Http.mounted under /café reaches its handler when the client percent-encodes in lower case
+1	ADV22-5 an actor named .., a method named ., and a function named .. are refused where defined
+1	ADV23-1 Http.mounted under a prefix spelled with a dot segment or percent-encoded (./api, /v1/../api, /my%20api) reaches its handler
+1	ADV23-2 a function or method named "" is refused where defined, or reached over Http.handler/Http.provider
+1	ADV23-3 TestRuntime fires Timer.Sleep (shem.sleep, { millis }) and treats a user function named sleep as a function
+1	ADV23-4 TestRuntime runs an actor's on.start, as every provider does
+1	ADV24-1 a triggered creation (request(Actor.create(D))(arg).trigger()) creates the actor on memory, as TestRuntime does
+1	ADV24-2 TestRuntime delivers a replaced Call.one request's outcome to it, not to the request that replaced it
+1	ADV24-3 TestRuntime
+1	ADV24-4 TestRuntime.advance(60) fires a 30 ms sleep started when a 20 ms one fired (due at 50), as elapsed time does on a provider
+1	ADV24-5 TestRuntime respells an argument key, as providers do
+1	ADV25-1 TestRuntime
+1	ADV25-2 TestRuntime
+1	ADV25-3 TestRuntime
+1	ADV25-4 TestRuntime
+1	ADV25-5 TestRuntime
+1	ADV25-6 TestRuntime
+1	ADV25-7 TestRuntime
+1	ADV25-8 TestRuntime.state/paths/replay respell an argument key as invoke does
+1	ADV25-9 TestRuntime
+1	ADV26-1 TestRuntime
+1	ADV26-2 TestRuntime
+1	ADV26-3 memory (ActorHost) and TestRuntime
+1	ADV26-4 TestRuntime
+1	ADV26-5 TestRuntime
+1	ADV26-6 memory
+1	ADV26-7 TestRuntime
+1	ADV27-1 memory and TestRuntime
+1	ADV27-2 TestRuntime
+1	ADV28-1 TestRuntime
+1	ADV28-2 TestRuntime
+1	ADV28-2b TestRuntime
+1	ADV28-3 memory
+1	ADV29-1 TestRuntime.messageClient
+1	ADV29-2 memory
+1	ADV29-3 TestRuntime and memory agree on an actor whose first state does not encode
+1	ADV3 WorkspaceLocal
+1	ADV3-1 steering one prompt took does not join a later prompt again
+1	ADV3-2 a data mode entered after a request mode in the same turn is the mode
+1	ADV3-3 Cluster
+1	ADV3-4 Cluster
+1	ADV3-5 a one-turn method retried with the same key still finishes its request
+1	ADV3-6 a prompt that ends while compaction runs stays in the history
+1	ADV3-7 a harness's workspace id from outside reaches the workspace Actor.client reaches
+1	ADV3-8 a triggered request to a method that takes nothing arrives
+1	ADV30-1 a one-turn method whose void result Schema is annotated ends by itself, as with Schema.Void
+1	ADV30-2 persistent
+1	ADV31-1 TestRuntime
+1	ADV32-1 TestRuntime.create
+1	ADV32-2 TestRuntime.messageClient
+1	ADV33-1 Http.handler POST /fn/<name>
+1	ADV33-2 registry call
+1	ADV34-1 a done handler for a slot that may be linked, or may be absent (typed, and documented), builds in every branch
+1	ADV34-2 Http.handler POST /fn/<name>
+1	ADV34-3 registry call
+1	ADV34-4 memory
+1	ADV34-5 WorkspaceRemote.handler
+1	ADV35-1 memory
+1	ADV35-2 TestRuntime.create
+1	ADV36-1 Cluster
+1	ADV36-2 SQLite/persistent
+1	ADV37-1 persistent
+1	ADV38-2 memory
+1	ADV38-3 memory
+1	ADV38-4 Model.languageModel
+1	ADV39-1 ClaudeAgent
+1	ADV39-2 Model.languageModel
+1	ADV4 two attachments of one receipt both receive its end
+1	ADV4-1 steering a prompt took does not join a prompt started after the take
+1	ADV4-2 a mode entered after a request mode, before it opens, is the mode
+1	ADV4-3 registry invoke of a method named like an Object property fails Unknown
+1	ADV4-4 a turn whose new state does not encode changes nothing, and later turns stay durable
+1	ADV40-1 ClaudeAgent
+1	ADV40-2a Harness.loop
+1	ADV40-2b Harness.loop
+1	ADV40-3 WorkspaceMemory
+1	ADV41-1 ClaudeAgent
+1	ADV41-2 ClaudeAgent
+1	ADV42-1 ClaudeAgent
+1	ADV42-2 ClaudeAgent
+1	ADV43-1a TestRuntime
+1	ADV43-1b TestRuntime
+1	ADV43-2 TestRuntime
+1	ADV43-3 Core
+1	ADV44-1 a relayed void element reaches the parent's yielded handler
+1	ADV44-2 a call whose requester is gone before it opens is not sent
+1	ADV44-3 a triggered call whose argument's JSON differs from its value runs
+1	ADV45-1 a request made by a mode replaced in the same turn is not sent
+1	ADV45-2 a triggered call with an undefined field runs on memory, as on TestRuntime
+1	ADV45-3 a triggered call with a BigInt argument runs on memory, as on TestRuntime, and does not crash its sender's turn
+1	ADV46-1 a request made by a mode replaced before the request opens (a later turn of the same processing) is not sent
+1	ADV46-2 persistent
+1	ADV46-3 TestRuntime
+1	ADV47-1 a request mode replaced by another mode before it opens (a later turn of the same processing) is not sent
+1	ADV47-2 TestRuntime
+1	ADV48-1 Workspace.files refuses a file under a file and a file over a directory, as the sandbox adapters do
+1	ADV48-2 Cluster
+1	ADV48-3 two host Layers of one actor type, by different implementations, are refused when built
+1	ADV48-4 Fn.implement of Shem's own definitions (Timer.Sleep, a creation) is refused
+1	ADV49-1 Cluster
+1	ADV49-2 Cluster
+1	ADV49-3 WorkspaceMemory refuses a path that leaves the workspace and comes back (../workspace/z), as Workspace.files and WorkspaceLocal do
+1	ADV49-4 an upload refused for a file under a file leaves the same files on every workspace implementation
+1	ADV49-5 TestRuntime refuses a second implementation of an actor type, and providing Shem's own definitions
+1	ADV5 a creation survives a process that dies right after the creator's turn is saved
+1	ADV5-1 of two request modes, the one entered last is the mode
+1	ADV5-2 an actor whose first state does not encode is refused alike with a linked child and without one
+1	ADV5-3 a memory budget stays a limit after a spend of NaN or a negative amount
+1	ADV5-4 a start's undefined is the state, not null
+1	ADV50-1 WorkspaceLocal refuses a path whose .. climbs above the workspace and comes back (../<its directory>/z), as Workspace.files does
+1	ADV50-2 WorkspaceLocal
+1	ADV50-3 Harness.loop puts its context files in the system prompt in the order listed, whichever read answers first
+1	ADV51-1 Model.withBudget
+1	ADV52-1 timers due at the same time each end, none lost, on memory and Effect Cluster
+1	ADV53-1 timers due at one time each end, none lost, on Effect Cluster and memory when a timer due later is pending
+1	ADV55-1 memory
+1	ADV55-2 TestRuntime
+1	ADV56-1 TestRuntime
+1	ADV56-2 TestRuntime
+1	ADV57-1 TestRuntime
+1	ADV58-1 TestRuntime
+1	ADV58-2 TestRuntime
+1	ADV58-3 Mcp
+1	ADV59-1 Mcp
+1	ADV6 a function called over HTTP without an Idempotency-Key still has a key
+1	ADV6-1 re-entering a request mode before its request opened runs the latest Enter's request
+1	ADV6-2 succeedFor from a mode ends the invocation the actor serves
+1	ADV6-3 interrupt from a mode stops a request the actor made
+1	ADV60-1 Mcp.serve
+1	ADV61-1 Http.handler and shem run
+1	ADV61-2 TestRuntime
+1	ADV62-1 Harness.loop
+1	ADV62-2 TestRuntime
+1	ADV63-1 WorkspaceMemory
+1	ADV63-2 Actor.idFor
+1	ADV66-1 a part typed never by an empty union is no stream
+1	ADV67-1 a part typed never by a union of never, or a suspended never, is no stream
+1	ADV68-1 a part typed never by a union naming the same never member twice is no stream
+1	ADV68-2 a part suspended over a Schema declared later can be defined
+1	ADV69-1 a part typed never by a template literal with a never part is no stream
+1	ADV69-2 an argument of void | never takes nothing, as a void one
+1	ADV7-1 a request interrupting its own callee is done, and its parent hears it
+1	ADV7-2 a linked child interrupting its own callee ends its parent
+1	ADV7-3 an invocation interrupting its own caller is heard by ended, as interrupted
+1	ADV70-1 an argument of a suspended void takes nothing, as a void one
+1	ADV70-2 a method whose result is void as the types read it ends by itself, as a Schema.Void one
+1	ADV71-1 a one-turn method whose result is void | undefined (succeed takes no argument) ends by itself, as a void one
+1	ADV71-2 a harness's unbound method tool bound to an actor of another type is refused, not run on it
+1	ADV72-1 a Call.many request keeps the key its caller named, the empty one included
+1	ADV72-2 a method whose result has a void member ends by itself, as succeed() may be called with none
+1	ADV72-3 an argument with a void member may be sent as no body, as a call may leave it out
+1	ADV74-1 an actor's state Schema that define would refuse as a part is refused, or its values survive a restore
+1	ADV74-1b an invocation's state Schema that define would refuse as a part is refused at implement
+1	ADV74-2 a harness definition with other methods than the harness's is refused as `as`
+1	ADV75-1 an invocation's stopping turn ends its invocation with succeed
+1	ADV76-1 a stopping turn's succeedFor of an enclosing invocation ends it
+1	ADV76-2 a request's stopping turn (its linked child ended) ends it with succeed
+1	ADV76-3 the actor's ended hears the end a stopping turn gave its invocation
+1	ADV76-4 a root child whose linked child's start crashed does not stay, half begun, holding its request
+1	ADV78-1 memory
+1	ADV78-2 a stopping succeed whose value does not encode is that node's defect
+1	ADV78-3 a stopping emit whose element does not encode is that node's defect
+1	ADV78-4 handlers that never run (an actor's stop and received, a mode's received) are refused when built
+1	ADV79-1 memory
+1	ADV79-2 a received or yielded handler for what its node never carries is refused when built
+1	ADV8-1 an id passed in an argument reaches the actor its input names, however its key is spelled
+1	ADV8-2 an invocation ended by a node inside it is heard by ended
+1	ADV8-3 a sleep that never ends does not end after a restart
+1	ADV8-4 a function called through the registry has an idempotency key
+1	ADV8-5 a tool call is answered whatever id the model gives it
+1	ADV8-6 an HTTP client that went away before its invocation started interrupts it
+1	ADV80-1 memory
+1	ADV80-2 on.response for a Schema mode is refused when built
+1	ADV81-1 a child slot named like an Object.prototype member, with no done handler of its own, is not a defect
+1	ADV81-2 a method named like an Object.prototype member can be handled by an invocation child
+1	ADV81-3 a mode's end its Schema refuses
+1	ADV82-1 a method named __proto__ is a method of its definition
+1	ADV82-2 a mode named __proto__ is a mode
+1	ADV82-3 a function named __proto__ is a tool
+1	ADV82-4 an actor type named shem-init:<t> is refused when defined
+1	ADV88-1 steering no step took is not lost when a prompt that started after it ends last
+1	ADV88-2 an exchange a later compaction summarized is not also kept after its summary
+1	ADV88-3 ClaudeAgent
+1	ADV88-4 a harness root state stored before pass 88 decodes and keeps its meaning
+1	ADV89-1 a failed prompt does not drop steering given before it started
+1	ADV89-2 ClaudeAgent
+1	ADV89-3 an old state's compaction list is not given to a compaction that started after it was stored
+1	ADV9-1 (memory) an id passed in an argument reaches the actor that Actor.fromId and Http reach with that key
+1	ADV9-2 (memory) a sleep longer than a date can hold does not stop its turn's other requests
+1	ADV9-3 an MCP tool named like a Shem core function is the server's tool, or refused
+1	ADV9-4 each tool call is answered with its own result when the model gives two calls one id
+1	ADV9-5 a request to an actor whose argument key is not JSON ends, and its requester hears so
+1	ADV90-1 (control) ClaudeAgent
+1	ADV90-1 (control) steering no step took reaches the next prompt across a restart
+1	ADV90-1 ClaudeAgent
+1	ADV90-1 a prompt stored before pass 88 that started while another ran does not drop steering it never had
+1	ADV91-1 (control) WorkspaceLocal
+1	ADV91-1 WorkspaceMemory
+1	ADV91-2 (control) WorkspaceMemory
+2	ADV91-2 WorkspaceLocal
+1	ADV91-3 Mcp.tools imports the tools of Effect AI's McpClient
+1	ADV91-4 Core.callee, Core.caller and a mode refuse a state that cannot cross JSON
+1	ADV92-1 (control) WorkspaceMemory
+1	ADV92-1 WorkspaceLocal
+1	ADV92-2 Core.callee refuses a decision Schema whose values cannot cross JSON
+1	ADV93-1a Mode.make refuses a result Schema whose values cannot cross JSON
+1	ADV93-1b Mode.make refuses an emit Schema whose values cannot cross JSON
+1	ADV93-1c Call.handled refuses an emit Schema whose values cannot cross JSON
+1	ADV93-1d Core.caller refuses an emit Schema whose values cannot cross JSON
+1	ADV94-1 WorkspaceLocal
+1	ADV94-2 Harness.structured refuses a Schema whose values cannot cross JSON
+1	ADV94-3 Http.provider
+1	ADV95-1 a union whose earlier struct member accepts a later member's value crosses HTTP exactly, or is refused when defined
+1	ADV95-2 a struct's unknown keys, and a union value no member takes whole, are read as before
+1	ADV96-1 a union's struct member inside a nested union, a suspension, or with a rest is tried exactly
+1	ADV96-2 a function whose argument is a nested union of structs receives its value over HTTP as memory's direct call does
+1	ADV96-3 a union of Schema.Class members carries an instance of the later class as itself
+1	ADV96-4 a union of a struct and a record carries a record value exactly
+1	ADV96-5 distinct constructor arguments of a nested union of structs name distinct actors
+1	ADV96-6 a class's field of struct union, and a member whose encoding renames keys, cross JSON exactly
+1	ADV96-7 a union of a struct and a class with the same JSON is refused when defined; a tagged class is carried
+1	ADV97-1 a recursive Schema.Class tree (a union of Leaf and a suspended Branch) crosses JSON
+1	ADV97-2 a union whose struct member is a suspension referring back to the union crosses JSON
+1	ADV97-3 a function taking a recursive class tree answers over HTTP as memory's direct call does
+1	ADV97-4 a Date, Option or Map beside a struct of optional keys crosses JSON as itself
+1	ADV97-5 a function taking Union([struct of optional keys, Date]) receives a Date over HTTP as memory's direct call does
+1	ADV97-6 an optional key of null or a suspended void carries null
+1	ADV97-7 a union whose members differ one level down carries a nested instance and nested keys exactly
+1	ADV97-8 a class of optional keys beside an Option leaves the Option's JSON to the Option; instances and plain objects keep their members
+1	ADV97-9 a record that takes a Duration's JSON beside a Duration is refused when defined
+1	ADV98-1 a Date or Map beside a struct with renamed keys crosses JSON as itself
+1	ADV98-2 a function taking Union([struct with renamed keys, Date]) receives a Date over HTTP as memory's direct call does
+1	ADV98-3 an object that is not plain (Data.Class, class instance, another realm's) keeps its keys in a union of overlapping structs
+1	ADV98-4 a function taking a union of overlapping structs receives a Data.Class instance's keys over HTTP as memory's direct call does
+1	ADV98-5 a struct or record narrowed by a check that takes an Option's or Duration's JSON is refused when defined, or the value crosses as itself
+1	ADV98-6 an optional key of a union of null and void carries a void member's other values below it
+1	ADV98-7 toJson and jsonCodec refuse, as a defect naming where, a value whose JSON would read back as another value
+1	ADV98-8 two structs that may take one JSON object, one with a class inside, are refused when defined
+1	ADV99-1 an optional key of null, undefined and an encoded member (a class, NumberFromString) carries its values
+1	ADV99-2 a loop harness's tool whose result is NullishOr(a class) answers the model
+1	ADV99-3 OptionFromNullOr and OptionFromOptionalKey over null and undefined carry their values
+1	ADV99-4 a recursive union of untagged structs has a finite codec
+1	ADV99-5 a Schema.Class with no fields, nested in a tool's result, crosses Mcp.serve and a loop harness
+1	ADV99-6 Http.provider's actor client returns a failing Effect for an argument that does not encode
+1	ADV99-7 TestRuntime's inbox writes a result through its Schema's JSON
+1	B1 a harness under a budget fails with 'budget exceeded' when it runs out
+1	C1 Actor.fn behaves as the actor's client
+1	C1 a crash anywhere in an invocation removes it and interrupts what it started
+1	C1 a union routes a.m to part a
+1	C1 andThen
+1	C1 race
+1	C10 provide
+1	C2 a union is its parts
+1	C2 andThen
+1	C2 interrupting a call of Actor.fn interrupts it, as through the client
+1	C2 race
+1	C3 Actor.fn composes with Fn operators
+1	C3 andThen is associative
+1	C3 nesting is associative up to renaming tags
+1	C3 race
+1	C4 Fn.implement(F)(a method's client) implements a function by a method
+1	C4 andThen has an identity
+1	C4 the empty union is the unit
+1	C4 zip
+1	C5 Actor.fn reaches the same actor as the union's part
+1	C5 a streaming or missing method, or a non-actor, is refused when called
+1	C5 orElse
+1	C5 zip is associative up to the tuple's shape
+1	C6 a bad key, a definition given for a client, and cases of a plain client are refused
+1	C6 map
+1	C6 orElse is associative
+1	C7 a | a is not a
+1	C7 mapInput
+1	C8 Quote implemented with a composite (Fn.implement(Quote)(quote)) behaves as the composite, and an actor calls it
+1	C8 taggedUnion
+1	C9 a definition, a streaming part, and cases of another composite are refused
+1	CA1 a prompt runs the SDK; the next prompt resumes its session
+1	CA2 structured output through the SDK's outputFormat
+1	CA3 steering reaches the running session
+1	CA4 interrupt interrupts the SDK's query
+1	CA5 the SDK's limits are the harness's failures
+1	CA6 compact
+1	CA7 a restored harness resumes its SDK session
+1	CA8 a prompt while another runs forks the SDK session
+1	CJ-1 the caller ended
+1	CJ-2 the caller ended
+1	CJ-3 a request that never reached the server applies exactly zero times (any kind); one that did may fail at most once
+1	CJ-4 the caller ended
+1	CJ-5 the caller ended
+1	CLI1 shem run
+1	CLI2 shem run
+1	CT1 a function tool
+1	CT2 an actor's method with `to` goes to that actor
+1	CT3 an unbound method tool goes to the instance's binding; not bound or bound to another type, refused as the loop refuses
+1	CT4 invalid params and unknown tools answer failed, with the loop's events
+1	CT5 steering joins the running session while a tool call runs
+1	CT6 interrupted while a tool call is pending
+1	CT7 the workspace's methods go to the harness's workspace
+1	CT8 context files and skills join the system prompt; maxSteps is the SDK's maxTurns
+1	CT9 without Shem tools a run is as before; the options are checked as the loop checks them
+1	ClaudeAgent.layer and Model.withBudget refuse options that are no object, saying so
+1	D1 memory store
+1	D2 SQLite store
+1	DROP306 an element that arrives after its stream's end is dropped
+1	F1 human approval inside a harness
+1	F1 interface
+1	F10 interceptors
+1	F11 verified webhooks
+1	F12 method tools bound per harness instance; an unbound one tells the model
+1	F2 an actor
+1	F2 fan-out
+1	F3 a harness inside a function returns a typed result
+1	F3 interrupting the Effect interrupts the invocation
+1	F4 process-wide events
+1	F4 streams
+1	F5 HTTP ingress
+1	F5 streams
+1	F6 AGENTS.md from the workspace and skills are context
+1	F6 streams
+1	F7 orchestration
+1	F8 agents side by side
+1	F9 a recurring schedule
+1	Fn.implement refuses a policy that is no object, and a retry that is no Schedule, naming it
+2	Fn.toolkit's handlers arrive as memory's direct call, answering r's JSON
+1	G1 definitions, implementations, clients; Channels run without casts
+1	G2 a multi-turn invocation holds its argument; outcomes narrow
+1	G3 a loop harness calls a Shem function as a tool; its result event carries what the tool answered
+1	G4 interrupt interrupts a prompt; its caller sees an interruption
+1	G5 an actor id saved as JSON and given back to fromId
+1	G6 a function that emits, and one that receives until it has heard enough
+1	G7 the docs' park() and server-side interception examples run as written
+1	H1-H2 a harness on a workspace
+1	H3 results
+1	H4 compaction rewrites the conversation
+1	H5 interrupt interrupts the exchange
+1	H6 the step limit ends a runaway exchange with an error
+1	H7 structured output
+1	HB-1 memory
+1	HB-10 a function run's element longer than 8,000,000 characters is held alone
+1	HB-11 a function run waits at 8,000,000 characters
+1	HB-12 a function run waiting for room is interrupted once its caller goes away
+1	HB-2 memory
+1	HB-3 memory
+1	HB-4 memory
+1	HB-5 SQLite
+1	HB-6 SQLite
+1	HB-7 SQLite
+1	HB-8 SQLite
+1	HB-9 a function run called through the provider runs ahead until its caller holds 10,000, then waits for a read
+1	HB-H1 a client over HTTP that does not read holds the actor's turn back at 10,000 elements, and lets it go on as it reads
+1	HC1 Http.provider
+1	HC2 a signed provider reaches a verified endpoint; null is no argument; a stream that is not NDJSON says so
+1	HC3 a handler mounted under a prefix; a streaming call carries its idempotency key
+1	HC4 functions over HTTP
+1	HR1 Http.handler serves creation, submission, re-attachment, and methods and functions that receive
+1	HR2 Http.provider
+1	HR3 over a real HTTP server and Node's fetch, a call that receives streams both ways at once
+1	Harness.loop refuses each option's value of another type, naming the option
+2	Http.handler arrives as memory's direct call (encoded body; no body, null where the types allow), answering r's JSON
+2	Http.handler, the same handler mounted under a prefix, and Cli.run give one status for every request
+1	Http.hmacSha256 and Http.signHmacSha256 refuse a secret, header or prefix of another type, and a missing secret
+2	Http.provider in front of Http.handler answers each failing callee as the table says
+2	Http.provider in front of Http.handler arrives as memory's direct call
+2	Http.provider in front of Http.handler gives the model's outcomes and final state
+1	Http.provider refuses a fetch that is no function, headers that are not strings, options that are no object
+1	I1 Fn.intercept on a client gives a client
+1	I1 a function invocation carries the caller's key, or a fresh one
+1	I2 the identity interceptor changes nothing; two interceptors compose into one
+1	I2-I3 requests get distinct keys derived from the invocation's key, deterministically
+1	I3 a composite is intercepted like any client; trigger runs the intercepted call
+1	I4 Actor.intercept intercepts the methods it names, Actor.interceptAll every message; the id is kept
+1	I5 the identity changes nothing; intercept agrees with interceptAll on its methods and leaves the rest
+1	I6 an unknown method, an around given an implementation, and a target that is neither Layer nor client are refused
+1	I7 Fn.intercept on an implementation's Layer is server-side
+1	L1 a function implemented elsewhere, called type-safely from its definition
+1	L2 a streaming function relayed as a streaming method
+1	L3 create and client (by argument) from the definition; named-field constructors
+1	L4 actors create actors by request
+1	L5 trigger and triggerAt on methods; function clients
+1	L6 registry
+1	L7 remote definitions are resolved against the provider, or the Layer fails
+1	L8 a remote call crosses as JSON
+1	M1 Model.Step over Effect AI
+1	M1 the deck's checkout
+1	M2 a loop harness over Effect AI's LanguageModel, with workspace tools
+1	M2 modes
+1	M3 a machine sees its argument beside its state
+1	M4 a handled call
+1	M5 triggers by call
+1	M6 an actor whose start throws is refused at creation; TestRuntime says so of its id
+1	M7 a replaced request is heard, interrupted
+1	MC1 Shem functions served as MCP tools
+1	MC2 an MCP server's tools imported as registered Shem functions
+1	MC3 function implementations run in spans named after their functions
+1	MC4 an MCP server's tools as a loop harness's tools
+1	MO1 U1 agent loop
+1	MO2 U1 steering is read through uses when the step answers; cancel interrupts the step, whose answer never comes
+1	MO3 U3 circuit breaker
+1	MO4 U8 handoff
+1	MO5 U10 review
+1	MO6 next is the default
+1	MO6b next's transitions are logged as their handler runs, and replay to the same state
+1	MO6c a mode with a state and no argument, entered with nothing, starts (it crashed
+1	MO7 next is refused when built for a machine without modes, a key or target that is no mode, or a Schema mode
+2	Mcp.serve, then Mcp.tools, arrives as memory's direct call, answering r's JSON
+2	Mcp.tools imports a tool's JSON Schema as an argument Schema checkJson accepts
+1	OM1 ask thinks, searches, thinks again and answers
+1	OM2 the actor hears each ask end (ended.ask) and counts it
+1	OM3 modes
+1	OM4 the same functions are an Effect AI toolkit and a Shem agent's tools
+1	P1 Http.provider
+1	P1 SQLite
+1	P1 memory
+1	P1 timers are a core capability
+1	P2 Http.provider
+1	P2 Policy.retry
+1	P2 SQLite
+1	P2 memory
+1	P3 Http.provider
+1	P3 SQLite
+1	P3 an implementation's timeout
+1	P3 memory
+1	P4 Http.provider
+1	P4 SQLite
+1	P4 budgets
+1	P4 memory
+1	P5 SQLite
+1	P5 permissions
+1	PC1 memory
+5	PR1 memory provider
+1	Policy.retry refuses a schedule that is none, and a call that streams, saying why
+1	R1 memory store
+1	R1 requests by name
+1	R2 SQLite store
+1	R2 provider metadata on definitions, typed by declaration merging
+1	R3 a lost request between actors is resent on recovery, and runs once
+1	RERUN-1 a restart after the caller heard elements
+1	RERUN-2 a restart before the caller heard an element
+1	RERUN-3 two restarts, the second after it heard the second run's elements
+1	RERUN-4 three restarts, none heard until the last
+1	RERUN-5 a later run that waits after its elements, its caller interrupted by its first
+1	RERUN-6 a later run that yields nothing and ends, its end heard as interruption
+2	SQLite, restarted, answers each failing callee as the table says
+2	SQLite, with restarts, gives the model's outcomes and final state
+2	Schema.is(s)(undefined) iff undefined extends the type of s
+2	Shem's run-time predicates (emptyAst, nothingAst, takesNothingOf, voidMember, mayBeLeftOut) read each Schema as tsc reads its type
+1	ShemProvider.remote refuses options that are no object, and lists that are not of definitions of their kind
+1	T1 a client tool's call through Fn.toolkit is the client's call, on success and on error
+1	T1-1 a function's triggerAt due after a restart of a SQLite provider runs once, with its key
+1	T1-2 a function's triggerAt due while no implementation of it is built waits for one
+1	T1-3 a function's triggerAt running when its process ends runs again after the restart, with its key
+1	T1-4 a function call an actor triggers, not yet run when its process ends, runs after the restart
+1	T1-5 a function's triggerAt on memory runs at its time
+1	T1-6 a function's triggerAt runs through its implementation's interceptor, before and after a restart
+1	T2 a client tool takes the client's Schemas, and its description unless one is given
+1	T20-1 memory
+1	T20-2 SQLite
+1	T20-3 two attachments
+1	T20-4 over Http.handler and Http.provider
+1	T21-1 through Http.provider, a function's triggerAt is kept by the server
+1	T21-2 kept in the server's store
+1	T21-3 POST /fn/<name> with Trigger-At answers 202 once kept; a time that is none, a function that streams, an argument that does not decode
+1	T25-1 through Http.provider, an actor's triggerAt is kept by the server
+1	T25-2 kept in the server's store
+1	T25-3 POST /<actor>/<key>/<method> with Trigger-At answers 202 once kept; a time that is none, a method that streams, an argument that does not decode
+1	T3 a definition given to Fn.tool, a missing name, a name used twice, a loop harness and a streaming client are refused
+1	T6-1 a store without ids
+1	T6-2 a store without ids
+1	T6-3 a store without ids
+1	TP-1 Http.provider's trigger returns once the server has the call
+1	TP-2 on SQLite, the server stopped at once after trigger returned and restarted
+1	TP-3 a 202 answering Prefer
+1	TP-4 Trigger-At is RFC 3339, strictly, within four-digit years (Http.parseRfc3339), and on every POST a bad one is 400 before anything else
+1	TP-5 Http.provider's trigger and triggerAt die on a 202 without Preference-Applied or the Trigger-At echo
+2	TestRuntime answers each failing callee as the table says
+2	TestRuntime gives the model's outcomes and final state
+1	W1 workspace
+1	W2 an actor's methods as Effect AI tools
+1	W3 Shem functions and method tools as one Effect AI toolkit
+1	W4 the local-directory adapter
+1	W5 a workspace whose files are its state
+1	W6 every workspace implementation
+1	WorkspaceRemote.layer refuses a fetch that is no function, headers that are not strings, options that are no object
+1	X1 SQLite
+1	X1 a handler that throws ends its invocation as interrupted; callers, triggers and timers survive it
+1	X1 memory
+1	X10 fromId respells argument keys; a key or path that does not decode is refused
+1	X11 the same key, retried, derives the same keys downstream
+1	X12 a harness refuses two tools of one name, and says how to resolve it
+1	X13 an interceptor keeps its Layer's other functions, runs the implementation lazily, can rewrite the argument
+1	X14 a one-turn method that interrupts its caller ends it as interrupted
+1	X15 a new actor begins
+1	X16 tools
+1	X2 SQLite
+1	X2 a tool's result is encoded by its Schema for the model
+1	X2 memory
+1	X3 SQLite
+1	X3 a timer beyond setTimeout's range waits
+1	X3 memory
+1	X4 SQLite
+1	X4 argument ids are canonical
+1	X4 memory
+1	X5 HTTP carries elements to send, as NDJSON lines; refuses what is no element, and an argument where none is taken
+1	X5 SQLite
+1	X5 memory
+1	X6 HTTP
+1	X6 SQLite
+1	X6 memory
+1	X7 SQLite
+1	X7 a call's argument is checked when it runs; a caller sends no end of input
+1	X7 memory
+1	X8 SQLite
+1	X8 a triggered function call keeps the caller's idempotency key
+1	X8 memory
+1	X9 a method handled by an invocation child, and a before that is no function, are refused
+1	X9 a tool call with wrong params tells the model; params decode by the tool's Schema
+2	a client's method call arrives as memory's direct call
+2	a loop harness's tools (Model.scripted sending the params) arrive as memory's direct call, the model hearing r's JSON
+2	a mounted handler's prefix, spelled as a client spells it, reaches the handler (or the prefix is refused); another prefix gets 404
+2	a one-turn method that never calls succeed, its result with a void member, ends with undefined
+1	a policy's timeout takes a DurationObject, honours it, and refuses one with a key it does not read
+2	a struct with renamed keys and several JSON strings
+2	bookkeeping
+2	bookkeeping on real providers
+1	build-context
+6	claude harness bookkeeping
+2	consistency
+2	counts
+101	coverage
+2	delivery
+2	delivery across a restart point
+2	delivery, the callee to its caller
+2	emptyAst(s) iff the type of s is never
+2	emptyAst(s) implies s accepts no value
+2	equal constructor arguments, however their key is spelled, reach one actor through the client, fromId, Http.handler (both segment forms), Http.provider and Cli.run
+2	every actor, method and function name is refused by define (as the guide says, at least) or reaches exactly through the client, Http.handler, Http.provider and Cli.run
+2	every actor, method and function name is refused by define (as the guide says, at least) or reaches exactly through the client, Http.handler, Http.provider and Cli.run (every declared shape
+2	every numeric option and option key is refused, or honoured as a probe observes it
+2	every numeric option and option key is refused, or honoured as a probe observes it (every declared shape
+2	every site a Schema can be given refuses exactly the Schemas checkJson refuses
+2	faults / Http
+1	faults / Http / fired
+2	faults / local
+1	faults / local / fired
+2	for every Schema of the grammar checkJson accepts, a value's JSON is what the model is shown it may send (a tool's JSON Schema, the finish tool's, ClaudeAgent's outputFormat), the harness accepts it, and Harness.structured reads it back exactly
+2	for every Schema of the grammar, checkJson refuses it, or each value of it crosses JSON text as an equal value
+2	fromJson(s, JSON text of toJson(s, v)) deep-equals v for unions of structs, records, classes (nested, suspended) that checkJson takes, beside Effect's declarations, and recursive
+2	fromJson(s, JSON text of toJson(s, v)) deep-equals v, for every value v of s
+1	idempotency keys
+2	interrupts / budgets
+2	interrupts / harness
+2	interrupts / providers and Http
+2	interrupts / workspaces
+2	limits / stores
+2	limits / workspaces
+2	limits / workspaces on disk
+6	loop harness bookkeeping
+2	mayBeLeftOut(s) iff Shem's types let the argument be left out
+2	memory answers each failing callee as the table says
+2	memory gives the model's outcomes and final state
+2	memory's direct call of the function receives a (undefined when left out) and answers r
+8	names like Object.prototype's members
+2	nothingAst(s) and takesNothingOf(s) iff the type of s is voidish
+2	on a sample, Harness.structured over a loop harness (its model reading the finish tool it is given) and over ClaudeAgent.harness (its SDK the outputFormat) answers the value the model gave
+2	on a sample, every provider path (memory, SQLite after a restart, TestRuntime and its replay, Http.handler, Http.provider, Fn.toolkit, Mcp.serve → Mcp.tools, a loop harness's tool) carries the value as toJson does, or refuses it
+2	options objects
+1	policies
+2	receipt-parts
+2	receipts
+8	runtime-definitions
+2	s accepting no value implies emptyAst(s), where its type is never (decision 252
+2	the message form and a submitted receipt arrive as memory's direct call
+2	the reference model reads each Schema's type as tsc does
+2	trigger (function and method) arrives as memory's direct call
+1	twin-definitions
+6	types-handlers
+2	types-requirements
+2	types-slots
+2	types-tools
+2	values
+2	voidMember(s) iff a parameter typed by s may be left out
+1	withIdempotencyKey refuses a key that cannot travel as a header unchanged, and takes the rest
+2	wrapsValue(A) is false only where a's JSON is an object

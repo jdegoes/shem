@@ -9,12 +9,13 @@
 # npm test runs it); npm run test:parallel (scripts/parallel.mjs) runs each server's share so. The parts: setup (the
 # Shem copy refreshed, cards, typecheck, names: no server needed), old (the earlier revision's agents, made and checked),
 # shared (the checks that can share a server), held-bound, throughput, latency (leases, timer-prompt and
-# interrupt-prompt, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check and
-# move-guard). Without the old part, the current app is deployed already (scripts/golem-server.mjs --prebuilt); with
+# interrupt-prompt, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check), guard
+# (handover-prompt, then move-guard: they need only two deployments of their own, loaded, not deploy-check's, so the
+# two parts run on two servers in npm run test:parallel). Without the old part, the current app is deployed already (scripts/golem-server.mjs --prebuilt); with
 # SHEM_GOLEM_OLD_APP, the old part deploys the earlier revision from that directory, built there already, and this
 # directory holds the current build.
 set -euo pipefail
-ALL=setup,old,shared,held-bound,throughput,latency,watch-held,deploy
+ALL=setup,old,shared,held-bound,throughput,latency,watch-held,deploy,guard
 parts=",${SHEM_GOLEM_PARTS:-$ALL},"
 for p in ${parts//,/ }; do [[ ",$ALL," == *",$p,"* ]] || { echo "not ok - SHEM_GOLEM_PARTS: no part $p (the parts: $ALL)"; exit 2; }; done
 part() { [[ $parts == *",$1,"* ]]; }
@@ -43,6 +44,9 @@ if part setup; then
   # agent's are refused when host runs, and a long key maps to a hash (adversarial pass 83)
   ../shem-cloudflare/node_modules/.bin/esbuild scripts/names-check.ts --bundle --platform=node --format=esm --alias:@golemcloud/effect-golem=./scripts/sdk-stub.mjs --outfile=golem-temp/names-check.mjs --log-level=warning
   node golem-temp/names-check.mjs
+  # the sweep's reader of oplog databases (scripts/oplog-read.mjs), on databases made as Golem leaves them: one just
+  # made, with no table yet, holds no agent
+  node scripts/oplog-read-check.mjs
 fi
 [[ $parts == ",setup," ]] && exit 0
 # (on the throwaway server npm test starts, scripts/golem-server.mjs: its HTTP API's base)
@@ -368,15 +372,15 @@ part shared && { checked rerun-once 2 node scripts/rerun-once.mjs "$run" || fail
 # answered within 60 s (deploy-loads); and a deploy that fails, is signalled, or cannot delete its mover switches
 # forward first, within its bounds (last, as it deploys new revisions; see README, Deploy)
 part deploy && { checked deploy-check 4 node scripts/deploy-check.mjs || fail=1; }
+# a router Golem interrupts in the last moments of its watcher's turn, during a deploy, has its call ended as promptly
+# as one interrupted mid-turn: a turn ends only once the slot's other watcher has taken over (its own deploy: the
+# guard part, on a server of its own in a parallel run, after the deploy part in npm test)
+part guard && { checked handover-prompt 3 node scripts/handover-prompt.mjs "$run" || fail=1; }
 # a router never moves an actor ahead of its component's current deployment, and only a router of that deployment moves
 # one: one made on the newer deployment's revision while the earlier is current, and one of the earlier deployment that
-# reads the newer as current, each leave their actor where it is and serve it (the two latest deployments, which
-# deploy-check has just made, switched between through Golem's REST API; left on the newer)
-part deploy && { checked move-guard 2 node scripts/move-guard.mjs "$run" || fail=1; }
-# a router Golem interrupts in the last moments of its watcher's turn, during a deploy, has its call ended as promptly
-# as one interrupted mid-turn: a turn ends only once the slot's other watcher has taken over (after move-guard, which
-# needs deploy-check's two deployments the latest; this deploys one more)
-part deploy && { checked handover-prompt 3 node scripts/handover-prompt.mjs "$run" || fail=1; }
+# reads the newer as current, each leave their actor where it is and serve it (the two latest deployments, both loaded:
+# handover-prompt's and the one before it, switched between through Golem's REST API; left on the newer)
+part guard && { checked move-guard 2 node scripts/move-guard.mjs "$run" || fail=1; }
 # (it must find agents the run is known to have made and left: a counter here, a relay in the other component, made by
 # the shared part)
 named=(); part shared && named=("shemgolem:effect-main/ShemCounter(\"arg:{\\\"start\\\":$run}\")" "shemgolem:effect-other/ShemRelay(\"arg:{\\\"run\\\":$run}\")")

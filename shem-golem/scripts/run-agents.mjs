@@ -35,6 +35,7 @@ import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { readKeys } from "./oplog-read.mjs"
 
 const [mode, file, ...expected] = process.argv.slice(2)
 if (!["snapshot", "sweep"].includes(mode) || file === undefined) { console.error("usage: run-agents.mjs snapshot|sweep <file>"); process.exit(2) }
@@ -72,32 +73,13 @@ function agents(ours = (id) => components.has(id.slice(0, id.indexOf(":")))) {
   // (each layer's databases, in the order Golem's own scan reads them: the primary, then the archives; see the top)
   const layer = (f) => f.startsWith("durable-oplog-") ? 0 : Number(/-l(\d+)-/.exec(f)[1]) + (f.startsWith("durable-blob-") ? 1000 : 0)
   const files = readdirSync(kv).filter((f) => /^durable-(oplog|compressed-oplog-l\d+|blob-oplog-l\d+)-[0-9a-f]{64}\.db$/.test(f)).sort((a, b) => layer(a) - layer(b) || (a < b ? -1 : 1))
+  // (each read as scripts/oplog-read.mjs says: read-only, or as immutable with no -wal file; one just made, with no
+  // table yet, holds no agent)
   for (const f of files) {
-    // (read-only; a database in WAL mode that the server has closed has no -wal or -shm file, which a read-only
-    // connection cannot make (SQLITE_CANTOPEN): with no -wal file, everything is in the database itself, so it is read
-    // as immutable)
-    // (an agent's entries, or its presence marker: `durable-worker-oplog` in the primary, `durable-worker-c<n>-oplog`
-    // and `durable-worker-b<n>-oplog` in the archives, each with its `-present` twin)
-    // (`.timeout`: a database Golem is writing that moment is waited for, SQLite's busy timeout, up to 10 s; without it
-    // a read-only look failed at once with "database is locked", seen once in a parallel run's sweep, 2026-12-14, on a
-    // database whose table was not yet committed)
-    const read = (how) => execFileSync("sqlite3", ["-cmd", ".timeout 10000", `file:${join(kv, f)}?${how}`, "select distinct key from index_storage where namespace glob 'durable-worker-oplog' or namespace glob 'durable-worker-oplog-present' or namespace glob 'durable-worker-[cb][0-9]*-oplog' or namespace glob 'durable-worker-[cb][0-9]*-oplog-present'"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 })
-    let out = ""
-    try { out = read("mode=ro") } catch (e) {
-      if (!existsSync(join(kv, f))) continue   // (deleted meanwhile)
-      let why = String(e.stderr ?? e.message).split("\n")[0]
-      if (!existsSync(join(kv, `${f}-wal`))) {
-        try { out = read("immutable=1"); why = undefined } catch (e2) { why = `${why}; as immutable: ${String(e2.stderr ?? e2.message).split("\n")[0]}` }
-      }
-      if (why !== undefined) {
-        if (!existsSync(join(kv, f))) continue
-        // (a database Golem has just made, its table not yet committed, holds no agent yet: seen once, beside a
-        // running test, a primary database with no `index_storage`, as read-only and as immutable)
-        if (why.split("; as immutable: ").every((w) => /no such table: index_storage/.test(w))) continue
-        fail(`${f} could not be read: ${why}`)
-      }
-    }
-    for (const id of out.split("\n").filter(Boolean)) if (ours(id)) ids.add(id)
+    const r = readKeys(kv, f)
+    if (r.gone) continue
+    if (r.error !== undefined) fail(`${f} could not be read: ${r.error}`)
+    for (const id of r.keys) if (ours(id)) ids.add(id)
   }
   return ids
 }

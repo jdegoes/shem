@@ -9,6 +9,8 @@
 //   fits. `SHEM_TEST_WIDTH=1` runs them one at a time in the suite's own order, printing each as it comes.
 // - **Resources of its own.** Each file gets its own `TMPDIR` and `SHEM_PROPERTY_SCRATCH` (short paths, so a Unix
 //   socket's stays under macOS's 104 bytes), which must be empty when it ends: a file deletes what it makes, or fails.
+//   A folder it left without its owner's write permission fails it too; the runner restores the permission to
+//   delete it (test/remove.mjs), so what one file leaves never stops the run.
 //   (That covers all it makes: it makes its folders with `os.tmpdir()`, read from TMPDIR at each call, and its children
 //   inherit TMPDIR; no file names a temporary path of its own. The machine's own folder is not checked: what is new
 //   there is another run's.)
@@ -39,6 +41,9 @@
 //   1 a file runs whole.
 //
 //   SHEM_TEST_WIDTH=<cores>     the CPU budget (1: one file at a time, in order, printed as it runs)
+//   SHEM_TEST_BASE=<dir>        make the run's folders (each file's TMPDIR, ...) in <dir>, not the machine's TMPDIR
+//   SHEM_TEST_BROKER=<socket>   take the budget from a broker shared with other runners (test/budget.mjs, served by
+//                               code/test-all.mjs; SHEM_TEST_WIDTH is then the broker's budget, for weights)
 //   SHEM_TEST_COPIES=<n>        run every file n times at once (each copy in its own resources), to check isolation
 //   SHEM_TEST_MEASURE=1         rewrite the manifest's measured wall and CPU times (and `kind`) from this run's
 //                               passing files, and an `oks` the manifest lacks
@@ -48,10 +53,12 @@
 //   SHEM_TEST_SHARD_SECONDS=<s> the wall time a shard aims at (default 120)
 //   SHEM_TEST_DROP_SHARD=<k>    do not run shard k of a sharded file (to show the merge fails a missing shard)
 import { spawn, spawnSync } from "node:child_process"
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync,
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, statSync,
   unlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, loadavg, tmpdir } from "node:os"
 import { join } from "node:path"
+import { connectBudget } from "./budget.mjs"
+import { remove } from "./remove.mjs"
 import { acquire } from "./lock.mjs"
 
 /** The merge of a file's shards (test/properties/shards.ts, built into core's dist/). */
@@ -172,11 +179,20 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done)
     done({ result, output, seconds, silent, cpu: own + others, left, record })
   }
   child.on("exit", (code) => { exited = { code } })
+  /** Whether a process of its group is still there (a zombie whose parent has gone counts until it is reaped). */
+  const groupThere = () => { try { process.kill(-child.pid, 0); return true } catch (e) { return e.code === "EPERM" } }
+  let gone = false
   const tick = setInterval(() => {
     read()
     if (exited) {
-      // (its own exit, or killed: either way the rest of its group goes with it)
-      job.kill()
+      // (its own exit, or killed: either way the rest of its group goes with it, and its folders are judged once the
+      // group has gone: a process SIGKILLed is not gone the moment kill() returns, and one still running could add to
+      // a folder as it is judged or deleted)
+      if (!gone) {
+        job.kill()
+        if (groupThere()) return
+        gone = true
+      }
       return finish(hung ? "hung" : exited.code === 0 ? "passed" : "failed")
     }
     // (the deadline stretched by how oversubscribed the machine has been while the file ran: the highest 1-minute load
@@ -237,7 +253,8 @@ export const runSuite = async ({ root, suite, steps }) => {
   try { acquire(root, "test", `${suite} suite`) }
   catch (e) { console.log(`[run] ${e.message}`); process.exit(1) }
 
-  const base = mkdtempSync(join(realTmp.length > 48 ? "/tmp" : realTmp, "shem-run-"))
+  // (under SHEM_TEST_BASE if given: code/test-all.mjs gives each suite a folder of its run, checked empty at its end)
+  const base = mkdtempSync(join(process.env.SHEM_TEST_BASE || (realTmp.length > 48 ? "/tmp" : realTmp), "shem-run-"))
   const startedAt = Date.now()
   // (how many shards a file runs as: its measured wall time over the time a shard aims at, if the manifest marks it
   // shardable; at width 1, whole)
@@ -272,10 +289,15 @@ export const runSuite = async ({ root, suite, steps }) => {
   const measured = new Map()
 
   const killAll = () => { for (const j of running.values()) j.job.kill() }
-  const cleanup = () => { killAll(); for (const j of running.values()) j.ports.release(); rmSync(base, { recursive: true, force: true }) }
+  const cleanup = () => { killAll(); for (const j of running.values()) j.ports.release(); remove(base) }
   process.on("SIGINT", () => { cleanup(); process.exit(130) })
   process.on("SIGTERM", () => { cleanup(); process.exit(143) })
   process.on("exit", killAll)
+  // (never a stack trace: an error of the runner's own is the suite's failure, said as one, its files stopped and
+  // its folders deleted)
+  const crash = (e) => { console.log(`not ok - ${suite}: the runner failed: ${e instanceof Error ? e.message : String(e)}`); cleanup(); process.exit(1) }
+  process.on("uncaughtException", crash)
+  process.on("unhandledRejection", crash)
 
   const merging = []
   /** A sharded file's records merged: its verdicts printed as the whole file prints them, and checked. */
@@ -308,72 +330,95 @@ export const runSuite = async ({ root, suite, steps }) => {
     for (const p of problems) { failures.push(`${g.label}: ${p}`); console.log(`not ok - ${g.label}: ${p}`) }
   }
 
+  // (a budget shared with other runners, served by code/test-all.mjs: its path in SHEM_TEST_BROKER)
+  let broker
+  if (process.env.SHEM_TEST_BROKER) {
+    try { broker = await connectBudget(process.env.SHEM_TEST_BROKER, () => { console.log(`not ok - ${suite}: the shared budget (${process.env.SHEM_TEST_BROKER}) went away`); cleanup(); process.exit(1) }, `${root.split("/").pop()}/${suite}`) }
+    catch (e) { console.log(`not ok - ${suite}: no shared budget at ${process.env.SHEM_TEST_BROKER}: ${e.message}`); cleanup(); process.exit(1) }
+  }
   const sampler = setInterval(() => { const by = groups(); for (const j of running.values()) j.job.sample(by) }, 2000)
 
   await new Promise((all) => {
+    /** Start file `s`, of weight `w`; `after` once it has ended. */
+    const launch = (s, w, after) => {
+      load += w
+      const id = n++
+      const dir = join(base, String(id))
+      mkdirSync(dir)
+      const ports = claimPorts()
+      const [path, variant] = s.file.split(":")
+      const silentMs = Number(process.env.SHEM_RUN_SILENT_MS ?? 0) || (entries[s.name]?.deadline ?? 204) * 1000
+      const job = start({ cwd: root, node: s.node ?? [], file: path, env: { ...(variant === "fast" ? { SHEM_PROPERTY_FAST: "1" } : {}), ...(s.env ?? {}), ...(s.shard ? { SHEM_SHARD: `${s.shard.k}/${s.shard.n}` } : {}) },
+        silentMs, name: s.label, dir, live, ports: ports.range }, (r) => {
+        running.delete(id)
+        load -= w
+        ports.release()
+        files++
+        const problems = []
+        const { passed, marked } = okLines(r.output)
+        const expected = entries[s.name]?.oks
+        if (!s.shard) { total += passed - marked; todo += marked }
+        if (r.result === "hung") problems.push("hung")
+        else if (r.result !== "passed") problems.push("exited with an error")
+        // (a shard's `ok` lines are counted with its file's merged verdicts, once all its shards have ended)
+        else if (!s.shard && typeof expected === "number" && passed !== expected) problems.push(`${passed} passed, the manifest says ${expected}`)
+        // (a file run whole that keeps a record: its case list is the one the manifest measured)
+        if (!s.shard && entries[s.name]?.shardable === true && r.record !== undefined && r.result === "passed" && r.record.seed === "shem" && !measuring) {
+          const m = entries[s.name] ?? {}
+          if (typeof m.cases === "number" && (r.record.count !== m.cases || r.record.hash !== m.hash))
+            problems.push(`it generated ${r.record.count} cases (hash ${r.record.hash}), the manifest says ${m.cases} (hash ${m.hash})`)
+        }
+        if (r.left.length > 0) problems.push(`left ${r.left.length} file${r.left.length === 1 ? "" : "s"} in its TMPDIR or SHEM_PROPERTY_SCRATCH (it must delete what it makes): ${r.left.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${r.left.length > 5 ? ", ..." : ""}`)
+        const gone = remove(dir)
+        if (gone.locked.length > 0) problems.push(`left ${gone.locked.length} folder${gone.locked.length === 1 ? "" : "s"} without its owner's write permission (it must restore what it changes, even when a case fails): ${gone.locked.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${gone.locked.length > 5 ? ", ..." : ""}; unlocked and deleted`)
+        if (gone.error !== undefined) problems.push(`its folders could not be deleted (${gone.error})`)
+        const verdict = problems.length === 0 ? "passed" : `FAILED: ${problems.join("; ")}`
+        const times = `${r.seconds.toFixed(1)} s, CPU ${r.cpu.toFixed(1)} s, longest silence ${r.silent.toFixed(1)} s`
+        if (live) {
+          if (process.env.SHEM_RUN_TIMES) process.stdout.write(`[run] ${s.label}: ${times}\n`)
+        } else {
+          const body = r.output.endsWith("\n") || r.output === "" ? r.output : `${r.output}\n`
+          process.stdout.write(`[run] ---- ${s.label} ----\n${body}[run] ---- ${s.label}: ${verdict} (${times}) ----\n`)
+        }
+        for (const p of problems) { failures.push(`${s.label}: ${p}`); console.log(`not ok - ${s.label}: ${p}`) }
+        if (problems.length === 0 && s.copy === 1 && !s.shard) measured.set(s.name, { ...r, passed })
+        if (s.shard) {
+          const g = s.shard.group
+          g.results[s.shard.k] = { ...r, passed, marked, failed: problems.length > 0 }
+          if (--g.pending === 0) merging.push(mergeGroup(g))
+        }
+        after()
+      })
+      running.set(id, { job, ports })
+      return id
+    }
+    if (broker !== undefined) {
+      // (the shared budget: every file asked for at once, each started when the broker grants its weight, longest
+      // first across every suite asking it; each given back as it ends)
+      let left = queue.length
+      if (left === 0) return all()
+      queue.splice(0).forEach((s, k) => broker.ask(k, weight(s), wall(s), () =>
+        launch(s, weight(s), () => { broker.done(k); if (--left === 0) all() })))
+      return
+    }
     const next = () => {
       if (queue.length === 0 && running.size === 0) return all()
       for (let i = 0; i < queue.length; i++) {
         const s = queue[i], w = weight(s)
         if (running.size > 0 && (budget <= 1 || load + w > budget + 1e-9)) continue
         queue.splice(i, 1); i--
-        load += w
-        const id = n++
-        const dir = join(base, String(id))
-        mkdirSync(dir)
-        const ports = claimPorts()
-        const [path, variant] = s.file.split(":")
-        const silentMs = Number(process.env.SHEM_RUN_SILENT_MS ?? 0) || (entries[s.name]?.deadline ?? 204) * 1000
-        const job = start({ cwd: root, node: s.node ?? [], file: path, env: { ...(variant === "fast" ? { SHEM_PROPERTY_FAST: "1" } : {}), ...(s.env ?? {}), ...(s.shard ? { SHEM_SHARD: `${s.shard.k}/${s.shard.n}` } : {}) },
-          silentMs, name: s.label, dir, live, ports: ports.range }, (r) => {
-          running.delete(id)
-          load -= w
-          ports.release()
-          files++
-          const problems = []
-          const { passed, marked } = okLines(r.output)
-          const expected = entries[s.name]?.oks
-          if (!s.shard) { total += passed - marked; todo += marked }
-          if (r.result === "hung") problems.push("hung")
-          else if (r.result !== "passed") problems.push("exited with an error")
-          // (a shard's `ok` lines are counted with its file's merged verdicts, once all its shards have ended)
-          else if (!s.shard && typeof expected === "number" && passed !== expected) problems.push(`${passed} passed, the manifest says ${expected}`)
-          // (a file run whole that keeps a record: its case list is the one the manifest measured)
-          if (!s.shard && entries[s.name]?.shardable === true && r.record !== undefined && r.result === "passed" && r.record.seed === "shem" && !measuring) {
-            const m = entries[s.name] ?? {}
-            if (typeof m.cases === "number" && (r.record.count !== m.cases || r.record.hash !== m.hash))
-              problems.push(`it generated ${r.record.count} cases (hash ${r.record.hash}), the manifest says ${m.cases} (hash ${m.hash})`)
-          }
-          if (r.left.length > 0) problems.push(`left ${r.left.length} file${r.left.length === 1 ? "" : "s"} in its TMPDIR or SHEM_PROPERTY_SCRATCH (it must delete what it makes): ${r.left.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${r.left.length > 5 ? ", ..." : ""}`)
-          rmSync(dir, { recursive: true, force: true })
-          const verdict = problems.length === 0 ? "passed" : `FAILED: ${problems.join("; ")}`
-          const times = `${r.seconds.toFixed(1)} s, CPU ${r.cpu.toFixed(1)} s, longest silence ${r.silent.toFixed(1)} s`
-          if (live) {
-            if (process.env.SHEM_RUN_TIMES) process.stdout.write(`[run] ${s.label}: ${times}\n`)
-          } else {
-            const body = r.output.endsWith("\n") || r.output === "" ? r.output : `${r.output}\n`
-            process.stdout.write(`[run] ---- ${s.label} ----\n${body}[run] ---- ${s.label}: ${verdict} (${times}) ----\n`)
-          }
-          for (const p of problems) { failures.push(`${s.label}: ${p}`); console.log(`not ok - ${s.label}: ${p}`) }
-          if (problems.length === 0 && s.copy === 1 && !s.shard) measured.set(s.name, { ...r, passed })
-          if (s.shard) {
-            const g = s.shard.group
-            g.results[s.shard.k] = { ...r, passed, marked, failed: problems.length > 0 }
-            if (--g.pending === 0) merging.push(mergeGroup(g))
-          }
-          next()
-        })
-        running.set(id, { job, ports })
+        launch(s, w, () => next())
         if (budget <= 1) break
       }
     }
     next()
   })
   clearInterval(sampler)
+  broker?.end()
   await Promise.all(merging)
   // (a sharded file with no shard to run: every shard dropped)
   for (const g of sharding.values()) if (g.pending === 0 && g.results.every((x) => x?.dropped)) await mergeGroup(g)
-  rmSync(base, { recursive: true, force: true })
+  { const gone = remove(base); if (gone.error !== undefined) { failures.push(`${suite}: its folder ${base} could not be deleted (${gone.error})`); console.log(`not ok - ${suite}: its folder ${base} could not be deleted (${gone.error})`) } }
 
   // (no check of the machine's own temporary folder: a file makes its folders with `os.tmpdir()`, which reads TMPDIR
   // at each call, its children inherit TMPDIR, and no test or source names a temporary path of its own, so all it

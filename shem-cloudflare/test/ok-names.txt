@@ -1,0 +1,217 @@
+# The ok names of shem-cloudflare's suites run on their own (npm test, then npm run properties), each with how many times it is said;
+# code/test-all.mjs checks a combined run against them. Made with node test-all.mjs --names shem-cloudflare (in code/).
+1	AB-CF1 an actor's attached caller whose acknowledgements lag (refused for 3 s) is given backpressure, not let go
+1	AB-CF2 a turn waiting for room for fewer elements than the caller acknowledges at a time
+1	AB-CF3 an actor streaming from its own timers (each turn from its object's alarm), its caller's acknowledgements refused for 3 s and its answer cut off after 85 elements
+1	ADB-CF1 the control
+1	ADB-CF2 a /fncall aborted while its call is still being kept (its record's write held 800 ms) is interrupted
+1	ADB-CF3 a /fncall whose caller was gone before the object began (its signal aborted already) is interrupted
+1	ADB-CF4 a /fnattach aborted while the call kept is still being looked up (its record's read held 800 ms) is interrupted
+1	ADB-CF5 a /fnattach whose caller was gone before the object began is interrupted
+1	ADV-CF1 an actor's request to a created id that was never created does not create it
+1	ADV10-CF1 an implementation made by a second copy of shem is hosted
+1	ADV102-CF1 the Worker answers a request to a route that is not there 404 whatever its body, as Http.handler does
+1	ADV103-CF1 a send whose receiver is evicted while applying it is sent again, not dropped
+1	ADV103-CF2 an object evicted while applying its function call's answer still answers its caller
+1	ADV104-CF1 a send kept for a retry is not dropped by its receiver once a later send from the same sender has gone
+1	ADV104-CF2 Http.provider over the Worker
+1	ADV108-CF1 a timer's end whose turn the storage refused is sent again, not dropped
+1	ADV108-CF2 a refused alarm puts the actor back to what is stored
+1	ADV108-CF3 an invocation refused to its calling actor is answered even when the caller's storage refuses the answer at first
+1	ADV109-CF1 host refuses a functions value that is no Layer, actors that are no list or no implementations, and options that are no object, naming each
+1	ADV110-CF1 a triggered request refused to its sender while its alarm is refused too is delivered once the storage takes alarms again
+1	ADV110-CF2 a creation whose record the storage refuses is sent again, not dropped
+1	ADV112-CF1 a function call re-run after its caller's eviction gets the elements its caller had sent it
+1	ADV113-CF1 a turn the storage refused does not run again a function call still running in its object
+1	ADV118-CF1 an interrupted sleep's stored timer, firing later, does not end the slot's next sleep, nor the invocation twice
+1	ADV121-CF1 literal-keyed modes, linked children, fan-out, busy-slot replacement and receiving requests answer on Cloudflare as on memory
+1	ADV129-CF1 an actor's request reads a key derived from its invocation's (the same for the same header, another for another, a fresh one with none), and a function it calls keeps it
+1	ADV129-CF2 an implementation's own retry policy
+1	ADV16-CF1a (control) a root child keyed "a" whose done handler crashes is removed
+1	ADV16-CF1b a root child keyed "constructor" whose done handler crashes is removed
+1	ADV17-CF1 an actor requesting one definition of a function name does not run another definition's implementation of it
+1	ADV18-CF1 an actor's function request is answered (not left waiting forever) when the functions Layer fails to build
+1	ADV20-CF1 a key that names no actor (neither arg
+1	ADV24-CF1 a triggered creation (request(Actor.create(D))(arg).trigger()) creates the actor
+1	ADV26-CF1 a streaming method an actor calls on itself emits its elements to the calling node
+1	ADV27-CF1 succeedFor on an invocation an actor serves to its own root-level request ends it
+1	ADV3-CF1 a request to an actor that cannot start ends, rather than waiting for ever
+1	ADV30-CF1 a call to an actor whose initial state does not encode, leaving the state as it is, is answered interrupted (409), as on memory
+1	ADV36-CF1 a call to an actor-created actor whose init throws is answered interrupted (409), as on memory and Cluster, not 404
+1	ADV4-CF0 without enable_request_signal the runtime does not deliver the abort to the object
+1	ADV4-CF1 a turn whose new state does not encode answers its caller
+1	ADV4-CF1 an aborted POST /call interrupts its invocation
+1	ADV4-CF2 an aborted POST /call to a streaming method interrupts its invocation
+1	ADV4-CF3 an aborted POST /<actor>/<key>/<method> interrupts its invocation
+1	ADV4-CF4 an aborted POST /<actor>/<key>/<method> to a streaming method interrupts its invocation
+1	ADV4-CF5 cancelling the body of POST /call's answer interrupts its invocation
+1	ADV4-CF6 cancelling the body of POST /call's streamed answer interrupts its invocation
+1	ADV4-CF7 cancelling the body of POST /<actor>/<key>/<method>'s streamed answer interrupts its invocation
+1	ADV45-CF1 a triggered call with an undefined field runs, as on TestRuntime
+1	ADV46-CF1 a request made by a mode replaced before the request opens is not sent
+1	ADV5-CF1 of two request modes, the one entered last is the mode
+1	ADV5-CF2 an actor with a linked child whose first state does not encode is refused, as one without is
+1	ADV51-CF1 abandoned timeouts do not stop an actor's timers
+1	ADV52-CF1 timers due at the same millisecond fire in the order scheduled
+1	ADV53-CF1 a sleep of a fractional number of millis ends
+1	ADV53-CF2 a timer due earlier within the same millisecond fires first
+1	ADV61-CF1 the Worker's HTTP route
+1	ADV64-CF1 a stop sent while an actor drives itself lands before the loop runs to its cap, as on memory
+1	ADV78-CF2 a stopping succeed whose value does not encode is that node's defect
+1	ADV79-CF1 a sleep started in a turn whose function call's Layer is still building survives an eviction
+1	ADV79-CF2 a loop of zero-length sleeps ends
+1	ADV79-CF3 a request to another actor made in a turn whose function call's Layer is still building survives an eviction, and arrives once
+1	ADV79-CF4 a numbered wire sent again (a restored sender's outbox) is applied once
+1	ADV8-CF1 an id passed in an argument reaches the actor its input names, however its key is spelled
+1	ADV8-CF1 an object evicted with a pending outbox sends it promptly, without another wire
+1	ADV80-CF1 a restored object woken only by a numbered wire it already applied sends its stored outbox
+1	ADV83-CF1 timers an alarm cut off mid-send had taken out of storage still fire after a restart
+1	ADV84-CF1 an alarm run again after being cut off mid-send sends the outbox its first run stored
+1	ADV85-CF1 an alarm cut off mid-send, with a later timer pending, still sends its moved timers when run again
+1	ADV86-CF1 an alarm cut off mid-send, a wire it delivered having set a later timer, still sends its moved timers when run again
+1	ADV89-CF1 a failed prompt does not drop steering given before it started
+1	ADV9-CF1 a long function call completes after its caller's object is evicted, run once
+1	ADV9-CF1 an id passed in an argument reaches the object the Worker reaches with that key
+1	ADV9-CF2 a sleep longer than a date can hold does not stop a short one beside it
+1	ADV92-CF1 an actor whose state outgrows one storage value keeps answering
+1	ADV92-CF2 a request carrying a large argument leaves its sender
+1	ADV94-CF1a 200 sleeps due at one time all end within Cloudflare's 128 keys per storage call
+1	ADV94-CF1b one turn calling 200 actors stays within Cloudflare's 128 keys per storage call
+1	ADV94-CF2 an actor whose argument key is over 2 KiB can call another (the receiver's from
+1	ADV94-CF3 a send whose JSON is under CHUNK but whose serialized value is over a KV-backed object's 128 KiB is stored
+1	ADV94-CF4 what an object stored before (a from
+1	ADV95-CF1 a SQLite-backed object's old from
+1	ADV95-CF2 an actor whose argument key is over 128 KiB answers on a KV-backed object
+1	ADV95-CF3 a KV-backed object applies, once, a wire from a sender whose old from
+1	ASB-CF1 an actor's attached caller that does not acknowledge
+1	ASB-CF2 an element longer than 8,000,000 characters is kept alone; the next waits until it is acknowledged
+1	ASB-CF3 the 10 s a caller cut off has run from when the object first found it so, kept in storage
+1	ASB-CF4 an invocation that goes quiet with elements kept for a caller cut off
+1	ASB-CF5 letting go of 1,500 kept elements deletes them in batches, each its own write
+1	ASB-CF6 a caller reconnecting (/reattach) while an element is answered between reading what is kept and attaching
+1	ASB-CF7 a turn waiting for room for a caller cut off waits while the caller may come back, and goes on once its lease has lapsed 10 s and its call is fenced
+1	CF-HB1 an actor's turn waits while its caller holds 10,000 elements unread, and is applied once the caller reads
+1	CF-HB2 a whole turn, and a single element, is admitted where nothing is held
+1	CF-HB3 the 8,000,000-character bound
+1	CF-HB4 a caller that goes away releases the actor at once
+1	CF-HB5 a client over HTTP that does not read holds the actor's turn back, and lets it go on as it reads
+1	CF1 an actor is a Durable Object; its state persists
+1	CF10 the Worker's routes answer as Http.handler does
+1	CF2 a function, then an actor-to-actor request
+1	CF3 timers are Durable Object alarms
+1	CF4 a streaming method streams to an external caller
+1	CF5 a function call cut off by a restart runs again
+1	CF6 a harness runs on Cloudflare
+1	CF7 the worker answers as Http does
+1	CF8 a harness with a workspace (Workspace.files
+1	CF9 Effect code elsewhere calls Cloudflare-hosted actors with the client API
+4	Cloudflare
+1	Cloudflare under the storage limits shim, the k-th write of each kind refused
+1	Cloudflare, an object aborted at a generated storage write
+1	DROP306-CF an element that arrives after its stream's end is dropped on Cloudflare
+1	ECR-CF1 the control
+1	ECR-CF2 the turn answering the second element (before another call) refused once by the storage, then applied again
+1	EMC-CF1 an actor's object evicted mid-call
+1	EMC-CF2 a method that streams, its object evicted mid-call
+1	EMC-CF3 an attach to a receipt, its object evicted mid-stream
+1	EMC-CF4 a caller away while the restored actor answered an element is given it as it reconnects
+1	EMC-CF5 a caller that took its end leaves nothing kept for it in the actor's object
+1	ES-CF1 an end an earlier deploy kept unmarked, past its hold, is collected once the object is next loaded; one still held is marked, and collected when due
+1	ES-CF2 many unmarked ends (300, over two batches of the scan), all past their hold
+1	HA-CF1 a function's answer its actor holds open while it has no room for its caller's elements, the actor evicted while it holds it
+1	HA-CF2 an actor's streaming function call run again after its function object is evicted mid-stream
+2	KV-backed limits
+1	LS-1 a caller cut off whose lease lapses is fenced 10 s on, not 15 minutes
+1	LS-2 a caller cut off 12 s while its lease is renewed keeps its call, and hears every element once
+1	PCF1 Cloudflare
+1	PCF2 Cloudflare
+1	RA-CF1 the control
+1	RA-CF2 the alarm's move of the due timer refused, and every write for 300 ms after
+1	RA-CF3 the alarm's move of the due timer refused once, with an end kept to be collected in a quarter of an hour
+1	RA-CF4 the caller's acknowledgement of the end refused twice by the storage
+1	RA-CF5 test/properties-refusals.mjs's counterexample
+1	RB-CF1 a caller reconnecting more than a minute after its call ended hears the call's real end, kept in storage
+1	RB-CF2 an object evicted again between the call's end and the caller's reconnect
+1	RB-CF3 a caller that cannot reach its object for 40 tries (about three minutes) hears interruption, as on Golem, and waits no longer; its lease then lapses, and the call is fenced
+1	RS-CF1 the audit's probe
+1	RS-CF2 evicted before its first element, reconnecting while the call runs again
+1	RS-CF3 a caller that took its end leaves nothing kept for it in its function object
+1	RW-CF1 a kept interruption (its turn's write refused) whose turn then has no room for a caller's elements is tried again once the caller acknowledges, not on a timer (no alarm runs while it waits); evicted meanwhile, the object tries it again as it next loads; applied, it is no longer kept, and the invocation is no longer served
+1	RW-CF2 a caller's elements sent to an invocation whose invoke waits for room are applied after it, as on memory
+1	RW-CF3 a caller's interruption of an invocation whose invoke waits for room is applied after it, as on memory
+1	RW-CF4 an actor restored by a wire whose turn waits for room still asks again for the function call it waits on, whose function object lost its run
+1	SB-CF1 a function's stream of 3,000 elements to a connected caller
+1	SB-CF2 an actor's stream of 300 elements, one a turn, to a connected caller
+1	SB-CF3 a caller cut off (its function object evicted, every reconnect refused for 15 s) while the call, run again, streams 12,000,000 characters
+1	SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold
+1	SB-CF5 an element longer than 8,000,000 characters, to a caller cut off
+1	SB-CF6 a run waiting for room for a long element after two short ones, fewer than its connected caller acknowledges at a time
+2	SQLite-backed limits
+1	SR-CF1 a run full of elements its attached caller has had, every acknowledgement refused for 3 s
+1	SR-CF2 a run full of elements its caller has had, its acknowledgements refused, and the caller's answer cut off
+1	SR-CF3 a caller that heard an element of a run lost to an eviction, reconnecting to the call run again
+1	SR-CF4 a run whose call its object could not forget at once (the write keeping its end refused, up to three times) is not run again
+1	T14-CF1 a function's triggerAt made on Cloudflare runs at its time after its object is evicted, once, with its key
+1	T14-CF2 a function's triggerAt cut off mid-run by an eviction runs again, with the same key, then no more
+1	T14-CF3 a function's triggerAt due after a restart of the runtime runs once, with its key
+1	T15-CF1 the Worker serves creation, submission, re-attachment, and methods that receive (NDJSON in), as Http.handler does
+1	T15-CF2 Http.provider over the Worker
+1	T15-CF3 a call that receives streams both ways at once through the Worker
+1	T15-CF4 a submitted invocation's outcome outlives an eviction of its actor's object, before and after it ends
+1	T15-CF5 a re-attached caller going away interrupts the invocation, and every later attachment ends interrupted at once, as on memory
+1	T17-CF1 an implementation calls an actor
+1	T17-CF10 an implementation calls the actor awaiting it
+1	T17-CF11 a call whose actor's object is evicted mid-call runs again, and answers
+1	T17-CF12 a call an implementation triggers at a time is kept by its actor's object
+1	T17-CF13 a call whose function object is evicted mid-call runs again, and answers
+1	T17-CF2 an implementation creates an actor and calls it
+1	T17-CF3 an implementation calls another function, implemented elsewhere
+1	T17-CF4 an implementation submits an invocation and attaches its receipt
+1	T17-CF5 an implementation streams a call's elements
+1	T17-CF6 an implementation sends a call elements
+1	T17-CF7 an implementation triggers a call now, and at a time
+1	T17-CF8 a call an implementation interrupts is interrupted in its actor
+1	T17-CF9 an implementation lists what is registered
+1	T21-CF1 through Http.provider, a function's triggerAt is kept by the Worker
+1	T21-CF2 POST /fn/<name> with Trigger-At answers 202 once kept; a time that is none, a function that streams, an argument that does not decode
+1	T21-CF3 a function's triggerAt sent through Http.provider and due after a restart of the runtime runs once, with its key
+1	T22-CF1 a remote function nothing implements stops the Worker starting, with the error memory reports
+1	T22-CF2 the control
+1	T22-CF3 a functions Layer that fails, or dies, stops the Worker starting, with memory's error
+1	T22-CF4 a Layer that cannot be built at startup (asynchronous) is built on the first /fn/ request, answered its error; actor routes and /call are served meanwhile
+1	T22-CF5 a functions Layer that never finishes building leaves actor routes and /call served; a /fn/ call waits on it 30 s, then is answered 503 with Retry-After; through Http.provider, a function's triggerAt dies naming the 503 rather than waiting for ever
+1	T22-CF6 a Layer that dies with its own error mentioning the global scope stops the Worker starting (only workerd's refusal defers the build); the control, a build workerd refuses at startup, is built on the first /fn/ request
+1	T23-CF1 the Worker serves /fn/<name> as Http.handler does
+1	T23-CF2 through Http.provider
+1	T23-CF3 a function that receives streams both ways at once through the Worker
+1	T23-CF4 a caller going away interrupts the function's call in its object; the control, not cut off, finishes
+1	T23-CF5 a call is kept in its function object as an actor's is
+1	T23-CF6 a stream evicted after an element
+1	T23-CF7 a stream evicted before its first element
+1	T25-CF1 the route by hand
+1	T25-CF2 the caller gone at once and the actor's object evicted before the time
+1	T25-CF3 the runtime restarted before the time
+1	T25-CF4 through Http.provider, the caller gone once Actor.client(A).m.triggerAt returns
+1	TAF-CF1 a /fn/ request with a bad Trigger-At while the functions Layer is still building
+1	TAF-CF2 a /fn/ request with a bad Trigger-At whose functions Layer failed to build
+1	TAF-CF3 POST /call with a bad Trigger-At
+1	TAF-CF4 POST /call with a good Trigger-At keeps the call for its time, as an actor method's route does
+1	TAF-CF5 POST /call
+1	TR-CF1 the control
+1	TR-CF2 a trigger whose turn the storage refuses (three times) is answered 202, kept, and applied once the storage takes it
+1	TR-CF3 one refused and then evicted before the retry is applied once, from storage
+1	TR-CF4 through Http.provider
+1	TS-CF1 a caller torn (the run it heard from lost to an eviction, the call run again) whose stops the object refuses for 4 s, without the request-signal flag
+1	TS-CF2 a caller torn whose stop the object takes but cannot store (the storage refuses to forget the call for 4 s), its object then evicted
+1	TS-CF3 a function calling an actor's stream interrupts it (its caller's timeout) while the actor's object refuses the interruption for 4 s, without the request-signal flag
+1	TS-CF4 an actor's interruption whose turn the storage refuses
+2	cloudflare consistency
+1	cloudflare faults
+2	cloudflare values
+12	coverage
+1	delivery on Cloudflare
+1	delivery on Cloudflare across a restart point
+1	delivery on Cloudflare, the callee to its caller
+4	equal constructor arguments, however their key is spelled, reach one Durable Object through the Worker
+4	every accepted actor and method name reaches its actor through the Worker as through Http.handler
+4	the Worker's routes give each request the status Http.handler gives

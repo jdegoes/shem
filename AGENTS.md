@@ -17,6 +17,7 @@ repository; see [README.md](README.md)).
 | [`shem-website/`](shem-website/) | The website and docs (Astro and Starlight), served at <https://degoes.net/shem/>: landing page `src/pages/index.astro`, docs `src/content/docs/docs/`, sidebar order `src/docs-order.ts`, the talk decks `src/pages/talk/index.astro` and `src/pages/open-mic/index.astro` (unlinked; the latter reads its snippets from `shem/test/open-mic.ts`). |
 | [`shem-tickets/`](shem-tickets/) | Tickets: bugs, features, docs and test work, one Markdown file each. Format in [`shem-tickets/AGENTS.md`](shem-tickets/AGENTS.md). |
 | `.github/workflows/` | GitHub Actions: `pages.yml` deploys the website. |
+| `test-all.mjs` | Every package's tests and property suites in one run, under one CPU budget (see [README.md](README.md), Build and test). |
 
 ## Prerequisites
 
@@ -47,7 +48,7 @@ npm run properties   # its property suites (shem, Cluster, Cloudflare, Golem)
 `shem` also has `npm run build` (to `dist/`). After changing the core,
 run its tests and each property suite, then reinstall and test the
 providers, then the website. The loops in [README.md](README.md) do all
-of it.
+of it; `node test-all.mjs` runs every package's tests at once.
 
 ## Rules for changes
 

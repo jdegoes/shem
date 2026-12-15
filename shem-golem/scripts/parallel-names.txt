@@ -109,6 +109,9 @@
 1	old-agent-unmovable-mover-deleted
 1	old-receipt-reattach-interrupted
 1	old-router-end-after-move
+1	oplog-read-agents
+1	oplog-read-fresh
+1	oplog-read-garbage
 1	other-component-key
 1	other-component-no-helper-agents
 1	other-component-read

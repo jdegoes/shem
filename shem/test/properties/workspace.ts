@@ -41,7 +41,7 @@
  */
 import { Arbitrary, Effect, Exit, Layer } from "effect"
 import { spawnSync } from "node:child_process"
-import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -226,8 +226,7 @@ const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`
 const command = (c: Cmd): string => c.c === "printf" ? `printf %s ${quote(c.text)} > ${quote(`./${c.p}`)}` : c.c === "mkdir" ? `mkdir -p ${quote(`./${c.p}`)}` : c.c === "rm" ? `rm -f ${quote(`./${c.p}`)}` : `cat ${quote(`./${c.p}`)}`
 type AdapterName = "memory" | "local" | "files" | "remote"
 const scratch = process.env.SHEM_PROPERTY_SCRATCH ? (mkdirSync(process.env.SHEM_PROPERTY_SCRATCH, { recursive: true }), process.env.SHEM_PROPERTY_SCRATCH) : tmpdir()
-const root = tempDir(join(scratch, "shem-ws-props-"))
-process.on("exit", () => { rmSync(root, { recursive: true, force: true }) })
+const root = tempDir(join(scratch, "shem-ws-props-"))   // (deleted when the process exits: test/temp)
 const envOf = (a: AdapterName): Layer.Layer<never> => (a === "files"
   ? ShemProvider.host(Workspace.files)
   : ShemProvider.host(Workspace.sandboxed).pipe(Layer.provide(a === "memory" ? WorkspaceMemory.layer : a === "local" ? WorkspaceLocal.layer(join(root, "local"))
@@ -503,7 +502,10 @@ const planOf = (shape: StartShape, r: () => number, rootLen: number): Plan & { r
     case "multibyte name": { const n = pick(r, ["日本語.txt", "é-ü-ß", "🙂🙂", "ẞ́x"]); return simple(n, [[n, content || "old"]]) }
     case "hard-linked file": return simple("t", [["t", content || "old"]], [], (d) => linkSync(join(d, "t"), join(d, "t2")))
     case "near-limit total path": {
-      // (the workspace's directory plus this path: 990 to 1020 bytes, past where a temporary file's name fits on macOS)
+      // (the workspace's directory plus this path: 990 to 1020 bytes, past where a temporary file's name fits on macOS;
+      // `rootLen` is the directory's real path's length: the kernel counts a path's length after its symbolic links are
+      // followed, and under /tmp, a link to /private/tmp, a path of 1,017 bytes is 1,025 and cannot even be planted
+      // (ENAMETOOLONG; the file stopped there, under code/test-all.mjs's /tmp folders, 2026-12-15))
       const total = pick(r, [990, 1005, 1020]) - rootLen - 2
       const segs: Array<string> = []
       let left = total - 2
@@ -541,6 +543,11 @@ const opOf = (c: RbCase, plan: Plan, memoryBig: string): Opn => {
 const rbScratch = join(root, "rollback")
 mkdirSync(rbScratch, { recursive: true })
 const rbRoot = (a: "local" | "remote") => join(rbScratch, a)
+/** The read-only directories the cases make (their starting shapes' and the EACCES fault's) made writable again. */
+const writable = (d: string): void => {
+  try { if (!lstatSync(d).isDirectory()) return; chmodSync(d, 0o755) } catch { return }
+  for (const n of readdirSync(d)) writable(join(d, n))
+}
 /** The Sandbox functions over an adapter (local, remote over local, memory), as Layers. */
 const rbLayer = (a: "local" | "remote" | "memory", at: string): Layer.Layer<never> => (a === "memory" ? WorkspaceMemory.layer : a === "local" ? WorkspaceLocal.layer(at)
   : Layer.unwrap(Effect.map(Effect.provide(WorkspaceRemote.handler, WorkspaceLocal.layer(at)),
@@ -618,7 +625,7 @@ const rollbackCase = (c: RbCase, fns: Fns, r: () => number): Effect.Effect<strin
   const at = rbRoot(c.adapter)
   const dir = join(at, derive(workspace))
   mkdirSync(dir, { recursive: true })
-  const plan = planOf(c.shape, r, dir.length)
+  const plan = planOf(c.shape, r, realpathSync(dir).length)
   plan.fs(dir)
   if (c.fault === "EACCES") { mkdirSync(join(dir, "rofault")); chmodSync(join(dir, "rofault"), 0o555) }
   const o = opOf(c, plan, "")
@@ -633,7 +640,9 @@ const rollbackCase = (c: RbCase, fns: Fns, r: () => number): Effect.Effect<strin
 })
 /** Known causes, by case (none: ADV106-4 and ADV106-5, which (c) found, are fixed, and every failure fails the file). */
 const RB_KNOWN: ReadonlyArray<{ readonly bucket: string; readonly note: string; readonly matches: (c: RbCase, why: string) => boolean }> = []
-const rollbackSuite = Effect.gen(function* () {
+// (in a finalizer: a case that fails, or dies, still leaves every directory writable, so the scratch folder can be
+// deleted; it once stopped part way under load and left 0555 directories its runner could not delete, 2026-12-15)
+const rollbackSuite = Effect.ensuring(Effect.gen(function* () {
   const started = Date.now()
   const r = rng(seedOf(`${process.env.SHEM_PROPERTY_SEED ?? "shem"}:rollback`))
   const failures = new Map<string, Array<string>>()
@@ -668,11 +677,8 @@ const rollbackSuite = Effect.gen(function* () {
   line(name, failures.get(""))
   for (const k of RB_KNOWN) line(`${name} [${k.bucket}]`, failures.get(k.bucket), k.note)
   for (const cv of coverages) cv.report()
-  // (the read-only directories made writable again, so the scratch folder can be removed)
-  const writable = (d: string): void => { chmodSync(d, 0o755); for (const n of readdirSync(d)) { const f = join(d, n); if (lstatSync(f).isDirectory()) writable(f) } }
-  writable(rbScratch)
   console.log(`# rollback: ${rbStats.cases} cases (${rbStats.failed} failed operations, ${rbStats.succeeded} succeeded); ran in ${Date.now() - started} ms`)
-})
+}), Effect.sync(() => writable(rbScratch)))
 
 // ---------------------------------------------------------------- running both
 

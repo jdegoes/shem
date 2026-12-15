@@ -14,25 +14,34 @@
 // ../shem-cloudflare beside it (links to code/shem and code/shem-cloudflare), its build markers rewritten for its path
 // (scripts/build-markers.mjs) so that its deploy builds nothing, and runs through that clone's scripts/golem-server.mjs:
 //
+//   S2   test.sh's deploy part: deploy-check
+//   S11  test.sh's guard part: handover-prompt, then move-guard (two deployments of its own, not deploy-check's)
 //   S1   test.sh's old part: the earlier revision's agents, deployed from its build, then old-agents-check
 //   S3   held-bound           S4   watch-held (it holds every pool inbox)
 //   S7   test.sh's shared part: the checks that can share a server, then those that read the agents they made
 //   S8   properties (timers)  S9   properties:delivery   S10  properties:restarts (each swept: scripts/swept.sh)
-//   S2   test.sh's deploy part: deploy-check, then move-guard
 //   S6   throughput
 //   S5   test.sh's latency part: leases, timer-prompt, interrupt-prompt
 //
-// S2's, S6's and S5's time bounds are for a server running nothing else, and failed with other servers starting and
-// deploying beside them (the machine's load 25 to 29 of its 32 cores: deploy-check's deploy-existing-unheld 1,560 ms of
-// 1,500, deploy-disconnect-prompt, throughput 26,148 characters a second of 30,000, 2026-12-14): they start once every
-// other server has started and is past its deploys (S1's old phase included), the others' checks going on. Golem's
+// S2 is the long pole (7m11s in a combined run, 2026-12-15, the last 4.5 min alone): it starts first, and its checks
+// that need no deployment of deploy-check's (handover-prompt, move-guard) run beside it on S11. S6's and S5's time
+// bounds are for a server running nothing else, and failed with other servers starting and deploying beside them (the
+// machine's load 25 to 29 of its 32 cores: throughput 26,148 characters a second of 30,000, 2026-12-14): they start
+// once every other server has started and is past its deploys (S1's old phase included), the others' checks going on.
+// (S2's did too, then: deploy-check's deploy-existing-unheld 1,560 ms of 1,500, and deploy-disconnect-prompt, beside the
+// other servers' deploys. Started first under the budget, it is to show whether that holds now; its bounds are not
+// raised.) Golem's
 // built-in artifacts, which each new server downloads as it starts, are fetched once, beside the builds, by a server that
 // runs nothing, kept for later runs (/private/tmp/shem-golem-artifacts-<golem version>), and copied into each server's
 // data directory (golem-server.mjs, SHEM_GOLEM_ARTIFACTS): a download failed twice, and that server never started. Each test.sh share ends with its own sweep of the
 // agents it made (scripts/run-agents.mjs). Servers are started in the order above under a CPU budget (BUDGET, less
 // what the machine's other processes keep busy, `budget`): a server
 // weighs HEAVY while it starts and deploys (until golem-server.mjs or ordering-copy.mjs says it deployed, or its first
-// check ends; S1 and S2, which deploy throughout, always), then its own weight; the next server starts once it fits.
+// check ends; S1, S2 and S11, which deploy throughout, always), then its own weight; the next server starts once it fits.
+// Beside the other packages' suites (code/test-all.mjs, which gives the path of its budget in SHEM_TEST_BROKER), the
+// budget is that one, shared (shem/test/budget.mjs): each server asks it for HEAVY ahead of every suite's files (the run
+// is the long pole), up to --budget at once, and gives back what it no longer weighs once past its deploy, and all of
+// it when it ends; the cores busy elsewhere are then the suites', already counted, and not measured.
 // Each server's output is printed whole when it ends, with its wall time and the load average then; every not ok line,
 // every server that failed without one, and every server whose deploy built again, is reported at the end; and the ok
 // names, with how many times each is said, must equal a sequential run's (scripts/parallel-names.txt, made with
@@ -53,19 +62,21 @@ import { availableParallelism, cpus, loadavg, setPriority } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { rewrite } from "./build-markers.mjs"
+import { connectBudget } from "../../shem/test/budget.mjs"
 
 const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const CODE = realpathSync(join(D, ".."))
 const ROOT = "/private/tmp", PREFIX = "shem-golem-parallel-", SERVER_PREFIX = "shem-golem-server-"
-/** The CPU budget (the machine's 32 cores, less room for the rest), and a server's weight while it starts and deploys
- *  (a fresh server's start and first deploy keep about six cores busy: research/test-parallelism-plan.md). */
+/** The CPU budget (the machine's 32 cores, less room for the rest), a server's weight while it starts and deploys, and
+ *  the builds' (measured alone, at nice 19, 2026-12-15: a server's start, deploy and stop took 81.9 s of CPU over 17.6 s,
+ *  4.7 cores; one `golem build --force-build` 51.1 s over 20.8 s, 2.5 cores, and the run makes three side by side). */
 const BUDGET = (() => {
   const given = process.argv.find((a) => a.startsWith("--budget="))?.slice(9)
   if (given === undefined) return 28
   const n = Number(given)
-  if (!Number.isInteger(n) || n < 6) { console.error(`--budget=${given}: a whole number of cores, at least one server's HEAVY (6)`); process.exit(2) }
+  if (!Number.isInteger(n) || n < 5) { console.error(`--budget=${given}: a whole number of cores, at least one server's HEAVY (5)`); process.exit(2) }
   return n
-})(), HEAVY = 6
+})(), HEAVY = 5, BUILDS = 8
 /** The machine's cores, and how many of them the processes outside this run keep busy: the budget is never more than
  *  the cores they leave. Measured as the machine's busy CPU time (every core's ticks, `os.cpus()`) less this run's (its
  *  processes' CPU time, `ps`), each over the last `SAMPLE` or more, and the most of that over the last `PEAK`: what
@@ -323,6 +334,15 @@ const stop = async (signal) => {
 }
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => void stop(s))
 
+// (a budget shared with the other packages' suites: code/test-all.mjs's. Not passed on: nothing this run starts asks it)
+const BROKER = process.env.SHEM_TEST_BROKER
+delete process.env.SHEM_TEST_BROKER
+let broker
+if (BROKER) {
+  try { broker = await connectBudget(BROKER, () => { if (stopping === undefined) { console.log(`not ok - the shared budget (${BROKER}) went away`); code = 1; void stop("SIGTERM") } }, "shem-golem") }
+  catch (e) { console.log(`not ok - no shared budget at ${BROKER}: ${e.message}`); process.exit(1) }
+}
+
 // (kept from run to run, per Golem version, outside the run's directory: Golem downloads them from the network, and a
 // download failed twice in a dozen runs, once in the server fetching them: "failed while downloading built-in artifact
 // 'typescript_tools'". Named by their hash, so a copy is the file Golem would download)
@@ -330,6 +350,12 @@ const ARTIFACTS = join(ROOT, `shem-golem-artifacts-${execFileSync("golem", ["--v
 const haveArtifacts = () => existsSync(ARTIFACTS) && readdirSync(ARTIFACTS).some((n) => n.endsWith(".wasm"))
 try {
   // ---- the builds: this app (after setup), the earlier revision, the ordering copy
+  // (a shared budget: the builds, three side by side, weigh BUILDS, asked ahead of the suites' files)
+  if (broker !== undefined) {
+    const asked = Date.now()
+    await new Promise((granted) => broker.ask("builds", BUILDS, 0, granted, true))
+    say(`the builds granted by the shared budget after ${secs(Date.now() - asked)}`)
+  }
   const A = await clone(D, join(run, "build"), { temp: false })
   const setupLog = join(run, "setup.log")
   let s0 = Date.now(), c = await step("bash", ["test.sh"], A, setupLog, { SHEM_GOLEM_PARTS: "setup" })
@@ -355,6 +381,7 @@ try {
   if (codes.some((x) => x !== 0)) throw new Error("a build failed")
   if (!haveArtifacts()) throw new Error(`no built-in artifacts in ${ARTIFACTS}: the server that fetched them kept none`)
   say(`built in ${secs(Date.now() - t0)}`)
+  broker?.done("builds")
 
   // ---- the servers
   const test = (parts, extra = {}) => ({ cmd: ["bash", "test.sh"], env: { SHEM_GOLEM_PARTS: parts, ...extra } })
@@ -362,6 +389,8 @@ try {
   // (weights: the load each server's checks were seen to add once deployed, about 3 a server, the delivery suites' 4;
   // with 2 for each, the checks running beside S2 and S5 kept the machine's load at 25 to 30)
   const servers = [
+    { id: "S2", what: "deploy-check", flags: ["--prebuilt"], ...test("deploy"), weight: HEAVY },
+    { id: "S11", what: "handover-prompt, move-guard", flags: ["--prebuilt"], ...test("guard"), weight: HEAVY },
     { id: "S1", what: "the earlier revision's agents (old part)", flags: [], ...test("old", { SHEM_GOLEM_OLD_APP: B }), weight: HEAVY },
     { id: "S3", what: "held-bound", flags: ["--prebuilt"], ...test("held-bound"), weight: 3 },
     { id: "S7", what: "the shared checks", flags: ["--prebuilt"], ...test("shared"), weight: 3 },
@@ -369,7 +398,6 @@ try {
     { id: "S10", what: "properties:restarts", flags: [`--ordering-from=${C}`], ...swept("properties-restarts.mjs"), weight: 4 },
     { id: "S8", what: "properties (timers)", flags: ["--prebuilt"], ...swept("properties-timers.mjs"), weight: 3 },
     { id: "S4", what: "watch-held", flags: ["--prebuilt"], ...test("watch-held"), weight: 3 },
-    { id: "S2", what: "deploy-check, move-guard", flags: ["--prebuilt"], ...test("deploy"), weight: HEAVY, quiet: true },
     { id: "S6", what: "throughput", flags: ["--prebuilt"], ...test("throughput"), weight: 3, quiet: true },
     { id: "S5", what: "leases, timer-prompt, interrupt-prompt (latency part)", flags: ["--prebuilt"], ...test("latency"), weight: 2, quiet: true }]
   for (const s of servers) { s.state = "waiting"; s.log = join(run, `${s.id}.log`) }
@@ -382,27 +410,42 @@ try {
     const tick = () => {
       if (stopping !== undefined) return
       for (const s of servers) if (s.state === "running" && s.deployedAt === undefined && !deploying(s)) { s.deployedAt = Date.now(); say(`${s.id} past its deploy after ${secs(s.deployedAt - s.at)}, load ${load()}`) }
-      let used = servers.filter((s) => s.state === "running").reduce((n, s) => n + weight(s), 0)
-      const busy = elsewhere(), b = budget(busy)
+      // (a shared budget: a server past its deploy gives back what it no longer weighs)
+      if (broker !== undefined) for (const s of servers) if (s.state === "running" && s.held === HEAVY && weight(s) < HEAVY) { s.held = weight(s); broker.resize(s.id, s.held) }
+      let used = servers.filter((s) => s.state === "running" || s.state === "asked").reduce((n, s) => n + (s.state === "asked" ? HEAVY : weight(s)), 0)
+      const busy = broker === undefined ? elsewhere() : 0, b = broker === undefined ? budget(busy) : BUDGET
       for (const s of servers.filter((x) => x.state === "waiting")) {
-        // (the checks whose bounds are for a server running nothing else, S2's, S6's and S5's, once every other server
+        // (the checks whose bounds are for a server running nothing else, S6's and S5's, once every other server
         // has started and is past its deploys: S1's old phase included)
-        if (s.quiet && servers.some((o) => !o.quiet && (o.state === "waiting" || deploying(o)))) continue
+        if (s.quiet && servers.some((o) => !o.quiet && (o.state === "waiting" || o.state === "asked" || deploying(o)))) continue
         if (used + HEAVY > b && used > 0) break
         used += HEAVY
-        s.state = "running"; s.at = Date.now()
-        say(`${s.id} started (${s.what}): budget ${used}/${b} (${busy.toFixed(1)} cores busy elsewhere), load ${load()}`)
+        if (broker !== undefined) {
+          s.state = "asked"
+          const asked = Date.now()
+          broker.ask(s.id, HEAVY, 0, () => { if (stopping === undefined) launch(s, `granted by the shared budget after ${secs(Date.now() - asked)}`) }, true)
+          continue
+        }
+        launch(s, `budget ${used}/${b} (${busy.toFixed(1)} cores busy elsewhere)`)
+      }
+      setTimeout(tick, 500)
+    }
+    /** Start server `s`: its clone made, its runner run, its end reported. */
+    const launch = (s, why) => {
+      {
+        s.state = "running"; s.at = Date.now(); s.held = HEAVY
+        say(`${s.id} started (${s.what}): ${why}, load ${load()}`)
         const env = { ...s.env, SHEM_GOLEM_ARTIFACTS: ARTIFACTS, ...(logsDir ? { SHEM_GOLEM_KEEP_LOG: join(run, `${s.id}-server.log`) } : {}) }
         void clone(A, join(run, s.id), { temp: true }).then((app) => stopping !== undefined ? 130
           : step("node", [join(app, "scripts", "golem-server.mjs"), ...s.flags, "--", ...s.cmd], app, s.log, env),
         // (a clone the run's own stop ended is not a failure of it)
         (e) => { if (stopping !== undefined) return 130; writeFileSync(s.log, `not ok - ${s.id}'s clone: ${e.message}\n`, { flag: "a" }); return 1 }).then((x) => {
           s.state = "ended"
+          broker?.done(s.id)
           ended(s.id, s.what, s.log, x, Date.now() - s.at)
           if (servers.every((o) => o.state === "ended")) done()
         })
       }
-      setTimeout(tick, 500)
     }
     tick()
   })
@@ -427,6 +470,7 @@ else {
   if (diff.length > 0) failures.push(`the ok names differ from a sequential run's (${NAMES}): ${diff.join("; ")}`)
   else say(`ok names: the same as a sequential run's (${want.size} names)`)
 }
+broker?.end()
 try { removeDir(run) } catch (e) { failures.push(`${run} not removed: ${e.message}`) }
 if (existsSync(run)) failures.push(`${run} still there`)
 const left = readdirSync(ROOT).filter((n) => n.startsWith(SERVER_PREFIX) && read(join(ROOT, n, "owner")) === run)

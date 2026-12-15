@@ -1,0 +1,158 @@
+# The ok names of shem-cluster's suites run on their own (npm test, then npm run properties, then npm run e2e), each with how many times it is said;
+# code/test-all.mjs checks a combined run against them. Made with node test-all.mjs --names shem-cluster (in code/).
+1	(b) Effect Cluster
+1	(c) triggerAt(at) on Effect Cluster
+1	ADV103-6 Cluster
+1	ADV106-6 Cluster
+1	ADV107-C1 a timer survives a runner dying between its persisted copy's answer and its on-time send's application
+1	ADV108-C1 Effect Cluster
+1	ADV109-C1 a timer leaves no mark in the store once both its copies have come
+1	ADV109-C2 a send that went at once leaves no entry in the per-destination chain
+1	ADV109-C3 an interrupted sleep's on-time send stops
+1	ADV109-C4 host refuses a bad sqlite, runner or http port or host, functions and actors, naming each
+1	ADV113-C an element a callee emits its actor caller after a refused turn, once the receiver held the earlier ones and the sender had another turn, is heard
+1	ADV113-C an element a callee emits its actor caller after a runner death, once the receiver held the earlier ones and the sender had another turn, is heard
+1	ADV113-C an element a caller sends its actor request after a refused turn, once the receiver held the earlier ones and the sender had another turn, is heard
+1	ADV113-C an element a caller sends its actor request after a runner death, once the receiver held the earlier ones and the sender had another turn, is heard
+1	ADV114-C1 a submitted invocation whose record's write (an element's record) the store refused once still gives its receipt every element and its end, before and after a restart
+1	ADV114-C1 a submitted invocation whose record's write (the record's head after an element) the store refused once still gives its receipt every element and its end, before and after a restart
+1	ADV114-C1 a submitted invocation whose record's write (the record's head after the end) the store refused once still gives its receipt every element and its end, before and after a restart
+1	ADV115-C1 a receipt rebuilt with another method's name ends interrupted, as on memory and SQLite (noted under decision 297
+1	ADV116-C1 a sleep interrupted by the first turn after a restart keeps no on-time send in the rebuilt provider (noted under decision 297
+1	ADV120-C1 a request whose callee's name is hosted as another definition
+1	ADV121-C1 literal-keyed modes, linked children, fan-out, busy-slot replacement and receiving requests answer on Cluster as on memory
+1	ADV122-C1 a submitted invocation survives its process ending right after submit answers
+1	ADV123-C1 submit to a busy actor, attached at once, many in a row and fanned out, ends each once
+1	ADV123-C2 a receipt ends after its actor's runner stops right after the invocation's turn is saved
+1	ADV123-C2 a triggered request a triggered actor sent arrives after its runner stops, the sender never used again
+1	ADV123-C3 a call triggered at a time acknowledged right before its runner stops is applied
+1	ADV124-C1 an outbox whose wake's resend is cut off by a stop is sent by the next runner
+1	ADV124-C2 a create racing its runner's stop answers only if kept
+1	ADV124-C2 a create whose save the message storage refuses answers only if kept
+1	ADV124-C2 a submit racing its runner's stop answers only if kept
+1	ADV124-C2 a submit whose save the message storage refuses answers only if kept
+1	ADV124-C2 a trigger racing its runner's stop answers only if kept
+1	ADV124-C2 a trigger whose save the message storage refuses answers only if kept
+1	ADV124-C2 a triggerAt racing its runner's stop answers only if kept
+1	ADV124-C2 a triggerAt whose save the message storage refuses answers only if kept
+1	ADV124-C3 a function call whose end is cut off by its runner's stop runs again and answers
+1	ADV125-C1 a call from Effect code whose save the message storage refuses once still answers
+1	ADV125-C1 a function call whose end's save the message storage refuses once still answers
+1	ADV125-C1 a triggered request whose save the message storage refuses once still arrives
+1	ADV125-C1 an actor's call whose save the message storage refuses once still answers
+1	ADV125-C2 an outbox whose wake's save the message storage refuses once is still sent
+1	ADV126-C1 a function call whose Run was refused while its runner lived runs, once, through the next runner
+1	ADV126-C1 a timer whose persisted copy was refused while its runner lived fires, once, through the next runner
+1	ADV126-C1 a triggered request refused while its runner lived arrives, once, through the next runner
+1	ADV126-C1 an outbox whose wake was refused while a second runner lived is sent, once, through a third
+1	ADV128C-1 an actor's child calling a function through a twin definition
+1	ADV128C-2 an actor's child getting-or-creating and calling an actor through a twin definition
+1	ADV128C-3 an actor's child creating and calling an actor through a twin definition
+1	ADV128C-4 Effect code creating and calling an actor through a twin definition
+1	ADV129C-1 a registered function called with no key reads a fresh key, another each call
+1	ADV129C-2 the caller's key reaches a registered function, and a function it calls keeps it
+1	ADV129C-3 Policy.retry from the caller over the implementation's own
+1	ADV129C-4 an actor's request reads a key derived from its invocation's, another for another invocation
+1	ADV3-3 Cluster
+1	ADV3-4 Cluster
+1	ADV34-4 memory
+1	ADV35-1 memory
+1	ADV36-1 Cluster
+1	ADV38-1 Cluster
+1	ADV48-2 Cluster
+1	ADV49-1 Cluster
+1	ADV49-2 Cluster
+1	ADV52-1 timers due at the same time each end, none lost, on memory and Effect Cluster
+1	ADV53-1 timers due at one time each end, none lost, on Effect Cluster and memory when a timer due later is pending
+1	ADV65-1 a streaming call whose consumer stops early interrupts the invocation on Effect Cluster, as on memory
+1	ADV66-1 a request target the Node adapter cannot parse is answered, and does not crash the runner
+1	ADV66-2 an id an actor created and answered is usable at once from another runner, as on memory
+1	ADV66-3 a call re-attached by receipt whose caller stops early interrupts the invocation on Effect Cluster, as on memory
+1	ADV67-1 a path with an empty first segment is routed as Http.handler routes it
+1	ADV67-2 elements piped into a call re-attached by receipt reach the invocation on Effect Cluster, as on memory
+1	ADV78-2 Cluster
+1	ADV89-1 Cluster
+1	ADV9-1 (cluster) an id passed in an argument reaches the actor that Actor.fromId and Http reach with that key
+1	ADV9-2 (cluster) a sleep longer than a date can hold does not stop its turn's other requests
+1	Cluster limits
+1	DROP306-C an element that arrives after its stream's end is dropped on Effect Cluster
+1	Effect Cluster, with restarts, answers each failing callee as the table says
+2	Effect Cluster, with restarts, gives the model's outcomes and final state
+1	HB-C1 a function run called through the Cluster provider runs ahead until its caller holds 10,000, then waits for a read
+1	HB-C2 a function run waiting for room is interrupted once its caller goes away
+1	HB-C3 an actor's turn waits while its caller holds 10,000 elements unread, other messages go on, and it is applied once the caller reads
+1	HB-C4 a whole turn, and a single element, is admitted where nothing is held
+1	HB-C5 the 8,000,000-character bound
+1	HB-C6 a caller that goes away releases the actor at once
+1	HB-CH1 a client over a runner's HTTP port that does not read holds the actor's turn back, and lets it go on as it reads
+1	L1 a streaming method's elements reach an Effect caller as they are yielded, not with the end
+1	L2 a receipt outlives the provider that took it
+1	L3 a function that receives gets its elements through its own entity
+1	LL1 lease lapse
+1	LL2 lease lapse
+1	LO1 an acquire that ends after its answer is answered by the next, and moves the shard's fencing generation on as one in time does
+1	LO2 a shard released while its acquire is in flight ends released, and no acquire answers it after
+1	LO3 a release whose delete fails is answered, and its row, renewed by no refresh, lets another runner take the shard within the lease
+1	LO4 the liveness probe fails while no heartbeat has ended within the lease less 3 s, and succeeds once one has
+1	LO5 on a free file, where a statement ends as it is made, refreshes go on renewing
+1	LO6 releases asked while an acquire is in flight join the batch made before it
+1	PC1 Cluster
+1	PC1 Effect Cluster
+1	PC2 Cluster
+1	PC2 Effect Cluster
+5	PR2 Effect Cluster provider
+1	SQ1 a Store write while this process's SQL transaction is suspended
+1	SQ2 two runners in one process on one file
+1	SQ3 a Store write made while a transaction was open is kept when that transaction rolls back
+1	SQ4 two runners in one process, each in a tight loop of transactions (yielding mid-way) and Store writes, at once
+1	SQ5 a new file whose write lock another process holds
+1	SQ6 the SQL client waits for another process's write lock without blocking the event loop, its statements in the order made and a transaction's together
+1	acknowledgements on Effect Cluster
+1	actor-to-actor
+12	audit 4
+1	audit 5
+2	audit 6
+2	cluster bookkeeping
+2	cluster consistency
+2	cluster faults
+2	cluster values
+1	counter-state
+17	coverage
+1	delivery on Effect Cluster
+1	delivery on Effect Cluster across a restart point
+1	delivery on Effect Cluster, the callee to its caller
+1	effect-client
+1	failover-long-calls-finish
+1	failover-state-survives
+1	failover-timers-fire-once
+1	failover-victim-held-work
+1	fencing
+1	function
+1	gates
+1	receives
+1	refused sends on Effect Cluster
+1	release flood
+1	restart-all-stopped
+1	restart-state-survives
+1	restart-timers-fire-once
+1	self-call
+1	shard move
+1	spin-stop
+1	stream
+1	three runners up on one SQLite file
+2	ticket 10
+5	ticket 14
+1	ticket 16
+2	ticket 20
+1	ticket 21
+1	ticket 25
+4	ticket 27
+2	ticket 28
+5	ticket 29
+2	ticket 30
+2	ticket 31
+1	ticket 5
+2	ticket 6
+1	ticket 7
+1	timer
+1	timers-tied

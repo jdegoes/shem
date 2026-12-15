@@ -1290,7 +1290,16 @@ fails rather than finding nothing: both components must resolve,
 that the server has closed has no `-wal` file, and a read-only
 connection cannot make the `-shm` file it needs, so it is read as
 immutable: everything is in the database file; the first strict sweep
-found such a database, which the earlier one skipped). The sweep fails
+found such a database, which the earlier one skipped). With no `-wal`
+file before or after it, the immutable read decides: a database Golem
+has just made, in WAL mode with no table committed yet, fails a
+read-only open with SQLITE_CANTOPEN (14) and an immutable one with "no
+such table", and holds no agent. A combined run's sweep failed on one,
+asking both reads to say "no such table"; a `-wal` file that appears
+meanwhile is read read-only again. `scripts/oplog-read.mjs` reads each
+database, and `scripts/oplog-read-check.mjs` (in the setup part) checks
+it on such a database, a closed one with agents, and a file that is no
+database. The sweep fails
 unless its first look finds agents the run made, among them those
 `test.sh` names as made and left by the run (a counter of this
 component and a relay of the other); before, a wrong data directory, no
@@ -1364,28 +1373,40 @@ builds fails the run.
 | Server | Runs | `SHEM_GOLEM_PARTS` |
 | --- | --- | --- |
 | S1 | the earlier revision's agents, then `old-agents-check` | `old` |
-| S2 | `deploy-check`, then `move-guard` | `deploy` |
+| S2 | `deploy-check` | `deploy` |
 | S3 | `held-bound` | `held-bound` |
 | S4 | `watch-held`, which holds every pool inbox | `watch-held` |
 | S5 | `leases`, `timer-prompt`, `interrupt-prompt` | `latency` |
 | S6 | `throughput` | `throughput` |
 | S7 | the checks that can share a server | `shared` |
 | S8 to S10 | `properties`, `:delivery`, `:restarts` | (`scripts/swept.sh`) |
+| S11 | `handover-prompt`, then `move-guard` | `guard` |
 
 `test.sh` runs only the parts `SHEM_GOLEM_PARTS` names, in its own
 order, and each part ends with its own sweep of the agents it made.
 Servers start under a CPU budget of 28 (`--budget=<cores>` gives
 another), or of the cores the machine's other processes leave, if fewer,
-and one server always runs: S1, S3, S7, S9, S10, S8 and S4 first, then
-S2, S6 and S5. A server weighs 6 while it starts and deploys, and 2 to 4
-after (S1 and S2, which deploy throughout, always 6). The bounds of
-`deploy-check`, `move-guard`, `throughput` and the latency checks hold
-for a server running nothing else, so S2, S6 and S5 start last: once
-S1's deploys are over and every other server is past its own deploy.
-Started first, S2 failed beside the other servers' deploys
+and one server always runs: S2, S11, S1, S3, S7, S9, S10, S8 and S4
+first, then S6 and S5. A server weighs 5 while it starts and deploys,
+and 2 to 4 after (S1, S2 and S11, which deploy throughout, always 5):
+alone, a server's start, deploy and stop took 81.9 s of CPU over 17.6 s,
+4.7 cores (2026-12-15). The three builds weigh 8 (one
+`golem build --force-build` took 51.1 s of CPU over 20.8 s, 2.5 cores).
+S2 runs `deploy-check` alone, and is the long pole: in a combined run
+it took 7m11s, the last 4.5 minutes alone, with `move-guard` and
+`handover-prompt` after it. Those two need only two loaded deployments
+of their own, not `deploy-check`'s, so S11 runs them beside it
+(`handover-prompt` deploys one, `move-guard` then switches between it
+and the one before), and S2 and S11 start first. The bounds of
+`throughput` and the latency checks hold for a server running nothing
+else, so S6 and S5 start last: once S1's deploys are over and every
+other server is past its own deploy. S6 failed beside the delivery
+suites (26,148 characters a second against 30,000). Started first in an
+earlier run, S2 failed beside the other servers' deploys
 (`deploy-disconnect-prompt`, and `deploy-existing-unheld` 1,560 ms
-against its 1,500 ms bound), and S6 beside the delivery suites (26,148
-characters a second against 30,000). Each new Golem server downloads its
+against its 1,500 ms bound, 2026-12-14). It starts first again under
+the shared budget, which holds the whole machine to its cores; its
+bounds are not raised. Each new Golem server downloads its
 built-in artifacts (eight `.wasm` files) as it starts. Such a download
 failed twice in a dozen runs, and stopped that server's start ("failed
 while downloading built-in artifact 'typescript_tools'"). So a server
@@ -1414,11 +1435,18 @@ burst: beside two processes at a time of 0.3 s each, it rose by 0 to
 samples counts as elsewhere, so the budget errs smaller.
 
 The run, and all it starts, runs at nice 19 too, so none of its
-builds and checks outranks the servers it checks. A run beside other
-packages' tests (the combined run) is to keep those at nice 19 as
-well, and to give this run its cores with `--budget`: then no work at
-nice 0 takes the servers' turn, and the budget holds whatever else
-runs.
+builds and checks outranks the servers it checks.
+
+Beside the other packages' suites (`code/test-all.mjs`, which passes
+the path of its budget in `SHEM_TEST_BROKER`), the budget is that one,
+shared with them (`shem/test/budget.mjs`), and keeps them at nice 19
+too. The run is the long pole, so it asks first: its builds (8) and
+each server are granted ahead of every suite's files,
+up to `--budget` cores at once. A server past its deploy gives back what
+it no longer weighs, and all it holds when it ends. The suites use what
+the run does not hold, and the run's next server gets what they give
+back. The cores busy elsewhere are then the suites', already counted,
+and are not measured.
 
 A server that exits while its checks run (Golem 1.6.4 shut itself
 down when its shard manager could not persist its lease state within

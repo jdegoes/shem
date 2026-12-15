@@ -47,12 +47,76 @@ for p in shem shem-cluster shem-cloudflare shem-golem; do
 done
 ```
 
+`node test-all.mjs` (in this folder) runs everything a release needs,
+all at once: the core's, Cluster's and Cloudflare's `npm test` and
+`npm run properties`, Cluster's `npm run e2e`, Golem's
+`npm run test:parallel`, and the machines' and the website's `npm test`.
+It answers whether `code/` is green:
+
+- **Limits first.** Before anything runs it fails unless the machine has
+  the cores of the budget, at least 65,536 open files (`ulimit -n`) and
+  2,048 processes per user, an ephemeral port range starting at 40000 or
+  above (the runners' port blocks are 20000 to 39999) with at most half
+  of it in TIME_WAIT, and 40 GiB free under `/private/tmp`.
+- **Builds once, core first.** It holds every package's lock for the
+  run and builds core. Then it starts Golem's run, which builds its own
+  apps and refreshes its copy of core, and builds Cluster (reinstall,
+  build) and Cloudflare (reinstall, typecheck, build) side by side.
+- **One elastic CPU budget.** `--budget=<cores>` (default seven eighths
+  of the machine's, 28 on 32), served to every part by one broker
+  (`shem/test/budget.mjs`). Golem's run is the long pole, so it asks
+  first: its builds and each of its servers are granted ahead of every
+  file, up to `--golem=<cores>` at once (default the whole budget). A
+  server gives back what it no longer weighs once past its deploy. Every
+  file of the seven suites of core, Cluster and Cloudflare is granted
+  longest first across all of them, each when its weight fits in what is
+  left. Cluster's and Cloudflare's builds, and the machines' and the
+  website's `npm test`, each ask as one piece. So the suites use what
+  Golem does not hold, and Golem's next server gets what they give back
+  as they finish. A file's start-up keeps about a core busy whatever it
+  does after, so each grant is charged at least 1.2 cores for its first
+  second (from the manifests' smallest files, alone: up to 0.6 s of CPU
+  in 0.5 s) and 0.6 for its second (files sampled in a combined run
+  used about half a core then), which ramps the files in rather than
+  admitting dozens at once past the budget. Files shard and their
+  records merge as in their package. Everything runs at nice 19, as
+  Golem's servers do, so nothing in the run outranks a server.
+- **The same checks as on their own.** Each package's `ok` names (what
+  precedes the first colon and space of an `ok` line, less a
+  parenthesized ending, which carries what the check measured, as in
+  `timer (718 ms)`; with how many times each is said)
+  must equal those its suites say on their own. The reference is a file
+  per package: `test/ok-names.txt` for core, Cluster and Cloudflare, and
+  Golem's `scripts/parallel-names.txt`, which its own run checks.
+  `node test-all.mjs --names <package>` remakes one: it runs that
+  package's suites on their own, one after the other (`SHEM_TEST_WIDTH=1`
+  for one file at a time), and writes their names. The machines and the
+  website pass by their exit code.
+- **Nothing left.** Each suite's folders go under one folder of the run
+  (`SHEM_TEST_BASE`), which must be empty at its end. Golem's run
+  directory and its servers' must be gone. No process that carries the
+  run's id (`SHEM_TEST_ALL_RUN`, inherited by everything it starts) may
+  be left. ^C or SIGTERM stops every part, each tearing its own down,
+  then checks the same. A folder of the run left without its owner's
+  write permission is unlocked, deleted and reported. An error of
+  test-all's own, or of a runner's, is reported as a `not ok` line, its
+  parts stopped and its folders deleted, never as a stack trace.
+
+`--dry-run` checks the limits and says what would run. `--only=<part>,...`
+runs only some parts (`shem/test`, `shem-cluster/e2e`, `shem-golem`,
+`shem-website`, ...), a part optionally with its files
+(`shem/test=launch+park`); the names are then not checked.
+`--logs=<dir>` keeps each part's whole output. Each package's own
+`npm test` and `npm run properties` work as before.
+
 The core, Cluster and Cloudflare suites run their test files side by
 side through one runner, `shem/test/run-file.mjs`:
 
 - **A CPU budget.** `SHEM_TEST_WIDTH` cores (default seven eighths of
-  the machine's, 28 on 32). Each file weighs its measured CPU time over
-  its wall time, so files that mostly wait on timers overlap freely.
+  the machine's, 28 on 32), or a share of one served to several runners
+  (`SHEM_TEST_BROKER`, as `test-all.mjs` does). Each file weighs its
+  measured CPU time over its wall time, so files that mostly wait on
+  timers overlap freely.
   Files start longest first. `SHEM_TEST_WIDTH=1` runs them one at a time
   in the suite's order, printing each as it runs.
 - **A manifest per package** (`test/manifest.json`). It lists every file
@@ -69,7 +133,10 @@ side through one runner, `shem/test/run-file.mjs`:
   covers all a file makes: files make folders with `os.tmpdir()`, which
   reads `TMPDIR` at each call, children inherit it, and no file names a
   temporary path of its own. So the runner does not check the machine's
-  own temporary folder, where what is new belongs to other runs.
+  own temporary folder, where what is new belongs to other runs. A
+  folder left without its owner's write permission fails the file; the
+  runner restores the permission to delete it (`test/remove.mjs`), so
+  one file's leftovers never stop the run.
 - **Long property files in shards.** A file the manifest marks
   `shardable` runs as several processes at once, one per 2 minutes of
   its measured wall time (`SHEM_TEST_SHARD_SECONDS`, default 120). These
