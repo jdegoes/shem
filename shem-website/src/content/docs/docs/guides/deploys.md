@@ -85,9 +85,11 @@ const answer = yield* counter.get().pipe(
 - `reason`, why, a tagged union: `NotHosted`, `NotRegistered`,
   `DefinitionDiffers`, `NoSuchMethod` (with `method`),
   `StateUndecodable`, `ArgumentUndecodable`, `ElementUndecodable` (with
-  `from`, `"caller"` or `"callee"`), `EndUndecodable` and `NotMoved`
-  (Golem's router could not move the actor's agent). `why` gives the
-  reason in words, and the message has both.
+  `from`, `"caller"` or `"callee"`), `EndUndecodable`, `NotMoved`
+  (Golem's router could not move the actor's agent) and `NotStarted`
+  (what the call needs did not start within the provider's first-call
+  bound, below). `why` gives the reason in words, and the message has
+  both.
 - `ran`, whether the call had begun. It is `false` only where Shem knows
   the callee did nothing of the call: it was refused before any handler
   ran. It is `true` where the call may have run, such as an invocation
@@ -129,6 +131,47 @@ check both.
   code's Schemas cannot read it, for example a request kept across a
   deploy whose argument type changed, the call ends `Unavailable`.
 
+## When the callee never starts
+
+A caller never waits for ever for a callee that never starts. Each
+provider bounds how long a call waits for what it needs to start, its
+first-call bound, derived from how long a start lawfully takes there.
+Past it the call ends `Unavailable` with `NotStarted`:
+
+- **Memory and SQLite** refuse a call to an actor or function that is
+  not there before making it (`NotHosted` or `NotRegistered`,
+  `ran: false`), so they never wait.
+- **Effect Cluster** waits for a runner to open the call: 37 s under
+  `shardingDefaults` (`ShemCluster.startBoundOf` for other settings),
+  twice the time a shard lawfully waits for a new owner once its runner
+  is gone. Past it, no runner holds the call's shard, and the call is
+  fenced in the store, so it never runs later: `ran: false`.
+- **Cloudflare** waits for the call's Durable Object to answer, when it
+  opens the call and whenever it reconnects after the object was lost:
+  60 s, twice the 30 s an object may hold off its requests while it
+  starts. The Worker cannot tell whether the object opened the call:
+  `ran: true`.
+
+`NotStarted` means the caller had no element and no end of the call. A
+caller that has had elements is past its start: if it then cannot reach
+its callee's host, Cloudflare ends it with interruption once its
+reconnect window passes, as a caller whose run was lost after an
+element hears everywhere, and Effect Cluster has it wait on. The case
+cannot arise on memory, SQLite or Golem.
+
+`ran` decides the retry, as for every `Unavailable`:
+
+```ts
+const answer = yield* counter.get().pipe(
+  Effect.catchDefect((d) =>
+    !(d instanceof ShemProvider.Unavailable) ||
+    d.reason._tag !== "NotStarted"
+      ? Effect.die(d)
+      : d.ran
+        ? Effect.succeed(-1)
+        : Effect.andThen(Effect.sleep("5 seconds"), counter.get())))
+```
+
 ## Laws
 
 These hold on every provider, as `test/deploys.ts` and the deploy
@@ -142,6 +185,10 @@ versions of an actor, with state, open invocations and open streams:
   as it was before the refused deploy.
 - **Did it run.** An `Unavailable` end says whether its call had begun
   (`ran`), so a caller knows whether making it again is safe.
+- **No wait for ever.** A call whose callee never starts ends
+  `Unavailable` (`NotStarted`) at its provider's first-call bound, with
+  `ran: false` only where the provider has made sure it never runs
+  (each provider's `start-bound` test).
 - **One end.** An open invocation ends once. Its end comes from the
   first deploy that ends it: `Unavailable` from one that cannot host it,
   or the result of the code that finishes it.

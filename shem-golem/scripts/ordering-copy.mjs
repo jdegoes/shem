@@ -58,7 +58,7 @@ for (const name of readdirSync(C)) if (name !== "node_modules") rmSync(join(C, n
 // install had the setting from npm's environment, npm_config_install_links, and run without it, as test:parallel's
 // steps are, it had not)
 for (const name of ["src", "scripts", "package.json", "tsconfig.json", ".npmrc"]) cpSync(join(D, name), join(C, name), { recursive: true })
-for (const name of readdirSync(join(C, "src"))) if (/^host.*-types\.ts$/.test(name) || name === "app.ts" || name === "deploy-probe.ts") rmSync(join(C, "src", name))
+for (const name of readdirSync(join(C, "src"))) if (/^host.*-types\.ts$/.test(name) || name === "app.ts" || name === "deploy-probe.ts" || name === "deploy-twin.ts") rmSync(join(C, "src", name))
 cpSync(join(D, "ordering", "ordering.ts"), join(C, "src", "ordering.ts"))
 const delivery = readFileSync(join(D, "..", "shem", "test", "properties", "delivery.ts"), "utf8")
 const from = delivery.indexOf("export const makeDefinitions"), to = delivery.indexOf("\n}\n", from)

@@ -194,6 +194,23 @@ const END_HOLD = END_KEPT
 /** How long a poll waits for news before answering nothing new, and how long a caller waits for that answer. */
 const POLL_WAIT = 10_000
 const POLL_GIVE_UP = POLL_WAIT + 5_000
+/**
+ * The first-call bound: how long a call from Effect code waits for its `ShemCall` entity to open it (`Open`) before it
+ * ends `Unavailable` (`NotStarted`, not run). A shard of a group some runner serves is unowned only while its runner's
+ * going is noticed and the shard handed on: the lock lapses (`shardLockExpiration`), the runners are checked
+ * (`runnerHealthCheckInterval`), the assignments read again (`refreshAssignmentsInterval`), and the new owner reads its
+ * messages (`entityMessagePollInterval`): 18.5 s under `shardingDefaults`. `START_LAG_FACTOR` covers the lag the
+ * machine adds to each step: lock refreshes under load took up to 9.9 s, two thirds of the lease (`shardingDefaults`),
+ * and a takeover measured beside the deterministic check (`test/start-bound.ts`, FCB2) is reported against the bound
+ * each run. A call past the bound whose shard no runner holds (no runner serves its group, or every runner that did is
+ * gone) never opens.
+ */
+const START_LAG_FACTOR = 2
+export const startBoundOf = (config: Partial<Pick<ShardingConfig.ShardingConfig["Service"], "shardLockExpiration" | "runnerHealthCheckInterval" | "refreshAssignmentsInterval" | "entityMessagePollInterval">> | undefined): number => {
+  const ms = (d: Duration.Input | undefined, fallback: Duration.Input) => Duration.toMillis(Duration.fromInputUnsafe(d ?? fallback))
+  return START_LAG_FACTOR * (ms(config?.shardLockExpiration, shardingDefaults.shardLockExpiration!) + ms(config?.runnerHealthCheckInterval, shardingDefaults.runnerHealthCheckInterval!)
+    + ms(config?.refreshAssignmentsInterval, shardingDefaults.refreshAssignmentsInterval!) + ms(config?.entityMessagePollInterval, shardingDefaults.entityMessagePollInterval!))
+}
 /** The latest time a JavaScript date holds (a timer due later is due then). */
 const MAX_DATE = 8.64e15
 
@@ -472,7 +489,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    *  long a poll waits for news here (`POLL_WAIT`), and, once `polls` is set, each call's polls answered here: how many
    *  wait, how many were answered, and how many of those carried its end. */
   // (`parked`: by actor, how many of its messages wait for room for a caller's elements, for tests' handshakes)
-  const testing: { hold: number; pollWait: number; polls?: Map<string, { waiting: number; answered: number; ended: number }>; parked: Map<string, number> } = { hold: END_HOLD, pollWait: POLL_WAIT, parked: new Map() }
+  const testing: { hold: number; pollWait: number; startBound: number; polls?: Map<string, { waiting: number; answered: number; ended: number }>; parked: Map<string, number> } = { hold: END_HOLD, pollWait: POLL_WAIT, startBound: startBoundOf(undefined), parked: new Map() }
   /**
    * One run of a function call at a time, heard by its receiver (ticket 27). A call whose runner ends mid-run runs again
    * elsewhere, and a run again need not answer the same (an LLM's stream does not): each run is numbered, by the call's
@@ -870,29 +887,49 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         : handedOut({ id: `intr:${handle}`, to: head.to, wire: { t: "end", handle, toCaller: false } }, "-")
       return Effect.andThen(interrupt, Effect.suspend(() => stopped ? Effect.never : state === "closed" ? whenClosed() : state === "open" ? collect() : Effect.void))
     })
+    /** An opened record's `Open`, on: its invocation handed to the actor (once), then its caller's process watched. */
+    const opening = (o: { readonly owner: string; readonly to: Address; readonly invoke: Wire }): Effect.Effect<void> => {
+      const owned = head.owner ?? o.owner
+      const forward = head.inv ? Effect.void : Effect.andThen(handedOut({ id: `inv:${handle}`, to: o.to, wire: o.invoke }, "-"),
+        Effect.sync(() => { if (state === "open" && !head.inv) { head = { ...head, inv: true }; save() } }))
+      return Effect.andThen(forward, Effect.suspend(() => {
+        opened = true
+        for (const g of waiting.splice(0)) g(true)
+        // (fenced already, its end come, before a runner's end: its process is gone, its lease never written again, so
+        // the hold goes on)
+        if (head.fenced !== undefined && head.end !== undefined && state === "open") return fence
+        return Effect.andThen(
+          Effect.raceFirst(Effect.as(Deferred.await(finished), false), Effect.as(ownerGone(owned), true)),
+          (gone) => Effect.suspend(() => {
+            if (stopped) return Effect.never
+            if (gone) return fence
+            return state === "closed" ? whenClosed() : Effect.void
+          }))
+      }))
+    }
     return behind(gate, {
       Open: ({ payload }: { payload: Envelope }) => {
         if (stopped) return Rpc.fork(Effect.never)
         if (state === "closed") return Rpc.fork(whenClosed())
         const o = JSON.parse(payload.wire) as { readonly owner: string; readonly to: Address; readonly invoke: Wire }
+        // (made only if absent, in one swap: a caller past its first-call bound saves a tombstone the same way, and
+        // whichever is first decides, so a call its caller heard as not started is never opened, `startBound`)
+        if (state === "absent" && store.swap !== undefined) {
+          const made: CallHead = { count: 0, seen: [], owner: o.owner, to: o.to }
+          const swap = store.swap
+          return Rpc.fork(Effect.flatMap(Effect.orDie(Effect.andThen(gate.settled, Effect.suspend(() => swap(headKey, undefined, JSON.stringify(made))))), (ok) => Effect.suspend(() => {
+            if (stopped) return Effect.never
+            if (!ok) {
+              const now = store.load(headKey)
+              head = now !== undefined ? JSON.parse(now) as CallHead : { count: 0, seen: [] }
+              if (head.closed) { state = "closed"; tomb = true; Deferred.doneUnsafe(finished, Effect.void); for (const g of waiting.splice(0)) g(false); wake(); return whenClosed() }
+            } else head = made
+            if (state === "absent") state = "open"
+            return opening(o)
+          })))
+        }
         if (state === "absent") { head = { count: 0, seen: [], owner: o.owner, to: o.to }; save(); state = "open" }
-        const owned = head.owner ?? o.owner
-        const forward = head.inv ? Effect.void : Effect.andThen(handedOut({ id: `inv:${handle}`, to: o.to, wire: o.invoke }, "-"),
-          Effect.sync(() => { if (state === "open" && !head.inv) { head = { ...head, inv: true }; save() } }))
-        return Rpc.fork(Effect.andThen(forward, Effect.suspend(() => {
-          opened = true
-          for (const g of waiting.splice(0)) g(true)
-          // (fenced already, its end come, before a runner's end: its process is gone, its lease never written again, so
-          // the hold goes on)
-          if (head.fenced !== undefined && head.end !== undefined && state === "open") return fence
-          return Effect.andThen(
-            Effect.raceFirst(Effect.as(Deferred.await(finished), false), Effect.as(ownerGone(owned), true)),
-            (gone) => Effect.suspend(() => {
-              if (stopped) return Effect.never
-              if (gone) return fence
-              return state === "closed" ? whenClosed() : Effect.void
-            }))
-        })))
+        return Rpc.fork(opening(o))
       },
       Send: ({ payload }: { payload: Envelope }) => {
         if (stopped) return Rpc.fork(Effect.never)
@@ -959,7 +996,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const answer = Effect.sync(() => {
           const lost = state === "closed" || head.left
           if (watched !== undefined) { watched.waiting--; watched.answered++; if (!lost && head.end !== undefined) watched.ended++ }
-          return JSON.stringify(lost ? { elements: [], lost: true } : { elements: elementsFrom(payload.from), end: head.end })
+          // (`open`: the record is there, made by its `Open`: the call has started, `startBound`)
+          return JSON.stringify(lost ? { elements: [], lost: true } : { elements: elementsFrom(payload.from), end: head.end, ...(state === "open" ? { open: true } : {}) })
         })
         if (state === "closed" || head.left || head.count > payload.from || head.end !== undefined) return answer
         const wait = Effect.andThen(Effect.raceFirst(Deferred.await(changed), realSleep(testing.pollWait)), answer)
@@ -1201,6 +1239,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const shardConfig = Option.getOrUndefined(yield* Effect.serviceOption(ShardingConfig.ShardingConfig))
   const groups = shardConfig?.availableShardGroups ?? ["default"]
   const perGroup = shardConfig?.shardsPerGroup ?? 300
+  // (the first-call bound, from this runner's own sharding settings, `startBoundOf`)
+  testing.startBound = startBoundOf(shardConfig)
   let held = new Set<string>()
   const takeOver = Effect.suspend(() => {
     const now = new Set<string>()
@@ -1680,7 +1720,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
 
   /** A call from Effect code (not a receipt's): `ready` once its `Open` is handed over; `told` once its caller is done
    *  and its `ShemCall` entity is told so (`Done`). */
-  type OwnCall = { readonly handle: string; readonly owner: string; readonly ready: Deferred.Deferred<void>; handed: boolean; told: boolean; abandoned: boolean }
+  type OwnCall = { readonly handle: string; readonly owner: string; readonly ready: Deferred.Deferred<void>; handed: boolean; told: boolean; abandoned: boolean; started?: boolean; readonly by?: number }
   /** The caller of `c` is done with it ("ended": it has the end; "interrupted": it went away, and the entity tells the
    *  actor): the entity is told, and the call no longer holds this process's lease. Before its `Open` is handed over,
    *  once it is. (A provider stopping tells nothing here: `left`.) */
@@ -1699,7 +1739,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    */
   const openCall = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, key: string): OwnCall => {
     const handle = `c-${Idempotency.fresh()}`
-    const c: OwnCall = { handle, owner, ready: Deferred.makeUnsafe<void>(), handed: false, told: false, abandoned: false }
+    const c: OwnCall = { handle, owner, ready: Deferred.makeUnsafe<void>(), handed: false, told: false, abandoned: false, by: Date.now() + testing.startBound }
     if (stopped) return c
     const to: Address = { kind: "actor", actor: id.actor, key: id.key }
     const wire: Wire = { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }
@@ -1716,7 +1756,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const opened = (c: OwnCall): Effect.Effect<void> => Effect.suspend(() => stopped && !c.handed ? Effect.interrupt
     : Effect.andThen(Deferred.await(c.ready), Effect.suspend(() => stopped ? Effect.interrupt : Effect.void)))
 
-  type Polled = { readonly elements: ReadonlyArray<unknown>; readonly end?: Extract<Wire, { t: "end" }>; readonly lost?: true }
+  type Polled = { readonly elements: ReadonlyArray<unknown>; readonly end?: Extract<Wire, { t: "end" }>; readonly lost?: true; readonly open?: true }
   /** What an external call received from the `from`-th element on: asked of its `ShemCall` entity wherever it
    *  is, and asked again if that runner goes away (until this provider stops). A record collected or marked left
    *  while its caller waits (`lost`: its process was taken as gone) ends the call interrupted. */
@@ -1729,6 +1769,26 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         return p.lost ? { elements: [], end: { t: "end", handle, exit: { _tag: "Interrupt" }, toCaller: true } as Extract<Wire, { t: "end" }> } : p
       }),
       Effect.catchCause(() => stopped ? Effect.interrupt : Effect.andThen(realSleep(200), poll(handle, from))))
+  })
+  /**
+   * A poll of a call from Effect code (`own`), within its first-call bound (`START_LAG_FACTOR`): until some answer shows
+   * its record opened, a poll still unanswered at the bound tries to save the call's tombstone where its `Open` makes
+   * the record, if absent (`Store.swap`, as the `Open` makes it). Saved, the call never opens (an `Open` delivered
+   * later finds the tombstone), and it ends `Unavailable`, not started, not run, its caller told; refused, the record is
+   * there, the call started, and the poll goes on. A receipt's caller (no `own`) waits as before.
+   */
+  const startBound = (own: OwnCall | undefined, handle: string, callee: Address | undefined, p: Effect.Effect<Polled>): Effect.Effect<Polled> => Effect.suspend(() => {
+    const swap = store.swap
+    if (own === undefined || own.started || own.by === undefined || swap === undefined || callee === undefined || callee.kind !== "actor") return p
+    const by = own.by
+    const tomb: CallHead = { count: 0, seen: [], closed: true }
+    const fenced: Effect.Effect<Polled> = Effect.andThen(realSleep(Math.max(0, by - Date.now())), Effect.flatMap(Effect.exit(Effect.suspend(() => own.started || stopped ? Effect.succeed(false) : swap(`~call/${handle}`, undefined, JSON.stringify(tomb)))), (x) => {
+      if (x._tag === "Failure" || !x.value) { own.started = true; return Effect.never }
+      const waited = Math.round((Date.now() - by + testing.startBound) / 1000)
+      const end = { t: "end", handle, toCaller: true, exit: { _tag: "Unavailable", kind: "actor", name: callee.actor, reason: { _tag: "NotStarted", detail: `no runner opened the call in ${waited} s, its first-call bound (${Math.round(testing.startBound / 100) / 10} s): no runner holds its shard, so the actor was never asked` }, ran: false } } as unknown as Extract<Wire, { t: "end" }>
+      return Effect.succeed({ elements: [], end })
+    }))
+    return Effect.raceFirst(p, fenced)
   })
   /**
    * A caller from Effect code read elements of call `h` (`read`: all it has read): saved where its actor reads it
@@ -1762,7 +1822,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     }
     // interrupting the caller interrupts the invocation (re-attached by receipt too, decision 249)
     const polled = (from: number) => {
-      const p = Effect.tap(poll(handle, from), (r) => Effect.sync(() => { if (r.end) { ended = true; if (own) tell(own, "ended") } }))
+      const p = Effect.tap(startBound(own, handle, callee, poll(handle, from)), (r) => Effect.sync(() => { if (r.open && own) own.started = true; if (r.end) { ended = true; if (own) tell(own, "ended") } }))
       return Effect.onInterrupt(p, () => Effect.sync(goneAway))
     }
     const exitOf = (end: Extract<Wire, { t: "end" }>) => mapExit(end.exit ?? { _tag: "Interrupt" }, m.schemas, decode) as WireExit

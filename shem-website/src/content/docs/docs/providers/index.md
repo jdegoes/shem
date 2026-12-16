@@ -171,9 +171,17 @@ what you get.
   as a defect. Actor routes do not wait for it.
 - A Cloudflare caller reconnects to its object when the object is
   evicted mid-call. One that cannot reach it for 40 tries or 10 minutes
-  (about 3 to 10 minutes) hears interruption, as on Golem, where on
-  memory, SQLite and Cluster it would go on waiting; the call itself is
-  not stopped: it goes on to its end, as it would there. A streaming
+  (about 3 to 10 minutes) hears `Unavailable` (`NotStarted`, `ran:
+  true`), or interruption if it has had elements of the call (as a
+  caller whose run was lost after an element does everywhere), where on
+  memory, SQLite and Cluster the call would have gone
+  on; the call itself is not stopped: it goes on to its end, as it
+  would there. A caller whose callee never starts hears `Unavailable`
+  (`NotStarted`) at its provider's first-call bound on every provider
+  ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)): not
+  run on Cluster, where the call is fenced, and run (perhaps) on
+  Cloudflare, where the Worker cannot tell whether its object opened
+  it. A streaming
   caller whose run was lost after it had an element hears interruption
   as on every provider (above); on Cloudflare that interrupts the call,
   so its later run stops at once. A caller cut off is given, as it

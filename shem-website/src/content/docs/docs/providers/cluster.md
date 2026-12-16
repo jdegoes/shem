@@ -366,6 +366,28 @@ says which.
   actor back too.
 - Shem's `Store` is a SQLite file the runners share: one machine, or a
   shared filesystem SQLite trusts.
+- A call from Effect code waits at most its first-call bound for a
+  runner to open it: 37 s under `shardingDefaults`
+  (`ShemCluster.startBoundOf(settings)` for others), twice the time a
+  shard lawfully waits for a new owner once its runner is gone. Past it,
+  with no runner holding the call's shard, the call ends `Unavailable`
+  (`NotStarted`, `ran: false`) and is fenced in the store, so it never
+  runs later, when a runner takes the shard on:
+
+  ```ts
+  const answer = yield* Actor.client(Counter)({ id: "a" }).get().pipe(
+    Effect.catchDefect((d) =>
+      d instanceof ShemProvider.Unavailable &&
+      d.reason._tag === "NotStarted" && !d.ran
+        ? Effect.succeed(-1) // nothing ran: safe to call again later
+        : Effect.die(d)))
+  ```
+
+  The bound is only for a start. A call that has had an element and
+  then loses its runner, no runner holding its shard past the bound,
+  waits on, and ends once a runner takes the shard (interrupted, its
+  run lost), never `NotStarted` (`test/start-bound.ts`, FCB3).
+
 - A function call cut off by its runner's end runs again from the start,
   with the same idempotency key (at least once). A function that
   receives, run again, gets its whole input again from the first

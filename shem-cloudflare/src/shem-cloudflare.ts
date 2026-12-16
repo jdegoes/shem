@@ -45,7 +45,7 @@
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, unavailableExit, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unavailableFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
@@ -289,9 +289,23 @@ const storedSize = (v: unknown): number => {
 /** Whether answers to this client are numbered and kept for a reconnecting caller: a call the Worker's provider opened
  *  (`ext-...`); not the Worker's own `POST /call` route's (`xc-...`), whose answer is passed on as it is. */
 const reconnects = (id: string): boolean => id.startsWith("ext-") || id.startsWith("hf-")
+/**
+ * The first-call bound: how long each request a caller makes to the object its call runs in, to open the call or to
+ * reconnect to it, waits for the object's answer before the call ends `Unavailable` (`NotStarted`, `ran: true`: the
+ * object may have opened it, and the Worker cannot tell). Nothing else ends that wait: workerd does not end a request
+ * to an object that awaits without end (start-bound.mjs FCB-CF1's control). An object holds off its requests while it
+ * starts for at most 30 s (Cloudflare resets one whose `blockConcurrencyWhile` holds longer), so one that has not
+ * answered in 30 s was reset and is starting again; `START_LAG_FACTOR` covers that second start, as on Cluster. The
+ * start lag of an object evicted and reached again is measured beside the check (start-bound.mjs FCB-CF3) and reported
+ * against the bound each run. (A caller of an object that never answered its first request waited for ever.)
+ */
+const START_LAG_FACTOR = 2
+export const START_BOUND = START_LAG_FACTOR * 30_000
 /** How long a caller reconnecting after its object was lost keeps trying: `RECONNECT_TRIES` tries, backing off from
- *  50 ms to 5 s (about 3 min), and in any case no longer than `RECONNECT_FOR`. Then it hears interruption, as a caller
- *  of an actor that cannot be reached does on Golem (a wire Golem refuses ends its invocation interrupted). */
+ *  50 ms to 5 s (about 3 min), and in any case no longer than `RECONNECT_FOR`, each try waiting at most `START_BOUND`
+ *  for its answer. Then it hears `Unavailable` (`NotStarted`, `ran: true`), as a caller whose callee never starts does
+ *  on every provider (it heard interruption); one that has had elements of the call hears interruption, as a caller
+ *  whose run was lost after it had an element does on every provider. */
 const RECONNECT_TRIES = 40
 const RECONNECT_FOR = 10 * 60_000
 /** How long a kept end (`endKey`) stays: `END_KEPT`, as a fenced call's end is kept on every provider with leases
@@ -2728,6 +2742,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           /** How many times in a row its object was lost and it reconnected, and since when. */
           let tries = 0
           let since = 0
+          const fn = name.startsWith("the function object of ")
+          /** The object did not answer a request within the bound, or could not be reached again in the reconnects'
+           *  time: the request is aborted (which the object takes for the call's interruption, if it ever reads it), and
+           *  the caller hears `Unavailable`, the call perhaps run. */
+          const notStarted = (detail: string): void => {
+            console.error(`${name}, for ${method}: ${detail}; its caller hears Unavailable`)
+            controller.abort()
+            end(unavailableExit(fn ? "function" : "actor", fn ? method : name.slice(0, name.indexOf("/")), { _tag: "NotStarted", detail }, true))
+          }
+          const unanswered = () => notStarted(`its Durable Object did not answer within ${START_BOUND / 1000} s, its first-call bound${tries > 0 ? `, after it was lost and ${tries} reconnect(s)` : ""}`)
           // (lost before its end, not interrupted by its caller: reconnected to it, as a receipt is re-attached, so its
           // caller hears its real end; within a function call, the call runs again instead)
           const cut = async (): Promise<void> => {
@@ -2735,10 +2759,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             if (ops.reopen === undefined || controller.signal.aborted || ended) return end(INTERRUPT)
             if (tries === 0) since = Date.now()
             // (backing off while the object is still away; past RECONNECT_TRIES tries or RECONNECT_FOR, it cannot be
-            // reached: its caller hears interruption, and the call goes on where it runs, as one whose caller went away
-            // without interrupting it)
+            // reached: its caller hears Unavailable, and the call goes on where it runs, as one whose caller went away
+            // without interrupting it. A caller that has had elements of the call hears interruption instead, as one
+            // whose run was lost after it had an element does on every provider: the call had started, and its caller
+            // cannot be given that run's end, stream-bounds.mjs SB-CF7)
             if (tries >= RECONNECT_TRIES || Date.now() - since >= RECONNECT_FOR) {
-              console.error(`${name} could not be reached for ${method} after ${tries} tries: its caller hears interruption`)
+              const detail = `its Durable Object, lost mid-call, could not be reached again in ${tries} tries over ${Math.round((Date.now() - since) / 1000)} s`
+              if (delivered === 0) return notStarted(detail)
+              console.error(`${name}, for ${method}: ${detail}, after ${delivered} element(s); its caller hears interruption`)
+              controller.abort()
               return end(INTERRUPT)
             }
             await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries++, 7))))
@@ -2749,7 +2778,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           }
           const read = async (answer: Promise<Response>): Promise<void> => {
             let r: Response
-            try { r = await answer } catch (e) { return lostOrNot(e) instanceof LostObject ? cut() : end(INTERRUPT) }
+            // (its answer awaited until the first-call bound: `undefined` past it)
+            let timer: ReturnType<typeof setTimeout> | undefined
+            const late = new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), START_BOUND) })
+            try {
+              const a = await Promise.race([answer, late])
+              if (a === undefined) return ended || controller.signal.aborted ? undefined : unanswered()
+              r = a
+            } catch (e) { return lostOrNot(e) instanceof LostObject ? cut() : end(INTERRUPT) } finally { if (timer !== undefined) clearTimeout(timer) }
             if (r.status !== 200 || !r.body) { console.error(`${name} answered ${r.status} to ${method}: ${await r.text()}`); return end(INTERRUPT) }
             // (a call run again from its start: the elements its caller has already had are skipped)
             let skip = tries > 0 && ops.replays === true ? delivered : 0
@@ -3084,7 +3120,18 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       }
       // the caller's going away reaches the object, which interrupts the invocation
       // (its handle `xc-...`: an answer passed on as it is, which no caller reconnects to)
-      return env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/call", { method: "POST", signal: request.signal, body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, handle: `xc-${Idempotency.fresh()}` }) })
+      // (its answer awaited within the first-call bound, `START_BOUND`: past it, the request is aborted and the caller
+      // answered Unavailable, as Http.handler answers it, the call perhaps run)
+      const giveUp = new AbortController()
+      const sent = env.SHEM.get(env.SHEM.idFromName(name)).fetch("https://shem/call", { method: "POST", signal: AbortSignal.any([request.signal, giveUp.signal]), body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, handle: `xc-${Idempotency.fresh()}` }) })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const answered = await Promise.race([sent, new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), START_BOUND) })]).finally(() => clearTimeout(timer))
+      if (answered !== undefined) return answered
+      giveUp.abort()
+      void sent.then((r) => r.body?.cancel(), () => undefined)
+      const gone = new Unavailable({ kind: "actor", name: actor, reason: { _tag: "NotStarted", detail: `its Durable Object did not answer within ${START_BOUND / 1000} s, its first-call bound` }, ran: true })
+      console.error(`${name} did not answer ${method} within ${START_BOUND / 1000} s, its first-call bound: its caller hears Unavailable`)
+      return new Response(JSON.stringify({ defect: gone.message, unavailable: unavailableFields(gone) }), { status: 500, headers: { "content-type": "application/json" } })
   }
   // an actor type listed twice (only one would run): the result is not the Worker (checked in the result,
   // not the arguments, so a generic helper's names, not known there, still serve; it throws, too)

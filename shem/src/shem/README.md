@@ -839,6 +839,7 @@ tagged union, `UnavailableReason`:
 | `ElementUndecodable` | an element does not decode (`from`: caller or callee) |
 | `EndUndecodable` | the call's end does not decode (`method?`, `detail`) |
 | `NotMoved` | Golem's router could not move the actor's agent (`detail`) |
+| `NotStarted` | it did not start in the first-call bound (no element, no end) |
 
 Its `ran` says whether the call had begun. It is `false` only where the
 code proves the callee did nothing of the call, because it was refused
@@ -861,6 +862,32 @@ and over HTTP the end carries both (`{ _tag: "Unavailable", kind, name,
 reason, ran }`). Every provider gives the same pair for the same case, as
 its deploy tests check (`unavailable (ran): ...` and
 `unavailable (not run): ...` in `deploys-app.ts`'s `describe`).
+
+A caller is never left waiting for a callee that never starts. Each
+provider bounds the wait for what a call needs to start (its
+first-call bound), derived from how long a start lawfully takes there,
+and a call past it ends `Unavailable` with `NotStarted`. Memory and
+SQLite refuse a call to an actor or function that is not there before
+making it (`NotHosted` or `NotRegistered`, `ran: false`), so they never
+wait. Effect Cluster bounds a call from Effect code by the time a
+shard's runner can take to be noticed gone and the shard taken on:
+twice the lock's lapse, the runner check, the assignment read and the
+message poll, 37 s under `shardingDefaults` (`ShemCluster.startBoundOf`
+gives it for other settings). A call no runner has opened by then, its
+shard held by none, is fenced in the store (`Store.swap`), so it never
+opens later: `ran: false`. Cloudflare bounds a call's wait for its
+Durable Object's answer, when it opens the call and whenever it
+reconnects after the object was lost, at 60 s: twice the 30 s an object
+may hold off its requests while it starts. The Worker cannot tell
+whether the object opened the call, so there it is `ran: true`.
+`NotStarted` means literally that: the caller had no element and no end
+of the call. A caller that has had elements and then cannot reach its
+callee's host is past its start: on Cloudflare, once its reconnect
+window passes, it hears interruption, as a caller whose run was lost
+after an element does on every provider, and on Effect Cluster it waits
+on, its first-call bound behind it. The case cannot arise on memory,
+SQLite or Golem, where a call's host is the caller's own process or
+Golem's durable agent.
 
 Each provider moves to the new code its own way. Memory and SQLite: the
 process restarts. Effect Cluster: runners are replaced one at a time, and

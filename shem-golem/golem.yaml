@@ -42,7 +42,10 @@ resourceDefaults:
 # main component's ShemHttp router, so Shem's Http.provider reaches them;
 # and DeployProbe (POST /deploy-probe/ping, src/deploy-probe.ts), a test
 # agent whose method runs no Shem code (its creation loads this component's
-# module, Shem's included), which scripts/deploy-check.mjs times beside them.
+# module, Shem's included), which scripts/deploy-check.mjs times beside them;
+# and DeployTwin (POST /deploy-twin/<n>/ping, src/deploy-twin.ts), a durable
+# test agent made before the deploy, whose requests beside them measure the
+# lag they suffer without creating an agent.
 # Served at shem.localhost:<the server's HTTP port>: 9006 on the main local
 # server; npm test and npm run properties run on a throwaway server of their
 # own (scripts/golem-server.mjs), whose ports it writes to
@@ -55,6 +58,7 @@ httpApi:
         agents:
           ShemHttp: {}
           DeployProbe: {}
+          DeployTwin: {}
           # (the other component's router, at /shem-other, not traced: router-cancel-untraced)
           ShemOtherHttp: {}
 

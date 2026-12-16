@@ -243,9 +243,19 @@ request per object, sent again while the storage refuses them, and its
 answered, so pass `ctx` on if you wrap it. Ends an earlier deploy kept
 without an expiry mark are collected once, by a scan from the object's
 alarm. A caller that cannot reach its object for 40
-tries or 10 minutes (about three minutes at least) hears interruption,
-as on Golem; the call, which it cannot reach to stop, goes on to its
-end, as on memory, SQLite and Cluster.
+tries or 10 minutes (about three minutes at least) hears `Unavailable`
+(`NotStarted`, `ran: true`), or interruption if it has had elements of
+the call; the call, which it cannot reach to stop,
+goes on to its end, as on memory, SQLite and Cluster. Each request a
+caller makes to open its call, or to reconnect, waits at most the
+first-call bound (`START_BOUND`, 60 s) for the object's answer: twice
+the 30 s an object may hold off its requests while it starts, after
+which Cloudflare resets it. workerd itself ends no request to an object
+that awaits without end, so without the bound such a caller would wait
+for ever. Past it the request is aborted and the caller hears
+`Unavailable` (`NotStarted`, `ran: true`: the Worker cannot tell
+whether the object opened the call); the Worker's own `POST /call`
+answers it 500 with the same body as `Http.handler`.
 `Prefer: respond-async` with a `Trigger-At` header (alone, now)
 hands the call to a function object, which keeps it in its storage with
 its alarm and answers 202, so `Fn.client(F).triggerAt` through

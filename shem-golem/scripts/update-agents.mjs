@@ -64,7 +64,7 @@ export const updateAgents = async ({ rest, say, components, bound = 60_000, slee
       const kind = kinds.get(type)
       return kind !== undefined && Number(a.componentRevision) < Number(c.revision) ? [{ name, kind, status: a.status }] : []
     })
-    const asked = [], refused = [], skipped = []
+    const asked = [], refused = [], skipped = [], already = []
     for (const a of old) {
       const fn = a.kind === "function"
       // (a function worker that runs finishes on its code)
@@ -72,7 +72,15 @@ export const updateAgents = async ({ rest, say, components, bound = 60_000, slee
       try {
         await rest(`components/${c.id}/workers/${encodeURIComponent(a.name)}/update`, { method: "POST", body: JSON.stringify({ mode: fn ? "automatic" : "manual", targetRevision: Number(c.revision), disableWakeup: true }) })
         asked.push(a)
-      } catch (e) { refused.push(`${a.name}: ${String(e?.message ?? e).split("\n")[0]}`) }
+      } catch (e) {
+        // (refused, read back: an agent at the revision already, moved between the listing and the update, is moved, not
+        // refused. Seen: Golem answered 400 "Worker is already at the target version" for ShemHangs, listed below it, in
+        // a handover-prompt run of 2026-12-16, and the deploy failed)
+        let m
+        try { m = await rest(`components/${c.id}/workers/${encodeURIComponent(a.name)}`) } catch {}
+        if (Number(m?.componentRevision) === Number(c.revision)) already.push(a.name)
+        else refused.push(`${a.name}: ${String(e?.message ?? e).split("\n")[0]}`)
+      }
     }
     // (the updates of the agents not suspended, waited for; a suspended agent's waits for what wakes it)
     // (actors only, and not a suspended or interrupted one, whose update is applied when something next resumes it; a
@@ -97,7 +105,8 @@ export const updateAgents = async ({ rest, say, components, bound = 60_000, slee
     // (one not suspended whose update neither applied nor failed within the bound: named, as it may still run old code)
     const late = watched.filter((a) => !applied.has(a.name) && !failed.some((f) => f.startsWith(`${a.name}:`))).map((a) => `${a.name} (${a.status})`)
     say(`${c.name}: ${old.length} Shem agents below revision ${c.revision}; ${asked.length} updates asked, ${applied.size} applied, ${waiting} queued (applied as each wakes), in ${Date.now() - t0} ms` +
-      (skipped.length > 0 ? `; ${skipped.length} running function calls left to finish on their code` : ""))
+      (skipped.length > 0 ? `; ${skipped.length} running function calls left to finish on their code` : "") +
+      (already.length > 0 ? `; ${already.length} at the revision already when asked (${already.join(", ")})` : ""))
     if (late.length > 0) console.error(`shem-golem update-agents: ${c.name}: not yet on revision ${c.revision} after ${bound} ms (queued, applied at its next idle moment): ${late.join(", ")}`)
     if (refused.length > 0 || failed.length > 0) {
       clean = false

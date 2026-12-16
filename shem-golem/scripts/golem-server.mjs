@@ -27,7 +27,12 @@
 // command's process group is stopped (SIGTERM, then SIGKILL after STOP_BOUND), then the server's (SIGTERM, then
 // SIGKILL after SERVER_STOP_BOUND), and only once the server has exited is its directory deleted. The exit code is the command's, or 1 if the server could not be
 // started, the deploy failed, or anything was left behind (the server still listening, its directory still there).
-// SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first.
+// SHEM_GOLEM_KEEP_LOG=<file> keeps a copy of the server's log there first. A run that fails (the command's exit code
+// not 0, nor 130 for a signal) keeps its evidence first, whatever SHEM_GOLEM_KEEP_LOG says, in a folder of its own,
+// FAILED/<time>-<pid>: the server's log, gzipped (`server.log.gz`), and every check's record the run wrote in this
+// app's `golem-temp/` (deploy-check's `deploy-check-<probe>.json`, with each request's times and trace), and says where
+// (`failed run kept: <dir>`), so a failure in a combined run (code/test-all.mjs), whose directories are then deleted,
+// can still be read.
 //
 // SHEM_GOLEM_ARTIFACTS=<dir>: Golem's built-in artifacts (the `.wasm` files a new server downloads into its data
 // directory's `builtin-artifacts/` as it starts, from the network) copied from there before the server starts, so that
@@ -48,11 +53,17 @@
 import { spawn, execFileSync } from "node:child_process"
 import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { createReadStream, createWriteStream, statSync } from "node:fs"
+import { pipeline } from "node:stream/promises"
+import { createGzip } from "node:zlib"
 import { fileURLToPath } from "node:url"
 
 const D = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const ROOT = "/private/tmp"
 const PREFIX = "shem-golem-server-"
+/** Where a failed run's evidence is kept (above). */
+const FAILED = "/private/tmp/shem-golem-failed"
+const runStarted = Date.now()
 /** How long the server may take to start (measured: 7 s to 9 s on a fresh data directory, building its databases), the
  *  command to stop after SIGTERM before SIGKILL, and the server. Golem 1.6.1 stops its services within milliseconds of
  *  SIGTERM (its log's last line is the executor's `ShardService.clear_assignment`), then spends seconds dropping its
@@ -142,10 +153,22 @@ const silences = () => {
   for (const r of ends) { const ms = Number(/longest (\d+)/.exec(r.rest)?.[1]); if (ms > (by.get(r.name) ?? 0)) by.set(r.name, ms) }
   say(`longest silences: the command ${Math.round(longestSilence / 1000)} s${[...by].map(([n, ms]) => `, ${n} ${Math.round(ms / 1000)} s`).join("")}`)
 }
-const teardown = async () => {
+/** A failed run's evidence, kept (above): the server's log, gzipped, and the records its checks wrote since it began. */
+const keepFailed = async () => {
+  const to = join(FAILED, `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`)
+  try {
+    mkdirSync(to, { recursive: true })
+    if (existsSync(log)) await pipeline(createReadStream(log), createGzip(), createWriteStream(join(to, "server.log.gz")))
+    const temp = join(D, "golem-temp")
+    if (existsSync(temp)) for (const n of readdirSync(temp)) if (/^deploy-check-.*\.json$/.test(n) && statSync(join(temp, n)).mtimeMs >= runStarted) copyFileSync(join(temp, n), join(to, n))
+    say(`failed run kept: ${to}`)
+  } catch (e) { say(`not ok: the failed run's evidence not kept in ${to}: ${String(e?.message ?? e).split("\n")[0]}`) }
+}
+const teardown = async (code) => {
   silences()
   await stop(child, "the command", STOP_BOUND)
   await stop(server, "the server", SERVER_STOP_BOUND)
+  if (code !== 0 && code !== 130) await keepFailed()
   if (server !== undefined) {
     const port = existsSync(portsFile) ? JSON.parse(readFileSync(portsFile, "utf8")).routerPort : undefined
     let listening = ""
@@ -165,7 +188,7 @@ const teardown = async () => {
 }
 let tearing
 const finish = async (code) => {
-  tearing ??= teardown()
+  tearing ??= teardown(code)
   await tearing
   process.exit(leftBehind && code === 0 ? 1 : code)
 }

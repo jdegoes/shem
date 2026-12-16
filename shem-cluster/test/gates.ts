@@ -118,6 +118,12 @@ export const W_MAX = 15_000
  *  commit's end) and its hold (taking the lock to its commit's end); a sample taken while a probe still waits has
  *  neither. */
 export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number }
+/** One of the probe's commits, as it asked for the lock: when it began asking and when it took it (epoch ms), the most
+ *  its retry timers fired past the delay each asked for (the scheduler's lag), and its longest refused ask (ms). */
+export interface Flight { readonly asked: number; readonly took: number; readonly lateBy: number; readonly refused: number }
+/** How often the probe asks again for a lock it found held (ms): its asks are this far apart, plus its timers' lateness
+ *  and an ask's own time. */
+export const ASK_EVERY = 2
 /** The file's commits, by every process, counted from its write-ahead log: how many, over how long (ms). */
 export interface Rate { readonly commits: number; readonly ms: number }
 /** The widest band of the per-commit bound that still gives a verdict whatever its low end: no wider than a free
@@ -277,6 +283,7 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
   let since: number | undefined
   const samples: Array<number> = []
   const probes: Array<Sample> = []
+  const flights: Array<Flight> = []
   const child = spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite")
     const db = new DatabaseSync(${JSON.stringify(sqlite)})
@@ -353,10 +360,12 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
       }
     }
     // (one ask for the lock: taken, the probe's commit made, or held)
-    let asked = 0, busy = 0, flight = 0
+    let asked = 0, busy = 0, flight = 0, lateBy = 0, refused = 0
     const take = () => {
+      const begun = performance.now()
       try { db.exec("begin immediate") } catch (e) {
         if (!isBusy(e)) throw e
+        refused = Math.max(refused, performance.now() - begun)
         busy = 1
         lastHeld = performance.now()
         const now = Date.now(); if (now - said >= 5) { said = now; say(String(now)) }
@@ -369,7 +378,9 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
       inFlight = false
       flightEnd = end
       for (const due of asking.splice(0)) held(due)
-      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + "\\n")
+      // (and, for a check of its asking, test/gates-derive.ts GD3: when it asked and took the lock (epoch ms), its retry
+      // timers' latest lateness past the delay each asked for, and its longest refused ask)
+      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + " " + (performance.timeOrigin + asked) + " " + (performance.timeOrigin + took) + " " + lateBy + " " + refused + "\\n")
       return true
     }
     const once = () => {
@@ -380,9 +391,13 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
       process.stdout.write("s\\n")
       asked = performance.now()
       busy = 0
+      lateBy = 0
+      refused = 0
       const mine = ++flight
-      // (asked again every 2 ms until taken, by this flight's asks or a sample's)
-      const attempt = () => { if (mine === flight && inFlight && !take()) setTimeout(attempt, 2) }
+      // (asked again every ${ASK_EVERY} ms until taken, by this flight's asks or a sample's; each timer's lateness past
+      // the delay it asked for measured)
+      const after = (ms, f) => { const set = performance.now(); setTimeout(() => { lateBy = Math.max(lateBy, performance.now() - set - ms); f() }, ms) }
+      const attempt = () => { if (mine === flight && inFlight && !take()) after(${ASK_EVERY}, attempt) }
       attempt()
     }
     next()`], { stdio: ["ignore", "pipe", "inherit"] })
@@ -402,9 +417,10 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
       else if (l === "b") probes.push({ busy: 1 })
       else if (l === "k") probes.push({ busy: 0 })
       else if (l.startsWith("e ")) {
-        const [ms, hold, busy] = l.slice(2).split(" ").map(Number) as [number, number, number]
+        const [ms, hold, busy, asked, took, lateBy, refused] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number]
         samples.push(ms); worst = Math.max(worst, ms); since = undefined
         probes.push({ latency: ms, hold, busy })
+        flights.push({ asked, took, lateBy, refused })
       }
     }
   })
@@ -427,6 +443,8 @@ export const probe = (sqlite: string, slot = 200, early = 3) => {
     /** Whether the samples so far are too few for a verdict (`derive`). */
     sparse: () => now().sparse,
     rho: () => now().rho,
+    /** Each commit's ask: when it asked and took the lock, its timers' lateness and its longest refused ask. */
+    flights: (): ReadonlyArray<Flight> => flights,
     /** How many samples `ρ` is the fraction of. */
     n: () => probes.length,
     /** When the probe's first slot began (epoch ms), once it has said so: its slots are `slot` ms each from then. */

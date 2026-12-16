@@ -231,7 +231,11 @@ one. A function worker that is running is left: its call finishes on the
 code it began with (a platform limit). It waits up to 60 s for the agents
 that are awake, names every agent whose update Golem refused or recorded
 as failed, with the reason, and every one not yet moved, and the deploy
-fails if one was refused or failed.
+fails if one was refused or failed. A refused update's agent is read
+back first: one already at the new revision, moved between the listing
+and the update, is counted as moved, not refused (Golem answered 400
+"Worker is already at the target version" so in a handover-prompt run,
+2026-12-16, and the deploy failed).
 
 To skip the step, deploy with `npm run deploy -- -L --skip-agent-updates`
 (or `SHEM_GOLEM_SKIP_AGENT_UPDATES=1`; `SHEM_GOLEM_KEEP_AGENTS=1`, its
@@ -945,10 +949,13 @@ component made before the deploy (so moved to the new revision after
 it, as a user's agents are); requests to `DeployProbe`
 (`src/deploy-probe.ts`), an ephemeral agent whose method runs no Shem
 code, which show Golem's creation hold as it happens; and `golem agent
-invoke ... exists` on two
-actors of their own (on a pool actor it would wait behind the router
-requests a hold releases to it at once: an actor runs one invocation at
-a time; once, on the main server, 1.8 s). The probe is in the main
+invoke ... exists` on two actors of their own (on a pool actor it would
+wait behind the router requests a hold releases to it at once: an actor
+runs one invocation at a time; once, on the main server, 1.8 s). Beside
+each router request and each probe, at the same moment, a request goes
+to `DeployTwin` (`src/deploy-twin.ts`), a durable agent made before the
+deploy: it measures the lag beside the request without creating an
+agent (`deploy-nothing-held-after`, below). The probe is in the main
 component, so Golem makes its agent from the same module as a
 router's, whose loading runs Shem's `host(...)`: its creation costs
 what a router's does, Shem's module included. It shows when Golem
@@ -1058,7 +1065,9 @@ not hold the routers to it but to Golem's own server log (below).
   the actor's oplog). Before, the inbox interrupted the invocation
   itself, a call to another agent inside its own invocation.
 - `deploy-disconnect-prompt`: each of those invocations' end wire within
-  1 s of Golem's logged interrupt of its router (read from Golem's
+  1 s, plus twice the machine's lag measured beside it in the same run
+  (how far the overlapping `existing` invocations ran over their
+  median), of Golem's logged interrupt of its router (read from Golem's
   server log after the last one ended; see
   [Disconnects](#disconnects)). One later than that passes only on
   Golem's own record of the rest, from the oplogs of its slot's watcher
@@ -1075,7 +1084,27 @@ not hold the routers to it but to Golem's own server log (below).
   is Golem's and 168 ms to 279 ms is left
   (`evidence/watch/disconnect-prompt-proof.txt`).
 - `deploy-nothing-held-after`: each request sent after the deploy
-  returned answered within 5 s.
+  returned answered within the reference plus twice its own lag. Its
+  lag comes from its twin: beside each router request and each probe,
+  at the same moment, a request goes through the same gateway to
+  `DeployTwin` (`src/deploy-twin.ts`), a durable agent made before the
+  deploy whose method runs no Shem code. It creates no agent, so
+  Golem's hold of creations does not hold it, and its time over the
+  twins' median before the deploy is the lag the request beside it
+  suffered. The reference is the most a router request during the
+  deploy that Golem did not hold took, less twice its lag. Not held
+  means its router received it within the longest receipt before the
+  deploy (its quiet send) plus twice its lag. Each miss says its time,
+  its twin's, its lag, the reference and when it was sent. A fixed 5 s
+  failed a request of 5,274 ms under test-all's load (2026-12-16) that
+  took 590 ms alone. The lag of the `existing` invocations overlapping a
+  request (a CLI start each) missed what requests through the gateway
+  suffered at load 139: 18 requests up to 7,975 ms over bounds of
+  4,033 ms to 4,929 ms. With the twin, live: bounds 1,073 ms to
+  1,095 ms, the longest request after 500 ms. A request held for a load
+  after the deploy (`PLAIN=1` below) fails it: 33 of 40 requests, up to
+  5,881 ms against bounds of 166 ms to 270 ms, their twins at the
+  median.
 - `deploy-existing-unheld`: each invocation of an existing actor
   answered within 1.5 s (0.56 s at most over 7,169 in the kept checks).
 - `deploy-loads`: the first requests after the deploy, to an actor of
@@ -1189,7 +1218,12 @@ minutes, while every other client's requests stopped reaching the
 server. The server logs at DEBUG (`-vvv`, about 600 MB a run):
 the records the deploy checks read to prove Golem's part of a request's
 time (`scripts/golem-log.mjs`). Set `SHEM_GOLEM_KEEP_LOG` to a path to
-keep that log.
+keep that log. A run that fails keeps its evidence whatever that says,
+in a folder of its own under `/private/tmp/shem-golem-failed/`: the
+server's log, gzipped, and the records its checks wrote in
+`golem-temp/` (deploy-check's, each request's times and its twin's), so
+a failure in `code/test-all.mjs`, whose run directories are deleted,
+can still be read. The run says where (`failed run kept: <dir>`).
 
 A hang fails instead of sitting silent. Each check in `test.sh` runs
 under a progress deadline (`scripts/progress.mjs`): a check that prints
@@ -2137,6 +2171,30 @@ machine: 100 ms plus 50 ms for each sweep's run (a sweep's inbox run
 took 40.7 ms at most, in a deploy on a quiet machine). A timer fires
 late and a run takes longer on a loaded machine, so the time is not
 the judge.
+
+A read made while Golem's interrupt is under way can find the router
+ended while Golem's log records its status as running. The check failed
+on such reads alone on a quiet machine (2026-12-16; in test-all at load
+30 it failed the same way, finding no read, that run's log not kept).
+One read began 0.3 ms after Golem's interrupt call, another 1.3 ms
+before it with its status written 2.3 ms after it began; each was
+logged running and followed by a sweep, with no read between, and the
+end wire came 11 ms to 17 ms after the interrupt. A sweep ends a call
+only for a router a read found ended (the caller's 10 s lease was far
+from lapsed), and the reads after it found the router running, so that
+read found it ended. Shem kept its steps; the check had taken the logged
+status for the answer. The check now counts a read that overlaps
+Golem's interrupt call, after which the watcher made no other read
+before its next sweep, as the read that found the router ended
+(`evidence/watch/handover-read-during-interrupt.txt`). It has no time
+window: a later read logged ended is taken first, and the sweeps
+between the read and the end wire are judged as before, so a routine
+sweep after the read is not taken for the one that sent it. A watcher
+that sweeps a router it read running, no interrupt under way (the
+mutant: a router taken as ended once watched 4 s), fails the check, its
+end wire 972 ms to 1,072 ms before the interrupt in two runs. Two runs
+with this rule passed, with 23 and 18 cases, 9 ms to 96 ms after the
+interrupt.
 
 The look used to read only routers that had not polled for 300 ms by
 the last sweep's account, the stalest first. A router polls at least

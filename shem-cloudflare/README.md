@@ -355,12 +355,30 @@ past its hold and marking each still held, then marks the scan done
 (`cendScanned`, `test/ends-scan.mjs`). A caller stops reconnecting after
 40 tries or 10 minutes, whichever comes first, so no reconnect outlives
 the end it reads, even across further evictions. A caller that cannot
-reach its object in that time hears interruption (409 over HTTP), as a
-caller of an actor Golem cannot reach does; it then has no call open,
-its lease lapses, and the call is fenced 10 s on
+reach its object in that time hears `Unavailable` (`NotStarted`,
+`ran: true`; 500 with its body over HTTP), as a caller whose callee
+never starts does on every provider, or, if it has had elements of the
+call, interruption, as a caller whose run was lost after it had an
+element does on every provider (`test/stream-bounds.mjs`'s SB-CF7); it
+then has no call open, its
+lease lapses, and the call is fenced 10 s on
 (`test/ticket23-functions.mjs`'s CF5 and CF6,
 `test/evicted-mid-call.mjs`, `test/reconnect-bounds.mjs`,
 `test/reconnect-streams.mjs`).
+Each request that opens a call or reconnects to it waits at most the
+first-call bound, `START_BOUND` (60 s), for its object's answer: twice
+the 30 s an object may hold off its requests while it starts (Cloudflare
+resets one whose `blockConcurrencyWhile` holds longer). Past it the
+request is aborted, which the object takes for the call's interruption
+if it ever reads it, and the caller hears `Unavailable` (`NotStarted`,
+`ran: true`, since the Worker cannot tell whether the object opened the
+call); the Worker's own `POST /call` route answers 500 with that body.
+workerd ends no such request itself: `test/start-bound.mjs` (FCB-CF1)
+checks a call over Shem's route and over `POST /call` to an object that
+awaits without end, beside the same request sent with no bound, which
+has no answer 15 s past the bound; FCB-CF3 reports the start lag of an
+object evicted and reached again against the bound (a few milliseconds
+on Miniflare).
 With `Prefer: respond-async`
 and `Trigger-At` (alone, now), the call goes to a function object that
 keeps it in its storage with its alarm (`/fntrigger`) and is answered 202,

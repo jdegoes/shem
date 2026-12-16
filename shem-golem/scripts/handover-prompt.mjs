@@ -135,10 +135,15 @@ for (const [h, c] of calls) {
 await new Promise((r) => setTimeout(r, 1000))
 // (read record by record: a deploy's DEBUG log since the check began passed 512 MB, more than one string holds)
 const interrupts = new Map(), idles = new Map(), starts = new Map(), seenKeys = new Set()
+// (when Golem began each router's interrupt: its call to the executor, before the record that it succeeded)
+const attempts = new Map()
 // (and where a case's time went: each router's polls of its pool inbox, each watcher's reads of a router's status
 // (`get_agent_metadata`, then the status it cached) and its sweeps (an `invoke_and_await` on its pool inbox, to its
 // result's drop))
 const polls = new Map(), reads = new Map(), sweeps = new Map(), readFrom = new Map(), targetOf = new Map(), sweepFrom = new Map()
+// (a watcher's metadata reads with no status record after them, before its next: their times, said for a case whose
+// read is not found)
+const unpaired = new Map()
 const add = (m, k, v) => (m.get(k) ?? m.set(k, []).get(k)).push(v)
 const idOf = (s) => /(Shem\w+\(.*?\)(?:\[[0-9a-f-]+\])?)$/.exec(s)?.[1] ?? ""
 forEachRecord(logPath, logFrom, (rec) => {
@@ -146,7 +151,7 @@ forEachRecord(logPath, logFrom, (rec) => {
   if (to !== null) targetOf.set(who, idOf(to[1]))
   if (who.startsWith("ShemHttp()") && to !== null && targetOf.get(who).startsWith('ShemInbox("pool-')) add(polls, who, rec.t)
   if (who.startsWith("ShemWatcher(")) {
-    if (rec.msg.includes("get_agent_metadata called")) readFrom.set(who, rec.t)
+    if (rec.msg.includes("get_agent_metadata called")) { if (readFrom.has(who)) add(unpaired, who, readFrom.get(who)); readFrom.set(who, rec.t) }
     const st = /^Writing cached agent status for (\S+) to AgentStatusRecord \{ status: (\w+)/.exec(rec.msg)
     if (st !== null && readFrom.has(who)) { add(reads, who, { from: readFrom.get(who), to: rec.t, router: idOf(st[1]), ended: st[2] !== "Running" }); readFrom.delete(who) }
     if (rec.msg.includes("wasm-rpc::invoke_and_await called") && (targetOf.get(who) ?? "").startsWith('ShemInbox("pool-')) sweepFrom.set(who, rec.t)
@@ -157,6 +162,11 @@ forEachRecord(logPath, logFrom, (rec) => {
   if (inv !== undefined) {
     const key = /idempotency_key: (\S+?)(?:,|$)/.exec(inv)?.[1], slot = /\/ShemWatcher\(\\?"(pool-\d+-\d+\+?)\\?"\)/.exec(inv)?.[1]
     if (key !== undefined && slot !== undefined && !seenKeys.has(key)) { seenKeys.add(key); starts.set(slot, [...(starts.get(slot) ?? []), rec.t]) }
+  }
+  if (/^Attempting to call executor,.*op: "interrupt_worker"/.test(rec.msg)) {
+    const agent = agentOf(rec)
+    if (agent !== undefined) attempts.set(agent, [...(attempts.get(agent) ?? []), rec.t])
+    return
   }
   if (/^Call to executor succeeded,.*op: "interrupt_worker"/.test(rec.msg)) {
     const agent = agentOf(rec)
@@ -178,14 +188,35 @@ const whereWent = (router, i, end, sender) => {
   // (the read that found it ended: the first of its sender's to, after the last that found it running. Golem's status
   // can say ended before its log says the interrupt succeeded, so a read just before that record may be the one)
   const ofIt = mine.filter((r) => r.router === router), lastRunning = ofIt.filter((r) => !r.ended && r.to <= i + 1e-9).at(-1)
-  const found = ofIt.find((r) => r.ended && (lastRunning === undefined || r.from >= lastRunning.to))
+  // (or a read that overlapped Golem's interrupt while it was under way (its status written after the interrupt's call
+  // to the executor began, the read begun before the record that it succeeded), whose status record says running, and
+  // after which its sender made no other read before its next sweep. No time window: a sweep's end wire for this call
+  // comes only from a read that found its router ended (its lease, 10 s, is far from lapsed), and the reads of it after
+  // this one found it running, so this read is the one, the status Golem logged then not being what it answered. A
+  // later read logged ended is taken first, and the sweeps between the read and the end wire are still judged (at most
+  // the one that sends it), so a read followed by a routine sweep, the look's turn over, is not taken for it. Seen:
+  // handover-prompt 2026-12-16, a read 0.3 ms after the interrupt's call began, logged running, its sweep 3.9 ms after
+  // it, the end wire 11 ms after the interrupt; and one begun 1.3 ms before that call, its status written 2.3 ms after
+  // it began, its sweep 5.8 ms after. A sweep on a read with no interrupt under way, the watcher wrong, fails: S11's
+  // mutant, a router read running taken as ended once watched 4 s, its end wire 1,072 ms before the interrupt)
+  const began = (attempts.get(router) ?? []).filter((t) => t <= i).at(-1)
+  const sweepsOf = sweeps.get(sender) ?? []
+  const underway = began === undefined ? undefined : ofIt.find((r) => !r.ended && r.to >= began && r.from <= i && (() => {
+    const next = sweepsOf.find((s) => s.from >= r.to)
+    return next !== undefined && next.from <= end && !mine.some((o) => o !== r && o.from >= r.to && o.from < next.from)
+  })())
+  const found = ofIt.find((r) => r.ended && (lastRunning === undefined || r.from >= lastRunning.to)) ?? underway
   const ahead = found === undefined ? [] : mine.filter((r) => r.from >= i && r.to <= found.from && r.router !== router)
   const again = found === undefined ? [] : mine.filter((r) => r.from >= i && r.to <= found.from && r.router === router)
   const swept = (sweeps.get(sender) ?? []).filter((s) => s.from >= i && s.to <= end)
   // (the steps out of order: what the watch's worst case does not take)
   const off = []
   if (!/^ShemWatcher\(/.test(sender ?? "")) off.push(`sent by ${sender ?? "an agent not named"}, not a watcher of its slot`)
-  if (found === undefined) off.push("its sender read it ended in no read after the interrupt")
+  if (found === undefined) {
+    const bare = (unpaired.get(sender) ?? []).filter((t) => t >= i - EDGE && t <= end).map((t) => `${Math.round(t - i)} ms`)
+    const theirs = ofIt.map((r) => `${Math.round(r.from - i)} ms to ${Math.round(r.to - i)} ms ${r.ended ? "ended" : "running"}`)
+    off.push(`its sender read it ended in no read after the interrupt (its reads of it, from the interrupt: ${theirs.join(", ") || "none"}; its metadata reads with no status record from ${EDGE} ms before the interrupt to the end wire: ${bare.join(", ") || "none"})`)
+  }
   else {
     if (again.length > 1) off.push(`${again.length} reads of it after the interrupt found it running, more than one look's`)
     const most = Math.max(0, ...[...Map.groupBy(ahead, (r) => r.router).values()].map((x) => x.length))
@@ -197,7 +228,7 @@ const whereWent = (router, i, end, sender) => {
   if (swept.length > 2) off.push(`${swept.length} sweeps between the interrupt and the end wire, more than two`)
   // (the sweep after the read that found it ended: the one that sent its end wire, by the order judged above)
   const next = found === undefined ? undefined : (sweeps.get(sender) ?? []).find((s) => s.from >= found.to)
-  return { off, text: `${last === undefined ? "no poll of it seen" : `${Math.round(i - last)} ms after its last poll`}, read ended ${found === undefined ? "in no read of its sender's" : `${Math.round(found.to - i)} ms after the interrupt`}, ${ahead.length} reads of other routers ahead of that, ${again.length} of it, ${swept.length} sweeps between${next === undefined ? "" : `, the next sweep ${Math.round(next.from - i)} ms to ${Math.round(next.to - i)} ms after the interrupt`}` }
+  return { off, text: `${last === undefined ? "no poll of it seen" : `${Math.round(i - last)} ms after its last poll`}, read ended ${found === undefined ? "in no read of its sender's" : `${Math.round(found.to - i)} ms after the interrupt${found === underway ? ` (a read during the interrupt, which began ${Math.round(began - i)} ms from it, its status logged running, no other read before its sweep)` : ""}`}, ${ahead.length} reads of other routers ahead of that, ${again.length} of it, ${swept.length} sweeps between${next === undefined ? "" : `, the next sweep ${Math.round(next.from - i)} ms to ${Math.round(next.to - i)} ms after the interrupt`}` }
 }
 const proofs = new Map()
 // (each read said as it starts: a pool inbox's oplog runs to hundreds of pages, and the run's progress deadline is 3 min)

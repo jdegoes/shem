@@ -6,6 +6,7 @@ import { mainActors } from "./actors.js"
 import { f1 as dplF1, f2 as dplF2 } from "./deploys-app.js"
 import { DEPLOYS_VERSION } from "./deploys-version.js"
 import "./deploy-probe.js" // deploy-check's measure of Golem's agent creation (scripts/deploy-check.mjs)
+import "./deploy-twin.js" // deploy-check's measure of the lag beside its requests, creating nothing (scripts/deploy-check.mjs)
 import { OTick } from "../other/src/otick.js"
 import { Poker } from "../other/src/poker.js"
 import { Relay } from "../other/src/relay.js"

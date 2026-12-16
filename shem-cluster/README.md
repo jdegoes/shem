@@ -659,6 +659,13 @@ for the middle half of each of the probe's slots, timed from the
 probe's own slot clock, and checks ρ the same way. A sampler at a fixed
 time in each slot reads 0.99 there on a file held half the time, and
 fails.
+GD3 holds a file 100 ms in every 110 and checks that each of the
+probe's commits takes the lock in the first gap its asks cannot miss:
+one still open 2 ms, plus the lateness its retry timers were measured
+to fire with, plus an ask's own time, after it began asking. The bound
+is the gaps and lag measured in the same run; a fixed 500 ms failed a
+correct probe under test-all's load. A probe pausing 50 ms between
+asks, or asking in SQLite's busy handler, misses such gaps and fails.
 `test/gates-hang.ts` freezes the
 file (another process keeps its write lock) and checks that a gated
 step and a gated wait both fail at their 16 s ceiling; with no cap
@@ -969,6 +976,28 @@ once.
   two due within one poll of each other.
 - A caller from Effect code polls its `ShemCall` entity; each poll waits
   up to ten seconds for news, so a waiting call holds one open request.
+- A call from Effect code that no runner opens within its first-call
+  bound ends `Unavailable` (`NotStarted`, `ran: false`), not a wait for
+  ever: its shard is held by no runner (none serves its group, or every
+  one that did is gone). The bound (`startBoundOf`, 37 s under
+  `shardingDefaults`) is twice the time a shard lawfully waits for a new
+  owner: the lock's lapse, the runner check, the assignment read and the
+  message poll. At the bound the caller saves the call's tombstone where
+  its `Open` makes its record, only if there is none (`Store.swap`); the
+  `Open` makes the record the same way, so whichever is first decides,
+  and an `Open` delivered later, once a runner holds the shard, finds the
+  tombstone and opens nothing: the call never runs. A record already
+  there means the call started, and the caller waits on.
+  `test/start-bound.ts` checks both: FCB1 with a runner that holds no
+  shards, then one that holds them all joining (the call never runs, a
+  call made then does), and FCB2 the start lag of calls whose runner was
+  killed, which start within the bound (about 16 s, 43% of it, on an
+  idle machine). FCB3 checks that the bound is only for a start: a call
+  that has had an element, its runner then killed so that no runner
+  holds its shard past the bound, is not ended `NotStarted`; it ends
+  once a runner holds the shard again (interrupted, its run lost).
+  With the bound applied after the start, FCB3 fails: the call ends
+  `NotStarted` at 37 s after its element.
 - A method that receives, over HTTP, streams its request's body while
   the answer streams back: a client needs a `fetch` that sends a body as
   it is made (Node's does; a browser's does not over HTTP/1.1).
@@ -987,3 +1016,4 @@ once.
 | `test/e2e.mjs` | the end-to-end test on three runners |
 | `test/deploys*.ts` | ticket 13's deploys: each kind, and rolling |
 | `test/properties-deploys.ts` | ticket 13's deploy property |
+| `test/start-bound*.ts` | the first-call bound, and the start lag |

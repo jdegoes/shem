@@ -125,6 +125,8 @@
 1	EMC-CF5 a caller that took its end leaves nothing kept for it in the actor's object
 1	ES-CF1 an end an earlier deploy kept unmarked, past its hold, is collected once the object is next loaded; one still held is marked, and collected when due
 1	ES-CF2 many unmarked ends (300, over two batches of the scan), all past their hold
+1	FCB-CF1 an object that never answers
+1	FCB-CF3 the start lag
 1	HA-CF1 a function's answer its actor holds open while it has no room for its caller's elements, the actor evicted while it holds it
 1	HA-CF2 an actor's streaming function call run again after its function object is evicted mid-stream
 2	KV-backed limits
@@ -139,7 +141,7 @@
 1	RA-CF5 test/properties-refusals.mjs's counterexample
 1	RB-CF1 a caller reconnecting more than a minute after its call ended hears the call's real end, kept in storage
 1	RB-CF2 an object evicted again between the call's end and the caller's reconnect
-1	RB-CF3 a caller that cannot reach its object for 40 tries (about three minutes) hears interruption, as on Golem, and waits no longer; its lease then lapses, and the call is fenced
+1	RB-CF3 a caller that cannot reach its object for 40 tries (about three minutes) hears Unavailable, NotStarted, ran, and waits no longer; its lease then lapses, and the call is fenced
 1	RS-CF1 the audit's probe
 1	RS-CF2 evicted before its first element, reconnecting while the call runs again
 1	RS-CF3 a caller that took its end leaves nothing kept for it in its function object
@@ -153,6 +155,7 @@
 1	SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold
 1	SB-CF5 an element longer than 8,000,000 characters, to a caller cut off
 1	SB-CF6 a run waiting for room for a long element after two short ones, fewer than its connected caller acknowledges at a time
+1	SB-CF7 a caller that has had elements of the call, then cannot reach its object again past its reconnect window, hears interruption, as a caller whose run was lost after it had an element does on every provider, not Unavailable NotStarted
 2	SQLite-backed limits
 1	SR-CF1 a run full of elements its attached caller has had, every acknowledgement refused for 3 s
 1	SR-CF2 a run full of elements its caller has had, its acknowledgements refused, and the caller's answer cut off

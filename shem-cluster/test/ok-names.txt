@@ -75,6 +75,9 @@
 1	ADV9-1 (cluster) an id passed in an argument reaches the actor that Actor.fromId and Http reach with that key
 1	ADV9-2 (cluster) a sleep longer than a date can hold does not stop its turn's other requests
 1	C1 compatible
+1	C10 a runner that stops removes its own protocol mark only
+1	C11 a store without swap
+1	C12 a protocol mark that stops moving lapses after the lease, by the reader's clock; a runner taken as gone stops
 1	C2 renamed by a transform
 1	C2b a field removed with a transform
 1	C3 a field removed without a transform
@@ -84,13 +87,13 @@
 1	C7 a runner refuses to start beside a live runner of another Shem protocol, naming both and the fix
 1	C8 a runner whose protocol mark the store refuses does not start, and says why; refused once, it starts on its retry
 1	C9 two runners of different Shem protocols started at once
-1	C10 a runner that stops removes its own protocol mark only
-1	C11 a store without swap
-1	C12 a protocol mark that stops moving lapses after the lease, by the reader's clock; a runner taken as gone stops
 1	Cluster limits
 1	DROP306-C an element that arrives after its stream's end is dropped on Effect Cluster
 1	Effect Cluster, with restarts, answers each failing callee as the table says
 2	Effect Cluster, with restarts, gives the model's outcomes and final state
+1	FCB1 a call no runner opens (its shard held by none) ends Unavailable at the first-call bound, NotStarted, not run, and never runs after
+1	FCB2 a call whose shard is handed on (its runner killed) starts within the first-call bound; the start lag measured against it
+1	FCB3 a call that has had an element is not ended by its first-call bound when no runner holds its shard
 1	GC1 eight transactions queued behind another process's lock land in one commit, each answered, each seeing those before it
 1	GC2 one failing transaction among eight is rolled back alone and answered with its failure; the others commit together
 1	GC3 a write outside a transaction joins the group, one failing is answered alone; a Store write made in a member that rolls back is made again

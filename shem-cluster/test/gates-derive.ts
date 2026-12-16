@@ -19,10 +19,12 @@
  *   probe's own hold, under a millisecond here, stood for the service time before, and under load was a third of the
  *   runners' (135 to 208 ms against 412). With a fixed band, 0.25 < ρ < 0.55, and samples uniformly 100 to 300 ms
  *   apart, it failed 2 runs of 5 (ρ 0.55 and 0.62, the file held 41%);
- * - GD3 on a file another process holds 100 ms in every 110, the probe is not starved: asking every 2 ms, it takes
- *   the lock within the next 10 ms gap. Asking in SQLite's busy handler (sleeps growing to 100 ms, as the probe once
- *   did) or after a pause doubling to 50 ms, its tries seldom fall in a gap: it waited seconds here, and up to 93 s in
- *   ticket 27 under load;
+ * - GD3 on a file another process holds 100 ms in every 110, the probe is not starved: asking every 2 ms, each commit
+ *   takes the lock in the first of the holder's gaps long enough that its asks, as late as its timers fired, cannot
+ *   miss it. The bound is measured beside each commit (the holder's gaps as they ran, the probe's timers' lateness and
+ *   its asks' time), not a fixed time: "no probe waits half a second" failed a correct probe under test-all's load, a
+ *   wait of 519 ms. Asking in SQLite's busy handler (sleeps growing to 100 ms, as the probe once did) or after a pause
+ *   doubling to 50 ms, its tries seldom fall in a gap: it waited seconds here, and up to 93 s in ticket 27 under load;
  * - GD4 a step's hops, each a message delivered through its receiver's read loop, add the loops' iteration as the
  *   runners account for it (`accountLoops`): from reads 1 s apart, each 200 ms and finding a message, a hop waits
  *   700 ms (500 to the next read's start, 200 for it), and a first element's four claims count as hops, not commits.
@@ -50,7 +52,7 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit } from "effect"
-import { accountLoops, behindQueue, derive, Gated, K_FIRST, loopIteration, probe, report, W_MAX } from "./gates.js"
+import { accountLoops, ASK_EVERY, behindQueue, derive, Gated, K_FIRST, loopIteration, probe, report, W_MAX } from "./gates.js"
 import type { Probe } from "./gates.js"
 import { tempDir } from "./temp.js"
 
@@ -136,31 +138,60 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
   return `${gauge.summary()}; held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, ${gauge.late()} not counted (state not known)`
 }).pipe(Effect.scoped))
 
-await check("GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap: no probe waits half a second", Effect.gen(function* () {
+await check("GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap: each commit takes it in the first gap long enough for its asks, as late as its timers fired", Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "gaps.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
-  // (the contender: the lock held 100 ms, let go for 10 ms; while the probe holds it, asked again every millisecond)
+  // (the contender: the lock held 100 ms, let go for 10 ms; while the probe holds it, asked again every millisecond. It
+  // says each gap it leaves, from its commit's return to its next ask (epoch ms): the lock free all that time, however
+  // late its own waits ran)
   const holder = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite")
     const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 0")
     const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+    const at = () => performance.timeOrigin + performance.now()
     console.log("on")
     for (;;) {
       try { db.exec("begin immediate") } catch { wait(1); continue }
-      db.exec("insert into w values (1)"); wait(100); db.exec("commit"); wait(10)
+      db.exec("insert into w values (1)"); wait(100); db.exec("commit")
+      const free = at(); wait(10); console.log(free + " " + at())
     }`], { stdio: ["ignore", "pipe", "inherit"] })),
     (p) => Effect.sync(() => { p.kill("SIGKILL") }))
+  const gaps: Array<readonly [number, number]> = []
+  let pending = ""
   yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })
+  holder.stdout!.on("data", (d: Buffer) => {
+    const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
+    for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) gaps.push([a!, b!]) }
+  })
   const gauge = probe(file)
   yield* Effect.sleep("10 seconds")
   const s = gauge.summary()
-  const commits = Number(/(\d+) commits/.exec(s)![1])
-  const worst = Number(/worst (\d+) ms/.exec(s)![1])
+  // (each commit's bound, from what was measured beside it rather than a fixed time: its asks are at most ASK_EVERY
+  // apart, plus its retry timers' latest lateness and its longest refused ask, R. A gap of the holder's that is still
+  // open R and an ask's time after the commit began asking, and after the gap began, has an ask in it, which finds the
+  // lock free and takes it; so the commit takes the lock by the end of the first such gap, an ask's time allowed for
+  // its return. The holder's lag shows in its gaps, longer as its waits run late; the probe's in R. A gap too short for
+  // the asks as late as they ran holds the probe to nothing. A probe that waits behind the lock, asking in SQLite's busy
+  // handler or pausing longer between its asks, misses such gaps and fails; its own timers' lateness is the scheduler's,
+  // past the delay each asked for, not its pauses)
+  const ask = Math.max(0, ...gauge.flights().map((f) => f.refused))
+  let judged = 0, longest = 0
+  const late: Array<string> = []
+  for (const f of gauge.flights()) {
+    const r = ASK_EVERY + f.lateBy + f.refused
+    const gap = gaps.find(([a, b]) => b - Math.max(a, f.asked) >= r + ask)
+    if (gap === undefined || gap[0] > f.took) continue
+    judged++
+    longest = Math.max(longest, f.took - f.asked)
+    if (f.took > gap[1] + ask) late.push(`asked at +${Math.round(f.asked - gaps[0]![0])} ms, took the lock ${Math.round(f.took - gap[1])} ms after the end of a gap of ${Math.round(gap[1] - gap[0])} ms that its asks, ${r.toFixed(1)} ms apart at most, could not miss`)
+  }
+  // (what is checked first, then the controls: a probe asking in the busy handler finds the lock held at no sample)
+  assert.deepEqual(late, [], `${late.length} of ${judged} commits missed a gap they could not miss (${s})`)
+  assert.ok(gaps.length >= 20, `the control: the holder left ${gaps.length} gaps in 10 s`)
+  assert.ok(judged >= 10, `the control: ${judged} commits asked through a gap their asks could not miss (${s})`)
   assert.ok(gauge.rho() > 0.5, `the control: the lock was not found held (${s})`)
-  assert.ok(commits >= 20, `the probe made ${commits} commits in 10 s: starved (${s})`)
-  assert.ok(worst < 500, `a probe waited ${worst} ms for a lock let go every 110 ms (${s})`)
-  return s
+  return `${s}; ${judged} commits asked through such a gap, each took the lock in it, the longest wait ${Math.round(longest)} ms; an ask ${ask.toFixed(2)} ms at most`
 }).pipe(Effect.scoped))
 
 await check("GD4 a step's hops add the read loops' iteration as the runners account for it: from reads 1 s apart, each 200 ms and finding a message, a hop waits 700 ms; a first element's claims are hops", Effect.gen(function* () {

@@ -1,0 +1,36 @@
+# handover-prompt, 2026-12-16, alone on a quiet machine: the case it failed (http-492e59e2-7cde-51f4-beb7-592efb02097c
+# in pool-2-14), router ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab3c5], its end wire sent by
+# ShemWatcher("pool-2-14+") 11 ms after the interrupt. From Golem's server log: the records of both watchers of
+# pool-2-14 and of the router's interrupt (time, record's line offset from the interrupt's call, the watcher, the
+# message, cut at 230 characters). The read at 02.435616 (pool-2-14+) began after the interrupt's call (02.435349),
+# its status logged Running; the sweep (invoke_and_await on ShemInbox("pool-2-14")) followed 3.9 ms after it.
+13:25:02.189077Z -1402 [pool-2-14] golem golem::api::get_agent_metadata called
+13:25:02.189418Z -1397 [pool-2-14] Found initial oplog entry for worker: Some((OplogIndex(1), Create { timestamp: Timestamp(Timestamp("2026-12-16T13:24:57.092000000Z")), parameters: Cre
+13:25:02.190296Z -1391 [pool-2-14] Writing cached agent status for 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab
+13:25:02.227206Z -1128 [pool-2-14+] golem golem::api::get_agent_metadata called
+13:25:02.227708Z -1108 [pool-2-14+] Found initial oplog entry for worker: Some((OplogIndex(1), Create { timestamp: Timestamp(Timestamp("2026-12-16T13:24:57.092000000Z")), parameters: Cre
+13:25:02.228848Z -1073 [pool-2-14+] Writing cached agent status for 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab
+13:25:02.292234Z -821 [pool-2-14] golem golem::api::get_agent_metadata called
+13:25:02.292669Z -816 [pool-2-14] Found initial oplog entry for worker: Some((OplogIndex(1), Create { timestamp: Timestamp(Timestamp("2026-12-16T13:24:57.092000000Z")), parameters: Cre
+13:25:02.293630Z -810 [pool-2-14] Writing cached agent status for 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab
+13:25:02.330825Z -402 [pool-2-14+] golem golem::api::get_agent_metadata called
+13:25:02.331100Z -397 [pool-2-14+] Found initial oplog entry for worker: Some((OplogIndex(1), Create { timestamp: Timestamp(Timestamp("2026-12-16T13:24:57.092000000Z")), parameters: Cre
+13:25:02.331755Z -391 [pool-2-14+] Writing cached agent status for 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab
+13:25:02.395499Z -276 [pool-2-14] golem golem::api::get_agent_metadata called
+13:25:02.395821Z -271 [pool-2-14] Found initial oplog entry for worker: Some((OplogIndex(1), Create { timestamp: Timestamp(Timestamp("2026-12-16T13:24:57.092000000Z")), parameters: Cre
+13:25:02.396653Z -265 [pool-2-14] Writing cached agent status for 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab
+13:25:02.435349Z -211 [-] Attempting to call executor, attempt: 1, executor_kind: "AgentId", op: "interrupt_worker"
+13:25:02.435616Z -185 [pool-2-14+] golem golem::api::get_agent_metadata called
+13:25:02.436027Z -180 [pool-2-14+] Found initial oplog entry for worker: Some((OplogIndex(1), Create { timestamp: Timestamp(Timestamp("2026-12-16T13:24:57.092000000Z")), parameters: Cre
+13:25:02.437243Z -73 [pool-2-14+] Writing cached agent status for 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab
+13:25:02.438465Z +3 [-] Call to executor succeeded, duration_ms: 3, pod: "Some(Pod { ip: 127.0.0.1, port: 57296 })", op: "interrupt_worker"
+13:25:02.441140Z +84 [pool-2-14+] golem golem::rpc::wasm-rpc::invoke_and_await called
+13:25:02.441546Z +94 [pool-2-14+] Local direct agent invoke_and_await, target_agent_id: 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemInbox("pool-2-14")
+13:25:02.444317Z +231 [pool-2-14+] golem golem::rpc::future-invoke-result::drop called
+13:25:02.497735Z +1267 [pool-2-14] golem golem::api::get_agent_metadata called
+13:25:02.498012Z +1277 [pool-2-14] Found initial oplog entry for worker: Some((OplogIndex(1), Create { timestamp: Timestamp(Timestamp("2026-12-16T13:24:57.092000000Z")), parameters: Cre
+13:25:02.499505Z +1308 [pool-2-14] Writing cached agent status for 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemHttp()[d57f7b82-3128-5b12-b8cb-552f1cdab
+13:25:02.503092Z +1482 [pool-2-14] golem golem::rpc::wasm-rpc::invoke_and_await called
+13:25:02.503437Z +1517 [pool-2-14] Local direct agent invoke_and_await, target_agent_id: 01a27f06-93d6-7ea3-8896-b18c74a287df/01a27f06-9c25-7ed0-ba22-1364fefe2042/ShemInbox("pool-2-14")
+13:25:02.509603Z +1783 [pool-2-14] golem golem::rpc::future-invoke-result::drop called
+13:25:02.511518Z +1897 [pool-2-14] golem golem::rpc::cancellation-token::drop called

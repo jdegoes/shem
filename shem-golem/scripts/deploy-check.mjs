@@ -9,7 +9,11 @@
 //     runs no Shem code; it is in the main component, so its creation loads Shem's module as a router's does: it shows
 //     when Golem holds creations, and the router requests are held to Golem's own server log, not to it;
 //   - existing: `exists` invoked on two actors' agents of their own, made before the deploy, through `golem agent
-//     invoke` (no agent created).
+//     invoke` (no agent created);
+//   - twin: beside each router request and each probe, sent at the same moment, a request through the same gateway to
+//     `DeployTwin` (src/deploy-twin.ts), a durable agent made before the deploy whose method runs no Shem code: it
+//     creates no agent, so Golem's hold of creations does not hold it, and how much longer than the twins' median
+//     before the deploy it takes is the lag the request beside it suffered from the machine and the gateway.
 // Golem holds agent creation while it compiles an uploaded revision or loads one, once its executor's component cache is
 // full (up to 31.1 s measured: README, Deploy), so a router request can wait that long whatever Shem does. The checks
 // hold Shem to Golem's own hold:
@@ -26,8 +30,9 @@
 //     path (its actor's, its pool inbox) had an invocation queued and ran none (scripts/golem-pauses.mjs), what is left
 //     held to SHEM;
 //   deploy-router-pooled: each of those answered through a pool inbox;
-//   deploy-nothing-held-after: each router request and probe sent after the deploy returned answered within SHEM: no
-//     request waits for a load after it;
+//   deploy-nothing-held-after: each router request and probe sent after the deploy returned answered within the
+//     reference, the most a router request during the deploy that Golem did not hold took less LAG_FACTOR times its
+//     twin's lag, plus LAG_FACTOR times its own twin's lag: no request waits for a load after it;
 //   deploy-existing-unheld: each `exists` answered within EXISTING, during the deploy too;
 //   deploy-loads: it returns with each component's new revision loaded, so the first requests after it, to an actor of
 //     each component, answer within Golem's 60 s (here, given 60 s).
@@ -226,6 +231,12 @@ const request = (i, t = Date.now(), fresh = false) => {
   if (!fresh) follow(i, a, t, done)
   return r.then((x) => { done.v = true; return x })
 }
+// (twins: TWINS durable agents of each stream's, made before the streams, each request's beside it on the one its index
+// names, so that one agent's turn does not queue another's)
+const TWINS = 4
+const twinPath = (of, i) => `${http}/deploy-twin/${encodeURIComponent(`${probe}-${of}-${i % TWINS}`)}/ping`
+const twin = (of, i, t) => timed("twin", i, t, fetch(twinPath(of, i), { method: "POST", body: "{}", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) }),
+  (status, text) => status === 200 && text === '"pong"').then((x) => ({ ...x, of }))
 const probeRequest = (i, t = Date.now()) => timed("probe", i, t, fetch(`${http}/deploy-probe/ping`, { method: "POST", body: "{}", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) }),
   (status, text) => status === 200 && text === '"pong"')
 const existing = (i, agent, t = Date.now()) => new Promise((resolve) => execFile("golem", ["agent", "invoke", ...where, agent, "exists"], { encoding: "utf8", timeout: 60_000 },
@@ -243,14 +254,16 @@ const hangsPath = `hangs/${encodeURIComponent(`arg:{"run":${probe}}`)}`
 const hangsAgent = `ShemHangs(${JSON.stringify(`arg:{"run":${probe}}`)})`
 phase = "opening its actor that never answers (60 s)"
 await fetch(`${base}/${hangsPath}/open`, { method: "POST", signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
+phase = "making its twins, a first request to each (60 s each)"
+for (const of of ["router", "probe"]) for (let k = 0; k < TWINS; k++) await fetch(twinPath(of, k), { method: "POST", body: "{}", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) }).then((r) => r.text())
 phase = "starting its streams"
 
 // (the streams, from before the deploy until TAIL after it)
 const results = []
 let streaming = true
 const streams = [
-  (async () => { for (let i = 0; streaming; i++) { results.push(request(i)); await new Promise((r) => setTimeout(r, EVERY)) } })(),
-  (async () => { for (let i = 0; streaming; i++) { results.push(probeRequest(i)); await new Promise((r) => setTimeout(r, EVERY)) } })()
+  (async () => { for (let i = 0; streaming; i++) { const t = Date.now(); results.push(request(i, t), twin("router", i, t)); await new Promise((r) => setTimeout(r, EVERY)) } })(),
+  (async () => { for (let i = 0; streaming; i++) { const t = Date.now(); results.push(probeRequest(i, t), twin("probe", i, t)); await new Promise((r) => setTimeout(r, EVERY)) } })()
 ]
 // (the pool made before the deploy: the first 2 * POOL router requests; then the loops of `exists`)
 await new Promise((r) => setTimeout(r, (2 * POOL + 2) * EVERY))
@@ -411,7 +424,7 @@ let failed = false
 // (the checks whose bounds are times measured on a server running nothing else (SHEM, EXISTING, FREE, TAIL, PROMPT):
 // with three other servers deploying on the same machine, 2026-12-14, routers were received over FREE with no creation
 // logged for them and Shem's part went over SHEM with 5,302 ms not proven Golem's; each such failure says so)
-const timeBound = new Set(["deploy-router-within-golem-hold", "deploy-router-shem-strict", "deploy-disconnect-prompt", "deploy-disconnect-slot-unheld", "deploy-nothing-held-after", "deploy-existing-unheld"])
+const timeBound = new Set(["deploy-router-within-golem-hold", "deploy-router-shem-strict", "deploy-disconnect-prompt", "deploy-disconnect-slot-unheld", "deploy-existing-unheld"])
 const report = (name, wrong, line) => {
   if (wrong.length === 0) console.log(`ok - ${name}: ${line}`)
   else { failed = true; console.log(`not ok - ${name}: ${line}; ${wrong.length} wrong: ${wrong.slice(0, 6).join(", ")}${timeBound.has(name) ? " (bounds for a server running nothing else)" : ""}`) }
@@ -422,6 +435,11 @@ const at = (x) => `+${x.at - deployStarted} ms`
 const longest = (xs) => xs.length === 0 ? "none" : `${Math.max(...xs.map((x) => x.ms))} ms`
 const during = (xs) => xs.filter((x) => x.at >= deployStarted && x.at <= deployEnded)
 const after = (xs) => xs.filter((x) => x.at > deployEnded)
+// (the machine's lag over a wait: the most the `existing` invocations overlapping it, from an EVERY before it, took
+// over their median in this run, LAG_FACTOR above)
+const existingOk = of("existing").filter((x) => x.ok)
+const median = existingOk.length === 0 ? 0 : existingOk.map((x) => x.ms).sort((a, b) => a - b)[Math.floor(existingOk.length / 2)]
+const lagIn = (from, to) => Math.max(0, ...existingOk.filter((x) => x.at <= to && x.at + x.ms >= from - EVERY).map((x) => x.ms - median))
 const deployLine = `the ${deployEnded - deployStarted} ms deploy`
 
 // (why a router request's wait, from its send to its router agent's receipt of it, is not proven Golem's: `undefined`
@@ -551,11 +569,6 @@ const golemsWait = (x) => {
   {
     readServerLog()
     const late = [], shemShares = [], provenPrompt = [], bounds = []
-    // (the machine's lag over a wait: the most the `existing` invocations overlapping it, from an EVERY before it, took
-    // over their median in this run, LAG_FACTOR above)
-    const existingOk = of("existing").filter((x) => x.ok)
-    const median = existingOk.length === 0 ? 0 : existingOk.map((x) => x.ms).sort((a, b) => a - b)[Math.floor(existingOk.length / 2)]
-    const lagIn = (from, to) => Math.max(0, ...existingOk.filter((x) => x.at <= to && x.at + x.ms >= from - EVERY).map((x) => x.ms - median))
     for (const [h, c] of calls) {
       if (!ends.has(h)) continue
       const logged = c.router === undefined ? undefined : interrupts.get(c.router)
@@ -612,9 +625,43 @@ const golemsWait = (x) => {
 }
 // deploy-nothing-held-after
 {
+  // (each request sent after the deploy returned, held to what an unheld request took in this run, its own lag and the
+  // reference's apart, the lag measured beside each by its twin, sent at the same moment through the same gateway to an
+  // agent that exists (no creation, so no hold of Golem's for a load): a request's lag is its twin's time less the
+  // twins' median before the deploy. The reference is the most a router request during the deploy that Golem did not
+  // hold took, less LAG_FACTOR times its lag; a request's bound, the reference plus LAG_FACTOR times its own lag. Not
+  // held: received by its router within the longest receipt of a router request answered before the deploy began (its
+  // quiet send) plus LAG_FACTOR times its own lag. A probe is a router request's creation without Shem's call, so it is
+  // held to the same. Before: SHEM, 5 s, failed a router request of 5,274 ms under test-all's load, 2026-12-16, that
+  // took 590 ms alone; the lag of the `existing` invocations overlapping a request, a CLI's start each, every 200 ms on
+  // two agents, missed what a request through the gateway suffered at load 139: 18 requests up to 7,975 ms over bounds
+  // of 4,033 ms to 4,929 ms, 2026-12-16. A request held for a load after the deploy (with `golem deploy` alone,
+  // PLAIN=1, 5.2 s to 37.3 s) fails, its twin, not held, answering at its median)
+  const twins = new Map(of("twin").map((x) => [`${x.of} ${x.i}`, x]))
+  const before = of("twin").filter((x) => x.ok && x.at + x.ms < deployStarted).map((x) => x.ms).sort((a, b) => a - b)
+  const median = before.length === 0 ? undefined : before[Math.floor(before.length / 2)]
+  /** A request's lag, from its twin: undefined if its twin did not answer, or none did before the deploy. */
+  const lagOf = (x) => { const t = twins.get(`${x.kind} ${x.i}`); return t === undefined || !t.ok || median === undefined ? undefined : Math.max(0, t.ms - median) }
+  const phaseOf = (x) => x.at < deployStarted ? `${deployStarted - x.at} ms before the deploy` : x.at <= deployEnded ? `${x.at - deployStarted} ms into the deploy` : `${x.at - deployEnded} ms after the deploy returned`
+  const quietSend = Math.max(-Infinity, ...of("router").filter((x) => x.ok && x.t0 !== undefined && x.at + x.ms < deployStarted).map((x) => x.t0 - x.at))
+  const unheld = of("router").filter((x) => x.ok && x.t0 !== undefined && lagOf(x) !== undefined && x.at >= deployStarted && x.at <= deployEnded && x.t0 - x.at <= quietSend + LAG_FACTOR * lagOf(x))
+  const setter = unheld.reduce((m, x) => m === undefined || x.ms - LAG_FACTOR * lagOf(x) > m.ms - LAG_FACTOR * lagOf(m) ? x : m, undefined)
+  const reference = setter === undefined ? -Infinity : setter.ms - LAG_FACTOR * lagOf(setter)
   const xs = [...after(of("router")), ...after(probes)]
-  report("deploy-nothing-held-after", xs.filter((x) => x.ms > SHEM).map((x) => `${x.kind} #${x.i} at ${at(x)}: ${x.ms} ms`),
-    `${xs.length} requests in the ${TAIL} ms after it returned, the longest ${longest(xs)} (bound ${SHEM} ms)`)
+  const bound = (x) => lagOf(x) === undefined ? undefined : reference + LAG_FACTOR * lagOf(x)
+  const wrong = []
+  for (const x of xs) {
+    const b = bound(x), t = twins.get(`${x.kind} ${x.i}`)
+    if (b === undefined) wrong.push(`${x.kind} #${x.i} at ${at(x)} (${phaseOf(x)}): ${x.ms} ms, its twin ${t === undefined ? "not sent" : `not answered (${t.text.slice(0, 80)})`}, so no bound`)
+    else if (x.ms > b) wrong.push(`${x.kind} #${x.i} at ${at(x)} (${phaseOf(x)}): ${x.ms} ms, over ${Math.round(b)} ms (its twin ${t.ms} ms, its lag ${lagOf(x)} ms over the twins' median ${median} ms; the reference ${Math.round(reference)} ms)`)
+  }
+  if (median === undefined) wrong.push("no twin answered before the deploy began (the case was not made)")
+  else if (quietSend === -Infinity) wrong.push("no router request answered before the deploy began (the case was not made)")
+  else if (setter === undefined) wrong.push("no router request during the deploy was received unheld (the case was not made)")
+  const bounds = xs.map(bound).filter((b) => b !== undefined && Number.isFinite(b))
+  const lags = xs.map(lagOf).filter((l) => l !== undefined)
+  report("deploy-nothing-held-after", wrong,
+    `${xs.length} requests in the ${TAIL} ms after it returned, the longest ${longest(xs)} (bounds ${bounds.length === 0 ? "none" : `${Math.round(Math.min(...bounds))} ms to ${Math.round(Math.max(...bounds))} ms`}, their lags ${lags.length === 0 ? "none" : `${Math.min(...lags)} ms to ${Math.max(...lags)} ms`}); the reference ${setter === undefined ? "none" : `${Math.round(reference)} ms, from router #${setter.i} (${phaseOf(setter)}): ${setter.ms} ms, its lag ${lagOf(setter)} ms`}, the most of ${unheld.length} router requests during the deploy that Golem did not hold (received within the ${quietSend} ms quiet send and ${LAG_FACTOR} times their lag), less ${LAG_FACTOR} times their lag; the twins' median before the deploy ${median ?? "none"} ms, of ${before.length}`)
 }
 // deploy-existing-unheld
 {

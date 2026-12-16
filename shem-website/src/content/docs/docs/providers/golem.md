@@ -446,8 +446,9 @@ says which.
   agent below the new revision, applied when the agent next wakes, and an
   automatic one of each idle function worker. It names every agent whose
   update Golem refused or failed, with the reason, and fails if there is
-  one. A function call already running finishes on the code it began
-  with. To skip the step, deploy with
+  one. An agent already at the new revision when its update is asked
+  (moved meanwhile) counts as moved. A function call already running
+  finishes on the code it began with. To skip the step, deploy with
   `npm run deploy -- -L --skip-agent-updates` (or
   `SHEM_GOLEM_SKIP_AGENT_UPDATES=1`): the agents stay where they are,
   and the deploy says so. The router still moves an actor's agent it
