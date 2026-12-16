@@ -37,7 +37,7 @@ const check = async (name, f) => {
 // ADV102-CF1: the Worker's `POST /<actor>/<key>/<method>` route answers "with the same statuses as Shem's Http
 // handler" (shem-cloudflare.ts, the worker's fetch), but it reads the body before it looks the actor type and method
 // up, where Http.handler looks them up first: a request to an actor type or method that is not there, with a body
-// that is not JSON, answers 400 "the body is not JSON" from the Worker and 404 from Http.handler (and so `shem run`
+// that is not JSON, answers 400 "the body is not JSON" from the Worker and 404 from Http.handler (and so `shem call`
 // exits 2 either way, but Http.provider and any HTTP client tell a missing route from a bad body by the status). Found
 // by test/properties-addresses.mjs's status differential.
 const Count = Actor.define("count102cf", { make: { k: Schema.String }, methods: { bump: { result: Schema.Number } } })

@@ -328,7 +328,7 @@
 1	ADV6-2 succeedFor from a mode ends the invocation the actor serves
 1	ADV6-3 interrupt from a mode stops a request the actor made
 1	ADV60-1 Mcp.serve
-1	ADV61-1 Http.handler and shem run
+1	ADV61-1 Http.handler and shem call
 1	ADV61-2 TestRuntime
 1	ADV62-1 Harness.loop
 1	ADV62-2 TestRuntime

@@ -22,7 +22,7 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // calls it with none) is read as taking an argument: `Http.handler` answers 400 to a call with no body ("the
 // argument does not match the method's Schema", as `fromJson` of the suspension wants null), and a loop harness
 // offers the tool with a required `value`, where a `Schema.Void` argument is served with no body and offered as a
-// tool taking nothing. Cloudflare's and Golem's routers, `shem run` and `Model.languageModel` read the same check.
+// tool taking nothing. Cloudflare's and Golem's routers, `shem call` and `Model.languageModel` read the same check.
 const SuspendedVoid = Schema.suspend(() => Schema.Void)
 const SvFn = Fn.define("adv701sv", { argument: SuspendedVoid, result: Schema.String })
 const VFn = Fn.define("adv701v", { result: Schema.String })

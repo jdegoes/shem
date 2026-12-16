@@ -40,7 +40,7 @@ const adv211 = check("ADV21-1 an actor named fn whose key holds / is reached thr
     const exit = yield* Effect.exit(Effect.gen(function* () { return yield* Actor.client(FnActor)({ name }).name() }).pipe(Effect.provide(client)))
     if (!(Exit.isSuccess(exit) && exit.value === name)) wrong.push(`Http.provider ${JSON.stringify(name)}: ${Exit.isSuccess(exit) ? exit.value : String(exit.cause).split("\n")[0]}`)
   }
-  // the same through `shem run`
+  // the same through `shem call`
   const r = yield* captured(["call", "fn", JSON.stringify({ name: "team/b" }), "name"], { app: Cli.app([FnActor], env) })
   if (r.code !== 0) wrong.push(`Cli: exit ${r.code}, ${[...r.out, ...r.err].join(" ")}`)
   assert.deepEqual(wrong, [])

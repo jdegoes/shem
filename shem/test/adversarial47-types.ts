@@ -33,7 +33,7 @@ export const appTypedByListShape = () => {
 // 2. `Cli.MadeApp` and `Cli.Made` are exported classes with a protected constructor, so a subclass may call
 //    it; `Made` inherits `MadeApp`'s constructor, whose Layer need only provide the provider. A subclass
 //    then makes a `Cli.App<readonly [B]>` (or a bare `Cli.App` listing B) over a Layer that hosts no B,
-//    which `Cli.app([B], envP47)` refuses; `isApp`'s `instanceof MadeApp` accepts it, and `shem run` serves
+//    which `Cli.app([B], envP47)` refuses; `isApp`'s `instanceof MadeApp` accepts it, and `shem call` serves
 //    clib47 over a Layer without it (decision 227/228: "only `Cli.app` makes one").
 export const subclassForgesApp = () => {
   // @ts-expect-error the Layer hosts no clib47 (Cli.app([CliB47], envP47) is refused)

@@ -7,7 +7,7 @@ import * as Cli from "../src/shem/Cli.js"
 // 1. Decision 212 put a `Cli.App` under a key only `Cli.app` sets, so a hand-built object, or one spread with
 //    other actors, is no application "for the bare type too". But the key, `Cli.appKey`, is exported: an object
 //    written under it (or `Cli.app`'s entry respread with other actors) is a bare `Cli.App`, whose Layer is read
-//    as providing the provider only, and `Cli.run` of it checks nothing. `shem run` then serves clib45 over a
+//    as providing the provider only, and `Cli.run` of it checks nothing. `shem call` then serves clib45 over a
 //    Layer that hosts none of it.
 const CliA45 = Actor.define("clia45", { methods: { go: { result: Schema.Number } } })
 const CliB45 = Actor.define("clib45", { methods: { go: { result: Schema.Number } } })

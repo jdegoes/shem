@@ -21,8 +21,8 @@ const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = 
 // internal/tools.ts only (`nothingAst`/`takesNothing`); Http.ts keeps its own `takesNothing`
 // (`m.schemas.argument.ast._tag === "Void" || ... === "Undefined"`, Http.ts:37), which reads the union as an
 // argument, so a request with no body (what `Http.handler` documents for "a method without one", and what
-// `shem run` sends when no argument is given) is decoded as `undefined` through the union's JSON codec, which
-// refuses it (`toCodecJson` reads both members as `null`): 400 "the argument does not match", and `shem run` exits
+// `shem call` sends when no argument is given) is decoded as `undefined` through the union's JSON codec, which
+// refuses it (`toCodecJson` reads both members as `null`): 400 "the argument does not match", and `shem call` exits
 // 2, a usage mistake. A method typed `void | undefined` is called with no argument by every client form; a
 // `Schema.Void` argument is accepted without a body. (The Cloudflare Worker, shem-cloudflare.ts:294, and the Golem
 // router, shem-golem.ts:467, keep the same copy.)
@@ -31,7 +31,7 @@ const Bell = Actor.define("adv61bell", { methods: { ring: { argument: VU, result
 const bell = Actor.implement(Bell)({ methods: { ring: ({ succeed }) => [succeed("rang")], ding: ({ succeed }) => [succeed("dinged")] } })
 const Tick = Fn.define("adv61tick", { argument: VU, result: Schema.String })
 const tick = Fn.implement(Tick)(() => Effect.succeed("ticked"))
-const adv1 = check("ADV61-1 Http.handler and shem run: a method whose argument is void | undefined takes no body, as a void one does", Effect.gen(function* () {
+const adv1 = check("ADV61-1 Http.handler and shem call: a method whose argument is void | undefined takes no body, as a void one does", Effect.gen(function* () {
   const env = Layer.mergeAll(ShemProvider.host(bell), tick).pipe(Layer.provideMerge(ShemProvider.memory))
   const results = yield* (Effect.gen(function* () {
     const handle = yield* Http.handler(Bell, Tick)
