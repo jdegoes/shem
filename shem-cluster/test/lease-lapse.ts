@@ -71,7 +71,8 @@ const scenario = (recover: boolean) => Effect.gen(function* () {
   const genOf = (shard: string) => read((db) => Number((db.prepare("select gen from shem_fence where shard = ?").get(shard) as { gen?: number } | undefined)?.gen ?? 0), 0)
   const lapsedAt = (): number | undefined => { const m = /lease lapsed at (\S+):/.exec(cLog()); return m ? Date.parse(m[1]!) : undefined }
   const scope = yield* Scope.make()
-  try {
+  // (closed by Effect.ensuring, not a `finally`: a failed or interrupted `yield*` skips a generator's `finally`)
+  return yield* Effect.gen(function* () {
     const ctx = yield* Layer.buildWithScope(ShemCluster.host({ actors: [ledger], sqlite, runner: { port: base } }) as never, scope) as Effect.Effect<Context.Context<never>>
     const inCtx = <A>(e: Effect.Effect<A, unknown, unknown>) => Effect.runPromise(Effect.provide(e, ctx) as Effect.Effect<A>)
     const shardOf = (key: string) => inCtx(Effect.gen(function* () { const s = yield* Sharding.Sharding; return s.getShardId(key as never, "default").toString() }))
@@ -140,10 +141,10 @@ const scenario = (recover: boolean) => Effect.gen(function* () {
     const byCBlocked = entries.filter((e) => { const [, who, at] = e.split("@"); return who === "c" && Number(at) > blocked && Number(at) < lapse }).length
     assert.ok(byCBlocked > 0, "the control: c applied no stamp while its lock operations were blocked")
     return `c's lease lapsed ${lapse - blocked} ms after the block; the ledger's shard ${heldAgain}; ${sent.length} stamps each once, ${byCBlocked} by c while blocked, none by c after its lapse while blocked`
-  } finally {
+  }).pipe(Effect.ensuring(Effect.gen(function* () {
     yield* Scope.close(scope, Exit.void)
     child.kill("SIGKILL")
-  }
+  })))
 }) as unknown as Effect.Effect<string, unknown, never>
 
 let bad = false

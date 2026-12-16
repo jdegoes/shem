@@ -2049,6 +2049,54 @@ declared by a call that holds that one definition for sure, and F's own
 type must not be a union (decision 380): a call typed as a union holds
 one member at run time, which may not be F.
 
+## Cleanup in Effect generators
+
+In Effect 4, a `yield*` in `Effect.gen` whose effect fails, dies or is
+interrupted abandons the generator: the fiber does not resume it. A
+JavaScript `finally` around that `yield*` therefore does not run, and a
+`catch` does not catch the failure:
+
+```ts
+Effect.gen(function* () {
+  try { yield* Effect.fail("boom") }
+  finally { release() }   // never runs
+})
+```
+
+Cleanup that must happen (a counter, a flag, a lock, a resume, a
+restored global) belongs to Effect, which runs it on success, failure
+and interruption alike:
+
+```ts
+Effect.fail("boom").pipe(Effect.ensuring(Effect.sync(release)))
+Effect.fail("boom").pipe(Effect.onExit((exit) => Effect.sync(() => release(exit))))
+Effect.scoped(Effect.gen(function* () {
+  yield* Effect.acquireRelease(acquire, () => Effect.sync(release))
+  yield* Effect.fail("boom")
+}))
+```
+
+A failure to handle is `Effect.catch` or `Effect.matchCause`, not a
+`catch` block. `test/gen-try.ts` pins both halves: the `finally` and
+`catch` skipped when the yielded effect fails, dies or is interrupted;
+`ensuring`, `onExit` and `acquireRelease` run.
+
+The gen-try gate, `test/gen-try-gate.mjs`, run first by the `npm test`
+of the core, Cluster and Cloudflare, fails on a `try` in a generator
+that has a `catch` or `finally` and a `yield*` in its `try` block (or a
+`finally` after a `catch` that yields). A `try` whose `catch` or
+`finally` is only for synchronous throws between the yields may stay
+when its line, or the line above, says why:
+
+```ts
+// gen-try: the catch is for decode's synchronous throw; Effect.exit never fails
+try { value = decode(raw); exit = yield* Effect.exit(effect) } catch (e) { ... }
+```
+
+A `yield*` inside a nested function, a `try` with only synchronous code,
+and `async` functions are not flagged. Run it on a folder with
+`node test/gen-try-gate.mjs src test`.
+
 ## Names
 
 The names follow a few rules, so one can be guessed from another:

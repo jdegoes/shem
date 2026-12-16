@@ -38,14 +38,15 @@ const both = (A: any, a: any, after: (rt: TestRuntime) => void) => Effect.gen(fu
   const testRuntime = yield* Fiber.join(f)
   const orig = { error: console.error, log: console.log }
   console.error = console.log = () => {}   // (memory logs the crash)
-  try {
+  // (restored by Effect.ensuring, not a `finally`: a failed or interrupted `yield*` skips a generator's `finally`)
+  yield* Effect.gen(function* () {
     const memory = yield* (Effect.gen(function* () {
       yield* Effect.exit(((Actor.client as any)(A)() as any).go() as Effect.Effect<unknown, unknown>)
       yield* Effect.sleep("100 millis")
       return yield* ((Actor.client(B)() as any).log() as Effect.Effect<ReadonlyArray<string>>)
     }).pipe(Effect.provide(ShemProvider.host(a as never, b as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<ReadonlyArray<string>>)
     assert.deepEqual({ testRuntime }, { testRuntime: memory })
-  } finally { Object.assign(console, orig) }
+  }).pipe(Effect.ensuring(Effect.sync(() => { Object.assign(console, orig) })))
 })
 
 // ---------------------------------------------------------------- ADV58-1

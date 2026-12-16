@@ -183,6 +183,16 @@ side through one runner, `shem/test/run-file.mjs`:
   over the cores seen while it ran, when above 1) is hung. The runner prints its
   last lines and what keeps it alive, then kills its process group and
   only that; ^C kills every file's.
+- **The gen-try gate** (`shem/test/gen-try-gate.mjs`). The core's,
+  Cluster's and Cloudflare's `npm test` first scan `src` and `test` for
+  a `try` whose `catch` or `finally` wraps a `yield*` in a generator: in
+  Effect 4 a failed or interrupted `yield*` abandons the generator, so
+  that `finally` never runs. Use `Effect.ensuring`, `Effect.onExit`,
+  `Effect.acquireRelease`, `Effect.catch` or `Effect.matchCause`, or
+  justify a `try` whose `catch` or `finally` is only for synchronous
+  throws with `// gen-try: <reason>` on its line or the one above (the
+  guide's "Cleanup in Effect generators"). `shem/test/gen-try.ts` pins
+  the behaviour and checks the gate against a mutant.
 - **A lock per package** (`shem/test/lock.mjs`). While a package's
   suite, build or reinstall is going, another fails at once, saying
   which process holds it. Cluster's, Cloudflare's and Golem's reinstall

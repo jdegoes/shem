@@ -523,6 +523,9 @@
 1	D5 a method removed
 1	D6 pending requests whose argument the new Schemas do not read end Unavailable, to an actor and to a function
 1	DROP306 an element that arrives after its stream's end is dropped
+1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect dies
+1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect fails
+1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect is interrupted
 1	F1 human approval inside a harness
 1	F1 interface
 1	F10 interceptors
@@ -766,6 +769,9 @@
 1	X9 a method handled by an invocation child, and a before that is no function, are refused
 1	X9 a tool call with wrong params tells the model; params decode by the tool's Schema
 2	a client's method call arrives as memory's direct call
+1	a finally around a yield* does not run, nor a catch catch, when the yielded effect dies
+1	a finally around a yield* does not run, nor a catch catch, when the yielded effect fails
+1	a finally around a yield* does not run, nor a catch catch, when the yielded effect is interrupted
 2	a loop harness's tools (Model.scripted sending the params) arrive as memory's direct call, the model hearing r's JSON
 2	a mounted handler's prefix, spelled as a client spells it, reaches the handler (or the prefix is refused); another prefix gets 404
 2	a one-turn method that never calls succeed, its result with a void member, ends with undefined
@@ -821,6 +827,10 @@
 2	receipts
 8	runtime-definitions
 2	s accepting no value implies emptyAst(s), where its type is never (decision 252
+1	the gen-try gate flags a finally or catch around a yield* in a generator, and a finally after a catch that yields*
+1	the gen-try gate passes shem's src and test, and fails its mutant (a fixed site put back)
+1	the gen-try gate passes synchronous try blocks, another function's yield*, async functions and a try justified by // gen-try
+1	the gen-try gate takes no justification without a reason
 2	the message form and a submitted receipt arrive as memory's direct call
 2	the reference model reads each Schema's type as tsc does
 2	trigger (function and method) arrives as memory's direct call

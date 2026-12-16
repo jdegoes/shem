@@ -46,12 +46,12 @@ const adv1 = check("ADV57-1 TestRuntime: a crash interrupts no request still wai
   const logged: Array<string> = []
   const orig = { error: console.error, log: console.log }
   console.error = console.log = (...x: Array<unknown>) => { logged.push(x.map(String).join(" ")) }
-  try {
-    yield* (Effect.gen(function* () {
-      yield* Effect.exit(Actor.client(A)().go() as Effect.Effect<unknown, unknown, any>)
-      yield* Effect.sleep("100 millis")
-    }).pipe(Effect.provide(ShemProvider.host(a as never, b as never, w as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)
-  } finally { Object.assign(console, orig) }
+  // (restored by Effect.ensuring, not a `finally`: a failed or interrupted `yield*` skips a generator's `finally`)
+  yield* (Effect.gen(function* () {
+    yield* Effect.exit(Actor.client(A)().go() as Effect.Effect<unknown, unknown, any>)
+    yield* Effect.sleep("100 millis")
+  }).pipe(Effect.provide(ShemProvider.host(a as never, b as never, w as never).pipe(Layer.provideMerge(ShemProvider.memory)))) as Effect.Effect<void>)
+    .pipe(Effect.ensuring(Effect.sync(() => { Object.assign(console, orig) })))
   const crashes = (ds: ReadonlyArray<string>) => ds.filter((d) => d.includes("a handler crashed")).map((d) => d.slice(d.indexOf("p57")).split("/")[0])
   assert.deepEqual({ testRuntime: crashes(rt.defects) }, { testRuntime: crashes(logged) })
 }) as never)

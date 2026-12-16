@@ -172,7 +172,8 @@ const adv5 = Effect.gen(function* () {
   // (the process's own handler is replaced while this runs: an uncaught exception would end the test run)
   const saved = process.listeners("uncaughtException")
   process.removeAllListeners("uncaughtException"); process.on("uncaughtException", onUncaught)
-  try {
+  // (restored by Effect.ensuring, not a `finally`: a failed or interrupted `yield*` skips a generator's `finally`)
+  yield* Effect.gen(function* () {
     const refuse: { test?: (k: string) => boolean } = {}
     const store = refusingStore(refuse)
     yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
@@ -182,7 +183,7 @@ const adv5 = Effect.gen(function* () {
       refuse.test = (k) => k.startsWith("~timer/")
       yield* Effect.sleep("300 millis")
     }), capEnv(store)))
-  } finally { process.removeListener("uncaughtException", onUncaught); for (const l of saved) process.on("uncaughtException", l) }
+  }).pipe(Effect.ensuring(Effect.sync(() => { process.removeListener("uncaughtException", onUncaught); for (const l of saved) process.on("uncaughtException", l) })))
   assert.deepEqual(uncaught, [], "a store refusing a fired timer's removal threw out of the provider's timer callback (an uncaught exception ends the process)")
 }) as unknown as Effect.Effect<void, unknown, never>
 

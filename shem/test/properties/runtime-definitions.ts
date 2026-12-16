@@ -82,6 +82,7 @@ const runCase = (cs: Case): Effect.Effect<Failure | undefined> => Effect.gen(fun
   // (an argument id: one that needs no registration to be made)
   const id = Actor.idFor(Reg)(0)
   let refused = false, answered: unknown, got = false
+  // gen-try: the catch is for the entries' synchronous throws (a refused definition); its one yield* is an Effect.exit, which does not fail
   try {
     if (cs.entry === "create") { const make = loose.create(c.d); if (!first) rt.register(reg); make(c.make); rt.run(); got = true; answered = 0 }
     else if (cs.entry === "messageClient") {

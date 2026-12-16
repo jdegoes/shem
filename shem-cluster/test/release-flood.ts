@@ -41,7 +41,8 @@ const body = Effect.gen(function* () {
   const base = yield* Effect.promise(() => portBlock(20))
   const P = `localhost:${base}`, C = `localhost:${base + 1}`
   const scope = yield* Scope.make()
-  try {
+  // (closed by Effect.ensuring, not a `finally`: a failed or interrupted `yield*` skips a generator's `finally`)
+  return yield* Effect.gen(function* () {
     yield* Layer.buildWithScope(ShemCluster.host({ actors: [ledger], sqlite, runner: { port: base } }) as never, scope) as Effect.Effect<Context.Context<never>>
     yield* shardsShared(sqlite, [P])
     // from now on each release of p's is followed by 1.5 s of the write lock held (seen as p holding fewer locks)
@@ -85,10 +86,10 @@ const body = Effect.gen(function* () {
     // (and in few commits: made one by one, the releases were seen falling dozens of times, each retried)
     if (falls > 4) throw new Error(`p's releases were seen in ${falls} commits, not made together (at most 4)`)
     return `held as assigned ${took} ms after c registered, p's releases seen in ${falls} commit(s), each followed by 1.5 s of the write lock held`
-  } finally {
+  }).pipe(Effect.ensuring(Effect.gen(function* () {
     yield* Scope.close(scope, Exit.void)
     for (const c of children) c.kill("SIGKILL")
-  }
+  })))
 }) as unknown as Effect.Effect<string, unknown, never>
 
 const name = "release flood: a runner holding every shard hands half to a runner joining while each release it makes costs 1.5 s more, within the lease less 3 s, by handing them over"
