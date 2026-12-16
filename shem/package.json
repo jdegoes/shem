@@ -1,5 +1,6 @@
 {
   "name": "shem",
+  "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -14,6 +15,7 @@
     "test:live": "npm run build && npm install --no-save --silent @anthropic-ai/claude-agent-sdk && node examples/claude-agent-live.mjs"
   },
   "dependencies": {
+    "@effect/platform-node-shared": "4.1.2",
     "just-bash": "^3.6.1"
   },
   "exports": {

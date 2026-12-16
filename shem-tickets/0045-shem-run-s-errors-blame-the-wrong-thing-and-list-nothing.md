@@ -1,15 +1,15 @@
 ---
 id: 45
 title: "shem run's errors blame the wrong thing and list nothing"
-state: open
+state: closed
 kind: bug
 area: [core, http, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -35,3 +35,10 @@ codes.
 
 - Tests for each message.
 - The guide shows one.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): Every router names the wrong part (`no
+  actor`, `has no method`, `no function`) with Standard Schema `issues`, and
+  the CLI adds a hint line; CLI5.

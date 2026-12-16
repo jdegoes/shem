@@ -1,15 +1,15 @@
 ---
 id: 51
 title: "shem run prints null for an empty result, and has no pretty output"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -31,3 +31,10 @@ line in any case.
 
 - Tests for an empty result, `--pretty`, and piped output.
 - The guide notes it.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): Per ruling D9, a void result still prints
+  `null` (as the wire carries it); JSON is indented on a terminal and compact
+  in a pipe; CLI7.

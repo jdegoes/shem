@@ -1,15 +1,15 @@
 ---
 id: 48
 title: "shem run needs the module path on every call"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -31,3 +31,9 @@ during the change; update `Cli.main` and its usage text.
 
 - Tests for each source and the override.
 - The guide documents the lookup.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): The module comes from `--app`, `$SHEM_APP` or
+  the nearest package.json's `"shem": {"app"}`; CLI9.

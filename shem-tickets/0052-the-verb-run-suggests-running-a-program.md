@@ -1,15 +1,15 @@
 ---
 id: 52
 title: "The verb run suggests running a program"
-state: open
+state: closed
 kind: chore
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -31,3 +31,9 @@ a decision; rename if chosen.
 
 - A decision is logged.
 - The command, usage text, guide and website use the chosen verb.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): The verb is `call` (`shem call`), on
+  effect/cli subcommands.

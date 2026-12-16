@@ -1,15 +1,15 @@
 ---
 id: 46
 title: "shem run cannot list an application's actors and methods"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -33,3 +33,9 @@ the format short and stable enough for agents to read.
 
 - Tests for both listings.
 - The guide shows them.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): `shem list [actor] [--json]` lists actors,
+  keys, methods and function signatures (JSON Schemas with --json); CLI10.

@@ -1,15 +1,15 @@
 ---
 id: 50
 title: "shem run covers only a method call of the HTTP surface"
-state: open
+state: closed
 kind: feature
 area: [core, http, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -34,3 +34,9 @@ with a plain call.
 
 - Tests for each flag.
 - The guide documents them.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): `create`, `trigger` (`--at`), `submit` and
+  `attach` cover the rest of the HTTP surface; CLI8 and CLI11.

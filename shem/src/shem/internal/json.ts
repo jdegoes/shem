@@ -885,6 +885,84 @@ export const jsonSide = (s: Schema.Top): Schema.Top => {
 }
 /** A value from JSON, through its Schema. */
 export const fromJson = (s: Schema.Top, v: unknown): unknown => Schema.decodeUnknownSync(rawCodec(s))(v)
+/** One reason a JSON value does not decode, in Standard Schema's shape (`{ message, path }`). */
+export interface JsonIssue { readonly message: string; readonly path: ReadonlyArray<PropertyKey> }
+/**
+ * Why a JSON value does not decode through its Schema: every issue (Effect's `errors: "all"`), each with its path
+ * and a message naming what was expected and what came (`Expected number, got "x"`); `undefined` if it decodes.
+ * What every Shem HTTP server sends as `issues` beside a 400's `error` (the same in each router: Http.handler,
+ * Cloudflare's and Golem's). A number is expected as `number` (its JSON codec's spelling of non-finite numbers as
+ * strings is not named), and a declaration (a `Date`) by its JSON side.
+ */
+export const issuesOf = (s: Schema.Top, v: unknown): ReadonlyArray<JsonIssue> | undefined => {
+  const exit = Schema.decodeUnknownExit(rawCodec(s))(v, { errors: "all" })
+  if (Exit.isSuccess(exit)) return undefined
+  const error = exit.cause.reasons.find((r) => r._tag === "Fail")?.error as { readonly issue?: SchemaIssue.Issue } | undefined
+  if (error?.issue === undefined) return [{ message: "does not decode", path: [] }]
+  const out: Array<JsonIssue> = []
+  const shown = (x: unknown): string => { try { return JSON.stringify(x) ?? String(x) } catch { return String(x) } }
+  // (what came, read from the value at the issue's path: Effect's issues do not keep it)
+  const got = (path: ReadonlyArray<PropertyKey>) => {
+    let at: unknown = v
+    for (const k of path) {
+      if (at === null || typeof at !== "object" || !Object.hasOwn(at, k)) return ""
+      at = (at as Record<PropertyKey, unknown>)[k]
+    }
+    return `, got ${shown(at).slice(0, 80)}`
+  }
+  const walk = (i: SchemaIssue.Issue, path: ReadonlyArray<PropertyKey>): void => {
+    switch (i._tag) {
+      case "Pointer": return walk(i.issue, [...path, ...i.path])
+      case "Composite": for (const x of i.issues) walk(x, path); return
+      case "Encoding":
+        // (a keyword whose JSON side is a union, a number: expected as the keyword)
+        if (i.issue._tag === "AnyOf" && keyword(i.ast) !== undefined) { out.push({ message: `Expected ${keyword(i.ast)}${got(path)}`, path }); return }
+        return walk(i.issue, path)
+      case "AnyOf":
+        // (one member's own issue, unless a keyword is among the members: a number's JSON, a number or its
+        // non-finite spellings, fails as a number)
+        if (i.issues.length === 1 && !hasKeyword(i.ast)) return walk(i.issues[0]!, path)
+        out.push({ message: `Expected ${described(i.ast)}${got(path)}`, path }); return
+      case "InvalidType": out.push({ message: `Expected ${described(i.ast)}${got(path)}`, path }); return
+      case "Filter": out.push({ message: SchemaIssue.defaultCheckHook(i) ?? "Invalid value", path }); return
+      default: out.push({ message: SchemaIssue.defaultLeafHook(i as SchemaIssue.Leaf), path })
+    }
+  }
+  walk(error.issue, [])
+  return out.length > 0 ? out : [{ message: "does not decode", path: [] }]
+}
+/** Why an actor's key does not decode through its constructor's Schema (`arg:<JSON>`, `arg:` for none), as `issuesOf`
+ *  gives it; `undefined` for a key of another form (`create:...`), which no Schema decodes. */
+export const keyIssuesOf = (constructor: Schema.Top, key: string): ReadonlyArray<JsonIssue> | undefined => {
+  if (!key.startsWith("arg:")) return undefined
+  const text = key.slice(4)
+  let j: unknown
+  try { j = text === "" ? null : JSON.parse(text) } catch { return [{ message: `Expected JSON after arg:, got ${JSON.stringify(text.slice(0, 80))}`, path: [] }] }
+  return issuesOf(constructor, j)
+}
+const hasKeyword = (a: Ast): boolean => keyword(a) !== undefined || (a._tag === "Union" && (a as SchemaAST.Union).types.some(hasKeyword))
+const keyword = (a: Ast): string | undefined =>
+  a._tag === "Number" ? "number" : a._tag === "String" ? "string" : a._tag === "Boolean" ? "boolean" : a._tag === "BigInt" ? "bigint" : undefined
+/** A type as an issue names it: keywords, literals as JSON, unions member by member. */
+const described = (a: Ast, depth = 0): string => {
+  const k = keyword(a)
+  if (k !== undefined) return k
+  switch (a._tag) {
+    case "Null": return "null"
+    case "Literal": return JSON.stringify((a as SchemaAST.Literal).literal) ?? String((a as SchemaAST.Literal).literal)
+    case "Objects": return "an object"
+    case "Arrays": return "an array"
+    case "Union": {
+      const ts = (a as SchemaAST.Union).types
+      // (a number's JSON: the number, or its non-finite spellings, named as a number)
+      const nonFinite = (t: Ast): boolean => t._tag === "Literal" ? ["Infinity", "-Infinity", "NaN"].includes(String((t as SchemaAST.Literal).literal))
+        : t._tag === "Union" && (t as SchemaAST.Union).types.every(nonFinite)
+      const plain = ts.some((t) => t._tag === "Number") ? ts.filter((t) => !nonFinite(t)) : ts
+      return depth > 4 ? "a value" : [...new Set(plain.map((t) => described(t, depth + 1)))].join(" | ")
+    }
+    default: return "a value of another shape"
+  }
+}
 /** A value from JSON, through its Schema, that may hold no key the Schema does not declare (Effect's
  *  `onExcessProperty: "error"`): a state another revision of the code wrote is read so, so none of it is dropped
  *  unseen (ticket 13). */

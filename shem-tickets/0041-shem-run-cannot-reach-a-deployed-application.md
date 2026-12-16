@@ -1,15 +1,15 @@
 ---
 id: 41
 title: "shem run cannot reach a deployed application"
-state: open
+state: closed
 kind: feature
 area: [core, http, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -38,3 +38,10 @@ which.
 - A test runs the same calls in-process and against a served `Http.handler`,
   with the same output and exit codes.
 - The guide's "The command line" and the website document `--url`.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): `--url <base>` (and `$SHEM_URL`) calls a
+  deployment with `-H` headers and `Cli.app`'s `headers` option (signatures);
+  CLI11.

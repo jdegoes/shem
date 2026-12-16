@@ -18,10 +18,10 @@ declare const envCliA30: Layer.Layer<ShemProvider.ShemProvider | Actor.Available
 declare const envProvider30: Layer.Layer<ShemProvider.ShemProvider>
 export const bareCliAppByHand = () => {
   // @ts-expect-error the Layer hosts no clib30 (Cli.app([CliB30], envProvider30) is refused)
-  const app: Cli.App = { actors: [CliB30], layer: envProvider30 }
+  const app: Cli.App = { definitions: [CliB30], layer: envProvider30 }
   // @ts-expect-error the Layer hosts clia30, not clib30
-  const spread: Cli.App = { ...Cli.app([CliA30], envCliA30), actors: [CliB30] }
-  return [Cli.run(app, "clib30", "arg:", "go", undefined, console.log), spread]
+  const spread: Cli.App = { ...Cli.app([CliA30], envCliA30), definitions: [CliB30] }
+  return [Cli.run(["call", "clib30", "null", "go"], { app }), spread]
 }
 
 // 2. `succeed` takes no argument where the result is `never` (`Optional<never>`

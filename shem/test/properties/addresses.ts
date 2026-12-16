@@ -42,6 +42,7 @@
 import { Arbitrary, Context, Effect, Exit, Layer, Logger, Schema, Scope } from "effect"
 import { Actor, Fn, Http, ShemProvider } from "../../src/shem/index.js"
 import * as Cli from "../../src/shem/Cli.js"
+import { capturedPromise } from "../cli-capture.js"
 import { keySegment } from "../../src/shem/internal/path.js"
 import type { Failure, Known } from "./common.js"
 import { elementOf, fail, finish, int, oneOf, property, runs, show } from "./common.js"
@@ -77,13 +78,14 @@ const built = (layer: Layer.Layer<unknown, unknown, never>) => Effect.gen(functi
   const ctx = (yield* Layer.buildWithScope(layer.pipe(Layer.provide(quiet)) as unknown as Layer.Layer<never>, scope)) as Ctx
   return { ctx, close: Scope.close(scope, Exit.void) }
 })
-/** `Cli.run` over an application whose Layer is an existing context (the provider shared, not rebuilt per run). */
-const cli = (actors: ReadonlyArray<unknown>, ctx: Ctx, actor: string, key: string, method: string, argument?: string) => Effect.promise(async () => {
-  const lines: Array<string> = []
-  const app = Cli.app(actors as never, Layer.succeedContext(ctx) as never)
+/** `shem call` (`Cli.run`) over an application whose Layer is an existing context (the provider shared, not rebuilt
+ *  per run): an actor's method (`<actor> <key> <method>`) or a function (`fn/<name>`), and the argument's word. Its
+ *  exit code, then stdout's lines (stderr's only if stdout has none). */
+const cli = (definitions: ReadonlyArray<unknown>, ctx: Ctx, target: ReadonlyArray<string>, argument?: string) => Effect.promise(async () => {
+  const app = Cli.app(definitions as never, Layer.succeedContext(ctx) as never)
   try {
-    const code = await Cli.run(app as never, actor, key, method, argument, (l) => { lines.push(l) })
-    return `${code} ${lines.join("\n")}`
+    const r = await capturedPromise(["call", ...target, ...(argument === undefined ? [] : [argument])], { app: app as never })
+    return `${r.code} ${(r.out.length > 0 ? r.out : r.err).join("\n")}`
   } catch (e) { return `threw ${String(e).split("\n")[0]!.slice(0, 160)}` }
 })
 /** A name as a path segment: percent-encoded, or why a URL cannot carry it (a lone surrogate has no UTF-8). */
@@ -135,7 +137,8 @@ const namesExact = (c: NameCase) => Effect.gen(function* () {
       want(`${where} by the client`, yield* via(server.ctx, callOf(d, m)), `ok ${JSON.stringify(answer)}`, n, m)
       want(`${where} by Http.handler`, yield* post(handle, `/${enc(n)}/${keySegment("arg:")}/${enc(m)}`), `200 ${JSON.stringify(answer)}`, n, m)
       want(`${where} by Http.provider`, yield* via(client.ctx, callOf(d, m)), `ok ${JSON.stringify(answer)}`, n, m)
-      want(`${where} by Cli.run`, yield* cli(actorDefs, server.ctx, n, "arg:", m), `0 ${JSON.stringify(answer)}`, n, m)
+      want(`${where} by Cli.run`, yield* cli(actorDefs, server.ctx, [n, "arg:", m]), `0 ${JSON.stringify(answer)}`, n, m)
+      want(`${where} by Cli.run, its key null`, yield* cli(actorDefs, server.ctx, [n, "null", m]), `0 ${JSON.stringify(answer)}`, n, m)
     }
   }
   if (okF) {
@@ -143,6 +146,7 @@ const namesExact = (c: NameCase) => Effect.gen(function* () {
     want(`${where} by its client`, yield* via(server.ctx, (Fn.client(okF as never) as any)({ x: "y" })), `ok "f:y"`, c.fn)
     want(`${where} by Http.handler`, yield* post(handle, `/fn/${enc(c.fn)}`, JSON.stringify({ x: "y" })), `200 "f:y"`, c.fn)
     want(`${where} by Http.provider`, yield* via(client.ctx, (Fn.client(okF as never) as any)({ x: "y" })), `ok "f:y"`, c.fn)
+    want(`${where} by Cli.run (fn/<name>)`, yield* cli([...actorDefs, okF], server.ctx, [`fn/${c.fn}`], "x=y"), `0 "f:y"`, c.fn)
   }
   yield* client.close
   yield* server.close
@@ -157,7 +161,7 @@ const STRINGS = ["k", "", "a/b", "a\\b", "~x", "%", "%2F", "100%", "a b", "é", 
 const NUMBERS = [0, -0, 1, 1.5, -7, 1e21, 1e-7, 2 ** 53] as const
 interface KeyValue { readonly s: string; readonly n: number; readonly d?: number }
 interface Spelling { readonly order: "as" | "reversed"; readonly extra: boolean; readonly escape: boolean; readonly space: boolean; readonly number: "as" | "exp" | "decimal"; readonly date: "as" | "noMillis" | "offset" }
-type Entry = "client" | "fromId" | "http" | "httpTilde" | "provider" | "cli"
+type Entry = "client" | "fromId" | "http" | "httpTilde" | "provider" | "cli" | "cliJson"
 interface KeyCase { readonly value: KeyValue; readonly bumps: ReadonlyArray<{ readonly entry: Entry; readonly spelling: Spelling }> }
 const spellingArb: Arbitrary.Arbitrary<Spelling> = Arbitrary.all({
   order: elementOf(["as", "reversed"] as const), extra: elementOf([false, true]), escape: elementOf([false, true]), space: elementOf([false, true]),
@@ -166,7 +170,7 @@ const spellingArb: Arbitrary.Arbitrary<Spelling> = Arbitrary.all({
 const keyCases: Arbitrary.Arbitrary<KeyCase> = Arbitrary.all({
   value: Arbitrary.map(Arbitrary.all({ s: elementOf(STRINGS), s2: elementOf(STRINGS), n: elementOf(NUMBERS), d: elementOf([undefined, 0, 1_600_000_000_123, 1_600_000_000_000]) }),
     ({ s, s2, n, d }): KeyValue => ({ s: s === s2 ? s : s + s2, n, ...(d === undefined ? {} : { d }) })),
-  bumps: Arbitrary.array(Arbitrary.all({ entry: elementOf<Entry>(["client", "http", "httpTilde", "provider", "cli", "fromId"]), spelling: spellingArb }), { minLength: 1, maxLength: 5 })
+  bumps: Arbitrary.array(Arbitrary.all({ entry: elementOf<Entry>(["client", "http", "httpTilde", "provider", "cli", "cliJson", "fromId"]), spelling: spellingArb }), { minLength: 1, maxLength: 5 })
 })
 const Keyed = Actor.define("akeyed", {
   make: { s: Schema.String, n: Schema.Number, d: Schema.optionalKey(Schema.Date) },
@@ -226,8 +230,9 @@ const keysReachOne = (c: KeyCase) => Effect.gen(function* () {
         const r = yield* post(handle, `/akeyed/${tilde(key)}/bump`)
         got.push(r.startsWith("200 ") ? `ok ${r.slice(4)}` : r); break
       }
-      case "cli": {
-        const r = yield* cli([Keyed], server.ctx, "akeyed", key, "bump")
+      // (the key as Shem prints it, arg:..., and as the constructor's argument's JSON, the form a user types)
+      case "cli": case "cliJson": {
+        const r = yield* cli([Keyed], server.ctx, ["akeyed", b.entry === "cli" ? key : key.slice(4), "bump"])
         got.push(r.startsWith("0 ") ? `ok ${r.slice(2)}` : `exit ${r}`); break
       }
     }
@@ -330,8 +335,9 @@ const pathOf = (r: Req) => {
   return `/${r.actor === "known" ? "aecho" : "nobody"}/${k.segment}/${encodeURIComponent(r.method)}`
 }
 const STATUS_KNOWN: ReadonlyArray<Known> = []
-/** The exit code `Cli.run` gives a status (src/shem/Cli.ts). */
-const exitFor = (status: number) => status === 200 ? 0 : status === 400 || status === 404 ? 2 : 1
+/** The exit code `Cli.run` gives a status (src/shem/Cli.ts, ruling D11): done 0, a usage mistake 2, not authorized
+ *  4, a call that failed 1. */
+const exitFor = (status: number) => status === 200 || status === 202 ? 0 : status === 400 || status === 404 ? 2 : status === 401 || status === 403 ? 4 : 1
 let statusServer: { readonly ctx: Ctx; readonly handle: Http.Handler } | undefined
 const statusesAgree = (rs: ReadonlyArray<Req>) => Effect.gen(function* () {
   if (!statusServer) {
@@ -349,7 +355,7 @@ const statusesAgree = (rs: ReadonlyArray<Req>) => Effect.gen(function* () {
     // (the command line: a POST of an actor's method, its key given raw; an empty key is its own usage mistake)
     if (r.verb === "POST" && r.actor !== "fn" && r.key !== "empty" && r.key !== "tilde" && r.key !== "badTilde") {
       const k = keyOf(r.key)
-      const code = yield* cli([Echo], ctx, r.actor === "known" ? "aecho" : "nobody", k.raw, r.method, body)
+      const code = yield* cli([Echo], ctx, [r.actor === "known" ? "aecho" : "nobody", k.raw, r.method], body)
       const n = Number(status(plain))
       if (Number(code.split(" ")[0]) !== exitFor(n)) return fail(`POST ${path} (body ${show(body)}): Http.handler answered ${show(plain)}, so Cli.run should exit ${exitFor(n)}, but it gave ${show(code)}`)
     }

@@ -1,15 +1,15 @@
 ---
 id: 39
 title: shem run cannot call a function
-state: open
+state: closed
 kind: feature
 area: [core, http, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -46,3 +46,9 @@ same exit codes as for a method.
 - `shem run` calls a function on the memory provider, in tests.
 - The guide's "The command line" and the website's page document it,
   with an example.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): `shem call fn/<name>` calls a function
+  (plain, failing, streaming), tested in test/cli.ts CLI6.

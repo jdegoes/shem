@@ -99,7 +99,7 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Sche
 import { Agents, defineAgent, Http, HttpRouter, method, Oplog, Principal, Quota, Reflection, Retry, Snapshot, WitTypes } from "@golemcloud/effect-golem"
 import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Budget, Http as ShemHttp, Idempotency, ShemProvider, Timer } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, unavailableExit, unavailableFields, unavailableOf, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, unavailableExit, unavailableFields, unavailableOf, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, issuesOf, keyIssuesOf, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, DeclaredRequirements, Definition, FunctionService, HostSnapshot, Relabelled, HostedTogether, HostOptions, Signature, Transport, Wire, WireExit } from "shem/provider"
@@ -766,12 +766,15 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
   /** An outside call's key and argument, or what is wrong with them (answered, not a trap). */
   // (an argument left out goes as its Schema writes undefined, as Cloudflare's router sends it: for one whose values
   // include null too, `{"$undefined":true}`, not null, decision 257)
-  const prepare = (actor: string, key: string, method: string, argument: string): { readonly key: string; readonly argument: unknown } | { readonly error: string } => {
+  const prepare = (actor: string, key: string, method: string, argument: string): { readonly key: string; readonly argument: unknown } | { readonly error: string; readonly issues?: unknown } => {
     // (an actor type whose definition is not known here: no argument at all, which the hosting agent's host writes through its own
     // Schema, decision 258)
     const leftOut = () => { const d = known.get(actor); return d && Object.hasOwn(d.methods, method) ? encodeJson(methodOf(d, method).schemas.argument, undefined) : undefined }
-    try { return { key: keyOf(actor, key), argument: argument === "" ? leftOut() : JSON.parse(argument) } }
-    catch (e) { return { error: `the key or argument does not decode: ${String(e)}` } }
+    // (refused as Http.handler refuses it, with the same words and `issues`, which every Shem router sends)
+    let k: string
+    try { k = keyOf(actor, key) } catch { const d = known.get(actor); return { error: "the key does not match the actor's constructor", ...(d ? { issues: keyIssuesOf(d.constructorSchema as Schema.Top, key) } : {}) } }
+    try { return { key: k, argument: argument === "" ? leftOut() : JSON.parse(argument) } }
+    catch { return { error: "the body is not JSON" } }
   }
   const keyOf = (actor: string, key: string) => { const d = known.get(actor); return d ? canonicalId(d, { actor, key }).key : canonicalKey(key) }
   const functions = (options.functions ?? Layer.empty) as Layer.Layer<unknown>
@@ -2894,7 +2897,13 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const none = takesNothingOf(sc.argument)
       if (none && argument.trim() !== "" && argument.trim() !== "null") return respond(400, { error: `${m} takes no argument` })
       // an empty body is no argument, which the Schema decides about (as Http.handler does)
-      try { if (!none && !(argument.trim() === "" && mayBeLeftOut(sc.argument))) decodeJson(sc.argument, argument.trim() === "" ? undefined : JSON.parse(argument)) } catch { return respond(400, { error: "the argument does not match the method's Schema" }) }
+      try { if (!none && !(argument.trim() === "" && mayBeLeftOut(sc.argument))) decodeJson(sc.argument, argument.trim() === "" ? undefined : JSON.parse(argument)) }
+      catch {
+        // (`issues`, Standard Schema's shape, as Http.handler sends them; a body that is not JSON said so, as it says it)
+        let given: unknown
+        try { given = argument.trim() === "" ? null : JSON.parse(argument) } catch { return respond(400, { error: "the body is not JSON" }) }
+        return respond(400, { error: "the argument does not match the method's Schema", issues: issuesOf(sc.argument, given) })
+      }
       return undefined
     }
     /** An NDJSON body's lines, pumped aside for as long as the request lasts: `line` takes each that is not blank (one
@@ -3119,9 +3128,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (rest.length !== 1) return undefined
       const name = rest[0]!
       const at = timeOf(request)
-      if (at === null) return respond(400, { error: "Trigger-At is not a time (RFC 3339)" })
+      if (at === null) return respond(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
       const svc = (yield* catalog).get(name)
-      if (svc === undefined) return respond(404, { error: "no such function" })
+      if (svc === undefined) return respond(404, { error: `no function ${JSON.stringify(name)}` })
       const f = svc.definition
       const receives = f.schemas.receives.ast._tag !== "Never", streams = f.schemas.emits.ast._tag !== "Never"
       // (a function that streams or receives has no triggered calls: refused, not run now in place of then)
@@ -3204,7 +3213,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // (on any POST, a `Trigger-At` that is no time is refused first, before the path is decoded or anything looked up,
       // whatever the path, as every server refuses it; a valid one is read only by an actor's method and a function, and
       // ignored on every other route)
-      if (timeOf(request) === null) return respond(400, { error: "Trigger-At is not a time (RFC 3339)" })
+      if (timeOf(request) === null) return respond(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
       let parts: Array<string>
       try { parts = new URL(request.url, "http://shem").pathname.split("/").filter(Boolean).map(decodeURIComponent); if (parts.length >= 3 && parts.length <= 5) parts[1] = keyOfSegment(parts[1]!) } catch { return respond(400, { error: "the path is not URI-encoded" }) }
       // ---- POST /fn/<name>: a function (ticket 18)
@@ -3218,7 +3227,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (parts.length === 1) {
         const actor = parts[0]!
         const d = known.get(actor)
-        if (!d) return respond(404, { error: "no such actor" })
+        if (!d) return respond(404, { error: `no actor ${JSON.stringify(actor)}` })
         const body = yield* request.text
         let given: unknown
         try { given = body === "" ? undefined : JSON.parse(body) } catch { return respond(400, { error: "the body is not JSON" }) }
@@ -3228,7 +3237,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         if (given !== undefined && given !== null && none) return respond(400, { error: `the actor ${actor}'s constructor takes no argument` })
         let argument: unknown
         try { argument = none ? undefined : given === undefined && mayBeLeftOut(ctor) ? encodeJson(ctor, undefined) : (decodeJson(ctor, given), given) }
-        catch { return respond(400, { error: "the argument does not match the actor's constructor" }) }
+        catch { return respond(400, { error: "the argument does not match the actor's constructor", issues: issuesOf(ctor, given ?? null) }) }
         // a created id, as an actor's creation makes one: its agent starts the actor from this first wire
         const key = `create:${Idempotency.fresh()}`
         const sent = yield* Effect.exit(sendWire(actor, key, { t: "init", argument }))
@@ -3240,14 +3249,16 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         return respond(200, { key })
       }
       const [actor, key, m, receipts, handle] = parts
-      if (parts.length < 3 || parts.length > 5 || !actor || key === undefined || !m || (parts.length > 3 && receipts !== "receipts") || (parts.length === 5 && !handle)) return respond(404, { error: "no such actor method" })
+      // (each part named when it is not there, as Http.handler names it: a path of no route's shape, the actor, its method)
+      if (parts.length < 3 || parts.length > 5 || !actor || key === undefined || !m || (parts.length > 3 && receipts !== "receipts") || (parts.length === 5 && !handle))
+        return respond(404, { error: "not a route: use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>" })
       const d = known.get(actor)
       // a method is one the definition declares (not one of Object's: "constructor", "__proto__")
-      if (!d) return respond(404, { error: "no such actor method" })
+      if (!d) return respond(404, { error: `no actor ${JSON.stringify(actor)}` })
       // (a method this code's definition does not have, one a deploy removed, say: 404, and its caller over Http.provider
       // hears `Unavailable`, as Http.handler answers, ticket 13)
       // (a call did not run; a submitted invocation's receipt may have)
-      if (!Object.hasOwn(d.methods, m)) return respond(404, { error: "no such actor method", unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: m }, ran: parts.length > 3 } satisfies UnavailableFields })
+      if (!Object.hasOwn(d.methods, m)) return respond(404, { error: `${d.name} has no method ${JSON.stringify(m)}`, unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: m }, ran: parts.length > 3 } satisfies UnavailableFields })
       const sc = (d.methods as Record<string, { schemas: MethodSchemas }>)[m]!.schemas
       const receives = sc.receives.ast._tag !== "Never"
       const streams = streaming.get(actor)?.has(m) ?? false
@@ -3257,10 +3268,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // (refused before the request reaches the actor: a call did not run, a submitted invocation's receipt may have)
       const missing = (k: string) => Effect.flatMap(current(actor, k, deadline, mark, seen), (stale) => stale !== undefined
         ? Effect.succeed(respond(503, { error: stale, unavailable: { kind: "actor", name: actor, reason: { _tag: "NotMoved", detail: stale }, ran: parts.length > 3 } satisfies UnavailableFields }))
-        : Effect.map(exists(actor, k), (there) => there ? undefined : respond(404, { error: "no such actor" })))
+        : Effect.map(exists(actor, k), (there) => there ? undefined : respond(404, { error: `no actor ${JSON.stringify(actor)} with key ${JSON.stringify(k)}` })))
       /** An invocation Golem could not send: of an actor type this component does not host, 404, as Http.handler answers
        *  an actor it cannot start; of one it hosts, a defect. */
-      const unsent = (cause: Cause.Cause<unknown>) => hosted.has(actor) ? Effect.die(cause) : Effect.succeed(respond(404, { error: "no such actor" }))
+      const unsent = (cause: Cause.Cause<unknown>) => hosted.has(actor) ? Effect.die(cause) : Effect.succeed(respond(404, { error: `no actor ${JSON.stringify(actor)}` }))
 
       // ---- POST /<actor>/<key>/<method>/receipts: submitted, its outcome kept for its receipt; answered the receipt
       // once kept (ticket 15). Its argument is a call's (a method that receives is sent its elements by a re-attach).
@@ -3288,7 +3299,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         }
         // (the receipt's actor, as Http.handler starts it)
         let id: string
-        try { id = keyOf(actor, key) } catch { return respond(400, { error: "the key does not match the actor's constructor" }) }
+        try { id = keyOf(actor, key) } catch { return respond(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema as Schema.Top, key) }) }
         const absent = yield* missing(id)
         if (absent) return absent
         // (each look says this caller is still there, for this actor type's method only)
@@ -3323,7 +3334,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       // ---- POST /<actor>/<key>/<method>: a call
       // (with `Trigger-At`: the method's `triggerAt`, kept until it runs; one that streams or receives has none)
       const at = timeOf(request)
-      if (at === null) return respond(400, { error: "Trigger-At is not a time (RFC 3339)" })
+      if (at === null) return respond(400, { error: "Trigger-At is not an RFC 3339 date-time (2026-12-24T09:00:00Z)" })
       if (at !== undefined && (streams || receives)) return respond(400, { error: `${m} streams or receives, so it cannot be triggered` })
       const invocation = { handle: `http-${Idempotency.fresh()}`, key: "", idempotencyKey: request.headers["idempotency-key"] ?? Idempotency.fresh() }
       const read = yield* readArgument(request, receives, `${actor}.${m}`, (value) => sendWire(actor, invocation.key, { t: "element", handle: invocation.handle, value, toCaller: false }))

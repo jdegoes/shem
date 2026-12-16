@@ -36,7 +36,7 @@
     "robustness": {"oks": 16, "wall": 0.8, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "crashes": {"oks": 1, "wall": 1.3, "cpu": 0.8, "kind": "cpu", "deadline": 204},
     "cluster-parity": {"oks": 1, "wall": 0.3, "cpu": 0.2, "kind": "cpu", "deadline": 204},
-    "cli": {"oks": 2, "wall": 2, "cpu": 0.2, "kind": "timer", "deadline": 204},
+    "cli": {"oks": 15, "wall": 4, "cpu": 4.4, "kind": "cpu", "deadline": 204},
     "http-client": {"oks": 4, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "http-receipts": {"oks": 3, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "receipt-interrupt": {"oks": 4, "wall": 1.3, "cpu": 0.3, "kind": "timer", "deadline": 204},

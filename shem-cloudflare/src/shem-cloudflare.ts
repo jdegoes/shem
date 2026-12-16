@@ -45,7 +45,7 @@
 import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unavailableFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unavailableFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
@@ -2241,7 +2241,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // an actor exists once created; only an argument key brings one into being (a key of neither form names none)
       // (one created whose start failed is answered as its calls are: interrupted, below, not 404)
       if (!rest.join("/").startsWith("arg:") && !this.host && (await this.state.storage.get("host")) === undefined && (await this.state.storage.get("hostParts")) === undefined && (await this.state.storage.get("created")) === undefined)
-        return new Response(JSON.stringify({ error: "no such actor" }), { status: 404, headers: { "content-type": "application/json" } })
+        return new Response(JSON.stringify({ error: `no actor ${JSON.stringify(actor)} with key ${JSON.stringify(rest.join("/"))}` }), { status: 404, headers: { "content-type": "application/json" } })
       const m = methodOf(impl.definition, method)
       const streams = m.schemas.emits.ast._tag !== "Never"
       const handle = typeof given === "string" && (given.startsWith("ext-") || given.startsWith("xc-")) ? given : `ext-${Idempotency.fresh()}`
@@ -3110,7 +3110,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       }
       if (path !== "/call") { handlersOf(env); return leasedHandler(env, lease, catalog ?? new Map())(request) }
       // the same statuses as Shem's Http handler: 400 for what does not decode, 404 for what is not there
-      const refuse = (status: number, error: string) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } })
+      // (in Http.handler's words, with its `issues` for what does not decode: every Shem router says the same)
+      const refuse = (status: number, error: string, issues?: unknown) => new Response(JSON.stringify(issues === undefined ? { error } : { error, issues }), { status, headers: { "content-type": "application/json" } })
       if (request.method !== "POST") return refuse(405, "use POST /call or POST /<actor>/<key>/<method>")
       let body: { actor: string; key: string; method: string; argument: unknown }
       try { body = await request.json() as typeof body } catch { return refuse(400, "the body is not JSON") }
@@ -3118,16 +3119,17 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const { actor, key: given, method, argument } = body
       const impl = impls.get(actor)
       // a method is one the definition declares (not one of Object's: "constructor", "__proto__")
-      if (!impl || typeof method !== "string" || !Object.hasOwn(impl.definition.methods, method)) return refuse(404, "no such actor method")
+      if (!impl) return refuse(404, `no actor ${JSON.stringify(actor)}`)
+      if (typeof method !== "string" || !Object.hasOwn(impl.definition.methods, method)) return refuse(404, `${actor} has no method ${JSON.stringify(method)}`)
       const m = methodOf(impl.definition, method)
       // (one JSON request cannot carry the elements a method that receives is sent: the Http.handler routes can)
       if (m.schemas.receives.ast._tag !== "Never") return refuse(400, `${method} receives elements while it runs; call it at POST /<actor>/<key>/<method>, whose body is NDJSON`)
       const none = takesNothingOf(m.schemas.argument)
       if (none && argument !== undefined && argument !== null) return refuse(400, `${method} takes no argument`)
-      try { if (!none && !(argument === undefined && mayBeLeftOut(m.schemas.argument))) fromJson(m.schemas.argument, argument) } catch { return refuse(400, "the argument does not match the method's Schema") }
+      try { if (!none && !(argument === undefined && mayBeLeftOut(m.schemas.argument))) fromJson(m.schemas.argument, argument) } catch { return refuse(400, "the argument does not match the method's Schema", issuesOf(m.schemas.argument, argument ?? null)) }
       // the same constructor argument reaches the same object however its key was spelled
       let key = given
-      try { key = canonicalId(impl.definition, { actor, key: given }).key } catch { return refuse(400, "the key does not match the actor's constructor") }
+      try { key = canonicalId(impl.definition, { actor, key: given }).key } catch { return refuse(400, "the key does not match the actor's constructor", typeof given === "string" ? keyIssuesOf(impl.definition.constructorSchema, given) : undefined) }
       const name = `${actor}/${key}`
       const idempotencyKey = request.headers.get("idempotency-key") ?? undefined
       // (triggered, as an actor method's route triggers it: `Prefer: respond-async`, or a good `Trigger-At`, kept for that
@@ -3139,7 +3141,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         const r = atGiven !== undefined
           ? await object.fetch("https://shem/triggerAt", { method: "POST", body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, at: atGiven.getTime() }) })
           : await object.fetch("https://shem/call", { method: "POST", body: JSON.stringify({ name, method, argument: none ? undefined : argument, key: idempotencyKey, async: true }) })
-        if (r.status === 404) return refuse(404, "no such actor")
+        if (r.status === 404) return refuse(404, `no actor ${JSON.stringify(actor)} with key ${JSON.stringify(key)}`)
         if (!r.ok) return new Response(JSON.stringify({ defect: atGiven !== undefined ? "the call could not be kept" : "the call could not be sent" }), { status: 500, headers: { "content-type": "application/json" } })
         return accepted(atGiven)
       }

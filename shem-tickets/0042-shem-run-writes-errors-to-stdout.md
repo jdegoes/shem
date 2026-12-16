@@ -1,15 +1,15 @@
 ---
 id: 42
 title: "shem run writes errors to stdout"
-state: open
+state: closed
 kind: bug
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -35,3 +35,9 @@ Route `write` by outcome in `Cli.run` (a second writer for errors); update
 - Tests check stdout and stderr separately for a result, a typed error, each
   usage mistake and a streaming method ending in an error.
 - The guide says where each goes.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): Results go to stdout; errors, interruptions,
+  defects and `shem:` messages to stderr; CLI2.

@@ -43,7 +43,8 @@ export type { Definition, Exit, Exit as WireExit, Signature } from "./internal/f
 export type { AnyMessage } from "./internal/forms.js"
 export type { CallInput } from "./internal/execute.js"
 /** Values as JSON through their Schemas, as on the wire and in stores. */
-export { fromJson, toJson } from "./internal/json.js"
+export { fromJson, issuesOf, keyIssuesOf, toJson } from "./internal/json.js"
+export type { JsonIssue } from "./internal/json.js"
 export { keyOfSegment, keySegment } from "./internal/path.js"
 export { canonicalId, canonicalKey, respelled } from "./internal/actor.js"
 export type { FunctionService, Relabelled, ActorsRequired, ActorTypesCalled, DeclaredRequirements, FunctionsRequired, Permissions, HostedTogether, TwiceHosted, HostOptions } from "./internal/launch.js"

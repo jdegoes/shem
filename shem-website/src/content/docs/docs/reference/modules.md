@@ -25,7 +25,7 @@ import * as Cli from "shem/cli"
 | `shem/workspace-remote` | A sandbox over HTTP |
 | `shem/meta` | Provider metadata, extended by declaration merging |
 | `shem/provider` | The provider SPI, including `executeCall` |
-| `shem/cli` | `Cli.app`, for the `shem` command |
+| `shem/cli` | `Cli.app`, `Cli.run` and `Cli.main`: the `shem` command |
 | `shem/internal/*` | Exported only so declarations can name types; not API |
 
 The main entry point exports the namespaces `Fn`, `Actor`, `Call`,
@@ -34,7 +34,8 @@ The main entry point exports the namespaces `Fn`, `Actor`, `Call`,
 and `TestRuntime`, the deterministic runtime for tests. `shem/core` builds
 actors from decide, evolve and outputs directly.
 
-The package also installs a `shem` command (`shem run`); see
+The package also installs a `shem` command (`shem call`, `trigger`,
+`submit`, `attach`, `create`, `list`); see
 [The command line](/docs/guides/cli/).
 
 :::note
@@ -65,7 +66,7 @@ The package is not published to npm. Build it from `shem` as the
 | `Invocation.ts` | receipts and re-attaching to submitted invocations |
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
 | `Http.ts` | a fetch handler over actors; a client provider; webhooks |
-| `Cli.ts` | `shem run` (`shem/cli`, the `shem` command) |
+| `Cli.ts` | the `shem` command (`shem/cli`), on `effect/cli` |
 | `Mcp.ts` | MCP both ways, through Effect AI |
 | `index.ts`, `core.ts` | the main and foundation entry points |
 

@@ -1,15 +1,15 @@
 ---
 id: 55
 title: "shem run's streaming output convention is undocumented"
-state: open
+state: closed
 kind: docs
 area: [docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -32,3 +32,10 @@ Document it with a `jq` example.
 ## Done when
 
 - The usage text and the guide state it.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): The streaming convention (elements and result
+  on stdout, other ends on stderr, exit 1) is documented in the guide and
+  website, with a jq example.

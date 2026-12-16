@@ -75,6 +75,8 @@ import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
 
+/** A path of no route's shape (404), and the routes there are. */
+const NOT_A_ROUTE = "not a route: use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>"
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 /** The 202 answering a triggered call (`Prefer: respond-async`): `Preference-Applied: respond-async` (RFC 7240) says the
@@ -120,7 +122,7 @@ export const parseRfc3339 = (text: string): Date | undefined => {
   return Number.isNaN(ms0) || ms0 < FIRST_INSTANT || ms0 > LAST_INSTANT ? undefined : out
 }
 const encode = toJson
-import { fromJson, toJson } from "./internal/json.js"
+import { fromJson, issuesOf, keyIssuesOf, toJson } from "./internal/json.js"
 import { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
 const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never"
 const receives = (m: Definition<Signature>) => m.schemas.receives.ast._tag !== "Never"
@@ -154,7 +156,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       if (body !== undefined && body !== null && none) return json(400, { error: `${what} takes no argument` })
       // (no body for an argument with a void member, which a call may leave out: undefined, decision 255)
       try { return { argument: none || (body === undefined && mayBeLeftOut(schema)) ? undefined : fromJson(schema, body) } }
-      catch { return json(400, { error: what.startsWith("the actor") ? "the argument does not match the actor's constructor" : "the argument does not match the method's Schema" }) }
+      // (`issues`, Standard Schema's shape, say which part and why, as every Shem router says it: `issuesOf`)
+      catch { return json(400, { error: what.startsWith("the actor") ? "the argument does not match the actor's constructor" : "the argument does not match the method's Schema", issues: issuesOf(schema, body ?? null) }) }
     }
     return async (request: Request): Promise<Response> => {
       if (request.method !== "POST") return json(405, { error: "use POST /<actor>/<key>/<method>, /<actor>, /<actor>/<key>/<method>/receipts[/<handle>] or /fn/<name>" })
@@ -169,7 +172,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       // ---- POST /<actor>: create an actor of the type, its argument the constructor's; answers its key
       if (parts.length === 1) {
         const d = byName.get(parts[0]!)
-        if (!d) return json(404, { error: "no such actor" })
+        if (!d) return json(404, { error: `no actor ${JSON.stringify(parts[0])}` })
         const read = await bodyOf(request)
         if (read instanceof Response) return read
         const arg = argumentOf(d.constructorSchema, read.body, `the actor ${d.name}'s constructor`)
@@ -191,7 +194,7 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       const at = (parts.length === 2 && parts[0] === "fn") || parts.length === 3 ? atGiven : undefined
       if (parts.length === 2 && parts[0] === "fn") {
         const svc = Object.hasOwn(Object.fromEntries(fns), parts[1]!) ? fns.get(parts[1]!) : undefined
-        if (!svc) return json(404, { error: "no such function" })
+        if (!svc) return json(404, { error: `no function ${JSON.stringify(parts[1])}` })
         m = svc.definition
         name = parts[1]!
         // (suspended: an implementation that throws when called is a defect of the call, a 500, not a rejected handler)
@@ -211,22 +214,24 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         const [actor, key, method, receipts, handle] = parts
         const d = actor ? byName.get(actor) : undefined
         // a method is one the definition declares (not one of Object's: "constructor", "__proto__")
-        if (parts.length > 3 && receipts !== "receipts") return json(404, { error: "no such actor method" })
+        // (each part named when it is not there, as every Shem router names it: a path of no route's shape, then the
+        // actor, then its method; what does exist is not listed, which would show any caller the application's surface)
+        if (parts.length < 3 || parts.length > 5 || (parts.length > 3 && receipts !== "receipts") || key === undefined || !method) return json(404, { error: NOT_A_ROUTE })
+        if (!d) return json(404, { error: `no actor ${JSON.stringify(actor)}` })
         // (a method of an actor type this server hosts that its definition does not have, one a deploy removed, say:
         // 404, carrying `Unavailable`, so a caller with an earlier definition dies with it, ticket 13; a call did not run,
         // a submitted invocation's receipt may have)
         if (parts.length >= 3 && parts.length <= 5 && d && key !== undefined && method && !Object.hasOwn(d.methods, method))
-          return json(404, { error: "no such actor method", unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method }, ran: parts.length > 3 } satisfies UnavailableJson })
-        if (parts.length < 3 || parts.length > 5 || !d || key === undefined || !method || !Object.hasOwn(d.methods, method)) return json(404, { error: "no such actor method" })
+          return json(404, { error: `${d.name} has no method ${JSON.stringify(method)}`, unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method }, ran: parts.length > 3 } satisfies UnavailableJson })
         m = methodOf(d, method)
         name = method
         /** The actor the path names, started (or a Response saying why not). */
         const idOf = async (): Promise<ActorId<string> | Response> => {
           // the same constructor argument names the same actor however its JSON was spelled
           let id: ActorId<string>
-          try { id = canonicalId(d, { actor, key } as ActorId<string>) } catch { return json(400, { error: "the key does not match the actor's constructor" }) }
+          try { id = canonicalId(d, { actor, key } as ActorId<string>) } catch { return json(400, { error: "the key does not match the actor's constructor", issues: keyIssuesOf(d.constructorSchema, key!) }) }
           const started = await Effect.runPromiseExit(provider.start(actor!, { id }))
-          return Exit.isFailure(started) ? json(404, { error: "no such actor" }) : id
+          return Exit.isFailure(started) ? json(404, { error: `no actor ${JSON.stringify(actor)} with key ${JSON.stringify(id.key)}` }) : id
         }
         if (parts.length === 3) {
           open = async (argument) => {

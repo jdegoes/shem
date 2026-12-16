@@ -1,15 +1,15 @@
 ---
 id: 49
 title: "shem run cannot retry a call with the same idempotency key"
-state: open
+state: closed
 kind: feature
 area: [core, http, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -33,3 +33,10 @@ Set the header in `Cli.run`'s request (and over `--url`, ticket 41).
 - A test kills a run mid-call, retries with the printed key, and sees one
   result.
 - The guide documents it.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): `--idempotency-key` sends the call's key; a
+  call cut off prints its key, and the retry gives one result (SQLite, killed
+  mid-call); CLI12.

@@ -99,8 +99,20 @@ answers 409 at once, never waiting.
 | 422 | error (the body is `{ "error": ... }`) |
 | 500 | defect |
 
-A 400 is a body that is not JSON or does not decode, a key that does not
-decode, a body for a method that takes no argument, or a `Trigger-At`
+A 404 names what is not there: `no actor "nosuch"`,
+`counter has no method "nosuch"`, `no function "nosuch"`, or, for a path
+of no route's shape, the routes there are. A 400 for an argument or key
+that does not decode carries `issues` beside `error`, in Standard
+Schema's shape, one per problem:
+
+```json
+{ "error": "the argument does not match the method's Schema",
+  "issues": [{ "message": "Expected number, got \"x\"", "path": ["by"] }] }
+```
+
+Every Shem server, Cloudflare's and Golem's routers too, answers with
+the same words. A 400 is a body that is not JSON or does not decode, a
+key that does not decode, a body for a method that takes no argument, or a `Trigger-At`
 that is not an RFC 3339 date-time or is sent to a method or function
 that streams or receives.
 
@@ -282,5 +294,6 @@ method or function may be named `.` or `..`; `define` refuses them.
 
 ## See also
 
-- [Command line](/docs/guides/cli/): `shem run` calls over `Http.handler`
+- [Command line](/docs/guides/cli/): `shem call` and the rest, over
+  `Http.handler`
 - [Providers](/docs/providers/)

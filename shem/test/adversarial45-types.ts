@@ -16,9 +16,9 @@ declare const envCliA45: Layer.Layer<ShemProvider.ShemProvider | Actor.Available
 
 export const bareCliAppUnderKey = () => {
   // @ts-expect-error the Layer hosts no clib45 (Cli.app([CliB45], envProvider45) is refused)
-  const app: Cli.App = { [Cli.appKey]: { actors: [CliB45], layer: envProvider45 } }
+  const app: Cli.App = { [Cli.appKey]: { definitions: [CliB45], layer: envProvider45, headers: undefined } }
   const a = Cli.app([CliA45], envCliA45)
   // @ts-expect-error the Layer hosts clia45, not clib45
-  const spread: Cli.App = { [Cli.appKey]: { ...a[Cli.appKey], actors: [CliB45] } }
-  return [Cli.run(app, "clib45", "arg:", "go", undefined, console.log), spread]
+  const spread: Cli.App = { [Cli.appKey]: { ...a[Cli.appKey], definitions: [CliB45] } }
+  return [Cli.run(["call", "clib45", "null", "go"], { app }), spread]
 }

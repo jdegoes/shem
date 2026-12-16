@@ -1,15 +1,15 @@
 ---
 id: 43
 title: "shem --help is a usage error, and there is no --version"
-state: open
+state: closed
 kind: bug
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -32,3 +32,10 @@ from the package.
 
 - Tests for each flag's output stream and exit code.
 - The guide shows `--help`.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): `-h`/`--help` and `<command> --help` print
+  usage on stdout and exit 0; `--version` prints Shem's version (effect/cli);
+  CLI1.

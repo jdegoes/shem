@@ -138,7 +138,7 @@ what is kept.
 
 Serve actors and functions over HTTP with `Http.handler`, and call them
 from another process with `Http.provider(url)`, or from a shell with
-`shem run`:
+`shem call`:
 
 ```ts
 const handle = yield* Http.handler(Counter, Price)

@@ -7,6 +7,7 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Layer, Schema } from "effect"
 import { Actor, Fn, Http, ShemProvider, TestRuntime, Timer, Call, Method } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
+import { captured } from "./cli-capture.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>, limit = "20 seconds") => Effect.gen(function* () {
@@ -37,9 +38,8 @@ const adv1 = check("ADV61-1 Http.handler and shem run: a method whose argument i
     const post = (path: string) => Effect.promise(async () => { const r = await handle(new Request(`http://x${path}`, { method: "POST" })); return `${r.status} ${await r.text()}` })
     return { ding: yield* post("/adv61bell/arg%3A/ding"), ring: yield* post("/adv61bell/arg%3A/ring"), tick: yield* post("/fn/adv61tick") }
   }).pipe(Effect.provide(env)) as Effect.Effect<{ ding: string; ring: string; tick: string }>)
-  const lines: Array<string> = []
-  const code = yield* Effect.promise(() => Cli.run(Cli.app([Bell], ShemProvider.host(bell).pipe(Layer.provideMerge(ShemProvider.memory))), "adv61bell", "arg:", "ring", undefined, (l: string) => { lines.push(l) }))
-  assert.deepEqual({ ...results, cli: `${code} ${lines.join("|")}` },
+  const r = yield* captured(["call", "adv61bell", "null", "ring"], { app: Cli.app([Bell], ShemProvider.host(bell).pipe(Layer.provideMerge(ShemProvider.memory))) })
+  assert.deepEqual({ ...results, cli: `${r.code} ${[...r.out, ...r.err].join("|")}` },
     { ding: `200 "dinged"`, ring: `200 "rang"`, tick: `200 "ticked"`, cli: `0 "rang"` })
 }) as never)
 

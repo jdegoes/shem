@@ -1,15 +1,15 @@
 ---
 id: 44
 title: "shem run's actor key syntax is hard to guess"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -33,3 +33,10 @@ are passed the same way; map to `keySegment` in `Cli.run`.
 
 - Tests for plain JSON, a singleton, `arg:` and a malformed key.
 - The guide's examples use the new form.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): Keys are JSON (the constructor's argument),
+  `null`, or `arg:`/`create:` as printed; a bare word is refused with its
+  quoted spelling; CLI3.

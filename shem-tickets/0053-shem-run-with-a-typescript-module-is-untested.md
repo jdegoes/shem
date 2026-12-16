@@ -1,15 +1,15 @@
 ---
 id: 53
 title: "shem run with a TypeScript module is untested"
-state: open
+state: closed
 kind: test
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -32,3 +32,10 @@ use) under Node 24.
 
 - A test runs a `.ts` module, or the guide states the limitation.
 - The guide's examples match.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): A `.ts` module runs under Node's type
+  stripping if its relative imports name `.ts` files; tested (CLI13) and the
+  limit documented.

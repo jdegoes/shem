@@ -8,6 +8,7 @@ import { Effect, Exit, Layer, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Harness, Http, Model, ShemProvider, Call, Method } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
+import { captured } from "./cli-capture.js"
 
 let failed = false
 const check = (name: string, body: Effect.Effect<void, unknown, never>) => Effect.gen(function* () {
@@ -40,9 +41,8 @@ const adv211 = check("ADV21-1 an actor named fn whose key holds / is reached thr
     if (!(Exit.isSuccess(exit) && exit.value === name)) wrong.push(`Http.provider ${JSON.stringify(name)}: ${Exit.isSuccess(exit) ? exit.value : String(exit.cause).split("\n")[0]}`)
   }
   // the same through `shem run`
-  const lines: Array<string> = []
-  const code = yield* Effect.promise(() => Cli.run(Cli.app([FnActor], env), "fn", `arg:${JSON.stringify({ name: "team/b" })}`, "name", undefined, (l) => { lines.push(l) }))
-  if (code !== 0) wrong.push(`Cli: exit ${code}, ${lines.join(" ")}`)
+  const r = yield* captured(["call", "fn", JSON.stringify({ name: "team/b" }), "name"], { app: Cli.app([FnActor], env) })
+  if (r.code !== 0) wrong.push(`Cli: exit ${r.code}, ${[...r.out, ...r.err].join(" ")}`)
   assert.deepEqual(wrong, [])
 }).pipe(Effect.scoped) as never)
 

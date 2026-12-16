@@ -1,15 +1,15 @@
 ---
 id: 47
 title: "shem run takes arguments only as one JSON word"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: bb6e0806
 ---
 
 ## Problem
@@ -32,3 +32,9 @@ Parse in `Cli.main`; document precedence and quoting.
 
 - Tests for stdin, `@file`, `key=value` and a mix that is refused.
 - The guide shows each.
+
+## Log
+
+- 2026-12-16: closed by the command-line redesign
+  (research/shem-cli-design.md): Arguments take one JSON word, `@file`, `@-`
+  or httpie pairs (`=`, `:=`); negative numbers are arguments; CLI4.

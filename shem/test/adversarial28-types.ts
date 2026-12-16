@@ -20,12 +20,12 @@ const CliB = Actor.define("clib28", { methods: { go: { result: Schema.Number } }
 declare const envCliA: Layer.Layer<ShemProvider.ShemProvider | Actor.Available<"clia28", typeof CliA>>
 export const cliAppByHand = () => {
   // @ts-expect-error the Layer does not host clib28 (Cli.app([CliB], envCliA) is refused)
-  Cli.run({ actors: [CliB], layer: envCliA }, "clib28", "arg:", "go", undefined, console.log)
+  Cli.run(["call", "clib28", "null", "go"], { app: { definitions: [CliB], layer: envCliA } })
   // @ts-expect-error Layer.empty provides neither the provider nor clia28
-  Cli.run({ actors: [CliA], layer: Layer.empty }, "clia28", "arg:", "go", undefined, console.log)
+  Cli.run(["call", "clia28", "null", "go"], { app: { definitions: [CliA], layer: Layer.empty } })
   const app = Cli.app([CliA], envCliA)
   // @ts-expect-error the application's Layer hosts clia28, not clib28
-  Cli.run({ ...app, actors: [CliB] }, "clib28", "arg:", "go", undefined, console.log)
+  Cli.run(["call", "clib28", "null", "go"], { app: { ...app, definitions: [CliB] } })
 }
 
 // 2. `TestRuntime.invoke`, `send` and `provide` check their argument through

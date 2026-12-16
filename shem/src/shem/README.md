@@ -1385,28 +1385,116 @@ dot segments (`.`, `%2e`) resolved.
 
 ## The command line
 
-`shem run` invokes a method from a shell, over the application's
-`Http.handler`, so it means what an HTTP call means. The application
-module default-exports `Cli.app(definitions, layer)`:
+The `shem` command calls an application's actors and functions from a
+shell. Each command is one route of `Http.handler`: the target is
+spelled as the route's path, stdout is the answer's body, and the exit
+code follows its status, in process or against a deployment (`--url`).
+The application module default-exports `Cli.app(definitions, layer)`,
+actor and function definitions and the Layer that provides the
+provider, each actor type and each function (a missing one does not
+compile):
 
 ```ts
 // app.ts
 import * as Cli from "shem/cli"
-export default Cli.app([Counter, Harness.Harness], env)
+export default Cli.app([Counter, Ticker, Greet], env)
 ```
 
 ```sh
-shem run ./dist/app.js counter 'arg:{"start":0}' next
-shem run ./dist/app.js harness \
-  'arg:{"instructions":"Help.","workspace":null}' \
-  prompt '{"text":"hi"}'          # elements line by line, then the end
+shem call counter '{"start":0}' add by:=2      # 2
+shem call ticker null count to:=2              # {"element":1}
+                                               # {"element":2}
+                                               # {"result":"done"}
+shem call fn/greet name=Ada                    # "Hello, Ada!"
+shem create counter start:=5                   # {"key":"create:..."}
+shem trigger counter '{"start":0}' next --at 2026-12-24T09:00:00Z
+shem submit counter '{"start":0}' next | shem attach @-
+shem list counter --json
 ```
 
-The exit code is 0 for a result, 1 for an error, interruption or an
-application that does not start, 2 for a usage mistake (a module that
-does not load or does not export `Cli.app`, no such actor or method, an
-argument that does not decode). `Cli.app` requires its Layer to host every
-listed actor type, as `Http.handler` does.
+- **Commands.** `call <target> [argument]`, `trigger <target>
+  [argument] [--at <time>]` (`Prefer: respond-async`, and `Trigger-At`
+  for `--at`, RFC 3339 only; prints `null`), `submit <actor> <key>
+  <method> [argument]` (prints the receipt), `attach <receipt>` (a JSON
+  word, `@file` or `@-`; prints as `call` does), `create <actor>
+  [argument]` (prints `{"key": "create:..."}`), and `list [actor]`.
+  `-h`, `--help`, `<command> --help` and `help [command]` print the
+  usage on stdout (exit 0); `--version` prints Shem's version; `shem`
+  alone prints the usage on stderr, and a mistake one line and where the
+  usage is (exit 2). A streaming target cannot be triggered (refused
+  with the module; over `--url` without it, stopped), and only an
+  actor's method can be submitted. A receipt never submitted ends
+  interrupted (exit 1), as over HTTP.
+- **Targets.** `<actor> <key> <method>`, or `fn/<name>` for a function
+  (no actor name holds a `/`).
+- **Keys.** JSON is the constructor's argument (`'{"start":0}'`,
+  `'"alice"'`), `null` a singleton, and a key as Shem prints it
+  (`arg:...`, `create:...`) passes as it is. Any other word is refused,
+  a bare word shown quoted (`'"alice"'`).
+- **Arguments.** One form, or none: a JSON word (`'{"by":2}'`, `-1`: a
+  negative number is never a flag), `@file`, `@-` (stdin), or httpie's
+  pairs, `name=text` (a string) and `name:=json` (raw JSON), flat. Two
+  forms, a name given twice or an empty name is a mistake; a field the
+  Schema does not name is dropped as it decodes. `--` ends the flags.
+- **The module.** `--app <module>`, else `$SHEM_APP`, else
+  `"shem": {"app": "./dist/app.js"}` in the nearest `package.json`
+  (resolved against its folder). A `.ts` module loads under Node's type
+  stripping when its relative imports name `.ts` files (Node does not
+  rewrite a `.js` specifier) and its syntax is erasable.
+- **Output.** stdout is the answer's JSON, indented on a terminal and
+  compact in a pipe; a void result prints `null`. A stream prints one
+  compact line per element, `{"element": ...}`, then `{"result": ...}`.
+  An error, interruption or defect (a stream's last line too) goes to
+  stderr as one line of JSON, with `shem`'s own messages (`shem: ...`).
+  A reader that stops early (`| head`) is not an error.
+- **Errors.** Every Shem router names what is wrong (`no actor "x"`,
+  `counter has no method "x"`, `no function "x"`) and sends `issues`
+  (Standard Schema's `{ message, path }`) beside `error` for an argument
+  or key that does not decode (`Expected number, got "x"` at `["by"]`).
+  With the module loaded, `shem` adds a line saying what exists, and the
+  closest name to a typo (`shem: counter has: next, add; did you mean
+  next?`); a 404's `unavailable` (for `Http.provider`) is not printed.
+- **`list`** prints each actor with its key's type and each function
+  with its signature, an actor's methods, or one function (`fn/<name>`):
+  `add { by: number } -> number`, with `emits`, `receives` and `error`;
+  `--json` gives each
+  Schema as its JSON Schema. It reads the module, so it needs one.
+- **`--url <base>`** (default `$SHEM_URL`) calls a deployment, printing
+  and exiting as in process; the module is optional and its Layer never
+  built; it must be `http://` or `https://`. `-H 'Name: value'`
+  (repeatable; a name twice sends both values) sends a header, with
+  `User-Agent: shem/<version>`; a signature over the body comes from
+  `Cli.app(definitions, layer, { headers })`, `Http.provider`'s
+  `headers` (`Http.signHmacSha256`), sent first.
+- **Idempotency.** Each call carries a key, fresh unless
+  `--idempotency-key` (or `-H 'Idempotency-Key: ...'`, not both) gives
+  it. Shem passes it to the implementation and does not deduplicate by
+  it: the same key twice is two calls. A call cut off (a signal, a
+  connection lost after sending) prints its key on stderr, so a retry
+  with it lets an implementation that keys its effects by it do them
+  once.
+- **Memory.** In process, the application lives as long as the command:
+  on `ShemProvider.memory`, what `create`, `submit` and `trigger` leave
+  ends with it (`shem` notes so on stderr), and on a persistent store a
+  timer (`trigger --at`) fires only while some process runs the
+  application.
+- **Exit codes.** 0 done (a result, a receipt, a call sent, an actor
+  created); 1 the call failed (an error, interruption or defect); 2 a
+  usage mistake (the command line, 400, 404); 3 no application answered
+  (it did not start, its Layer lacking an implementation too, `--url`
+  cannot be reached or was lost, or the answer is not JSON); 4 not
+  authorized (401, 403); 130 a signal. A defect is said on stderr, never
+  stdout.
+- **Limit.** A method or function that receives cannot be called yet
+  (its body is NDJSON): with the module, `call`, `trigger` and `submit`
+  refuse it
+  (exit 2); with `--url` alone the deployment refuses the plain body
+  (exit 1).
+
+`shem` is built on Effect's `effect/cli` and runs on
+`@effect/platform-node-shared` (`Cli.main`); `Cli.run(args, { app })`
+runs a command line in process, over the `Console`, `Stdio` and
+`ConfigProvider` services a test provides.
 
 ## Handlers
 
@@ -1970,7 +2058,7 @@ The names follow a few rules, so one can be guessed from another:
 | `Invocation.ts` | receipts and re-attaching to submitted invocations |
 | `Timer.ts`, `Policy.ts`, `Budget.ts` | timers, retries and timeouts, budgets |
 | `Http.ts` | a fetch handler over actors; a client provider; webhooks |
-| `Cli.ts` | `shem run` (`shem/cli`, the `shem` command) |
+| `Cli.ts` | the `shem` command (`shem/cli`): `Cli.app`, `Cli.run`, `Cli.main` |
 | `Mcp.ts` | MCP both ways, through Effect AI |
 | `internal/tools.ts` | tools: one descriptor, for harnesses and Effect AI |
 | `index.ts`, `core.ts` | the main and foundation entry points |
