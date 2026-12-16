@@ -143,7 +143,8 @@ const Send = Rpc.make("Send", { payload: Envelope }).annotate(ClusterSchema.Pers
 const Settle = Rpc.make("Settle", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
 /** What an external call has received from the `from`-th element on, once there is something (or after a while). */
 // (interrupted when the runner stops, at once: not after the cluster's termination timeout; the caller polls again)
-const Poll = Rpc.make("Poll", { payload: { from: Schema.Number }, success: Schema.String }).annotate(ClusterSchema.InterruptOnTermination, true)
+// (`open`: its caller has heard that the call opened; one that has not is answered at once once it has)
+const Poll = Rpc.make("Poll", { payload: { from: Schema.Number, open: Schema.optionalKey(Schema.Boolean) }, success: Schema.String }).annotate(ClusterSchema.InterruptOnTermination, true)
 /** A function call, run in its `ShemFn` entity; answered once the call has ended. A runner stopping interrupts it
  *  at once, unanswered: the cluster sends it again to the runner that holds the entity next. */
 const Run = Rpc.make("Run", { payload: Envelope }).annotate(ClusterSchema.Persisted, true).annotate(ClusterSchema.InterruptOnTermination, true)
@@ -211,6 +212,19 @@ export const startBoundOf = (config: Partial<Pick<ShardingConfig.ShardingConfig[
   return START_LAG_FACTOR * (ms(config?.shardLockExpiration, shardingDefaults.shardLockExpiration!) + ms(config?.runnerHealthCheckInterval, shardingDefaults.runnerHealthCheckInterval!)
     + ms(config?.refreshAssignmentsInterval, shardingDefaults.refreshAssignmentsInterval!) + ms(config?.entityMessagePollInterval, shardingDefaults.entityMessagePollInterval!))
 }
+/**
+ * The mid-call bound: how long a call from Effect code that has started waits to reach its `ShemCall` entity again
+ * once a poll of it goes unanswered (its runner gone, and no runner holding its shard), counted from that poll's send.
+ * Then its caller hears interruption if it had elements of the call (as a caller whose run was lost after it had an
+ * element does on every provider), or `Unavailable` (`NotStarted`, `ran: true`: the call had started, and may have run)
+ * if it had none; the call itself goes on where it runs, as one whose caller went away. A poll waits up to `POLL_WAIT`
+ * for news before it answers, so the runner may have gone that long after the send; then the shard is handed on as for
+ * the first-call bound (`startBoundOf`), `START_LAG_FACTOR` times its steps: 47 s under `shardingDefaults`. Set
+ * `RunnerOptions.midCallBound` for another. (A caller that had started waited for ever.)
+ */
+export const midCallBoundOf = (config: Parameters<typeof startBoundOf>[0]): number => POLL_WAIT + startBoundOf(config)
+/** `RunnerOptions.midCallBound`, as the provider reads it (ms): the derived bound when unset. */
+const MidCallBound = Context.Reference<number | undefined>("shem/cluster/mid-call-bound", { defaultValue: () => undefined })
 /** The latest time a JavaScript date holds (a timer due later is due then). */
 const MAX_DATE = 8.64e15
 
@@ -489,7 +503,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    *  long a poll waits for news here (`POLL_WAIT`), and, once `polls` is set, each call's polls answered here: how many
    *  wait, how many were answered, and how many of those carried its end. */
   // (`parked`: by actor, how many of its messages wait for room for a caller's elements, for tests' handshakes)
-  const testing: { hold: number; pollWait: number; startBound: number; polls?: Map<string, { waiting: number; answered: number; ended: number }>; parked: Map<string, number> } = { hold: END_HOLD, pollWait: POLL_WAIT, startBound: startBoundOf(undefined), parked: new Map() }
+  const testing: { hold: number; pollWait: number; startBound: number; midCallBound: number; polls?: Map<string, { waiting: number; answered: number; ended: number }>; parked: Map<string, number> } = { hold: END_HOLD, pollWait: POLL_WAIT, startBound: startBoundOf(undefined), midCallBound: midCallBoundOf(undefined), parked: new Map() }
   /**
    * One run of a function call at a time, heard by its receiver (ticket 27). A call whose runner ends mid-run runs again
    * elsewhere, and a run again need not answer the same (an LLM's stream does not): each run is numbered, by the call's
@@ -924,11 +938,13 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
               head = now !== undefined ? JSON.parse(now) as CallHead : { count: 0, seen: [] }
               if (head.closed) { state = "closed"; tomb = true; Deferred.doneUnsafe(finished, Effect.void); for (const g of waiting.splice(0)) g(false); wake(); return whenClosed() }
             } else head = made
-            if (state === "absent") state = "open"
+            // (a poll waiting on the call answers now, `open`: its caller learns at once that the call started, so its
+            // mid-call bound holds from here, not its first-call bound)
+            if (state === "absent") { state = "open"; wake() }
             return opening(o)
           })))
         }
-        if (state === "absent") { head = { count: 0, seen: [], owner: o.owner, to: o.to }; save(); state = "open" }
+        if (state === "absent") { head = { count: 0, seen: [], owner: o.owner, to: o.to }; save(); state = "open"; wake() }
         return Rpc.fork(opening(o))
       },
       Send: ({ payload }: { payload: Envelope }) => {
@@ -989,7 +1005,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       // (`lost`: the record was collected (its call fenced while it ran, its process taken as gone: the invocation
       // interrupted too; or an ended call's, `END_HOLD` after the fence), or marked left, while this caller still waits
       // on it: it hears interruption)
-      Poll: ({ payload }: { payload: { from: number } }) => Rpc.fork(Effect.suspend(() => {
+      Poll: ({ payload }: { payload: { from: number; open?: boolean } }) => Rpc.fork(Effect.suspend(() => {
         const watched = testing.polls === undefined ? undefined
           : testing.polls.get(handle) ?? testing.polls.set(handle, { waiting: 0, answered: 0, ended: 0 }).get(handle)!
         if (watched !== undefined) watched.waiting++
@@ -999,7 +1015,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           // (`open`: the record is there, made by its `Open`: the call has started, `startBound`)
           return JSON.stringify(lost ? { elements: [], lost: true } : { elements: elementsFrom(payload.from), end: head.end, ...(state === "open" ? { open: true } : {}) })
         })
-        if (state === "closed" || head.left || head.count > payload.from || head.end !== undefined) return answer
+        if (state === "closed" || head.left || head.count > payload.from || head.end !== undefined || (state === "open" && payload.open === false)) return answer
         const wait = Effect.andThen(Effect.raceFirst(Deferred.await(changed), realSleep(testing.pollWait)), answer)
         if (state !== "absent") return wait
         // (no record: its `Open` still to come, or it was collected and settled)
@@ -1241,6 +1257,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const perGroup = shardConfig?.shardsPerGroup ?? 300
   // (the first-call bound, from this runner's own sharding settings, `startBoundOf`)
   testing.startBound = startBoundOf(shardConfig)
+  // (the mid-call bound, `midCallBoundOf`, unless the runner's options set one)
+  testing.midCallBound = (yield* MidCallBound) ?? midCallBoundOf(shardConfig)
   let held = new Set<string>()
   const takeOver = Effect.suspend(() => {
     const now = new Set<string>()
@@ -1760,16 +1778,32 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   /** What an external call received from the `from`-th element on: asked of its `ShemCall` entity wherever it
    *  is, and asked again if that runner goes away (until this provider stops). A record collected or marked left
    *  while its caller waits (`lost`: its process was taken as gone) ends the call interrupted. */
-  const poll = (handle: string, from: number): Effect.Effect<Polled> => Effect.suspend(() => {
+  // (`bounded`: once the call has started (`started`, asked at each poll, as a poll sent before may go unanswered once
+  // the call has started), the mid-call bound holds, counted from `since`, the send of the first poll of these that
+  // went unanswered; `callee`, for its `Unavailable`)
+  const poll = (handle: string, from: number, bounded?: { readonly callee: Address | undefined; readonly started: () => boolean }, since = Date.now()): Effect.Effect<Polled> => Effect.suspend(() => {
     if (stopped) return Effect.interrupt
-    return callClient(handle).Poll({ from }).pipe(
+    const left = bounded === undefined || !bounded.started() ? Infinity : since + testing.midCallBound - Date.now()
+    if (left <= 0) return Effect.succeed(unreached(handle, from, bounded!.callee, since))
+    const asked = callClient(handle).Poll({ from, ...(bounded === undefined ? {} : { open: bounded.started() }) }).pipe(
       Effect.raceFirst(Effect.andThen(realSleep(POLL_GIVE_UP), Effect.fail("no answer" as const))),
-      Effect.map((json) => {
+      Effect.map((json): Polled => {
         const p = JSON.parse(json) as Polled
         return p.lost ? { elements: [], end: { t: "end", handle, exit: { _tag: "Interrupt" }, toCaller: true } as Extract<Wire, { t: "end" }> } : p
       }),
-      Effect.catchCause(() => stopped ? Effect.interrupt : Effect.andThen(realSleep(200), poll(handle, from))))
+      Effect.catchCause(() => stopped ? Effect.interrupt : Effect.andThen(realSleep(200), poll(handle, from, bounded, since))))
+    // (a poll still out at the bound ends there, not at its own give-up, up to `POLL_GIVE_UP` later)
+    return bounded === undefined || left >= POLL_GIVE_UP ? asked
+      : Effect.raceFirst(asked, Effect.andThen(realSleep(left), Effect.sync(() => unreached(handle, from, bounded.callee, since))))
   })
+  /** A started call whose entity no poll reached within the mid-call bound (`midCallBoundOf`): interruption if its
+   *  caller had elements (`from`), else `Unavailable` (`NotStarted`, `ran: true`). */
+  const unreached = (handle: string, from: number, callee: Address | undefined, since: number): Polled => {
+    const detail = `no runner answered the call for ${Math.round((Date.now() - since) / 1000)} s, its mid-call bound (${Math.round(testing.midCallBound / 100) / 10} s): no runner holds its shard`
+    if (from > 0) return { elements: [], end: { t: "end", handle, exit: { _tag: "Interrupt" }, toCaller: true } as Extract<Wire, { t: "end" }> }
+    const name = callee === undefined ? "" : callee.kind === "actor" ? callee.actor : (callee as { readonly name?: string }).name ?? ""
+    return { elements: [], end: { t: "end", handle, toCaller: true, exit: { _tag: "Unavailable", kind: callee?.kind === "actor" || callee === undefined ? "actor" : "function", name, reason: { _tag: "NotStarted", detail }, ran: true } } as unknown as Extract<Wire, { t: "end" }> }
+  }
   /**
    * A poll of a call from Effect code (`own`), within its first-call bound (`START_LAG_FACTOR`): until some answer shows
    * its record opened, a poll still unanswered at the bound tries to save the call's tombstone where its `Open` makes
@@ -1822,7 +1856,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     }
     // interrupting the caller interrupts the invocation (re-attached by receipt too, decision 249)
     const polled = (from: number) => {
-      const p = Effect.tap(startBound(own, handle, callee, poll(handle, from)), (r) => Effect.sync(() => { if (r.open && own) own.started = true; if (r.end) { ended = true; if (own) tell(own, "ended") } }))
+      // (the mid-call bound once the call has started: a receipt's caller's call, or one whose record opened)
+      const p = Effect.tap(startBound(own, handle, callee, poll(handle, from, { callee, started: () => own === undefined || own.started === true })), (r) => Effect.sync(() => { if (r.open && own) own.started = true; if (r.end) { ended = true; if (own) tell(own, "ended") } }))
       return Effect.onInterrupt(p, () => Effect.sync(goneAway))
     }
     const exitOf = (end: Extract<Wire, { t: "end" }>) => mapExit(end.exit ?? { _tag: "Interrupt" }, m.schemas, decode) as WireExit
@@ -1927,6 +1962,12 @@ export interface RunnerOptions {
    *  redelivery, so a message sent again is still dropped by its id; checked a few times per `retention`, at most once a
    *  minute. */
   readonly retention?: Duration.Input
+  /** How long a started call from Effect code waits to reach its runner again once a poll of it goes unanswered,
+   *  before its caller hears interruption (it had elements) or `Unavailable` (`NotStarted`, `ran: true`): by default
+   *  `midCallBoundOf(sharding)`, derived from how long a shard lawfully waits for a new owner (47 s under
+   *  `shardingDefaults`). A duration greater than zero and at most 15 minutes (`END_KEPT`, how long an end is kept for
+   *  a caller away), as on Cloudflare. */
+  readonly midCallBound?: Duration.Input
 }
 /** Effect Cluster's sharding settings but the runner's addresses, which `runner` gives (refused even
  *  from a variable, decision 277). */
@@ -3297,6 +3338,14 @@ const refuseRunner = (where: string, options: { readonly sqlite?: unknown; reado
   refuseHost(`${where}: runner`, "host", r.host)
   refuseHost(`${where}: runner`, "listenHost", r.listenHost)
 }
+/** `RunnerOptions.midCallBound` (ms), or undefined when unset: a duration greater than zero. */
+const midCallBoundOption = (where: string, bound: unknown): number | undefined => {
+  if (bound == null) return undefined
+  const d = Duration.fromInput(bound as Duration.Input)
+  const ms = Option.isSome(d) ? Duration.toMillis(d.value) : Number.NaN
+  if (!(ms > 0 && ms <= END_KEPT)) throw new Error(`${where}: midCallBound ${shown(bound)} is not a duration greater than zero and at most ${END_KEPT / 60_000} minutes (an end is kept that long for a caller away)`)
+  return ms
+}
 /** How long a processed message is kept by default (`RunnerOptions.retention`). */
 const RETENTION = 60 * 60_000
 /** A retention: a duration of zero or more. */
@@ -3404,6 +3453,7 @@ export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | 
   refuseNonObject("runner", options)
   refuseRunner("runner", (options ?? {}) as never)
   const retention = retentionOf("runner", options.retention)
+  const midCall = midCallBoundOption("runner", options.midCallBound)
   const address = RunnerAddress.make(options.runner.host ?? "localhost", options.runner.port)
   const listen = options.runner.listenHost != null ? Option.some(RunnerAddress.make(options.runner.listenHost, options.runner.port)) : Option.none()
   const shardingConfig = { ...shardingDefaults, ...options.sharding, runnerAddress: Option.some(address), runnerListenAddress: listen }
@@ -3420,7 +3470,8 @@ export const runner = (options: RunnerOptions): Layer.Layer<Sharding.Sharding | 
     Layer.provideMerge(storage),
     Layer.provide(sqliteClient(options.sqlite))
   )
-  return Layer.mergeAll(cluster, sqliteStore(options.sqlite), collector(options.sqlite, retention)) as never
+  // (the mid-call bound, if set, for the provider on this runner: `MidCallBound`)
+  return Layer.mergeAll(cluster, sqliteStore(options.sqlite), collector(options.sqlite, retention), midCall === undefined ? Layer.empty : Layer.succeed(MidCallBound, midCall)) as never
 }
 
 // ---------------------------------------------------------------- host
@@ -3488,7 +3539,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // (a key it does not read is refused, as Cloudflare's `host` does, decisions 285, 286)
   if (options === undefined) throw new Error("host: no options (actors, sqlite and runner are required)")
   refuseNonObject("host", options)
-  refuseUnknownKeys("host", options, ["actors", "functions", "sqlite", "runner", "sharding", "retention", "http"])
+  refuseUnknownKeys("host", options, ["actors", "functions", "sqlite", "runner", "sharding", "retention", "midCallBound", "http"])
   // (each value of the right type, refused naming its option: a port of NaN, -1, 0 or Infinity was taken, and a port or
   // host of another type failed with "Schema validation failed", naming neither, pass 109)
   if (!Array.isArray(options.actors)) throw new Error(`host: actors ${shown(options.actors)} is not a list of implementations`)
@@ -3496,6 +3547,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`host: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
   refuseRunner("host", options)
   retentionOf("host", options.retention)
+  midCallBoundOption("host", options.midCallBound)
   if (options.http !== undefined) {
     if (options.http === null || typeof options.http !== "object" || Array.isArray(options.http)) throw new Error(`host: http ${shown(options.http)} is not an object ({ port, host? })`)
     refuseUnknownKeys("host: http", options.http, ["port", "host"])

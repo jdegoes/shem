@@ -987,7 +987,8 @@ once.
   `Open` makes the record the same way, so whichever is first decides,
   and an `Open` delivered later, once a runner holds the shard, finds the
   tombstone and opens nothing: the call never runs. A record already
-  there means the call started, and the caller waits on.
+  there means the call started, and its mid-call bound holds instead
+  (below).
   `test/start-bound.ts` checks both: FCB1 with a runner that holds no
   shards, then one that holds them all joining (the call never runs, a
   call made then does), and FCB2 the start lag of calls whose runner was
@@ -995,9 +996,29 @@ once.
   idle machine). FCB3 checks that the bound is only for a start: a call
   that has had an element, its runner then killed so that no runner
   holds its shard past the bound, is not ended `NotStarted`; it ends
-  once a runner holds the shard again (interrupted, its run lost).
-  With the bound applied after the start, FCB3 fails: the call ends
-  `NotStarted` at 37 s after its element.
+  once a runner holds the shard again, within its mid-call bound
+  (interrupted, its run lost). With the bound applied after the start,
+  FCB3 fails: the call ends `NotStarted` at 37 s after its element.
+- A call that has started is bounded by its mid-call bound: once a poll
+  of it goes unanswered, its caller waits at most the first-call bound
+  plus the 10 s a poll waits for news, 47 s under `shardingDefaults`
+  (`midCallBoundOf(settings)`), counted from that poll's send. Past it,
+  no runner answering, the caller hears interruption if it has had
+  elements, as a caller whose run was lost after an element does on
+  every provider, or `Unavailable` (`NotStarted`, `ran: true`) if it
+  has had none; the call goes on where it runs. `host`'s or `runner`'s
+  `midCallBound` sets another for that runner's callers, a duration
+  greater than zero and at most 15 minutes, the same as Cloudflare's.
+  `test/mid-call-bound.ts` checks both ends (MCB1 with elements at the
+  default bound, MCB2 with none at a bound of 6 s set on the runner,
+  ending before the first-call bound would have) and the refusal of a
+  bad bound (MCB3). A caller learns at once that its call started: a
+  poll from a caller that has not heard it (`Poll`'s `open: false`) is
+  answered as soon as the call's `Open` makes its record. Runners of
+  the previous release ignore the flag, and their polls carry none, so
+  the protocol version is unchanged. With the bound removed MCB1 and MCB2
+  wait for ever, and with the elements rule removed MCB1 hears
+  `NotStarted`.
 - A method that receives, over HTTP, streams its request's body while
   the answer streams back: a client needs a `fetch` that sends a body as
   it is made (Node's does; a browser's does not over HTTP/1.1).

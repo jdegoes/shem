@@ -384,9 +384,24 @@ says which.
   ```
 
   The bound is only for a start. A call that has had an element and
-  then loses its runner, no runner holding its shard past the bound,
-  waits on, and ends once a runner takes the shard (interrupted, its
-  run lost), never `NotStarted` (`test/start-bound.ts`, FCB3).
+  then loses its runner is not ended `NotStarted` by it
+  (`test/start-bound.ts`, FCB3).
+
+- A call that has started waits at most its mid-call bound to reach its
+  runner again once a poll of it goes unanswered: 47 s under
+  `shardingDefaults` (`ShemCluster.midCallBoundOf(settings)`), the
+  first-call bound plus the 10 s a poll waits for news, counted from
+  that poll's send. Past it, with no runner holding the call's shard,
+  its caller hears interruption if it had elements, or `Unavailable`
+  (`NotStarted`, `ran: true`) if it had none; the call goes on where it
+  runs. Set another per runner, at most 15 minutes
+  (`test/mid-call-bound.ts`):
+
+  ```ts
+  ShemCluster.host({
+    actors, sqlite, runner: { port: 4000 }, midCallBound: "2 minutes"
+  })
+  ```
 
 - A function call cut off by its runner's end runs again from the start,
   with the same idempotency key (at least once). A function that

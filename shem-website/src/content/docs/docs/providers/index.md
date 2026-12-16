@@ -169,14 +169,16 @@ what you get.
   A `/fn/` request waits at most 30 seconds for a build still under way,
   then is answered 503 with `Retry-After`, which `Http.provider` reports
   as a defect. Actor routes do not wait for it.
-- A Cloudflare caller reconnects to its object when the object is
-  evicted mid-call. One that cannot reach it for 40 tries or 10 minutes
-  (about 3 to 10 minutes) hears `Unavailable` (`NotStarted`, `ran:
-  true`), or interruption if it has had elements of the call (as a
-  caller whose run was lost after an element does everywhere), where on
-  memory, SQLite and Cluster the call would have gone
-  on; the call itself is not stopped: it goes on to its end, as it
-  would there. A caller whose callee never starts hears `Unavailable`
+- A caller whose call has started and then cannot reach the call's
+  host waits at most its provider's mid-call bound: Cluster 47 s under
+  `shardingDefaults`, Cloudflare 60 s, each settable per runner or
+  Worker ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)).
+  Past it the caller hears interruption if it has had elements of the
+  call (as a caller whose run was lost after an element does
+  everywhere), or `Unavailable` (`NotStarted`, `ran: true`) if it has
+  had none; the call itself is not stopped: it goes on to its end. The
+  case cannot arise on memory, SQLite or Golem. A caller whose callee
+  never starts hears `Unavailable`
   (`NotStarted`) at its provider's first-call bound on every provider
   ([Deploys](/docs/guides/deploys/#when-the-callee-never-starts)): not
   run on Cluster, where the call is fenced, and run (perhaps) on

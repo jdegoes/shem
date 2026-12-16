@@ -141,7 +141,10 @@
 1	RA-CF5 test/properties-refusals.mjs's counterexample
 1	RB-CF1 a caller reconnecting more than a minute after its call ended hears the call's real end, kept in storage
 1	RB-CF2 an object evicted again between the call's end and the caller's reconnect
-1	RB-CF3 a caller that cannot reach its object for 40 tries (about three minutes) hears Unavailable, NotStarted, ran, and waits no longer; its lease then lapses, and the call is fenced
+1	MCB-CF1 a caller that has had elements, its object then lost and never reached again, hears interruption at the mid-call bound, not before
+1	MCB-CF2 a caller that has had no element, its object then lost and never reached again, hears Unavailable, NotStarted, ran, at the mid-call bound, not before
+1	MCB-CF3 a midCallBound that is not a duration greater than zero and at most 15 minutes is refused by host, naming it
+1	RB-CF3 a caller that cannot reach its object for its mid-call bound, set on host to 100 s, hears Unavailable, NotStarted, ran, and waits no longer; its lease then lapses, and the call is fenced
 1	RS-CF1 the audit's probe
 1	RS-CF2 evicted before its first element, reconnecting while the call runs again
 1	RS-CF3 a caller that took its end leaves nothing kept for it in its function object
@@ -155,7 +158,7 @@
 1	SB-CF4 a caller cut off for good while the call, run again, streams more than the run may hold
 1	SB-CF5 an element longer than 8,000,000 characters, to a caller cut off
 1	SB-CF6 a run waiting for room for a long element after two short ones, fewer than its connected caller acknowledges at a time
-1	SB-CF7 a caller that has had elements of the call, then cannot reach its object again past its reconnect window, hears interruption, as a caller whose run was lost after it had an element does on every provider, not Unavailable NotStarted
+1	SB-CF7 a caller that has had elements of the call, then cannot reach its object again past its mid-call bound, hears interruption, as a caller whose run was lost after it had an element does on every provider, not Unavailable NotStarted
 2	SQLite-backed limits
 1	SR-CF1 a run full of elements its attached caller has had, every acknowledgement refused for 3 s
 1	SR-CF2 a run full of elements its caller has had, its acknowledgements refused, and the caller's answer cut off

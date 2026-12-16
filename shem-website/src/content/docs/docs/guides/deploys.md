@@ -153,11 +153,33 @@ Past it the call ends `Unavailable` with `NotStarted`:
   `ran: true`.
 
 `NotStarted` means the caller had no element and no end of the call. A
-caller that has had elements is past its start: if it then cannot reach
-its callee's host, Cloudflare ends it with interruption once its
-reconnect window passes, as a caller whose run was lost after an
-element hears everywhere, and Effect Cluster has it wait on. The case
-cannot arise on memory, SQLite or Golem.
+call that has started has a mid-call bound instead: how long its caller
+waits to reach the call's host again once it is lost, derived from how
+long the host lawfully takes to come back. Past it, a caller that has
+had elements hears interruption, as a caller whose run was lost after an
+element hears everywhere, and one that has had none hears `Unavailable`
+(`NotStarted`, `ran: true`). The call goes on where it runs, as one
+whose caller went away. The case cannot arise on memory, SQLite or
+Golem.
+
+- **Effect Cluster** counts from the send of the first poll that goes
+  unanswered: the first-call bound plus the 10 s a poll waits for news,
+  47 s under `shardingDefaults` (`ShemCluster.midCallBoundOf`).
+- **Cloudflare** counts the time the call's object is away: 60 s
+  (`MID_CALL_BOUND`), the first-call bound, as a lost object starts
+  again at the next request.
+
+Set another on a runner or a Worker, at most 15 minutes (how long an end
+is kept for a caller away):
+
+```ts
+// Effect Cluster: the callers on this runner
+ShemCluster.host({
+  actors, sqlite, runner: { port: 4000 }, midCallBound: "2 minutes"
+})
+// Cloudflare: the callers in this Worker
+host({ actors, midCallBound: "2 minutes" })
+```
 
 `ran` decides the retry, as for every `Unavailable`:
 

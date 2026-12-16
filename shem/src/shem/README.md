@@ -881,13 +881,33 @@ reconnects after the object was lost, at 60 s: twice the 30 s an object
 may hold off its requests while it starts. The Worker cannot tell
 whether the object opened the call, so there it is `ran: true`.
 `NotStarted` means literally that: the caller had no element and no end
-of the call. A caller that has had elements and then cannot reach its
-callee's host is past its start: on Cloudflare, once its reconnect
-window passes, it hears interruption, as a caller whose run was lost
-after an element does on every provider, and on Effect Cluster it waits
-on, its first-call bound behind it. The case cannot arise on memory,
-SQLite or Golem, where a call's host is the caller's own process or
-Golem's durable agent.
+of the call. A call that has started is bounded too, by its provider's
+mid-call bound: how long its caller waits to reach the call's host
+again once it is lost (a Cluster runner gone with no runner holding its
+shard, a Cloudflare Durable Object evicted and not reached again),
+derived as the first-call bound is from how long the host lawfully
+takes to come back. Past it, a caller that has had elements hears
+interruption, as a caller whose run was lost after an element does on
+every provider, and one that has had none hears `Unavailable`
+(`NotStarted`, `ran: true`: the call had started). The call itself
+goes on where it runs, as one whose caller went away. Effect Cluster's
+is 47 s under `shardingDefaults` (`ShemCluster.midCallBoundOf`: the
+first-call bound plus the 10 s a poll waits for news); Cloudflare's is
+60 s (`MID_CALL_BOUND`), counting only the time the object is away.
+Each runner or Worker can set its own, at most 15 minutes, the time an
+end is kept for a caller away:
+
+```ts
+// Effect Cluster (code/shem-cluster): this runner's callers
+ShemCluster.host({
+  actors, sqlite, runner: { port: 4000 }, midCallBound: "2 minutes"
+})
+// Cloudflare (code/shem-cloudflare): this Worker's callers
+host({ actors, midCallBound: "2 minutes" })
+```
+
+The case cannot arise on memory, SQLite or Golem, where a call's host is
+the caller's own process or Golem's durable agent.
 
 Each provider moves to the new code its own way. Memory and SQLite: the
 process restarts. Effect Cluster: runners are replaced one at a time, and

@@ -15,8 +15,8 @@
  *   shard, and this process's runner none; a call of `t27fwd.relay` (an actor streaming a function's elements, 3 s
  *   apart) hears an element, then the child is killed (SIGKILL), so no runner holds the call's shard. The call had
  *   started, so its first-call bound does not end it: past the bound it is still waiting. Then a runner that holds
- *   every shard joins, and the call ends, never `Unavailable` (`NotStarted`). (A caller that waits for ever when no
- *   runner ever comes back is a bound still to come, as Cloudflare's reconnect window is.)
+ *   every shard joins, before the call's mid-call bound (`midCallBoundOf`, `mid-call-bound.ts`), and the call ends,
+ *   never `Unavailable` (`NotStarted`): looked at halfway between the two bounds, it is still waiting.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -128,7 +128,8 @@ const body = Effect.gen(function* () {
     proc.kill("SIGKILL")
     const killed = Date.now()
     // (past the bound from the call's start, and from the kill: no runner holds the shard, and the call waits)
-    yield* Effect.sleep(Math.max(0, began + bound + 10_000 - Date.now()))
+    // (halfway from the first-call bound to the mid-call bound, which counts from a poll sent after the element)
+    yield* Effect.sleep(Math.max(0, began + (bound + ShemCluster.midCallBoundOf(undefined)) / 2 - Date.now()))
     assert.equal(end, undefined, `the call ended ${end} ${endedAt - began} ms after it began, after ${elements.length} element(s), with no runner holding its shard`)
     const joined = Date.now()
     yield* Layer.buildWithScope(ShemCluster.host({ actors: [fwd], functions: stream, sqlite: file, runner: { port: base + 5 } }) as never, own)

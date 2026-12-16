@@ -352,14 +352,21 @@ without an expiry mark are collected too: an object's first request
 after it loads sets its alarm where such ends are left (or a deletion
 is left to do), and the alarm scans them, 128 at a time, deleting each
 past its hold and marking each still held, then marks the scan done
-(`cendScanned`, `test/ends-scan.mjs`). A caller stops reconnecting after
-40 tries or 10 minutes, whichever comes first, so no reconnect outlives
-the end it reads, even across further evictions. A caller that cannot
-reach its object in that time hears `Unavailable` (`NotStarted`,
-`ran: true`; 500 with its body over HTTP), as a caller whose callee
-never starts does on every provider, or, if it has had elements of the
-call, interruption, as a caller whose run was lost after it had an
-element does on every provider (`test/stream-bounds.mjs`'s SB-CF7); it
+(`cendScanned`, `test/ends-scan.mjs`). A caller stops reconnecting at
+its mid-call bound: 60 s of time away from its object
+(`MID_CALL_BOUND`, the first-call bound, as a lost object starts again
+at the next request), counted from the loss and started over by each
+element; an answered reconnect that then fails counts its time too.
+`host({ midCallBound })` sets another, a duration greater than zero and
+at most 15 minutes, so no reconnect outlives the end it reads, even
+across further evictions. Each reconnect waits at most what is left of
+the bound. A caller that cannot reach its object in that time hears
+`Unavailable` (`NotStarted`, `ran: true`; 500 with its body over HTTP),
+as a caller whose callee never starts does on every provider, or, if it
+has had elements of the call, interruption, as a caller whose run was
+lost after it had an element does on every provider, the same as on
+Effect Cluster past its own mid-call bound (`test/mid-call-bound.mjs`,
+`test/stream-bounds.mjs`'s SB-CF7); it
 then has no call open, its
 lease lapses, and the call is fenced 10 s on
 (`test/ticket23-functions.mjs`'s CF5 and CF6,

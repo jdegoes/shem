@@ -42,7 +42,7 @@
  *   still to go keeps an alarm, which sends them if it is evicted first
  *   (ticket 8).
  */
-import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
+import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
 import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unavailableFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
@@ -301,13 +301,25 @@ const reconnects = (id: string): boolean => id.startsWith("ext-") || id.startsWi
  */
 const START_LAG_FACTOR = 2
 export const START_BOUND = START_LAG_FACTOR * 30_000
-/** How long a caller reconnecting after its object was lost keeps trying: `RECONNECT_TRIES` tries, backing off from
- *  50 ms to 5 s (about 3 min), and in any case no longer than `RECONNECT_FOR`, each try waiting at most `START_BOUND`
- *  for its answer. Then it hears `Unavailable` (`NotStarted`, `ran: true`), as a caller whose callee never starts does
- *  on every provider (it heard interruption); one that has had elements of the call hears interruption, as a caller
- *  whose run was lost after it had an element does on every provider. */
-const RECONNECT_TRIES = 40
-const RECONNECT_FOR = 10 * 60_000
+/**
+ * The mid-call bound: how long a caller whose object was lost mid-call keeps reconnecting (backing off from 50 ms to
+ * 5 s), counted from the loss, until a reconnect is answered. Then it hears interruption if it had elements of the
+ * call (as a caller whose run was lost after it had an element does on every provider), or `Unavailable`
+ * (`NotStarted`, `ran: true`) if it had none; the call goes on where it runs, as one whose caller went away. A lost
+ * object starts again at the next request, holding it off for at most 30 s, so it answers within the first-call bound
+ * (`START_BOUND`) unless it was lost for good: 60 s, as on Cluster (`midCallBoundOf` there, 47 s under its defaults).
+ * Set `host`'s `midCallBound` for another. (A caller kept trying for 40 tries or 10 minutes, about 3 min at least.)
+ */
+export const MID_CALL_BOUND = START_BOUND
+/** `host`'s `midCallBound` (ms): `MID_CALL_BOUND` when unset, else a duration greater than zero and at most
+ *  `END_KEPT` (15 minutes), so no reconnect outlives the kept end it reads. */
+const midCallBoundOption = (bound: unknown): number => {
+  if (bound == null) return MID_CALL_BOUND
+  const d = Duration.fromInput(bound as Duration.Input)
+  const ms = Option.isSome(d) ? Duration.toMillis(d.value) : Number.NaN
+  if (!(ms > 0 && ms <= END_KEPT)) throw new Error(`host: midCallBound ${shown(bound)} is not a duration greater than zero and at most ${END_KEPT / 60_000} minutes (an end is kept that long for a caller away)`)
+  return ms
+}
 /** How long a kept end (`endKey`) stays: `END_KEPT`, as a fenced call's end is kept on every provider with leases
  *  (`shem/internal/bounds.ts`), for a caller that was only stalled and resumes. */
 const END_HOLD = END_KEPT
@@ -468,14 +480,16 @@ const lostOrNot = (e: unknown): unknown => {
 
 export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
   // `functions`: every function the actors call (`Fn.implement` Layers, needing nothing more)
-  options: HostOptions<As, never, unknown>,
+  options: HostOptions<As, never, unknown> & { readonly midCallBound?: Duration.Input },
   // every actor type lives in this Worker's one namespace: the actor types they create or call must be hosted here
   ..._check: HostedTogether<ActorsRequired<As> | ActorTypesCalled<As> | DeclaredRequirements<As> | Relabelled<As>>) => {   // (and a loop harness's tool checks)
   // (a key it does not read is refused: a misspelled `functions` left every function unimplemented, adversarial pass 102)
   // (and each value of the right type, refused naming its option: a functions value that is no Layer was taken, and
   // actors that are no list or options that are no object died with a TypeError naming none, pass 109)
   if (options === null || typeof options !== "object" || Array.isArray(options)) throw new Error(`host: the options ${shown(options)} are not an object ({ actors, functions? })`)
-  refuseUnknownKeys("host", options, ["actors", "functions"])
+  refuseUnknownKeys("host", options, ["actors", "functions", "midCallBound"])
+  /** The mid-call bound of this Worker's callers (`MID_CALL_BOUND`). */
+  const midCallBound = midCallBoundOption(options.midCallBound)
   if (!Array.isArray(options.actors)) throw new Error(`host: actors ${shown(options.actors)} is not a list of implementations`)
   for (const a of options.actors as ReadonlyArray<unknown>) if (!isImplementation(a as never)) throw new Error(`host: actors holds ${(a as { definition?: { name?: string }; name?: string } | null)?.definition?.name ?? (a as { name?: string } | null)?.name ?? shown(a)}, which is not an implementation Actor.implement made of the definition it names`)
   if (options.functions != null && !Layer.isLayer(options.functions)) throw new Error(`host: functions ${shown(options.functions)} is not a Layer (Fn.implement's, merged)`)
@@ -2739,9 +2753,14 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
               setTimeout(acknowledge, ackDelay)
             })
           }
-          /** How many times in a row its object was lost and it reconnected, and since when. */
+          /** How many times in a row its object was lost and it reconnected; since when it has not reached its object
+           *  (the loss, until a reconnect is answered; 0 while it has reached it); and how long it was away before that,
+           *  since its last element (a reconnect answered and cut off at once, again and again, is away all along). */
           let tries = 0
           let since = 0
+          let awayBefore = 0
+          /** How long it has been away from its object since its last element, of its mid-call bound. */
+          const away = (): number => awayBefore + (since === 0 ? 0 : Date.now() - since)
           const fn = name.startsWith("the function object of ")
           /** The object did not answer a request within the bound, or could not be reached again in the reconnects'
            *  time: the request is aborted (which the object takes for the call's interruption, if it ever reads it), and
@@ -2751,42 +2770,48 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             controller.abort()
             end(unavailableExit(fn ? "function" : "actor", fn ? method : name.slice(0, name.indexOf("/")), { _tag: "NotStarted", detail }, true))
           }
+          /** Its object lost mid-call and not reached again within the mid-call bound (`MID_CALL_BOUND`): its caller hears
+           *  `Unavailable`, and the call goes on where it runs, as one whose caller went away without interrupting it.
+           *  A caller that has had elements of the call hears interruption instead, as one whose run was lost after it
+           *  had an element does on every provider: the call had started, and its caller cannot be given that run's end
+           *  (stream-bounds.mjs SB-CF7). */
+          const unreached = (): void => {
+            const detail = `its Durable Object, lost mid-call, could not be reached again in ${Math.round(away() / 1000)} s (${tries} tries), its mid-call bound (${Math.round(midCallBound / 100) / 10} s)`
+            if (delivered === 0) return notStarted(detail)
+            console.error(`${name}, for ${method}: ${detail}, after ${delivered} element(s); its caller hears interruption`)
+            controller.abort()
+            end(INTERRUPT)
+          }
           const unanswered = () => notStarted(`its Durable Object did not answer within ${START_BOUND / 1000} s, its first-call bound${tries > 0 ? `, after it was lost and ${tries} reconnect(s)` : ""}`)
           // (lost before its end, not interrupted by its caller: reconnected to it, as a receipt is re-attached, so its
           // caller hears its real end; within a function call, the call runs again instead)
           const cut = async (): Promise<void> => {
             if (lost && !controller.signal.aborted && !ended) { ended = true; release(); lost(); return }
             if (ops.reopen === undefined || controller.signal.aborted || ended) return end(INTERRUPT)
-            if (tries === 0) since = Date.now()
-            // (backing off while the object is still away; past RECONNECT_TRIES tries or RECONNECT_FOR, it cannot be
-            // reached: its caller hears Unavailable, and the call goes on where it runs, as one whose caller went away
-            // without interrupting it. A caller that has had elements of the call hears interruption instead, as one
-            // whose run was lost after it had an element does on every provider: the call had started, and its caller
-            // cannot be given that run's end, stream-bounds.mjs SB-CF7)
-            if (tries >= RECONNECT_TRIES || Date.now() - since >= RECONNECT_FOR) {
-              const detail = `its Durable Object, lost mid-call, could not be reached again in ${tries} tries over ${Math.round((Date.now() - since) / 1000)} s`
-              if (delivered === 0) return notStarted(detail)
-              console.error(`${name}, for ${method}: ${detail}, after ${delivered} element(s); its caller hears interruption`)
-              controller.abort()
-              return end(INTERRUPT)
-            }
-            await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries++, 7))))
+            if (since === 0) since = Date.now()
+            // (backing off while the object is still away; past the mid-call bound, it cannot be reached: `unreached`)
+            if (away() >= midCallBound) return unreached()
+            await new Promise((r) => setTimeout(r, Math.min(5000, 50 * 2 ** Math.min(tries++, 7), Math.max(0, midCallBound - away()))))
             if (controller.signal.aborted || ended) return end(INTERRUPT)
+            if (away() >= midCallBound) return unreached()
             const again = ops.reopen(controller.signal)
             opened = again.catch(() => undefined)
             return read(again)
           }
           const read = async (answer: Promise<Response>): Promise<void> => {
             let r: Response
-            // (its answer awaited until the first-call bound: `undefined` past it)
+            // (its answer awaited until the first-call bound, or, reconnecting, until the mid-call bound: `undefined` past it)
             let timer: ReturnType<typeof setTimeout> | undefined
-            const late = new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), START_BOUND) })
+            const late = new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), since === 0 ? START_BOUND : Math.max(0, midCallBound - away())) })
             try {
               const a = await Promise.race([answer, late])
-              if (a === undefined) return ended || controller.signal.aborted ? undefined : unanswered()
+              if (a === undefined) return ended || controller.signal.aborted ? undefined : since === 0 ? unanswered() : unreached()
               r = a
             } catch (e) { return lostOrNot(e) instanceof LostObject ? cut() : end(INTERRUPT) } finally { if (timer !== undefined) clearTimeout(timer) }
             if (r.status !== 200 || !r.body) { console.error(`${name} answered ${r.status} to ${method}: ${await r.text()}`); return end(INTERRUPT) }
+            // (its object reached again: the time away so far is kept, until an element, so a reconnect answered and cut
+            // off at once does not start the bound over)
+            if (since !== 0) { awayBefore += Date.now() - since; since = 0 }
             // (a call run again from its start: the elements its caller has already had are skipped)
             let skip = tries > 0 && ops.replays === true ? delivered : 0
             const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -2824,7 +2849,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
                   try { v = fromJson(m.schemas.emits, o.element) } catch (e) { console.error(`an element of ${method} does not decode: ${String(e)}`); return end(INTERRUPT) }
                   if (!ended) {
                     // (acknowledged once its caller reads it, `onRead`: numbered ones only)
-                    delivered++; tries = 0
+                    delivered++; tries = 0; awayBefore = 0
                     if (typeof o.n === "number") lengths.push(l.length); else taken = delivered
                     events.element(v)
                   }

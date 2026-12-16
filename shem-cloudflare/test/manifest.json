@@ -60,6 +60,7 @@
     "evicted-mid-call.mjs": {"oks": 5, "wall": 12.6, "cpu": 1.7, "kind": "timer", "deadline": 204},
     "start-bound.mjs": {"oks": 2, "wall": 90, "cpu": 3, "kind": "timer", "deadline": 204},
     "reconnect-bounds.mjs": {"oks": 3, "wall": 265.4, "cpu": 2.1, "kind": "timer", "deadline": 1020},
+    "mid-call-bound.mjs": {"oks": 3, "wall": 65, "cpu": 2, "kind": "timer", "deadline": 340},
     "reconnect-streams.mjs": {"oks": 3, "wall": 20.6, "cpu": 1.6, "kind": "timer", "deadline": 204},
     "trigger-at-first.mjs": {"oks": 5, "wall": 4.8, "cpu": 5.1, "kind": "cpu", "deadline": 204},
     "abort-during-begin.mjs": {"oks": 5, "wall": 16.4, "cpu": 1.6, "kind": "timer", "deadline": 204},

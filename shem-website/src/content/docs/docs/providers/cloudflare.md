@@ -242,17 +242,26 @@ request per object, sent again while the storage refuses them, and its
 `fetch` keeps the request alive (`ctx.waitUntil`) until they are
 answered, so pass `ctx` on if you wrap it. Ends an earlier deploy kept
 without an expiry mark are collected once, by a scan from the object's
-alarm. A caller that cannot reach its object for 40
-tries or 10 minutes (about three minutes at least) hears `Unavailable`
+alarm. A caller that cannot reach its object for its mid-call bound,
+60 s of time away (`MID_CALL_BOUND`), hears `Unavailable`
 (`NotStarted`, `ran: true`), or interruption if it has had elements of
-the call; the call, which it cannot reach to stop,
-goes on to its end, as on memory, SQLite and Cluster. Each request a
-caller makes to open its call, or to reconnect, waits at most the
+the call; the call, which it cannot reach to stop, goes on to its end,
+as on Cluster past its own mid-call bound. Set another on `host`, at
+most 15 minutes, the time an end is kept for a caller away
+(`test/mid-call-bound.mjs`):
+
+```ts
+const hosted = host({ actors: [counter], midCallBound: "2 minutes" })
+```
+
+Each request a caller makes to open its call waits at most the
 first-call bound (`START_BOUND`, 60 s) for the object's answer: twice
 the 30 s an object may hold off its requests while it starts, after
-which Cloudflare resets it. workerd itself ends no request to an object
-that awaits without end, so without the bound such a caller would wait
-for ever. Past it the request is aborted and the caller hears
+which Cloudflare resets it. A reconnect waits at most what is left of
+the mid-call bound. workerd itself ends no request to an object that
+awaits without end, so without the bound such a caller would wait for
+ever. Past the first-call bound the request is aborted and the caller
+hears
 `Unavailable` (`NotStarted`, `ran: true`: the Worker cannot tell
 whether the object opened the call); the Worker's own `POST /call`
 answers it 500 with the same body as `Http.handler`.
