@@ -13,7 +13,10 @@
  * A real cluster: two runner processes (`ticket27-runner.ts`) and one in this process, on one SQLite file in a
  * temporary directory. Many calls start at once from this process; once each has an element, the child runner running
  * the most of them is killed (SIGKILL); every call is then awaited. The function's elements name their run
- * (`<runner>:<run>:<i>`), so an answer holding two runs shows. A call heard through the actor forwarding the function's
+ * (`<runner>:<run>:<i>`), so an answer holding two runs shows. Every runner accounts each write naming an element as it
+ * is answered (`ticket27-answers.ts`); once the runner killed is dead, each write it promised durable must be in the
+ * file, and a call that heard a gap names its missing element's writes, how each ran, its answer and what the file held
+ * at the kill. A call heard through the actor forwarding the function's
  * stream is judged by the contract (`forwarded-safety.ts`): its elements may reach the actor in any order, and one
  * arriving after its end is dropped. Prints `ok - <name>` or `not ok - <name>`; any failure
  * exits non-zero.
@@ -33,6 +36,7 @@ import { DEADLINE, diagnose, type Heard, watch } from "./ticket27-diagnose.js"
 import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
+import { atKill, type AtKill, logAnswers } from "./ticket27-answers.js"
 import { forwardedSafety } from "./forwarded-safety.js"
 import { endOf, K_ALL, K_CALL, K_FIRST, K_SHARE, probe, report, runsSafety, unanswered, until, within } from "./gates.js"
 
@@ -41,13 +45,17 @@ const dir = tempDir(join(tmpdir(), "shem-cluster-ticket27-"))
 const sqlite = join(dir, "t27.db")
 const gauge = probe(sqlite)
 const heard: Array<Heard> = []
+// (this process's runner, r0, accounts its answers too; the account read once the runner killed is dead)
+logAnswers(sqlite, "r0")
+let account: AtKill | undefined
+let killedAt = 0
 const base = await portBlock(20)
 const children: Array<{ name: string; proc: ChildProcess; log: string }> = []
 process.on("exit", () => { for (const c of children) if (c.proc.exitCode === null && c.proc.signalCode === null) c.proc.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }) })
 const here = dirname(fileURLToPath(import.meta.url))
 for (const [i, name] of ["r1", "r2"].entries()) {
   const log = join(dir, `${name}.log`)
-  const proc = spawn(process.execPath, [join(here, "ticket27-runner.js"), sqlite, String(base + 1 + i)], { env: { ...process.env, T27_NAME: name }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")] })
+  const proc = spawn(process.execPath, [join(here, "ticket27-runner.js"), sqlite, String(base + 1 + i)], { env: { ...process.env, T27_NAME: name, T27_ANSWERS: "1" }, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")] })
   children.push({ name, proc, log })
 }
 
@@ -81,7 +89,12 @@ const body = Effect.gen(function* () {
   const victim = running("r1") >= running("r2") ? children[0]! : children[1]!
   const cut = heard.filter((h) => h.elements[0]?.startsWith(`${victim.name}:`)).map((h) => h.what)
   assert.ok(cut.length > 0, `the control: no call ran on a child runner (${heard.map((h) => h.elements[0]).join(", ")})`)
+  killedAt = Date.now()
   victim.proc.kill("SIGKILL")
+  const dead = victim.proc
+  yield* Effect.promise(() => new Promise<void>((r) => { if (dead.exitCode !== null || dead.signalCode !== null) r(); else dead.once("exit", () => r()) }))
+  account = atKill(sqlite, victim.name, killedAt)
+  console.log(`# ${account.summary}`)
   for (const f of fibers) yield* Fiber.await(f)
   yield* Scope.close(scope, Exit.void)
   console.log(`# killed ${victim.name} with ${cut.length} call(s) running there: ${cut.join(", ")}`)
@@ -102,7 +115,23 @@ const name = "ticket 27: a streaming call whose runner dies mid-stream is heard 
 // (Effect code's own calls of the function: one run's elements, each once, in order; the actor's forwarded calls by the
 // contract, which keeps no order between a stream's elements and drops one arriving after its end: `forwardedSafety`)
 const forwarded = (h: Heard) => h.what.startsWith("Fwd ")
-if (report(name, [...runsSafety(heard.filter((h) => !forwarded(h)), COUNT), ...forwardedSafety(sqlite, heard.filter(forwarded), COUNT)], exit, gauge)) failed = true
+const unsafe = [...runsSafety(heard.filter((h) => !forwarded(h)), COUNT), ...forwardedSafety(sqlite, heard.filter(forwarded), COUNT), ...(account?.lost ?? [])]
+if (unsafe.length > 0 && account !== undefined) {
+  // (each call that heard a gap: its run's elements it missed, and every write naming each, with its answer)
+  for (const h of heard) {
+    const first = h.elements[0]
+    if (first === undefined) continue
+    const run = first.split(":").slice(0, 2).join(":")
+    const got = new Set(h.elements)
+    const top = h.end?.startsWith("result ") ? COUNT : Math.max(...h.elements.map((e) => Number(e.split(":")[2])))
+    for (let i = 1; i <= top; i++) {
+      if (got.has(`${run}:${i}`)) continue
+      console.log(`# ${h.what} missed ${run}:${i}; its writes:`)
+      for (const l of account.naming(`${run}:${i}`)) console.log(`#   ${l}`)
+    }
+  }
+}
+if (report(name, unsafe, exit, gauge)) failed = true
 if (failed) {
   for (const c of children) { try { console.log(`# ${c.name}'s log:\n${readFileSync(c.log, "utf8").split("\n").slice(-15).join("\n")}`) } catch { /* none */ } }
 }

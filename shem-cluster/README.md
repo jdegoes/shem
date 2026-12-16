@@ -160,6 +160,31 @@ delivers it to the runner that holds the actor's shard.
   for the lock: a sweep begins with no busy timeout, and one that meets
   another process's lock is left to the next sweep (with the busy
   timeout, a sweep stopped the whole runner for up to 5 s).
+  The SQL client's writes waiting for the process's connection are
+  made the same way. A write transaction that has taken the file's
+  write lock (its `BEGIN IMMEDIATE`) opens a group, and each write
+  handed the connection after it while the group is open runs in a
+  savepoint of its own inside the one `BEGIN IMMEDIATE ... COMMIT`, on
+  the same connection, in the order asked: it sees what each earlier
+  one wrote. A member that fails rolls back its own savepoint, alone.
+  Every member is answered once the group commits (with the commit's
+  failure, if that fails), a refusal too: a member can be refused for
+  an earlier member's row (a constraint, as Effect Cluster's message
+  saves meet one for a message saved before), and answered at once, the
+  refusal stood though that row was lost with a group a runner died in
+  before its commit. A statement waiting between its tries for another
+  process's lock that is handed the connection joins the group at its
+  next try. A group
+  ends after 32 members, after 100 ms, or when the next work waiting is
+  not a write: a plain read never runs inside it. A `Store` write made
+  in a member that rolls back is made again. Effect's own
+  `withTransaction` makes a nested transaction a savepoint only within
+  one fiber's transaction (`makeWithTransaction`), and each fiber's
+  transaction takes the connection alone (`transactionAcquirer`, a
+  semaphore, in `effect/sql/SqlClient`). So eight transactions queued
+  behind another process's lock took eight commits, each its own turn
+  of the lock: under load a runner's connection made one write in about
+  2 s, half of them its lease's.
   Effect Cluster's read of a runner's unprocessed messages is one write
   transaction, its `SELECT` and the `UPDATE` claiming what it found
   together, even when it finds nothing; each runner's read loop makes
@@ -189,7 +214,18 @@ delivers it to the runner that holds the actor's shard.
   wait out the busy timeout while another process holds the file's
   write lock, as another runner does while switching a new file. So the
   switch is made again, for up to 5 s, rather than failing "database is
-  locked" (runners started at once on a new file).
+  locked" (runners started at once on a new file). Every connection
+  then sets `synchronous = FULL` (decision 464), so a commit is synced (fsync)
+  before it is answered. FULL is SQLite's default; it is set
+  explicitly so that no build default or preload changes it.
+  `test/synchronous.ts` checks that each connection reports it: the SQL
+  client's, the `Store`'s, the collector's and a host's (SY1 to SY4;
+  each fails when the provider sets `NORMAL`). SY5 checks a host's again
+  with SQLite's default for a new connection made `NORMAL`, as a preload
+  could make it, so it fails when the provider leaves the pragma out.
+  `node:sqlite` has no option or environment variable for that default,
+  and SQLite's is compile-time, so the test swaps in a `DatabaseSync`
+  whose connections start at `NORMAL`.
   `shardingDefaults`
   makes the cluster notice a runner gone in about fifteen seconds (its
   shard locks expire after 15 s, refreshed each second). Pass `sharding`
@@ -422,6 +458,19 @@ three-runner checks that has not ended within its deadline prints its
 state (`test/ticket27-diagnose.ts`: its messages and replies, run
 marks, the shard's holder, the runners' logs).
 
+In ticket 27's check every runner also logs each write naming a
+run's element as it is answered (`test/ticket27-answers.ts`, from the
+provider's test hooks `answered` and `stored`). That covers the SQL
+client's statements, with how each ran (alone, in a transaction, as a
+group commit's member) and its transaction's end, and the forwarders'
+snapshot writes. Once the killed runner is dead, every snapshot write
+it promised durable must be in the file: its last promised value, or
+one written after it. A call that heard a gap lists, for each element
+it missed, every write naming it, with its path, its answer, its time
+from the kill and whether its row is in the file. Mutants show both:
+a snapshot answered before it is made fails the first check, and a
+message answered but never saved is named in the gap's list.
+
 Those checks (ticket 27, its end, 28, 30, 31 and audit 4's end kill)
 print two results each. Safety, over everything heard, is checked
 whatever the run did, even when a gate is missed or the run is cut
@@ -447,7 +496,51 @@ after their run's end.
 Liveness (a first element, every call's end, the shards shared, runs
 settled) is gated by bounds derived from the
 run's own storage (`test/gates.ts`). A child process samples the
-test's file at random times 100 to 300 ms apart, on a clock of its own.
+test's file once in each 200 ms slot of the run, at a time uniform
+over the slot (stratified sampling), on a clock of its own. So the
+fraction of samples finding the lock held is an unbiased estimate of
+its occupancy over the probe's slots, whatever the holders' rhythm,
+with a variance at most simple random sampling's. The occupancy is
+every holder's, the probe's own commits included. A sample is the
+lock's state at its slot's time. One due during the probe's own
+commit, which stops its event loop, counts as held. Before, it fired
+just after that commit as an ask: a quarter of the asks in ticket 27
+under load came within 5 ms of the probe's own commit and found the
+lock free 69% of the time, against 23% for the rest, so ρ read 0.01
+to 0.04 low. E read low with it, and the gates were slightly too
+strict: a shorter gate than the storage's load accounts for. A gate
+reads ρ over the whole run so far, since a step of a few seconds has
+too few samples.
+Every sample asks for the lock at its own time, and one whose state
+at that time is not known is not counted; the probe says how many.
+
+- A sample due while the probe is already asking asks once more at
+  its time, and is what that ask finds. Before, such a sample counted
+  as held until the probe took the lock. But the other holder let the
+  lock go somewhere between two asks, and the ask after the sample's
+  time was held back by the wait for it. So those samples were mostly
+  free, and ρ read high in GD2.
+- Each sample's timer is set early, by a margin taken from the
+  timers' measured lateness (the latest of the last 100 firings, plus
+  1 ms, at least 3 ms and at most a quarter of a slot), and the probe
+  waits out the rest on the clock. A timer set for the
+  time itself fired 1.2 ms late at the median, and the system fires
+  timers due close together at once. So on a file held from another
+  process's timers, asks bunched at that process's wakeups, and ρ read
+  high in GD6. A sample whose timer still fired after its time is not
+  counted. Such samples are not like the others: with 63% of them
+  dropped, GD6 read ρ low. Hence a margin that follows the lateness,
+  rather than a fixed 3 ms.
+
+A probe whose samples are too few gives no verdict on liveness. The
+per-commit bound, `min(E, W_MAX)`, is taken at both ends of ρ's 2σ
+band. If the band is wider than twice its low end, and than 100 ms
+(about a free machine's own scatter), the run's liveness is reported
+as "no verdict, probe too sparse", with the band. That holds whether
+its gates were met or missed, and is never a silently wide gate
+(GD7). At ρ 0.93, 20 s of samples put the bound anywhere from 1.6 to
+10 s a commit, while 4 minutes (about 1,200 samples) hold it within
+a factor of 2.
 At each sample it makes one write transaction, at `synchronous = FULL`
 as the runners do, asking for the write lock with no busy timeout and
 again every 2 ms. It says it is waiting, as the provider's writes do,
@@ -456,12 +549,16 @@ still waiting, counts as held, and the fraction held is the lock's
 occupancy ρ. The file's commits, by every process, are counted from its
 write-ahead log, X a second. The lock's service time is the time it is
 held per commit, `h = ρ / X`, and `C = 1 / h` the file's capacity in
-commits a second. A commit's expected wait is `E = max(h / (1 − ρ), M)`:
-one server's queue wait at occupancy ρ, or M, the probes' mean wait, if
-longer. The runners also account for each read of their message read
-loops in a file beside the test's (`accountLoops`). A message handed to
-a runner through its read loop waits for the loop's next read to begin,
-and for that read, which claims it, to end. That is the iteration `I`:
+commits a second. A commit's expected wait is
+`E = max(h / (1 − ρ), M) + Q`: one server's queue wait at occupancy ρ,
+or M, the probes' mean wait, if longer, after Q, the runners' writes'
+mean wait for their process's connection, which each runner accounts
+for (`accountLoops`): the probe, a process of its own, never waits
+behind a runner's queue. The runners also account for each read of
+their message read loops in a file beside the test's (`accountLoops`).
+A message handed to a runner through its read loop waits for the
+loop's next read to begin, and for that read, which claims it, to end.
+That is the iteration `I`:
 the mean wait from a moment at random to the next read's start
 (`Σc² / 2Σc` over the gaps c between one loop's reads), plus the mean
 read that found messages. Under load such a read took 4.3 s at the
@@ -504,6 +601,18 @@ under load it was a third of the runners' (135 to 208 ms against 412).
 Its asks, timed from its own commits, fell in step with another
 process's holds. Its pause, doubling to 50 ms, missed the gaps. And
 k = 5 had missed every claim and two store writes on the path.
+GD2 checks the probe against the occupancy the file actually had,
+timed by the other process and the probe themselves:
+`|ρ − held| ≤ 4 √(held (1 − held) / n)` over about 240 samples (50 ms
+slots for 12 s), which fails a correct probe at most about once in
+16,000 runs. A probe reading ρ halved or doubled fails it. Its fixed
+band before, 0.25 < ρ < 0.55, failed 2 runs of 5 with a correct
+probe. About 40 samples cannot hold ρ to ±0.15 reliably, and the test
+never measured the occupancy it compared against. GD6 holds the file
+for the middle half of each of the probe's slots, timed from the
+probe's own slot clock, and checks ρ the same way. A sampler at a fixed
+time in each slot reads 0.99 there on a file held half the time, and
+fails.
 `test/gates-hang.ts` freezes the
 file (another process keeps its write lock) and checks that a gated
 step and a gated wait both fail at their 16 s ceiling; with no cap
@@ -601,7 +710,46 @@ collector never waits for the lock, its sweeps failing at once and made
 again, and collects once the lock is let go (SB-5). Twenty-four writes
 that waited together behind it are made in one commit once it is let
 go, counted from the file's write-ahead log, in order, a fenced one
-refused alone (SB-6; each was its own commit, 23 of them). A store
+refused alone (SB-6; each was its own commit, 23 of them).
+`test/group-commit.ts` queues the SQL client's writes behind another
+process's lock held 500 ms: eight transactions land in one commit, each
+seeing those before it (GC1; eight commits before); one of eight
+failing in its own effect and one failing on a constraint are each
+rolled back alone and answered with their failure, the other six
+committing together (GC2); a statement outside a transaction joins the
+group, one failing answered alone, and a `Store` write made in a member
+that rolls back is made again (GC3); a plain read queued behind a
+member ends the group and sees only what was committed (GC4).
+`test/group-crash.ts` kills a process making a fixed workload of group
+commits at each of its calls into `node:sqlite` in turn (around each
+`SAVEPOINT`, `ROLLBACK TO`, `RELEASE` and `COMMIT`, and between a
+member's answer and its group's commit), or fails that call as a disk
+would. Its workloads queue writes at once, behind another process's
+lock (lending the connection to plain reads and urgent transactions),
+with members interrupted as they wait and as they are given the
+connection, one at a time (groups of one), and as fibers whose next
+transaction follows a failed one. Every write answered as made is in
+the file, every refused one left nothing, a write refused as a
+duplicate of an earlier member's row is refused only once that row is
+durable (answered at once, the refusal stood though the row was lost
+with the group: killed before the commit, 10 of 48 kill points), no
+begin runs inside the open group (a statement handed the connection
+between its tries made its next try raw inside it), and after a
+failing disk the connection is left in no transaction. Each case fails
+on a mutant of the code it guards. A run that is not killed must have
+made fewer calls than its kill point; each run says how many it made.
+Even writes queued at once group by the clock, since a group closes
+once open 100 ms: with every call slowed 10 ms, as on a starved CPU,
+the `group` workload made 53 to 57 calls against 41. So a first run
+made under load left later runs unkilled at its last calls, and the
+old control, which allowed no unkilled run in a workload it took to be
+clock-free, failed then. A child never killed fails the new control.
+`test/properties-group-commit.ts` checks that sequences of 1 to 40
+writes (transactions that succeed, fail, break a constraint or roll a
+nested one back, and statements that succeed or fail; failures first,
+in the middle, last, every other or none), queued as a group, answer
+and leave the file as `node:sqlite` making them one by one does, and
+that they did group (fewer commits than writes). A store
 write made while another fiber's SQL transaction is open is answered
 only once that commits, as another connection reads the file, or, if
 it rolls back, once made again (SB-7; answered at once before).

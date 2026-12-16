@@ -1778,8 +1778,10 @@ interface OpenFile {
   readonly db: import("node:sqlite").DatabaseSync
   users: number
   client: SqlClient.SqlClient | undefined
-  /** The `Store`'s writes made while the SQL client's transaction was open, in order: made again if it rolls back. */
-  joined: Array<StoreWrite> | undefined
+  /** The `Store`'s writes made while the SQL client's transaction was open, in order, by level: the transaction's own,
+   *  then each savepoint open in it (a member of a group commit is one, `connectionOf`). A level rolled back is made
+   *  again; one released joins the level under it; all are done with once the transaction commits. */
+  joined: Array<Array<StoreWrite>>
   /** The `Store`'s writes not yet made, in order: the first is being tried (another process holds the write lock), the
    *  rest wait behind it (`pump`). */
   readonly writes: Array<StoreWrite>
@@ -1809,7 +1811,8 @@ interface StoreWrite {
   /** Made by a fiber inside the SQL client's transaction: made in it, and answered once made (the fiber, which goes on
    *  with its transaction, waits for it). Any other write made while a transaction is open on the connection is made in
    *  it too, but answered only once it commits: answered at once, an actor's reply or element could leave before the
-   *  write was durable, and a runner killed before the commit lost it (since decision 426; `test/group-commit.ts` GC5). */
+   *  write was durable, and a runner killed before the commit lost it (decisions 426 to 448; `test/store-busy.ts` SB-7). A group commit, `connectionOf`, holds a
+   *  transaction open up to `GROUP_SPAN`. */
   readonly own?: boolean
   /** Why the write can no longer be made, if it cannot (a fenced write once its runner's lease of the shard has
    *  lapsed here): asked of every waiting write while the file is busy, so a write never waits longer than it could
@@ -1909,7 +1912,11 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
     const db = new DatabaseSync(path)
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
     toWal(db)
-    f = { key, db, users: 0, client: undefined, joined: undefined, writes: [], overlay: new Map(), retry: undefined, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
+    // (a commit is on disk before it is answered: SQLite's default, set here so that no build default or preload
+    // changes it; decision 464. `test/synchronous.ts`)
+    db.exec("pragma synchronous = full")
+    leaseTesting()?.opened?.(path, db)
+    f = { key, db, users: 0, client: undefined, joined: [], writes: [], overlay: new Map(), retry: undefined, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
     openFiles.set(key, f)
   }
   f.users++
@@ -1946,7 +1953,12 @@ const storeWrite = (f: OpenFile, entry: string, value: string | undefined, make:
     return Effect.callback<void, unknown>((resume) => {
       // (answered once: a write made again after a savepoint's rollback is in the transaction twice)
       let answered = false
-      enqueue(f, { entry, value, make, lapsed, own, done: (ok, error) => { if (answered) return; answered = true; resume(ok ? Effect.void : Effect.die(error)) } })
+      enqueue(f, { entry, value, make, lapsed, own, done: (ok, error) => {
+        if (answered) return
+        answered = true
+        leaseTesting()?.stored?.(entry, value, own, f.db.isTransaction, ok, Number(fiber.id))
+        resume(ok ? Effect.void : Effect.die(error))
+      } })
     })
   })
 const enqueue = (f: OpenFile, w: StoreWrite): void => {
@@ -1970,8 +1982,8 @@ const pump = (f: OpenFile): void => {
     let ok = true, error: unknown
     try {
       if (f.db.isTransaction) {
-        w.make(); (f.joined ??= []).push(w)
-        // (answered once the transaction commits, `clientOf`)
+        w.make(); (f.joined[f.joined.length - 1] ?? (f.joined[0] = [])).push(w)
+        // (answered once the transaction commits, `joinedOf`)
         if (!w.own) { f.writes.shift(); if (f.overlay.get(w.entry)?.write === w) f.overlay.delete(w.entry); continue }
       }
       else {
@@ -2099,7 +2111,12 @@ const PlainRead = Context.Reference<boolean>("shem/cluster/plain-read", { defaul
  * read of each of this process's runners on the file takes the connection.
  */
 const Ahead = Context.Reference<boolean>("shem/cluster/ahead", { defaultValue: () => false })
+/** Set on the fibers of work that writes (a transaction, a write outside one: `clientOf`): it may join a group commit
+ *  (`connectionOf`) when the holder hands it the connection (`handOff`). */
+const Joinable = Context.Reference<boolean>("shem/cluster/joinable", { defaultValue: () => false })
 const plainRead = (sql: string): boolean => /^\s*select\b/i.test(sql)
+/** Whether a statement takes the write lock: a write, or a transaction's begin. */
+const writesOf = (sql: string): boolean => /^\s*with\b/i.test(sql) ? /\b(insert|update|delete|replace)\b/i.test(sql) : !/^\s*(select|pragma)\b/i.test(sql)
 /**
  * The file's one connection, held by one statement or transaction at a time (the semaphore of the SQL client's
  * acquirers, `makeSqliteAcquirers`): urgent work (`Urgent`) takes it next, ahead of all other work waiting, and the rest
@@ -2134,6 +2151,10 @@ const connectionLock = () => {
   const urgent: Array<Waiter> = []
   // (the last holder was urgent work: other work waiting goes next, so urgent work never starves it)
   let afterUrgent = false
+  // (told as a holder lets the connection go: `connectionOf` ends a group commit left open)
+  let onRelease: () => void = () => {}
+  // (the holder given the connection, not lent it)
+  let current: Holder | undefined
   // (the test hook's trace: each hold over 200 ms, with the statements made in it, and each wait over 500 ms)
   let since = 0, count = 0
   let notes: Array<string> = []
@@ -2162,6 +2183,9 @@ const connectionLock = () => {
     if (borrowed === undefined) return
     if (borrowed) return giveBack()
     afterUrgent = held === "urgent"
+    // (a group commit left open by work handed the connection that let it go without joining, interrupted as it was
+    // given it: committed now, before anything else takes the connection)
+    onRelease()
     const trace = leaseTesting()?.trace
     if (trace !== undefined && performance.now() - since > 200) trace(`conn ${held} held ${Math.round(performance.now() - since)}ms, ${count} statement(s) [${notes.join(" | ")}], waiting ${normal.length} normal ${urgent.length} urgent`)
     held = undefined
@@ -2174,9 +2198,11 @@ const connectionLock = () => {
     const w: Waiter = {
       read: h.read,
       ahead: h.ahead || first,
+      joinable: h.joinable,
       give: (borrowed) => {
         h.borrowed = borrowed
         if (borrowed) lent = h
+        else current = h
         const now = performance.now(), waited = now - asked
         // (the test hook's account of every wait for the connection: when asked, when given, and how)
         leaseTesting()?.conn?.(queue === urgent ? "urgent" : h.read ? "read" : "normal", borrowed, asked, now)
@@ -2199,10 +2225,32 @@ const connectionLock = () => {
   // (answers the holder, so its release gives the connection back if it was lent)
   const take = Effect.withFiber((fiber) => {
     const u = Context.get(fiber.context, Urgent)
-    const h: Holder = { borrowed: undefined, urgent: u, read: !u && Context.get(fiber.context, PlainRead), ahead: !u && Context.get(fiber.context, Ahead) }
+    const h: Holder = { borrowed: undefined, urgent: u, read: !u && Context.get(fiber.context, PlainRead), ahead: !u && Context.get(fiber.context, Ahead), joinable: Context.get(fiber.context, Joinable) }
     return Effect.as(wait(h, h.urgent ? urgent : normal, false), h)
   })
   return {
+    /** What to do as a holder lets the connection go (`connectionOf`'s group commit). */
+    onRelease: (f: () => void) => { onRelease = f },
+    /** Whether the connection is lent now (to the work running). */
+    lending: () => lent !== undefined,
+    /** The connection handed, by the holder committing a group's member, to the waiter `next` would give it to next,
+     *  if that is a write (`Joinable`): the holder then lets nothing go, and the waiter joins the group. False if the
+     *  next waiter is none, or no write (a plain read never runs inside an open transaction), or the connection is
+     *  lent. */
+    handOff: (): boolean => {
+      if (held === undefined || lent !== undefined || current === undefined) return false
+      const fromUrgent = !(held === "urgent" && normal.length > 0) && urgent.length > 0
+      const queue = fromUrgent ? urgent : normal
+      const w = queue[0]
+      if (w === undefined || !w.joinable) return false
+      queue.shift()
+      current.borrowed = undefined
+      afterUrgent = false
+      held = fromUrgent ? "urgent" : "normal"
+      holding()
+      w.give(false)
+      return true
+    },
     /** The test hook's note of a statement made on the connection. */
     note: (sql: string) => { count++; if (notes.length < 4) notes.push(sql.slice(0, 60).replace(/\s+/g, " ")) },
     takeScoped: (_n: number) => Effect.uninterruptibleMask((restore) => Effect.flatMap(restore(take), (h) => Effect.addFinalizer(() => release(h)))),
@@ -2241,12 +2289,45 @@ const connectionLock = () => {
   }
 }
 /** A holder of the connection, or one waiting for it (`borrowed` unset: it holds nothing), and whether it was lent it. */
-type Holder = { borrowed: boolean | undefined; readonly urgent: boolean; readonly read: boolean; readonly ahead: boolean }
-type Waiter = { readonly give: (borrowed: boolean) => void; readonly read: boolean; readonly ahead: boolean }
+type Holder = { borrowed: boolean | undefined; readonly urgent: boolean; readonly read: boolean; readonly ahead: boolean; readonly joinable: boolean }
+type Waiter = { readonly give: (borrowed: boolean) => void; readonly read: boolean; readonly ahead: boolean; readonly joinable: boolean }
 type ConnectionLock = ReturnType<typeof connectionLock>
 
 /** An Effect SQL connection on the file's one connection (as `@effect/sql-sqlite-node` makes one on its own). */
-const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLock, turn: Turn) => {
+/**
+ * The `Store`'s writes made in a transaction of the SQL client, by level (`OpenFile.joined`): a level opens with the
+ * transaction and each savepoint; rolled back, its writes are made again (first, before the writes waiting, in order;
+ * a fenced write refused then is not made: the entity that made it is stopped where it was refused first); released,
+ * they join the level under it; committed, all are done with.
+ */
+const joinedOf = (f: OpenFile) => {
+  const again = (ws: ReadonlyArray<StoreWrite>) => {
+    if (ws.length === 0) return
+    // (a write not yet answered is answered once made again; one answered, its fiber's own, is only made)
+    const remade: Array<StoreWrite> = ws.map((w) => !w.own ? { entry: w.entry, value: w.value, make: w.make, done: w.done, lapsed: w.lapsed } : { entry: w.entry, value: w.value, make: w.make, done: (ok, e) => { if (!ok && !(e instanceof Fenced)) console.error(`the store's write of ${w.entry}, made again after a rollback, was refused: ${e instanceof Error ? e.message : String(e)}`) } })
+    f.writes.unshift(...remade)
+    for (const w of remade) if (!f.overlay.has(w.entry)) f.overlay.set(w.entry, { write: w, value: w.value })
+    pump(f)
+  }
+  return {
+    open: () => { f.joined.push([]) },
+    release: () => { const top = f.joined.pop() ?? []; if (f.joined.length > 0) f.joined[f.joined.length - 1]!.push(...top) },
+    rollback: () => { const top = f.joined[f.joined.length - 1]; if (top !== undefined) again(top.splice(0)) },
+    end: (committed: boolean) => {
+      const all = f.joined.flat(); f.joined = []
+      if (!committed) return again(all)
+      for (const w of all) if (!w.own) { try { w.done?.(true) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) } }
+    }
+  }
+}
+type Joined = ReturnType<typeof joinedOf>
+/** The most transactions a group commit makes in one: its first, and those that join it (`connectionOf`). */
+const GROUP_MAX = 32
+/** How long a group commit stays open for more to join (ms, from its `BEGIN`): each member's answer waits for the
+ *  group's commit, so one holding its transaction long would hold back those before it (a lease refresh joined behind
+ *  1 s transactions lost its shard, `test/lock-ops.ts` LO7). */
+const GROUP_SPAN = 100
+const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLock, turn: Turn, joined: Joined) => {
   const prepared = new Map<string, import("node:sqlite").StatementSync>()
   const prepare = (sql: string) => {
     let statement = prepared.get(sql)
@@ -2287,20 +2368,150 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLo
    * urgent work (a refresh, a heartbeat: `Urgent`) runs between a statement's tries, the connection lent to it
    * (`test/sqlite-async-busy.ts`, `test/lock-ops.ts` LO7).
    */
+  /**
+   * The group commit: a transaction that took the lock (`BEGIN IMMEDIATE`, not lent the connection) leaves it open
+   * when it commits while other writes wait for the connection. The next of them (as `connectionLock` would give it the
+   * connection: `handOff`) runs inside it, as a savepoint of its own (`SAVEPOINT shem_member`, from its `BEGIN`, or
+   * around a statement made outside a transaction), and so on, up to `GROUP_MAX`; the last one, finding no write
+   * waiting, commits them all in one. Each keeps its own atomicity: one that fails rolls back to its savepoint, alone,
+   * and the others commit; each, refused or not, is answered once the group's commit has landed (`finish`). They run one after another on the connection, in the order they would have
+   * one by one, each seeing what those before it wrote. Effect SQL nests a fiber's own transactions as savepoints
+   * (`effect_sql_<n>`, `makeWithTransaction` in effect/sql/SqlClient), which nest inside a member's, but only within one
+   * fiber's: each fiber's transaction takes the connection alone (`transactionAcquirer`, a semaphore's permit, in
+   * `makeSqliteAcquirers`), its own `BEGIN` and `COMMIT`, so it never shared a commit. A write made one by one waited its own
+   * turn of the file's lock, and under load a runner's connection made one write in about 2 s, half of them its lease's
+   * (ticket 27; `test/group-commit.ts`).
+   */
+  let group: { size: number; readonly since: number; readonly deferred: Array<(error: unknown) => void> } | undefined
+  let member = false
+  // (the fibers answered a failed group commit: their own ROLLBACK, as Effect SQL makes one after a failed COMMIT, has
+  // nothing left to roll back, and must not roll back a transaction begun since)
+  const stale = new Set<unknown>()
+  /**
+   * A member's end, answered once the group commits, whether it committed (`how`: its `COMMIT`, or a statement made
+   * outside a transaction, answering `value`) or was rolled back (its `ROLLBACK`, or a statement `refused`): a member
+   * refused may have been refused for what an earlier member wrote (a constraint met on its row, as Effect Cluster's
+   * message saves meet one for a message saved before), so its refusal stands only once that is durable. Answered at
+   * once, a refusal went out on a write lost with the group, and a runner killed before the commit lost a message its
+   * sender had been told was a duplicate (`test/group-crash.ts`; under load, elements missing from a forwarded run). If
+   * the group's commit fails, each is answered with that failure: a `COMMIT`'s fiber then rolls back nothing (`stale`).
+   */
+  const finish = (how: "commit" | "rollback" | "statement", value: unknown, fiber: unknown, refused?: unknown): Effect.Effect<any, SqlError> => {
+    const g = group!
+    const answered = (error: unknown): Effect.Effect<any, SqlError> => {
+      if (error === undefined) return refused === undefined ? Effect.succeed(value) : Effect.fail(failed(refused))
+      if (how === "commit") stale.add(fiber)
+      return Effect.fail(failed(error))
+    }
+    // (its answer registered before the hand-off: the work handed the connection may run, and commit the group, within it)
+    let outcome: { readonly error: unknown } | undefined
+    let answer: ((error: unknown) => void) | undefined
+    g.deferred.push((error) => { outcome = { error }; answer?.(error) })
+    if (g.size < GROUP_MAX && performance.now() - g.since < GROUP_SPAN && lock.handOff()) {
+      g.size++
+      if (outcome !== undefined) return answered(outcome.error)
+      return Effect.callback<any, SqlError>((resume) => { answer = (error) => resume(answered(error)) })
+    }
+    g.deferred.pop()
+    group = undefined
+    let error: unknown
+    try { db.exec("COMMIT"); joined.end(true) } catch (cause) {
+      error = cause
+      try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ }
+      joined.end(false)
+    }
+    turn.released()
+    for (const d of g.deferred) d(error)
+    return answered(error)
+  }
+  // (the connection let go with a group open: by work handed it that never joined, or a member that never ended)
+  lock.onRelease(() => {
+    if (group === undefined) return
+    if (member) { try { db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release() } catch { /* (lost below) */ } member = false }
+    const g = group
+    group = undefined
+    let error: unknown
+    try { db.exec("COMMIT"); joined.end(true) } catch (cause) {
+      error = cause
+      try { if (db.isTransaction) db.exec("ROLLBACK") } catch { /* (nothing left open) */ }
+      joined.end(false)
+    }
+    turn.released()
+    for (const d of g.deferred) d(error)
+  })
+  /** A statement of the group failed, and SQLite rolled the whole transaction back (a full disk, an I/O error): every
+   *  member committed in it fails with it, its `Store` writes are made again. */
+  const lost = (cause: unknown): Effect.Effect<never, SqlError> => {
+    if (db.isTransaction || group === undefined) return Effect.fail(failed(cause))
+    const g = group
+    group = undefined; member = false
+    joined.end(false); turn.released()
+    for (const d of g.deferred) d(cause)
+    return Effect.fail(failed(cause))
+  }
+  /** A statement of the client while a group is open (or its first's `BEGIN`, which opened it). */
+  const grouped = (sql: string, params: ReadonlyArray<unknown>, how: How, safe: boolean, writes: boolean, fiber: unknown): Effect.Effect<any, SqlError> => {
+    const q = sql.trim()
+    try {
+      if (/^BEGIN\b/i.test(q)) { db.exec("SAVEPOINT shem_member"); joined.open(); member = true; return Effect.succeed([]) }
+      if (member && /^COMMIT$/i.test(q)) { db.exec("RELEASE shem_member"); joined.release(); member = false; return finish("commit", [], fiber) }
+      if (member && /^ROLLBACK$/i.test(q)) {
+        db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release(); member = false
+        return finish("rollback", [], fiber)
+      }
+      if (member || !writes) {
+        const a = once(sql, params, how, safe)
+        if (/^SAVEPOINT\b/i.test(q)) joined.open()
+        else if (/^RELEASE\b/i.test(q)) joined.release()
+        else if (/^ROLLBACK TO\b/i.test(q)) joined.rollback()
+        return Effect.succeed(a)
+      }
+    } catch (cause) { return lost(cause) }
+    // (a write made outside a transaction, given the connection inside the group: a member of its own)
+    db.exec("SAVEPOINT shem_member"); joined.open()
+    let a: unknown
+    try { a = once(sql, params, how, safe) } catch (cause) {
+      if (!db.isTransaction) return lost(cause)
+      db.exec("ROLLBACK TO shem_member"); joined.rollback(); db.exec("RELEASE shem_member"); joined.release()
+      return finish("statement", [], fiber, cause)
+    }
+    db.exec("RELEASE shem_member"); joined.release()
+    return finish("statement", a, fiber)
+  }
   const run = (sql: string, params: ReadonlyArray<unknown>, how: How) => Effect.withFiber((fiber) => {
     lock.note(sql)
     const safe = Context.get(fiber.context, SqlClient.SafeIntegers)
     const until = performance.now() + BUSY_TIMEOUT
     // (a statement that takes the write lock: a write, or a transaction's begin; made outside a transaction, a write
     // lets the lock go as it ends)
-    const writes = /^\s*with\b/i.test(sql) ? /\b(insert|update|delete|replace)\b/i.test(sql) : !/^\s*(select|pragma)\b/i.test(sql)
+    const writes = writesOf(sql)
+    const q = sql.trim()
+    // (a failed group commit's member rolling back: rolled back already)
+    if (/^ROLLBACK$/i.test(q) && stale.delete(fiber)) return Effect.succeed([])
+    // (for the test hook: how the statement's last try ran)
+    let path = "single"
     const go = (first: boolean): Effect.Effect<any, SqlError> => Effect.suspend(() => {
+      // (checked at each try: a statement that waited between tries for another process's lock may be handed the
+      // connection by a group's member as its next, and is then a member too. Checked once, as it was asked, such a
+      // statement made its next try raw inside the open group: a write answered before the group committed, a begin
+      // failing "cannot start a transaction within a transaction", `test/group-crash.ts` `held`)
+      if (group !== undefined) { path = member ? "group-member" : writes ? "group-statement" : "group-read"; return grouped(sql, params, how, safe, writes, fiber) }
       if (db.isTransaction) {
+        path = "transaction"
         try {
           const a = once(sql, params, how, safe)
+          if (/^SAVEPOINT\b/i.test(q)) joined.open()
+          else if (/^RELEASE\b/i.test(q)) joined.release()
+          else if (/^ROLLBACK TO\b/i.test(q)) joined.rollback()
+          else if (/^COMMIT$/i.test(q)) joined.end(true)
+          else if (/^ROLLBACK$/i.test(q)) joined.end(false)
           if (!db.isTransaction) turn.released()
           return Effect.succeed(a)
-        } catch (cause) { return Effect.fail(failed(cause)) }
+        } catch (cause) {
+          // (the transaction ended by its failure, a failed COMMIT's or SQLite's own rollback: its writes made again)
+          if (!db.isTransaction) { joined.end(false); turn.released() }
+          return Effect.fail(failed(cause))
+        }
       }
       // (the lock left to another process waiting for it, this one having just let it go)
       if (first && writes && turn.yields()) return Effect.andThen(lock.pause(realSleep(BUSY_PAUSE)), go(true))
@@ -2309,13 +2520,23 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLo
         const a = once(sql, params, how, safe)
         if (writes || db.isTransaction) turn.took()
         if (writes && !db.isTransaction) turn.released()
+        if (db.isTransaction) {
+          joined.open()
+          // (a transaction that took the lock, the connection its own: the first of a group, as a member)
+          if (/^BEGIN IMMEDIATE$/i.test(q) && !lock.lending()) {
+            group = { size: 1, since: performance.now(), deferred: [] }
+            db.exec("SAVEPOINT shem_member"); joined.open(); member = true
+          }
+        }
         return Effect.succeed(a)
       } catch (cause) {
         if (isBusy(cause) && performance.now() < until) { turn.waiting(); return Effect.andThen(lock.pause(realSleep(BUSY_PAUSE)), go(false)) }
         return Effect.fail(failed(cause))
       } finally { db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`) }
     })
-    return go(true)
+    const hook = leaseTesting()?.answered
+    if (hook === undefined) return go(true)
+    return Effect.onExit(go(true), (exit) => Effect.sync(() => hook(path, sql, params, Number(fiber.id), Exit.isSuccess(exit))))
   })
   const rows = (how: How) => (sql: string, params: ReadonlyArray<unknown>, transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined) =>
     transformRows ? Effect.map(run(sql, params, how), transformRows) : run(sql, params, how)
@@ -2333,11 +2554,12 @@ const connectionOf = (db: import("node:sqlite").DatabaseSync, lock: ConnectionLo
 const clientOf = (f: OpenFile): SqlClient.SqlClient => {
   if (f.client !== undefined) return f.client
   const lock = connectionLock()
-  const connection = connectionOf(f.db, lock, f.turn)
+  const connection = connectionOf(f.db, lock, f.turn, joinedOf(f))
   const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(connection), semaphore: lock as unknown as Semaphore.Semaphore, isTransaction: (c) => c.isTransaction() })
-  // (a statement outside a transaction takes the connection knowing its SQL: a plain read, `PlainRead`, is lent it)
+  // (a statement outside a transaction takes the connection knowing its SQL: a plain read, `PlainRead`, is lent it; a
+  // write may join a group commit, `Joinable`)
   const each = <A>(sql: string, use: (c: typeof connection) => Effect.Effect<A, SqlError>) =>
-    Effect.provideService(acquirers.borrower((c) => use(c as typeof connection)), PlainRead, plainRead(sql))
+    acquirers.borrower((c) => use(c as typeof connection)).pipe(Effect.provideService(PlainRead, plainRead(sql)), Effect.provideService(Joinable, writesOf(sql)))
   const gated = {
     ...connection,
     execute: (sql: string, params: ReadonlyArray<unknown>, t: any) => each(sql, (c) => c.execute(sql, params, t)),
@@ -2353,32 +2575,14 @@ const clientOf = (f: OpenFile): SqlClient.SqlClient => {
     acquirer: acquirers.acquirer,
     borrower: (f) => f(gated as never),
     compiler: Statement.makeCompilerSqlite(),
-    transactionAcquirer: acquirers.transactionAcquirer,
+    // (a transaction may join a group commit)
+    transactionAcquirer: Effect.provideService(acquirers.transactionAcquirer, Joinable, true),
     onCommitFailure: acquirers.onCommitFailure,
     isTransaction: acquirers.isTransaction,
     releaseSavepoint: (name: string) => `RELEASE SAVEPOINT ${name}`,
     beginTransaction: "BEGIN IMMEDIATE",
     spanAttributes: [["db.system.name", "sqlite"]]
   }).pipe(Effect.provide(Reactivity.layer)))
-  // (a transaction's end: if it rolled back, the `Store`'s writes made in it are made again, in order; once the
-  // outermost one has ended, they are done with)
-  const within = client.withTransaction
-  ;(client as { withTransaction: typeof within }).withTransaction = ((effect: Effect.Effect<unknown, unknown, unknown>) => Effect.onExit(within(effect), (exit) => Effect.sync(() => {
-    const joined = f.joined
-    if (!f.db.isTransaction) f.joined = undefined
-    // (made again first, before the writes waiting, in order; a fenced write refused now is not made: the entity that
-    // made it is stopped where it was refused first)
-    // (a write of another fiber, made in it, is answered once the outermost transaction commits, or once made again)
-    if (Exit.isSuccess(exit) && joined !== undefined && !f.db.isTransaction) {
-      for (const w of joined) if (!w.own) { try { w.done?.(true) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) } }
-    }
-    if (Exit.isFailure(exit) && joined !== undefined) {
-      const again: Array<StoreWrite> = joined.map((w) => !w.own ? { entry: w.entry, value: w.value, make: w.make, done: w.done, lapsed: w.lapsed } : { entry: w.entry, value: w.value, make: w.make, done: (ok, e) => { if (!ok && !(e instanceof Fenced)) console.error(`the store's write of ${w.entry}, made again after a rollback, was refused: ${e instanceof Error ? e.message : String(e)}`) } })
-      f.writes.unshift(...again)
-      for (const w of again) if (!f.overlay.has(w.entry)) f.overlay.set(w.entry, { write: w, value: w.value })
-      pump(f)
-    }
-  }))) as typeof within
   f.client = client
   return client
 }
@@ -2455,7 +2659,14 @@ const markDead = (runner: string, shard: string): void => { runnerLeases.get(run
  *  to the runner storage (refresh, heartbeat, registration, health, acquire, release) until it is false, as a file so
  *  busy that none completes does; `trace(line)` hears each lock operation Effect Cluster asks and what it was answered
  *  (what Sharding holds as it sees it: a refresh asks every shard it holds). */
-const leaseTesting = (): { blockLocks?: () => boolean; trace?: (line: string) => void; conn?: (queue: string, lent: boolean, asked: number, given: number) => void; loop?: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
+const leaseTesting = (): { blockLocks?: () => boolean; trace?: (line: string) => void; conn?: (queue: string, lent: boolean, asked: number, given: number) => void;
+  /** Each connection the provider opens on a file, once its pragmas are set. */
+  opened?: (path: string, db: import("node:sqlite").DatabaseSync) => void
+  /** Each statement of the SQL client as it is answered: how it ran (`path`), its fiber's id, and whether it failed. */
+  answered?: (path: string, sql: string, params: ReadonlyArray<unknown>, fiber: number, ok: boolean) => void
+  /** Each `Store` write as it is answered: its entry, its value (none: removed), whether made in the client's own
+   *  transaction, whether the connection was then inside a transaction, whether it failed, and its fiber's id. */
+  stored?: (entry: string, value: string | undefined, own: boolean, inTransaction: boolean, ok: boolean, fiber: number) => void; loop?: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
 const traced = (runner: string, what: string, asked: ReadonlyArray<unknown>, answered?: ReadonlyArray<unknown>): void => {
   const trace = leaseTesting()?.trace
   if (trace === undefined) return

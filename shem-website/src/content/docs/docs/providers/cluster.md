@@ -263,7 +263,18 @@ is among `actors`, since every runner hosts every actor type.
   writes in order behind it, and nothing that
   depends on it leaves the runner before it is made. Writes that waited
   together are made in one transaction, one commit for them all (a
-  refused one refused alone). A write of an actor
+  refused one refused alone). The SQL client's writes waiting for the
+  connection are made so too: once one write transaction holds the
+  file's write lock, each write handed the connection after it runs in
+  a savepoint of its own inside that transaction, in the order asked,
+  seeing what those before it wrote; one that fails rolls back its own
+  savepoint alone, and the rest share one commit (at most 32 writes or
+  100 ms; a plain read never runs inside it). Each, a refusal too, is
+  answered once that commit lands, so no answer goes out on a write a
+  crash could still lose. Every connection runs at
+  `synchronous = FULL`, set explicitly when the file is opened, so a
+  commit is synced (fsync) before it is answered, whatever SQLite's default
+  in the running build or a preload says. A write of an actor
   or call waits no longer than its runner's lease of the shard: once that
   lapses it is refused (`Fenced`) and the entity stops there. The
   collector of old messages never waits for the lock: a sweep that meets

@@ -25,6 +25,7 @@ import { StatementSync } from "node:sqlite"
 import { Effect, Layer } from "effect"
 import * as ShemCluster from "../src/shem-cluster.js"
 import { accountLoops } from "./gates.js"
+import { logAnswers } from "./ticket27-answers.js"
 import { fwd, stream } from "./ticket27-app.js"
 import { recv, sender } from "./ticket28-app.js"
 
@@ -115,6 +116,8 @@ if (process.env.T27_KILL_AFTER_LOST === "1") {
 const [sqlite, port] = process.argv.slice(2)
 // (its read loops' reads, accounted beside the file for the gates' probe: gates.ts, accountLoops)
 accountLoops(sqlite!)
+// (with `T27_ANSWERS=1`, ticket 27's test: each write naming a run's element, as it is answered, `ticket27-answers.ts`)
+if (process.env.T27_ANSWERS === "1") logAnswers(sqlite!, process.env.T27_NAME ?? "r0")
 Effect.runFork(Layer.launch((process.env.T27_APP === "t28"
   ? ShemCluster.host({ actors: [sender], functions: recv, sqlite: sqlite!, runner: { port: Number(port) } })
   : ShemCluster.host({ actors: [fwd], functions: stream, sqlite: sqlite!, runner: { port: Number(port) } })) as never) as Effect.Effect<never>)

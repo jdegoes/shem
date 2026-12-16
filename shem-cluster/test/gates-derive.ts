@@ -9,10 +9,16 @@
  *   put every gate at its ceiling); a lock held half the time doubles the service time; an expected wait of the lease
  *   or more is the storage saturated, and a gate missed then says so, with ρ, h, C and E; the service time is the
  *   file's (ρ over its commit rate), not the probe's own one-row hold;
- * - GD2 on a file another process holds 40% of the time (60 ms in every 150): the probe measures ρ about 0.4, not
- *   saturated, the service time about 35 ms (the other's 60 ms holds among the probe's own), and the gate's bound is
- *   its expected wait, not the worst probe's latency. The probe's own hold, under a millisecond here, stood for the
- *   service time before, and under load was a third of the runners' (135 to 208 ms against 412);
+ * - GD2 on a file another process holds 40% of the time (60 ms in every 150): the probe's ρ is the fraction of the
+ *   window the lock was held (the other times its holds, the probe its own), within 4 binomial standard deviations,
+ *   `|ρ − held| ≤ 4 √(held (1 − held) / n)` over the probe's n samples (slots of 50 ms for 12 s, about 240): its
+ *   samples are stratified, one uniform over each slot, so ρ is unbiased and its variance at most the binomial's, and
+ *   4 σ fails a correct probe at most about once in 16,000 runs (6.3e-5, the normal's two-sided tail; less, as the
+ *   stratified variance is lower). A probe reading ρ halved or doubled fails. Not saturated, the service time
+ *   about 18 ms (the other's 60 ms holds among the probe's own), and the gate's bound is its expected wait, not the worst probe's latency. The
+ *   probe's own hold, under a millisecond here, stood for the service time before, and under load was a third of the
+ *   runners' (135 to 208 ms against 412). With a fixed band, 0.25 < ρ < 0.55, and samples uniformly 100 to 300 ms
+ *   apart, it failed 2 runs of 5 (ρ 0.55 and 0.62, the file held 41%);
  * - GD3 on a file another process holds 100 ms in every 110, the probe is not starved: asking every 2 ms, it takes
  *   the lock within the next 10 ms gap. Asking in SQLite's busy handler (sleeps growing to 100 ms, as the probe once
  *   did) or after a pause doubling to 50 ms, its tries seldom fall in a gap: it waited seconds here, and up to 93 s in
@@ -20,7 +26,21 @@
  * - GD4 a step's hops, each a message delivered through its receiver's read loop, add the loops' iteration as the
  *   runners account for it (`accountLoops`): from reads 1 s apart, each 200 ms and finding a message, a hop waits
  *   700 ms (500 to the next read's start, 200 for it), and a first element's four claims count as hops, not commits.
- *   Before, a gate counted commits only, and under load a read that found messages took 4.3 s at the median.
+ *   Before, a gate counted commits only, and under load a read that found messages took 4.3 s at the median;
+ * - GD5 a commit's expected wait counts its wait behind its own process's queue, `Q`, as the runners account for their
+ *   writes' waits for the connection (`accountLoops`): waits of 400 and 800 ms add 600 ms to E, reads' and lent
+ *   holders' waits add nothing. Before, E was the file's queue alone, and under load a runner's connection made one
+ *   write in about 2 s;
+ * - GD6 on a file another process holds for the middle half of each of the probe's slots, timed from the probe's own
+ *   slot clock (so half the time, in phase with the samples' slots), ρ is the occupancy measured, within the same
+ *   4 σ: each sample's time is uniform over its slot, so no holder's rhythm can bias it. A sampler at a fixed time in
+ *   each slot, its middle, reads the lock held at nearly every sample and fails (aliasing); GD2's holder, whose cycle
+ *   drifts against the slots, cannot show that;
+ * - GD7 a probe whose samples are too few for its σ gives no verdict: the bound taken at both ends of ρ's 2σ band
+ *   differs by more than a factor of 2 (20 s at ρ 0.93: 1.6 to 10 s a commit), and `report` says "liveness: no
+ *   verdict, probe too sparse" for a run whose gates were met and for one cut off at a gate, never a gate silently
+ *   too wide or too narrow. 1,200 samples at ρ 0.93 (4 minutes of a loaded run like the A/B round's), a free
+ *   machine's few, every sample of 1,000 held (saturated), and a probe in flight for the lease (hung) still give one.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -30,7 +50,8 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit } from "effect"
-import { accountLoops, derive, K_FIRST, loopIteration, probe, W_MAX } from "./gates.js"
+import { accountLoops, behindQueue, derive, Gated, K_FIRST, loopIteration, probe, report, W_MAX } from "./gates.js"
+import type { Probe } from "./gates.js"
 import { tempDir } from "./temp.js"
 
 let failed = false
@@ -66,7 +87,7 @@ await check("GD1 the gate's per-commit bound is the lock's expected wait, from i
   return `bounds ${Math.round(outlier.l)}, ${half.expected}, ${longer.expected}, ${Math.round(busy.expected)} ms; ${full.why}`
 }))
 
-await check("GD2 on a file another process holds 40% of the time, the probe measures the occupancy, the storage is not saturated, and the bound is the expected wait", Effect.gen(function* () {
+await check("GD2 on a file another process holds 40% of the time, the probe measures the occupancy it held, within 4 binomial σ, the storage is not saturated, and the bound is the expected wait", Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "duty.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
@@ -75,20 +96,44 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
     const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 600000")
     const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
     console.log("on")
-    for (;;) { db.exec("begin immediate"); db.exec("insert into w values (1)"); wait(60); db.exec("commit"); wait(90) }`], { stdio: ["ignore", "pipe", "inherit"] })),
+    // (each hold, from its begin immediate's return to its commit's, in epoch ms)
+    const at = () => performance.timeOrigin + performance.now()
+    for (;;) { db.exec("begin immediate"); const a = at(); db.exec("insert into w values (1)"); wait(60); db.exec("commit"); console.log(a + " " + at()); wait(90) }`], { stdio: ["ignore", "pipe", "inherit"] })),
     (p) => Effect.sync(() => { p.kill("SIGKILL") }))
+  const holds: Array<readonly [number, number]> = []
+  let pending = ""
   yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })
-  const gauge = probe(file)
-  yield* Effect.sleep("8 seconds")
-  const rho = gauge.rho()
-  assert.ok(rho > 0.25 && rho < 0.55, `on a file held 40% of the time the probe measured ρ ${rho.toFixed(2)} (${gauge.state()})`)
+  holder.stdout!.on("data", (d: Buffer) => {
+    const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
+    for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) holds.push([a!, b!]) }
+  })
+  const from = performance.timeOrigin + performance.now()
+  // (slots of 50 ms, for 12 s: about 240 samples, so 4 σ is 0.13 at 40%, and a probe reading ρ halved (0.2 off) or
+  // doubled fails; at the gates' 200 ms, 8 s gave about 40 samples, 4 σ 0.31, and a halved ρ passed 5 runs of 5)
+  const gauge = probe(file, 50)
+  yield* Effect.sleep("12 seconds")
+  const rho = gauge.rho(), n = gauge.n()
+  const to = performance.timeOrigin + performance.now()
+  // (the fraction of the probe's window the lock was held: by the other, whose hold still open at the window's end is
+  // not yet printed and counts for nothing, at most 60 ms of 12 s; and by the probe itself, whose commits ρ counts as
+  // any holder's. Without the probe's own, ρ − held was +0.019 on average over 20 runs, 4 standard errors, the probe's
+  // own holds' share)
+  const other = holds.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0)
+  const held = (other + gauge.ownHeld()) / (to - from)
+  const sigma = Math.sqrt(held * (1 - held) / n)
+  assert.ok(n >= 120, `the probe took ${n} samples in 12 s`)
+  assert.ok(held > 0.1 && held < 0.9, `the other held the file ${held.toFixed(3)} of the time`)
+  assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time the probe measured ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off (${gauge.state()})`)
   assert.ok(!gauge.saturated(), `the storage read as saturated: ${gauge.state()}`)
   assert.ok(gauge.worst() < 1000, `the bound was ${Math.round(gauge.worst())} ms`)
-  // (the holds the file serves, the other's 60 ms among the probe's own of under a millisecond: about 35 ms a commit,
-  // not the probe's own hold, which stood for the runners' and under load was a third of theirs)
-  const h = gauge.h()
-  assert.ok(h > 20 && h < 60, `the service time read ${h.toFixed(1)} ms, not the file's holds (${gauge.state()})`)
-  return gauge.summary()
+  // (the holds the file serves, the other's 60 ms among the probe's own of under a millisecond: about 18 ms a commit,
+  // not the probe's own hold, which stood for the runners' and under load was a third of theirs. h is ρ times the
+  // time per commit, so it is checked as ρ is: against the held fraction times the time per commit, within the same
+  // 4 σ; a fixed band, 20 to 60 ms, failed a correct probe whose ρ was 2.9 σ low, h 18.2 ms)
+  const h = gauge.h(), perCommit = gauge.perCommit()
+  assert.ok(Math.abs(h - held * perCommit) <= 4 * sigma * perCommit + 0.5, `the service time read ${h.toFixed(1)} ms, not the file's holds, ${(held * perCommit).toFixed(1)} ms a commit (${gauge.state()})`)
+  // (the probe's summary first: what comes before its first ": " is the check's name, test-all.mjs)
+  return `${gauge.summary()}; held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, ${gauge.late()} not counted (state not known)`
 }).pipe(Effect.scoped))
 
 await check("GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap: no probe waits half a second", Effect.gen(function* () {
@@ -143,5 +188,121 @@ await check("GD4 a step's hops add the read loops' iteration as the runners acco
   assert.ok(Math.abs(free - 2800) < 4, `four hops gated ${free} ms, not 4 × 700`)
   return `a hop ${Math.round(i)} ms; four hops ${Math.round(free)} ms`
 }).pipe(Effect.scoped))
+
+await check("GD5 a commit's expected wait counts its wait behind its own process's queue, as the runners account for their writes' waits for the connection", Effect.gen(function* () {
+  // (from waits given: the lock held half the time, 10 ms a commit, so 20 ms; and 600 ms behind the process's queue)
+  const half = Array.from({ length: 100 }, (_, i) => ({ latency: 12, hold: 10, busy: i % 2 }))
+  assert.equal(derive(half, 0, undefined, behindQueue([400, 800])).expected, 620, "waits of 400 and 800 ms behind the queue did not add 600 ms to E")
+  assert.equal(behindQueue([]), 0, "the control: no waits added to E")
+  // (as a runner accounts for them, beside a file, read by the probe: a read's wait and a lent holder's count for nothing)
+  const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
+  const file = join(dir, "queue.db")
+  { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
+  const gauge = probe(file)
+  accountLoops(file)
+  const hook = (globalThis as { [k: symbol]: { conn: (queue: string, lent: boolean, asked: number, given: number) => void } })[Symbol.for("shem/cluster/testing")]!
+  hook.conn("normal", false, 0, 400)
+  hook.conn("normal", false, 1000, 1800)
+  hook.conn("read", false, 0, 5000)
+  hook.conn("normal", true, 0, 5000)
+  hook.conn("urgent", false, 0, 5000)
+  yield* Effect.sleep("1 second")
+  const state = gauge.state()
+  assert.ok(state.includes("Q 600 ms"), `the probe read ${state}, not 600 ms behind the queue`)
+  assert.ok(gauge.expected() >= 600, `E was ${gauge.expected()} ms, without the 600 ms behind the queue`)
+  return state
+}).pipe(Effect.scoped))
+
+await check("GD6 on a file another process holds for the middle half of each of the probe's slots, in phase with them, ρ is the occupancy measured, within 4 binomial σ", Effect.gen(function* () {
+  const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
+  const file = join(dir, "phase.db")
+  { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
+  const slot = 50
+  const gauge = probe(file, slot)
+  // (the probe's slot clock, once its child has started)
+  while (gauge.slotsFrom() === undefined) yield* Effect.sleep("10 millis")
+  const from0 = gauge.slotsFrom()!
+  const holder = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 600000")
+    const wait = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+    const at = () => performance.timeOrigin + performance.now()
+    const E = ${from0}, S = ${slot}
+    let k = Math.ceil((at() - E) / S)
+    for (;;) {
+      // (held from a quarter of slot k to three quarters: its middle half; each hold in epoch ms)
+      wait(E + k * S + S / 4 - at()); db.exec("begin immediate"); const a = at(); db.exec("insert into w values (1)")
+      wait(E + k * S + 3 * S / 4 - at()); db.exec("commit"); console.log(a + " " + at())
+      k = Math.max(k + 1, Math.ceil((at() - E) / S))
+    }`], { stdio: ["ignore", "pipe", "inherit"] })),
+    (p) => Effect.sync(() => { p.kill("SIGKILL") }))
+  const holds: Array<readonly [number, number]> = []
+  let pending = ""
+  holder.stdout!.on("data", (d: Buffer) => {
+    const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
+    for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) holds.push([a!, b!]) }
+  })
+  // (the window from the holder's start: the probe's samples and holds before it are subtracted)
+  const from = performance.timeOrigin + performance.now()
+  const n0 = gauge.n(), busy0 = gauge.rho() * n0, own0 = gauge.ownHeld(), late0 = gauge.late()
+  yield* Effect.sleep("12 seconds")
+  const to = performance.timeOrigin + performance.now()
+  const n = gauge.n() - n0
+  const rho = (gauge.rho() * gauge.n() - busy0) / n
+  const other = holds.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0)
+  const held = (other + gauge.ownHeld() - own0) / (to - from)
+  const sigma = Math.sqrt(held * (1 - held) / n)
+  assert.ok(n >= 120, `the probe took ${n} samples in 12 s`)
+  assert.ok(held > 0.3 && held < 0.7, `the other held the file ${held.toFixed(3)} of the time, not about half`)
+  assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time, in phase with the slots, the probe measured ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off`)
+  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, ${gauge.late() - late0} not counted (state not known)`
+}).pipe(Effect.scoped))
+
+await check("GD7 a probe whose samples are too few for its σ gives no verdict on liveness, met gates or missed, and says so; enough samples, a free machine, a saturated or hung storage still give one", Effect.sync(() => {
+  // (n samples, a fraction rho of them held; the others probes made, each `latency` ms, holding `hold`)
+  const of = (n: number, rho: number, latency: number, hold: number) =>
+    Array.from({ length: n }, (_, i) => i < Math.round(rho * n) ? { busy: 1 } : { latency, hold, busy: 0 })
+  // (a loaded run like the A/B round's, ρ 0.93 and Q 4 s, for 4 minutes: 1,200 samples, 4.3 commits a second)
+  const loaded = derive(of(1200, 0.93, 400, 150), 0, { commits: 1032, ms: 240_000 }, 4000)
+  assert.ok(!loaded.sparse, `1,200 samples at ρ 0.93 gave no verdict: ${loaded.why}`)
+  // (the same storage, 20 s of it: 100 samples put E anywhere from 1.6 to 10 s)
+  const short = derive(of(100, 0.93, 400, 150), 0, { commits: 86, ms: 20_000 })
+  assert.ok(short.sparse && short.why.startsWith("probe too sparse: 100 samples"), short.why)
+  // (a free machine, a few seconds: no sample held, the bound a few ms whatever ρ in its band)
+  const free = derive(of(20, 0, 3, 2), 0, { commits: 20, ms: 4000 })
+  assert.ok(!free.sparse, `a free machine's 20 samples gave no verdict: ${free.why}`)
+  // (every sample held: saturated over 1,000, not known over 10)
+  const full = derive(of(1000, 1, 0, 0), 0, { commits: 1000, ms: 200_000 })
+  assert.ok(!full.sparse && full.saturated, full.why)
+  const few = derive(of(10, 1, 0, 0), 0, { commits: 10, ms: 2000 })
+  assert.ok(few.sparse, `10 samples, all held, read as known: ${few.why}`)
+  assert.ok(derive([], 0).sparse, "no samples read as known")
+  // (a probe in flight for the lease is a hang, whatever the samples)
+  const hung = derive([], W_MAX + 1)
+  assert.ok(!hung.sparse && hung.why.startsWith("the storage hung"), hung.why)
+  // (the verdict: none, said as such, for a run whose gates were met and for one cut off at its gate; a control that
+  // failed is still said as a control)
+  const gauge = (d: ReturnType<typeof derive>) => ({ summary: () => "summary", saturated: () => d.saturated, sparse: () => d.sparse, why: () => d.why, worst: () => d.l, iteration: () => 0, state: () => d.state }) as unknown as Probe
+  const said: Array<string> = []
+  const log = console.log
+  console.log = (...xs: Array<unknown>) => { said.push(xs.join(" ")) }
+  const verdicts = (() => {
+    try {
+      return [
+        report("met", [], Exit.succeed(1), gauge(short)),
+        report("cut", [], Exit.fail(new Gated(1000)), gauge(short)),
+        report("control", [], Exit.fail(new Error("a control failed")), gauge(short)),
+        report("known", [], Exit.succeed(1), gauge(loaded))
+      ]
+    } finally { console.log = log }
+  })()
+  const line = (name: string) => said.find((l) => l.includes(` - ${name}: liveness`)) ?? ""
+  assert.deepEqual(verdicts, [true, true, true, false], `report's failures: ${verdicts.join(", ")}`)
+  assert.ok(line("met").startsWith("not ok - met: liveness: no verdict, probe too sparse"), line("met"))
+  assert.ok(line("cut").startsWith("not ok - cut: liveness: no verdict, probe too sparse"), line("cut"))
+  assert.ok(line("control").startsWith("not ok - control: liveness or a control"), line("control"))
+  assert.ok(line("known").startsWith("ok - known: liveness"), line("known"))
+  return short.why.split(" (")[0]!
+}))
 
 process.exit(failed ? 1 : 0)

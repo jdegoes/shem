@@ -7,20 +7,31 @@
  * checked all the same, and printed as a result of their own. A missed gate never hides a wrong answer.
  *
  * Liveness (a call has its first element, a call ends, the runners share the shards) is gated by a bound derived from
- * a probe of the run's storage: a child process that, at random times 100 to 300 ms apart, makes one write transaction
+ * a probe of the run's storage: a child process that, once in each 200 ms slot of the run, at a time uniform over the
+ * slot (stratified sampling), makes one write transaction
  * on the test's SQLite file (`begin immediate`, one row, `commit`, at `synchronous = FULL` as the runners' connections
  * are), asking for the lock with no busy timeout, and again every 2 ms while it is held, saying it waits as the
- * provider's writes do (shem-cluster.ts, `Turn`); a sample that comes while a probe still waits finds the lock held.
- * What it measures:
+ * provider's writes do (shem-cluster.ts, `Turn`); a sample that comes while a probe still waits finds the lock held,
+ * up to its last ask that found it held, and a sample whose state at its time is not known is not counted (`probe`).
+ * Too few samples give no verdict: the probe is too sparse, and says so (`derive`, `report`). What it measures:
  *
  * - whether the file's write lock was held at each sample (a probe's first `begin immediate`, with no busy timeout,
- *   met SQLITE_BUSY, or a probe still waited): the fraction held over the run is the lock's occupancy `ρ` (samples at
- *   random times, on a clock of their own, see the time average);
+ *   met SQLITE_BUSY, or a probe was in flight at that time): the fraction held is the lock's occupancy `ρ` over the
+ *   probe's window, its slots, by definition: each slot's sample is uniform over it, so `ρ` is an unbiased estimate
+ *   of the occupancy over the slots, however the holders' commits are timed, its variance at most the binomial's,
+ *   `ρ(1 − ρ) / n` over `n` samples (test/gates-derive.ts GD2). The occupancy is every holder's, the probe's own
+ *   commits included: a runner's commit waits behind them as behind any other. A gate reads ρ over the whole run
+ *   so far, not the step it gates: the step's commits wait behind the run's load, and a step of a few seconds has
+ *   too few samples (at ρ 0.9, 10 s give σ 0.04, and E, `h / (1 − ρ)`, moves ±40% with it);
  * - the file's commits, by every process, counted from its write-ahead log (`walCommits`): X a second; the lock's
  *   service time, the time it is held per commit, is `h = ρ / X`, and `C = 1 / h` the file's capacity in commits a
  *   second. (The probe's own one-row hold stood for it before: in ticket 27 under load 135 to 208 ms, against the
  *   runners' 412 ms, so E read a third of the wait a commit met);
- * - each probe's latency, from asking to its commit's end: their mean is `M`, the wait a commit met.
+ * - each probe's latency, from asking to its commit's end: their mean is `M`, the wait a commit met;
+ * - each wait of a runner's write for its process's one connection, as each runner says it (`accountLoops`): their
+ *   mean is `Q`, the wait a commit meets behind its own process's queue before it can ask for the lock at all. The
+ *   probe, a process of its own, never meets it: under load a runner's connection made one write in about 2 s, each
+ *   behind the others queued on it (ticket 27, decision 447), and E counted none of that.
  *
  * - each read of the runners' message read loops, as each runner says it (`accountLoops`, in a file beside the
  *   test's: when it began, how long it took, what it found): a message handed to a runner through its read loop waits
@@ -30,8 +41,8 @@
  *   (ticket 27): it waits for the connection behind the process's other writes, then for the lock, as no single
  *   commit does, so a hop is not a commit.
  *
- * A commit's expected wait is `E = max(h / (1 − ρ), M)`: the wait of one server's queue at occupancy ρ, with service
- * time h, or the wait measured if longer. The gate for a step is
+ * A commit's expected wait is `E = max(h / (1 − ρ), M) + Q`: the wait of one server's queue at occupancy ρ, with
+ * service time h, or the wait measured if longer, after its wait behind its own process's queue. The gate for a step is
  *
  *     gate = base + k × min(L, W_MAX) + hops × min(I, W_MAX),   L = max(E, the probe in flight's time so far)
  *
@@ -109,26 +120,45 @@ export const W_MAX = 15_000
 export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number }
 /** The file's commits, by every process, counted from its write-ahead log: how many, over how long (ms). */
 export interface Rate { readonly commits: number; readonly ms: number }
+/** The widest band of the per-commit bound that still gives a verdict whatever its low end: no wider than a free
+ *  machine's own scatter, where the worst commit, the probe's own, took 70 ms (GD2). */
+export const BAND_FREE = 100
 /** What the probes so far say of the file's write lock (see above), a probe in flight `inFlight` ms so far, and the
  *  file's commits meanwhile (`rate`): its service time is the time the lock is held per commit, `ρ / X` (X the commits
- *  a second), or, with no commits counted, the probe's own hold. */
-export const derive = (samples: ReadonlyArray<Sample>, inFlight: number, rate?: Rate) => {
+ *  a second), or, with no commits counted, the probe's own hold.
+ *
+ *  Whether the samples are too few for a verdict (`sparse`): `ρ` is a fraction of `n` samples, and E, through
+ *  `h / (1 − ρ)`, moves with it, the more the nearer ρ is to 1 (at ρ 0.9, σ 0.04 moves E ±40%). The bound a gate reads,
+ *  `min(E, W_MAX)`, is taken at both ends of ρ's 2σ band, `ρ' ± 2√(ρ'(1 − ρ')/n)`, `ρ'` with half a sample added to
+ *  each side (`(held + ½) / (n + 1)`, so that no sample held, or every one, still has a band). Wider than its low end
+ *  and than `BAND_FREE`, the bound is not known to a factor of 2, and no gate read from it gives a verdict: the probe
+ *  is too sparse, and says so (`report`), never a silently wide gate. A band whose low end is the lease is saturated
+ *  whatever ρ is in it; a probe in flight for the lease is a hang, whatever the samples. */
+export const derive = (samples: ReadonlyArray<Sample>, inFlight: number, rate?: Rate, behind = 0) => {
   const n = samples.length
   const made = samples.filter((s) => s.latency !== undefined && s.hold !== undefined)
-  const rho = n === 0 ? 0 : samples.reduce((a, s) => a + s.busy, 0) / n
+  const held = samples.reduce((a, s) => a + s.busy, 0)
+  const rho = n === 0 ? 0 : held / n
   const own = made.length === 0 ? 0 : made.reduce((a, s) => a + s.hold!, 0) / made.length
-  const h = rate !== undefined && rate.commits > 0 && rho > 0 ? rho * rate.ms / rate.commits : own
   const m = made.length === 0 ? 0 : made.reduce((a, s) => a + s.latency!, 0) / made.length
-  const queued = rho >= 1 ? Infinity : h / (1 - rho)
-  const expected = Math.max(queued, m)
+  const service = (r: number) => rate !== undefined && rate.commits > 0 && r > 0 ? r * rate.ms / rate.commits : own
+  const at = (r: number) => Math.max(r >= 1 ? Infinity : service(r) / (1 - r), m) + behind
+  const h = service(rho)
+  const expected = at(rho)
   const saturated = n > 0 && expected >= W_MAX
   const l = Math.max(expected, inFlight)
+  const hung = inFlight >= W_MAX
+  const mid = (held + 0.5) / (n + 1), spread = n === 0 ? 1 : 2 * Math.sqrt(mid * (1 - mid) / n)
+  const low = Math.min(at(Math.max(0, mid - spread)), W_MAX), high = Math.min(at(Math.min(1, mid + spread)), W_MAX)
+  const sparse = !hung && (n === 0 || high - low > Math.max(low, BAND_FREE))
   const fmt = (ms: number) => Number.isFinite(ms) ? `${Math.round(ms)} ms` : "unbounded"
-  const state = `ρ ${rho.toFixed(2)}, h ${h.toFixed(1)} ms, C ${h > 0 ? (1000 / h).toFixed(1) : "unbounded"} commits/s, E ${fmt(expected)} a commit`
+  const state = `ρ ${rho.toFixed(2)}, h ${h.toFixed(1)} ms, C ${h > 0 ? (1000 / h).toFixed(1) : "unbounded"} commits/s, Q ${Math.round(behind)} ms, E ${fmt(expected)} a commit`
   return {
-    rho, h, expected, saturated, l, state,
-    /** Why a gate missed now was missed: the storage hung, or saturated, or neither (a liveness failure). */
-    why: inFlight >= W_MAX ? `the storage hung: a probe in flight ${Math.round(inFlight)} ms (${state})`
+    rho, h, expected, saturated, l, state, sparse,
+    /** Why a gate missed now was missed, or gives no verdict: the storage hung, or the probe is too sparse, or the
+     *  storage saturated, or none of these (a liveness failure). */
+    why: hung ? `the storage hung: a probe in flight ${Math.round(inFlight)} ms (${state})`
+      : sparse ? `probe too sparse: ${n} samples put the bound a commit between ${fmt(low)} and ${fmt(high)} (ρ's 2σ band), not known to a factor of 2 (${state})`
       : saturated ? `storage saturated: ${state}, at least the lease (${W_MAX} ms)` : `liveness: missed at ${state}`
   }
 }
@@ -167,20 +197,34 @@ export const LOOPS_SUFFIX = "-shem-loops"
 /** One read of a runner's message read loop: its process, when it began (epoch ms), how long it took, what it found. */
 export interface LoopRead { readonly pid: number; readonly start: number; readonly ms: number; readonly found: number }
 /**
- * In a runner process of a test: account for each read of its message read loops (the provider's test hook, beside
- * any other set) in the file beside `sqlite` (`LOOPS_SUFFIX`), one line a read.
+ * In a runner process of a test: account for each read of its message read loops, and each wait of its writes for
+ * the process's connection (a holder of the normal queue, not lent it: the provider's test hooks, beside any other
+ * set), in the file beside `sqlite` (`LOOPS_SUFFIX`), one line each (`c <pid> <wait>` for a wait).
  */
 export const accountLoops = (sqlite: string): void => {
   const key = Symbol.for("shem/cluster/testing")
   const g = globalThis as { [k: symbol]: unknown }
-  const hooks = (g[key] ?? {}) as { loop?: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void }
-  const other = hooks.loop
+  type Hooks = {
+    loop?: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void
+    conn?: (queue: string, lent: boolean, asked: number, given: number) => void
+  }
+  const hooks = (g[key] ?? {}) as Hooks
+  const other = hooks.loop, otherConn = hooks.conn
   const file = sqlite + LOOPS_SUFFIX
-  g[key] = { ...hooks, loop: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => {
-    other?.(start, preEnd, end, shards, requests)
-    try { appendFileSync(file, `${process.pid} ${(performance.timeOrigin + start).toFixed(1)} ${(end - start).toFixed(1)} ${requests.filter((r) => !r.startsWith("FAILED")).length}\n`) } catch { /* (the test's directory gone: nothing to account to) */ }
-  } }
+  const put = (line: string) => { try { appendFileSync(file, line) } catch { /* (the test's directory gone: nothing to account to) */ } }
+  g[key] = { ...hooks,
+    loop: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => {
+      other?.(start, preEnd, end, shards, requests)
+      put(`${process.pid} ${(performance.timeOrigin + start).toFixed(1)} ${(end - start).toFixed(1)} ${requests.filter((r) => !r.startsWith("FAILED")).length}\n`)
+    },
+    conn: (queue: string, lent: boolean, asked: number, given: number) => {
+      otherConn?.(queue, lent, asked, given)
+      if (queue === "normal" && !lent) put(`c ${process.pid} ${(given - asked).toFixed(1)}\n`)
+    } }
 }
+/** A commit's mean wait behind its own process's queue (ms): the mean of the runners' writes' waits for their
+ *  connection (`accountLoops`); 0 with none yet. */
+export const behindQueue = (waits: ReadonlyArray<number>): number => waits.length === 0 ? 0 : waits.reduce((a, w) => a + w, 0) / waits.length
 /**
  * A loop's iteration as a hop waits for it (ms): the mean wait from a moment at random to the start of the next read
  * of the loop holding the message (`Σc² / 2Σc` over the gaps c between each loop's reads, start to start), plus the
@@ -199,12 +243,14 @@ export const loopIteration = (reads: ReadonlyArray<LoopRead>): number => {
   const counted = found.length > 0 ? found : reads
   return (sum > 0 ? squares / (2 * sum) : 0) + counted.reduce((a, r) => a + r.ms, 0) / counted.length
 }
-/** The reads accounted in `path` (`accountLoops`) from now on, read as far as written each time it is asked. */
-export const loopReads = (path: string): (() => ReadonlyArray<LoopRead>) => {
+/** The reads and the connection waits accounted in `path` (`accountLoops`) from now on, read as far as written each
+ *  time it is asked. */
+export const loopReads = (path: string): (() => ReadonlyArray<LoopRead>) & { readonly waits: ReadonlyArray<number> } => {
   const reads: Array<LoopRead> = []
+  const waits: Array<number> = []
   let offset = 0, rest = "", fd: number | undefined
   const chunk = Buffer.alloc(65536)
-  return () => {
+  const read = () => {
     try {
       fd ??= openSync(path, "a+")
       for (;;) {
@@ -214,6 +260,7 @@ export const loopReads = (path: string): (() => ReadonlyArray<LoopRead>) => {
         const lines = (rest + chunk.toString("utf8", 0, n)).split("\n")
         rest = lines.pop()!
         for (const l of lines) {
+          if (l.startsWith("c ")) { const w = Number(l.split(" ")[2]); if (Number.isFinite(w)) waits.push(w); continue }
           const [pid, start, ms, found] = l.split(" ").map(Number) as [number, number, number, number]
           if (Number.isFinite(found)) reads.push({ pid, start, ms, found })
         }
@@ -221,10 +268,11 @@ export const loopReads = (path: string): (() => ReadonlyArray<LoopRead>) => {
     } catch { if (fd !== undefined) { try { closeSync(fd) } catch {} fd = undefined } }
     return reads
   }
+  return Object.assign(read, { waits })
 }
 
 /** The probe of `sqlite`'s write lock, and of its runners' read loops (`accountLoops`), from now until this process exits. */
-export const probe = (sqlite: string) => {
+export const probe = (sqlite: string, slot = 200, early = 3) => {
   let worst = 0
   let since: number | undefined
   const samples: Array<number> = []
@@ -249,47 +297,110 @@ export const probe = (sqlite: string) => {
     let turn; try { turn = fs.openSync(${JSON.stringify(sqlite)} + ${JSON.stringify(TURN_SUFFIX)}, "a+"); fs.closeSync(turn); turn = fs.openSync(${JSON.stringify(sqlite)} + ${JSON.stringify(TURN_SUFFIX)}, "r+") } catch { turn = undefined }
     let said = 0
     const say = (v) => { if (turn !== undefined) try { fs.writeSync(turn, v.padEnd(16), 0) } catch {} }
-    // (samples at random times 100 to 300 ms apart on a clock of their own, not after the probe's commits: those land
-    // as another process lets the lock go, and asks timed from them fell in step with its holds, ρ 0.59 on a file held
-    // 40% of the time, GD2; a sample while a probe still waits finds the lock held)
-    let inFlight = false
-    const tick = () => {
-      if (inFlight) process.stdout.write("b\\n"); else once()
-      setTimeout(tick, 100 + Math.random() * 200)
+    // (stratified samples: the window is cut into slots of ${slot} ms from the probe's start, and each slot is sampled
+    // once, at a time uniform over it, on a clock of its own. Each sample's time is uniform over its slot, so the
+    // fraction found held is, in expectation, exactly the window's occupancy, whatever the holders' rhythm, and its
+    // variance at most simple random sampling's. A sample is the lock's state at its slot's time, and one whose state
+    // then is not known is not counted (the probe says how many, l):
+    // - due while the probe makes its own commit: held. The commit stops its event loop (synchronous, an fsync), so
+    //   such a sample fired just after it, as the probe let the lock go: counted as an ask then, a quarter of the asks
+    //   in ticket 27 under load came within 5 ms of the probe's own commit and found the lock free 69% of the time,
+    //   against 23% for the rest, and ρ read 0.01 to 0.04 under the occupancy;
+    // - due while the probe asks: it asks again at the sample's time, and the sample is what that ask found (held,
+    //   or free, and the probe takes the lock then). Counted held until the probe took the lock, ρ read high: the
+    //   other let it go somewhere between two asks, 2 ms apart and later, as the probe's timers fire late, and the
+    //   wait to the sample's time held the next ask back, so a sample in that gap was mostly free (GD2 z +0.7 over 15
+    //   runs; not counted there, 76 of 84 such samples were free, z +0.4);
+    // - otherwise the probe asks, at the sample's own time: its timer is set EARLY ms early, from the lateness
+    //   measured, and it waits out the rest on the clock. A timer set for the time itself fired 1.2 ms late at the
+    //   median, and the system lets timers due close together fire together: on a file another process held from
+    //   timers of its own, the asks bunched at its wakeups, 110 in the 0.25 ms after a hold's start against 15 to 20
+    //   in others, and as many just before its end, so ρ read high, z +0.8 over 20 runs, GD6. A sample whose timer
+    //   fired more than LATE ms past its time, early as it was set, is not counted.)
+    let inFlight = false, flightStart = -Infinity, flightEnd = -Infinity, lastHeld = -Infinity, took = -Infinity
+    // (samples whose timer fired late while the probe asked, decided once it has the lock: held up to its last ask
+    // that found the lock held, not known after)
+    const asking = []
+    const held = (due) => process.stdout.write(due <= lastHeld || due >= took ? "b\\n" : "l\\n")
+    const start = performance.now()
+    process.stdout.write("t " + (performance.timeOrigin + start) + "\\n")
+    let slots = 0
+    // (the margin from the timers' lateness measured: the latest of the last 100 firings past their set time, and
+    // 1 ms more, at least ${early} ms and at most a quarter of a slot. A fixed 3 ms left a sample late whenever its
+    // timer was 3 ms late, as under load it is; and the samples left late are not the others' like: GD6 dropping 63%
+    // of them read ρ low, z -0.6 over 12 runs)
+    const lateness = [], LATE = 0.05
+    let EARLY = ${early}
+    const margin = (ms) => { lateness.push(ms); if (lateness.length > 100) lateness.shift(); EARLY = Math.min(${slot} / 4, Math.max(${early}, Math.max(...lateness) + 1)) }
+    const until = (due) => { while (performance.now() < due) { /* (to the sample's own time) */ } }
+    const at = (due) => {
+      const set = Math.max(due - EARLY, performance.now())
+      setTimeout(() => { margin(performance.now() - set); until(due); fire(due) }, set - performance.now())
+    }
+    const next = () => at(start + slots * ${slot} + Math.random() * ${slot})
+    const fire = (due) => {
+      for (;;) {
+        const onTime = performance.now() - due <= LATE
+        if (inFlight && due >= flightStart) { if (!onTime) asking.push(due); else process.stdout.write(take() ? "k\\n" : "b\\n") }
+        else if (due >= flightStart && due <= flightEnd) held(due)
+        else if (onTime) once()
+        else process.stdout.write("l\\n")
+        slots++
+        const following = start + slots * ${slot} + Math.random() * ${slot}
+        if (following - EARLY > performance.now()) { at(following); return }
+        until(following)
+        due = following
+      }
+    }
+    // (one ask for the lock: taken, the probe's commit made, or held)
+    let asked = 0, busy = 0, flight = 0
+    const take = () => {
+      try { db.exec("begin immediate") } catch (e) {
+        if (!isBusy(e)) throw e
+        busy = 1
+        lastHeld = performance.now()
+        const now = Date.now(); if (now - said >= 5) { said = now; say(String(now)) }
+        return false
+      }
+      took = performance.now()
+      if (busy) { said = 0; say("0") }
+      put.run(Date.now()); db.exec("commit")
+      const end = performance.now()
+      inFlight = false
+      flightEnd = end
+      for (const due of asking.splice(0)) held(due)
+      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + "\\n")
+      return true
     }
     const once = () => {
       inFlight = true
+      flightStart = performance.now()
+      lastHeld = -Infinity
+      took = Infinity
       process.stdout.write("s\\n")
-      const t = performance.now()
-      let busy = 0
-      const attempt = () => {
-        try { db.exec("begin immediate") } catch (e) {
-          if (!isBusy(e)) throw e
-          busy = 1
-          const now = Date.now(); if (now - said >= 5) { said = now; say(String(now)) }
-          setTimeout(attempt, 2); return
-        }
-        const took = performance.now()
-        if (busy) { said = 0; say("0") }
-        put.run(Date.now()); db.exec("commit")
-        const end = performance.now()
-        inFlight = false
-        process.stdout.write("e " + (end - t) + " " + (end - took) + " " + busy + "\\n")
-      }
+      asked = performance.now()
+      busy = 0
+      const mine = ++flight
+      // (asked again every 2 ms until taken, by this flight's asks or a sample's)
+      const attempt = () => { if (mine === flight && inFlight && !take()) setTimeout(attempt, 2) }
       attempt()
     }
-    tick()`], { stdio: ["ignore", "pipe", "inherit"] })
+    next()`], { stdio: ["ignore", "pipe", "inherit"] })
   child.unref()
   ;(child.stdout as unknown as { unref?: () => void }).unref?.()
   process.on("exit", () => { if (child.exitCode === null) child.kill("SIGKILL") })
   let buffered = ""
+  let slotsFrom: number | undefined, late = 0
   child.stdout!.on("data", (d: Buffer) => {
     buffered += d.toString()
     const lines = buffered.split("\n")
     buffered = lines.pop()!
     for (const l of lines) {
       if (l === "s") since = performance.now()
+      else if (l.startsWith("t ")) slotsFrom = Number(l.slice(2))
+      else if (l === "l") late++
       else if (l === "b") probes.push({ busy: 1 })
+      else if (l === "k") probes.push({ busy: 0 })
       else if (l.startsWith("e ")) {
         const [ms, hold, busy] = l.slice(2).split(" ").map(Number) as [number, number, number]
         samples.push(ms); worst = Math.max(worst, ms); since = undefined
@@ -302,8 +413,8 @@ export const probe = (sqlite: string) => {
   // (read every 100 ms as well: a checkpoint's restart writes the log again from its start, over frames not yet read)
   setInterval(wal, 100).unref()
   const began = performance.now()
-  const now = () => derive(probes, inFlight(), { commits: wal(), ms: performance.now() - began })
   const loops = loopReads(sqlite + LOOPS_SUFFIX)
+  const now = () => { loops(); return derive(probes, inFlight(), { commits: wal(), ms: performance.now() - began }, behindQueue(loops.waits)) }
   const iteration = () => loopIteration(loops())
   const stepOfK = (k: number | Step): Step => typeof k === "number" ? { commits: k, hops: 0 } : k
   return {
@@ -313,7 +424,20 @@ export const probe = (sqlite: string) => {
     state: () => now().state,
     why: () => now().why,
     saturated: () => now().saturated,
+    /** Whether the samples so far are too few for a verdict (`derive`). */
+    sparse: () => now().sparse,
     rho: () => now().rho,
+    /** How many samples `ρ` is the fraction of. */
+    n: () => probes.length,
+    /** When the probe's first slot began (epoch ms), once it has said so: its slots are `slot` ms each from then. */
+    slotsFrom: () => slotsFrom,
+    /** How many samples were not counted, the lock's state at their time not known: their timer fired too late, or
+     *  they fell between the probe's last ask that found the lock held and its taking it. */
+    late: () => late,
+    /** How long the probe itself held the lock so far, its commits' holds summed (ms). */
+    ownHeld: () => probes.reduce((a, s) => a + (s.hold ?? 0), 0),
+    /** The time per commit of the file, by every process, since the probe began (ms): `h` is `ρ` times it. */
+    perCommit: () => { const c = wal(); return c > 0 ? (performance.now() - began) / c : Infinity },
     /** The lock's service time so far (ms): the time it is held per commit, by every process. */
     h: () => now().h,
     expected: () => now().expected,
@@ -327,7 +451,7 @@ export const probe = (sqlite: string) => {
     summary: () => {
       const s = [...samples].sort((a, b) => a - b)
       const median = s.length === 0 ? 0 : s[Math.floor(s.length / 2)]!
-      return `storage probe: ${s.length} commits, median ${Math.round(median)} ms, worst ${Math.round(Math.max(worst, inFlight()))} ms; ${now().state}${now().saturated ? " (saturated)" : ""}; I ${Math.round(iteration())} ms a hop over ${loops().length} loop reads`
+      return `storage probe: ${s.length} commits, median ${Math.round(median)} ms, worst ${Math.round(Math.max(worst, inFlight()))} ms; ${now().state}${now().saturated ? " (saturated)" : ""}; I ${Math.round(iteration())} ms a hop over ${loops().length} loop reads; ${late} of ${late + probes.length} samples not counted, their state not known`
     }
   }
 }
@@ -367,6 +491,13 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   console.log(`# ${gauge.summary()}`)
   if (safety.length === 0) console.log(`ok - ${name}: safety (${kept})`)
   else console.log(`not ok - ${name}: safety\n  ${safety.join("\n  ")}`)
+  // (a probe too sparse gives no verdict on liveness, its gates met or missed: what they should have been is not known.
+  // A control that failed is still said, as a control)
+  const gated = !Exit.isSuccess(exit) && String(exit.cause).includes("not done within its gate")
+  if (gauge.sparse() && (Exit.isSuccess(exit) || gated)) {
+    console.log(`not ok - ${name}: liveness: no verdict, ${gauge.why()}`)
+    return true
+  }
   // (a run on a saturated storage fails its liveness, though every step met its gate: the lease cannot be kept)
   const live = Exit.isSuccess(exit) && !gauge.saturated()
   if (Exit.isSuccess(exit) && !live) console.log(`not ok - ${name}: liveness (${gauge.why()})`)

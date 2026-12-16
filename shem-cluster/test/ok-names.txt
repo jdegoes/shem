@@ -78,10 +78,17 @@
 1	DROP306-C an element that arrives after its stream's end is dropped on Effect Cluster
 1	Effect Cluster, with restarts, answers each failing callee as the table says
 2	Effect Cluster, with restarts, gives the model's outcomes and final state
+1	GC1 eight transactions queued behind another process's lock land in one commit, each answered, each seeing those before it
+1	GC2 one failing transaction among eight is rolled back alone and answered with its failure; the others commit together
+1	GC3 a write outside a transaction joins the group, one failing is answered alone; a Store write made in a member that rolls back is made again
+1	GC4 a plain read queued behind a member never runs inside the open group
 1	GD1 the gate's per-commit bound is the lock's expected wait, from its occupancy, service time and the wait measured, not the worst probe's; at the lease it says the storage saturated (bounds 851, 20, 500, 7600 ms; storage saturated
-1	GD2 on a file another process holds 40% of the time, the probe measures the occupancy, the storage is not saturated, and the bound is the expected wait (storage probe
+1	GD2 on a file another process holds 40% of the time, the probe measures the occupancy it held, within 4 binomial σ, the storage is not saturated, and the bound is the expected wait (storage probe
 1	GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap
 1	GD4 a step's hops add the read loops' iteration as the runners account for it
+1	GD5 a commit's expected wait counts its wait behind its own process's queue, as the runners account for their writes' waits for the connection
+1	GD6 on a file another process holds for the middle half of each of the probe's slots, in phase with them, ρ is the occupancy measured, within 4 binomial σ
+1	GD7 a probe whose samples are too few for its σ gives no verdict on liveness, met gates or missed, and says so; enough samples, a free machine, a saturated or hung storage still give one (probe too sparse
 1	HB-C1 a function run called through the Cluster provider runs ahead until its caller holds 10,000, then waits for a read
 1	HB-C2 a function run waiting for room is interrupted once its caller goes away
 1	HB-C3 an actor's turn waits while its caller holds 10,000 elements unread, other messages go on, and it is applied once the caller reads
@@ -138,6 +145,11 @@
 1	SQ4 two runners in one process, each in a tight loop of transactions (yielding mid-way) and Store writes, at once
 1	SQ5 a new file whose write lock another process holds
 1	SQ6 the SQL client waits for another process's write lock without blocking the event loop, its statements in the order made and a transaction's together
+1	SY1 the SQL client's connection reports synchronous = FULL, as the client itself reads it
+1	SY2 the Store's connection, opened on its own, reports synchronous = FULL
+1	SY3 the collector's connection, opened on its own, reports synchronous = FULL
+1	SY4 every connection a host opens reports synchronous = FULL
+1	SY5 with SQLite's default made NORMAL, every connection a host opens still reports synchronous = FULL
 1	acknowledgements on Effect Cluster
 1	actor-to-actor
 12	audit 4
@@ -148,7 +160,7 @@
 2	cluster faults
 2	cluster values
 1	counter-state
-17	coverage
+19	coverage
 1	delivery on Effect Cluster
 1	delivery on Effect Cluster across a restart point
 1	delivery on Effect Cluster, the callee to its caller
@@ -161,6 +173,8 @@
 4	forwarded order
 1	function
 1	gates
+2	group commit
+2	group crash
 1	receives
 1	refused sends on Effect Cluster
 1	release flood

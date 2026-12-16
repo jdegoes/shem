@@ -17,7 +17,10 @@
     "pre-read": {"oks": 2, "wall": 1.5, "cpu": 1.4, "kind": "cpu", "deadline": 204},
     "release-flood": {"oks": 1, "wall": 15, "cpu": 2, "kind": "timer", "deadline": 204},
     "gates-hang": {"oks": 1, "wall": 18, "cpu": 1, "kind": "timer", "deadline": 204},
-    "gates-derive": {"oks": 4, "wall": 22, "cpu": 1, "kind": "timer", "deadline": 204},
+    "gates-derive": {"oks": 7, "wall": 36, "cpu": 1, "kind": "timer", "deadline": 204},
+    "group-commit": {"oks": 4, "wall": 3, "cpu": 1, "kind": "timer", "deadline": 204},
+    "synchronous": {"oks": 5, "wall": 5, "cpu": 1, "kind": "timer", "deadline": 204},
+    "group-crash:fast": {"oks": 1, "wall": 120, "cpu": 130, "kind": "timer", "deadline": 400},
     "lock-turn": {"oks": 2, "wall": 10, "cpu": 2, "kind": "timer", "deadline": 204},
     "ticket27-end": {"oks": 2, "wall": 16.6, "cpu": 2.3, "kind": "timer", "deadline": 204},
     "ticket28": {"oks": 2, "wall": 16.9, "cpu": 1.8, "kind": "timer", "deadline": 204},
@@ -77,7 +80,8 @@
     "properties-consistency:fast": {"oks": 3, "wall": 3.8, "cpu": 0.8, "kind": "timer", "deadline": 204},
     "properties-bookkeeping:fast": {"oks": 2, "wall": 12.6, "cpu": 0.7, "kind": "timer", "deadline": 204},
     "properties-faults:fast": {"oks": 2, "wall": 40.1, "cpu": 1.2, "kind": "timer", "deadline": 255},
-    "properties-values:fast": {"oks": 2, "wall": 5.3, "cpu": 0.9, "kind": "timer", "deadline": 204}
+    "properties-values:fast": {"oks": 2, "wall": 5.3, "cpu": 0.9, "kind": "timer", "deadline": 204},
+    "properties-group-commit:fast": {"oks": 2, "wall": 1.5, "cpu": 0.8, "kind": "timer", "deadline": 204}
   },
   "properties": {
     "properties": {"oks": 1, "wall": 9.6, "cpu": 1.7, "kind": "timer", "deadline": 204},
@@ -88,7 +92,9 @@
     "properties-consistency": {"oks": 3, "wall": 116.3, "cpu": 5.7, "kind": "timer", "deadline": 510},
     "properties-bookkeeping": {"oks": 2, "wall": 61.9, "cpu": 1.6, "kind": "timer", "deadline": 340},
     "properties-faults": {"oks": 2, "wall": 100.6, "cpu": 2.2, "kind": "timer", "deadline": 510},
-    "properties-values": {"oks": 2, "wall": 43.6, "cpu": 3.2, "kind": "timer", "deadline": 255}
+    "properties-values": {"oks": 2, "wall": 43.6, "cpu": 3.2, "kind": "timer", "deadline": 255},
+    "properties-group-commit": {"oks": 2, "wall": 9, "cpu": 4.4, "kind": "timer", "deadline": 204},
+    "group-crash": {"oks": 1, "wall": 420, "cpu": 380, "kind": "timer", "deadline": 900}
   },
   "e2e": {
     "e2e.mjs": {"oks": 18, "wall": 32.2, "cpu": 4.2, "kind": "timer", "deadline": 300}
