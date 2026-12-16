@@ -710,14 +710,52 @@ output gate until it ends. While it is closed, nothing that depends on
 the write leaves: no reply, no request or element a turn sends, no later
 delivery, and no other write, so every write is made in order, one at a
 time, and a caller never hears of a turn before it is stored. A write
-that fails, at once or late, refuses its turn as a refused save always
-did: the actor goes back to its last snapshot, nothing the turn made is
-sent, and its caller hears interruption, whatever the failure (a defect
-or a typed error, as a fencing store's `Fenced`). An entry point that
+that fails, at once or late, by a defect or a typed error (a fencing
+store's `Fenced`), refuses its turn: the actor goes back to its last
+snapshot and nothing the turn made is sent, neither its state, its
+sends, its timers nor its reply. The turn's message is then delivered
+again, at least once, until a run of it is saved, and its caller hears
+that run, on every provider (decision 481). On Golem no Shem store write
+refuses a turn (an actor's state is its agent's, kept by Golem's oplog):
+a turn cut short there is retried by Golem, and its caller hears the run
+kept, its state applied once (`scripts/rerun-turn.mjs`). The pause between tries
+starts at 200 ms and doubles, at most `ShemProvider.RefusedTurnWait` (a
+`Context.Reference`, by default the provider's lease: the runners' on
+Effect Cluster, and on memory, SQLite and Cloudflare, which have none,
+the same 15 s, so one law has one default everywhere; Cloudflare reads
+it from the `functions` Layer). A store that keeps refusing does not
+hold the caller for ever: past `RefusedTurnWait` from the turn's first
+refusal the caller hears `Unavailable` with the reason `StoreRefused`
+and `ran: true`, once, whether it is Effect code or an actor, and the
+message is still tried, so the call may yet be applied (make it again
+only if the method is idempotent, or with the same idempotency key).
+The wait is measured from the first refusal its current host sees; a
+move (Effect Cluster: another runner takes the actor) or an eviction
+(Cloudflare: the object leaves memory) starts it again. A refused
+message holds the actor's later messages, so the one tried again goes
+first, on every provider (on Cloudflare the object refuses the later
+ones to their senders, which send them again, until it is stored).
+Golem has no store write to refuse. An entry point that
 writes before it answers (`Actor.create`, `submit`, `trigger`,
-`triggerAt`) answers once its write is made, and fails if it is refused.
-A store reads its own writes, made or waiting. `test/output-gate.ts`
-checks each over a store that holds a chosen write.
+`triggerAt`) answers once its write is made, and fails if it is refused,
+however late. A write no caller waits on refuses what it is for alike:
+the provider's own moves of a store from before, as it starts, fail its
+Layer whether the store refuses at once or late, and the Layer is built
+only once they are made. A store reads its own writes, made or waiting.
+A store whose reads show writes still waiting says which (`waiting(id)`:
+the write of `id` it still waits to make, an Effect done once it is made
+and failing if it is refused), so a provider that runs turns side by
+side (Effect Cluster, where each entity has its own gate) makes a turn
+that read such a value wait on that write before it writes or sends
+anything, and refuses the turn (which then runs again) if the write is
+refused: nothing leaves on a value the store may never hold. Cluster's
+SQLite store gives it. A store that shows only what it has made needs
+none. `test/output-gate.ts` checks each over a store that holds a chosen
+write (OG-8: `Unavailable` at the bound, and a store that recovers
+after it applies the turn once); Cluster's `test/output-gate.ts` checks
+the same of Cluster, and runs one refused turn, and one the store keeps
+refusing (CU), on memory, SQLite and Cluster alike; Cloudflare's
+`test/refused-turn.mjs` runs both there.
 
 A `Store` may also offer `swap(id, expected, next)`, an atomic compare
 and set. If the entry is `expected` (`undefined` meaning absent), it is
@@ -840,6 +878,7 @@ tagged union, `UnavailableReason`:
 | `EndUndecodable` | the call's end does not decode (`method?`, `detail`) |
 | `NotMoved` | Golem's router could not move the actor's agent (`detail`) |
 | `NotStarted` | it did not start in the first-call bound (no element, no end) |
+| `StoreRefused` | the store kept refusing the call's turn (`detail`) |
 
 Its `ran` says whether the call had begun. It is `false` only where the
 code proves the callee did nothing of the call, because it was refused

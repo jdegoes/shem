@@ -366,6 +366,9 @@ else echo "not ok - old-agents: $oldmade"; fail=1; fi
 # each element once, then its end (Golem recovers an agent by replaying its oplog, so the call goes on and never runs
 # again; a simulated crash is not used: it leaves no evidence that it ended anything)
 part shared && { checked rerun-once 2 node scripts/rerun-once.mjs "$run" || fail=1; }
+# a turn cut short runs again and its caller hears the run kept, its state applied once (decision 481): an actor's
+# turn interrupted while it computes and resumed (the cut proven by its oplog), its bound from an uncut control turn
+part shared && { checked rerun-turn 2 node scripts/rerun-turn.mjs "$run" || fail=1; }
 # a deploy through `npm run deploy` (scripts/deploy.mjs): every request answered; each request through the router during
 # it received within 3 s, or later only as Golem's server log proves Golem's creation of its router agent took that long
 # (deploy-router-within-golem-hold), and answered within Shem's own bound from there (deploy-router-shem-strict); every

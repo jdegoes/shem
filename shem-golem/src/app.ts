@@ -571,6 +571,18 @@ const spinning = () => {
   for (let k = 0; k < SPIN; k++) x = (x * 31 + k) | 0
   return x === 0.5
 }
+/** A turn cut while it computes runs again, and its caller hears the run that was kept (decision 481, on Golem: no Shem
+ *  store write to refuse; Golem retries an invocation cut short, `scripts/rerun-turn.mjs`): `bump` spins in its first
+ *  turn of an instance, then counts once; `count` reads the count. */
+export const TurnOnce = Actor.define("turnonce", { make: { run: Schema.String }, methods: { bump: { result: Schema.Number }, count: { result: Schema.Number } } })
+export const turnOnce = Actor.implement(TurnOnce)({
+  state: Schema.Number,
+  methods: {
+    bump: ({ state, succeed }) => { const n = state + (spinning() ? 2 : 1); return { state: n, do: [succeed(n)] } },
+    count: ({ state, succeed }) => [succeed(state)]
+  },
+  on: { start: () => ({ state: 0 }) }
+})
 /** `paced`: a call of n = 7 spins before its element 4. */
 export const Paced = Fn.define("paced", { argument: { n: Schema.Number, wait: Schema.Number }, emits: Schema.String, result: Schema.String })
 export const paced = Fn.implement(Paced)(({ n, wait }) => Ch.fromTransform(() => Effect.sync(() => {

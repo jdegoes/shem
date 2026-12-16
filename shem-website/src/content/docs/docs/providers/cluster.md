@@ -302,12 +302,28 @@ store's atomic compare and set, `swap`. So:
   savepoint alone, and the rest share one commit (at most 32 writes or
   100 ms; a plain read never runs inside it). Each, a refusal too, is
   answered once that commit lands, so no answer goes out on a write a
-  crash could still lose. Every connection runs at
-  `synchronous = FULL`, set explicitly when the file is opened, so a
-  commit is synced (fsync) before it is answered, whatever SQLite's default
-  in the running build or a preload says. A write of an actor
+  crash could still lose. Durable means on stable storage: every
+  connection runs at `synchronous = FULL` with `fullfsync = 1`, set
+  explicitly when the file is opened, so a commit is synced before it is
+  answered, the drive's cache flushed too (on macOS, `F_FULLFSYNC`; a
+  plain fsync there leaves it in the cache), whatever SQLite's default in
+  the running build or a preload says. On macOS that flush is the price
+  of the guarantee: measured on one Mac (`node:sqlite`, WAL, 100
+  commits), a commit took 14.2 ms with it and 0.05 ms without. On Linux
+  an fsync already reaches stable storage and the pragma costs nothing.
+  A write of an actor
   or call waits no longer than its runner's lease of the shard: once that
-  lapses it is refused (`Fenced`) and the entity stops there. The
+  lapses it is refused (`Fenced`) and the entity stops there. A write
+  of no shard (the provider's own records) waits no longer than a lease
+  either, then is refused (`Stalled`): a process that cannot write for
+  a lease has lost its shards anyway. A turn whose write is refused, so,
+  is delivered again until a run of it is saved, and its caller hears
+  that run, as on memory and SQLite. The store's reads show its writes
+  still waiting, and each entity has its own gate, so an entity's turn
+  that reads a value another's write still waits to make waits for that
+  write before it writes or sends anything, and is refused (and runs
+  again) if that write is; the provider's own lease renewals and wake-ups
+  do not act on a value still waiting either. The
   collector of old messages never waits for the lock: a sweep that meets
   another process's lock is left to the next one.
   Processes take the file's write lock in turn: one waiting for it says

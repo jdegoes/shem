@@ -61,6 +61,8 @@ void systemOf
 // entries (`held.undo`), so the request stayed in memory (`triggered`) and in the entry, never sent, for good; and a
 // restart re-sent it, so a turn the caller heard refused had its triggered request applied (likewise its timer armed).
 // Found by bookkeeping.ts on real providers (memory-durable that cannot list ids, a triggered request, refused).
+// (Since decision 481 the refused turn runs again and its caller hears that run: what the refused run made is never
+// applied, and the run again's request or timer is, once.)
 const B2 = Actor.define("adv109b2", { methods: { note: { argument: { s: Schema.String } }, log: { result: Schema.Array(Schema.String) } } })
 const A2 = Actor.define("adv109a2", { methods: { go: { argument: { what: Schema.String } } } })
 const b2 = Actor.implement(B2)({
@@ -90,7 +92,7 @@ const adv2 = (what: "trigger" | "timer") => silently(Effect.gen(function* () {
   const kept = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
     const heard = yield* Effect.exit(Effect.provide(Actor.client(A2)().go({ what }), ctx))
-    assert.ok(Exit.hasInterrupts(heard), "the refused turn's caller hears interruption")
+    assert.ok(Exit.isSuccess(heard), `the refused turn's caller heard ${String(heard)}, not the run again's outcome`)
     yield* Effect.sleep(80)
     const sys = Context.get(ctx, ShemProvider.ShemProvider) as unknown as Record<symbol, Record<string, Map<unknown, unknown>>>
     return { triggered: sys[SYSTEM]!["triggered"]!.size, timers: sys[SYSTEM]!["timers"]!.size }
@@ -103,11 +105,12 @@ const adv2 = (what: "trigger" | "timer") => silently(Effect.gen(function* () {
     yield* Effect.sleep(80)
     return yield* Effect.provide(Actor.client(B2)().log(), ctx)
   }))
-  assert.deepEqual(log, [], "after a restart, the refused turn's request was applied")
+  // (the refused run's request or timer never applied: only the run again's, once)
+  assert.deepEqual(log, [what === "trigger" ? "from a refused turn" : "from a refused turn's timer"], "after a restart, the refused run's request was applied, or the run again's other than once")
 }))
 
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV109-1 a function call that fails or dies at once leaves no port in memory (memory provider)", adv1 as never)
-  yield* check("ADV109-2 a refused turn's triggered request leaves memory and the store, and a restart never applies it (a store that cannot list its ids)", adv2("trigger") as never)
-  yield* check("ADV109-3 a refused turn's timer leaves memory and the store, and a restart never fires it (a store that cannot list its ids)", adv2("timer") as never)
+  yield* check("ADV109-2 a refused turn's triggered request leaves memory and the store, and only its run again's is applied, once, across a restart (a store that cannot list its ids)", adv2("trigger") as never)
+  yield* check("ADV109-3 a refused turn's timer leaves memory and the store, and only its run again's fires, once, across a restart (a store that cannot list its ids)", adv2("timer") as never)
 })).then(() => process.exit(failed ? 1 : 0))

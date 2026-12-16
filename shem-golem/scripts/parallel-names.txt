@@ -138,6 +138,8 @@
 1	racer-1
 1	racer-2
 1	receives
+1	rerun-turn-control
+1	rerun-turn-cut-once
 1	respelled-key
 1	rest-call-bounded
 1	restart-dropped-as-idle

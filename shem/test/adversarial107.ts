@@ -46,6 +46,10 @@ const adv1 = Effect.gen(function* () {
 // `run` reports a defect and goes on: the caller hears success, the running actor keeps the new state, and the store
 // keeps the old one, so after a restart the change its caller was told of is gone (and the next turns, saved fine,
 // build on a state the store never held). Found by limits.ts ("a later turn's snapshot", refused once).
+// Decision 481: the refused turn is not applied and runs again until a run of it is saved; past `RefusedTurnWait` (a
+// third of the check's bound here) its caller hears `Unavailable` (`StoreRefused`, `ran: true`), and once the store has
+// room the turn lands, once. So the caller hears no success the store does not hold, and the running actor and the
+// store agree, the refused turn applied once.
 const C = Actor.define("adv107cap", { methods: { add: { argument: { s: Schema.String }, result: Schema.Number }, log: { result: Schema.Array(Schema.String) } } })
 const cap = Actor.implement(C)({
   state: Schema.Array(Schema.String), methods: { add: ({ state, argument, succeed }) => ({ state: [...state, argument.s], do: [succeed(state.length + 1)] }), log: ({ state, succeed }) => [succeed(state)] },
@@ -58,21 +62,24 @@ const adv2 = Effect.gen(function* () {
     save: (id: string, s: string) => Effect.sync(() => { if (full && id.startsWith("adv107cap/")) throw new Error("the store is full"); m.set(id, s) }),
     load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { m.delete(id) }), ids: () => [...m.keys()], saveClients: () => Effect.void, loadClients: () => undefined
   }
-  const env = () => ShemProvider.host(cap).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet))
+  const BOUND_MS = 2_000
+  const env = () => ShemProvider.host(cap).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)),
+    Layer.provide(Layer.succeed(ShemProvider.RefusedTurnWait, `${BOUND_MS / 3} millis`)), Layer.provide(quiet))
   const first = yield* Effect.scoped(Effect.provide(Effect.gen(function* () {
     const a = Actor.client(C)()
     yield* a.add({ s: "kept" })
     full = true
-    const refused = yield* Effect.exit(Effect.timeout(a.add({ s: "not stored" }), "2 seconds"))
-    // (read once the store has room again: the running actor shows what the store holds)
+    const refused = yield* Effect.exit(Effect.timeout(a.add({ s: "not stored" }), `${BOUND_MS} millis`))
+    // (read once the store has room again: the running actor shows what the store holds, the turn tried again first)
     full = false
     const running = yield* a.log()
-    return { heard: Exit.isSuccess(refused) ? "success" : "a failure", running }
+    const u = Exit.isFailure(refused) ? refused.cause.reasons.map((r) => (r as { defect?: unknown }).defect).find((d): d is ShemProvider.Unavailable => d instanceof ShemProvider.Unavailable) : undefined
+    return { heard: Exit.isSuccess(refused) ? "success" : u !== undefined ? `Unavailable ${u.reason._tag} ran ${u.ran}` : String(refused), running }
   }), env()))
   const restored = yield* Effect.scoped(Effect.provide(Actor.client(C)().log(), env()))
-  // clean: the caller hears a failure, and the running actor and the store agree
-  assert.deepEqual({ ...first, restored }, { heard: "a failure", running: ["kept"], restored: ["kept"] },
-    "a turn whose snapshot the store refused was told to its caller as a success, and kept by the running actor but not by the store")
+  // clean: the caller hears Unavailable, not a success; the running actor and the store agree, the turn applied once
+  assert.deepEqual({ ...first, restored }, { heard: "Unavailable StoreRefused ran true", running: ["kept", "not stored"], restored: ["kept", "not stored"] },
+    "a turn whose snapshot the store refused: its caller heard other than Unavailable, or the running actor and the store disagree, or it was not applied once")
 }) as unknown as Effect.Effect<void, unknown, never>
 
 // ---------------------------------------------------------------- ADV107-3
@@ -295,7 +302,7 @@ const adv8 = Effect.gen(function* () {
 
 Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV107-1 WorkspaceMemory: a write refused for room (ENOSPC) leaves no directory it made", adv1)
-  yield* check("ADV107-2 memory/SQLite providers: a turn whose snapshot the store refuses is refused to its caller, and the running actor keeps what the store keeps", adv2)
+  yield* check("ADV107-2 memory/SQLite providers: a turn whose snapshot the store keeps refusing: its caller hears Unavailable, not success, and the running actor keeps what the store keeps", adv2)
   yield* check("ADV107-3 a callee's triggered request, element and end to its caller, made in one turn, are each applied once (TestRuntime and memory)", adv3)
   yield* check("ADV107-4 memory/SQLite providers: a triggerAt(at) whose timer the store refuses is not applied", adv4)
   yield* check("ADV107-5 memory/SQLite providers: a store refusing a fired timer's removal does not throw out of a timer callback", adv5)

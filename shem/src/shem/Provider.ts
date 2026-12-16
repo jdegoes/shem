@@ -23,6 +23,10 @@
  *   an implementation's, the registry over what a provider hosts and
  *   registers, and a registered function called with JSON (for a provider
  *   such as Effect Cluster's, which implements the whole `Provider`).
+ * - `DEFAULT_LEASE`, `refusedTurnWaitOf`: the lease every provider
+ *   defaults to (Effect Cluster's shard lease as Shem sets it), and
+ *   `ShemProvider.RefusedTurnWait` in milliseconds, a provider's lease
+ *   where it is unset (decision 481).
  * - `sleepUntil(at)`: waits until `Date.now()` reaches `at`, never before
  *   (Node's timers may end a wait a millisecond early by the wall clock):
  *   how a provider waits for a timer's or a triggered call's time.
@@ -53,4 +57,5 @@ export type { ActorImpl, AnyActorImpl } from "./internal/implement.js"
 export { isImplementation } from "./internal/implement.js"
 /** The bound on what a caller holds unread, the same on every provider: its constants, how an element is measured,
  *  whether there is room, and a function run's Channel run ahead of its caller within it. */
-export { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
+export { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, runAhead, sizeOf } from "./internal/bounds.js"
+export { refusedTurnWaitOf } from "./internal/launch.js"

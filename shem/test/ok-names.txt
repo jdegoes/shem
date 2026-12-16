@@ -83,8 +83,8 @@
 1	ADV108-5 memory/SQLite providers
 1	ADV108-6 memory/SQLite providers
 1	ADV109-1 a function call that fails or dies at once leaves no port in memory
-1	ADV109-2 a refused turn's triggered request leaves memory and the store, and a restart never applies it
-1	ADV109-3 a refused turn's timer leaves memory and the store, and a restart never fires it
+1	ADV109-2 a refused turn's triggered request leaves memory and the store, and only its run again's is applied, once, across a restart
+1	ADV109-3 a refused turn's timer leaves memory and the store, and only its run again's fires, once, across a restart
 1	ADV11-1 an unbound method tool named like an Object member, not bound here, answers the model 'not bound'
 1	ADV11-2 ClaudeAgent
 1	ADV11-3 Harness.structured with a Date field accepts the model's JSON finish and decodes it
@@ -488,8 +488,21 @@
 1	CJ-3 a request that never reached the server applies exactly zero times (any kind); one that did may fail at most once
 1	CJ-4 the caller ended
 1	CJ-5 the caller ended
-1	CLI1 shem run
-1	CLI2 shem run
+1	CLI1 -h, --help and <command> --help print the usage on stdout (exit 0); --version prints Shem's version; shem alone prints it on stderr, a mistake one line
+1	CLI10 list
+1	CLI11 --url
+1	CLI12 --idempotency-key sends the call's key (a fresh one each call without it); a call cut off prints its key, and the retry with it on a persistent SQLite application charges once
+1	CLI13 a .ts application module runs under Node's type stripping
+1	CLI14 a reader that stops early (| head) is not an error; Cli.app refuses an unknown option or headers of another type
+1	CLI15 a manual QA's findings
+1	CLI2 call
+1	CLI3 keys
+1	CLI4 arguments
+1	CLI5 errors name the wrong part (no actor, no method, no function, issues for a bad argument), with a hint line from the module; a receiving method is refused
+1	CLI6 fn/<name>
+1	CLI7 output
+1	CLI8 trigger (and --at) prints null and exits 0; submit prints a receipt; create prints the key; a bad --at, receipt or argument is a mistake
+1	CLI9 the module
 1	CT1 a function tool
 1	CT2 an actor's method with `to` goes to that actor
 1	CT3 an unbound method tool goes to the instance's binding; not bound or bound to another type, refused as the loop refuses
@@ -624,8 +637,9 @@
 2	Mcp.serve, then Mcp.tools, arrives as memory's direct call, answering r's JSON
 2	Mcp.tools imports a tool's JSON Schema as an argument Schema checkJson accepts
 1	OG-1 a suspended snapshot save holds the turn's reply, the request it sends, and later deliveries
-1	OG-2 a suspended save that dies refuses the turn, with nothing of it out
-1	OG-3 a suspended save refused by a typed failure (Fenced) refuses the turn, with nothing of it out
+1	OG-2 a suspended save that dies refuses the turn, nothing of it out; it runs again, its caller hearing the saved run
+1	OG-3 a save refused at once refuses the turn alike; it runs again, its caller hearing the saved run
+1	OG-3 a suspended save refused by a typed failure (Fenced) refuses the turn alike; it runs again, heard once
 1	OG-4 with every write suspending, an actor's snapshots are written in turn order
 1	OG-4 with every write suspending, many turns end as over a synchronous store, one write in flight at a time
 1	OG-5 a create whose write suspends answers once it is made
@@ -635,6 +649,11 @@
 1	OG-5 a triggerAt whose write suspends answers once it is made
 1	OG-5 a triggerAt whose write suspends answers once it is refused
 1	OG-6 while a write is in flight no later delivery's handler starts; once it is made each runs once, in order
+1	OG-7 a store from before whose move the store refuses at once fails the provider's Layer
+1	OG-7 a store from before whose move the store refuses late fails the provider's Layer, as at once
+1	OG-7 a store from before whose move to entries of their own is made
+1	OG-8 a call whose turn the store keeps refusing hears Unavailable (StoreRefused, ran) at RefusedTurnWait, still tried
+1	OG-8 a store that recovers after the caller heard Unavailable applies the turn exactly once
 1	OM1 ask thinks, searches, thinks again and answers
 1	OM2 the actor hears each ask end (ended.ask) and counts it
 1	OM3 modes

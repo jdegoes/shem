@@ -45,7 +45,7 @@
 import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unavailableFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, refusedTurnWaitOf, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, Unavailable, unavailableExit, unavailableFields, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, issuesOf, keyIssuesOf, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
@@ -235,6 +235,13 @@ const NO_ROOM = "no room for a caller's elements"
 class NoRoom extends Error { constructor(readonly need?: Need) { super(NO_ROOM) } }
 /** Whether `e` (here, or from another object's `fetch`) is a `NoRoom`. */
 const isNoRoom = (e: unknown): boolean => e instanceof Error && e.message.includes(NO_ROOM)
+/** A wire to an actor while an invocation of it whose turn the storage refused is not yet stored: refused to its
+ *  sender, which sends it again, so the invocation tried again goes first, as on memory, SQLite and Cluster, where a
+ *  refused message holds the actor's later ones (decision 481; the coordinator's ruling under decision 391). */
+const HELD_BEHIND = "held behind a refused turn of this actor"
+class HeldBehind extends Error { constructor() { super(HELD_BEHIND) } }
+/** Whether `e` (here, or from another object's `fetch`) is a `HeldBehind`. */
+const isHeldBehind = (e: unknown): boolean => e instanceof Error && e.message.includes(HELD_BEHIND)
 /** What a turn waiting for room needs, by caller: its elements' count and characters. */
 type Need = ReadonlyArray<{ readonly handle: string; readonly count: number; readonly chars: number }>
 /** An invoke being delivered (`ShemActor.deliver`): `done` once applied or refused; `waiting` once it first waits for
@@ -375,6 +382,12 @@ const stopKey = (handle: string): string => `cstop:${handle}`
 /** How soon a kept trigger whose turn the storage refused is tried again (memory and SQLite retry such a turn every
  *  200 ms). */
 const TRIGGER_RETRY = 200
+/** How long a caller over a request waits on an invocation whose turn the storage keeps refusing (ms) before it hears
+ *  `Unavailable` (`StoreRefused`, `ran: true`), and the most the pause between its tries grows to, from
+ *  `TRIGGER_RETRY`, doubling (decision 481): `ShemProvider.RefusedTurnWait` as the `functions` Layer gives it, or,
+ *  unset, the lease every provider defaults to (`DEFAULT_LEASE`, Effect Cluster's shard lease as Shem sets it). */
+const refusedTurnWaitIn = (ctx: Context.Context<never> | undefined): number =>
+  refusedTurnWaitOf(ctx === undefined ? undefined : Context.get(ctx, ShemProvider.RefusedTurnWait), DEFAULT_LEASE)
 /** How soon a send another object refused for want of room for a caller's elements is sent again, at most (backing
  *  off from 50 ms): the sender cannot hear when the receiver has room. A turn of this object's own that waits for room
  *  (a kept trigger or stop, its outbox's or its timers' sends to itself) is tried again only once the room it needs has
@@ -1006,10 +1019,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
      */
     private async commit(puts: Record<string, unknown>, deletes: ReadonlyArray<string> = []): Promise<void> {
       const keys = Object.keys(puts)
-      if (keys.length <= MAX_KEYS && deletes.length <= MAX_KEYS) {
-        const written = keys.length > 0 ? this.state.storage.put(puts) : Promise.resolve()
-        const deleted = deletes.length > 0 ? this.state.storage.delete(deletes) : Promise.resolve(0)
-        await Promise.all([written, deleted])
+      // (one write: puts alone, or deletes alone; both go in one transaction, so a storage that refuses one refuses
+      // both: made as two writes, a refused delete left the turn's puts stored, its snapshot and its sends, and the turn,
+      // refused and run again (decision 481), was applied twice)
+      if (keys.length <= MAX_KEYS && deletes.length <= MAX_KEYS && (keys.length === 0 || deletes.length === 0)) {
+        if (keys.length > 0) await this.state.storage.put(puts)
+        else if (deletes.length > 0) await this.state.storage.delete(deletes)
         return
       }
       await this.state.storage.transaction(async (txn) => {
@@ -1111,6 +1126,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           this.outbox = []; this.timersSet = []; this.resendDue = undefined
           return woke
         }
+        // (behind an invocation whose turn was refused: held, refused to its sender, until that one is stored)
+        if (this.refusedFirst !== undefined && receipt === undefined && !(wire.t === "invoke" && wire.handle === this.refusedFirst)) throw new HeldBehind()
         let host: ActorHost | undefined, why = "never created"
         // an actor whose constructor (or argument key) does not work does not exist either
         try { host = await this.load(name, wire) } catch (e) {
@@ -1134,7 +1151,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           if (e instanceof WriteRefused) {
             this.host = undefined; this.outbox = []; this.timersSet = []
             if (receipt) throw e.cause   // (a submission not kept fails)
-            if (wire.t === "invoke" && wire.replyTo.kind !== "void") return [{ to: wire.replyTo, wire: { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true } }]
+            // (an invocation too is refused to its sender, which tries it again, so its caller hears the run that is
+            // stored, decision 481: answered interrupted, it ended a call another try could still apply)
             console.error(`${name}: its creation could not be stored, so the wire is refused (its sender sends it again): ${e.cause instanceof Error ? e.cause.message : String(e.cause)}`)
             throw e.cause
           }
@@ -1274,20 +1292,21 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           // (the alarm for the checks and ends it keeps, set before them: one set for nothing finds nothing to do)
           if (checks.length > 0) this.collectEndsAt(Math.min(...checks))
           await this.commit(entries, [...new Set(stale)].filter((k) => !(k in entries)))
+          if (wire.t === "invoke") { this.refusedInvokes.delete(wire.handle); if (this.refusedFirst === wire.handle) this.refusedFirst = undefined }
         } catch (e) {
           // a write the storage refuses (still too large, full, busy): the actor goes back to what is stored (restored by
-          // the next wire, as after an eviction), so its memory never runs ahead of its storage; an invocation a caller
-          // waits on is answered, interrupted, as one to an actor that cannot start; any other wire (an element, an end,
-          // a timer's, a triggered request) is refused to its sender, which keeps it and sends it again (dropped, a
-          // timer's end or a function's answer was lost and its actor waited for ever, adversarial pass 108; and a
-          // refused timer or alarm left the actor in memory ahead of its storage)
+          // the next wire, as after an eviction), so its memory never runs ahead of its storage; the wire (an
+          // invocation, an element, an end, a timer's, a triggered request) is refused to its sender, which keeps it and
+          // sends it again (dropped, a timer's end or a function's answer was lost and its actor waited for ever,
+          // adversarial pass 108; and a refused timer or alarm left the actor in memory ahead of its storage). So the
+          // turn runs again until a run of it is stored, and an invocation's caller hears that run, as on every provider
+          // (decision 481: answered interrupted, it ended a call that another try, the sender's, could still apply).
+          // A caller over a request is its own sender: `/call` tries it again (`deliverRetrying`).
           this.host = undefined
           if (receipt) throw e   // (a submission not kept fails)
-          if (wire.t === "invoke" && wire.replyTo.kind !== "void") {
-            console.error(`${name}: what a wire made could not be stored, so the invocation is refused: ${e instanceof Error ? e.message : String(e)}`)
-            return [{ to: wire.replyTo, wire: { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true } }]
-          }
           console.error(`${name}: what a wire made could not be stored, so the wire is refused (its sender sends it again): ${e instanceof Error ? e.message : String(e)}`)
+          if (wire.t === "invoke") this.refusedFirst ??= wire.handle
+          if (wire.t === "invoke" && wire.replyTo.kind === "actor") await this.boundRefused(name, wire, e)
           throw e
         }
         this.hostParts = snapshot.length; this.legacyHost = false
@@ -2276,7 +2295,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       const open = (element: (v: unknown, n?: number) => void, end: (w: Wire) => void, ask?: () => void) => {
         this.waiters.set(handle, { element, end, ...(ask !== undefined ? { ask } : {}) })
         if (signal?.aborted) queueMicrotask(goneAway)   // gone before it began
-        void this.deliver(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
+        void this.deliverRetrying(name, { t: "invoke", handle, method, argument: argument === undefined ? encode(m.schemas.argument, undefined) : argument, key: idempotencyKey ?? Idempotency.fresh(), replyTo: { kind: "client", id: handle } })
       }
       if (!streams) return new Response(new ReadableStream({ start: (c) => open(() => {}, (end) => { c.enqueue(line(exitOf(end))); c.close() }), cancel: goneAway }))
       // elements arrive encoded (the wire carries them so); they are passed on as they are
@@ -2286,6 +2305,73 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
           numbered ? () => { try { c.enqueue(line({ ack: true })) } catch { goneAway() } } : undefined),
         cancel: goneAway
       }), { headers: { "content-type": "application/x-ndjson" } })
+    }
+    /** An invocation from a caller over a request (`/call`), its own sender: a turn of it the storage refuses is tried
+     *  again, as memory and SQLite try a refused turn, the pause from `TRIGGER_RETRY` doubling up to the refused-turn
+     *  bound (`refusedTurnWaitIn`), so its caller hears the run that is stored (decision 481). A caller that goes away
+     *  before then had nothing of it applied, and it is tried no more. Past the bound from the first refusal its caller
+     *  hears `Unavailable` (`StoreRefused`, `ran: true`), once (`refusedTooLong`), and it is still tried, until a run of
+     *  it is stored, so the call may yet be applied. */
+    private async deliverRetrying(name: string, wire: Extract<Wire, { t: "invoke" }>): Promise<void> {
+      let pause = TRIGGER_RETRY, wait: number | undefined, told = false
+      let bound: ReturnType<typeof setTimeout> | undefined
+      const waited = () => told || this.waiters.has(wire.handle)
+      // (a caller gone before it was stored: nothing of it applied, and the actor's later wires wait behind it no more)
+      const gone = () => { if (this.refusedFirst === wire.handle) this.refusedFirst = undefined }
+      try {
+        for (;;) {
+          try { await this.deliver(name, wire); return } catch (e) {
+            if (!waited()) return gone()
+            // (behind another's refused turn, not refused itself: it waits, with no bound, as a message behind a refused
+            // one waits on memory, SQLite and Cluster)
+            if (isHeldBehind(e)) {
+              await new Promise((r) => setTimeout(r, TRIGGER_RETRY))
+              if (!waited()) return gone()
+              continue
+            }
+            console.error(`${name}: an invocation's turn was refused; it is tried again: ${e instanceof Error ? e.message : String(e)}`)
+            wait ??= refusedTurnWaitIn(await this.functionContext().catch(() => undefined))
+            const since = Date.now(), at = wait
+            bound ??= setTimeout(() => { if (this.waiters.has(wire.handle)) { told = true; this.refusedTooLong(name, wire, e, Date.now() - since, at) } }, at)
+            await new Promise((r) => setTimeout(r, pause))
+            pause = Math.min(pause * 2, wait)
+            if (!waited()) return gone()
+          }
+        }
+      } finally { if (bound !== undefined) clearTimeout(bound) }
+    }
+    /** By handle, invocations from another actor whose turn this object's storage refused, not yet stored: since when,
+     *  and whether their caller has heard `Unavailable`. */
+    private readonly refusedInvokes = new Map<string, { readonly since: number; told: boolean }>()
+    /** The invocation whose turn the storage refused first, not yet stored: every other wire to this actor waits behind
+     *  it (`HeldBehind`). Kept in memory: an eviction lets the actor's wires go on in any order. */
+    private refusedFirst: string | undefined
+    /** An invocation from another actor whose turn is refused (its sender's outbox sends it again): past the refused-turn
+     *  bound from its first refusal here, its caller is sent `Unavailable` (`StoreRefused`, `ran: true`), once, as on
+     *  memory, SQLite and Cluster; it is still tried (decision 481). A send that fails is made again at the next
+     *  refusal. (Kept in memory: an eviction meanwhile starts the bound again.) */
+    private async boundRefused(name: string, wire: Extract<Wire, { t: "invoke" }>, error: unknown): Promise<void> {
+      const r = this.refusedInvokes.get(wire.handle) ?? { since: Date.now(), told: false }
+      this.refusedInvokes.set(wire.handle, r)
+      if (r.told) return
+      const wait = refusedTurnWaitIn(await this.functionContext().catch(() => undefined))
+      const waited = Date.now() - r.since
+      if (waited < wait) return
+      const detail = `the store refused its turn for ${waited} ms (RefusedTurnWait ${wait} ms): ${error instanceof Error ? error.message : String(error)}; it is still tried`
+      // (not awaited: the turn's refusal goes back to its sender meanwhile; a caller that is this actor gets it after)
+      r.told = true
+      void this.send(wire.replyTo, { t: "end", handle: wire.handle, exit: unavailableExit("actor", name.slice(0, name.indexOf("/")), { _tag: "StoreRefused", detail }, true), toCaller: true })
+        .catch((e) => { r.told = false; console.error(`${name}: telling a caller its refused invocation is Unavailable failed (tried again at the next refusal): ${e instanceof Error ? e.message : String(e)}`) })
+    }
+    /** An invocation whose turn the storage has refused for the refused-turn bound, its caller still waiting: the caller
+     *  hears `Unavailable` (`StoreRefused`, `ran: true`), once, and is done with; the invocation is still tried
+     *  (decision 481). */
+    private refusedTooLong(name: string, wire: Extract<Wire, { t: "invoke" }>, error: unknown, waited: number, bound: number): void {
+      const waiter = this.waiters.get(wire.handle)
+      if (waiter === undefined) return
+      this.waiters.delete(wire.handle)
+      const detail = `the store refused its turn for ${waited} ms (RefusedTurnWait ${bound} ms): ${error instanceof Error ? error.message : String(error)}; it is still tried`
+      waiter.end({ t: "end", handle: wire.handle, exit: unavailableExit("actor", name.slice(0, name.indexOf("/")), { _tag: "StoreRefused", detail }, true), toCaller: true })
     }
     // ------------------------------------------------------------------ the rest of the client API (ticket 15)
     /** Whether the actor this object is named for exists: an argument key's always does; a created one once created

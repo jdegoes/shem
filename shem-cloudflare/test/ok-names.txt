@@ -132,6 +132,9 @@
 2	KV-backed limits
 1	LS-1 a caller cut off whose lease lapses is fenced 10 s on, not 15 minutes
 1	LS-2 a caller cut off 12 s while its lease is renewed keeps its call, and hears every element once
+1	MCB-CF1 a caller that has had elements, its object then lost and never reached again, hears interruption at the mid-call bound, not before
+1	MCB-CF2 a caller that has had no element, its object then lost and never reached again, hears Unavailable, NotStarted, ran, at the mid-call bound, not before
+1	MCB-CF3 a midCallBound that is not a duration greater than zero and at most 15 minutes is refused by host, naming it
 1	PCF1 Cloudflare
 1	PCF2 Cloudflare
 1	RA-CF1 the control
@@ -141,13 +144,19 @@
 1	RA-CF5 test/properties-refusals.mjs's counterexample
 1	RB-CF1 a caller reconnecting more than a minute after its call ended hears the call's real end, kept in storage
 1	RB-CF2 an object evicted again between the call's end and the caller's reconnect
-1	MCB-CF1 a caller that has had elements, its object then lost and never reached again, hears interruption at the mid-call bound, not before
-1	MCB-CF2 a caller that has had no element, its object then lost and never reached again, hears Unavailable, NotStarted, ran, at the mid-call bound, not before
-1	MCB-CF3 a midCallBound that is not a duration greater than zero and at most 15 minutes is refused by host, naming it
 1	RB-CF3 a caller that cannot reach its object for its mid-call bound, set on host to 100 s, hears Unavailable, NotStarted, ran, and waits no longer; its lease then lapses, and the call is fenced
+1	RD-CF a turn whose commit puts and deletes, only its delete refused at once, is applied once
+1	RD-CF a turn whose commit puts and deletes, only its delete refused late, is applied once
+1	RO-CF a later call to an actor whose turn the storage refuses lands after the refused one, never first
 1	RS-CF1 the audit's probe
 1	RS-CF2 evicted before its first element, reconnecting while the call runs again
 1	RS-CF3 a caller that took its end leaves nothing kept for it in its function object
+1	RT-CF a turn refused at once, heard by a caller over a request, runs again and its caller hears the saved run, as on memory, SQLite and Cluster
+1	RT-CF a turn refused at once, heard by an actor, runs again and its caller hears the saved run, as on memory, SQLite and Cluster
+1	RT-CF a turn refused late, heard by a caller over a request, runs again and its caller hears the saved run, as on memory, SQLite and Cluster
+1	RT-CF a turn refused late, heard by an actor, runs again and its caller hears the saved run, as on memory, SQLite and Cluster
+1	RU-CF a turn the storage keeps refusing, called by a caller over a request
+1	RU-CF a turn the storage keeps refusing, called by an actor
 1	RW-CF1 a kept interruption (its turn's write refused) whose turn then has no room for a caller's elements is tried again once the caller acknowledges, not on a timer (no alarm runs while it waits); evicted meanwhile, the object tries it again as it next loads; applied, it is no longer kept, and the invocation is no longer served
 1	RW-CF2 a caller's elements sent to an invocation whose invoke waits for room are applied after it, as on memory
 1	RW-CF3 a caller's interruption of an invocation whose invoke waits for room is applied after it, as on memory

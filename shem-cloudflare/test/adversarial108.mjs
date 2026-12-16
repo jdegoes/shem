@@ -17,9 +17,10 @@ import { tempDir } from "./temp.mjs"
 // ADV108-CF2: a refused alarm (`setAlarm`) while a turn stores the timer it set threw out of `deliver` after the
 // actor had applied the wire in memory: the actor ran ahead of its storage, and the wire, sent again, was taken for
 // a duplicate (its turn's sends were lost). Now any refused write of the turn puts the actor back.
-// ADV108-CF3: an invocation from an actor whose turn the storage refused is answered "interrupted" by an unnumbered
+// ADV108-CF3: an invocation from an actor whose turn the storage refused was answered "interrupted" by an unnumbered
 // send, sent once; when the caller's own storage refused that answer too, it was lost, and the caller waited for ever.
-// Now an unnumbered send its receiver refuses is sent again, backing off.
+// Now an unnumbered send its receiver refuses is sent again, backing off. (Since decision 481 the refused invocation
+// is refused to its sender, which sends it again, so the caller hears the run that is stored: "pong".)
 const source = `
 import { Effect, Schema, Exit } from "effect"
 import { Actor, Timer, Call, Method } from "shem"
@@ -96,7 +97,7 @@ try {
   await check("ADV108-CF1 a timer's end whose turn the storage refused is sent again, not dropped: the sleep ends", async () => {
     // (refused: the nap's snapshot as its timer's end is applied, once: its second, the first being its turn on the
     // call. Armed by count, not 150 ms into the sleep: on a loaded machine the turn on the call came after that, and a
-    // refused write of that turn drops the call's wire, so the caller heard interruption, as documented)
+    // refused write of that turn is a refusal of another turn than this check's)
     await plan({ kind: "put", match: "hostParts", once: true, hits: 0, skip: 1, names: ['nap108cf/arg:{"r":"cf1"}'] })
     const answer = post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf1"}')}/nap`, "400", 12000)
     const got = await answer
@@ -109,13 +110,14 @@ try {
     const got = await post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf2"}')}/nap`, "100", 12000)
     const p = await plan({ kind: null })
     assert.equal(p.hits, 1, "the control: the storage refused the alarm")
-    assert.match(got, /^(200 .*woke|409 )/, `a call whose turn's alarm was refused neither ended nor was refused: ${got}`)
+    // (its turn refused, it runs again, decision 481: its caller hears the run that is stored, not interruption)
+    assert.match(got, /^200 .*woke/, `a call whose turn's alarm was refused did not end as its run again did: ${got}`)
     // (and the actor works afterwards)
     assert.match(await post(`/nap108cf/${encodeURIComponent('arg:{"r":"cf2"}')}/nap`, "50", 12000), /^200 .*woke/)
   })
   await check("ADV108-CF3 an invocation refused to its calling actor is answered even when the caller's storage refuses the answer at first", async () => {
-    // (every snapshot after the caller's first, for a moment: the callee's turn on the request, refused, is answered
-    // "interrupted", and the caller's turn on that answer is refused too)
+    // (every snapshot after the caller's first, for a moment: the callee's turn on the request, refused, is sent again
+    // by the caller's outbox, and the caller's turn on the answer is refused too)
     // (only the caller's and the callee's: CF2's actor, under load, still writes after its check has ended)
     await plan({ kind: "put", match: "hostParts", once: false, hits: 0, skip: 1, names: ['caller108cf/arg:{"r":"cf3"}', 'callee108cf/arg:{"r":"cf3"}'] })
     const answer = post(`/caller108cf/${encodeURIComponent('arg:{"r":"cf3"}')}/go`, "", 15000)
@@ -128,7 +130,7 @@ try {
     const p = await plan({ kind: null })
     const got = await answer
     assert.ok(p.hits >= 1, "the control: the storage refused writes")
-    assert.match(got, /^200 .*(pong|interrupted)/, `the caller never heard its callee's answer: ${got}`)
+    assert.match(got, /^200 .*pong/, `the caller never heard its callee's answer, the run that was stored: ${got}`)
   })
 } finally {
   console.error = saved

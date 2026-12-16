@@ -169,10 +169,12 @@ const Recv = Actor.define("limrecv", {
   make: { r: Schema.String },
   methods: { add: { argument: { s: Schema.String }, result: Schema.Number }, later: { argument: { s: Schema.String }, result: Schema.String }, log: { result: Schema.Array(Schema.String) } }
 })
-/** `later`: a durable timer of the handler's own (20 ms), then its text, which the actor keeps once served. */
+/** `later`'s timer (ms). */
+const LATER_MS = 20
+/** `later`: a durable timer of the handler's own (`LATER_MS`), then its text, which the actor keeps once served. */
 const later = Method.implement(Recv.methods.later)({
   calls: { t: Call.many(Timer.Sleep) },
-  on: { start: ({ request }: any) => [request.t({ millis: 20 })], response: { t: ({ argument, succeed }: any) => [succeed(argument.s)] } }
+  on: { start: ({ request }: any) => [request.t({ millis: LATER_MS })], response: { t: ({ argument, succeed }: any) => [succeed(argument.s)] } }
 } as never)
 const recv = Actor.implement(Recv)({
   state: Schema.Array(Schema.String), methods: {
@@ -212,6 +214,13 @@ const refusingStore = (inner: Svc, refusing: { test?: (key: string) => boolean; 
     loadClients: () => inner.loadClients?.()
   }
 }
+/** How long the stores' cases wait for an answer or a read (ms). */
+const QUICK_MS = 3_000
+/** The provider's `RefusedTurnWait` in the stores' cases: a third of `QUICK_MS`, so a call whose turn the store keeps
+ *  refusing is answered (`Unavailable`, `StoreRefused`) within it, and the pause between its tries, which grows to
+ *  this at most, lets the turn run again within it once the store has room (at the default, 15 s, each case refused
+ *  until the restart waited out both reads, 3 s each: 6.5 s a case for nothing, decision 481). */
+const REFUSED_TURN_WAIT_MS = QUICK_MS / 3
 let storeRuns = 0
 /** Exceptions no one caught while a case ran (a store's refusal thrown out of a provider's timer: the process would
  *  have crashed); each fails its case. */
@@ -219,17 +228,19 @@ const uncaught: Array<string> = []
 process.on("uncaughtException", (e) => { uncaught.push(e instanceof Error ? (e.stack ?? e.message).split("\n").slice(0, 4).join(" / ") : String(e)) })
 const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.gen(function* () {
   const rid = `s${++storeRuns}-${Date.now()}`
+  const began = Date.now()
   const dir = c.store === "SQLite store" ? tempDir(join(root, "sqlite-")) : undefined
   const innerScope = yield* Scope.make()
   const inner = (yield* Effect.provide(Effect.service(ShemProvider.Store), yield* Layer.buildWithScope(dir ? ShemProvider.sqliteStore(join(dir, "shem.db")) : ShemProvider.memoryStore, innerScope))) as Svc
   const refusing: { test?: (key: string) => boolean; once: boolean; hits: number } = { once: c.how === "refused once", hits: 0 }
   const store = refusingStore(inner, refusing)
-  const provider = () => ShemProvider.host(recv as never, made as never, fwd as never).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quietLogs)) as unknown as Layer.Layer<never>
+  const provider = () => ShemProvider.host(recv as never, made as never, fwd as never).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)),
+    Layer.provide(Layer.succeed(ShemProvider.RefusedTurnWait, `${REFUSED_TURN_WAIT_MS} millis`)), Layer.provide(quietLogs)) as unknown as Layer.Layer<never>
   let scope = yield* Scope.make()
   let ctx = yield* Layer.buildWithScope(provider(), scope)
   const inCtx = <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>
   const log = (r0: string) => inCtx(Actor.client(Recv)({ r: r0 }).log()) as Effect.Effect<ReadonlyArray<string>, unknown>
-  const quick = <X>(e: Effect.Effect<X, unknown>) => Effect.exit(Effect.timeout(e, "3 seconds"))
+  const quick = <X>(e: Effect.Effect<X, unknown>) => Effect.exit(Effect.timeout(e, `${QUICK_MS} millis`))
   const recvKey = (r0: string) => (k: string) => k.startsWith("limrecv/") && k.includes(JSON.stringify(r0).slice(1, -1))
   // warm up: the actor exists (except for its first snapshot's case), with one entry
   const fresh = c.refused === "an actor's first snapshot"
@@ -258,6 +269,18 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
   const hit = refusing.hits > 0
   // what the running provider shows, once the store has room again (while it refuses, a read's turn is refused too)
   refusing.test = undefined
+  // (a call that heard Unavailable, StoreRefused, is still tried: its turn lands within the longest pause between tries,
+  // and a handler's timer then ends within its own time. Its actor is read until it shows the call, or past that bound,
+  // whichever is first: a caller told `ran: true` reads so)
+  const stillTried = Exit.isFailure(exit) && exit.cause.reasons.some((r) => (r as { defect?: unknown }).defect instanceof ShemProvider.Unavailable && ((r as { defect: ShemProvider.Unavailable }).defect.reason._tag === "StoreRefused"))
+  if (stillTried) {
+    const until = Date.now() + REFUSED_TURN_WAIT_MS + LATER_MS + QUICK_MS
+    for (;;) {
+      const now = yield* quick(log(target))
+      if ((Exit.isSuccess(now) && now.value.includes(c.text)) || Date.now() > until) break
+      yield* Effect.sleep(`${LATER_MS} millis`)
+    }
+  }
   const shown = c.refused === "a creation's record" ? (createdId === undefined ? "not created" : yield* Effect.map(quick(inCtx(Actor.client(Made)(createdId as never).tag())), (x) => Exit.isSuccess(x) ? `created ${String(x.value)}` : "not created"))
     : yield* Effect.map(quick(log(target)), (x) => Exit.isSuccess(x) ? JSON.stringify(x.value) : "(no answer)")
   // restart over the same store, and read again
@@ -283,12 +306,17 @@ const checkStore = (c: StoreCase): Effect.Effect<Failure | undefined> => Effect.
     // (a triggered request is applied at least once, decision 286: its sender's success promises it)
     if (answered && !durable) return fail(`(a) the caller heard success, but after a restart the store holds no trace of it: ${restored.slice(0, 120)}`)
     if (Exit.isFailure(later)) return fail(`(c) after the store had room again, a later call failed: ${String(later.cause).split("\n")[0]}`)
+    // (d) a call whose own turn the store kept refusing heard Unavailable (StoreRefused, ran) at the bound, decision 481
+    if (c.how === "refused until the restart" && (c.refused === "an actor's first snapshot" || c.refused === "a later turn's snapshot" || c.refused === "a handler's timer entry")) {
+      const u = Exit.isFailure(exit) ? exit.cause.reasons.map((r) => (r as { defect?: unknown }).defect).find((d): d is ShemProvider.Unavailable => d instanceof ShemProvider.Unavailable) : undefined
+      if (u?.reason._tag !== "StoreRefused" || u.ran !== true) return fail(`(d) a call whose turn the store kept refusing heard ${String(exit).slice(0, 160)}, not Unavailable (StoreRefused, ran)`)
+    }
     return undefined
   }
   const f0 = result()
   // (a failure of any cause fails the file: ADV107-2, -4, -5 and -6 are fixed)
   const f = f0
-  debug(`${showStore(c)}: answered ${answered}, hit ${refusing.hits}, shown ${shown}, restored ${restored}: ${f ? f.reason : "holds"}`)
+  debug(`${showStore(c)} (${Date.now() - began} ms): answered ${answered}, hit ${refusing.hits}, shown ${shown}, restored ${restored}: ${f ? f.reason : "holds"}`)
   yield* Scope.close(scope, Exit.void)
   yield* Scope.close(innerScope, Exit.void)
   if (dir) rmSync(dir, { recursive: true, force: true })

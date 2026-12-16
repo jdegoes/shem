@@ -124,10 +124,9 @@ export interface Observed {
 
 // (a trigger too, pass 111: decision 297's G1 names it; a provider whose triggers are not durable says so in `notDurable`)
 const DURABLE: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt now", "triggerAt future", "submit", "handler request", "handler trigger", "timer", "element", "function answer"]
-/** Kinds no caller waits on: a turn of theirs the store refuses is held and retried, not answered interrupted, so the
- *  refusal does not excuse their loss (pass 111: a refused trigger's retry was held only in memory, and a restart lost
- *  it). */
-const HELD: ReadonlyArray<Kind> = ["trigger", "triggerAt past", "triggerAt now", "triggerAt future", "handler trigger", "timer", "element", "function answer"]
+// (a turn the store refuses is held and run again, whatever its kind, decision 481: its caller, if one waits, hears the
+// run that was saved, so a refusal excuses no loss and no second application. Before, a call's refused turn was
+// answered interrupted and excused, and only kinds no caller waits on were held, pass 111.)
 
 /** How a provider delivers: `atLeastOnce`, at least once for durable messages even without a fault; `notDurable`, the
  *  kinds a provider documents as not durable across a restart (none does now: `Http.provider`'s `trigger` and
@@ -151,10 +150,9 @@ export const judge = (c: Case, o: Observed, show: (v: unknown) => string = JSON.
     if (m.method === "boom") { if (n !== 0) return `${m.id} (${m.kind}) ran a turn that throws, yet the log holds it ${n} time(s): ${show(o.log)}${t}`; continue }
     // (a request that reached the server, its response lost with the caller's process: at most once)
     const responseLost = (o.responseLost ?? []).includes(m.id)
-    // (a refused turn excuses only a message a caller waits on, which hears interruption; one no caller waits on is
-    // retried, and must be applied, unless it reached the provider in a way it does not keep)
-    const cut = (o.refused.includes(m.id) && !(HELD.includes(m.kind) && durable(m.kind))) || (o.interrupted ?? []).includes(m.id) || responseLost
-    const again = (o.restarted || atLeastOnce || o.refused.includes(m.id)) && DURABLE.includes(m.kind)
+    // (a refused turn excuses nothing: it is run again until a run of it is saved, decision 481)
+    const cut = (o.interrupted ?? []).includes(m.id) || responseLost
+    const again = (o.restarted || atLeastOnce) && DURABLE.includes(m.kind)
     // (a call or trigger in flight when the provider restarted: applied once or not at all, unless its caller heard it)
     // (and a durable one whose send never returned, cut by the restart before it was recorded: its client heard nothing)
     // (and a trigger or submission whose send failed at its caller, `unsent`, after its request reached the provider (one

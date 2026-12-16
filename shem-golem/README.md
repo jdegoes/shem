@@ -2525,6 +2525,17 @@ and another component's actor type).
   (`evidence/crash/`), and no agent here waits so at a point the stream can
   name; `trigger-at-crash` now interrupts instead. Before, the crash cases
   passed on timestamps alone.
+- A turn cut short runs again, and its caller hears the run that was
+  kept, its state applied once (decision 481, on every provider). Golem
+  has no Shem store write a turn could be refused by: an actor's state is
+  its agent's, kept in its oplog, and Golem retries an invocation cut
+  short. `scripts/rerun-turn.mjs` (in `test.sh`) interrupts an actor's
+  turn while it computes (`turnonce.bump`, which spins in its first turn of
+  an instance) and resumes it 2 s later: its caller over the router hears
+  1, a later `count` is 1, and the agent's oplog holds an `Interrupted`
+  and a `Resumed` entry made during the cut, inside one invocation. Its
+  bound is measured beside it: three times an uncut control turn of a
+  fresh actor, plus the cut.
 - A wire an actor agent cannot handle is a defect: it is logged and
   dropped, and the agent keeps its state and callers (the `bad-wire`
   check).

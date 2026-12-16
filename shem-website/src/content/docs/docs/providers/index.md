@@ -68,6 +68,20 @@ on). On every provider that runs a call again (memory, SQLite, Effect
 Cluster and Cloudflare) the later run is then interrupted at once and
 nothing of the call is kept.
 
+A turn whose writes the store refuses is not applied and runs again, and
+its caller hears the run that is saved, on every provider. A store that
+keeps refusing holds the caller at most `ShemProvider.RefusedTurnWait`
+(15 s by default): then it hears `Unavailable` (`StoreRefused`,
+`ran: true`), on memory, SQLite, Effect Cluster and Cloudflare alike,
+and the turn is still tried. The wait is measured from the first refusal
+its current host sees; a move (Effect Cluster) or an eviction
+(Cloudflare) starts it again. A refused message holds the actor's later
+messages, so the one tried again goes first, on every provider. On
+Golem no
+Shem store write refuses a turn: an actor's state is kept by Golem's
+oplog, and a turn cut short is retried by Golem, its caller hearing the
+run kept and its state applied once.
+
 ## What runs where
 
 Effect programs (clients, `create`, `trigger`, `submit`, receiving

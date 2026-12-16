@@ -86,9 +86,11 @@ const answer = yield* counter.get().pipe(
   `DefinitionDiffers`, `NoSuchMethod` (with `method`),
   `StateUndecodable`, `ArgumentUndecodable`, `ElementUndecodable` (with
   `from`, `"caller"` or `"callee"`), `EndUndecodable`, `NotMoved`
-  (Golem's router could not move the actor's agent) and `NotStarted`
-  (what the call needs did not start within the provider's first-call
-  bound, below). `why` gives the reason in words, and the message has
+  (Golem's router could not move the actor's agent), `NotStarted` (what
+  the call needs did not start within the provider's first-call bound,
+  below) and `StoreRefused` (the store kept refusing the call's turn for
+  `ShemProvider.RefusedTurnWait`; the call is still tried, so it is
+  `ran: true`). `why` gives the reason in words, and the message has
   both.
 - `ran`, whether the call had begun. It is `false` only where Shem knows
   the callee did nothing of the call: it was refused before any handler

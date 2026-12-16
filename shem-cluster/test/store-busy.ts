@@ -11,7 +11,8 @@
  *   lands, after the other process moved the shard's generation on;
  * - SB-4: a fenced write waits no longer than its runner's lease of the shard: with the lock held past it, the write
  *   fails `Fenced` within the lease and one back-off, wherever it waits in the queue (here behind a write of no shard,
- *   which waits on), and lands nothing, the event loop ticking meanwhile;
+ *   which waits on), and lands nothing, the event loop ticking meanwhile; and the write of no shard waits a lease, no
+ *   longer, then fails `Stalled`, landing nothing (it waited for ever behind a file held for ever);
  * - SB-3: a call to an actor on a runner, made while the lock is held, answers its real result once the lock is let go
  *   (never a defect), with the event loop ticking meanwhile;
  * - SB-5: the message storage's collector, sweeping while the lock is held, never waits for it (its sweeps fail at once
@@ -128,7 +129,7 @@ const sb2 = check("SB-2 a fenced write that waited behind another process's lock
 
 const LEASE = 6_000
 type FencingOf = { readonly take: (shard: string, runner: string, dead: boolean) => Effect.Effect<number | undefined>; readonly store: (entity: string, shard: string, token: number, runner: string) => ShemProvider.Store["Service"] }
-const sb4 = check("SB-4 a fenced write behind another process's lock held past the lease fails Fenced within the lease, landing nothing", Effect.scoped(Effect.gen(function* () {
+const sb4 = check("SB-4 a fenced write behind another process's lock held past the lease fails Fenced within the lease, and a write of no shard Stalled at the lease, landing nothing", Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "sb4.db")
   const R = "localhost:1"
   const sharding = { ...ShemCluster.shardingDefaults, shardLockExpiration: `${LEASE / 1000} seconds`, shardLockRefreshInterval: "1 second" } as never
@@ -162,11 +163,16 @@ const sb4 = check("SB-4 a fenced write behind another process's lock held past t
   // (the store reads what it holds again: the refused writes are gone from what it will hold)
   assert.equal(store.load("sb4/x"), "1")
   assert.equal(store.load("sb4/y"), undefined)
-  assert.equal(store.load("sb4/plain"), "p")
-  assert.ok(Exit.isSuccess(yield* Fiber.await(plain)))
+  assert.equal(store.load("sb4/plain"), "p", "the control: the write of no shard still waits")
+  // (the write of no shard, the lock still held, waits a lease and no longer: refused, typed)
+  const stalled = yield* Fiber.await(plain)
+  const stalledAt = performance.now() - held
+  assert.ok(Exit.isFailure(stalled) && Cause.squash(stalled.cause) instanceof ShemCluster.Stalled, `a write of no shard waiting past the lease ended ${String(stalled)}, not refused as stalled`)
+  assert.ok(stalledAt >= LEASE - 50 && stalledAt <= LEASE + 100, `the write of no shard was refused ${Math.round(stalledAt)} ms after the lock was taken, not at the lease (${LEASE} ms)`)
+  assert.equal(store.load("sb4/plain"), undefined, "the store reads a refused write")
   const gap = loop.stop()
   yield* released
-  assert.deepEqual([seen(file, "sb4/x"), seen(file, "sb4/y"), seen(file, "sb4/plain")], ["1", undefined, "p"], "a write refused as fenced landed")
+  assert.deepEqual([seen(file, "sb4/x"), seen(file, "sb4/y"), seen(file, "sb4/plain")], ["1", undefined, undefined], "a refused write landed")
   assert.ok(gap < 1_000, `the event loop stopped for ${Math.round(gap)} ms while the writes waited`)
 })))
 

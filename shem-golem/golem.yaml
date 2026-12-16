@@ -702,6 +702,20 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
+  ShemTurnonce:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
+          - "agent(?env/shemgolem:effect-main/ShemTurnonce(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
+          - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemHbtap:
     initialCard:
       lowerBound:

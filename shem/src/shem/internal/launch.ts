@@ -17,7 +17,8 @@ import type { ClashesAny } from "./tools.js"
  * offers at runtime, discovered and called dynamically (`ShemProvider.registry`,
  * registry.ts).
  */
-import { Cause, Context, Data, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Schema, Stream } from "effect"
+import { Cause, Context, Data, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Schema, Stream } from "effect"
+import { DEFAULT_LEASE } from "./bounds.js"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
 import * as Pull from "effect/Pull"
@@ -310,6 +311,17 @@ export const fingerprint = (d: { readonly kind: string } & Record<string, any>):
     : sig(d as never)
 }
 export class ShemProvider extends Context.Service<ShemProvider, Provider>()("shem/ShemProvider") {}
+/**
+ * How long a caller waits on a turn the store keeps refusing (decision 481) before it hears `Unavailable`
+ * (`StoreRefused`, `ran: true`), and the most the pause grows to between its tries (from 200 ms, doubling). The turn's
+ * message is still delivered again after that, until a run of it is saved, so the call may yet be applied. Unset, it is the provider's lease: the runners' on Effect Cluster, and on memory and SQLite, which have no
+ * lease, the same default (`DEFAULT_LEASE`, 15 s), so one law has one default on every provider. Read as the provider's
+ * Layer is built.
+ */
+export const RefusedTurnWait = Context.Reference<Duration.Input | undefined>("shem/RefusedTurnWait", { defaultValue: () => undefined })
+/** A `RefusedTurnWait` in milliseconds, `lease` where it is unset. */
+export const refusedTurnWaitOf = (given: Duration.Input | undefined, lease: Duration.Input = DEFAULT_LEASE): number =>
+  Duration.toMillis(Duration.fromInputUnsafe(given ?? lease))
 
 /** Where a provider keeps actor snapshots (each host's engine tree and routes)
  *  and submitted invocations across restarts. */
@@ -378,9 +390,10 @@ import { fromJson, toJson } from "./json.js"
 const awaiting = <A>(go: (ok: (a: A) => void, fail: (e: unknown) => void) => void): Effect.Effect<A> => Effect.callback<A>((resume) => {
   try { go((a) => resume(Effect.succeed(a)), (e) => resume(Effect.die(e))) } catch (e) { resume(Effect.die(e)) }
 })
-const makeProvider = (store?: StoreService): Provider => {
+const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(undefined)): Provider => {
   const core = coreFunctions()
   const sys = new LocalSystem(store)
+  sys.refusedTurnWait = refusedTurnWait
   const pubsub = Effect.runSync(PubSub.unbounded<ProviderEvent>())
   sys.observer = (e) => { PubSub.publishUnsafe(pubsub, e) }
   const hosted = new Map<string, { impl: AnyActorImpl; functions: ReadonlyMap<string, FunctionService> }>()
@@ -495,12 +508,17 @@ export const SYSTEM: unique symbol = Symbol.for("shem/internal/system") as never
 /** The in-memory provider: one process, actor hosts over a queue. */
 export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider,
   // when the provider goes, so do its timers
-  Effect.acquireRelease(Effect.sync(() => makeProvider()), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())))
+  Effect.acquireRelease(Effect.map(Effect.service(RefusedTurnWait), (wait) => makeProvider(undefined, refusedTurnWaitOf(wait))), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())))
 /** The in-memory runtime with actor state in a `Store` (memory or SQLite):
  *  actors survive a restart of the provider, and their pending work resumes. */
-export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.service(Store), (store) =>
+export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(RefusedTurnWait)]), ([store, wait]) =>
   // when the provider goes (a restart), its timers stop here; the store keeps them for the next one
-  Effect.acquireRelease(Effect.sync(() => makeProvider(store)), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
+  // (once what it writes as it starts is made: refused, at once or later, the Layer fails, the provider stopped)
+  Effect.acquireRelease(Effect.suspend(() => {
+    const p = makeProvider(store, refusedTurnWaitOf(wait))
+    const stop = Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())
+    return Effect.as(Effect.onError((p as unknown as { readonly [SYSTEM]: LocalSystem })[SYSTEM].opened, () => stop), p)
+  }), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))
 
 /** The first actor type named twice among implementations (never if none is). */
 type TwiceNamed<Is extends ReadonlyArray<unknown>, Seen extends ReadonlyArray<unknown> = []> =

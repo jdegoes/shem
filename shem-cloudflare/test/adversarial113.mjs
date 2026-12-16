@@ -97,8 +97,7 @@ try {
   await check("ADV113-CF1 a turn the storage refused does not run again a function call still running in its object", async () => {
     const going = post(`/front113cf/${encodeURIComponent("arg:")}/go`, "", 20000)
     // (armed once the function call runs, not after a fixed 250 ms: on a loaded machine the adder's first turn, which
-    // takes the call, came after it, and a refused write of that turn drops its wire, so the front heard
-    // interruption, as documented; the turn refused must be a later one, the call still running)
+    // takes the call, came after it, and the turn refused must be a later one, the call still running)
     const until = Date.now() + 10_000
     while (!/"runs":[1-9]/.test(await post("/runs", ""))) {
       if (Date.now() > until) throw new Error(`the function call never began: ${await post("/runs", "")}`)
@@ -112,6 +111,8 @@ try {
     assert.equal(got, "200 7", `the function call's total: ${got}`)
     assert.match(runs, /"refused":true/, `the control: the storage refused the poke's write (${poked}; ${poked2})`)
     assert.match(runs, /"runs":1,/, `the function call ran more than once: ${runs}`)
+    // (the poke whose write was refused runs again, decision 481: its caller hears the run that is stored)
+    assert.match(poked, /^200 /, `the poke whose write the storage refused was not run again: ${poked}`)
   })
 } finally {
   console.error = saved

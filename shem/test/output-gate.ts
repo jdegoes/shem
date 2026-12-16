@@ -3,14 +3,22 @@
  * write lock does) holds everything that depends on it. Each check runs over a store that holds a chosen write until the
  * check lets it complete, or fail, so what leaves meanwhile is seen deterministically:
  * - OG-1: a suspended snapshot save holds the turn's reply, the request the turn sends, and every later delivery;
- * - OG-2: a suspended save that fails refuses the turn, with nothing of it out (the caller hears interruption, the
- *   request it would have sent never arrives, the actor's state is as before);
- * - OG-3: as OG-2, refused by a typed failure (a fencing store's `Fenced`) rather than a defect;
+ * - OG-2: a suspended save that fails refuses the turn, with nothing of it out (the request it would have sent never
+ *   arrives, the actor's state is as before), and the turn runs again (decision 481): its caller hears the run that was
+ *   saved, applied once (it heard interruption, while on Cluster the message was delivered again and applied);
+ * - OG-3: as OG-2, refused by a typed failure (a fencing store's `Fenced`) rather than a defect, and refused at once
+ *   (the store's write failing as it runs) rather than late;
  * - OG-4: with every write suspending for a while, many turns at once keep the one-writer order (one write in flight
  *   at a time, each actor's snapshots in turn order) and end as over a synchronous store;
  * - OG-5: entry points that write before they answer (`triggerAt`, `Actor.create`, `submit`) answer once their write
  *   is made, and fail, with nothing armed or started, if it is refused late.
  * - OG-6: while a write is in flight, no later delivery's handler even starts; once it is made, each runs, in order.
+ * - OG-7: a write no caller waits on refuses what it is for the same whenever it is refused: a store from before,
+ *   whose timers the system moves to entries of their own as it starts, refusing that write at once or late, fails
+ *   the provider's Layer alike (refused at once it threw, refused late it was only a defect and the Layer built).
+ * - OG-8: a call whose turn the store keeps refusing: past `RefusedTurnWait` from its first refusal (not before) its
+ *   caller hears `Unavailable` (`StoreRefused`, `ran: true`), once, and the message is still tried (it waited for
+ *   ever); and a store that then recovers applies the turn exactly once.
  * Each check runs in a process of its own, killed past 10 s, so one that hangs (even spinning the event loop, where no
  * timeout fires) fails alone. Prints `ok - <name>` or `not ok - <name>` per check; any failure exits non-zero.
  */
@@ -55,11 +63,14 @@ const storeOf = () => {
     hold: undefined as ((key: string) => boolean) | undefined,
     held: [] as Array<{ readonly key: string; readonly release: (how: "made" | "die" | "fenced") => void }>,
     delay: undefined as (() => number) | undefined,
+    /** A write refused at once (its Effect fails as it runs, never suspending). */
+    refuseNow: undefined as ((key: string) => boolean) | undefined,
     inFlight: 0, maxInFlight: 0,
     made: [] as Array<string>
   }
   const write = (key: string, make: () => void): Effect.Effect<void, unknown> => Effect.suspend(() => {
     const done = () => { make(); st.made.push(key) }
+    if (st.refuseNow?.(key)) return Effect.die(new Error(`the store refused ${key}`))
     if (st.hold?.(key)) {
       st.hold = undefined
       return Effect.callback<void, unknown>((resume) => {
@@ -124,8 +135,9 @@ const rec = Actor.implement(Rec)({
 
 type Env = { readonly run: <A>(e: Effect.Effect<A, unknown, any>) => Effect.Effect<A, unknown> }
 /** The provider over `store` (in a scope the caller closes), and a way to run client code in it. */
-const provider = (store: ShemProvider.Store["Service"]) => Effect.map(
-  Layer.build(ShemProvider.host(relay, sink, rec).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as unknown as Layer.Layer<never>),
+const provider = (store: ShemProvider.Store["Service"], refusedTurnWait?: Duration.Input) => Effect.map(
+  Layer.build(ShemProvider.host(relay, sink, rec).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet),
+    Layer.provide(refusedTurnWait === undefined ? Layer.empty : Layer.succeed(ShemProvider.RefusedTurnWait, refusedTurnWait))) as unknown as Layer.Layer<never>),
   (ctx): Env => ({ run: (e) => Effect.provide(e, ctx) as Effect.Effect<never, unknown> }))
 /** Until `cond` holds (each look a turn of the event loop apart), or fail after `ms`. */
 const until = (cond: () => boolean, what: string, ms = 5_000) => Effect.gen(function* () {
@@ -179,7 +191,7 @@ const og1 = silently(Effect.scoped(Effect.gen(function* () {
 })))
 
 // ---------------------------------------------------------------- OG-2, OG-3
-const refusedLate = (how: "die" | "fenced") => silently(Effect.scoped(Effect.gen(function* () {
+const refused = (how: "die" | "fenced" | "now") => silently(Effect.scoped(Effect.gen(function* () {
   const { m, st, store } = storeOf()
   const env = yield* provider(store)
   const one = Actor.client(Relay)({ r: "one" }), s = Actor.client(Sink)({ s: "one" })
@@ -187,22 +199,62 @@ const refusedLate = (how: "die" | "fenced") => silently(Effect.scoped(Effect.gen
   assert.equal(yield* env.run(s.total()), 0)
   const relayBefore = [...m.entries()].filter(([k]) => k.startsWith("ogrelay/")).join()
   const keysBefore = [...m.keys()].sort().join()
-  st.hold = isKey("ogrelay/", "one")
+  const self = isKey("ogrelay/", "one")
+  const relayNow = () => [...m.entries()].filter(([k]) => k.startsWith("ogrelay/")).join()
+  // (refused once: at once, the store's write failing as it runs; or late, held, then failed)
+  let refusedOnce = false
+  if (how === "now") st.refuseNow = (k) => !refusedOnce && self(k) && (refusedOnce = true)
+  else st.hold = self
   const pass = yield* Effect.forkDetach(env.run(one.pass({ n: 7 })))
-  yield* until(() => st.held.length === 1, "the held save")
-  yield* meanwhile
-  assert.ok(running(pass), "the caller heard of the turn while its write was in flight")
-  st.held.shift()!.release(how)
-  const exit = yield* Fiber.await(pass)
-  assert.ok(Exit.isFailure(exit) && Exit.hasInterrupts(exit), `the caller of a refused turn heard ${String(exit)}, not interruption`)
-  yield* meanwhile
-  assert.equal(yield* env.run(s.total()), 0, "the request of a refused turn reached its callee")
-  assert.equal([...m.entries()].filter(([k]) => k.startsWith("ogrelay/")).join(), relayBefore, "the refused turn's snapshot was stored")
+  if (how === "now") yield* until(() => refusedOnce, "the refused save")
+  else {
+    yield* until(() => st.held.length === 1, "the held save")
+    yield* meanwhile
+    assert.ok(running(pass), "the caller heard of the turn while its write was in flight")
+    st.held.shift()!.release(how)
+  }
+  // (nothing of the refused run is out: its request did not reach the sink, its snapshot is not stored; the store
+  // holds what it held until the run again is saved)
+  assert.equal(relayNow(), relayBefore, "the refused turn's snapshot was stored")
   assert.equal([...m.keys()].filter((k) => !k.startsWith("ogsink/")).sort().join(), keysBefore.split(",").filter((k) => !k.startsWith("ogsink/")).join(), "the refused turn left an entry in the store")
-  // (the actor goes on from what the store holds)
-  assert.equal(yield* env.run(one.bump({ n: 1 })), 3)
-  assert.equal(yield* env.run(one.pass({ n: 4 })), 4)
-  assert.equal(st.maxInFlight, 1)
+  // (run again: the caller hears the run that was saved, its request sent and applied once)
+  const exit = yield* Fiber.await(pass)
+  assert.ok(Exit.isSuccess(exit) && exit.value === 7, `the caller of a refused turn heard ${String(exit)}, not the run again's 7`)
+  assert.equal(yield* env.run(s.total()), 7, "the refused turn's request was applied other than once")
+  assert.equal(yield* env.run(one.bump({ n: 1 })), 3, "the relay's state is not its last saved turn's")
+  assert.equal(yield* env.run(s.total()), 7)
+  assert.equal(st.maxInFlight, how === "now" ? 0 : 1)
+})))
+
+// ---------------------------------------------------------------- OG-8
+/** The `Unavailable` a call's exit died with, if it did. */
+const unavailableOf = (exit: Exit.Exit<unknown, unknown>): ShemProvider.Unavailable | undefined =>
+  Exit.isFailure(exit) ? exit.cause.reasons.map((r) => (r as { defect?: unknown }).defect).find((d): d is ShemProvider.Unavailable => d instanceof ShemProvider.Unavailable) : undefined
+const og8 = (then: "refusing" | "recovers") => silently(Effect.scoped(Effect.gen(function* () {
+  const WAIT = 300
+  const { st, store } = storeOf()
+  const env = yield* provider(store, `${WAIT} millis`)
+  const one = Actor.client(Relay)({ r: "one" })
+  assert.equal(yield* env.run(one.bump({ n: 2 })), 2)
+  let refusing = true, refusals = 0
+  st.refuseNow = (k) => refusing && isKey("ogrelay/", "one")(k) && ++refusals > 0
+  const began = Date.now()
+  const exit = yield* Effect.exit(env.run(one.bump({ n: 5 })))
+  const waited = Date.now() - began
+  const u = unavailableOf(exit)
+  assert.ok(u !== undefined, `the caller of a turn the store keeps refusing heard ${String(exit)}, not Unavailable`)
+  assert.equal(u.reason._tag, "StoreRefused")
+  assert.equal(u.ran, true)
+  assert.equal(u.kind, "actor")
+  assert.equal(u.name, "ogrelay")
+  assert.ok(waited >= WAIT, `it heard Unavailable after ${waited} ms, before RefusedTurnWait (${WAIT} ms)`)
+  // (still tried after the caller heard it)
+  const told = refusals
+  yield* until(() => refusals > told, "a try after the caller heard Unavailable", 4 * WAIT + 1_000)
+  if (then === "refusing") return
+  // (the store recovers: the turn is applied once, before the next)
+  refusing = false
+  assert.equal(yield* env.run(one.bump({ n: 1 })), 8, "the refused turn was not applied exactly once once the store recovered")
 })))
 
 // ---------------------------------------------------------------- OG-4
@@ -295,13 +347,38 @@ const og6 = silently(Effect.scoped(Effect.gen(function* () {
   assert.deepEqual(turns, ["mark 1", "mark 2"], `the later deliveries ran other than once each, in order: ${ran.join(", ")}`)
 })))
 
+// ---------------------------------------------------------------- OG-7
+const og7 = (how: "made" | "now" | "late") => silently(Effect.scoped(Effect.gen(function* () {
+  const { m, st, store } = storeOf()
+  // (a store from before: its timers in one entry; this one far off, never due in the check)
+  m.set("~timers", JSON.stringify([{ id: "legacy", at: Date.now() + 1e9, to: { kind: "actor", actor: "ogrelay", key: "arg:x" }, wire: { t: "end", handle: "h-legacy", exit: { _tag: "Success", value: null }, toCaller: true } }]))
+  if (how === "now") st.refuseNow = (k) => k.startsWith("~timer/")
+  else st.hold = (k) => k.startsWith("~timer/")
+  const built = yield* Effect.forkDetach(Effect.scoped(Effect.asVoid(provider(store))))
+  if (how !== "now") {
+    yield* until(() => st.held.length === 1, "the held write")
+    yield* meanwhile
+    assert.ok(running(built), "the provider's Layer was built before what it writes as it starts was made")
+    st.held.shift()!.release(how === "made" ? "made" : "die")
+  }
+  const exit = yield* Fiber.await(built)
+  if (how === "made") { assert.ok(Exit.isSuccess(exit), `the Layer whose start was made failed: ${String(exit)}`); assert.ok(m.has("~timer/legacy")); return }
+  assert.ok(Exit.isFailure(exit) && !Exit.hasInterrupts(exit) && String(exit.cause).includes("moving a timer"), `the Layer whose start the store refused ${how === "now" ? "at once" : "late"} ended ${String(exit)}, not refused`)
+})))
+
 const checks: ReadonlyArray<readonly [string, Effect.Effect<void, unknown, never>]> = [
   ["OG-1 a suspended snapshot save holds the turn's reply, the request it sends, and later deliveries", og1],
-  ["OG-2 a suspended save that dies refuses the turn, with nothing of it out", refusedLate("die")],
-  ["OG-3 a suspended save refused by a typed failure (Fenced) refuses the turn, with nothing of it out", refusedLate("fenced")],
+  ["OG-2 a suspended save that dies refuses the turn, nothing of it out; it runs again, its caller hearing the saved run", refused("die")],
+  ["OG-3 a suspended save refused by a typed failure (Fenced) refuses the turn alike; it runs again, heard once", refused("fenced")],
+  ["OG-3 a save refused at once refuses the turn alike; it runs again, its caller hearing the saved run", refused("now")],
+  ["OG-8 a call whose turn the store keeps refusing hears Unavailable (StoreRefused, ran) at RefusedTurnWait, still tried", og8("refusing")],
+  ["OG-8 a store that recovers after the caller heard Unavailable applies the turn exactly once", og8("recovers")],
   ["OG-4 with every write suspending, many turns end as over a synchronous store, one write in flight at a time", og4],
   ["OG-4 with every write suspending, an actor's snapshots are written in turn order", og4order],
   ["OG-6 while a write is in flight no later delivery's handler starts; once it is made each runs once, in order", og6],
+  ["OG-7 a store from before whose move to entries of their own is made: the provider's Layer is built once it is", og7("made")],
+  ["OG-7 a store from before whose move the store refuses at once fails the provider's Layer", og7("now")],
+  ["OG-7 a store from before whose move the store refuses late fails the provider's Layer, as at once", og7("late")],
   ...(["triggerAt", "create", "submit"] as const).flatMap((op) => (["made", "die"] as const).map((how) =>
     [`OG-5 a ${op} whose write suspends answers once it is ${how === "made" ? "made" : "refused (failing)"}`, og5(op, how)] as const))
 ]

@@ -89,14 +89,26 @@ What Shem keeps, whatever the store:
 - **Nothing leaves before its write.** While the gate is closed no
   reply, no request or element a turn sends, and no later delivery goes
   out, so a caller never hears of a turn that is not stored.
-- **A refused write refuses its turn.** A write that fails, at once or
-  late, by a defect or a typed error, puts the actor back to its last
-  snapshot, sends nothing the turn made, and its caller hears
-  interruption.
+- **A refused turn runs again.** A write that fails, at once or late,
+  by a defect or a typed error, puts the actor back to its last
+  snapshot and sends nothing the turn made: no state, sends, timers or
+  reply. Its message is delivered again until a run of it is saved, and
+  its caller hears that run, as on every provider. The pause between
+  tries starts at 200 ms and doubles, at most
+  `ShemProvider.RefusedTurnWait` (by default 15 s, the lease Effect
+  Cluster uses). A store that keeps refusing holds the caller at most
+  that long: then the caller hears `Unavailable` (`StoreRefused`,
+  `ran: true`), and the message is still tried, so the call may yet be
+  applied.
 - **Entry points answer after their write.** `Actor.create`, `submit`,
   `trigger` and `triggerAt` answer once their write is made, and fail if
-  it is refused.
-- **A store reads its own writes**, made or still waiting.
+  it is refused, at once or late. So does the provider itself: a store
+  from before, whose entries it moves as it starts, fails its Layer if
+  the store refuses a move, whenever it does.
+- **A store reads its own writes**, made or still waiting. One whose
+  reads show waiting writes says which with `waiting(id)`, so a provider
+  that runs turns side by side (Effect Cluster) holds a turn that read
+  such a value until the write is made, and refuses it if the write is.
 
 ## How Shem maps onto it
 

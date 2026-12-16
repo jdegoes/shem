@@ -58,8 +58,35 @@ has no room, the request dropped (an eviction), is sent again and the
 call runs once (HA-CF1). The
 snapshot, and any large wire, is stored in chunks of at most 60,000
 characters (under a value's 128 KiB limit), all in that one write; a
-write the storage still refuses drops the wire (its caller hears
-interruption) and leaves the actor as stored. A trigger from outside
+write the storage still refuses leaves the actor as stored, and the
+turn runs again until a run of it is stored, its caller hearing that
+run, as on every provider (decision 481; before, a refused invocation's
+caller heard interruption). A turn's writes are one write: its puts
+and its deletes go in one transaction when it has both, so the storage
+refuses all of them or none (made as two, a refused delete left the
+puts stored and the turn, run again, was applied twice:
+`test/properties-refusals.mjs`; `test/refused-turn.mjs` RD-CF checks
+it deterministically). A wire from another object is refused to
+its sender, which sends it again; an invocation from a caller over a
+request (`/call`) is tried again by the object while the caller waits,
+the pause from 200 ms doubling up to the refused-turn bound,
+`ShemProvider.RefusedTurnWait` as the `functions` Layer gives it, else
+the lease every provider defaults to (`DEFAULT_LEASE`, 15 s); a caller
+that goes away stops it, nothing of it applied. A storage that keeps
+refusing holds a caller at most that bound: past it, from the turn's
+first refusal, the caller hears `Unavailable` (`StoreRefused`,
+`ran: true`), once, a caller over a request from the object's own try,
+an actor at its sender's next try, and the invocation is still tried
+until a run of it is stored. The wait is measured from the first
+refusal the object sees; an eviction starts it again. Meanwhile every
+other wire to the actor is refused to its sender (`HeldBehind`), which
+sends it again, so the refused invocation goes first, as on memory,
+SQLite and Effect Cluster; an eviction lets them go on in any order
+(`test/refused-turn.mjs`, RO-CF) (`test/refused-turn.mjs`: the relay's own
+turn or its callee's refused once, at once or late, as Effect Cluster's
+CP checks on memory, SQLite and Cluster; and refused until the caller
+hears, then the storage recovering, applied once, as its CU checks). A trigger
+from outside
 (`Prefer: respond-async`, `.trigger`) is kept in the actor's object
 (`ktrig:`) before its turn is tried, as memory and SQLite keep a
 triggered request before queueing it, and is answered 202 once kept; a

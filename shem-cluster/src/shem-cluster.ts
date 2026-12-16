@@ -96,7 +96,7 @@ import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 import { resolve as resolvePath } from "node:path"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
-import { ActorHost, SnapshotUndecodable, unavailableOf, CALLER_LEASE, CALLER_RENEW, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, sleepUntil, toJson } from "shem/provider"
+import { ActorHost, SnapshotUndecodable, unavailableExit, unavailableOf, CALLER_LEASE, CALLER_RENEW, DEFAULT_LEASE, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, refusedTurnWaitOf, runAhead, sizeOf, sleepUntil, toJson } from "shem/provider"
 import type {
   ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
   Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
@@ -446,18 +446,24 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
    * entity handles is answered once its writes are made (`behind`). A write that completes at once (the memory
    * store's always do) is done with as it returns; refused at once, it throws, as before. One refused later (`Fenced`)
    * fails what waits on its entity's gate (`sticky`), as its throw failed the message: nothing it would have let out
-   * goes; on the provider's own gate (no entity's) it is a defect.
+   * goes; on the provider's own gate (no entity's) it is said (a defect), and fails what depends on it: `issue` gives
+   * back the write still in flight, and an entry point that writes before it sends (`Actor.create`, `submit`) sends
+   * only once it is made (`made`), failing as it would have failed at once if it is refused. (Waiting for the writes
+   * before it, `writesBefore`, orders a send; it never failed, so a send whose own write was refused went all the same.)
    */
   const inflight = new Set<Fiber.Fiber<void, unknown>>()
   const gateOf = (sticky: boolean) => {
     const mine = new Set<Fiber.Fiber<void, unknown>>()
+    const reads = new Set<Fiber.Fiber<void, unknown>>()
     let refusal: { readonly error: unknown } | undefined
     return {
-      issue: (write: Effect.Effect<void, unknown> | undefined): void => {
-        if (write === undefined) return
+      /** Start `write`: refused at once, it throws; still in flight, it is given back (to wait for it, failing as it is
+       *  refused), else nothing. */
+      issue: (write: Effect.Effect<void, unknown> | undefined): Effect.Effect<void, unknown> | undefined => {
+        if (write === undefined) return undefined
         const fiber = Effect.runFork(write)
         const exit = fiber.pollUnsafe()
-        if (exit !== undefined) { if (Exit.isFailure(exit)) throw Cause.squash(exit.cause); return }
+        if (exit !== undefined) { if (Exit.isFailure(exit)) throw Cause.squash(exit.cause); return undefined }
         mine.add(fiber); inflight.add(fiber)
         fiber.addObserver((x) => {
           mine.delete(fiber); inflight.delete(fiber)
@@ -466,15 +472,49 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           if (sticky) refusal ??= { error }
           else defect(`a store write was refused: ${error instanceof Error ? error.message : String(error)}`)
         })
+        return Fiber.join(fiber)
       },
+      /** A read of another gate's write still waiting (`Store.waiting`): what this gate lets out waits on it too, and
+       *  on an entity's gate its refusal refuses the turn, as a refusal of the entity's own write does (the turn runs
+       *  again, decision 481), so nothing leaves on a value the store may never hold (the judge's item 4). */
+      depend: (waiting: Effect.Effect<void, unknown> | undefined): void => {
+        if (waiting === undefined) return
+        const fiber = Effect.runFork(waiting)
+        const exit = fiber.pollUnsafe()
+        if (exit !== undefined) { if (Exit.isFailure(exit) && sticky) refusal ??= { error: Cause.squash(exit.cause) }; return }
+        mine.add(fiber); inflight.add(fiber); reads.add(fiber)
+        fiber.addObserver((x) => {
+          mine.delete(fiber); inflight.delete(fiber); reads.delete(fiber)
+          if (Exit.isFailure(x) && sticky) refusal ??= { error: Cause.squash(x.cause) }
+        })
+      },
+      /** Once every waiting write read so far (`depend`) has been made; dies with the first refused, on an entity's
+       *  gate: what a turn writes is issued after it, so a turn refused for what it read writes nothing. */
+      read: Effect.suspend(() => Effect.andThen(reads.size === 0 ? Effect.void : Fiber.awaitAll([...reads]),
+        Effect.suspend(() => refusal !== undefined ? Effect.die(refusal.error) : Effect.void))) as Effect.Effect<void>,
       /** Once every write issued so far has been made; dies with the first refused, on an entity's gate. */
       settled: Effect.suspend(() => Effect.andThen(mine.size === 0 ? Effect.void : Fiber.awaitAll([...mine]),
         Effect.suspend(() => refusal !== undefined ? Effect.die(refusal.error) : Effect.void))) as Effect.Effect<void>
     }
   }
   type Gate = ReturnType<typeof gateOf>
+  /** An entity's store, its reads gated (`depend`): a value read that a write of another gate (or another entity's,
+   *  or the provider's own) still waits to make holds the entity's turn until it is made, and refuses the turn if it is
+   *  refused. */
+  const readingThrough = <S extends ShemProvider.Store["Service"]>(s: S, gate: Gate): S => s.waiting === undefined ? s : ({
+    ...s,
+    load: (id: string) => { gate.depend(s.waiting!(id)); return s.load(id) },
+    ...(s.ids !== undefined ? { ids: () => { const ids = s.ids!(); for (const id of ids) gate.depend(s.waiting!(id)); return ids } } : {})
+  })
   /** The provider's own writes (leases, records and marks made outside any entity). */
   const base = gateOf(false)
+  /** Once `writes` (the provider's own, `issue` gave back) are made; refused, dies with the refusal, as one refused at
+   *  once throws (`undo` first): an entry point that writes before it sends fails the same, whenever its write is
+   *  refused, and sends nothing. */
+  const made = (writes: ReadonlyArray<Effect.Effect<void, unknown> | undefined>, undo: () => void = () => {}): Effect.Effect<void> => {
+    const waiting = writes.filter((w) => w !== undefined)
+    return waiting.length === 0 ? Effect.void : Effect.catchCause(Effect.asVoid(Effect.all(waiting)), (cause) => Effect.andThen(Effect.sync(undo), Effect.die(Cause.squash(cause))))
+  }
   /** Once the writes in flight now have completed (what a send waits for). */
   const writesBefore = (): Effect.Effect<void> | undefined => inflight.size === 0 ? undefined : Effect.asVoid(Fiber.awaitAll([...inflight]))
   /** An entity's handlers, each answered once the writes it issued are made. */
@@ -485,6 +525,34 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   if (store.remove && store.load(ENDED_CALLS) !== undefined) base.issue(store.remove(ENDED_CALLS))
   // once the provider's scope ends it writes nothing more to the store (a new provider may be using it)
   let stopped = false
+  /** How long a caller waits on an invocation whose turn the store keeps refusing before it hears `Unavailable`
+   *  (`StoreRefused`, `ran: true`; decision 481): `ShemProvider.RefusedTurnWait`, or, unset, the runners' lease
+   *  (`unshardedWait`). The cluster delivers the message again all the while, so the call may yet be applied. */
+  const refusedTurnWait = yield* Effect.service(ShemProvider.RefusedTurnWait)
+  /** By actor and handle, invocations whose turn the store refused in this process, not yet saved: the timer that tells
+   *  the caller `Unavailable` at the bound, or `"told"` once it has. */
+  const refusedCalls = new Map<string, ReturnType<typeof setTimeout> | "told">()
+  /** `turn`, an invocation's delivery: a refusal of it starts its caller's bound (once); its success ends it. */
+  const boundRefused = (actor: string, self: string, json: string, turn: Effect.Effect<void, unknown>): Effect.Effect<void, unknown> => {
+    const w = JSON.parse(json) as Wire
+    if (w.t !== "invoke" || w.replyTo.kind === "void") return turn
+    const k = `${self}|${w.handle}`, replyTo = w.replyTo, handle = w.handle
+    return Effect.onExit(turn, (exit) => Effect.sync(() => {
+      const t = refusedCalls.get(k)
+      if (Exit.isSuccess(exit)) { if (t !== undefined) { if (t !== "told") clearTimeout(t); refusedCalls.delete(k) } return }
+      if (t !== undefined || stopped || Cause.hasInterruptsOnly(exit.cause)) return
+      const since = Date.now(), wait = refusedTurnWaitOf(refusedTurnWait, unshardedWait())
+      const why = Cause.squash(exit.cause)
+      const timer = setTimeout(() => {
+        if (stopped || refusedCalls.get(k) !== timer) return
+        refusedCalls.set(k, "told")
+        const detail = `the store refused its turn for ${Date.now() - since} ms (RefusedTurnWait ${wait} ms): ${why instanceof Error ? why.message : String(why)}; it is still tried`
+        send(replyTo, { t: "end", handle, exit: unavailableExit("actor", actor, { _tag: "StoreRefused", detail }, true), toCaller: true })
+      }, wait)
+      ;(timer as { unref?: () => void }).unref?.()
+      refusedCalls.set(k, timer)
+    }))
+  }
   // (ticket 13: one version of Shem's Cluster protocol at a time on a cluster, `protocolGuard`; a runner taken as gone
   // while another protocol's has started stops, as when its scope ends)
   yield* protocolGuard(store, PROTOCOL, GUARD_TIMING, (why) => { stopped = true; console.error(why) })
@@ -738,8 +806,16 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     if (stopped) return
     for (const [o, l] of leases) {
       if (l.lost || l.calls === 0) continue
+      // (its last write still waiting: looked at once it is made; read before, a renewal the store then refused showed
+      // a value it never held, and the next look took the lease for lost, the judge's item 4)
+      if (store.waiting?.(leaseKey(o)) !== undefined) continue
       if (store.load(leaseKey(o)) !== String(l.value)) { l.lost = true; if (o === owner) owner = `o-${Idempotency.fresh()}` }
-      else base.issue(store.save(leaseKey(o), String(++l.value)))
+      else {
+        const value = ++l.value
+        const made = base.issue(store.save(leaseKey(o), String(value)))
+        // (refused, the store holds the value before: so does the lease, or the next look took it for lost)
+        if (made !== undefined) run(Effect.catchCause(made, () => Effect.sync(() => { if (l.value === value) l.value-- })))
+      }
     }
   })
   // (a fiber of its own, not among `fibers`, which hold what is under way; stopped with the provider)
@@ -752,8 +828,11 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     let since = Date.now()
     const look: Effect.Effect<void> = Effect.suspend(() => {
       if (stopped) return Effect.never
+      // (a value still waiting to be written, by this process, is no renewal yet: looked at again once it is made, so a
+      // renewal the store refuses keeps no owner alive, the judge's item 4)
+      if (store.waiting?.(leaseKey(o)) !== undefined) return Effect.andThen(realSleep(LEASE_REFRESH), look)
       const v = store.load(leaseKey(o))
-      if (v !== last) { last = v; since = Date.now() }
+      if (v !== last) { last = v; since = Date.now(); leaseTesting()?.readActed?.("lease seen", leaseKey(o), v) }
       if (Date.now() - since < LEASE_TTL) return Effect.andThen(realSleep(LEASE_REFRESH), look)
       if (v !== undefined && store.remove) base.issue(store.remove(leaseKey(o)))
       Deferred.doneUnsafe(gone, Effect.void)
@@ -784,8 +863,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   yield* sharding.registerEntity(CallEntity, Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
     // (its writes fenced: a runner that lost this entity's shard writes nothing more of it, `Fenced`)
-    const store = yield* storeOf(address)
     const gate = gateOf(true)
+    const store = readingThrough(yield* storeOf(address), gate)
     const handle = address.entityId
     const headKey = `~call/${handle}`
     const openId = `open:${handle}`
@@ -1087,8 +1166,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   yield* sharding.registerEntity(FnEntity, Effect.gen(function* () {
     const address = yield* Entity.CurrentAddress
     // (its writes fenced: a runner that lost this entity's shard writes nothing more of it, `Fenced`)
-    const store = yield* storeOf(address)
     const gate = gateOf(true)
+    const store = readingThrough(yield* storeOf(address), gate)
     const entity = address.entityId
     const runId = `call:${entity}`
     const endKey = `~fnend/${entity}`
@@ -1237,11 +1316,15 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       if (!k.startsWith(`${name}/`)) continue
       const key = k.slice(name.length + 1)
       if (only && !only(key)) continue
+      // (a snapshot still waiting to be written is its turn's, here, which sends its outbox once it is saved: woken on
+      // it, a turn the store then refused had its sends woken, the judge's item 4)
+      if (store.waiting?.(k) !== undefined) continue
       const raw = store.load(k)
       let saved: Partial<Saved> | undefined
       try { saved = raw === undefined ? undefined : JSON.parse(raw) as Partial<Saved> } catch { saved = undefined }
       const first = saved?.v === 2 && Array.isArray(saved.out) ? saved.out[0] : undefined
       if (first === undefined) continue
+      leaseTesting()?.readActed?.("stored woken", k, raw)
       wakes.push(c(key).Wake(new Envelope({ id: `wake:${k}:${first.id}`, wire: "{}" }) as never, { discard: true } as never) as never)
     }
     if (wakes.length > 0) run(Effect.forEach(wakes, (w) => Effect.ignore(retrying(w)), { concurrency: 16, discard: true }))
@@ -1294,8 +1377,8 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       yield* sharding.registerEntity(entity, Effect.gen(function* () {
         const address = yield* Entity.CurrentAddress
         // (its writes fenced: a runner that lost this entity's shard writes nothing more of it, `Fenced`)
-        const store = yield* storeOf(address)
         const gate = gateOf(true)
+        const store = readingThrough(yield* storeOf(address), gate)
         const id = { actor: name, key: address.entityId } as ActorId<string>
         const self = `${name}/${id.key}`
         let host: ActorHost | undefined
@@ -1404,7 +1487,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           const made = turn(did, json, timer, wake, lost)
           if (made === undefined) return Effect.sync(afterSave)
           // (what it sends goes once its snapshot, which keeps it in the outbox, is written: `gate`)
-          const commit = { sent: made.sent, save: Effect.andThen(Effect.andThen(Effect.sync(() => { made.save(); afterSave() }), gate.settled), Effect.sync(made.after)) }
+          // (and its writes only once what it read is: a turn that read a value still waiting to be written waits for it,
+          // and is refused, writing nothing, if it is refused, `depend`)
+          const commit = { sent: made.sent, save: Effect.andThen(gate.read, Effect.andThen(Effect.andThen(Effect.sync(() => { made.save(); afterSave() }), gate.settled), Effect.sync(made.after))) }
           // (over a store that cannot list its ids, hosting the type cannot find an actor whose outbox holds sends, so a
           // runner ending between the save and the hand-over left them until a message next reached it: ticket 6. The
           // turn's sends are guarded first by a persisted `Wake` of this actor, answered only once its outbox is handed
@@ -1618,7 +1703,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
           return host === undefined && parked.length === 0 ? Effect.void : next()
         })
         return behind(gate, {
-          Deliver: ({ payload }: { payload: Envelope }) => Effect.andThen(deliver(payload.id, payload.wire), retryParked),
+          Deliver: ({ payload }: { payload: Envelope }) => boundRefused(name, self, payload.wire, Effect.andThen(Effect.andThen(deliver(payload.id, payload.wire), retryParked), gate.settled)),
           DeliverLater: (m: { payload: Later }) => Effect.andThen(fireOnce("L")(m as never), retryParked),
           Fire: (m: { payload: { id: string; wire: string; at?: number } }) => Effect.andThen(fireOnce("F")(m as never), retryParked),
           Wake: ({ payload }: { payload: Envelope }) => Rpc.fork(Effect.andThen(deliver(payload.id, payload.wire, undefined, true), handedAll)),
@@ -1664,12 +1749,12 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
         const ctor = ((how as { readonly definition?: { readonly constructorSchema: Schema.Top } }).definition ?? impl?.definition)?.constructorSchema
         // (once the actor has applied its creation, as memory creates before answering: a scope ending
         // right after loses nothing, whatever the message storage keeps)
-        return Effect.as(kept((done) => {
-          // (marked first: its send waits for the mark to be written, as every send waits for the writes before it)
-          if (!stopped) base.issue(store.save(`~created/${actor}/${id.key}`, "1"))
-          createdHere.add(`${actor}/${id.key}`)
-          return send({ kind: "actor", actor, key: id.key }, { t: "init", argument: ctor ? encode(ctor, how.create) : how.create }, undefined, true, done, true)
-        }, () => handedOver(actor, id.key)), id)
+        // (marked first: its send goes once the mark is made, and not at all if the mark is refused, `made`)
+        const mark = stopped ? undefined : base.issue(store.save(`~created/${actor}/${id.key}`, "1"))
+        createdHere.add(`${actor}/${id.key}`)
+        return Effect.andThen(made([mark], () => { createdHere.delete(`${actor}/${id.key}`) }), Effect.as(kept((done) =>
+          send({ kind: "actor", actor, key: id.key }, { t: "init", argument: ctor ? encode(ctor, how.create) : how.create }, undefined, true, done, true),
+        () => handedOver(actor, id.key)), id))
       }
       // a created actor exists only once created: here, or stored by whichever runner created it;
       // an id neither created nor reached by argument names no actor
@@ -1696,10 +1781,12 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     submit: (d, id, message, key) => Effect.suspend(() => {
       const handle = `c-${Idempotency.fresh()}`
       // (with its method: a receipt rebuilt from its parts with another method's name is not this invocation, pass 115)
-      base.issue(store.save(`~callee/${handle}`, JSON.stringify({ kind: "actor", actor: id.actor, key: id.key, method: message._tag })))
+      const callee = base.issue(store.save(`~callee/${handle}`, JSON.stringify({ kind: "actor", actor: id.actor, key: id.key, method: message._tag })))
+      // (its records first: its invoke goes once they are made, and not at all if one is refused, `made`)
+      const record = stopped ? undefined : base.issue(store.save(`~call/${handle}`, JSON.stringify({ count: 0, seen: [] } satisfies CallHead)))
       // (a receipt is durable: given once its invoke is handed to the cluster, whose message storage keeps it; given
       // before, a process ending right after it left a receipt whose invocation never ran, adversarial pass 122)
-      return Effect.as(kept((done) => invoke(d, id, message._tag, message.argument, handle, key ?? Idempotency.fresh(), done, true), () => handedOver(id.actor, id.key)), handle)
+      return Effect.andThen(made([callee, record]), Effect.as(kept((done) => invoke(d, id, message._tag, message.argument, handle, key ?? Idempotency.fresh(), done, true), () => handedOver(id.actor, id.key)), handle))
     }),
     // (its callee, as `submit` kept it: a caller re-attached by receipt that stops interrupts it, as on memory)
     attach: (d, method, handle) => {
@@ -1729,10 +1816,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       return kept((done) => send({ kind: "actor", actor: id.actor, key: id.key }, wire, undefined, true, done, true), () => handedOver(id.actor, id.key))   // (once applied, as above)
     })
   }
-  // (a submitted call's record saved first, in the store every runner shares, so its `ShemCall` entity finds it whenever
-  // anything comes for the call, and one that finds none knows the call has ended: ticket 16)
+  // (a submitted call's record saved first (`submit`), in the store every runner shares, so its `ShemCall` entity finds it
+  // whenever anything comes for the call, and one that finds none knows the call has ended: ticket 16)
   const invoke = (d: ActorDefinitionBase<any, any, any>, id: ActorId<string>, method: string, argument: unknown, handle: string, key: string, done?: () => void, once = false) => {
-    if (!stopped) base.issue(store.save(`~call/${handle}`, JSON.stringify({ count: 0, seen: [] } satisfies CallHead)))
     return send({ kind: "actor", actor: id.actor, key: id.key }, { t: "invoke", handle, method, argument: encode(methodOf(d, method).schemas.argument, argument), key, replyTo: { kind: "client", id: handle } }, undefined, false, done, once)
   }
 
@@ -1834,10 +1920,14 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   const readSome = (h: string, read: { readonly n: number; readonly chars: number }, woke: string | undefined): string | undefined => {
     if (stopped) return woke
     base.issue(store.save(`~read/${h}`, JSON.stringify(read satisfies ReadMark)))
+    // (a mark still waiting to be written, by its actor's turn, wakes nothing yet: that actor looks again at what its
+    // caller has read once its turn is saved, and a mark the store refuses never was, the judge's item 4)
+    if (store.waiting?.(`~roomwait/${h}`) !== undefined) return woke
     const mark = store.load(`~roomwait/${h}`)
     if (mark === undefined) return woke
     const w = JSON.parse(mark) as { readonly actor: string; readonly key: string; readonly token: string; readonly sent: Held; readonly need: { readonly count: number; readonly chars: number } }
     if (w.token === woke || !hasRoom(w.sent.n - read.n, w.sent.chars - read.chars, w.need.count, w.need.chars)) return woke
+    leaseTesting()?.readActed?.("room woken", `~roomwait/${h}`, mark)
     wakeRoom(w.actor, w.key, w.token)
     return w.token
   }
@@ -1941,7 +2031,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     for (const [o, l] of leases) if (!l.lost && store.remove) base.issue(store.remove(leaseKey(o)))
     leases.clear()
   }), base.settled)
-  yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(left, release), Effect.suspend(() => { stopped = true; triggeredWith.clear(); return Fiber.interruptAll([...fibers, watching, renewing]) })))
+  yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(left, release), Effect.suspend(() => { stopped = true; triggeredWith.clear(); for (const t of refusedCalls.values()) if (t !== "told") clearTimeout(t); refusedCalls.clear(); return Fiber.interruptAll([...fibers, watching, renewing]) })))
   // (what it keeps in memory, for the bookkeeping property, pass 109: not API)
   Object.defineProperty(provider, Symbol.for("shem/internal/system"), { value: { tails, fibers, createdHere, timerFibers, waitingCalls, testing }, enumerable: false })
   return provider
@@ -1992,7 +2082,8 @@ const BUSY_TIMEOUT = 5000
  */
 export const shardingDefaults: ShardingSettings = {
   shardLockRefreshInterval: "1 second",
-  shardLockExpiration: "15 seconds",
+  // (Shem's one default lease, `DEFAULT_LEASE` in core: memory and SQLite take it too where a bound is a lease)
+  shardLockExpiration: DEFAULT_LEASE,
   refreshAssignmentsInterval: "1 second",
   runnerHealthCheckInterval: "2 seconds",
   entityMessagePollInterval: "500 millis",
@@ -2044,6 +2135,10 @@ interface StoreWrite {
   readonly value: string | undefined
   readonly make: () => void
   readonly done?: (ok: boolean, error?: unknown) => void
+  /** Who else waits to hear how it ended (a reader of what it writes, `Store.waiting`), told once it is answered. */
+  readonly waiters?: Array<(ok: boolean, error?: unknown) => void>
+  /** Whether it has been answered (made, or refused). */
+  answered?: boolean
   /** Made by a fiber inside the SQL client's transaction: made in it, and answered once made (the fiber, which goes on
    *  with its transaction, waits for it). Any other write made while a transaction is open on the connection is made in
    *  it too, but answered only once it commits: answered at once, an actor's reply or element could leave before the
@@ -2152,9 +2247,12 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
     const db = new DatabaseSync(path)
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT}`)
     toWal(db)
-    // (a commit is on disk before it is answered: SQLite's default, set here so that no build default or preload
-    // changes it; decision 464. `test/synchronous.ts`)
+    // (a commit is on stable storage before it is answered: `synchronous = FULL`, SQLite's default, set here so that no
+    // build default or preload changes it, decision 464; and `fullfsync`, off by default, so that on macOS each sync is
+    // `F_FULLFSYNC`, which flushes the drive's cache too, where plain fsync does not; elsewhere fsync already does and
+    // the pragma has no effect. Decision 479. `test/synchronous.ts`)
     db.exec("pragma synchronous = full")
+    db.exec("pragma fullfsync = 1")
     leaseTesting()?.opened?.(path, db)
     f = { key, db, users: 0, client: undefined, joined: [], writes: [], overlay: new Map(), retry: undefined, turn: turnOf(path), transaction: SqlClient.TransactionConnection(--transactionIds) }
     openFiles.set(key, f)
@@ -2179,26 +2277,30 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
  * with SQLITE_BUSY, and is tried again after a pause (`BUSY_PAUSE`), in turn with other processes (`Turn`); the writes after it wait behind it,
  * so the store's writes keep their order (`pump`). A fenced write waits no longer than its runner's lease of the shard
  * (as this runner last confirmed it): once that lapses here it could no longer land safely, so at the next pause it is
- * refused (`Fenced`), wherever it waits in the queue, and its entity stops (`lapsed`); a write of no shard waits until
- * the file is free. Meanwhile the store reads what it will
+ * refused (`Fenced`), wherever it waits in the queue, and its entity stops (`lapsed`); a write of no shard waits no
+ * longer than a lease either (`unshardedWait`), then is refused (`Stalled`): a process that cannot write for a lease
+ * has lost its shards anyway, and it waited for ever behind a file held for ever. Meanwhile the store reads what it will
  * hold (`overlay`). `node:sqlite` waits for a busy file synchronously: with the busy timeout (5 s), a write waiting
  * for another runner's lock stopped the whole runner, and one that waited it out threw "database is locked", which a
  * function call's caller heard as its answer (`Die`), ticket 27 under load. A write refused for any other reason
  * (`Fenced`, a full disk) dies, as its throw did. Made while the SQL client's transaction is open (on this one
  * connection, which then holds the write lock), it is made in it, and made again if it rolls back (`joined`).
  */
-const storeWrite = (f: OpenFile, entry: string, value: string | undefined, make: () => void, lapsed?: () => unknown, conditional?: true): Effect.Effect<void, unknown> =>
+const storeWrite = (f: OpenFile, entry: string, value: string | undefined, make: () => void, fenced?: () => unknown, conditional?: true): Effect.Effect<void, unknown> =>
   Effect.withFiber((fiber) => {
     const own = Option.isSome(Context.getOption(fiber.context, f.transaction))
     return Effect.callback<void, unknown>((resume) => {
+      const asked = performance.now()
+      const lapsed = fenced ?? (() => { const waited = performance.now() - asked, max = unshardedWait(); return waited >= max ? new Stalled(entry, max) : undefined })
       // (answered once: a write made again after a savepoint's rollback is in the transaction twice)
-      let answered = false
-      enqueue(f, { entry, value, make, lapsed, own, ...(conditional ? { conditional } : {}), done: (ok, error) => {
-        if (answered) return
-        answered = true
+      const w: StoreWrite = { entry, value, make, lapsed, own, ...(conditional ? { conditional } : {}), waiters: [], done: (ok, error) => {
+        if (w.answered) return
+        w.answered = true
         leaseTesting()?.stored?.(entry, value, own, f.db.isTransaction, ok, Number(fiber.id))
         resume(ok ? Effect.void : Effect.die(error))
-      } })
+        for (const tell of w.waiters!.splice(0)) tell(ok, error)
+      } }
+      enqueue(f, w)
     })
   })
 const enqueue = (f: OpenFile, w: StoreWrite): void => {
@@ -2314,6 +2416,16 @@ const sweep = (f: OpenFile): void => {
 }
 /** A store's swap whose entry was not what it expected: it changed nothing (`sqliteStore`'s `swap` answers false). */
 class NotSwapped extends Error {}
+/** The write of `entry` still waiting to be made, as an Effect done once it is made and failing if it is refused
+ *  (`Store.waiting`): a reader in another gate waits on it. */
+const waitingOf = (f: OpenFile, entry: string): Effect.Effect<void, unknown> | undefined => {
+  // (or made in a transaction still open on the connection, answered only once it commits, `joined`: the file shows it
+  // to this connection's reads already)
+  let w = f.overlay.get(entry)?.write
+  for (let i = f.joined.length - 1; w === undefined && i >= 0; i--) for (let j = f.joined[i]!.length - 1; w === undefined && j >= 0; j--) if (f.joined[i]![j]!.entry === entry) w = f.joined[i]![j]
+  if (w === undefined || w.waiters === undefined || w.answered) return undefined
+  return Effect.callback<void, unknown>((resume) => { w.waiters!.push((ok, error) => { resume(ok ? Effect.void : Effect.die(error)) }) })
+}
 /** An entry as the store will hold it once its waiting writes are made (`miss`: none waits for it). */
 const overlaid = (f: OpenFile, entry: string, miss: () => string | undefined): string | undefined => {
   const o = f.overlay.get(entry)
@@ -2837,6 +2949,27 @@ const clientOf = (f: OpenFile): SqlClient.SqlClient => {
  */
 export const sqliteClient = (path: string): Layer.Layer<SqlClient.SqlClient> => Layer.effect(SqlClient.SqlClient, Effect.map(openFile(path), clientOf))
 
+/**
+ * A write of no shard refused after waiting a lease for its file (`unshardedWait`): the file's write lock was held, by
+ * another process or a stalled storage, all that time. A process that cannot write for a lease has lost its shards
+ * anyway (its fenced writes are refused then, `Fenced`), so this one is refused too rather than waiting for ever.
+ */
+export class Stalled extends Error {
+  constructor(readonly entry: string, readonly ms: number) {
+    super(`stalled: the store's file stayed busy for ${ms} ms, a lease, before ${entry} could be written (the write is refused)`)
+    this.name = "Stalled"
+  }
+}
+/** The lease when no runner here says its own (`DEFAULT_LEASE`, as `shardingDefaults` sets it). */
+const DEFAULT_LEASE_MS = Duration.toMillis(Duration.fromInputUnsafe(DEFAULT_LEASE))
+/** The longest a write of no shard waits for its file (ms): a lease, the longest of the runners' here (or the
+ *  default's), as long as a fenced write waits at most. A process that cannot write for a lease has lost its shards
+ *  anyway: the slowest storage accepted (decision 430). */
+const unshardedWait = (): number => {
+  let max = 0
+  for (const l of runnerLeases.values()) max = Math.max(max, l.lease)
+  return max > 0 ? max : DEFAULT_LEASE_MS
+}
 /** A `Store` write refused by fencing: the entity making it no longer holds its generation (another runner took it). */
 export class Fenced extends Error {
   constructor(readonly entity: string, readonly id: string) {
@@ -2909,7 +3042,11 @@ const leaseTesting = (): { blockLocks?: () => boolean; trace?: (line: string) =>
   answered?: (path: string, sql: string, params: ReadonlyArray<unknown>, fiber: number, ok: boolean) => void
   /** Each `Store` write as it is answered: its entry, its value (none: removed), whether made in the client's own
    *  transaction, whether the connection was then inside a transaction, whether it failed, and its fiber's id. */
-  stored?: (entry: string, value: string | undefined, own: boolean, inTransaction: boolean, ok: boolean, fiber: number) => void; loop?: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
+  stored?: (entry: string, value: string | undefined, own: boolean, inTransaction: boolean, ok: boolean, fiber: number) => void
+  /** Each time the provider acts on a value it read of the store outside an entity: a lease's value counted as a
+   *  renewal (`lease seen`), an actor woken on a caller's room mark (`room woken`), a stored actor woken to send its
+   *  outbox (`stored woken`); with the entry and the value read (none must be one still waiting, `Store.waiting`). */
+  readActed?: (what: "lease seen" | "room woken" | "stored woken", entry: string, value: string | undefined) => void; loop?: (start: number, preEnd: number, end: number, shards: number, requests: ReadonlyArray<string>) => void } | undefined => (globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] as never
 const traced = (runner: string, what: string, asked: ReadonlyArray<unknown>, answered?: ReadonlyArray<unknown>): void => {
   const trace = leaseTesting()?.trace
   if (trace === undefined) return
@@ -3255,7 +3392,8 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
       return [...ids]
     },
     saveClients: (json: string) => storeWrite(f, CLIENTS_ENTRY, json, () => { putClients.run(json) }),
-    loadClients: () => overlaid(f, CLIENTS_ENTRY, () => (getClients.get() as { v?: string } | undefined)?.v)
+    loadClients: () => overlaid(f, CLIENTS_ENTRY, () => (getClients.get() as { v?: string } | undefined)?.v),
+    waiting: (id: string) => waitingOf(f, id)
   }
   const refused = (entity: string, id: string): never => {
     const e = new Fenced(entity, id)

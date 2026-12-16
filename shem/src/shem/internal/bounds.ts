@@ -68,6 +68,10 @@ export const CALLER_RENEW = 1_000
 export const CALLER_LEASE = 10_000
 /** How long a fenced call that had ended keeps its end, for a caller that was only stalled and resumes. */
 export const END_KEPT = 15 * 60_000
+/** The lease Shem's providers default to: Effect Cluster's shard lease as Shem sets it (shem-cluster's
+ *  `shardingDefaults` reads it here), the slowest storage accepted (decision 430). Memory and SQLite have no lease and
+ *  take the same where a bound is a lease (`RefusedTurnWait`), so one law has one default on every provider. */
+export const DEFAULT_LEASE = "15 seconds"
 /** How many characters an element counts: those of its JSON (as on the wire). */
 export const sizeOf = (json: unknown): number => JSON.stringify(json ?? null).length
 /** Whether a caller holding `held` elements of `chars` characters has room for `count` more of `size` characters in

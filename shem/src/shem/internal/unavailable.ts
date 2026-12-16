@@ -48,7 +48,10 @@ export const UnavailableReason = Schema.Union([
   /** The provider did not start what the call needs (on Golem its inbox, its worker, or the actor's agent via the
    *  creator; on Cluster the entity that opens the call, its shard held by no runner; on Cloudflare the Durable
    *  Object) within its first-call bound. */
-  tagged("NotStarted", { detail: Schema.String })
+  tagged("NotStarted", { detail: Schema.String }),
+  /** The store has refused the turn of the call for the provider's `RefusedTurnWait` (decision 481): the caller hears
+   *  this, `ran: true`, while the call's message is still tried, so it may yet be applied (`detail`: the refusal). */
+  tagged("StoreRefused", { detail: Schema.String })
 ])
 export type UnavailableReason = typeof UnavailableReason.Type
 /** What `Unavailable` holds. */
@@ -68,6 +71,7 @@ export const reasonText = (r: UnavailableReason): string => {
     case "EndUndecodable": return `${r.method === undefined ? "its end" : `the end of ${r.method}`} does not decode: ${r.detail}`
     case "NotMoved": return r.detail
     case "NotStarted": return r.detail
+    case "StoreRefused": return r.detail
   }
 }
 

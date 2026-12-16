@@ -148,15 +148,44 @@ delivers it to the runner that holds the actor's shard.
   caller heard as its answer (ticket 27 under load). Nothing that
   depends on a write leaves before it is made (an output gate, as on
   memory and SQLite): an entity's replies and sends wait for its writes,
-  and every send waits for the writes made before it. Writes that waited
+  and every send waits for the writes made before it. An entry point
+  that writes before it sends (`Actor.create` its creation mark,
+  `submit` its call's records) sends only once its write is made, and
+  fails, sending nothing, if the write is refused, at once or late, as
+  on memory: a refusal of the provider's own write was only a defect,
+  and the send went all the same. `test/output-gate.ts` checks this
+  over a store that holds a chosen write (CG-5). Writes that waited
   together are made in one transaction, one commit for them all, a
   refused one refused alone: each commit's fsync held the file's write
   lock 200 to 600 ms on a loaded disk, and two in three of the store's
   writes came one after another from its queue. A write of an
   actor or call waits no longer than its runner's lease of the shard:
   once that lapses here it could no longer land safely, so it is
-  refused (`Fenced`) and the entity stops; a write of no shard waits
-  until the file is free. The message storage's collector never waits
+  refused (`Fenced`) and the entity stops; a write of no shard (the
+  provider's own records) waits no longer than a lease either, the
+  longest of the runners' in the process (15 s by default), and is then
+  refused (`Stalled`): a process that cannot write for a lease has lost
+  its shards anyway, and behind a file held for ever such a write waited
+  for ever. A turn whose write is refused, at once or late, ends its
+  message's handler, so the cluster delivers the message again until a
+  run of it is saved, and its caller hears that run, as on memory and
+  SQLite (decision 481); past `ShemProvider.RefusedTurnWait`, by default
+  the runners' lease, its caller hears `Unavailable` (`StoreRefused`,
+  `ran: true`) while the message is still tried, and a later message
+  waits behind it (`test/output-gate.ts` CU, on memory, SQLite and
+  Cluster alike). The wait is measured from the first refusal its
+  current host sees; a move to another runner starts it again. The
+  store's reads show its waiting writes (`waiting(id)` says which), and
+  each entity has its own gate, so a turn that reads a value another
+  gate's write still waits to make waits for that write before it
+  writes or sends anything, and is refused, writing nothing, if that write is
+  (`test/output-gate.ts` CG-6). A lease renewal is looked at again once
+  its last write is made, and one the store refuses leaves the lease's
+  value as it was, so it is renewed again, not taken for lost (CG-7);
+  a caller's read wakes no actor on a room mark still waiting, and a
+  resume wakes no actor whose snapshot is still waiting. The same refused
+  turn runs alike on memory, SQLite and Cluster (CP). The message
+  storage's collector never waits
   for the lock: a sweep begins with no busy timeout, and one that meets
   another process's lock is left to the next sweep (with the busy
   timeout, a sweep stopped the whole runner for up to 5 s).
@@ -215,9 +244,17 @@ delivers it to the runner that holds the actor's shard.
   write lock, as another runner does while switching a new file. So the
   switch is made again, for up to 5 s, rather than failing "database is
   locked" (runners started at once on a new file). Every connection
-  then sets `synchronous = FULL` (decision 464), so a commit is synced (fsync)
-  before it is answered. FULL is SQLite's default; it is set
-  explicitly so that no build default or preload changes it.
+  then sets `synchronous = FULL` (decision 464) and `fullfsync = 1`
+  (decision 479), so a commit is on stable storage before it is
+  answered: synced, and on macOS with `F_FULLFSYNC`, which flushes the
+  drive's cache too where a plain fsync does not (elsewhere the pragma
+  has no effect). FULL is SQLite's default and fullfsync is off by
+  default; both are set explicitly so that no build default or preload
+  changes them. The flush is the price of the guarantee on macOS:
+  measured on one Mac (`node:sqlite`, WAL, `synchronous = FULL`, 100
+  commits), a commit took 14.2 ms with `fullfsync` and 0.05 ms without
+  (34.8 ms and 0.50 ms with a rollback journal), so the SQLite-heavy
+  suites' manifest times and deadlines were measured again with it.
   `test/synchronous.ts` checks that each connection reports it: the SQL
   client's, the `Store`'s, the collector's and a host's (SY1 to SY4;
   each fails when the provider sets `NORMAL`). SY5 checks a host's again
@@ -225,7 +262,9 @@ delivers it to the runner that holds the actor's shard.
   could make it, so it fails when the provider leaves the pragma out.
   `node:sqlite` has no option or environment variable for that default,
   and SQLite's is compile-time, so the test swaps in a `DatabaseSync`
-  whose connections start at `NORMAL`.
+  whose connections start at `NORMAL`. Each case also checks that the
+  connection reports `fullfsync = 1`, which is off by default, so
+  leaving it out fails every case.
   `shardingDefaults`
   makes the cluster notice a runner gone in about fifteen seconds (its
   shard locks expire after 15 s, refreshed each second). Pass `sharding`
@@ -757,7 +796,8 @@ while the `Store` writes: its writes wait in order with the event loop
 ticking, read meanwhile (SB-1); a fenced write that waited is still
 refused once the shard's generation moved on (SB-2); one waiting past
 its runner's lease, behind a write of no shard, fails `Fenced` within
-the lease and lands nothing (SB-4); a call to a runner answers its
+the lease and lands nothing, and the write of no shard fails `Stalled`
+at the lease, landing nothing (SB-4); a call to a runner answers its
 real result once the lock is let go (SB-3); and the message storage's
 collector never waits for the lock, its sweeps failing at once and made
 again, and collects once the lock is let go (SB-5). Twenty-four writes
