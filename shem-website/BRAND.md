@@ -104,10 +104,30 @@ Rules:
   tones. Sources: `public/talk/`, `public/open-mic/`.
 - **On the web,** an image is feathered into the page so no edge shows:
   a radial mask that reaches transparent inside its box, and a lighten
-  blend over the ground. Used on the social card and the 404.
-- **Story slides** in the decks may use clay characters (the talk's
-  origin story). They are the one exception, and an open question; see
-  "Open questions" below.
+  blend over the ground. Used on the social card, the 404 and the home
+  page.
+- **On the home page,** four stills (cropped copies in `src/assets/`,
+  class `.still`), each matched to its section: the clockwork egg in the
+  hero, whole, in the open space above the headline beside the code
+  window, at the heart of the glow; the lump and the lit bowl, framed
+  alike, flanking the Primitives list; the steps with a glowing seam in
+  the Durability band's top right; the tools and a lit lump in the
+  closing call to action.
+- **Rules:** three to five images a page, not one per section. They live
+  in backgrounds, gutters and margins, never in the flow, so they push
+  nothing apart, and never touch text, the code or the top bar. An
+  object shows whole or not at all, never a fragment behind a window.
+  Each fades out inside its section. On narrower screens they move or
+  drop out: the egg moves beside the text in one column and drops below
+  960px, the pair below 1200px, the steps on phones. Decorative:
+  `alt=""`, `aria-hidden`, avif and webp, lazy below the fold; the
+  hero's is eager and about 20 KB.
+- **Story slides are the one exception.** A talk's story moments may use
+  clay characters and a light thought bubble: the Effect Days talk's
+  "Would they support Golem?" slide (a clay character, a golem figure and
+  a cream bubble) is the model. Attendees loved it, and it stays as
+  given. Keep such slides rare, keep their chips and labels in the
+  system's type, and never carry characters onto the website.
 
 ## Atmosphere
 
@@ -117,6 +137,9 @@ Rules:
 - Both are for hero-level openings only: the home hero, the closing call
   to action, the 404 and the social card. Docs pages have neither; they
   are for reading.
+- **Clay stills** sit inside that atmosphere: the hero's egg and the
+  closing lump are its light source, so the glow and the photo read as
+  one.
 
 ## Components
 
@@ -167,17 +190,6 @@ Rules:
   does not do (decision 469).
 - Name things by what they are; no internal labels (ticket numbers, test
   ids) on public pages.
-
-## Open questions
-
-- **The talk's "Would they support Golem?" slide** uses a clay character,
-  a cartoon golem figure and a cream thought bubble. Three design
-  reviewers, in each of three rounds, called it the one surface that
-  breaks the still-life language. It is story content from a delivered
-  talk; keeping it as a named exception or reshooting it is John's call.
-- **Clay imagery on the home page.** Reviewers asked for one clay still
-  on the home page, which today shows only code. It is not done: it would
-  change the approved hero.
 
 ## How this kit was checked
 

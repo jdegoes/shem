@@ -10,12 +10,21 @@ import "@fontsource/instrument-serif/400.css"
 import "@fontsource/instrument-serif/400-italic.css"
 import "../styles/landing.css"
 import { Code } from "astro:components"
+import { Picture } from "astro:assets"
 import { vesperShem } from "../code-themes.mjs"
 import { readFileSync } from "node:fs"
 import CodeTabs from "../components/landing/CodeTabs.astro"
 import SiteHeader from "../components/landing/SiteHeader.astro"
 import SiteFooter from "../components/landing/SiteFooter.astro"
 import { SOURCE_URL, withBase, absolute } from "../site"
+// clay stills, cropped copies of the decks' (public/open-mic/): decorative,
+// feathered into the page (see .still in landing.css and BRAND.md, Imagery)
+import clayEgg from "../assets/clay-egg.jpg"
+import clayLump from "../assets/clay-lump.jpg"
+import clayBowl from "../assets/clay-bowl.jpg"
+import claySteps from "../assets/clay-steps.jpg"
+import clayTools from "../assets/clay-tools.jpg"
+const still = { formats: ["avif", "webp"] as ("avif" | "webp")[], alt: "", decoding: "async" as const }
 
 // The hero, in one place.
 const HEADLINE = "Durable actors and functions"
@@ -201,6 +210,9 @@ const lineKind = (l: string) =>
         <div class="glow" aria-hidden="true"></div>
         <div class="wrap hero-grid">
           <div class="hero-text">
+            <div class="still still-egg" aria-hidden="true">
+              <Picture src={clayEgg} {...still} widths={[320, 640]} sizes="(max-width: 1100px) 20rem, 17rem" loading="eager" quality={55} />
+            </div>
             <p class="pill"><span class="pill-tag">Preview</span> TypeScript · Effect</p>
             <h1>{HEADLINE} <em>{HEADLINE_ACCENT}</em></h1>
             <p class="lede">{SUBHEAD}</p>
@@ -233,9 +245,17 @@ const lineKind = (l: string) =>
               the stack.
             </p>
           </div>
-          <ul class="mapping" aria-label="What actors and functions replace">
-            {replaces.map((r) => <li><span class="was">{r.was}</span><span class="arrow" aria-hidden="true">→</span><span class="now">{r.now}</span></li>)}
-          </ul>
+          <div class="pair-stage">
+            <div class="still still-lump" aria-hidden="true">
+              <Picture src={clayLump} {...still} widths={[320, 640]} sizes="20rem" loading="lazy" quality={55} />
+            </div>
+            <div class="still still-bowl" aria-hidden="true">
+              <Picture src={clayBowl} {...still} widths={[320, 640]} sizes="20rem" loading="lazy" quality={55} />
+            </div>
+            <ul class="mapping" aria-label="What actors and functions replace">
+              {replaces.map((r) => <li><span class="was">{r.was}</span><span class="arrow" aria-hidden="true">→</span><span class="now">{r.now}</span></li>)}
+            </ul>
+          </div>
           <p class="statement">No database to set up: no tables, no indexes, no migrations. On some providers, nothing runs until a message arrives.</p>
           <p class="fine">Runs in memory, on a SQLite file, Effect Cluster, Cloudflare or Golem.</p>
         </div>
@@ -264,7 +284,10 @@ const lineKind = (l: string) =>
       </section>
 
       <!-- "functions finish what they start, even if a crash cuts them short" -->
-      <section class="section band" id="crash">
+      <section class="section band has-still" id="crash">
+        <div class="still still-steps" aria-hidden="true">
+          <Picture src={claySteps} {...still} widths={[960, 1440]} sizes="60rem" loading="lazy" quality={55} />
+        </div>
         <div class="wrap">
           <div class="section-head home-head">
             <p class="eyebrow">Durability</p>
@@ -436,6 +459,9 @@ const lineKind = (l: string) =>
       <!-- final cta -->
       <section class="final">
         <div class="glow low" aria-hidden="true"></div>
+        <div class="still still-tools" aria-hidden="true">
+          <Picture src={clayTools} {...still} widths={[640, 960, 1280]} sizes="(max-width: 640px) 72vw, 62vw" loading="lazy" quality={55} />
+        </div>
         <div class="wrap final-inner">
           <h2>Start with <em>a test.</em></h2>
           <p>An actor, a function, and the memory provider. Choose where it runs later.</p>

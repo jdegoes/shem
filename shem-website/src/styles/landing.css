@@ -546,6 +546,70 @@ code {
   line-height: 1.65;
 }
 
+/* ---------- clay stills ----------
+   Decorative photographs feathered into the page: a radial mask that
+   reaches transparent inside the box on every side, and a lighten blend,
+   so the photo's black becomes the page's and no edge shows. Each sits in
+   a section's background, gutter or margin, never behind body text. */
+
+.still {
+  position: absolute;
+  pointer-events: none;
+  mix-blend-mode: lighten;
+  --feather: radial-gradient(closest-side, #000 45%, transparent 100%);
+  -webkit-mask-image: var(--feather);
+  mask-image: var(--feather);
+}
+
+.still picture,
+.still img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.still img {
+  object-fit: cover;
+  filter: saturate(0.9) contrast(1.05);
+}
+
+/* the hero: the clockwork egg stands whole in the open space above the
+   headline, beside the badge, its right edge at the code window: at the
+   heart of the hero's glow, clear of the text, the window and the top bar.
+   Anchored to the text, so it follows the headline at every width. */
+.hero-text {
+  position: relative;
+}
+
+.still-egg {
+  z-index: -1;
+  width: clamp(14rem, 21vw, 17rem);
+  aspect-ratio: 1400 / 1280;
+  right: calc(-1 * clamp(3rem, 5vw, 5rem));
+  bottom: calc(100% - 3.25rem);
+  opacity: 0.85;
+  --feather: radial-gradient(48% 46% at 50% 52%, #000 70%, transparent 100%);
+}
+
+/* one column: it stands right of the text, above the window */
+@media (max-width: 1100px) {
+  .still-egg {
+    width: 20rem;
+    right: auto;
+    left: 36rem;
+    bottom: auto;
+    top: 50%;
+    translate: 0 -50%;
+  }
+}
+
+/* too narrow for a place of its own: no hero still */
+@media (max-width: 959px) {
+  .still-egg {
+    display: none;
+  }
+}
+
 /* ---------- code windows: one chrome everywhere ---------- */
 
 .window {
@@ -583,10 +647,24 @@ code {
   background: #3a332c;
 }
 
+/* one row: on a narrow window the tabs scroll sideways inside the bar,
+   after the label, instead of wrapping */
 .tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: var(--s-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .tabs button {
@@ -758,6 +836,36 @@ code {
 
 /* ---------- primitives: what they replace ---------- */
 
+/* two primitives: the lump and the lit bowl, framed alike, flank what
+   they replace */
+.pair-stage {
+  position: relative;
+}
+
+.still-lump,
+.still-bowl {
+  top: 50%;
+  width: min(20rem, 50vw - 27rem);
+  aspect-ratio: 1;
+  translate: 0 -50%;
+  --feather: radial-gradient(closest-side, #000 62%, transparent 100%);
+}
+
+.still-lump {
+  right: calc(50% + 26rem + 1.5rem);
+}
+
+.still-bowl {
+  left: calc(50% + 26rem + 1.5rem);
+}
+
+@media (max-width: 1199px) {
+  .still-lump,
+  .still-bowl {
+    display: none;
+  }
+}
+
 .mapping {
   list-style: none;
   margin: 0 auto;
@@ -840,6 +948,33 @@ code {
 }
 
 /* ---------- the crash ---------- */
+
+/* a section with a still: its content stays above the photograph */
+.has-still > .wrap {
+  position: relative;
+  z-index: 1;
+}
+
+/* durability: steps with a glowing seam rise in the band's top right */
+.still-steps {
+  top: 0;
+  right: 0;
+  /* clear of the centred head at every width */
+  width: clamp(16rem, 50vw - 20rem, 36rem);
+  height: 34rem;
+  opacity: 0.6;
+  --feather: radial-gradient(closest-side at 60% 45%, #000 40%, transparent 100%);
+}
+
+.still-steps img {
+  object-position: 78% 0%;
+}
+
+@media (max-width: 640px) {
+  .still-steps {
+    display: none;
+  }
+}
 
 .crash-grid {
   position: relative;
@@ -1189,6 +1324,28 @@ code {
   inset: auto 0 -40%;
   height: 700px;
   background: radial-gradient(45% 50% at 50% 60%, rgba(240, 120, 70, 0.22), transparent 70%);
+}
+
+/* the closing: tools beside a lit lump, ready to start */
+.still-tools {
+  z-index: -1;
+  right: 0;
+  bottom: 0;
+  width: min(62vw, 64rem);
+  aspect-ratio: 16 / 9;
+  opacity: 0.55;
+  --feather: radial-gradient(50% 50% at 74% 50%, #000 40%, transparent 100%);
+}
+
+@media (max-width: 640px) {
+  /* on a phone the lump sits low and right, under the buttons */
+  .still-tools {
+    width: 72vw;
+    right: -4vw;
+    bottom: 0;
+    opacity: 0.6;
+    --feather: radial-gradient(26% 40% at 76% 54%, #000 40%, transparent 100%);
+  }
 }
 
 .final-inner {
