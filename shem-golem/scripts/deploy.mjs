@@ -16,7 +16,13 @@
 //   2. then loads each component's new revision while the old deployment serves traffic, by a throwaway mover too;
 //   3. switches forward to the new deployment, which loads nothing either, and then deletes the throwaway movers; and
 //   4. invokes `revision` on a new phantom of each component's `ShemReaper` and returns once each answers with the
-//      deployed revision.
+//      deployed revision; and
+//   5. moves each component's Shem actor agents (and its idle function workers) to the new revision, so the new code
+//      runs them (ticket 13: newest code wins): scripts/update-agents.mjs, which says how, and reports (failing the
+//      script) any update Golem refused or failed. `--skip-agent-updates` (this script's own, not passed to `golem
+//      deploy`), or `SHEM_GOLEM_SKIP_AGENT_UPDATES=1` (`SHEM_GOLEM_KEEP_AGENTS=1`, its earlier name, too), skips the step:
+//      the agents stay on their revisions, and the script says so (the router still moves an actor's agent it
+//      addresses).
 // With step 0, no request ever gets an agent on a revision not yet loaded. With step 1, a request that comes between the
 // deploy's switch and the switch back (`window`, printed, a few milliseconds) gets a router on the new revision, which
 // waits for the load (20.2 s, once, on the main server). Any request that makes a new agent (every one through Shem's
@@ -39,8 +45,11 @@
 // loaded before it. SIGKILL cannot be handled.
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
+import { updateAgents } from "./update-agents.mjs"
 
-const args = process.argv.slice(2)
+// (`--skip-agent-updates`: step 5 skipped; this script's own flag, taken out of what goes to `golem deploy`)
+const skipAgentUpdates = process.argv.includes("--skip-agent-updates") || process.env.SHEM_GOLEM_SKIP_AGENT_UPDATES === "1" || process.env.SHEM_GOLEM_KEEP_AGENTS === "1"
+const args = process.argv.slice(2).filter((a) => a !== "--skip-agent-updates")
 // (the arguments that select where to deploy, which the calls after the deploy need too)
 const selecting = new Set(["-L", "--local", "-C", "--cloud"])
 const valued = new Set(["-E", "--environment", "--profile", "-A", "--app-manifest-path", "-P", "--preset", "--config-dir"])
@@ -464,6 +473,21 @@ try {
     try { made = json(r.stdout.split("\n").filter((l) => l.includes('"agent.invoke"')).pop() ?? "").resultJson?.value?.value } catch { made = undefined }
     if (made === undefined) throw new Error(`${component}: its pool of inbox agents was not made: ${cliSaid(r)}`)
     if (made > 0) say(`${component}: its ${made} pool inboxes are there`)
+  }
+  // 5. each component's Shem agents moved to its new revision (ticket 13)
+  // (a first deploy has no environment before it: read now, though it has no agents to move yet)
+  if (env === undefined && !skipAgentUpdates) env = json((await golem(["component", "list", ...where, "--format", "json"])).stdout).components?.[0]?.environmentId
+  if (skipAgentUpdates) say("agent updates skipped (--skip-agent-updates): every Shem agent stays on its revision until something moves it")
+  else if (env === undefined) throw new Error("agents not moved: no environment to read the deployment from")
+  else {
+    const current = (await rest(`envs/${env}`)).currentDeployment?.deploymentRevision
+    const types = new Map()
+    for (const t of json(listed.stdout).agentTypes ?? []) {
+      const c = t.implementedBy.componentName
+      types.set(c, [...(types.get(c) ?? []), t.agentType])
+    }
+    const components = current === undefined ? [] : [...(await componentsOf(env, current))].map(([name, { revision, id }]) => ({ name, id, revision, types: types.get(name) ?? [] }))
+    if (!(await updateAgents({ rest, say, components, sleep }))) throw new Error("some agents were not moved to the new code (above)")
   }
 } catch (e) {
   console.error(`shem-golem deploy: ${e instanceof Stopped ? `${e.message}, after the switch forward` : e.message}`)

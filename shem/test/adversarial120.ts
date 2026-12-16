@@ -14,8 +14,9 @@ const quiet = Layer.empty
 // An actor's request to a method of definition Q, while its name is hosted (registered) as another definition Q2 ("calls
 // to other actors by id are not requirements: an actor may live in another process or component", so this compiles on every
 // provider and TestRuntime alike). On a provider the caller's host decodes what comes back through its own child's
-// Schemas (host.ts `receive`): an end that does not decode ends the request interrupted, and an element that does not
-// decode is dropped, each a defect; an element the caller sends that the callee's Schema refuses is dropped there. Pass
+// Schemas (host.ts `receive`): an end or an element that does not decode ends the request `Unavailable` (a defect whose
+// value is that tagged error, "failed" here), and so does an element the caller sends that the callee's Schema refuses
+// (ticket 13: before, an end ended the request interrupted and an element was dropped, each a defect). Pass
 // 120: TestRuntime decoded through the callee's Schemas only, so the value reached the other side's turn, whose log
 // encoding then crashed it: the caller's whole invocation ended interrupted (or the callee's), not the request.
 const Q = Actor.define("adv120q", { methods: {

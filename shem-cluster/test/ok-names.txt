@@ -74,6 +74,19 @@
 1	ADV89-1 Cluster
 1	ADV9-1 (cluster) an id passed in an argument reaches the actor that Actor.fromId and Http reach with that key
 1	ADV9-2 (cluster) a sleep longer than a date can hold does not stop its turn's other requests
+1	C1 compatible
+1	C2 renamed by a transform
+1	C2b a field removed with a transform
+1	C3 a field removed without a transform
+1	C4 a field's type changed
+1	C5 a method removed
+1	C6 a pending function call whose argument the new Schema does not read ends Unavailable
+1	C7 a runner refuses to start beside a live runner of another Shem protocol, naming both and the fix
+1	C8 a runner whose protocol mark the store refuses does not start, and says why; refused once, it starts on its retry
+1	C9 two runners of different Shem protocols started at once
+1	C10 a runner that stops removes its own protocol mark only
+1	C11 a store without swap
+1	C12 a protocol mark that stops moving lapses after the lease, by the reader's clock; a runner taken as gone stops
 1	Cluster limits
 1	DROP306-C an element that arrives after its stream's end is dropped on Effect Cluster
 1	Effect Cluster, with restarts, answers each failing callee as the table says
@@ -139,6 +152,7 @@
 1	SB-5 the message storage's collector never waits for another process's lock, the event loop ticking, and collects once it is let go
 1	SB-6 store writes that waited together behind another process's lock are made in one commit once it is let go, in order, a fenced write refused alone
 1	SB-7 a store write made while another fiber's SQL transaction is open is answered only once that commits, or once made again after it rolls back
+1	SB-8 swaps that waited behind another process's lock are made in the same commit as the writes beside them, in order, each compared after those before it; a read meanwhile never sees a swap's value before it is chosen
 1	SQ1 a Store write while this process's SQL transaction is suspended
 1	SQ2 two runners in one process on one file
 1	SQ3 a Store write made while a transaction was open is kept when that transaction rolls back
@@ -157,10 +171,11 @@
 2	audit 6
 2	cluster bookkeeping
 2	cluster consistency
+1	cluster deploys
 2	cluster faults
 2	cluster values
 1	counter-state
-19	coverage
+20	coverage
 1	delivery on Effect Cluster
 1	delivery on Effect Cluster across a restart point
 1	delivery on Effect Cluster, the callee to its caller
@@ -181,6 +196,7 @@
 1	restart-all-stopped
 1	restart-state-survives
 1	restart-timers-fire-once
+1	rolling deploy
 1	self-call
 1	shard move
 1	spin-stop

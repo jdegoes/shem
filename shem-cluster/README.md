@@ -366,6 +366,52 @@ Effect code on the runner the hosted actors (`Actor.client` of one of them
 needs nothing more), not the functions, which only the actors use; a stream
 whose consumer stops early interrupts the invocation, as on memory.
 
+Deploy new code by replacing runners one at a time (ticket 13, decision
+409; the guide's Deploys): an actor moves with its shard to a runner of the
+new code, its state, open invocations and streams going on there. Your code
+may differ between runners while they roll; Shem's may not. The store
+holds one record, `~protocol`, with a mark for each live runner under an
+id of its own. Each mark holds the Shem Cluster protocol the runner
+speaks (`PROTOCOL`) and a count the runner moves on every second. Every
+change to the record is the store's atomic compare and set
+(`Store.swap`), made on the record as it was read, and made again from a
+fresh read if another runner changed it first.
+
+- A runner joins only a record with no live mark of another protocol,
+  in one swap. Of two runners of different protocols started at once,
+  the second swap fails, and that runner reads the first one's mark and
+  refuses to start: its Layer dies with `ProtocolMismatch`, whose message
+  names both versions and the fix (stop every runner, then start the new
+  version) (C9).
+- A mark is live while its count moves, as the reader sees it by its own
+  monotonic clock, so no clock is compared across machines. A mark of
+  another protocol that is seen to move is refused at once (C7). One not
+  yet seen to move is watched until it moves, or until it has not moved
+  for a lease (10 s). Its runner then counts as gone, and the swap that
+  joins removes the mark (C12). Each renewal also removes the marks it
+  has seen unmoved for a lease.
+- A runner that stops removes only its own mark, so a sibling still
+  running keeps another protocol out (C10).
+- A runner whose mark was removed (it stalled past a lease and was taken
+  as gone) finds this at its next renewal. If no other protocol is in
+  the record, it joins again. If another protocol's runner has started
+  since, it stops sending and writing, and says so (C12).
+- A store without `swap` cannot hold the record atomically, so the
+  runner does not start, and says why (C11). The memory and SQLite stores
+  of Shem and of this provider have it.
+- A swap the store refuses three times, 200 ms apart, keeps the runner
+  from starting, since a runner of another version could not see it, and
+  its Layer dies saying so (C8). A renewal refused later is reported and
+  tried again at the next.
+
+`test/deploys.ts` checks
+deploys of each kind with work in flight, and the protocol guard;
+`test/deploys-rolling.ts` runs a runner of the old code
+(`test/deploys-runner.ts`) beside one of the new, kills the old one,
+and checks every actor's state, open invocations and streams (one streamed
+to Effect code, opened by its caller) after its shards move; and
+`test/properties-deploys.ts` runs the deploy property's every case.
+
 Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
 `install-links`; `npm test` refreshes the copy first). TypeScript and
 Node's types are its own development dependencies.
@@ -710,7 +756,11 @@ collector never waits for the lock, its sweeps failing at once and made
 again, and collects once the lock is let go (SB-5). Twenty-four writes
 that waited together behind it are made in one commit once it is let
 go, counted from the file's write-ahead log, in order, a fenced one
-refused alone (SB-6; each was its own commit, 23 of them).
+refused alone (SB-6; each was its own commit, 23 of them). Swaps that
+waited beside them are made in the same commit, in order, each compared
+with what the writes before it left, and while they wait a read answers
+a swapped entry as it was before its swap, never a value its comparison
+has not chosen yet (SB-8; it answered the last swap's value).
 `test/group-commit.ts` queues the SQL client's writes behind another
 process's lock held 500 ms: eight transactions land in one commit, each
 seeing those before it (GC1; eight commits before); one of eight
@@ -935,3 +985,5 @@ once.
 | `src/host-types.ts` | compile-time checks of `host` |
 | `test/run.mjs` | the TestRunner suite, with each file's plan |
 | `test/e2e.mjs` | the end-to-end test on three runners |
+| `test/deploys*.ts` | ticket 13's deploys: each kind, and rolling |
+| `test/properties-deploys.ts` | ticket 13's deploy property |

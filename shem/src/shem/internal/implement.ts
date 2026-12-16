@@ -16,6 +16,7 @@
  * outputs. Both see the state from before the turn. The HandlerRun's codec is derived from Schemas the machine
  * already has, so the log is serializable with nothing declared.
  */
+import { unavailableOf, UnavailableFields } from "./unavailable.js"
 import { Exit, Schema } from "effect"
 import type { ActorDefinitionBase, ConstructorOf, Method } from "./actor.js"
 import type { Definition, Incoming, PureSchema, Signature, SignatureOf, Token } from "./function.js"
@@ -280,7 +281,8 @@ const outcome = (result: Schema.Top, error: Schema.Top) => ({
   ok: Schema.Boolean,
   result: Schema.optionalKey(result),
   error: Schema.optionalKey(error),
-  interrupted: Schema.optionalKey(Schema.Literal(true))
+  interrupted: Schema.optionalKey(Schema.Literal(true)),
+  unavailable: Schema.optionalKey(UnavailableFields)
 })
 
 /** The Schema of the message a handler receives, from Schemas the node has (logged: the foundation's shape). */
@@ -305,8 +307,9 @@ const messageSchema = (node: AnyDef, on: string, key?: string): Schema.Top => {
 }
 
 /** The foundation's outcome, `{ ok, result } | { ok: false, error } | { ok: false, interrupted }`, as an `Exit`. */
-export const exitOf = (o: { readonly ok: boolean; readonly result?: unknown; readonly error?: unknown; readonly interrupted?: true }): Exit.Exit<unknown, unknown> =>
-  o.ok ? Exit.succeed(o.result) : o.interrupted ? Exit.interrupt() : Exit.fail(o.error)
+// (an invocation the code now running could not serve, ticket 13: a defect, its value `Unavailable`)
+export const exitOf = (o: { readonly ok: boolean; readonly result?: unknown; readonly error?: unknown; readonly interrupted?: true; readonly unavailable?: UnavailableFields }): Exit.Exit<unknown, unknown> =>
+  o.ok ? Exit.succeed(o.result) : o.unavailable !== undefined ? Exit.die(unavailableOf(o.unavailable)) : o.interrupted ? Exit.interrupt() : Exit.fail(o.error)
 
 type H = (ctx: unknown) => Reaction<unknown>
 /** The handler tables, as written, by the foundation's message names. */

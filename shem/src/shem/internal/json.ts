@@ -885,6 +885,33 @@ export const jsonSide = (s: Schema.Top): Schema.Top => {
 }
 /** A value from JSON, through its Schema. */
 export const fromJson = (s: Schema.Top, v: unknown): unknown => Schema.decodeUnknownSync(rawCodec(s))(v)
+/** A value from JSON, through its Schema, that may hold no key the Schema does not declare (Effect's
+ *  `onExcessProperty: "error"`): a state another revision of the code wrote is read so, so none of it is dropped
+ *  unseen (ticket 13). */
+export const fromJsonStrict = (s: Schema.Top, v: unknown): unknown => Schema.decodeUnknownSync(rawCodec(s))(v, { onExcessProperty: "error" })
+/** A fingerprint of a Schema (its JSON Schema document, hashed; `?` and its AST's tag where it has none). */
+const prints = new WeakMap<Schema.Top, string>()
+export const schemaPrint = (s: Schema.Top): string => {
+  let p = prints.get(s)
+  if (p === undefined) {
+    let text: string
+    try { text = JSON.stringify(Schema.toJsonSchemaDocument(s as never)) } catch { text = `?${s.ast._tag}` }
+    p = hash(text)
+    prints.set(s, p)
+  }
+  return p
+}
+/** FNV-1a over 32 bits, twice with different seeds, in hex: no platform's crypto is needed (this runs on Golem and
+ *  workerd too). */
+export const hash = (text: string): string => {
+  let h1 = 0x811c9dc5, h2 = 0xcbf29ce4
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = Math.imul(h2 ^ c ^ (h1 >>> 7), 0x01000193) >>> 0
+  }
+  return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0")
+}
 
 /** Whether an AST is the JSON string `Schema.fromJsonString` encodes to. */
 const isJsonString = (a: Ast): boolean => a._tag === "String" && (a.annotations as { readonly expected?: unknown } | undefined)?.expected === "a string that will be decoded as JSON"

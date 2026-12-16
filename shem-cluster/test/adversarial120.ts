@@ -1,8 +1,9 @@
 /**
  * Adversarial checks, pass 120, on Effect Cluster: an actor's request to a method of definition Q while its name is
  * hosted as another definition Q2 ("calls to other actors by id are not requirements", so this compiles on every provider).
- * Pass 120 made TestRuntime decode what crosses through the receiving side's own Schemas, as the host does on memory
- * (an end that does not decode ends the request interrupted; an element that does not decode is dropped, either way).
+ * Pass 120 made TestRuntime decode what crosses through the receiving side's own Schemas, as the host does on memory:
+ * since ticket 13 (decision 409's extension 6) an end or element that does not decode, either way, ends the request
+ * `Unavailable` (a defect, "failed" here; before, an end ended it interrupted and an element was dropped).
  * Cluster runs the same host: this checks it answers as memory does. Prints `ok - <name>` or `not ok - <name>` per
  * check; any failure exits non-zero.
  */
@@ -60,7 +61,7 @@ const a = Actor.implement(A)({
     })
   }
 })
-const EXPECTED = { m: "interrupted", s: "0 elements, ok 1", r: "ok 2" } as const
+const EXPECTED = { m: "failed", s: "0 elements, failed", r: "failed" } as const
 
 const run = Effect.gen(function* () {
   const scope = yield* Scope.make()

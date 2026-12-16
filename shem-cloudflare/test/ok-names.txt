@@ -96,12 +96,19 @@
 1	CF-HB4 a caller that goes away releases the actor at once
 1	CF-HB5 a client over HTTP that does not read holds the actor's turn back, and lets it go on as it reads
 1	CF1 an actor is a Durable Object; its state persists
+1	CF1 compatible
 1	CF10 the Worker's routes answer as Http.handler does
 1	CF2 a function, then an actor-to-actor request
+1	CF2 renamed by a transform
+1	CF3 a field removed with a transform
 1	CF3 timers are Durable Object alarms
+1	CF4 a field removed without a transform
 1	CF4 a streaming method streams to an external caller
+1	CF5 a field's type changed
 1	CF5 a function call cut off by a restart runs again
 1	CF6 a harness runs on Cloudflare
+1	CF6 a method removed
+1	CF7 a pending function call whose argument the new Schema does not read ends Unavailable
 1	CF7 the worker answers as Http does
 1	CF8 a harness with a workspace (Workspace.files
 1	CF9 Effect code elsewhere calls Cloudflare-hosted actors with the client API
@@ -206,9 +213,10 @@
 1	TS-CF3 a function calling an actor's stream interrupts it (its caller's timeout) while the actor's object refuses the interruption for 4 s, without the request-signal flag
 1	TS-CF4 an actor's interruption whose turn the storage refuses
 2	cloudflare consistency
+1	cloudflare deploys
 1	cloudflare faults
 2	cloudflare values
-12	coverage
+13	coverage
 1	delivery on Cloudflare
 1	delivery on Cloudflare across a restart point
 1	delivery on Cloudflare, the callee to its caller

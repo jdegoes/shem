@@ -296,11 +296,10 @@ export interface ProviderEvent {
   readonly handle?: string
   readonly method?: string
 }
-/** No implementation backs a definition, or the one found does not match it. */
-export class Unavailable extends Data.TaggedError("Unavailable")<{ readonly kind: "actor" | "function"; readonly name: string; readonly reason: string }> {
-  // `name` is the definition's (it shadows Error's), so the message carries the whole story
-  override get message(): string { return `Unavailable: the ${this.kind} ${this.name} (${this.reason}${this.kind === "function" && this.reason === "not registered" ? ": give its implementation to ShemProvider.register" : ""})` }
-}
+/** No implementation backs a definition, the one found does not match it, or what a call needs cannot be read by the
+ *  code now running (`unavailable.ts`). */
+export { Unavailable } from "./unavailable.js"
+import { Unavailable } from "./unavailable.js"
 
 /** A definition's shape, for comparing a definition with the one an implementation was built from. */
 export const fingerprint = (d: { readonly kind: string } & Record<string, any>): string => {
@@ -324,6 +323,11 @@ export const memoryStore: Layer.Layer<Store> = Layer.sync(Store, () => {
     save: (id, snap) => Effect.sync(() => { m.set(id, snap) }),
     load: (id) => m.get(id),
     remove: (id) => Effect.sync(() => { m.delete(id) }),
+    swap: (id, expected, next) => Effect.sync(() => {
+      if (m.get(id) !== expected) return false
+      if (next === undefined) m.delete(id); else m.set(id, next)
+      return true
+    }),
     ids: () => [...m.keys()],
     saveClients: (json) => Effect.sync(() => { clients = json }),
     loadClients: () => clients
@@ -341,9 +345,17 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Stor
   const del = db.prepare("delete from shem_actors where id = ?")
   const putClients = db.prepare("insert into shem_runtime (k, v) values ('clients', ?) on conflict(k) do update set v = excluded.v")
   const getClients = db.prepare("select v from shem_runtime where k = 'clients'")
+  // (each one statement: the comparison and the change are one, against any connection to the file)
+  const insertIfAbsent = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do nothing")
+  const updateIf = db.prepare("update shem_actors set snapshot = ? where id = ? and snapshot = ?")
+  const deleteIf = db.prepare("delete from shem_actors where id = ? and snapshot = ?")
   return {
     save: (id, snap) => Effect.sync(() => { put.run(id, snap) }),
     remove: (id) => Effect.sync(() => { del.run(id) }),
+    swap: (id, expected, next) => Effect.sync(() => {
+      if (expected === undefined) return next === undefined ? get.get(id) === undefined : insertIfAbsent.run(id, next).changes > 0
+      return (next === undefined ? deleteIf.run(id, expected) : updateIf.run(next, id, expected)).changes > 0
+    }),
     load: (id) => (get.get(id) as { snapshot?: string } | undefined)?.snapshot,
     ids: () => (all.all() as Array<{ id: string }>).map((r) => r.id),
     saveClients: (json) => Effect.sync(() => { putClients.run(json) }),
@@ -456,8 +468,8 @@ const makeProvider = (store?: StoreService): Provider => {
     registry: Effect.sync(() => makeRegistry(provider, [...registered.values()], [...hosted.values()].map((h) => h.impl.definition))),
     resolve: (r) => {
       const found = r.kind === "actor" ? hosted.get(r.definition.name)?.impl.definition : registered.get(r.definition.name)?.definition
-      if (!found) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" }))
-      if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" }))
+      if (!found) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: r.kind === "actor" ? "NotHosted" : "NotRegistered" }, ran: false }))
+      if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
       return Effect.void
     },
     submit: (d, id, message, key) => awaiting<string>((ok, fail) => {
@@ -822,6 +834,10 @@ export const attachInvocation = <D extends ActorDefinitionBase<any, any, any>>(d
     Effect.gen(function* () {
       const provider = yield* ShemProvider
       sameDefinition((yield* actorKey(d.name)).definition, d)
+      // (a receipt of a method the definition no longer has, one a deploy removed: its call dies with `Unavailable`,
+      // as the invocation it names ended, ticket 13)
+      // (a submitted invocation: it may have run under the code that had the method)
+      if (!Object.hasOwn(d.methods, receipt.method)) return Effect.die(new Unavailable({ kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: receipt.method }, ran: true })) as never
       yield* provider.start(d.name, { id: receipt.actor as ActorId<string> })
       return provider.attach(d, receipt.method, receipt.handle, receipt.actor as ActorId<string>) as Call<Sg>
     })) as never

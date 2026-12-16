@@ -1,0 +1,184 @@
+---
+title: Deploys
+description: Deploy new code while actors have work in flight. The newest code wins, state is read strictly through the new Schemas, and what cannot go on ends with a typed Unavailable.
+---
+
+A deploy is a restart in which the code changed. Shem keeps everything a
+restart keeps: actors' state, their open invocations and streams, and
+their pending requests. After the deploy, all of it goes on under the new
+code. This page covers what carries over, how to change a state Schema
+safely, and what happens to work the new code cannot take.
+
+## Newest code wins
+
+After a deploy, an actor's next turn runs the new handlers, on its state
+read through the new Schemas:
+
+- an invocation that was open when the old code stopped is ended by the
+  new code;
+- a stream that was open goes on, so its caller hears elements from both
+  codes, in order, and then its end;
+- a pending request is sent again from the new code;
+- a function call in flight ends with one run, of the old code or the
+  new, or is interrupted, as after any restart;
+- an actor type or function that the new code no longer has waits for a
+  host or an implementation, as a request to one not hosted yet does.
+
+## Changing a state Schema
+
+Each snapshot carries a fingerprint of the Schemas that wrote it. A
+snapshot written by other code is read strictly: a key the current Schema
+does not declare is an error, not dropped. Otherwise, old code that read a
+newer state would lose the new field the next time it wrote the state.
+
+- **Adding an optional field** reads the old states as they are.
+- **Removing or renaming a field** needs a transform from the old shape.
+  Strict decoding refuses the old state otherwise.
+
+```ts
+const V1 = Schema.Struct({ n: Schema.Number, note: Schema.String })
+const V2 = Schema.Struct({ n: Schema.Number })   // `note` removed
+
+// V2 alone refuses a V1 state ("Expected no excess property"): read both
+const State = Schema.Union([V2, V1.pipe(Schema.decodeTo(V2,
+  SchemaTransformation.transform({
+    decode: ({ n }) => ({ n }),
+    encode: ({ n }) => ({ n, note: "" })
+  })))])
+
+const counter = Actor.implement(Counter)({ state: State, /* ... */ })
+```
+
+A rename is the same: a union of the new shape and the old one, with the
+old one decoded into the new.
+
+## When the new code cannot read a snapshot
+
+An actor whose snapshot does not decode under the new Schemas is not
+hosted, and its snapshot is left exactly as it was. A later deploy whose
+Schemas read it, such as the same change with its transform, or the old
+code, picks the actor up where it was.
+
+While it is not hosted:
+
+- every caller of an invocation open in it dies with `Unavailable`;
+- every new call to it dies with `Unavailable`, naming the actor and the
+  reason ("its state does not decode under the current Schemas: ...");
+- anything else sent to it is dropped and reported.
+
+`Unavailable` (`ShemProvider.Unavailable`) is the tagged error Shem
+already uses when it cannot reach what was called, as
+`ShemProvider.remote` does for an implementation it cannot find. Shem
+carries it as a defect, so a call's typed error stays the method's own:
+
+```ts
+const answer = yield* counter.get().pipe(
+  Effect.catchDefect((d) => d instanceof ShemProvider.Unavailable
+    ? Effect.succeed(-1)
+    : Effect.die(d)))
+```
+
+## What `Unavailable` says
+
+`Unavailable` carries two facts, each closed:
+
+- `reason`, why, a tagged union: `NotHosted`, `NotRegistered`,
+  `DefinitionDiffers`, `NoSuchMethod` (with `method`),
+  `StateUndecodable`, `ArgumentUndecodable`, `ElementUndecodable` (with
+  `from`, `"caller"` or `"callee"`), `EndUndecodable` and `NotMoved`
+  (Golem's router could not move the actor's agent). `why` gives the
+  reason in words, and the message has both.
+- `ran`, whether the call had begun. It is `false` only where Shem knows
+  the callee did nothing of the call: it was refused before any handler
+  ran. It is `true` where the call may have run, such as an invocation
+  open since before the deploy, or an element or end of a call under way.
+
+The two are kept apart because one reason comes either way. A removed
+method ends a new call of it (`ran: false`) and an invocation of it
+opened under the earlier code (`ran: true`).
+
+The retry law follows from `ran`:
+
+- **`ran: false`:** the call did nothing, so making it again is as safe
+  as making it the first time, for any method. It stays `Unavailable`
+  until code that serves it runs.
+- **`ran: true`:** its effects may have happened. Make it again only if
+  the method is idempotent, or with the same idempotency key.
+
+```ts
+const retried = counter.add({ by: 1 }).pipe(
+  Effect.catchDefect((d) =>
+    d instanceof ShemProvider.Unavailable && !d.ran
+      ? Effect.andThen(Effect.sleep("1 second"), counter.add({ by: 1 }))
+      : Effect.die(d)))
+```
+
+Every provider gives the same two facts for the same case (a removed
+method's new call over HTTP is `NoSuchMethod`, not run; its open
+invocation is `NoSuchMethod`, ran), and each provider's deploy tests
+check both.
+
+## Removed methods and values that do not decode
+
+- **A method the new definition no longer has.** Each invocation of it
+  left open ends `Unavailable` ("no such method m") when its actor is
+  next hosted. A new call of it fails the same way; over HTTP it gets a
+  404, which `Http.provider` reads back as `Unavailable`. The rest of the
+  actor goes on.
+- **An argument, element or end that does not decode.** If the receiving
+  code's Schemas cannot read it, for example a request kept across a
+  deploy whose argument type changed, the call ends `Unavailable`.
+
+## Laws
+
+These hold on every provider, as `test/deploys.ts` and the deploy
+property check. The property covers every pair of deploys over seven
+versions of an actor, with state, open invocations and open streams:
+
+- **Newest code wins.** After a deploy that reads an actor's state, its
+  next turn runs the new code on that state.
+- **Refusal keeps the snapshot.** A deploy that cannot read a snapshot
+  leaves it as it was. Deploying code that reads it gives back the actor
+  as it was before the refused deploy.
+- **Did it run.** An `Unavailable` end says whether its call had begun
+  (`ran`), so a caller knows whether making it again is safe.
+- **One end.** An open invocation ends once. Its end comes from the
+  first deploy that ends it: `Unavailable` from one that cannot host it,
+  or the result of the code that finishes it.
+- **No silent loss.** A state field is never dropped by decoding. It is
+  kept, refused, or transformed by your Schema.
+
+## On each provider
+
+- **Memory and SQLite.** The process restarts on the new code.
+- **Effect Cluster.** Runners are replaced one at a time, and an actor
+  moves with its shard. Old and new code run side by side until the last
+  old runner goes. Your code may differ between runners, but Shem's may
+  not: a runner refuses to start beside a live runner of another Shem
+  Cluster protocol (`ShemCluster.ProtocolMismatch`), even when both
+  start at the same moment. The fix is to stop every runner, then start
+  the new version ([Effect Cluster](/docs/providers/cluster/)).
+- **Cloudflare.** Each Durable Object adopts the new Worker when it next
+  starts.
+- **Golem.** Golem keeps each agent on the revision it was made with
+  until it is updated. Shem's deploy (`npm run deploy` in `shem-golem`)
+  moves every actor's agent to the new revision, along with idle function
+  workers:
+  - each actor's agent gets a manual update from Shem's snapshot, applied
+    when the agent next wakes;
+  - the deploy reports each agent it could not move, with the reason;
+  - a function call already running finishes on the code it began with;
+  - `npm run deploy -- --skip-agent-updates` skips this step, and each
+    agent stays on its revision until something moves it;
+  - the router never sends a request to an agent behind the current
+    code: it moves the agent first, or refuses with `Unavailable`
+    (`NotMoved`, not run);
+  - an actor refuses a wire from a Shem helper of another protocol (a
+    helper left on an earlier revision), and says so.
+
+## See also
+
+- [Durability and receipts](/docs/guides/durability/): what a restart keeps.
+- [Values and Schemas](/docs/concepts/values/): how values cross the wire.
+- [Effect Cluster](/docs/providers/cluster/) and
+  [Golem](/docs/providers/golem/): each provider's deploy.

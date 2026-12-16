@@ -21,12 +21,17 @@ import type { FunctionService } from "./launch.js"
 const encode = toJson
 const decode = fromJson
 import { fromJson, toJson } from "./json.js"
+import { Unavailable, unavailableExit, unavailableIn } from "./unavailable.js"
 
 /** How a call ended, on the wire (a defect ends it as interrupted). */
 export const wireExitOf = (exit: Exit.Exit<unknown, unknown>, defect: (message: string) => void): WireExit => {
   if (Exit.isSuccess(exit)) return { _tag: "Success", value: exit.value }
   const error = Exit.findErrorOption(exit)
   if (Option.isSome(error)) return { _tag: "Failure", error: error.value }
+  // (a call it made that the code now running could not serve, ticket 13: passed on as it came, to this call's caller;
+  // this call ran, whether that one did or not)
+  const gone = unavailableIn(exit)
+  if (gone !== undefined) return unavailableExit(gone.kind, gone.name, gone.reason, true)
   if (!Exit.hasInterrupts(exit)) defect(Cause.pretty(exit.cause))
   return { _tag: "Interrupt" }
 }
@@ -68,14 +73,31 @@ export const executeCall = (
   if (!f) return Effect.suspend(() => { defect(`no implementation of ${wire.name}`); return end({ _tag: "Interrupt" }) })
   const sc = f.definition.schemas
   return Effect.gen(function* () {
-    const raw = f.call(decode(sc.argument, wire.argument))
+    // (an argument that does not decode under this function's Schema, one sent by other code, say a call kept across a
+    // deploy: the call ends `Unavailable`, ticket 13)
+    let argument: unknown
+    try { argument = decode(sc.argument, wire.argument) }
+    catch (e) {
+      defect(`${wire.name}: an argument that does not decode: ${String(e)}`)
+      return yield* end(unavailableExit("function", wire.name, { _tag: "ArgumentUndecodable", detail: String(e) }, false))
+    }
+    const raw = f.call(argument)
     if (Effect.isEffect(raw)) {
       const exit = yield* Effect.exit(Effect.provideService(raw, IdempotencyKey, wire.key))
       return yield* end(mapExit(wireExitOf(exit, defect), sc, encode))
     }
     // A streaming function: feed what the caller sends; answer each element as it is yielded.
     const inbox = yield* Queue.unbounded<unknown, unknown>()
-    input?.attach((v) => { Queue.offerUnsafe(inbox, decode(sc.receives, v)) })
+    // (an element that does not decode ends the call `Unavailable`, ticket 13: its run gets nothing more)
+    input?.attach((v) => {
+      let value: unknown
+      try { value = decode(sc.receives, v) }
+      catch (e) {
+        defect(`${wire.name}: an element sent to it does not decode: ${String(e)}`)
+        return Queue.failCauseUnsafe(inbox, Cause.die(new Unavailable({ kind: "function", name: wire.name, reason: { _tag: "ElementUndecodable", from: "caller", detail: String(e) }, ran: true })))
+      }
+      Queue.offerUnsafe(inbox, value)
+    })
     const channel = Ch.pipeTo(Ch.fromQueue(inbox as never), Ch.provideService(raw as Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown>, IdempotencyKey, wire.key))
     const exit = yield* Effect.exit(Effect.scoped(Effect.gen(function* () {
       const pull = yield* Ch.toPull(channel)

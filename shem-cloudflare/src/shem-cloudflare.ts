@@ -45,7 +45,7 @@
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Http, Idempotency, ShemProvider } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, END_KEPT, HELD_CHARS, HELD_ELEMENTS, hasRoom, sizeOf, ActorHost, SnapshotUndecodable, unavailableExit, callInput, callJson, canonicalId, executeCall, fingerprint, fnKey, fromJson, isImplementation, makeRegistry, mapExit, methodOf, otherFunctions, respelled, mayBeLeftOut, takesNothingOf, toJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, CallInput, FunctionService, HostSnapshot, WireExit, ActorsRequired, ActorTypesCalled, DeclaredRequirements, Relabelled, HostedTogether, TwiceHosted, HostOptions, Transport, Wire } from "shem/provider"
@@ -476,8 +476,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
    *  type among `host`'s actors, a function among those registered or built (`localFunction`). */
   const resolutionWith = (r: { readonly kind: "actor" | "function"; readonly definition: { readonly name: string } }, localFunction: (name: string) => FunctionService | undefined): ShemProvider.Unavailable | undefined => {
     const found = r.kind === "actor" ? impls.get(r.definition.name)?.definition : localFunction(r.definition.name)?.definition
-    if (!found) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" })
-    if (fingerprint(found as never) !== fingerprint(r.definition as never)) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" })
+    if (!found) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: r.kind === "actor" ? "NotHosted" : "NotRegistered" }, ran: false })
+    if (fingerprint(found as never) !== fingerprint(r.definition as never)) return new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: "DefinitionDiffers" }, ran: false })
     return undefined
   }
   /**
@@ -868,9 +868,17 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       // a creation is recorded before its start is tried: an actor that cannot start was still created
       // (a record the storage refuses is no failed start: the wire is refused, below, adversarial pass 110)
       if (!saved && first.t === "init") { try { await this.state.storage.put("created", true) } catch (e) { throw new WriteRefused(e) } }
-      this.host = saved
-        ? ActorHost.restore(impl as never, id as never, this.transport, saved)
-        : ActorHost.start(impl as never, id as never, this.transport, first.t === "init" ? first.argument : undefined)
+      // (a snapshot the code now running cannot read, ticket 13: the actor is not hosted, its snapshot left as it is; the
+      // callers of the invocations open in it hear `Unavailable`, once per waking of this object, and what woke it is
+      // answered so by `deliverOnce`)
+      try {
+        this.host = saved
+          ? ActorHost.restore(impl as never, id as never, this.transport, saved)
+          : ActorHost.start(impl as never, id as never, this.transport, first.t === "init" ? first.argument : undefined)
+      } catch (e) {
+        if (e instanceof SnapshotUndecodable && !this.refusedOpen) { this.refusedOpen = true; ActorHost.refuse(id as never, this.transport, saved, undefined, e.reason) }
+        throw e
+      }
       // recovery: function calls run in this actor's function object, which keeps each until its end is delivered and
       // runs again, from its alarm, those an eviction of its own lost. A restored actor asks again for the calls it
       // waits on, at once: the function object ignores one it holds and runs (adversarial pass 113: not run twice),
@@ -891,6 +899,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
       }
       return this.host
     }
+    /** Whether the callers of the invocations open in a snapshot this code cannot read have heard `Unavailable` (`load`). */
+    private refusedOpen = false
     /** The function calls a restored actor asks for again (`load`), until a turn that carries the asks is stored (or
      *  they are sent otherwise, `restore`): `except`, the call whose wire woke it. A turn undone (`rewind`: it waits for
      *  room) restores the actor from its snapshot and empties the outbox, the asks with it, and the turn tried again
@@ -1076,6 +1086,21 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
         let host: ActorHost | undefined, why = "never created"
         // an actor whose constructor (or argument key) does not work does not exist either
         try { host = await this.load(name, wire) } catch (e) {
+          // (an actor whose snapshot this code cannot read: not hosted; an invoke, or a submission, ends `Unavailable`,
+          // anything else is dropped and reported, ticket 13; its open invocations' callers heard so in `load`)
+          if (e instanceof SnapshotUndecodable) {
+            this.host = undefined; this.timersSet = []
+            ActorHost.refuse(e.id as never, this.transport, undefined, receipt ? { ...wire, replyTo: { kind: "void" } } as Wire : wire, e.reason)
+            const out = this.outbox
+            this.outbox = []
+            if (receipt) {
+              const entries: Record<string, unknown> = {}
+              storeRecord(entries, receiptKey(receipt.handle), { method: receipt.method, n: 0, end: unavailableExit("actor", e.id.actor, e.reason, false) })
+              await this.commit(entries)
+            }
+            if (keptKeys.length > 0) await this.commit({}, keptKeys)
+            return out
+          }
           // (but a creation whose record the storage refused is refused as a turn is, below: taken for a start that
           // failed, its wire was dropped, and the actor never came to exist, adversarial pass 110)
           if (e instanceof WriteRefused) {
@@ -2641,7 +2666,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>>(
             ended = true
             finished = true
             let mapped: WireExit
-            try { mapped = mapExit(exit, m.schemas, fromJson) } catch (e) { console.error(`the end of ${method} does not decode: ${String(e)}`); mapped = INTERRUPT }
+            // (an end that does not decode ends the call `Unavailable`, as on every provider, ticket 13)
+            try { mapped = mapExit(exit, m.schemas, fromJson) } catch (e) {
+              console.error(`the end of ${method} does not decode: ${String(e)}`)
+              const fn = name.startsWith("the function object of ")
+              mapped = unavailableExit(fn ? "function" : "actor", fn ? method : name.slice(0, name.indexOf("/")), { _tag: "EndUndecodable", method, detail: String(e) }, true)
+            }
             events.end(mapped)
           }
           /** The elements passed on to the caller so far, and the run they came from (a function call's: a run of it

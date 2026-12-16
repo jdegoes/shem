@@ -10,13 +10,14 @@
     "intercept-server": {"oks": 17, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "park": {"oks": 13, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "forms": {"oks": 6, "wall": 0.3, "cpu": 0.3, "kind": "cpu", "deadline": 204},
-    "launch": {"oks": 8, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
+    "launch": {"oks": 9, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "by-name": {"oks": 2, "wall": 0.3, "cpu": 0.2, "kind": "cpu", "deadline": 204},
     "workspace": {"oks": 7, "wall": 3.5, "cpu": 0.6, "kind": "timer", "deadline": 204},
     "harness": {"oks": 6, "wall": 0.5, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "model": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "idempotency": {"oks": 2, "wall": 0.3, "cpu": 0.2, "kind": "cpu", "deadline": 204},
     "durability": {"oks": 2, "wall": 1.3, "cpu": 0.4, "kind": "timer", "deadline": 204},
+    "deploys": {"oks": 7, "wall": 1.5, "cpu": 0.8, "kind": "cpu", "deadline": 204},
     "recovery": {"oks": 3, "wall": 0.3, "cpu": 0.2, "kind": "cpu", "deadline": 204},
     "fn-trigger-at": {"oks": 6, "wall": 4.3, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "unlisted-store": {"oks": 3, "wall": 1, "cpu": 0.3, "kind": "timer", "deadline": 204},
@@ -202,6 +203,7 @@
     "properties/counts:fast": {"oks": 2, "wall": 2.8, "cpu": 0.4, "kind": "timer", "deadline": 204},
     "properties/types-tools": {"oks": 2, "wall": 3, "cpu": 4.1, "kind": "cpu", "deadline": 204},
     "properties/receipt-parts": {"oks": 2, "wall": 10.6, "cpu": 0.5, "kind": "timer", "deadline": 204},
+    "properties/deploys": {"oks": 2, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "properties/runtime-definitions": {"oks": 8, "wall": 0.8, "cpu": 0.5, "kind": "cpu", "deadline": 204}
   },
   "properties": {
@@ -238,6 +240,7 @@
     "properties/counts": {"oks": 2, "wall": 41.6, "cpu": 1.1, "kind": "timer", "deadline": 255},
     "properties/types-tools": {"oks": 2, "wall": 3.3, "cpu": 4.4, "kind": "cpu", "deadline": 204},
     "properties/receipt-parts": {"oks": 2, "wall": 10.8, "cpu": 0.5, "kind": "timer", "deadline": 204},
+    "properties/deploys": {"oks": 2, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "properties/runtime-definitions": {"oks": 8, "wall": 1, "cpu": 0.5, "kind": "cpu", "deadline": 204},
     "properties/twin-definitions": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "properties/build-context": {"oks": 2, "wall": 0.5, "cpu": 0.4, "kind": "cpu", "deadline": 204}

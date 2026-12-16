@@ -93,6 +93,7 @@ export default defineConfig({
             { label: "Workspaces", slug: "docs/guides/workspaces" },
             { label: "Tools and MCP", slug: "docs/guides/tools" },
             { label: "Durability and receipts", slug: "docs/guides/durability" },
+            { label: "Deploys", slug: "docs/guides/deploys" },
             { label: "Idempotency keys", slug: "docs/guides/idempotency" },
             { label: "Policies and interception", slug: "docs/guides/policies" },
             { label: "HTTP and webhooks", slug: "docs/guides/http" },

@@ -361,11 +361,13 @@ const timed = (url, body) => {
     .then(async (x) => ({ status: x.status, text: await x.text(), ms: Date.now() - started }), (e) => ({ status: 0, text: e.name, ms: Date.now() - started }))
 }
 const unmovable = () => timed(`${base}/alarmrun/${encodeURIComponent(`arg:{"run":${run + 6}}`)}/ring`, { millis: 100 })
+/** Whether a 503 carries `Unavailable` as Http.provider reads it: the actor not moved, the call not run (ticket 13). */
+const notMoved = (text) => { try { const u = JSON.parse(text).unavailable; return u?.reason?._tag === "NotMoved" && u.ran === false && u.kind === "actor" } catch { return false } }
 /** Fifty requests: forty at once, then ten more over 35 s; what is wrong with their answers (each must be 503, within
- *  60 s, saying why the agent could not be moved), if anything. */
+ *  60 s, saying why the agent could not be moved, and carrying `Unavailable`), if anything. */
 const fifty = async (request) => {
   const got = await Promise.all([...Array(40).fill(0), 3000, 6000, 9000, 12000, 15000, 18000, 21000, 25000, 30000, 35000].map((at) => sleep(at).then(request)))
-  const bad = got.filter((r) => r.status !== 503 || r.ms >= 60000 || !/could not be moved/.test(r.text))
+  const bad = got.filter((r) => r.status !== 503 || r.ms >= 60000 || !/could not be moved/.test(r.text) || !notMoved(r.text))
   const slowest = Math.max(...got.map((r) => r.ms))
   // (a wrong answer's text whole: one cut at 120 characters hid why a REST call failed)
   return { bad: bad.map((r) => `${r.status} after ${r.ms} ms: ${/could not be moved/.test(r.text) ? r.text.replace(/^.*could not be moved to it: /, "").slice(0, 120) : r.text}`), slowest }

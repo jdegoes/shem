@@ -11,11 +11,12 @@
 # shared (the checks that can share a server), held-bound, throughput, latency (leases, timer-prompt and
 # interrupt-prompt, whose bounds are for a server running nothing else), watch-held, deploy (deploy-check), guard
 # (handover-prompt, then move-guard: they need only two deployments of their own, loaded, not deploy-check's, so the
-# two parts run on two servers in npm run test:parallel). Without the old part, the current app is deployed already (scripts/golem-server.mjs --prebuilt); with
+# two parts run on two servers in npm run test:parallel), deploys (ticket 13: deploys of other versions of its actors,
+# built and deployed in turn, then v1 again). Without the old part, the current app is deployed already (scripts/golem-server.mjs --prebuilt); with
 # SHEM_GOLEM_OLD_APP, the old part deploys the earlier revision from that directory, built there already, and this
 # directory holds the current build.
 set -euo pipefail
-ALL=setup,old,shared,held-bound,throughput,latency,watch-held,deploy,guard
+ALL=setup,old,shared,held-bound,throughput,latency,watch-held,deploy,guard,deploys
 parts=",${SHEM_GOLEM_PARTS:-$ALL},"
 for p in ${parts//,/ }; do [[ ",$ALL," == *",$p,"* ]] || { echo "not ok - SHEM_GOLEM_PARTS: no part $p (the parts: $ALL)"; exit 2; }; done
 part() { [[ $parts == *",$1,"* ]]; }
@@ -98,7 +99,8 @@ old_phase() { # run, create mode: sets oldmade
   # call, and forward again once that call is in its actor's agent, sent by the old router (old-agents.mjs long-seen
   # watches the agent's oplog for it, at most 60 s; old-router-end-after-move fails if it was not seen): rolling back or
   # forward re-activates those revisions, loads nothing, and takes well under a second, so the move comes within the call
-  node scripts/deploy.mjs -L >/dev/null
+  # (the old agents left on their revision, --skip-agent-updates: what is checked is the router's move of them)
+  node scripts/deploy.mjs -L --skip-agent-updates >/dev/null
   new=$(node scripts/deployment.mjs)
   golem deploy --revision "$old" -Y -L >/dev/null
   node scripts/old-agents.mjs long "$1" >/dev/null 2>&1 &
@@ -381,6 +383,9 @@ part guard && { checked handover-prompt 3 node scripts/handover-prompt.mjs "$run
 # reads the newer as current, each leave their actor where it is and serve it (the two latest deployments, both loaded:
 # handover-prompt's and the one before it, switched between through Golem's REST API; left on the newer)
 part guard && { checked move-guard 2 node scripts/move-guard.mjs "$run" || fail=1; }
+# ticket 13: deploys with work in flight (scripts/deploys.mjs builds and deploys four versions of its actors in turn,
+# each `golem build` and deploy silent for up to a few minutes, then v1 again)
+part deploys && { checked deploys 10 node scripts/deploys.mjs "$run" || fail=1; }
 # (it must find agents the run is known to have made and left: a counter here, a relay in the other component, made by
 # the shared part)
 named=(); part shared && named=("shemgolem:effect-main/ShemCounter(\"arg:{\\\"start\\\":$run}\")" "shemgolem:effect-other/ShemRelay(\"arg:{\\\"run\\\":$run}\")")

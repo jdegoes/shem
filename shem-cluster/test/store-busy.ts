@@ -23,6 +23,10 @@
  *   answered only once that transaction commits, as another process (or this one after a crash) reads the file; in one
  *   that rolls back, it is made again and answered once that lands. Answered at once (since decision 426), an actor's
  *   reply or element could leave before its write was durable, and a runner killed before the commit lost it.
+ * - SB-8: swaps (`Store.swap`) that waited behind the lock beside plain writes are made in the same one commit, in
+ *   order, each compared with what the writes before it left (one true, the next on the same entry false, a swap
+ *   against an entry a plain write before it made false); while they wait, a read answers each swapped entry as it was
+ *   before its swap, never a value its comparison has not chosen yet (it answered the last swap's value).
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -251,6 +255,30 @@ const sb6 = check("SB-6 store writes that waited together behind another process
   assert.equal(made, 1, `24 writes that waited together were made in ${made} commit(s), not one`)
 })))
 
+const sb8 = check("SB-8 swaps that waited behind another process's lock are made in the same commit as the writes beside them, in order, each compared after those before it; a read meanwhile never sees a swap's value before it is chosen", Effect.scoped(Effect.gen(function* () {
+  const file = join(dir, "sb8.db")
+  const store = yield* storeOn(file)
+  const swap = store.swap!
+  yield* store.save("sb8/a", "1")
+  const released = yield* holder(file, 1000)
+  const before = commits(file)
+  const writes = [
+    store.save("sb8/b", "x"),
+    swap("sb8/a", "1", "2"), swap("sb8/a", "1", "3"), swap("sb8/n", undefined, "new"), swap("sb8/b", undefined, "y"),
+    store.save("sb8/last", "z")
+  ].map((w) => Effect.runFork(w as Effect.Effect<unknown, unknown>))
+  assert.ok(writes.every((f) => f.pollUnsafe() === undefined), "the control: a write behind another process's lock completed at once")
+  // (meanwhile: a swapped entry as it was; a plain write's value, as the store reads its own writes)
+  assert.deepEqual([store.load("sb8/a"), store.load("sb8/n"), store.load("sb8/b")], ["1", undefined, "x"])
+  const exits = yield* Fiber.awaitAll(writes)
+  yield* released
+  const made = commits(file) - before
+  assert.deepEqual(exits.map((e) => Exit.isSuccess(e) ? e.value ?? "ok" : String(Cause.squash(e.cause))), ["ok", true, false, true, false, "ok"])
+  assert.deepEqual([seen(file, "sb8/a"), seen(file, "sb8/n"), seen(file, "sb8/b"), seen(file, "sb8/last")], ["2", "new", "x", "z"])
+  assert.deepEqual([store.load("sb8/a"), store.load("sb8/n")], ["2", "new"])
+  assert.equal(made, 1, `6 writes that waited together were made in ${made} commit(s), not one`)
+})))
+
 const sb7 = check("SB-7 a store write made while another fiber's SQL transaction is open is answered only once that commits, or once made again after it rolls back", Effect.scoped(Effect.gen(function* () {
   const file = join(dir, "sb7.db")
   const ctx = yield* Layer.build(Layer.merge(ShemCluster.sqliteClient(file), ShemCluster.sqliteStore(file))) as Effect.Effect<Context.Context<SqlClient.SqlClient | ShemProvider.Store>>
@@ -282,5 +310,6 @@ await Effect.runPromise(Effect.gen(function* () {
   yield* sb5
   yield* sb6
   yield* sb7
+  yield* sb8
 }))
 if (failed) process.exit(1)

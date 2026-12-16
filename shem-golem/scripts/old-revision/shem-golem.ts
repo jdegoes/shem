@@ -1,5 +1,5 @@
-// The Golem provider as it was before tickets 20 and 26 (shem-golem.ts at commit 5f4810b), kept unchanged below this
-// comment: test.sh deploys it first, makes agents on its revision, then deploys the current code (scripts/old-agents.mjs).
+// The Golem provider as it was before tickets 20 and 26 (shem-golem.ts at commit 5f4810b), unchanged below this comment
+// but for its two Unavailable reasons, now core's closed union (ticket 13): test.sh deploys it first, makes agents on its revision, then deploys the current code (scripts/old-agents.mjs).
 /**
  * Shem on Golem: the Golem provider, inside a Golem component.
  *
@@ -800,8 +800,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const name = r.definition.name
         if (r.kind === "function") served ??= yield* catalog
         const found = r.kind === "actor" ? known.get(name) : served!.get(name)?.definition
-        if (found === undefined) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: r.kind === "actor" ? "not hosted by this component or listed in host's remote" : "not among this component's functions" }))
-        if (fingerprint(found as never) !== fingerprint(r.definition as never)) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: "the implementation's definition differs" }))
+        if (found === undefined) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: r.kind === "actor" ? { _tag: "NotHosted", detail: "not hosted by this component or listed in host's remote" } : { _tag: "NotRegistered", detail: "not among this component's functions" }, ran: false }))
+        if (fingerprint(found as never) !== fingerprint(r.definition as never)) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
         if (r.kind === "function") resolved.set(name, r.definition)
       })) as never,
       submit: (d, id, message, key) => at(Effect.suspend(() => {

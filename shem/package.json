@@ -65,6 +65,10 @@
       "types": "./dist/test/properties/values-model.d.ts",
       "default": "./dist/test/properties/values-model.js"
     },
+    "./test-properties/deploys": {
+      "types": "./dist/test/properties/deploys-model.d.ts",
+      "default": "./dist/test/properties/deploys-model.js"
+    },
     "./cli": {
       "types": "./dist/src/shem/Cli.d.ts",
       "default": "./dist/src/shem/Cli.js"
@@ -82,6 +86,8 @@
     "dist/test/properties/bookkeeping-model.d.ts",
     "dist/test/properties/values-model.js",
     "dist/test/properties/values-model.d.ts",
+    "dist/test/properties/deploys-model.js",
+    "dist/test/properties/deploys-model.d.ts",
     "bin"
   ],
   "peerDependencies": {

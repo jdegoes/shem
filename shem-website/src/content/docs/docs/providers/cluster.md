@@ -239,6 +239,37 @@ node dist/src/main.js --sqlite cluster.db --port 34432 --http 8432
 every function the actors call, and every actor type they create or call
 is among `actors`, since every runner hosts every actor type.
 
+### Rolling deploys
+
+Replace runners one at a time to deploy new code: an actor moves with its
+shard to a runner of the new code, its state, open invocations and
+streams going on there ([Deploys](/docs/guides/deploys/)). Your own code
+may differ between runners while they roll; Shem's may not. To move to
+a Shem of another protocol, stop every runner, then start the new
+version.
+
+The store keeps one record of the live runners. Each runner has a mark
+there with the Shem Cluster protocol it speaks (`ShemCluster.PROTOCOL`)
+and a count it moves on every second. Every change to the record is the
+store's atomic compare and set, `swap`. So:
+
+- A runner that finds a live runner of another protocol refuses to
+  start: its Layer dies with `ShemCluster.ProtocolMismatch`, naming both
+  versions. Two runners of different protocols started at the same
+  moment cannot both start: the second one's swap fails, and it reads
+  the first one's mark.
+- A mark is live while its count moves, as each reader sees it by its
+  own clock, so the machines' clocks need not agree. A mark that has not
+  moved for 10 s belongs to a runner that is gone, and it is removed.
+- A runner that stops removes only its own mark.
+- A runner taken as gone (stalled for over 10 s) while a runner of
+  another protocol started stops sending and writing, and says so.
+- A store without `swap`, or one that refuses the record's write three
+  times, keeps the runner from starting, and the runner says why.
+  `ShemCluster.sqliteStore`, `ShemProvider.sqliteStore` and
+  `ShemProvider.memoryStore` have `swap`; a store of your own needs it
+  to run under Cluster.
+
 ## Composing by hand
 
 `host` builds three pieces, also exported:

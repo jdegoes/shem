@@ -376,6 +376,21 @@ compatibility date 2026-11-17): set it with an earlier date.
 `test/ticket4-abort.mjs` checks every route and both kinds of method
 (and that without the flag the abort never reaches the object).
 
+A deploy of a new Worker over the same Durable Object storage (ticket 13,
+decision 409; the guide's Deploys) is adopted by each object when it next
+starts: the newest code wins. An object whose snapshot does not decode
+under the new Schemas is not hosted and its storage is left as it was:
+the callers of its open invocations, and every later call, hear
+`Unavailable` naming it and why, and a message to it is dropped and
+reported. A method the new definition no longer has ends its open
+invocations `Unavailable` ("no such method m") when its object next
+starts, and so does a new call of it; an end or element that does not
+decode ends its call `Unavailable` too. `test/deploys.mjs` builds a Worker
+of each version of ticket 13's actors (`test/deploys-app.ts`, through
+`test/deploys-kit.mjs`) and deploys them in turn over one storage with
+work in flight; `test/properties-deploys.mjs` runs the deploy property's
+every case.
+
 ## Test
 
 ```sh

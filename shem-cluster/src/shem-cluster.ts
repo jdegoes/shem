@@ -96,7 +96,7 @@ import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 import { resolve as resolvePath } from "node:path"
 import { Http, Idempotency, ShemProvider, Timer } from "shem"
-import { ActorHost, CALLER_LEASE, CALLER_RENEW, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, sleepUntil, toJson } from "shem/provider"
+import { ActorHost, SnapshotUndecodable, unavailableOf, CALLER_LEASE, CALLER_RENEW, END_KEPT, callInput, callJson, executeCall, fingerprint, fromJson, hasRoom, isImplementation, makeRegistry, mapExit, methodOf, respelled, runAhead, sizeOf, sleepUntil, toJson } from "shem/provider"
 import type {
   ActorDefinitionBase, ActorId, ActorImpl, ActorsRequired, ActorTypesCalled, Address, AnyActorImpl, AnyMessage, CallInput, DeclaredRequirements,
   Definition, Exit as WireExit, FunctionService, HostSnapshot, Relabelled, HostedTogether, TwiceHosted, HostOptions, Signature, Transport, Wire
@@ -255,6 +255,135 @@ const decode = fromJson
 /** A method that is a Channel for its caller: it emits, or it receives. */
 const streams = (m: Definition<Signature>) => m.schemas.emits.ast._tag !== "Never" || m.schemas.receives.ast._tag !== "Never"
 
+// ---- the protocol guard (ticket 13, decision 409's rolling deploys)
+
+/**
+ * The version of Shem's own Cluster protocol: its messages and what it keeps in the store. Runners of one version
+ * read each other's; across versions they need not (the decision-400 change, a call's record opened by its caller,
+ * left a call in flight across such a switch with no record, its later elements dropped). Moved on whenever that
+ * changes. A deploy of your code alone (definitions, Schemas, handlers) keeps it, and its runners roll as you like.
+ */
+export const PROTOCOL = 1
+/** The record of the runners on a cluster's store and the protocol each runs (`protocolGuard`). */
+const PROTOCOL_KEY = "~protocol"
+/** A provider of another protocol version runs on the cluster's store: this one refuses to start. */
+export class ProtocolMismatch extends Error {
+  constructor(readonly ours: number, readonly theirs: number) {
+    super(`Shem's Cluster protocol ${ours} cannot run beside protocol ${theirs}, which a live runner of this cluster runs: ` +
+      `stop every runner, then start the new version (a rolling deploy needs runners of one Shem version; your own code may differ between them)`)
+  }
+}
+/** One runner's mark in the record: its protocol, and a count it moves on at each renewal. */
+interface ProtocolMark { readonly protocol: number; readonly beat: number }
+/** How often a runner renews its mark, and how long a mark that has not moved is taken as live (`protocolGuard`). */
+export interface GuardTiming { readonly refresh: number; readonly ttl: number }
+const GUARD_TIMING: GuardTiming = { refresh: LEASE_REFRESH, ttl: LEASE_TTL }
+/**
+ * One version of Shem's Cluster protocol at a time on a cluster (ticket 13, decision 409's extension 9).
+ *
+ * The store holds one record, `~protocol`: each live runner's mark, under an id of its own, with its protocol and a
+ * count (`beat`) the runner moves on every `refresh`. Every change to the record is the store's atomic compare and set
+ * (`Store.swap`), made on the record as it was read, and made again from a fresh read if another runner changed it
+ * first. So:
+ *
+ * - A runner joins only a record that holds no live mark of another protocol, in one swap: of two runners of different
+ *   protocols started at once, the second swap fails, and its runner reads the first's mark and refuses to start
+ *   (`ProtocolMismatch`). No runner is left beside another protocol's by a race.
+ * - A mark is live while its beat moves, as the runner reading it sees it by its own monotonic clock: no clock is
+ *   compared across machines. A mark seen to move is live, and a runner of another protocol refuses at once; a mark of
+ *   another protocol not yet seen to move is watched until it moves (refused) or has not moved for `ttl`, when it is
+ *   taken as gone (its runner ended without removing it) and removed in the swap that joins. Each renewal removes the
+ *   marks it has seen unmoved for `ttl` too.
+ * - A runner that stops removes its own mark only; its siblings' stay.
+ * - A runner whose mark was removed (stalled past `ttl`, taken as gone) finds it gone at its next renewal: with no
+ *   other protocol in the record it joins again; with one there it stops (`lost`): it sends and writes nothing more.
+ * - A store without `swap` cannot hold the record atomically: the runner does not start, and says why. A swap the store
+ *   refuses (an error, not a lost race) is tried three times, 200 ms apart, then the runner does not start, and says why.
+ */
+const protocolGuard = (store: ShemProvider.Store["Service"], protocol: number, timing: GuardTiming, lost: (why: string) => void): Effect.Effect<void, never, Scope.Scope> => Effect.gen(function* () {
+  const swap = store.swap
+  if (swap === undefined)
+    return yield* Effect.die(new Error(`Shem's Cluster provider needs a store with swap (an atomic compare and set, Store.swap), to record which Shem protocol each runner runs; this store has none, so this runner does not start, since it could not keep runners of another Shem protocol from running beside it (ShemCluster.sqliteStore, ShemProvider.sqliteStore and ShemProvider.memoryStore have it)`))
+  const me = crypto.randomUUID()
+  // (each other mark as this runner has seen it: its beat, since when, by this runner's clock, and whether it has moved)
+  const seen = new Map<string, { readonly beat: number; readonly since: number; readonly moved: boolean }>()
+  const read = (): { readonly raw: string | undefined; readonly marks: Readonly<Record<string, ProtocolMark>> } => {
+    const raw = store.load(PROTOCOL_KEY)
+    if (raw === undefined) return { raw, marks: {} }
+    let marks: unknown
+    try { marks = (JSON.parse(raw) as { readonly runners?: unknown }).runners } catch { marks = undefined }
+    if (typeof marks !== "object" || marks === null) throw new Error(`Shem's Cluster protocol record (${PROTOCOL_KEY}) is not one Shem wrote: ${raw.slice(0, 200)}`)
+    const now = performance.now()
+    for (const id of seen.keys()) if (!Object.hasOwn(marks, id)) seen.delete(id)
+    for (const [id, m] of Object.entries(marks as Record<string, ProtocolMark>)) {
+      if (id === me) continue
+      const was = seen.get(id)
+      if (was === undefined || was.beat !== m.beat) seen.set(id, { beat: m.beat, since: now, moved: was !== undefined })
+    }
+    return { raw, marks: marks as Record<string, ProtocolMark> }
+  }
+  const lapsed = (id: string) => performance.now() - (seen.get(id)?.since ?? performance.now()) >= timing.ttl
+  /** The record with the lapsed marks gone, and this runner's mark (`beat`), or without it. */
+  const written = (marks: Readonly<Record<string, ProtocolMark>>, beat: number | undefined): string | undefined => {
+    const runners: Record<string, ProtocolMark> = {}
+    for (const [id, m] of Object.entries(marks)) if (id !== me && !lapsed(id)) runners[id] = m
+    if (beat !== undefined) runners[me] = { protocol, beat }
+    return Object.keys(runners).length === 0 ? undefined : JSON.stringify({ runners })
+  }
+  const others = (marks: Readonly<Record<string, ProtocolMark>>) => Object.entries(marks).filter(([id, m]) => id !== me && m.protocol !== protocol && !lapsed(id))
+  const said = (e: unknown) => e instanceof Error ? e.message : String(e)
+  // joining
+  let refused = 0, raced = 0
+  for (;;) {
+    const { raw, marks } = yield* Effect.orDie(Effect.try(read))
+    const theirs = others(marks)
+    const live = theirs.find(([id]) => seen.get(id)?.moved === true)
+    if (live !== undefined) return yield* Effect.die(new ProtocolMismatch(protocol, live[1].protocol))
+    // (a mark of another protocol not yet seen to move: watched until it moves, or lapses)
+    if (theirs.length > 0) { yield* realSleep(timing.refresh); continue }
+    const x = yield* Effect.exit(Effect.suspend(() => swap(PROTOCOL_KEY, raw, written(marks, 0))))
+    if (Exit.isSuccess(x) && x.value) break
+    if (Exit.isSuccess(x)) {
+      // (another runner changed the record since it was read: read again)
+      if (++raced >= 1_000) return yield* Effect.die(new Error(`Shem's Cluster protocol record (${PROTOCOL_KEY}) changed under each of 1000 tries to join it; this runner does not start`))
+      continue
+    }
+    if (++refused >= 3) return yield* Effect.die(new Error(`Shem's Cluster protocol record (${PROTOCOL_KEY}) could not be written to the store: ${said(Cause.squash(x.cause))}; this runner does not start, since a runner of another Shem protocol could not see it`))
+    yield* realSleep(200)
+  }
+  let beat = 0, stopped = false
+  // renewing (a renewal the store refuses is reported, and made again at the next)
+  const renew = Effect.gen(function* () {
+    beat++
+    for (let tries = 0; tries < 100; tries++) {
+      const { raw, marks } = read()
+      if (!Object.hasOwn(marks, me)) {
+        const theirs = Object.entries(marks).filter(([id, m]) => id !== me && m.protocol !== protocol)
+        if (theirs.length > 0) {
+          stopped = true
+          return lost(`this runner's Shem Cluster protocol mark was taken as gone (not renewed for ${timing.ttl} ms) and a runner of protocol ${theirs[0]![1].protocol} has started since; this runner (protocol ${protocol}) stops: it sends and writes nothing more (restart it once every runner runs one Shem version)`)
+        }
+      }
+      const x = yield* Effect.exit(Effect.suspend(() => swap(PROTOCOL_KEY, raw, written(marks, beat))))
+      if (Exit.isFailure(x)) return console.error(`Shem's Cluster protocol mark could not be renewed: ${said(Cause.squash(x.cause))}; tried again at the next renewal`)
+      if (x.value) return
+    }
+    console.error(`Shem's Cluster protocol record (${PROTOCOL_KEY}) changed under each of 100 tries to renew this runner's mark; tried again at the next renewal`)
+  })
+  yield* Effect.forkScoped(Effect.repeat(Effect.andThen(realSleep(timing.refresh), Effect.catchCause(renew, (c) => Effect.sync(() => console.error(`Shem's Cluster protocol mark could not be renewed: ${Cause.pretty(c)}`)))), { while: () => !stopped }))
+  // leaving: its own mark removed, its siblings' kept
+  yield* Effect.addFinalizer(() => Effect.gen(function* () {
+    for (let tries = 0; tries < 100; tries++) {
+      const r = yield* Effect.exit(Effect.try(read))
+      if (Exit.isFailure(r) || !Object.hasOwn(r.value.marks, me)) return
+      const x = yield* Effect.exit(Effect.suspend(() => swap(PROTOCOL_KEY, r.value.raw, written(r.value.marks, undefined))))
+      if (Exit.isFailure(x) || x.value) return
+    }
+  }))
+})
+/** For tests only: the guard over a store, as a runner of `protocol` runs it. */
+export const protocolGuardForTesting = protocolGuard
+
 /** The Effect Cluster provider: requires `Sharding` and its `MessageStorage` (a runner layer gives both) and a `Store`.
  *  (The message storage says whether a message has its reply: an entity's tombstone goes once it has, `Settle`.) */
 export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sharding | MessageStorage.MessageStorage | ShemProvider.Store> = Layer.effect(ShemProvider.ShemProvider, Effect.gen(function* () {
@@ -325,6 +454,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
   if (store.remove && store.load(ENDED_CALLS) !== undefined) base.issue(store.remove(ENDED_CALLS))
   // once the provider's scope ends it writes nothing more to the store (a new provider may be using it)
   let stopped = false
+  // (ticket 13: one version of Shem's Cluster protocol at a time on a cluster, `protocolGuard`; a runner taken as gone
+  // while another protocol's has started stops, as when its scope ends)
+  yield* protocolGuard(store, PROTOCOL, GUARD_TIMING, (why) => { stopped = true; console.error(why) })
   // and what it runs (function calls, timers) is interrupted, as on memory (decision 220; the finalizer is added
   // last, below, so it runs before the entities' own: a function call ends before its entity waits on it)
   const fibers = new Set<Fiber.Fiber<unknown, unknown>>()
@@ -1268,8 +1400,11 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
                 if (early !== undefined) { host.receive({ t: "init", argument: early.argument } as Wire); exists = true }
                 fresh = saved === undefined
               } catch (e) {
-                // an actor whose constructor (or argument key) does not work does not exist
                 collecting = []
+                // (ticket 13: a snapshot the code now running cannot read: not hosted, the snapshot left as it is, and
+                // what comes for it answered as every provider answers it, `ActorHost.refuse`)
+                if (e instanceof SnapshotUndecodable && saved !== undefined) { ActorHost.refuse(id, { ...transport, send: (to, x) => { send(to, x) } }, saved.host, w, e.reason); return undefined }
+                // an actor whose constructor (or argument key) does not work does not exist
                 return absent(`it could not start: ${e instanceof Error ? e.message : String(e)}`)
               }
               parked = []; bound = {}
@@ -1495,9 +1630,9 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
     registry: Effect.sync(() => makeRegistry(provider, [...registered.values()], [...hosted.values()].map((h) => h.impl.definition))),
     resolve: (r) => {
       const found = r.kind === "actor" ? hosted.get(r.definition.name)?.impl.definition : registered.get(r.definition.name)?.definition
-      if (!found) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: r.kind === "actor" ? "not hosted" : "not registered" }))
+      if (!found) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: r.kind === "actor" ? "NotHosted" : "NotRegistered" }, ran: false }))
       // the implementation must be built from the same definition (compared part by part)
-      if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: "the implementation's definition differs" }))
+      if (fingerprint(found as never) !== fingerprint(r.definition as never)) return Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name: r.definition.name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
       return Effect.void
     },
     submit: (d, id, message, key) => Effect.suspend(() => {
@@ -1631,7 +1766,7 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       return Effect.onInterrupt(p, () => Effect.sync(goneAway))
     }
     const exitOf = (end: Extract<Wire, { t: "end" }>) => mapExit(end.exit ?? { _tag: "Interrupt" }, m.schemas, decode) as WireExit
-    const settle = (exit: WireExit) => exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : Effect.interrupt
+    const settle = (exit: WireExit) => exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : exit._tag === "Unavailable" ? Effect.die(unavailableOf(exit)) : Effect.interrupt
     if (!streams(m)) {
       const loop = (from: number): Effect.Effect<unknown, unknown> => Effect.flatMap(polled(from), (r) =>
         r.end ? settle(exitOf(r.end)) : loop(from + r.elements.length))
@@ -1818,6 +1953,10 @@ interface StoreWrite {
    *  lapsed here): asked of every waiting write while the file is busy, so a write never waits longer than it could
    *  land. */
   readonly lapsed?: () => unknown
+  /** A swap (`Store.swap`): what it leaves is known only once it is made, so it is never the overlay's (a read meanwhile
+   *  answers the entry as it is before it: a read that saw a swap's value before its comparison had chosen it saw a
+   *  value the store may never hold). */
+  readonly conditional?: true
 }
 /** The overlay's entry for the client records (`saveClients`): no actor id, which never holds a NUL. */
 const CLIENTS_ENTRY = "\u0000clients"
@@ -1947,13 +2086,13 @@ const openFile =(path: string): Effect.Effect<OpenFile, never, Scope.Scope> => E
  * (`Fenced`, a full disk) dies, as its throw did. Made while the SQL client's transaction is open (on this one
  * connection, which then holds the write lock), it is made in it, and made again if it rolls back (`joined`).
  */
-const storeWrite = (f: OpenFile, entry: string, value: string | undefined, make: () => void, lapsed?: () => unknown): Effect.Effect<void, unknown> =>
+const storeWrite = (f: OpenFile, entry: string, value: string | undefined, make: () => void, lapsed?: () => unknown, conditional?: true): Effect.Effect<void, unknown> =>
   Effect.withFiber((fiber) => {
     const own = Option.isSome(Context.getOption(fiber.context, f.transaction))
     return Effect.callback<void, unknown>((resume) => {
       // (answered once: a write made again after a savepoint's rollback is in the transaction twice)
       let answered = false
-      enqueue(f, { entry, value, make, lapsed, own, done: (ok, error) => {
+      enqueue(f, { entry, value, make, lapsed, own, ...(conditional ? { conditional } : {}), done: (ok, error) => {
         if (answered) return
         answered = true
         leaseTesting()?.stored?.(entry, value, own, f.db.isTransaction, ok, Number(fiber.id))
@@ -1963,7 +2102,7 @@ const storeWrite = (f: OpenFile, entry: string, value: string | undefined, make:
   })
 const enqueue = (f: OpenFile, w: StoreWrite): void => {
   f.writes.push(w)
-  f.overlay.set(w.entry, { write: w, value: w.value })
+  if (!w.conditional) f.overlay.set(w.entry, { write: w, value: w.value })
   pump(f)
 }
 /**
@@ -2010,7 +2149,8 @@ const pump = (f: OpenFile): void => {
  * outcome: one commit for them all. Each was its own commit, and on a loaded disk a commit's fsync held the file's write
  * lock 200 to 600 ms: in ticket 27 under load the file's lock was held 98% of the time, the store's writes a fifth of
  * it, two in three of them made one after another from one queue (`test/store-busy.ts` SB-6). A write refused
- * (`Fenced`) is refused alone, its statement having changed nothing; on any other failure the transaction is rolled
+ * (`Fenced`), or a swap whose entry was not what it expected (`NotSwapped`), is refused alone, its statement having
+ * changed nothing; on any other failure the transaction is rolled
  * back and the writes are made one at a time, as before. Answers false if the file was busy (a retry is set).
  */
 const batch = (f: OpenFile): boolean => {
@@ -2031,7 +2171,7 @@ const batch = (f: OpenFile): boolean => {
     try {
       for (const w of made) {
         try { w.make(); outcomes.push(undefined) } catch (e) {
-          if (!(e instanceof Fenced)) throw e
+          if (!(e instanceof Fenced || e instanceof NotSwapped)) throw e
           outcomes.push(e)
         }
       }
@@ -2061,7 +2201,7 @@ const sweep = (f: OpenFile): void => {
     gone.push([w, why])
     if (f.overlay.get(w.entry)?.write === w) {
       let last: StoreWrite | undefined
-      for (const x of f.writes) if (x.entry === w.entry) last = x
+      for (const x of f.writes) if (x.entry === w.entry && !x.conditional) last = x
       if (last === undefined) f.overlay.delete(w.entry)
       else f.overlay.set(w.entry, { write: last, value: last.value })
     }
@@ -2071,6 +2211,8 @@ const sweep = (f: OpenFile): void => {
     try { w.done?.(false, why) } catch (e) { console.error(`after a store write: ${e instanceof Error ? e.message : String(e)}`) }
   }
 }
+/** A store's swap whose entry was not what it expected: it changed nothing (`sqliteStore`'s `swap` answers false). */
+class NotSwapped extends Error {}
 /** An entry as the store will hold it once its waiting writes are made (`miss`: none waits for it). */
 const overlaid = (f: OpenFile, entry: string, miss: () => string | undefined): string | undefined => {
   const o = f.overlay.get(entry)
@@ -2304,9 +2446,9 @@ const joinedOf = (f: OpenFile) => {
   const again = (ws: ReadonlyArray<StoreWrite>) => {
     if (ws.length === 0) return
     // (a write not yet answered is answered once made again; one answered, its fiber's own, is only made)
-    const remade: Array<StoreWrite> = ws.map((w) => !w.own ? { entry: w.entry, value: w.value, make: w.make, done: w.done, lapsed: w.lapsed } : { entry: w.entry, value: w.value, make: w.make, done: (ok, e) => { if (!ok && !(e instanceof Fenced)) console.error(`the store's write of ${w.entry}, made again after a rollback, was refused: ${e instanceof Error ? e.message : String(e)}`) } })
+    const remade: Array<StoreWrite> = ws.map((w) => ({ ...(!w.own ? { entry: w.entry, value: w.value, make: w.make, done: w.done, lapsed: w.lapsed } : { entry: w.entry, value: w.value, make: w.make, done: (ok: boolean, e?: unknown) => { if (!ok && !(e instanceof Fenced || e instanceof NotSwapped)) console.error(`the store's write of ${w.entry}, made again after a rollback, was refused: ${e instanceof Error ? e.message : String(e)}`) } }), ...(w.conditional ? { conditional: w.conditional } : {}) }))
     f.writes.unshift(...remade)
-    for (const w of remade) if (!f.overlay.has(w.entry)) f.overlay.set(w.entry, { write: w, value: w.value })
+    for (const w of remade) if (!w.conditional && !f.overlay.has(w.entry)) f.overlay.set(w.entry, { write: w, value: w.value })
     pump(f)
   }
   return {
@@ -2991,9 +3133,20 @@ export const sqliteStore = (path: string): Layer.Layer<ShemProvider.Store> => La
   const putFenced = db.prepare("insert into shem_actors (id, snapshot) select ?, ? where (select gen from shem_fence where shard = ?) = ? on conflict(id) do update set snapshot = excluded.snapshot")
   const delFenced = db.prepare("delete from shem_actors where id = ? and (select gen from shem_fence where shard = ?) = ?")
   const genOf = db.prepare("select gen from shem_fence where shard = ?")
+  // (a swap: one statement each, so the comparison and the change are one against every process on the file)
+  const insertIfAbsent = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do nothing")
+  const updateIf = db.prepare("update shem_actors set snapshot = ? where id = ? and snapshot = ?")
+  const deleteIf = db.prepare("delete from shem_actors where id = ? and snapshot = ?")
+  const swapped = (id: string, expected: string | undefined, next: string | undefined): boolean =>
+    expected === undefined ? (next === undefined ? get.get(id) === undefined : insertIfAbsent.run(id, next).changes > 0)
+      : (next === undefined ? deleteIf.run(id, expected) : updateIf.run(next, id, expected)).changes > 0
   const base: ShemProvider.Store["Service"] = {
     save: (id: string, snap: string) => storeWrite(f, id, snap, () => { put.run(id, snap) }),
     remove: (id: string) => storeWrite(f, id, undefined, () => { del.run(id) }),
+    // (in the file's write queue, as every write: a swap that finds the entry otherwise changes nothing, and answers false)
+    swap: (id: string, expected: string | undefined, next: string | undefined) =>
+      Effect.flatMap(Effect.exit(storeWrite(f, id, next, () => { if (!swapped(id, expected, next)) throw new NotSwapped() }, undefined, true)), (x) =>
+        Exit.isSuccess(x) ? Effect.succeed(true) : Cause.squash(x.cause) instanceof NotSwapped ? Effect.succeed(false) : Effect.failCause(x.cause)),
     load: (id: string) => overlaid(f, id, () => (get.get(id) as { snapshot?: string } | undefined)?.snapshot),
     ids: () => {
       const ids = new Set((all.all() as Array<{ id: string }>).map((r) => r.id))

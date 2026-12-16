@@ -99,7 +99,7 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Sche
 import { Agents, defineAgent, Http, HttpRouter, method, Oplog, Principal, Quota, Reflection, Retry, Snapshot, WitTypes } from "@golemcloud/effect-golem"
 import { HttpRouter as Routes, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Budget, Http as ShemHttp, Idempotency, ShemProvider, Timer } from "shem"
-import { CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson } from "shem/provider"
+import { CALLER_LEASE, CALLER_RENEW, END_KEPT, ActorHost, SnapshotUndecodable, unavailableExit, unavailableFields, unavailableOf, type UnavailableFields, callInput, canonicalId, canonicalKey, executeCall, fingerprint, fnKey, fromJson as decodeJson, hasRoom, isImplementation, keyOfSegment, makeRegistry, mapExit, otherFunctions, respelled, mayBeLeftOut, methodOf, takesNothingOf, toJson as encodeJson } from "shem/provider"
 import { channelCall, effectCall } from "shem/internal/forms"
 import type { InvocationPort } from "shem/internal/forms"
 import type { ActorDefinitionBase, ActorId, ActorImpl, AnyActorImpl, Address, DeclaredRequirements, Definition, FunctionService, HostSnapshot, Relabelled, HostedTogether, HostOptions, Signature, Transport, Wire, WireExit } from "shem/provider"
@@ -165,6 +165,15 @@ const sha256 = (text: string): string => {
 }
 /** The most bytes Golem takes in an agent id (`ShemWorkspace("arg:{\"name\":...}")`). */
 const MAX_AGENT_ID = 512
+/**
+ * The version of the provider's own wires between its helpers and an actor's agent (ticket 13, decision 409's
+ * extension 9, as Cluster's `PROTOCOL`): a waker's wake-up (`~tick`) and an inbox's room (`~room`) carry it. Golem
+ * keeps a helper on the revision it was made with, so one made by another Shem may send to an actor after a deploy:
+ * the actor drops a wire of another protocol (or of none, a Shem before this one), says so, and acts from its own
+ * state instead (its timers re-armed, its waiting wires tried again), as a runner of another protocol is refused on
+ * Cluster. Raise it whenever those wires change.
+ */
+export const PROTOCOL = 1
 /**
  * The key of the agent an actor's key names: the key itself, or, for one whose agent id Golem would refuse as too
  * long, `h:` and its SHA-256 (the agent learns the whole key from the first wire, which carries it, and keeps it in
@@ -902,7 +911,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const s0 = yield* Ref.get(state)
         const key = agentKey(name, s0.key), due = Math.max(Math.ceil(at), 0)
         const me = yield* agentOf(name)!.client.get({ key })
-        yield* me.deliver.schedule(due, { wire: JSON.stringify({ t: "~tick", at: due }) })
+        yield* me.deliver.schedule(due, { wire: JSON.stringify({ t: "~tick", at: due, p: PROTOCOL }) })
         const busy = s0.wakers ?? [], free = busy.findIndex((until) => until <= due)
         const i = free >= 0 ? free : busy.length
         yield* Ref.update(state, (s) => ({ ...s, wakers: Object.assign([...(s.wakers ?? [])], { [i]: due }) }))
@@ -999,6 +1008,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
        *  behind it (an interruption goes on), while the actor's other wires go on (decision 293). Its caller's inbox is
        *  told (`waitRoom`), and the caller's poll that makes room has this agent woken (`~room`, with what it has read),
        *  when the wire is tried again (`retryParked`; `retried`: the wire's number, as it waits). */
+      /** Whether the callers of the invocations open in a snapshot this code cannot read have heard `Unavailable`. */
+      let refusedOpen = false
       const deliverOne = (wire: string, local: Array<string>, retried?: number) => Effect.gen(function* () {
           const s = yield* Ref.get(state)
           const outbox: Outbox = []
@@ -1056,6 +1067,17 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             }
             snapshot = JSON.stringify(host.snapshot())
           } catch (e) {
+            // (a snapshot the code now running cannot read, ticket 13: the actor is not hosted, its snapshot left as it
+            // is; the callers of the invocations open in it hear `Unavailable`, once per run of this agent, and so does
+            // an invoke; anything else is dropped and reported)
+            if (e instanceof SnapshotUndecodable && w !== undefined) {
+              outbox.length = 0
+              let saved: HostSnapshot | undefined
+              if (!refusedOpen) { refusedOpen = true; try { saved = JSON.parse(s.host!) as HostSnapshot } catch { /* none to end */ } }
+              ActorHost.refuse(id as never, transport, saved, w, e.reason)
+              if (outbox.length > 0) yield* send(outbox, local)
+              return
+            }
             transport.defect(`${name}/${s.key}: a wire could not be handled, and was dropped: ${String(e)}`)
             // (one that did not even parse: read as plain JSON, so an invocation is still answered)
             if (w === undefined) { try { w = JSON.parse(wire) as Wire } catch { /* nothing to answer */ } }
@@ -1104,7 +1126,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       return {
         deliver: ({ wire: given }: { wire: string }) => Effect.gen(function* () {
           let wire = given
-          let control: { readonly t?: unknown; readonly key?: unknown; readonly wire?: unknown; readonly at?: unknown } | undefined
+          let control: { readonly t?: unknown; readonly key?: unknown; readonly wire?: unknown; readonly at?: unknown; readonly p?: unknown } | undefined
           try { control = JSON.parse(wire) as typeof control } catch { control = undefined }
           // a wire to an agent keyed by its actor's key's hash, carrying that key: the agent keeps it, and the wire goes on
           if (control?.t === "~keyed" && typeof control.key === "string" && typeof control.wire === "string") {
@@ -1113,6 +1135,18 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             if (s0.key !== control.key && s0.host === null && s0.key.startsWith("h:") && agentKey(name, control.key) === s0.key) yield* Ref.set(state, { ...s0, key: control.key })
             wire = control.wire
             try { control = JSON.parse(wire) as typeof control } catch { control = undefined }
+          }
+          // a helper's wire of another protocol (a helper of another Shem, left on its revision across a deploy): refused,
+          // as Shem's Cluster provider refuses a runner of another protocol: nothing of it is acted on (no timer fired on
+          // its say, no room taken from it, no waiting wire tried because of it), and the refusal is reported, naming both
+          // protocols and the fix. The helper hears nothing (its wire was triggered, with no answer to have), and the
+          // actor is not failed for it (a failed invocation would fail the actor's agent, which did nothing wrong): its
+          // own timers are armed again from its own state, by helpers of its own protocol, so no work is lost
+          if ((control?.t === "~tick" || control?.t === "~room") && control.p !== PROTOCOL) {
+            yield* Effect.logError(`shem-golem: ${name} refused a ${String(control.t)} from a helper of Shem's Golem protocol ${control.p === undefined ? "before 1" : String(control.p)}, not ${PROTOCOL} (a helper of another Shem, left on its revision: move every agent to the current revision, npm run deploy's step 5); nothing of it is acted on, and its timers are armed again from its own state`)
+            const timers = (yield* Ref.get(state)).timers ?? []
+            if (timers.length > 0) yield* wake(Math.max(Math.min(...timers.map((t) => t.at)), Date.now() + 1))
+            return
           }
           if (control?.t === "~tick") {
             const s0 = yield* Ref.get(state)
@@ -1410,7 +1444,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     methods: () => ({
       wake: ({ actor, key, at }: { actor: string; key: string; at: number }) => Effect.gen(function* () {
         for (let left = at - Date.now(); left > 0; left = at - Date.now()) yield* Effect.sleep(left)
-        yield* Effect.scoped(Effect.flatMap(agentOf(actor)!.client.get({ key }), (c: any) => c.deliver.trigger({ wire: JSON.stringify({ t: "~tick", at }) })))
+        yield* Effect.scoped(Effect.flatMap(agentOf(actor)!.client.get({ key }), (c: any) => c.deliver.trigger({ wire: JSON.stringify({ t: "~tick", at, p: PROTOCOL }) })))
       }).pipe(Effect.orDie)
     })
   } as never)
@@ -1597,6 +1631,9 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    */
   const port = (run: <A, E>(e: Effect.Effect<A, E, any>) => Fiber.Fiber<A, E>, runPromise: <A, E>(e: Effect.Effect<A, E, any>) => Promise<A>, o: {
     readonly schemas?: { readonly result: Schema.Top; readonly error: Schema.Top; readonly emits: Schema.Top; readonly receives: Schema.Top }
+    /** Whose answers these are (an actor type's): an end or an element that does not decode ends the call `Unavailable`
+     *  naming it, as on every provider (ticket 13). */
+    readonly who?: string
     readonly open: (key: string) => Effect.Effect<((from: number, as?: PollAs) => Effect.Effect<Polled, unknown, any>) | null, unknown, any>
     readonly send: (value: unknown) => Effect.Effect<void, unknown, any>
     readonly interrupt: Effect.Effect<void, never, any>
@@ -1618,7 +1655,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
           if (ended) return
           ended = true
           let mapped: WireExit = exit
-          if (o.schemas) { try { mapped = mapExit(exit, o.schemas, decodeJson) } catch (e) { logged("an end that does not decode")(e); mapped = INTERRUPTED } }
+          if (o.schemas) { try { mapped = mapExit(exit, o.schemas, decodeJson) } catch (e) { logged("an end that does not decode")(e); mapped = o.who === undefined ? INTERRUPTED : unavailableExit("actor", o.who, { _tag: "EndUndecodable", detail: String(e) }, true) } }
           events.end(mapped)
         }
         reader = run(Effect.gen(function* () {
@@ -1634,7 +1671,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
             r.gave(got.elements)
             for (const e of got.elements) {
               let v: unknown = fromJson(e)
-              if (o.schemas) { try { v = decodeJson(o.schemas.emits, v) } catch (err) { logged("an element that does not decode")(err); return end(INTERRUPTED) } }
+              if (o.schemas) { try { v = decodeJson(o.schemas.emits, v) } catch (err) { logged("an element that does not decode")(err); return end(o.who === undefined ? INTERRUPTED : unavailableExit("actor", o.who, { _tag: "ElementUndecodable", from: "callee", detail: String(err) }, true)) } }
               if (!ended) events.element(v)
             }
             from += got.elements.length
@@ -1724,7 +1761,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const key = respelled(d, id.key)
         const handle = `wk-${Idempotency.fresh()}`
         const ip = port(run, runPromise, {
-          schemas: m.schemas,
+          schemas: m.schemas, who: id.actor,
           open: (k) => Effect.suspend(() => {
             const argument = encoded(m.schemas.argument, message.argument)
             return awaited(handle, m.schemas.emits.ast._tag !== "Never", { actor: id.actor, key }, (replyTo) => sendWire(id.actor, key, { t: "invoke", handle, method: message._tag, argument, key: k, replyTo }))
@@ -1758,8 +1795,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const name = r.definition.name
         if (r.kind === "function") served ??= yield* catalog
         const found = r.kind === "actor" ? known.get(name) : served!.get(name)?.definition
-        if (found === undefined) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: r.kind === "actor" ? "not hosted by this component or listed in host's remote" : "not among this component's functions" }))
-        if (fingerprint(found as never) !== fingerprint(r.definition as never)) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: "the implementation's definition differs" }))
+        if (found === undefined) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: r.kind === "actor" ? { _tag: "NotHosted", detail: "not hosted by this component or listed in host's remote" } : { _tag: "NotRegistered", detail: "not among this component's functions" }, ran: false }))
+        if (fingerprint(found as never) !== fingerprint(r.definition as never)) return yield* Effect.fail(new ShemProvider.Unavailable({ kind: r.kind, name, reason: { _tag: "DefinitionDiffers" }, ran: false }))
         if (r.kind === "function") resolved.set(name, r.definition)
       })) as never,
       submit: (d, id, message, key) => at(Effect.suspend(() => {
@@ -1774,7 +1811,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         const look = (from: number) => Effect.scoped(Effect.flatMap(ShemInbox.client.get({ handle }), (c: any) =>
           c.attach({ from, router: "", actor: d.name, method }))) as Effect.Effect<{ readonly kept: typeof Kept.Type | null; readonly elements: ReadonlyArray<string>; readonly end: string | null }, unknown>
         const ip = port(run, runPromise, {
-          schemas: m.schemas,
+          schemas: m.schemas, who: d.name,
           open: () => Effect.gen(function* () {
             const first = yield* look(0)
             if (first.kept === null || first.kept.actor !== d.name || first.kept.method !== method) {
@@ -2194,7 +2231,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     if (typeof w.actor !== "string" || typeof w.key !== "string") return Effect.void
     const actor = w.actor, key = w.key
     return Effect.scoped(Effect.flatMap(agentOf(actor).client.get({ key: agentKey(actor, key) }), (target: any) =>
-      target.deliver.trigger({ wire: wireTo(actor, key, JSON.stringify({ t: "~room", handle, n: room.n, chars: room.chars })) }))) as Effect.Effect<void, unknown>
+      target.deliver.trigger({ wire: wireTo(actor, key, JSON.stringify({ t: "~room", handle, n: room.n, chars: room.chars, p: PROTOCOL })) }))) as Effect.Effect<void, unknown>
   }).pipe(Effect.catchCause((cause) => Effect.logError(`could not wake what waits for room for ${handle}'s caller: ${Cause.pretty(cause)}`))) as Effect.Effect<void>
   /** Interrupt an invocation an outside caller made (its caller went away): an actor's (`actor`, `key`), or, for
    *  `actor` "" (no actor's name), a function call's (`key` its name), through the call's input agent. */
@@ -2210,8 +2247,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * request's promise, and hangs for good in that host call once the request's caller has gone (Golem never returns
    * `complete_promise` on a promise whose ephemeral owner has ended); one from before ticket 20 leaves a receipt
    * interrupted by its attach without an end. So the router asks a `ShemMover` to move the agent before addressing
-   * it, and refuses the request (503) if it is not moved: a request is never sent to an agent left on an earlier
-   * revision. This is the backstop of decision 409 (a deploy step moves every agent; ticket 13).
+   * it, and refuses the request if it is not moved (503, carrying `Unavailable`, `NotMoved`, the call not run). A
+   * request is never sent to an agent left on a revision earlier than both its component's current deployment's and
+   * this router's own (a router that is not of the current deployment moves nothing, `moved`); where the current
+   * deployment cannot be read, never to one earlier than this router's own: the read is tried again while the request's
+   * time allows, then the request is refused. This is the backstop of decision 409 (a deploy step moves every agent;
+   * ticket 13).
    *
    * One mover per agent (its id the agent's hash), a durable agent: Golem runs its invocations one at a time, so
    * concurrent requests to one agent wait for one move, and the next finds the agent moved; and a router that ends
@@ -2657,18 +2698,27 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     // otherwise move the actor to code not yet loaded, and it and every request to it would wait for the load. With
     // `cleanup`, the current deployment's revisions of the actor's component and of this router's are read through the
     // REST API (bounded by `until`); a router whose own revision is not its component's there (it runs code that
-    // deployment does not, newer or older) moves nothing, and the actor is served where it is, as is one of this
-    // component whose deployment cannot be read. Without `cleanup` the deployment is not read for this component's
-    // actors (they move to this router's revision), and another component's is read through its reaper (`revisionOf`).
+    // deployment does not, newer or older) moves nothing, and the actor is served where it is. One of this component
+    // behind this router whose deployment cannot be read is not served on its earlier revision: the read is tried
+    // again, half a second apart, while `RESUME_RESERVE` of the request's time is left, then the request is refused.
+    // Without `cleanup` the deployment is not read for this component's actors (they move to this router's revision),
+    // and another component's is read through its reaper (`revisionOf`).
     if (!hosted.has(actor) || options.cleanup?.() !== undefined) {
       // (Golem's REST API took 1.1 s to 2.1 s for these reads in a deploy's switch window, deploy-check-1797185007851 and
       // -1797185648574: on the path of a request to an actor of this component only when the actor is behind its router,
       // the first after a deploy. Not replaced by the pool inboxes' revision, which says a revision is loaded, not that
       // it is current: a router across a rollback would move the actor ahead of its deployment, move-guard-new-router)
       mark("deployment-read: start")
-      const d = yield* deployed(componentId, until)
+      let d = yield* deployed(componentId, until)
+      for (let tries = 1; typeof d === "string" && hosted.has(actor) && Date.now() < until - RESUME_RESERVE; tries++) {
+        mark(`deployment-read: ${d.slice(0, 80)}; again (${tries})`)
+        yield* Effect.sleep("500 millis")
+        d = yield* deployed(componentId, until)
+      }
       mark(`deployment-read: end ${typeof d === "string" ? d.slice(0, 80) : `target ${d.target} own ${d.own}`}`)
-      if (typeof d === "string") return hosted.has(actor) ? undefined : `the revision of ${actor}'s component could not be read: ${d}`
+      if (typeof d === "string") return hosted.has(actor)
+        ? `${name} runs revision ${meta.componentRevision}, earlier than this router's ${self.componentRevision}, and its component's current deployment could not be read to know whether to move it: ${d}`
+        : `the revision of ${actor}'s component could not be read: ${d}`
       if (d.own !== undefined && d.own !== self.componentRevision) return undefined
       target = d.target
       if (!hosted.has(actor) && d.own === self.componentRevision) seen.pooled = meta.componentRevision >= target
@@ -2831,8 +2881,12 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       const bytes = new TextEncoder().encode(text), size = 128 * 1024
       return Array.from({ length: Math.max(1, Math.ceil(bytes.length / size)) }, (_, i) => bytes.subarray(i * size, (i + 1) * size))
     }
-    const httpEnd = (exit: { _tag: string; value?: unknown; error?: unknown }) =>
-      exit._tag === "Success" ? { result: exit.value } : exit._tag === "Failure" ? { error: exit.error } : { interrupted: true as const }
+    // (an `Unavailable` end as Http.handler answers it, a defect naming what could not be reached: its caller over
+    // Http.provider hears `Unavailable`, ticket 13)
+    const httpEnd = (exit: { _tag: string; value?: unknown; error?: unknown } & Partial<UnavailableFields>) =>
+      exit._tag === "Success" ? { result: exit.value } : exit._tag === "Failure" ? { error: exit.error }
+        : exit._tag === "Unavailable" ? { defect: unavailableOf(exit).message, unavailable: unavailableFields(exit as UnavailableFields) }
+        : { interrupted: true as const }
     type MethodSchemas = { readonly argument: Schema.Top; readonly receives: Schema.Top }
     /** A method's argument (JSON text, empty for none) refused as Http.handler refuses it, or nothing. */
     const argumentRefused = (sc: MethodSchemas | undefined, m: string, argument: string) => {
@@ -2929,7 +2983,7 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         yield* o.close
         mark("router: inbox closed")
         const end = endOf(first.end)
-        return "result" in end ? respond(200, end.result ?? null) : "error" in end ? respond(422, end) : respond(409, end)
+        return "result" in end ? respond(200, end.result ?? null) : "error" in end ? respond(422, end) : "unavailable" in end ? respond(500, end) : respond(409, end)
       }
       // NDJSON, as Http.handler streams: each element as it arrives, then the end; an element is read once Golem takes
       // the piece after its last
@@ -3189,14 +3243,20 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       if (parts.length < 3 || parts.length > 5 || !actor || key === undefined || !m || (parts.length > 3 && receipts !== "receipts") || (parts.length === 5 && !handle)) return respond(404, { error: "no such actor method" })
       const d = known.get(actor)
       // a method is one the definition declares (not one of Object's: "constructor", "__proto__")
-      if (!d || !Object.hasOwn(d.methods, m)) return respond(404, { error: "no such actor method" })
+      if (!d) return respond(404, { error: "no such actor method" })
+      // (a method this code's definition does not have, one a deploy removed, say: 404, and its caller over Http.provider
+      // hears `Unavailable`, as Http.handler answers, ticket 13)
+      // (a call did not run; a submitted invocation's receipt may have)
+      if (!Object.hasOwn(d.methods, m)) return respond(404, { error: "no such actor method", unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method: m }, ran: parts.length > 3 } satisfies UnavailableFields })
       const sc = (d.methods as Record<string, { schemas: MethodSchemas }>)[m]!.schemas
       const receives = sc.receives.ast._tag !== "Never"
       const streams = streaming.get(actor)?.has(m) ?? false
       /** The actor an id names is there, as Http.handler starts it: an argument id always, a created id once created. */
       // (the actor's agent moved to this revision first, if an earlier one made it: `current`)
       const seen: { pooled?: boolean } = {}
-      const missing = (k: string) => Effect.flatMap(current(actor, k, deadline, mark, seen), (stale) => stale !== undefined ? Effect.succeed(respond(503, { error: stale }))
+      // (refused before the request reaches the actor: a call did not run, a submitted invocation's receipt may have)
+      const missing = (k: string) => Effect.flatMap(current(actor, k, deadline, mark, seen), (stale) => stale !== undefined
+        ? Effect.succeed(respond(503, { error: stale, unavailable: { kind: "actor", name: actor, reason: { _tag: "NotMoved", detail: stale }, ran: parts.length > 3 } satisfies UnavailableFields }))
         : Effect.map(exists(actor, k), (there) => there ? undefined : respond(404, { error: "no such actor" })))
       /** An invocation Golem could not send: of an actor type this component does not host, 404, as Http.handler answers
        *  an actor it cannot start; of one it hosts, a defect. */

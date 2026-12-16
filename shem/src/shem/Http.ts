@@ -7,7 +7,8 @@
  *
  * The key is URL-encoded (an argument key holds the constructor argument).
  * The response is the encoded result (200), the encoded error (422),
- * interruption (409), or a defect (500); a body that is not JSON or does
+ * interruption (409), or a defect (500; one that is `Unavailable`, ticket 13, carries it as
+ * `{"defect": ..., "unavailable": {"kind", "name", "reason"}}`); a body that is not JSON or does
  * not decode is 400. A streaming method answers NDJSON, one line per
  * element (`{"element": ...}`) and a last line with the end. An
  * `Idempotency-Key` header becomes the invocation's idempotency key. A
@@ -39,6 +40,7 @@
  */
 import { Cause, Effect, Exit, Fiber, Layer, Option, Scope } from "effect"
 import type { Channel, Schema } from "effect"
+import { Schema as SchemaValue } from "effect"
 import * as Ch from "effect/Channel"
 import type * as Pull from "effect/Pull"
 import type { ActorDefinitionBase, ActorId } from "./internal/actor.js"
@@ -62,6 +64,13 @@ const hmacOptions = (where: string, options: unknown): { readonly header: string
 }
 import type { ActorAvailableOf, FnAvailableOf, FunctionService, Provider } from "./internal/launch.js"
 import { fnKey, sameFunction, ShemProvider, sleepUntil, Unavailable } from "./internal/launch.js"
+import { unavailableFields, unavailableIn, unavailableOf, UnavailableFields } from "./internal/unavailable.js"
+/** An `Unavailable` end as HTTP carries it (ticket 13): its fields, the reason a tagged case. */
+type UnavailableJson = UnavailableFields
+const isUnavailableFields = SchemaValue.is(UnavailableFields)
+/** Whether a defect's body carries an `Unavailable` (a well-formed one). */
+const unavailableJson = (j: unknown): boolean =>
+  isUnavailableFields(typeof j === "object" && j !== null ? (j as { unavailable?: unknown }).unavailable : undefined)
 import { methodOf } from "./internal/host.js"
 import { keyOfSegment, keySegment } from "./internal/path.js"
 import { fresh, IdempotencyKey } from "./Idempotency.js"
@@ -202,8 +211,13 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
         const [actor, key, method, receipts, handle] = parts
         const d = actor ? byName.get(actor) : undefined
         // a method is one the definition declares (not one of Object's: "constructor", "__proto__")
-        if (parts.length < 3 || parts.length > 5 || !d || key === undefined || !method || !Object.hasOwn(d.methods, method)) return json(404, { error: "no such actor method" })
         if (parts.length > 3 && receipts !== "receipts") return json(404, { error: "no such actor method" })
+        // (a method of an actor type this server hosts that its definition does not have, one a deploy removed, say:
+        // 404, carrying `Unavailable`, so a caller with an earlier definition dies with it, ticket 13; a call did not run,
+        // a submitted invocation's receipt may have)
+        if (parts.length >= 3 && parts.length <= 5 && d && key !== undefined && method && !Object.hasOwn(d.methods, method))
+          return json(404, { error: "no such actor method", unavailable: { kind: "actor", name: d.name, reason: { _tag: "NoSuchMethod", method }, ran: parts.length > 3 } satisfies UnavailableJson })
+        if (parts.length < 3 || parts.length > 5 || !d || key === undefined || !method || !Object.hasOwn(d.methods, method)) return json(404, { error: "no such actor method" })
         m = methodOf(d, method)
         name = method
         /** The actor the path names, started (or a Response saying why not). */
@@ -251,13 +265,16 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
       // (a function or method that streams or receives has no triggered calls: refused, not run now in place of then)
       if (at !== undefined && (streams(m) || receives(m))) return json(400, { error: `${method} streams or receives, so it cannot be triggered` })
       /** A failed end: the encoded error (422), interruption (409), or a defect (500). */
-      const endOf = (exit: Exit.Exit<unknown, unknown>): { error: unknown } | { interrupted: true } | { defect: string } => {
+      const endOf = (exit: Exit.Exit<unknown, unknown>): { error: unknown } | { interrupted: true } | { defect: string; unavailable?: UnavailableJson } => {
         const error = Exit.findErrorOption(exit)
         if (Option.isSome(error)) return { error: encode(m.schemas.error, error.value) }
+        // (a call the code now running could not serve, ticket 13: said so, so the client dies with the same error)
+        const gone = unavailableIn(exit)
+        if (gone !== undefined) return { defect: gone.message, unavailable: unavailableFields(gone) }
         return Exit.hasInterrupts(exit) ? { interrupted: true } : { defect: "the implementation failed unexpectedly" }
       }
       /** The end, encoded: an outcome its Schema refuses is a defect (500, or a defect line), as every executor has it. */
-      const finished = (exit: Exit.Exit<unknown, unknown>): { result: unknown } | { error: unknown } | { interrupted: true } | { defect: string } => {
+      const finished = (exit: Exit.Exit<unknown, unknown>): { result: unknown } | { error: unknown } | { interrupted: true } | { defect: string; unavailable?: UnavailableJson } => {
         try { return Exit.isSuccess(exit) ? { result: encode(m.schemas.result, exit.value) } : endOf(exit) }
         catch (e) { console.error(`${method}: an outcome that does not encode: ${String(e)}`); return { defect: "the implementation failed unexpectedly" } }
       }
@@ -525,6 +542,7 @@ export const provider = (url: string, options: {
       : status === 202 ? Effect.void
       : status === 422 ? Effect.fail(decode.error((json as { error: unknown }).error))
       : status === 409 ? Effect.interrupt
+      : (status === 500 || status === 404 || status === 503) && unavailableJson(json) ? Effect.die(unavailableOf((json as { unavailable: UnavailableJson }).unavailable))
       : Effect.die(new Error(`${base} answered ${status}: ${JSON.stringify(json)}`))
   /**
    * One call to `path`: an Effect, or, if it streams, a Channel of the NDJSON
@@ -569,13 +587,13 @@ export const provider = (url: string, options: {
       const next: Effect.Effect<unknown, unknown> = Effect.suspend(() => {
         const line = buffered.shift()
         if (line !== undefined) {
-          let o: { element?: unknown; result?: unknown; error?: unknown; interrupted?: true; defect?: string }
+          let o: { element?: unknown; result?: unknown; error?: unknown; interrupted?: true; defect?: string; unavailable?: UnavailableJson }
           try { o = JSON.parse(line); if (typeof o !== "object" || o === null) throw new Error("not an object") }
           catch { return Effect.die(new Error(`${base} answered 200 with a stream that is not NDJSON: ${line.slice(0, 200)}`)) }
           if ("element" in o) return Effect.succeed(decode.element(o.element))
           if ("result" in o) return Cause.done(decode.result(o.result))
           if ("error" in o) return Effect.fail(decode.error(o.error))
-          return o.interrupted ? Effect.interrupt : Effect.die(new Error(o.defect ?? "the stream ended with a defect"))
+          return o.interrupted ? Effect.interrupt : unavailableJson(o) ? Effect.die(unavailableOf(o.unavailable!)) : Effect.die(new Error(o.defect ?? "the stream ended with a defect"))
         }
         return Effect.flatMap(Effect.promise(() => reader.read()), ({ done, value }) => {
           if (done) { if (rest === "") return Effect.die(new Error("the stream ended without an end")); buffered = [rest]; rest = ""; return next }

@@ -719,6 +719,41 @@ writes before it answers (`Actor.create`, `submit`, `trigger`,
 A store reads its own writes, made or waiting. `test/output-gate.ts`
 checks each over a store that holds a chosen write.
 
+A `Store` may also offer `swap(id, expected, next)`, an atomic compare
+and set. If the entry is `expected` (`undefined` meaning absent), it is
+made `next` (`undefined` removes it), and the Effect answers `true`.
+Otherwise nothing changes, and it answers `false`. The swap is atomic
+against every writer of the store, in any process that shares it. The
+in-process system does not use it. A provider that coordinates
+processes through the store does: the Effect Cluster provider keeps its
+protocol record that way, and it refuses to run on a store without
+`swap`. `memoryStore` and `sqliteStore` have it (on SQLite, one
+statement for each case), and so does `ShemCluster.sqliteStore`.
+
+Its laws, which a store of your own must keep:
+
+- **Atomic.** The comparison and the change are one step against every
+  writer of the store, in every process that shares it. No write lands
+  between them, so of two swaps from the same `expected`, at most one
+  answers `true`.
+- **All or nothing.** An answer of `true` means the entry is `next`; an
+  answer of `false` means nothing changed. A swap that fails (a typed
+  error or a defect, such as a full disk) is neither, and the caller
+  may try again.
+- **Exact.** The comparison is of the whole entry, byte for byte, and
+  absence is a value of its own: `swap(id, undefined, v)` creates only
+  if absent, and `swap(id, e, undefined)` removes only if the entry is
+  `e`.
+- **Read back.** A later `load(id)` gives what the last successful swap
+  or write made.
+
+A store without `swap` gives up atomic coordination between processes,
+and nothing else: the in-process system runs on it as before (memory,
+SQLite, `persistent`). It cannot run under the Effect Cluster provider,
+which needs it to keep runners of two Shem protocols from running side
+by side. That provider refuses to start on such a store, and says why,
+rather than run unguarded.
+
 ```ts
 const receipt = yield* c.add.submit({ by: 5 })            // durable; data
 const call = yield* Invocation.attach(Counter)(receipt)   // any process
@@ -745,6 +780,112 @@ and through `Http.provider`). One limit:
 a helper generic over a method key (`<K extends keyof D["methods"]>`)
 cannot pass its receipt to `attach`; write it generic over the signature
 instead.
+
+### Deploys
+
+A deploy is a restart in which the code changed, and the newest code
+wins: an actor's next turn runs the new handlers, on its state read
+through the new Schemas, and its open invocations, streams and pending
+requests go on under the new code. A function call in flight ends with
+one run, of the old code or the new, or is interrupted (the rule
+above). An actor type or function the new code no longer has waits for
+a host or an implementation, as any request to one not hosted yet does.
+
+Each snapshot carries a fingerprint of the Schemas that wrote it. One
+written by other code (or by a Shem from before fingerprints) is read
+strictly: a key the current Schema does not declare is an error, not
+dropped, since old code that dropped a newer field would lose it when it
+wrote the state again. So adding an optional field reads the old states
+as they are, but removing or renaming a field needs a transform from the
+old shape:
+
+```ts
+const V1 = Schema.Struct({ n: Schema.Number, note: Schema.String })
+const V2 = Schema.Struct({ n: Schema.Number })   // `note` removed
+// V2 alone refuses a V1 state ("Expected no excess property"): read both
+const State = Schema.Union([V2, V1.pipe(Schema.decodeTo(V2,
+  SchemaTransformation.transform({
+    decode: ({ n }) => ({ n }),
+    encode: ({ n }) => ({ n, note: "" })
+  })))])
+```
+
+An actor whose snapshot does not decode is not hosted, and its snapshot
+is left as it was, for a deploy whose Schemas read it. Every caller of an
+invocation open in it, and every later call, dies with `Unavailable`
+naming the actor and why; anything else sent to it is dropped and
+reported. `Unavailable` (`ShemProvider.Unavailable`) is the tagged error
+Shem already fails with when it cannot reach what was called (the
+`ShemProvider.remote` Layer's), carried as a defect, so a call's typed
+error stays the method's own and `Effect.catchDefect` or the exit's
+cause finds it. A method the new definition no longer has ends its open
+invocations `Unavailable` ("no such method m") when its actor is next
+hosted, and a new call of it so too (over HTTP a 404 that
+`Http.provider` reads back as `Unavailable`); the rest of the actor goes
+on. An argument, element or end that does not decode under the Schemas
+of the code receiving it ends its call `Unavailable` too.
+
+`Unavailable` carries two facts, each closed. Its `reason` (why) is a
+tagged union, `UnavailableReason`:
+
+| `_tag` | what it names |
+| --- | --- |
+| `NotHosted` | no implementation hosts the actor here (`detail?`) |
+| `NotRegistered` | no implementation of the function (`detail?`) |
+| `DefinitionDiffers` | the implementation was built from another definition |
+| `NoSuchMethod` | the definition now running has no such method (`method`) |
+| `StateUndecodable` | the actor's state does not decode (`detail`) |
+| `ArgumentUndecodable` | its argument does not decode (`method?`, `detail`) |
+| `ElementUndecodable` | an element does not decode (`from`: caller or callee) |
+| `EndUndecodable` | the call's end does not decode (`method?`, `detail`) |
+| `NotMoved` | Golem's router could not move the actor's agent (`detail`) |
+
+Its `ran` says whether the call had begun. It is `false` only where the
+code proves the callee did nothing of the call, because it was refused
+before any of its handler ran: an argument that does not decode, or a
+method or actor that is not there when the call came. It is `true` where
+the call may have run: an invocation open since before the deploy, or an
+element or end of a call under way. The two are separate because one
+reason comes either way: a removed method ends a new call of it
+(`ran: false`) and an invocation of it opened under the earlier code
+(`ran: true`). A function or method that dies of a call's `Unavailable`
+passes it on to its own caller with the same reason and `ran: true`,
+since it ran. `why` gives the reason in words, and the message has both.
+
+The retry law: a call that ended `Unavailable` with `ran: false` did
+nothing, so making it again is as safe as making it the first time, for
+any method (it is `Unavailable` again until code that serves it runs).
+One with `ran: true` may have had its effects, so make it again only if
+the method is idempotent, or with the same idempotency key. On the wire
+and over HTTP the end carries both (`{ _tag: "Unavailable", kind, name,
+reason, ran }`). Every provider gives the same pair for the same case, as
+its deploy tests check (`unavailable (ran): ...` and
+`unavailable (not run): ...` in `deploys-app.ts`'s `describe`).
+
+Each provider moves to the new code its own way. Memory and SQLite: the
+process restarts. Effect Cluster: runners are replaced one at a time, and
+an actor moves with its shard, so old and new code run side by side until
+the last old runner goes; your code may differ between runners, but
+Shem's may not: a runner refuses to start beside a live runner of another
+Shem Cluster protocol (`ShemCluster.ProtocolMismatch`), and the fix is to
+stop every runner, then start the new version. The runners record the
+protocol each speaks in the store, with its atomic compare and set
+(`Store.swap`), so two runners of different protocols started at once
+cannot both start (the Cluster provider's README). Cloudflare: each Durable
+Object adopts the new Worker when it next starts. Golem keeps each agent
+on the revision it was made with until it is updated, so Shem's deploy
+(`npm run deploy` in `shem-golem`) moves every actor's agent to the new
+revision (a manual update from Shem's snapshot, applied when the agent
+next wakes) and idle function workers with it, and says loudly which it
+could not move; a function call already running finishes on the code it
+began with there. `npm run deploy -- --skip-agent-updates` skips that
+step, leaving each agent on its revision until something moves it. The
+router never sends a request to an agent behind the current code: it
+moves the agent, or refuses the request with `Unavailable` (`NotMoved`,
+not run). An actor refuses a wire from a Shem helper of another protocol,
+and says so, as Cluster refuses a runner of another protocol.
+`test/deploys.ts` and the deploy property (`test/properties/deploys.ts`)
+check this on memory and SQLite, and each provider runs the same cases.
 
 ## Providers
 

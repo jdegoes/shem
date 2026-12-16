@@ -60,7 +60,7 @@
 //     requests whose calls share a pool inbox with a gone caller, after it went, keep within SHEM of Shem's part.
 //   deploy-disconnect-prompt: each of those invocations' end wire within PROMPT of Golem's logged interrupt of its
 //     router (`interrupt_worker`, which Golem's HTTP session makes its cleanup timeout, 2 s, after the caller went:
-//     README, Disconnects).
+//     README, Disconnects), plus LAG_FACTOR times the machine's lag then, measured in the same run (`lagIn`).
 // DEPLOY=<script> deploys with another script instead (for example an earlier scripts/deploy.mjs), and PLAIN=1 with
 // `golem deploy` alone, to show requests waiting for the load. SHEM_GOLEM_HTTP (required, as SHEM_GOLEM_API_URL is: scripts/env.mjs),
 // SHEM_GOLEM_API_URL and SHEM_GOLEM_DEPLOY_ARGS (default -L) point it at another server. SHEM_GOLEM_SERVER_LOG names
@@ -103,7 +103,17 @@ const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boo
 // pool inboxes' revision would move an actor ahead of its deployment across a rollback; the checks of this code and
 // their maximum in evidence/README.md).
 // PROMPT: an end wire after Golem's interrupt of its router: 30 ms to 416 ms in a deploy (deploy-check-1797187728597),
-// 37 ms to 90 ms outside one (scripts/interrupt-prompt.mjs); 1 s is over twice the most. Without the watch's look at the
+// 37 ms to 90 ms outside one (scripts/interrupt-prompt.mjs); 1 s is over twice the most. Those times are a server's on
+// a machine running nothing else; on a shared machine the same path is slower by whatever slows the machine, so each
+// end wire is allowed PROMPT plus LAG_FACTOR times the lag measured beside it in the same run (`lagIn`): how much
+// longer than their median the `existing` invocations took that overlap its wait (one Golem round trip each, the
+// CLI's start included, sent every EVERY on two agents, so its wait always has some beside it). LAG_FACTOR is 2: from
+// Golem's interrupt to the end wire are two Golem round trips one after the other (the pool watcher's read of the
+// router's status, then its end wire to the pool inbox), each slowed at least as one `existing` invocation is. A
+// stall of Shem's own, the machine otherwise answering, leaves the `existing` invocations at their median and the
+// bound at PROMPT, so it still fails. (Measured: a run with Spotlight indexing, load 60, 2026-12-15,
+// deploy-check-1797362384855: `existing` median 63 ms, up to 837 ms over it, an end wire 1,126 ms after the interrupt
+// not proven Golem's.) Without the watch's look at the
 // routers, 3,311 ms to 3,403 ms (evidence/watch/interrupt-prompt.txt); looking at every router in turn, one host call
 // each (300 ms to 850 ms each in a deploy), 3,545 ms (deploy-check-1797189110404): the watch now looks only at routers
 // that have stopped polling, the stalest first.
@@ -132,7 +142,7 @@ const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boo
 // TAIL: how long the streams go on after the deploy returns: 4 s, longer than the 3,277 ms that Shem's part took at
 // most, so requests sent in it are answered within it and a request held for a load after the deploy shows (with `golem
 // deploy` alone, PLAIN=1, requests sent in the first second after it waited 5.2 s to 37.3 s on the second server).
-const SHEM = 5000, EXISTING = 1500, EVERY = 200, FREE = 3000, TAIL = 4000, DROPPED = 1500, PROMPT = 1000
+const SHEM = 5000, EXISTING = 1500, EVERY = 200, FREE = 3000, TAIL = 4000, DROPPED = 1500, PROMPT = 1000, LAG_FACTOR = 2
 const yaml = readFileSync("golem.yaml", "utf8")
 /** golem.yaml written whole at once (a new file renamed over it): the `golem` commands this check runs meanwhile read
  *  it, and one that read it while it was being rewritten in place found it empty ("Application name not found", an
@@ -540,7 +550,12 @@ const golemsWait = (x) => {
   // wire within PROMPT of Golem's logged interrupt of its router
   {
     readServerLog()
-    const late = [], shemShares = [], provenPrompt = []
+    const late = [], shemShares = [], provenPrompt = [], bounds = []
+    // (the machine's lag over a wait: the most the `existing` invocations overlapping it, from an EVERY before it, took
+    // over their median in this run, LAG_FACTOR above)
+    const existingOk = of("existing").filter((x) => x.ok)
+    const median = existingOk.length === 0 ? 0 : existingOk.map((x) => x.ms).sort((a, b) => a - b)[Math.floor(existingOk.length / 2)]
+    const lagIn = (from, to) => Math.max(0, ...existingOk.filter((x) => x.at <= to && x.at + x.ms >= from - EVERY).map((x) => x.ms - median))
     for (const [h, c] of calls) {
       if (!ends.has(h)) continue
       const logged = c.router === undefined ? undefined : interrupts.get(c.router)
@@ -553,7 +568,9 @@ const golemsWait = (x) => {
       // waited on it, and the time the watcher waited inside Golem's host call that reads a router's status,
       // scripts/golem-pauses.mjs; what is left is held to PROMPT)
       let left = shem
-      if (shem > PROMPT) {
+      const bound = PROMPT + LAG_FACTOR * lagIn(logged[0].end, ends.get(h))
+      bounds.push(bound)
+      if (shem > bound) {
         const [wName, iName] = [`ShemWatcher(${JSON.stringify(enders.get(h) ?? c.slot)})`, `ShemInbox(${JSON.stringify(c.slot)})`]
         const [watcher, inbox] = [await cachedOplog(mainId, wName), await cachedOplog(mainId, iName)]
         // (the inbox's pauses only while the watcher waits on it, inside its call to the inbox; with the times Golem's
@@ -565,13 +582,13 @@ const golemsWait = (x) => {
         const g = Math.round(covered(golems, logged[0].end, ends.get(h)))
         left = shem - g
         provenPrompt.push(g)
-        if (left > PROMPT) late.push(`${h} in ${c.slot}: its end wire ${Math.round(shem)} ms after Golem interrupted its router, ${g} ms of it proven Golem's, ${Math.round(left)} ms left`)
+        if (left > bound) late.push(`${h} in ${c.slot}: its end wire ${Math.round(shem)} ms after Golem interrupted its router, ${g} ms of it proven Golem's, ${Math.round(left)} ms left (bound ${Math.round(bound)} ms)`)
       }
       shemShares.push(left)
     }
     if (calls.size > 0 && shemShares.length === 0) late.push("no end wire matched to Golem's interrupt of its router (the case was not made)")
     const span = (xs) => xs.length === 0 ? "none" : `${Math.round(Math.min(...xs))} ms to ${Math.round(Math.max(...xs))} ms`
-    report("deploy-disconnect-prompt", late, `${shemShares.length} end wires ${span(shemShares)} after Golem's logged interrupt of their router, Golem's proven part apart (bound ${PROMPT} ms)${provenPrompt.length === 0 ? "" : `; ${provenPrompt.length} over it, ${span(provenPrompt)} of each proven Golem's from the oplogs of its slot's watcher and inbox`}`)
+    report("deploy-disconnect-prompt", late, `${shemShares.length} end wires ${span(shemShares)} after Golem's logged interrupt of their router, Golem's proven part apart (bound ${PROMPT} ms and ${LAG_FACTOR} times the lag measured beside each: ${span(bounds)})${provenPrompt.length === 0 ? "" : `; ${provenPrompt.length} over it, ${span(provenPrompt)} of each proven Golem's from the oplogs of its slot's watcher and inbox`}`)
   }
   report("deploy-disconnect-interrupted", open === 0 ? [] : [`${open} still open 15 s after the last caller went away`, ...unended], `${dropped.length} callers gone ${DROPPED} ms after their request (${dropped.filter((d) => d.gone >= deployStarted && d.gone <= deployEnded).length} during the deploy), every invocation interrupted (its end wire at most ${ends.size === 0 ? "none" : `${Math.max(...[...calls].filter(([h]) => ends.has(h)).map(([h, c]) => ends.get(h) - c.t - DROPPED))} ms`} after its caller went)`)
   // (a dropped call's slot, from its wire's time: its caller went away DROPPED after the send, so within about DROPPED

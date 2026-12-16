@@ -752,6 +752,63 @@ agents:
           - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
           - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
           - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
+  ShemDpl:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
+          - "agent(?env/shemgolem:effect-main/ShemDpl(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemDplholder(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCall"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushAll"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : pushCallAll"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : waitRoom"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCall"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushAll"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : pushCallAll"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : waitRoom"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
+          - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
+  ShemDplholder:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
+          - "agent(?env/shemgolem:effect-main/ShemDpl(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemDplholder(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
+          - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
+  ShemDplcaller:
+    initialCard:
+      lowerBound:
+        positive:
+          - "env(?agent) @ ?agent : read : GOLEM_AGENT_ID"
+          - "agent(?agent) @ ?agent : view : *"
+          - "agent(?env/shemgolem:effect-main/ShemDplcaller(*)) @ ?agent : invoke : deliver"
+          - "agent(?env/shemgolem:effect-main/ShemFunction(*)) @ ?agent : invoke : run"
+          - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : push"
+          - "agent(?env/shemgolem:effect-main/ShemFunctionInput(*)) @ ?agent : invoke : cancel"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-main/ShemInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finish"
+          - "agent(?env/shemgolem:effect-other/ShemOtherInbox(*)) @ ?agent : invoke : finishCall"
+          - "agent(?env/shemgolem:effect-main/ShemReaper(*)) @ ?agent : invoke : reap"
+          - "agent(?env/shemgolem:effect-main/ShemWaker(*)) @ ?agent : invoke : wake"
+          - "agent(?env/shemgolem:effect-main/ShemSettler(*)) @ ?agent : invoke : settle"
   ShemRelay:
     initialCard:
       lowerBound:

@@ -25,6 +25,7 @@
  * an actor's client has both forms, named by form: a message client
  * and a method client (research/shem-actor-forms.md).
  */
+import { unavailableOf } from "./unavailable.js"
 import { Cause, Effect, Queue, Scope } from "effect"
 import { IdempotencyKey } from "../Idempotency.js"
 import type { Channel, Pull, Schema } from "effect"
@@ -148,7 +149,7 @@ export const effectCall = (port: InvocationPort): Effect.Effect<unknown, unknown
       element: () => {},
       end: (exit) => {
         ended = true
-        resume(exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : Effect.interrupt)
+        resume(exit._tag === "Success" ? Effect.succeed(exit.value) : exit._tag === "Failure" ? Effect.fail(exit.error) : exit._tag === "Unavailable" ? Effect.die(unavailableOf(exit)) : Effect.interrupt)
       }
     }, key)
   }))
@@ -167,7 +168,7 @@ const channelOf = (port: InvocationPort, key: string | undefined): Channel.Chann
       element: (v) => { if (!ended) Queue.offerUnsafe(out, v) },
       end: (exit) => {
         ended = true
-        Queue.failCauseUnsafe(out, exit._tag === "Success" ? Cause.fail(Cause.Done(exit.value)) : exit._tag === "Failure" ? Cause.fail(exit.error) : Cause.interrupt())
+        Queue.failCauseUnsafe(out, exit._tag === "Success" ? Cause.fail(Cause.Done(exit.value)) : exit._tag === "Failure" ? Cause.fail(exit.error) : exit._tag === "Unavailable" ? Cause.die(unavailableOf(exit)) : Cause.interrupt())
       }
     }, key)
     yield* Scope.addFinalizer(scope, Effect.sync(() => { if (!ended) port.interrupt() }))

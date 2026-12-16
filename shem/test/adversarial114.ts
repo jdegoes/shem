@@ -72,7 +72,8 @@ const adv1 = Effect.scoped(Effect.gen(function* () {
 // ---------------------------------------------------------------- ADV114-2 (a lead, holds)
 // An actor's typed id names definition Q, but its name is hosted as another definition Q2 (an actor's ids are not
 // requirements: "an actor may live in another process or component"). Q2's result and element do not decode as Q's: each is a
-// defect, and the request ends, interrupted (host.ts `receive`); the outer call ends with one outcome (G5).
+// defect, and the request ends `Unavailable` (host.ts `receive`; ticket 13: a value that does not decode ends its call so,
+// interrupted before); the outer call ends with one outcome (G5).
 const Q = Actor.define("adv114q", { methods: { m: { result: Schema.Number }, s: { emits: Schema.Number, result: Schema.Number } } })
 const Q2 = Actor.define("adv114q", { methods: { m: { result: Schema.String }, s: { emits: Schema.String, result: Schema.String } } })
 const q2 = Actor.implement(Q2)({
@@ -81,6 +82,10 @@ const q2 = Actor.implement(Q2)({
     s: Method.implement(Q2.methods.s)({ on: { start: ({ emit, succeed }) => [emit("x"), succeed("y")] } })
   }
 })
+/** How a request ended, as its caller reads it. */
+const how = (response: Exit.Exit<unknown, unknown>): string => Exit.isSuccess(response) ? "ok"
+  : response.cause.reasons.some((r) => r._tag === "Die" && r.defect instanceof ShemProvider.Unavailable) ? "unavailable"
+  : Exit.hasInterrupts(response) ? "interrupted" : "failed"
 const A = Actor.define("adv114a", { methods: { go: { argument: Schema.String, result: Schema.String } } })
 const a = Actor.implement(A)({
   methods: {
@@ -88,7 +93,7 @@ const a = Actor.implement(A)({
       calls: { c: Call.one(Q.methods.m), d: Call.one(Q.methods.s) },
       on: {
         start: ({ argument: state, request }) => [state === "m" ? request.c(undefined, Actor.idFor(Q)()) : request.d(undefined, Actor.idFor(Q)())],
-        response: { c: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")], d: ({ response, succeed }) => [succeed(Exit.isSuccess(response) ? "ok" : Exit.hasInterrupts(response) ? "interrupted" : "failed")] }
+        response: { c: ({ response, succeed }) => [succeed(how(response))], d: ({ response, succeed }) => [succeed(how(response))] }
       }
     })
   }
@@ -98,13 +103,13 @@ const adv2 = (durable: boolean) => Effect.gen(function* () {
   const env = ShemProvider.host(a, q2).pipe(Layer.provideMerge(base), Layer.provide(quiet))
   for (const which of ["m", "s"]) {
     const r = yield* Effect.timeout(Effect.provide(Actor.client(A)().go(which), env), "5 seconds")
-    assert.equal(r, "interrupted", `the request to ${which}`)
+    assert.equal(r, "unavailable", `the request to ${which}`)
   }
 })
 
 await Effect.runPromise(Effect.gen(function* () {
   yield* check("ADV114-1 on the memory provider, a running stream between actors keeps no element its caller has had", adv1)
   for (const durable of [false, true])
-    yield* check(`ADV114-2 a request whose callee's name is hosted as another definition, whose answers do not decode, ends interrupted (${durable ? "SQLite-like store" : "memory"})`, adv2(durable))
+    yield* check(`ADV114-2 a request whose callee's name is hosted as another definition, whose answers do not decode, ends Unavailable (${durable ? "SQLite-like store" : "memory"})`, adv2(durable))
 }))
 if (failed) process.exit(1)

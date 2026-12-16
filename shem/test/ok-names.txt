@@ -109,7 +109,7 @@
 2	ADV113-2 an element an actor sends its request after a refused turn, once the callee held the earlier ones, reaches the callee
 2	ADV113-2 an element an actor sends its request after a restart, once the callee held the earlier ones, reaches the callee
 1	ADV114-1 on the memory provider, a running stream between actors keeps no element its caller has had
-2	ADV114-2 a request whose callee's name is hosted as another definition, whose answers do not decode, ends interrupted
+2	ADV114-2 a request whose callee's name is hosted as another definition, whose answers do not decode, ends Unavailable
 2	ADV115-1 a request re-sent after a restart, whose turn at its callee the store refused, still ends with the callee's outcome
 1	ADV118-1 TestRuntime refuses a message client, a creation and an invoke of another definition of a registered name
 1	ADV118-1 control
@@ -500,8 +500,15 @@
 1	CT8 context files and skills join the system prompt; maxSteps is the SDK's maxTurns
 1	CT9 without Shem tools a run is as before; the options are checked as the loop checks them
 1	ClaudeAgent.layer and Model.withBudget refuse options that are no object, saying so
+1	D1 compatible
 1	D1 memory store
 1	D2 SQLite store
+1	D2 renamed by a transform
+1	D2b a field removed with a transform
+1	D3 a field removed without a transform
+1	D4 a field's type changed
+1	D5 a method removed
+1	D6 pending requests whose argument the new Schemas do not read end Unavailable, to an actor and to a function
 1	DROP306 an element that arrives after its stream's end is dropped
 1	F1 human approval inside a harness
 1	F1 interface
@@ -530,12 +537,22 @@
 1	G5 an actor id saved as JSON and given back to fromId
 1	G6 a function that emits, and one that receives until it has heard enough
 1	G7 the docs' park() and server-side interception examples run as written
+1	H1 the hero's test
 1	H1-H2 a harness on a workspace
+1	H10 an agent answers with a tool call
+1	H2 the same test on SQLite
+1	H3 an actor's state survives a restart
 1	H3 results
+1	H4 a charge cut off by a crash runs again with the same key; the card is charged once
 1	H4 compaction rewrites the conversation
+1	H5 a cron actor triggers its function on every tick
 1	H5 interrupt interrupts the exchange
+1	H6 one function
 1	H6 the step limit ends a runaway exchange with an error
+1	H7 a missing implementation does not compile
 1	H7 structured output
+1	H8 typed calls
+1	H9 identities
 1	HB-1 memory
 1	HB-10 a function run's element longer than 8,000,000 characters is held alone
 1	HB-11 a function run waits at 8,000,000 characters
@@ -581,6 +598,7 @@
 1	L6 registry
 1	L7 remote definitions are resolved against the provider, or the Layer fails
 1	L8 a remote call crosses as JSON
+1	L9 a store's swap is atomic, all or nothing, exact, and read back, on memory and SQLite
 1	M1 Model.Step over Effect AI
 1	M1 the deck's checkout
 1	M2 a loop harness over Effect AI's LanguageModel, with workspace tools
@@ -740,10 +758,11 @@
 6	claude harness bookkeeping
 2	consistency
 2	counts
-105	coverage
+107	coverage
 2	delivery
 2	delivery across a restart point
 2	delivery, the callee to its caller
+2	deploys
 2	emptyAst(s) iff the type of s is never
 2	emptyAst(s) implies s accepts no value
 2	equal constructor arguments, however their key is spelled, reach one actor through the client, fromId, Http.handler (both segment forms), Http.provider and Cli.run

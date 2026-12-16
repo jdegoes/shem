@@ -1,12 +1,12 @@
 ---
 id: 13
 title: "Deploying new code while work is in flight has no story"
-state: open
+state: in-progress
 kind: feature
-area: [core, docs]
-assignee: agent
+area: [core, docs, website, tests, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem]
+assignee: main-18
 created: 2026-12-10
-updated: 2026-12-11
+updated: 2026-12-15
 decisions: [409]
 resolution: null
 closed_by: null
@@ -52,3 +52,60 @@ The guide and website document it, with tests on each provider.
   to new revisions: `research/shem-deploys-golem-updates.md` (a deploy
   step updating each agent, decision 408's router check as a backstop,
   the state Schema decoded at snapshot load). Not yet implemented.
+- 2026-12-15: Implemented on every provider (the agent, extending
+  decision 409; for John to confirm). Snapshots carry a fingerprint of
+  their Schemas, and one written by other code is decoded strictly. An
+  actor whose snapshot does not decode is not hosted, its snapshot kept:
+  its open invocations' callers and later calls hear `Unavailable`
+  (extension 4: the tagged defect `ShemProvider.remote` already uses, so
+  E is unchanged). A removed method's open invocation ends `Unavailable`
+  when its actor is next hosted, as does a new call of it (404 over
+  HTTP). An argument, element or end that does not decode ends its call
+  `Unavailable` (extension 6). Cluster runners refuse to start beside a
+  live runner of another Shem protocol (`ProtocolMismatch`, extension 9).
+  Golem's deploy gains step 5 (`scripts/update-agents.mjs`), which moves
+  every actor agent to the new revision. Tests on each provider (a deploy
+  with an open call, a compatible and an incompatible Schema change, a
+  removed method, Cluster's rolling runners, and the deploy property, 112
+  cases on memory and SQLite, 56 on Cluster and Cloudflare); the guide's
+  Deploys section and the website's Deploys page. On a throwaway Golem
+  server, `scripts/deploys.mjs` passes (DG1 to DG4, each deploy's step 5
+  moving every actor agent), and so does `deploy-check` with step 5 in
+  every deploy. Open until John confirms the decision.
+- 2026-12-15: Reassigned to the Shem refactor session by John
+  (2026-12-15), via docs-0e.
+- 2026-12-15: After docs-0e's review: `npm run deploy --
+  --skip-agent-updates` (or `SHEM_GOLEM_SKIP_AGENT_UPDATES=1`) skips
+  Golem's agent-update step, so it can be turned off; tests of how Golem
+  moves agents (an interrupted actor's queued update before its next
+  message and before its scheduled call, a running function call left on
+  its code, a kept `triggerAt` call, the permission card, 40 actors moved,
+  the skip flag: DG5 to DG11 in `scripts/deploys.mjs`). Open question: old
+  Golem helper agents (wakers) of another Shem version are not refused, as
+  Cluster's protocol guard refuses old runners.
+- 2026-12-15: Answered: Golem's helper wires carry `PROTOCOL`, and an
+  actor refuses one of another protocol, acting on nothing of it, and
+  says so; its own timers are armed again (DG12, failing on a mutant).
+  The delivery property's hang is explained and fixed: a dead runner's
+  late write re-froze the shared gate, so `die` is idempotent, and a
+  watchdog fails a run that stops progressing.
+- 2026-12-15: After an independent judge's review, four fixes:
+  `Unavailable`'s reason is a closed tagged union, with a separate
+  `ran` flag (the same reason comes for a call that did not run and for
+  an invocation that did), and the retry law is in the guide and on the
+  website. Every provider gives the same pair, and the deploy tests
+  check both. Cluster's protocol guard is one record of per-runner marks
+  changed only by the store's atomic compare and set (`Store.swap`, new,
+  on the memory and SQLite stores), with liveness judged by each
+  reader's own clock. A runner that stops removes only its own mark, a
+  store without `swap` is refused, and a runner taken as gone beside
+  another protocol stops (C9 to C12, each failing on a mutant). Golem's
+  actors refuse, not drop, another protocol's helper wires. Golem's
+  router no longer serves an agent behind it when the current
+  deployment cannot be read: it reads again, then refuses with
+  `Unavailable` `NotMoved`, not run (DG13). The judge's alternative, a
+  deploy-recorded revision, cannot stand in for that read, because Golem
+  switches the current deployment itself (Shem's own switch back, and
+  Golem's rollback, which `move-guard.mjs` checks).
+  `deploy-disconnect-prompt` now derives its bound from the lag measured
+  in the same run.

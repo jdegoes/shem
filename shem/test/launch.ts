@@ -6,7 +6,7 @@
 // view of what the provider offers. The expected type errors at the end
 // must fail for the reasons given.
 import assert from "node:assert/strict"
-import { Effect, Layer, Schema, Exit, Option } from "effect"
+import { Context, Effect, Layer, Schema, Exit, Option } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, ShemProvider, Call, Method } from "../src/shem/index.js"
 
@@ -150,12 +150,12 @@ const program = Effect.gen(function* () {
 //     nothing hosted, or an implementation built from a different definition.
 const resolution = Effect.gen(function* () {
   const missing = yield* Effect.flip(Layer.build(ShemProvider.remote({ actors: [Counter] }).pipe(Layer.provide(ShemProvider.memory))).pipe(Effect.scoped))
-  assert.deepEqual([missing._tag, missing.name, missing.reason], ["Unavailable", "counter", "not hosted"])
+  assert.deepEqual([missing._tag, missing.name, missing.reason, missing.ran], ["Unavailable", "counter", { _tag: "NotHosted" }, false])
   const CounterV2 = Actor.define("counter", { make: { start: Schema.String }, methods: { next: { result: Schema.Number } } })
   const drift = yield* Effect.flip(Layer.build(ShemProvider.remote({ actors: [CounterV2] }).pipe(Layer.provide(ShemProvider.host(counter)), Layer.provide(ShemProvider.memory))).pipe(Effect.scoped))
-  assert.deepEqual([drift._tag, drift.reason], ["Unavailable", "the implementation's definition differs"])
+  assert.deepEqual([drift._tag, drift.reason, drift.why], ["Unavailable", { _tag: "DefinitionDiffers" }, "the implementation's definition differs"])
   const noFn = yield* Effect.flip(Layer.build(ShemProvider.remote({ functions: [Price] }).pipe(Layer.provide(ShemProvider.memory))).pipe(Effect.scoped))
-  assert.equal(noFn.reason, "not registered")
+  assert.deepEqual(noFn.reason, { _tag: "NotRegistered" })
   ok("L7 remote definitions are resolved against the provider, or the Layer fails")
 
   // L8. Two definitions that agree on the encoded form: values cross as JSON,
@@ -169,7 +169,40 @@ const resolution = Effect.gen(function* () {
   ok("L8 a remote call crosses as JSON: each side decodes with its own definition")
 })
 
-Effect.runPromise(program.pipe(Effect.provide(env)).pipe(Effect.andThen(resolution))).catch((e) => { console.error(e); process.exit(1) })
+// L9. A store's swap (Store.swap) keeps its laws, on the memory store and on SQLite (two connections to one file):
+//     atomic (of two swaps from one expected, one wins), all or nothing, exact (absence a value of its own), read back.
+const swapLaws = Effect.gen(function* () {
+  const { mkdtempSync, rmSync } = yield* Effect.promise(() => import("node:fs"))
+  const { tmpdir } = yield* Effect.promise(() => import("node:os"))
+  const { join } = yield* Effect.promise(() => import("node:path"))
+  const dir = mkdtempSync(join(tmpdir(), "shem-swap-"))
+  const file = join(dir, "s.db")
+  const storeOf = (l: Layer.Layer<ShemProvider.Store>) => Effect.scoped(Effect.map(Layer.build(l), (ctx) => Context.get(ctx, ShemProvider.Store)))
+  const pairs: ReadonlyArray<readonly [string, ShemProvider.Store["Service"], ShemProvider.Store["Service"]]> = [
+    ["memory", ...((s) => [s, s] as const)(yield* storeOf(ShemProvider.memoryStore))],
+    ["sqlite", yield* storeOf(ShemProvider.sqliteStore(file)), yield* storeOf(ShemProvider.sqliteStore(file))]
+  ]
+  for (const [name, a, b] of pairs) {
+    const swap = (s: typeof a, e: string | undefined, n: string | undefined) => s.swap!("k", e, n)
+    assert.equal(yield* swap(a, "x", "y"), false, `${name}: absent is not "x"`)
+    assert.equal(a.load("k"), undefined, `${name}: a false swap changes nothing`)
+    assert.equal(yield* swap(a, undefined, "v1"), true, `${name}: created when absent`)
+    assert.equal(yield* swap(b, undefined, "v2"), false, `${name}: created only when absent, from either connection`)
+    assert.equal(b.load("k"), "v1", `${name}: read back from the other connection`)
+    // (two swaps from the same expected: one wins)
+    const won = [yield* swap(a, "v1", "a"), yield* swap(b, "v1", "b")]
+    assert.deepEqual(won, [true, false], `${name}: of two swaps from one expected, one answers true`)
+    assert.equal(a.load("k"), "a")
+    assert.equal(yield* swap(b, "v1", undefined), false, `${name}: removed only when it is expected`)
+    assert.equal(yield* swap(b, "a", undefined), true, `${name}: removed`)
+    assert.equal(a.load("k"), undefined, `${name}: absent again`)
+    assert.equal(yield* swap(a, undefined, undefined), true, `${name}: absent compared with absent`)
+  }
+  // (the file's folder goes with the check: a file leaves nothing behind, test/run-file.mjs)
+  rmSync(dir, { recursive: true, force: true })
+  ok("L9 a store's swap is atomic, all or nothing, exact, and read back, on memory and SQLite")
+})
+Effect.runPromise(program.pipe(Effect.provide(env)).pipe(Effect.andThen(resolution), Effect.andThen(swapLaws))).catch((e) => { console.error(e); process.exit(1) })
 
 // ---- Totality, at compile time (type-only; never run).
 export const typeOnly = () => {

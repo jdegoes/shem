@@ -1,6 +1,19 @@
 # The ok names of a sequential run (npm test, npm run properties, properties:delivery, properties:restarts), each with
 # how many times it is said; scripts/parallel.mjs checks a parallel run against them. Made with
 # node scripts/parallel.mjs --names-from <their logs>.
+1	DG1 a field removed without a transform
+1	DG10 an agent updated to a new revision gets that revision's permission card
+1	DG11 every actor agent is moved by the deploy, and the deploy says how many and in how long
+1	DG12 an actor refuses a helper's wake-up of another Shem protocol, and says so; one of its own protocol it takes
+1	DG13 a router that cannot read the current deployment does not serve an agent behind it
+1	DG2 the field removed with a transform
+1	DG3 newest code wins
+1	DG4 a method removed
+1	DG5 a queued update is applied before the agent's next message
+1	DG6 a queued update is applied before the agent's scheduled call
+1	DG7 a function call running at a deploy is left on the code it began with, and the deploy says so
+1	DG8 a deploy with --skip-agent-updates says so and leaves every agent on its revision
+1	DG9 a function call kept for later by triggerAt runs on the code current at its time
 1	Golem
 1	Golem callee to caller across a crash or an interrupt (callee or caller agent)
 1	Golem delivery

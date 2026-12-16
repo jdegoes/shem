@@ -26,8 +26,12 @@
  * - `sleepUntil(at)`: waits until `Date.now()` reaches `at`, never before
  *   (Node's timers may end a wait a millisecond early by the wall clock):
  *   how a provider waits for a timer's or a triggered call's time.
+ * - `SnapshotUndecodable`, `ActorHost.refuse`, `unavailableExit` (ticket 13): an actor whose snapshot the code now
+ *   running cannot read is not hosted; `refuse` answers what comes for it, as every provider must.
  */
-export { ActorHost, mapExit, methodOf } from "./internal/host.js"
+export { ActorHost, SnapshotUndecodable, mapExit, methodOf } from "./internal/host.js"
+export { Unavailable, UnavailableFields, UnavailableReason, isUnavailableExit, reasonText, unavailableExit, unavailableFields, unavailableIn, unavailableOf } from "./internal/unavailable.js"
+export type { UnavailableExit } from "./internal/unavailable.js"
 export { mayBeLeftOut, takesNothingOf } from "./internal/tools.js"
 export type { Address, HostSnapshot, Transport, Wire } from "./internal/host.js"
 export { fnKey, otherFunctions, permissions } from "./internal/launch.js"

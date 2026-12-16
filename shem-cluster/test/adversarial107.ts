@@ -53,7 +53,8 @@ const advC1 = Effect.gen(function* () {
   const dying: ShemProvider.Store["Service"] = {
     ...store,
     save: (id, v) => Effect.suspend(() => { if (process.env.ADV_TRACE) process.stderr.write(`# store ${gate.frozen ? "frozen " : ""}${id.slice(0, 60)}\n`); if (gate.dieAtWrite > 0 && ++gate.writes >= gate.dieAtWrite) gate.frozen = true; return Effect.tap(gate.frozen ? Effect.void : store.save(id, v), () => Effect.sync(() => { if (gate.dieAfterSnapshot && id.startsWith("adv107cwaiter/")) gate.frozen = true })) }),
-    ...(store.remove ? { remove: (id: string) => Effect.suspend(() => gate.frozen ? Effect.void : store.remove!(id)) } : {})
+    ...(store.remove ? { remove: (id: string) => Effect.suspend(() => gate.frozen ? Effect.void : store.remove!(id)) } : {}),
+    ...(store.swap ? { swap: (id: string, e: string | undefined, n: string | undefined) => Effect.suspend(() => gate.frozen ? Effect.succeed(true) : store.swap!(id, e, n)) } : {})
   }
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const build = (scope: Scope.Scope) => Layer.buildWithScope((ShemProvider.host as any)(waiter).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),

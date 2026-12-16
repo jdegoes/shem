@@ -45,11 +45,41 @@ const store: ShemProvider.Store["Service"] = {
   save: (id, snapshot) => Effect.sync(() => { m.set(id, snapshot) }),
   load: (id) => m.get(id),
   ids: () => [...m.keys()],                       // optional
-  remove: (id) => Effect.sync(() => { m.delete(id) })  // optional
+  remove: (id) => Effect.sync(() => { m.delete(id) }), // optional
+  swap: (id, expected, next) => Effect.sync(() => { // optional (Cluster)
+    if (m.get(id) !== expected) return false
+    if (next === undefined) m.delete(id); else m.set(id, next)
+    return true
+  })
 }
 const env = app.pipe(Layer.provideMerge(ShemProvider.persistent),
   Layer.provide(Layer.succeed(ShemProvider.Store, store)))
 ```
+
+`swap(id, expected, next)` is an atomic compare and set. If the entry is
+`expected` (`undefined` meaning absent), it becomes `next` (`undefined`
+removes it), and the answer is `true`. Otherwise nothing changes, and
+the answer is `false`. It must be atomic against every process sharing
+the store. The in-process runtime does not use it. The
+[Effect Cluster](/docs/providers/cluster/) provider keeps its record of
+the runners' protocols with it, and refuses to run on a store without
+it. `memoryStore` and `sqliteStore` have it.
+
+The laws `swap` keeps:
+
+- **Atomic.** The comparison and the change are one step against every
+  process sharing the store, so of two swaps from the same `expected`,
+  at most one answers `true`.
+- **All or nothing.** `true` means the entry is `next`; `false` means
+  nothing changed. A swap that fails is neither, and may be tried again.
+- **Exact.** The whole entry is compared, and absence is a value of its
+  own: `swap(id, undefined, v)` creates only if absent.
+- **Read back.** A later `load` gives what the last successful swap made.
+
+A store without `swap` gives up only coordination between processes.
+Memory, SQLite and `persistent` run on it as before. The Effect Cluster
+provider cannot: it refuses to start, and says why, since without
+`swap` it could not keep runners of two Shem versions apart.
 
 What Shem keeps, whatever the store:
 

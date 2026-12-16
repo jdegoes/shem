@@ -33,6 +33,7 @@ import type { AnyDef } from "./node.js"
 import type { ActorDefinitionBase } from "./actor.js"
 import { derive } from "../Idempotency.js"
 import { Schema } from "effect"
+import { reasonText, unavailableExit, type UnavailableReason } from "./unavailable.js"
 import type { Definition, Signature } from "./function.js"
 
 /** Where a wire goes. */
@@ -97,6 +98,22 @@ export interface HostSnapshot {
   readonly outgoing: Readonly<Record<string, Outgoing>>
   readonly incoming: Readonly<Record<string, Incoming>>
   readonly turn: number
+  /** A fingerprint of the Schemas the code that wrote it reads the tree with (`Engine.print`; none: written before
+   *  Shem kept one). A restore by code with another reads it strictly (ticket 13). */
+  readonly schemas?: string
+}
+
+/**
+ * A snapshot the code now running cannot read (ticket 13): its state, or a remembered argument, does not decode under
+ * the current Schemas. The actor is not hosted and its snapshot is left as it is, so code whose Schemas read it hosts
+ * it again; meanwhile `ActorHost.refuse` answers what comes for it.
+ */
+export class SnapshotUndecodable extends Error {
+  constructor(readonly id: ActorId<string>, readonly detail: string, readonly wrote: string | undefined, readonly reads: string | undefined) {
+    super(`${showId(id)}: its state does not decode under the current Schemas (written by Schemas ${wrote ?? "of an earlier Shem, unrecorded"}, read with ${reads ?? "Schemas that do not hold its nodes"}): ${detail}`)
+  }
+  /** The reason its callers hear (`Unavailable`'s). */
+  get reason(): UnavailableReason { return { _tag: "StateUndecodable", detail: this.detail } }
 }
 
 const INTERRUPT: Exit = { _tag: "Interrupt" }
@@ -135,10 +152,32 @@ export class ActorHost {
     this.engine = engine(impl, id)
     this.self = { kind: "actor", actor: id.actor, key: id.key }
     if (snapshot) {
-      this.state = this.engine.restore(snapshot.node)
+      // (ticket 13) invocations of a method the definition no longer has: their nodes are not read, and they end
+      // `Unavailable` for their callers below; the rest of the actor is restored
+      const methods = impl.definition.methods as Record<string, unknown>
+      const gone = Object.entries(snapshot.incoming).filter(([, i]) => !Object.hasOwn(methods, i.path[0]!))
+      let raw = snapshot.node as NodeState
+      if (gone.length > 0) {
+        const children: Record<string, Readonly<Record<string, NodeState>>> = { ...raw.children }
+        for (const m of new Set(gone.map(([, i]) => i.path[0]!))) delete children[m]
+        raw = { ...raw, children }
+      }
+      // read strictly unless this code's Schemas wrote it: a key the current Schemas do not declare is an error, not
+      // dropped (old code reading a newer state would lose it when it writes the state again)
+      let reads: string | undefined
+      try { reads = this.engine.print(raw) } catch { reads = undefined }
+      try { this.state = this.engine.restore(raw, snapshot.schemas === undefined || snapshot.schemas !== reads) }
+      catch (e) { throw new SnapshotUndecodable(id, e instanceof Error ? e.message : String(e), snapshot.schemas, reads) }
       this.outgoing = { ...snapshot.outgoing }
       this.incoming = { ...snapshot.incoming }
       this.turn = snapshot.turn
+      for (const [handle, i] of gone) {
+        delete this.incoming[handle]
+        const at = i.path
+        for (const [h, o] of Object.entries(this.outgoing)) if (under(o.path, at)) { delete this.outgoing[h]; this.release(h, o) }
+        transport.defect(`${showId(id)}: an invocation of ${at[0]}, a method its definition no longer has, ends Unavailable`)
+        if (i.caller.kind !== "void") transport.send(i.caller, { t: "end", handle, exit: unavailableExit("actor", id.actor, { _tag: "NoSuchMethod", method: String(at[0]) }, true), toCaller: true })
+      }
     } else {
       // not started yet: `begin` opens its linked children and runs its Start
       this.state = freshNode(impl, argument)
@@ -171,12 +210,37 @@ export class ActorHost {
   }
   /** Decode what arrived, or report a defect and answer `BAD`. */
   private decoded<A>(f: () => A, what: string): A | typeof BAD {
-    try { return f() } catch (e) { this.transport.defect(`${showId(this.id)}: ${what} does not decode: ${String(e)}`); return BAD }
+    try { return f() } catch (e) { this.bad = String(e); this.transport.defect(`${showId(this.id)}: ${what} does not decode: ${String(e)}`); return BAD }
+  }
+  /** Why the last value `decoded` refused did not decode. */
+  private bad = ""
+  /** An answer of request `handle` this code cannot read (ticket 13): the request ends `Unavailable`, once, and its
+   *  callee is let go, as a request this actor no longer waits on. */
+  private unreadable(handle: string, o: Outgoing, reason: UnavailableReason): void {
+    delete this.outgoing[handle]
+    this.release(handle, o)
+    return this.process({ _tag: "Closed", path: o.path, exit: unavailableExit(calleeKind(o), calleeName(o), reason, true) })
   }
   private method(i: Incoming): Definition<Signature> { return methodOf(this.impl.definition, i.path[0]!) }
 
   snapshot(): HostSnapshot {
-    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn }
+    return { node: this.engine.snapshot(this.state), outgoing: this.outgoing, incoming: this.incoming, turn: this.turn, schemas: this.engine.print(this.state) }
+  }
+  /**
+   * What comes for an actor that cannot be hosted (ticket 13: its snapshot does not decode, `SnapshotUndecodable`), as
+   * every provider answers it: each caller with an invocation open in the snapshot (its routes need no Schema; `ran`)
+   * and the caller of an `invoke` (not run) hear `Unavailable`; anything else (an element, an end of a request it made, a trigger, a
+   * timer) is dropped. Each is reported as a defect. The snapshot is left as it is.
+   */
+  static refuse(id: ActorId<string>, transport: Transport, snapshot: HostSnapshot | undefined, wire: Wire | undefined, reason: UnavailableReason): void {
+    const exit = unavailableExit("actor", id.actor, reason, true)
+    transport.defect(`${showId(id)}: not hosted: ${reasonText(reason)}`)
+    const open = snapshot?.incoming ?? {}
+    for (const [handle, i] of Object.entries(open)) if (i.caller.kind !== "void") transport.send(i.caller, { t: "end", handle, exit, toCaller: true })
+    if (wire === undefined) return
+    if (wire.t === "invoke") {
+      if (!Object.hasOwn(open, wire.handle) && wire.replyTo.kind !== "void") transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: { ...exit, ran: false }, toCaller: true })
+    } else transport.defect(`${showId(id)}: ${wire.t === "init" ? "its creation" : `a wire (${wire.t})`} dropped: it is not hosted`)
   }
   /** The engine tree (for tests and tools). */
   tree(): NodeState { return this.state }
@@ -241,11 +305,16 @@ export class ActorHost {
         // waiter of another component, say: written here as this method's Schema writes undefined, decision 258)
         const argument = Object.hasOwn(wire, "argument") || !Object.hasOwn(this.impl.definition.methods, wire.method) ? wire.argument
           : (() => { try { return toJson(methodOf(this.impl.definition, wire.method).schemas.argument, undefined) } catch { return undefined } })()
-        try { message = this.engine.messages.decode({ _tag: wire.method, argument }) as AnyMessage }
-        catch (e) {
-          this.transport.defect(`${showId(this.id)}: ${wire.method} received an argument that does not decode: ${String(e)}`)
-          return this.transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: { _tag: "Interrupt" }, toCaller: true })
+        // (ticket 13: a method the definition no longer has, or an argument its Schema does not read, one sent by other
+        // code or kept across a deploy, ends the invocation `Unavailable`)
+        // (refused before any of its handler runs: it did not run)
+        const refused = (reason: UnavailableReason) => {
+          this.transport.defect(`${showId(this.id)}: an invocation of ${wire.method} ends Unavailable: ${reasonText(reason)}`)
+          if (wire.replyTo.kind !== "void") this.transport.send(wire.replyTo, { t: "end", handle: wire.handle, exit: unavailableExit("actor", this.id.actor, reason, false), toCaller: true })
         }
+        if (!Object.hasOwn(this.impl.definition.methods, wire.method)) return refused({ _tag: "NoSuchMethod", method: wire.method })
+        try { message = this.engine.messages.decode({ _tag: wire.method, argument }) as AnyMessage }
+        catch (e) { return refused({ _tag: "ArgumentUndecodable", method: wire.method, detail: String(e) }) }
         if (this.incoming[wire.handle]) return   // a resent invocation this actor already serves
         this.incoming[wire.handle] = { path: [wire.method, wire.handle], caller: wire.replyTo }
         return this.process({ _tag: "Invoked", message, handle: { id: wire.handle }, idempotencyKey: wire.key }, wire.key)
@@ -258,12 +327,21 @@ export class ActorHost {
           if (admitted === "drop") return
           if (admitted === "lost") return this.lost(wire.handle, o)
           const value = this.decoded(() => decodeWith(this.target(o).schemas.emits, wire.value), `an element of ${o.request.name}`)
-          return value === BAD ? undefined : this.process({ _tag: "Element", path: o.path, value: value })
+          // (ticket 13: an answer this code cannot read ends the request `Unavailable`, and its callee is let go)
+          if (value === BAD) return this.unreadable(wire.handle, o, { _tag: "ElementUndecodable", from: "callee", method: o.request.name, detail: this.bad })
+          return this.process({ _tag: "Element", path: o.path, value: value })
         }
         const i = this.incoming[wire.handle]
         if (!i) return
         const value = this.decoded(() => decodeWith(this.method(i).schemas.receives, wire.value), `an element sent to ${i.path[0]}`)
-        return value === BAD ? undefined : this.process({ _tag: "Element", path: i.path, value })
+        if (value === BAD) {
+          // (ticket 13: an element this code cannot read ends the invocation `Unavailable` for its caller, and here as
+          // its caller's going away ends it)
+          delete this.incoming[wire.handle]
+          if (i.caller.kind !== "void") this.transport.send(i.caller, { t: "end", handle: wire.handle, exit: unavailableExit("actor", this.id.actor, { _tag: "ElementUndecodable", from: "caller", method: String(i.path[0]), detail: this.bad }, true), toCaller: true })
+          return this.process({ _tag: "Closed", path: i.path })
+        }
+        return this.process({ _tag: "Element", path: i.path, value })
       }
       case "end": {
         if (wire.toCaller) {
@@ -273,9 +351,9 @@ export class ActorHost {
           if (admitted === "drop") return
           if (admitted === "lost") return this.lost(wire.handle, o)
           delete this.outgoing[wire.handle]
-          // an end that does not decode (another revision's definition, say) ends the request as interrupted
+          // an end that does not decode (another revision's definition, say) ends the request `Unavailable` (ticket 13)
           const exit = this.decoded(() => mapExit(wire.exit ?? INTERRUPT, this.target(o).schemas, decodeWith), `the end of ${o.request.name}`)
-          return this.process({ _tag: "Closed", path: o.path, exit: exit === BAD ? INTERRUPT : exit as Exit })
+          return this.process({ _tag: "Closed", path: o.path, exit: exit === BAD ? unavailableExit(calleeKind(o), calleeName(o), { _tag: "EndUndecodable", method: o.request.name, detail: this.bad }, true) : exit as Exit })
         }
         const i = this.incoming[wire.handle]
         if (!i) return
@@ -545,6 +623,10 @@ import { fromJson, toJson } from "./json.js"
 /** An exit's value or error through the given Schemas. */
 export const mapExit = (exit: Exit, sc: { readonly result: Schema.Top; readonly error: Schema.Top }, f: (s: Schema.Top, v: unknown) => unknown): Exit =>
   exit._tag === "Success" ? { _tag: "Success", value: f(sc.result, exit.value) } : exit._tag === "Failure" ? { _tag: "Failure", error: f(sc.error, exit.error) } : exit
+
+/** Whose answer a request hears: an actor type's or a function's (as `Unavailable` names it). */
+const calleeKind = (o: Outgoing): "actor" | "function" => o.callee.kind === "function" ? "function" : "actor"
+const calleeName = (o: Outgoing): string => o.callee.kind === "function" ? o.callee.name : o.callee.kind === "actor" ? o.callee.actor : o.request.name
 
 /** The address a request goes to. */
 /** A core request (a timer, a creation): the provider completes it, nothing is sent. */

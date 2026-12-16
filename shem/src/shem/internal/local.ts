@@ -16,7 +16,8 @@ import type { AnyMessage, InvocationPort, MessageClient, MessageOf } from "./for
 import { channelCall, effectCall } from "./forms.js"
 import type { AnyDef } from "./node.js"
 import type { Address, HostSnapshot, Transport, Wire } from "./host.js"
-import { ActorHost, mapExit, methodOf } from "./host.js"
+import { ActorHost, mapExit, methodOf, SnapshotUndecodable } from "./host.js"
+import { unavailableExit, type UnavailableReason } from "./unavailable.js"
 import { Schema } from "effect"
 import { fresh } from "../Idempotency.js"
 import { hasRoom, sizeOf } from "./bounds.js"
@@ -36,6 +37,13 @@ export interface SystemStore {
   readonly loadClients?: () => string | undefined
   /** Remove an entry (a fired timer, an applied triggered request); a store without it has the entry saved empty. */
   readonly remove?: (id: string) => Effect.Effect<void, unknown>
+  /**
+   * Compare and set, atomically: if the entry is `expected` (`undefined`: absent), make it `next` (`undefined`: remove
+   * it) and answer true; otherwise change nothing and answer false. Atomic against every writer of the store, in any
+   * process that shares it. The in-process system does not use it; a provider that coordinates its processes through
+   * the store needs it (Shem's Cluster provider, for its protocol record, `shem-cluster`).
+   */
+  readonly swap?: (id: string, expected: string | undefined, next: string | undefined) => Effect.Effect<boolean, unknown>
 }
 interface ClientRecord {
   readonly actor: string
@@ -543,7 +551,17 @@ export class LocalSystem {
     // the key as deliveries spell it (respelled through the definition), whoever asks
     const id = { actor: given.actor, key: respelled(this.impls.get(given.actor)?.definition, given.key) } as ActorId<string>
     // an actor whose constructor (init) or restore throws is a defect: it does not exist, and callers hear interruption
-    const failed = (e: unknown) => { this.defect(`starting ${keyOf(id)}: ${e instanceof Error ? e.message : String(e)}`); then(undefined) }
+    // (one whose snapshot the code now running cannot read, ticket 13: not hosted, its snapshot left as it is; each
+    // caller of an invocation open in it hears `Unavailable`, and so does the caller of what is delivered, `unhosted`)
+    const failed = (e: unknown) => {
+      this.defect(`starting ${keyOf(id)}: ${e instanceof Error ? e.message : String(e)}`)
+      if (e instanceof SnapshotUndecodable) {
+        const saved = this.store?.load(keyOf(id))
+        ActorHost.refuse(id, this.transport, saved === undefined ? undefined : JSON.parse(saved) as HostSnapshot, undefined, e.reason)
+        this.unhosted = e.reason
+      }
+      then(undefined)
+    }
     // (what `then` throws is its own: not taken for a failed start)
     let answered = false
     try { this.hostOrThrow(id, (h) => { answered = true; then(h) }, (e) => { answered = true; failed(e) }) }
@@ -620,6 +638,8 @@ export class LocalSystem {
   private current: string | undefined
   /** Whether the last start was refused by the store (its delivery is refused, not taken for a missing actor). */
   private refused = false
+  /** Why the last actor asked for could not be hosted, when its snapshot does not decode (ticket 13). */
+  private unhosted: UnavailableReason | undefined
   private hold(k: string) {
     const held = { writes: [] as Array<() => Effect.Effect<void, unknown>>, sends: [] as Array<() => void>, undo: [] as Array<string>, undoFns: [] as Array<() => void>, timers: [] as Array<Timer> }
     this.holding = held
@@ -905,6 +925,7 @@ export class LocalSystem {
       this.blocked.set(k, [[to, wire, kept]]); this.retryBlocked(k); return true
     }
     this.refused = false
+    this.unhosted = undefined
     this.host(id, (h) => {
       // (whatever goes wrong applying it is a defect, and it is done with, as `run` does with a throw)
       try {
@@ -918,6 +939,11 @@ export class LocalSystem {
             ;(t as { unref?: () => void }).unref?.()
           }
           p.push([to, wire, kept]); this.parked.set(id.actor, p); return then(true)
+        }
+        if (!h && this.unhosted !== undefined) {
+          if (wire.t === "invoke" && wire.replyTo.kind !== "void") this.queue.push([wire.replyTo, { t: "end", handle: wire.handle, exit: unavailableExit("actor", id.actor, this.unhosted, false), toCaller: true }])
+          else this.defect(`${keyOf(id)}: a wire (${wire.t}) dropped: it is not hosted`)
+          return then(false)
         }
         if (!h) {
           this.defect(`no actor ${keyOf(id)}`)

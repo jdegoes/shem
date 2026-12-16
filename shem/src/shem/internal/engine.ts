@@ -13,8 +13,9 @@
  *     once: `Done` (or `Ended`) if unlinked; if linked, the parent ends too.
  *   - A request whose parent vanished is interrupted (the orphan rule).
  */
-import { fromJson, toJson } from "./json.js"
+import { fromJson, fromJsonStrict, hash, schemaPrint, toJson } from "./json.js"
 import { Schema } from "effect"
+import { unavailableFields } from "./unavailable.js"
 import type { ActorId } from "./actor.js"
 import type { Exit } from "./function.js"
 import { voidMember } from "./function.js"
@@ -118,7 +119,8 @@ const updateAt = (n: NodeState, path: Path, f: (x: NodeState | undefined) => Nod
 }
 const INTERRUPT: Exit = { _tag: "Interrupt" }
 const outcomeOf = (exit: Exit) =>
-  exit._tag === "Success" ? { ok: true, result: exit.value } : exit._tag === "Failure" ? { ok: false, error: exit.error } : { ok: false, interrupted: true }
+  exit._tag === "Success" ? { ok: true, result: exit.value } : exit._tag === "Failure" ? { ok: false, error: exit.error }
+    : exit._tag === "Unavailable" ? { ok: false, interrupted: true, unavailable: unavailableFields(exit) } : { ok: false, interrupted: true }
 
 export interface Engine {
   readonly decide: (s: NodeState, i: ActorIn) => ReadonlyArray<Op> | undefined
@@ -131,7 +133,11 @@ export interface Engine {
   readonly decode: (x: unknown) => Op
   /** The whole state tree, encoded; and back. */
   readonly snapshot: (s: NodeState) => unknown
-  readonly restore: (x: unknown) => NodeState
+  /** `strict`: no key a node's Schema does not declare (a snapshot another revision of the code wrote, ticket 13). */
+  readonly restore: (x: unknown, strict?: boolean) => NodeState
+  /** A fingerprint of the Schemas the tree's nodes are written with (each node's state, and its remembered argument),
+   *  as the code now running has them: kept with a snapshot, so a restore knows whether this code wrote it. */
+  readonly print: (x: NodeState) => string
   /** The definition a request node at `path` targets (its Schemas, for the wire). */
   readonly targetAt: (path: Path) => import("./function.js").Definition<import("./function.js").Signature> | undefined
   readonly isModes: (path: Path, slot: string) => boolean
@@ -572,6 +578,7 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
     encode: (v: unknown) => toJson(s, v),
     decode: (v: unknown) => fromJson(s, v)
   })
+  const strictCodec = (s: Schema.Top) => ({ encode: (v: unknown) => toJson(s, v), decode: (v: unknown) => fromJsonStrict(s, v) })
   const exitSchemas = (op: Op & { k: "return" }) => op.method ? root.turns[op.method]!.schemas : defAt(op.path).schemas
   const mapExit = (exit: Exit, f: (s: Schema.Top) => (v: unknown) => unknown, sc: { result: Schema.Top; error: Schema.Top }): Exit =>
     exit._tag === "Success" ? { _tag: "Success", value: f(sc.result)(exit.value) } : exit._tag === "Failure" ? { _tag: "Failure", error: f(sc.error)(exit.error) } : exit
@@ -595,22 +602,37 @@ export const engine = (root: AnyDef, self?: ActorId<string>): Engine => {
 
   /** The whole tree, every node's state encoded through its Schema: an O(1)
    *  restore point (Golem snapshots, durable stores). */
-  const stateCodec = (path: Path) => { const sc = defAt(path).schemas?.state; return sc ? codec(sc) : { encode: (x: unknown) => x, decode: (x: unknown) => x } }
-  const argumentCoded = (d: AnyDef, n: NodeState, way: "encode" | "decode"): NodeState =>
-    d.remembers !== undefined && "argument" in n ? { ...n, argument: codec(d.remembers)[way](n.argument) } : n
-  const mapTree = (n: NodeState, path: Path, f: (path: Path) => (v: unknown) => unknown, way: "encode" | "decode"): NodeState => ({
-    ...argumentCoded(defAt(path), n, way),
+  const stateCodec = (path: Path, strict = false) => { const sc = defAt(path).schemas?.state; return sc ? (strict ? strictCodec : codec)(sc) : { encode: (x: unknown) => x, decode: (x: unknown) => x } }
+  const argumentCoded = (d: AnyDef, n: NodeState, way: "encode" | "decode", strict = false): NodeState =>
+    d.remembers !== undefined && "argument" in n ? { ...n, argument: (strict ? strictCodec : codec)(d.remembers)[way](n.argument) } : n
+  const mapTree = (n: NodeState, path: Path, f: (path: Path) => (v: unknown) => unknown, way: "encode" | "decode", strict = false): NodeState => ({
+    ...argumentCoded(defAt(path), n, way, strict),
     state: f(path)(n.state),
     children: Object.fromEntries(Object.entries(n.children).map(([slot, nodes]) =>
-      [slot, Object.fromEntries(Object.entries(nodes).map(([key, c]) => [key, mapTree(c, [...path, slot, key], f, way)]))]))
+      [slot, Object.fromEntries(Object.entries(nodes).map(([key, c]) => [key, mapTree(c, [...path, slot, key], f, way, strict)]))]))
   })
   const snapshot = (n: NodeState): unknown => mapTree(n, [], (p) => stateCodec(p).encode, "encode")
-  const restore = (x: unknown): NodeState => mapTree(x as NodeState, [], (p) => stateCodec(p).decode, "decode")
+  const restore = (x: unknown, strict = false): NodeState => mapTree(x as NodeState, [], (p) => stateCodec(p, strict).decode, "decode", strict)
+  // (each kind of node the tree holds, by its place with instance keys left out (a mode's case kept), with its Schemas'
+  // prints; sorted, so the order nodes were made in does not matter)
+  const print = (x: NodeState): string => {
+    const kinds = new Set<string>()
+    const walk = (n: NodeState, path: Path, place: string): void => {
+      const d = defAt(path)
+      kinds.add(`${place}=${d.schemas?.state ? schemaPrint(d.schemas.state) : "-"}/${d.remembers !== undefined ? schemaPrint(d.remembers) : "-"}`)
+      for (const [slot, nodes] of Object.entries(n.children)) {
+        const sl = (d.children as Slots)[slot]
+        for (const key of Object.keys(nodes)) walk(nodes[key]!, [...path, slot, key], `${place}/${slot}${sl?.kind === "modes" ? `:${key}` : ""}`)
+      }
+    }
+    walk(x, [], "")
+    return hash([...kinds].sort().join("\n"))
+  }
 
   const definition = (root as { readonly definition?: Parameters<typeof messageSchema>[0] }).definition
   const messages: Codec = definition ? schemaCodec(messageSchema(definition)) : { encode: (x) => x, decode: (x) => x }
   const targetAt = (path: Path) => { try { return defAt(path).target } catch { return undefined } }
   /** Whether a node's slot holds modes (a request mode's place is held by a placeholder until it opens). */
   const isModes = (path: Path, slot: string): boolean => { try { return (defAt(path).children as Slots)[slot]?.kind === "modes" } catch { return false } }
-  return { decide, messages, evolve, outputs, encode, decode, snapshot, restore, targetAt, isModes }
+  return { decide, messages, evolve, outputs, encode, decode, snapshot, restore, print, targetAt, isModes }
 }

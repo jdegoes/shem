@@ -217,6 +217,69 @@ the resource in `golem.yaml` (`resourceDefaults`; this app declares
 npm run deploy -- -L   # deploy, loading the new code before traffic reaches it
 ```
 
+A deploy also moves the component's Shem agents to the new revision
+(ticket 13, decision 409; the guide's Deploys), as its step 5
+(`scripts/update-agents.mjs`): Golem keeps each agent on the revision it
+was made with until it is updated, so without it an actor would run its
+old code for ever. It lists each component's agents through Golem's REST
+API (`POST /v1/components/{id}/workers/find`, paged; never `golem agent
+list`), and for each Shem actor agent below the new revision asks for a
+manual update (`.../workers/{name}/update`, `mode: "manual"`,
+`disableWakeup`), which Golem applies from Shem's snapshot when the agent
+next wakes, and for each idle or suspended function worker an automatic
+one. A function worker that is running is left: its call finishes on the
+code it began with (a platform limit). It waits up to 60 s for the agents
+that are awake, names every agent whose update Golem refused or recorded
+as failed, with the reason, and every one not yet moved, and the deploy
+fails if one was refused or failed.
+
+To skip the step, deploy with `npm run deploy -- -L --skip-agent-updates`
+(or `SHEM_GOLEM_SKIP_AGENT_UPDATES=1`; `SHEM_GOLEM_KEEP_AGENTS=1`, its
+earlier name, still works). The deploy then says "agent updates skipped",
+and every Shem agent stays on its revision until something moves it: the
+router moves an actor's agent it addresses, so callers through the router
+still reach the new code; an actor reached only by other actors, timers
+or receipts keeps running its old code. `test.sh`'s old part deploys so,
+so that the router's move of an old agent is still checked, and
+`scripts/deploys.mjs` checks that the flag skips the step (DG8).
+
+Shem's own helpers (an actor's wakers, and a caller's word that room has
+come for what an actor holds) carry the version of Shem's Golem protocol
+that sent them (`PROTOCOL` in `src/shem-golem.ts`). An actor refuses a
+helper's wire of another protocol, as the Cluster provider refuses a
+runner of another protocol: nothing of it is acted on, and the actor
+logs the refusal at error level, naming both protocols and the fix (move
+every agent to the current revision, which step 5 does). The actor
+itself is not failed for it, since a failed invocation would fail its
+agent, which did nothing wrong. Its own timers are armed again from its
+own state, by helpers of its own protocol, so no work is lost (DG12).
+
+The router never sends a request to an actor's agent left on a revision
+earlier than both its component's current deployment's and the
+router's own. When the router cannot read the current deployment through
+Golem's REST API, it serves only an agent at or past its own revision. It
+tries the read again, half a second apart, while 5 s of the request's
+40 s are left, and then refuses the request: 503, carrying `Unavailable`
+with the reason `NotMoved`, and the call did not run (`ran: false`),
+which `Http.provider` reads back. A deploy's own record of its revision
+cannot stand in for that read. Shem's deploy, and Golem's rollback, switch
+the current deployment through Golem's REST API (step 1 above), so
+anything Shem writes would lag or lead the switch. The current deployment
+is Golem's alone, and no host call reads it (`move-guard.mjs` checks both
+switches; DG13 checks the refusal through `scripts/rest-proxy.mjs`, a
+proxy that fails the read).
+
+On the new revision an actor whose snapshot does not decode is not
+hosted, its snapshot left as it was: the callers of its open invocations,
+and every later call, hear `Unavailable` naming it and why. The router
+answers a method the definition no longer has with 404 and
+`unavailable` (read back by `Http.provider` as `Unavailable`), and an end
+or element that does not decode ends its call `Unavailable`.
+`scripts/deploys.mjs` (test.sh's `deploys` part, S12 in a parallel run)
+builds and deploys four versions of ticket 13's actors
+(`src/deploys-app.ts`, the version in `src/deploys-version.ts`) in turn
+with work in flight, and then v1 again.
+
 Deploy with `scripts/deploy.mjs`, not with `golem deploy` alone: no
 caller's request waits for the new code's load (a request can still
 wait while Golem holds agent creation during the deploy, see below).
@@ -1406,14 +1469,15 @@ builds fails the run.
 | S7 | the checks that can share a server | `shared` |
 | S8 to S10 | `properties`, `:delivery`, `:restarts` | (`scripts/swept.sh`) |
 | S11 | `handover-prompt`, then `move-guard` | `guard` |
+| S12 | `deploys` (ticket 13: four versions deployed in turn) | `deploys` |
 
 `test.sh` runs only the parts `SHEM_GOLEM_PARTS` names, in its own
 order, and each part ends with its own sweep of the agents it made.
 Servers start under a CPU budget of 28 (`--budget=<cores>` gives
 another), or of the cores the machine's other processes leave, if fewer,
-and one server always runs: S2, S11, S1, S3, S7, S9, S10, S8 and S4
+and one server always runs: S2, S11, S12, S1, S3, S7, S9, S10, S8 and S4
 first, then S6 and S5. A server weighs 5 while it starts and deploys,
-and 2 to 4 after (S1, S2 and S11, which deploy throughout, always 5):
+and 2 to 4 after (S1, S2, S11 and S12, which deploy throughout, always 5):
 alone, a server's start, deploy and stop took 81.9 s of CPU over 17.6 s,
 4.7 cores (2026-12-15). The three builds weigh 8 (one
 `golem build --force-build` took 51.1 s of CPU over 20.8 s, 2.5 cores).
@@ -2129,6 +2193,20 @@ end wire at most 2,333 ms after its caller went
 call that came just after a sweep was missed by the watcher until the
 next one: 1,642 ms (`deploy-check-1797186833680`). So the watch now
 sweeps every 500 ms.
+
+Its bound is derived from the run itself, not fixed for a quiet
+machine: each end wire is allowed 1 s plus twice the lag measured
+beside it, which is the most that the `existing` invocations
+overlapping its wait took over their median in the same run. From
+Golem's interrupt to the end wire are two Golem round trips, one after
+the other: the watcher's read of the router's status, then its end wire
+to the pool inbox. Each is slowed at least as much as one `existing`
+invocation. A stall in Shem's own code, while the machine otherwise
+answers, leaves those invocations at their median, so the bound stays
+1 s and the check still fails. With Spotlight indexing (load 60,
+`deploy-check-1797362384855`), `existing` invocations took up to 837 ms
+over their 63 ms median, and the fixed bound failed one end wire at
+1,126 ms.
 
 With this code, in the deploy checks of 2026-12-13 that passed, the end
 wires came 13 ms to 960 ms after Golem's interrupt, with Golem's proven

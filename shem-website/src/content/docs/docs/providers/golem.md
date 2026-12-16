@@ -438,6 +438,34 @@ says which.
   the new revision in the seconds after it, moved actors to the new
   code, and requests to them waited 10 s to 22 s (in four of seven
   checked deploys).
+- `npm run deploy` then moves the component's Shem agents to its new
+  revision, so the new code runs them ([Deploys](/docs/guides/deploys/)):
+  Golem keeps an agent on the revision it was made with until it is
+  updated, one agent at a time. It lists the agents through Golem's REST
+  API and asks for a manual update (from Shem's snapshot) of each actor's
+  agent below the new revision, applied when the agent next wakes, and an
+  automatic one of each idle function worker. It names every agent whose
+  update Golem refused or failed, with the reason, and fails if there is
+  one. A function call already running finishes on the code it began
+  with. To skip the step, deploy with
+  `npm run deploy -- -L --skip-agent-updates` (or
+  `SHEM_GOLEM_SKIP_AGENT_UPDATES=1`): the agents stay where they are,
+  and the deploy says so. The router still moves an actor's agent it
+  addresses, but an actor reached only by other actors, timers or
+  receipts keeps its old code.
+- The router never sends a request to an agent left on a revision
+  earlier than both its component's current deployment's and its own.
+  When it cannot read the current deployment, it serves only an agent at
+  or past its own revision. It tries the read again while the request's
+  time allows, and then refuses: 503 with `Unavailable` (reason
+  `NotMoved`, not run), which `Http.provider` callers hear as
+  `Unavailable`.
+- Shem's helpers (an actor's wakers, a caller's word that room has come)
+  carry the version of Shem's Golem protocol. An actor refuses a
+  helper's wire of another protocol, as Cluster refuses a runner of
+  another protocol: it acts on nothing of it and logs why, naming both
+  versions. Its own timers are armed again from its state, so no work is
+  lost.
 - Golem itself holds the creation of agents while its server compiles
   an uploaded revision or loads one, once its executor's component cache
   is full (32 entries by default; each deploy of a two-component app

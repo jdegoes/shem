@@ -139,5 +139,6 @@ resumes their pending work, as with any store.
 ## See also
 
 - [Running a program](/docs/guides/running/)
+- [Deploys](/docs/guides/deploys/): new code over the same store, with work in flight
 - [Memory and SQLite](/docs/providers/memory-sqlite/)
 - [Effect Cluster](/docs/providers/cluster/): the same guarantees across runners

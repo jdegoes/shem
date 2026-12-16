@@ -36,6 +36,7 @@ import { Schema } from "effect"
 import type { AnyMessage, MessageClient, InvocationPort, MessageOf } from "./forms.js"
 import { channelCall, effectCall } from "./forms.js"
 import { fingerprint, functionDefinitions, sameFunction } from "./launch.js"
+import { reasonText, unavailableExit, type UnavailableReason } from "./unavailable.js"
 
 type Party = { readonly kind: "void" } | { readonly kind: "client" } | { readonly kind: "actor"; readonly id: string } | { readonly kind: "function" } | { readonly kind: "timer" }
 interface Route { readonly caller: Party; readonly callerPath: Path; readonly callee: Party; readonly calleePath: Path; open: boolean }
@@ -344,9 +345,19 @@ export class Runtime {
     // happens: a defect, the state as it was, and what the input belonged to ended interrupted
     let ops: ReadonlyArray<Op> | undefined, next: NodeState, line: string
     const outputs: Array<{ readonly o: ReturnType<Engine["outputs"]> extends Iterable<infer E> ? E : never; readonly value?: unknown }> = []
+    // Invocations cross the wire as messages: through the actor's message codec. One whose argument this actor's
+    // Schemas do not read (sent by a caller of another definition of its name, or other code) is refused, its call
+    // ended `Unavailable`, as a provider's host refuses it (ticket 13)
+    let wire: ActorIn = message
+    if (message._tag === "Invoked") {
+      try { wire = { ...message, message: r.engine.messages.decode(r.engine.messages.encode(message.message)) as AnyMessage } }
+      catch (e) {
+        const reason: UnavailableReason = { _tag: "ArgumentUndecodable", method: message.message._tag, detail: String(e) }
+        this.defects.push(`${key}: ${reasonText(reason)}`)
+        return this.endFrom(me, message.handle, unavailableExit("actor", key.slice(0, key.indexOf("/")), reason, false))
+      }
+    }
     try {
-      // Invocations cross the wire as messages: through the actor's message codec.
-      const wire: ActorIn = message._tag === "Invoked" ? { ...message, message: r.engine.messages.decode(r.engine.messages.encode(message.message)) as AnyMessage } : message
       ops = r.engine.decide(r.state, wire)
       if (ops === undefined) return
       next = r.engine.evolve(ops, r.state)
@@ -620,7 +631,15 @@ export class Runtime {
       const [from, into] = toCaller ? [callee?.emits, caller?.emits] : [caller?.receives, callee?.receives]
       if (from && into && from !== into) {
         try { value = fromJson(into, toJson(from, value)) }
-        catch (e) { return void this.defects.push(`${to.id}: an element ${toCaller ? "of" : "sent to"} ${String(r.calleePath[0])} does not decode: ${String(e)}`) }
+        catch (e) {
+          // (ticket 13, as a provider's host: the request ends `Unavailable` for its caller, and its callee is let go)
+          const reason: UnavailableReason = { _tag: "ElementUndecodable", from: toCaller ? "callee" : "caller", method: String(r.calleePath[0]), detail: String(e) }
+          this.defects.push(`${to.id}: ${reasonText(reason)}`)
+          r.open = false
+          const actor = r.callee.id.slice(0, r.callee.id.indexOf("/"))
+          this.deliver(r.caller.id, { _tag: "Closed", path: r.callerPath, exit: unavailableExit("actor", actor, reason, true) }, false, h.id)
+          return this.deliver(r.callee.id, { _tag: "Closed", path: r.calleePath }, false, undefined)
+        }
       }
     }
     this.deliver(to.id, { _tag: "Element", path: toCaller ? r.callerPath : r.calleePath, value }, false, toCaller ? h.id : undefined)
@@ -640,8 +659,17 @@ export class Runtime {
       // interrupted, a defect, pass 120)
       const into = r.caller.kind === "actor" ? this.callerTarget(r)?.schemas ?? sc : sc
       if (sc && into) {
-        try { exit = exit._tag === "Success" ? { _tag: "Success", value: fromJson(into.result, toJson(sc.result, exit.value)) } : { _tag: "Failure", error: fromJson(into.error, toJson(sc.error, exit.error)) } }
+        let json: unknown, encoded = false
+        try { json = exit._tag === "Success" ? toJson(sc.result, exit.value) : toJson(sc.error, exit.error); encoded = true }
         catch (e) { this.defects.push(`${h.id}: an outcome that does not encode: ${String(e)}`); exit = { _tag: "Interrupt" } }
+        // (one that does not decode at the caller's end ends its request `Unavailable`, as a provider's host, ticket 13)
+        if (encoded) {
+          try { exit = exit._tag === "Success" ? { _tag: "Success", value: fromJson(into.result, json) } : { _tag: "Failure", error: fromJson(into.error, json) } }
+          catch (e) {
+            this.defects.push(`${h.id}: an outcome that does not decode: ${String(e)}`)
+            exit = r.callee.kind === "actor" ? unavailableExit("actor", r.callee.id.slice(0, r.callee.id.indexOf("/")), { _tag: "EndUndecodable", method: String(r.calleePath[0]), detail: String(e) }, true) : { _tag: "Interrupt" }
+          }
+        }
       }
     }
     const to = toCaller ? r.caller : r.callee
@@ -651,7 +679,7 @@ export class Runtime {
       const l = this.listeners.get(h.id)
       if (l) { this.listeners.delete(h.id); return l.end(exit) }
       const sc = this.outcomeSchemas(r)
-      return void this.inbox.push(exit._tag === "Success" ? `${h.id} = ${this.inboxJson(sc?.result, exit.value)}` : exit._tag === "Failure" ? `${h.id} ! ${this.inboxJson(sc?.error, exit.error)}` : `${h.id} interrupted`)
+      return void this.inbox.push(exit._tag === "Success" ? `${h.id} = ${this.inboxJson(sc?.result, exit.value)}` : exit._tag === "Failure" ? `${h.id} ! ${this.inboxJson(sc?.error, exit.error)}` : exit._tag === "Unavailable" ? `${h.id} unavailable: ${reasonText(exit.reason)}` : `${h.id} interrupted`)
     }
     if (to.kind !== "actor") return
     this.deliver(to.id, { _tag: "Closed", path: toCaller ? r.callerPath : r.calleePath, ...(toCaller ? { exit } : {}) }, front, toCaller ? h.id : undefined)

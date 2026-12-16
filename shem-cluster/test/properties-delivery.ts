@@ -21,6 +21,7 @@
  * delivery.ts and shapes.ts (keep them in step). `SHEM_PROPERTY_SEED`,
  * `SHEM_PROPERTY_DEBUG`; `SHEM_ORDERING_CASE=<case JSON>` runs one case.
  */
+import { writeSync } from "node:fs"
 import { Context, Effect, Exit, Fiber, Layer, Logger, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { MessageStorage, RunnerHealth, Runners, RunnerStorage, Sharding, ShardingConfig } from "effect/cluster"
@@ -259,7 +260,7 @@ const clusterLayer = (hosted: Layer.Layer<never, never, any>, slow = false) => E
   // (over a slow storage, the cluster's poll for messages every 200 ms, as the adversarial checks have it: by default a
   // message whose save is slow waits for the next poll, seconds away)
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer(slow ? { entityMessagePollInterval: "200 millis" } as never : undefined)))
-  const build = () => Layer.buildWithScope(hosted.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner), Layer.provide(Layer.succeedContext(store)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
+  const build = () => bounded("a runner of the case", Layer.buildWithScope(hosted.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner), Layer.provide(Layer.succeedContext(store)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope))
   let ctx = yield* build()
   return {
     inCtx: <X>(e: Effect.Effect<X, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<X, unknown>,
@@ -269,7 +270,38 @@ const clusterLayer = (hosted: Layer.Layer<never, never, any>, slow = false) => E
 })
 let runCount = 0
 const AHEAD = 60
+/** A runner's Layer built within a bound taken from this file's own builds: ten times the slowest seen so far, and at
+ *  least 20 s. A build that does not finish fails its case, naming what it was (a runner whose storage froze while it
+ *  started waited for ever, at no CPU, and the file printed nothing until the suite's deadline). */
+const builds = { slowest: 0 }
+/**
+ * The file's watchdog, outside Effect (an uninterruptible wait, a Layer's acquisition, is not ended by a timeout): each
+ * step of a case says what it waits on (`progress`), and a step that lasts longer than ten times the longest step so
+ * far, and at least 60 s, ends the file, naming the case and the step, rather than leaving it silent until the suite's
+ * deadline.
+ */
+const watch = { what: "starting", since: Date.now(), longest: 0 }
+const progress = (what: string) => {
+  const now = Date.now()
+  watch.longest = Math.max(watch.longest, now - watch.since)
+  watch.what = what; watch.since = now
+}
+setInterval(() => {
+  const bound = Math.max(60_000, 10 * watch.longest), waited = Date.now() - watch.since
+  if (waited <= bound) return
+  // (written straight to stdout: a case's run silences console.log, `quiet`)
+  writeSync(1, `not ok - properties-delivery: no progress for ${waited} ms (bound ${bound} ms, ten times the longest step so far, ${watch.longest} ms, or 60 s), waiting on: ${watch.what}\n`)
+  process.exit(1)
+}, 1000).unref()
+const bounded = <A, E, R>(what: string, build: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.suspend(() => {
+  const t = Date.now(), bound = Math.max(20_000, 10 * builds.slowest)
+  return Effect.timeoutOrElse(Effect.tap(build, () => Effect.sync(() => { builds.slowest = Math.max(builds.slowest, Date.now() - t) })), {
+    duration: `${bound} millis`,
+    orElse: () => Effect.die(new Error(`${what}: its Layer did not build in ${bound} ms (ten times the slowest build of this file so far, ${builds.slowest} ms, or 20 s)`))
+  })
+})
 const onCluster = (c: Case): Effect.Effect<Run> => quiet(Effect.gen(function* (): Generator<any, Run, any> {
+  progress(`a main case: ${JSON.stringify(c).slice(0, 200)}`)
   const rid = `c${++runCount}-${Date.now()}`
   const cl = yield* clusterLayer((ShemProvider.host as any)(recv, send), c.where === "Effect Cluster restarted, slow storage")
   const { inCtx } = cl
@@ -390,7 +422,10 @@ const POINTS = ["before persist", "after persist before deliver", "mid-outbox", 
 type RestartPoint = typeof POINTS[number]
 type StoreSvc = ShemProvider.Store["Service"]
 interface Death { dead: boolean; armed: boolean; senderPersisted: boolean; writes: number; gate?: { frozen: boolean }; stop?: () => void }
-const die = (death: Death) => { death.dead = true; if (death.gate) death.gate.frozen = true }
+// (once: a dead runner's writes are dropped, and a later one, from its scope still closing in the background after the
+// next runner was built, must not freeze the storage again under that runner: the protocol guard's mark removed at its
+// close did, inside the next runner's Layer build, which no timeout can interrupt, and every shard waited for ever)
+const die = (death: Death) => { if (death.dead) return; death.dead = true; if (death.gate) death.gate.frozen = true }
 /** Shem's store for one runner, dying at `point` (`recovery`: a recovering runner, dying at its third write). */
 const dyingStore = (inner: StoreSvc, point: RestartPoint | undefined, sender: string, receiver: string, death: Death, recovery: boolean): StoreSvc => {
   let stopped = false
@@ -425,7 +460,11 @@ const dyingStore = (inner: StoreSvc, point: RestartPoint | undefined, sender: st
     ...inner,
     save: write((id: string) => id, inner.save.bind(inner))!,
     ...(inner.saveClients ? { saveClients: write(() => "~clients", inner.saveClients.bind(inner)) } : {}),
-    ...(inner.remove ? { remove: write((id: string) => `~remove:${id}`, (id: string) => inner.remove!(id)) } : {})
+    ...(inner.remove ? { remove: write((id: string) => `~remove:${id}`, (id: string) => inner.remove!(id)) } : {}),
+    // (the protocol guard's record, `~protocol`, written by swap at the runner's start and every second, is the runner's
+    // own bookkeeping, not a turn's: the points name writes of the actors' state and outbox, counted without it; a dead
+    // runner's are dropped, as its other writes)
+    ...(inner.swap ? { swap: (id: string, e: string | undefined, n: string | undefined) => Effect.suspend(() => death.dead && !stopped ? Effect.succeed(true) : inner.swap!(id, e, n)) } : {})
   } as StoreSvc
 }
 /** The cluster's message storage for one runner: once dead, its writes are dropped (a request to save never answers);
@@ -469,7 +508,8 @@ const withRestartPoint = <X>(point: RestartPoint | undefined, sender: string, re
   const build = (death: Death, mode: "first" | "recovery" | "plain", scope: Scope.Scope) => {
     const store = point === undefined || mode === "plain" ? innerStore : dyingStore(innerStore, point, sender, receiver, death, mode === "recovery")
     const ctx0 = Context.add(Context.add(base as any, ShemProvider.Store as any, store as never), MessageStorage.MessageStorage as any, dyingMessages(innerMessages, mode === "first" || (mode === "recovery" && point === "stopped mid-wake") ? point : undefined, death) as never)
-    return Layer.buildWithScope(hosted.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner), Layer.provide(Layer.succeedContext(ctx0 as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
+    return bounded(`the ${mode} runner (${point ?? "no fault"}; ${death.dead ? "dead, its storage frozen" : "alive"}, ${death.writes} counted writes)`,
+      Layer.buildWithScope(hosted.pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner), Layer.provide(Layer.succeedContext(ctx0 as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope))
   }
   let died = 0
   const first: Death = { dead: false, armed: false, senderPersisted: false, writes: 0, gate }
@@ -477,9 +517,13 @@ const withRestartPoint = <X>(point: RestartPoint | undefined, sender: string, re
   let stopping: Fiber.Fiber<void> | undefined
   const firstScope = scope
   first.stop = () => { stopping = Effect.runFork(Scope.close(firstScope, Exit.void)) }
+  const label = `${point ?? "no fault"} (${sender} to ${receiver})`
+  progress(`${label}: building the first runner`)
   let ctx = yield* build(first, "first", scope)
   const inCtx = <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<Y, unknown>
+  progress(`${label}: starting the case`)
   const started = yield* Effect.exit(Effect.timeout(start(inCtx), "5 seconds"))
+  progress(`${label}: waiting for the first runner's fault or the outcome`)
   if (point === "after submit answers" && Exit.isSuccess(started)) die(first)
   for (let t = 0; t < 3000 && !first.dead; t += 5) {
     const x = yield* Effect.exit(Effect.timeout(read(inCtx), "1 second"))
@@ -499,7 +543,9 @@ const withRestartPoint = <X>(point: RestartPoint | undefined, sender: string, re
     const againScope = scope
     again.stop = () => { stopping = Effect.runFork(Scope.close(againScope, Exit.void)) }
     gate.frozen = false
+    progress(`${label}: building the ${recovery ? "recovering" : "last"} runner`)
     ctx = yield* build(again, recovery ? "recovery" : "plain", scope)
+    progress(`${label}: the ${recovery ? "recovering" : "last"} runner built`)
     return again
   })
   if (first.dead) {
@@ -512,12 +558,15 @@ const withRestartPoint = <X>(point: RestartPoint | undefined, sender: string, re
     }
   }
   const safeRead = Effect.map(Effect.exit(Effect.timeout(read(inCtx), "3 seconds")), (e) => Exit.isSuccess(e) ? e.value : undefined)
+  progress(`${label}: reading the outcome`)
   let x = yield* safeRead
   for (let t = 0; t < 6000 && (x === undefined || !done(x)); t += 20) { yield* Effect.sleep(20); x = yield* safeRead }
   yield* Effect.sleep(80)
   x = (yield* safeRead) ?? x
+  progress(`${label}: closing its runners`)
   yield* closeOld(scope)
   yield* closeOld(storeScope)
+  progress(`${label}: done`)
   if (x === undefined) return yield* Effect.die(new Error("no outcome could be read"))
   return { x, died }
 }) as Effect.Effect<{ readonly x: X; readonly died: number }>)
@@ -609,6 +658,7 @@ const ACK_FAULTS = ["stopped while saving", "save refused"] as const
 const ackDims = [dimension("operation", ACK_OPS), dimension("fault", ACK_FAULTS)]
 interface AckCase { readonly op: typeof ACK_OPS[number]; readonly fault: typeof ACK_FAULTS[number] }
 const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefined> => quiet(Effect.gen(function* () {
+  progress(`an acknowledgement case: ${JSON.stringify(c)}`)
   const storeScope = yield* Scope.make()
   const base = yield* Layer.buildWithScope(Layer.mergeAll(ShemProvider.memoryStore, MessageStorage.layerMemory, RunnerStorage.layerMemory).pipe(Layer.provide(ShardingConfig.layer())) as unknown as Layer.Layer<never>, storeScope)
   const messages = Context.get(base as any, MessageStorage.MessageStorage as any) as any
@@ -625,8 +675,8 @@ const ackCheck = (c: AckCase): Effect.Effect<{ readonly why: string } | undefine
     return Effect.andThen(Effect.sleep(c.fault === "stopped while saving" ? "300 millis" : "0 millis"), saveRequest.apply(messages, a))
   }
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
-  const build = (scope: Scope.Scope) => Layer.buildWithScope(ShemProvider.host(ackNote).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
-    Layer.provide(Layer.succeedContext(base as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
+  const build = (scope: Scope.Scope) => bounded("an acknowledgement case's runner", Layer.buildWithScope(ShemProvider.host(ackNote).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
+    Layer.provide(Layer.succeedContext(base as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope))
   const closeOld = (s: Scope.Closeable) => Effect.flatMap(Effect.forkDetach(Scope.close(s, Exit.void)), (f) => Effect.flatMap(Effect.timeoutOption(Fiber.await(f), "5 seconds"),
     (o) => o._tag === "None" ? Effect.die(new Error("a runner's scope did not finish closing in 5 s: the next runner would overlap it")) : Effect.void))
   const rid = `ack${++runCount}-${Date.now()}`
@@ -734,6 +784,7 @@ const REF_TIMES = ["once", "three times in a row"] as const
 const refDims = [dimension("send", Object.keys(REF_SENDS) as ReadonlyArray<RefSend>), dimension("refused", REF_TIMES)]
 interface RefCase { readonly send: RefSend; readonly refused: typeof REF_TIMES[number] }
 const refCheck = (c: RefCase): Effect.Effect<{ readonly why: string } | undefined> => quiet(Effect.gen(function* () {
+  progress(`a refused-send case: ${JSON.stringify(c)}`)
   const storeScope = yield* Scope.make()
   const base = yield* Layer.buildWithScope(Layer.mergeAll(ShemProvider.memoryStore, MessageStorage.layerMemory, RunnerStorage.layerMemory).pipe(Layer.provide(ShardingConfig.layer())) as unknown as Layer.Layer<never>, storeScope)
   const messages = Context.get(base as any, MessageStorage.MessageStorage as any) as any
@@ -748,8 +799,8 @@ const refCheck = (c: RefCase): Effect.Effect<{ readonly why: string } | undefine
   }
   const runner = Sharding.layer.pipe(Layer.provideMerge(Runners.layerNoop), Layer.provide(RunnerHealth.layerNoop), Layer.provide(ShardingConfig.layer({ entityMessagePollInterval: "200 millis" } as never)))
   const scope = yield* Scope.make()
-  const ctx = yield* Layer.buildWithScope(ShemProvider.host(refNote, refSender).pipe(Layer.provide(refFive), Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
-    Layer.provide(Layer.succeedContext(base as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope)
+  const ctx = yield* bounded("a refused-send case's runner", Layer.buildWithScope(ShemProvider.host(refNote, refSender).pipe(Layer.provide(refFive), Layer.provideMerge(ShemCluster.provider), Layer.provide(runner),
+    Layer.provide(Layer.succeedContext(base as any)), Layer.provide(Logger.layer([]))) as unknown as Layer.Layer<never>, scope))
   const inCtx = <Y>(e: Effect.Effect<Y, unknown, any>) => Effect.suspend(() => Effect.provide(e, ctx)) as Effect.Effect<Y, unknown>
   const note = Actor.client(RefNote)({ r: "n" }).get()
   const sender = Actor.client(RefSender)({ r: "s" })

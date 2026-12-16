@@ -33,7 +33,7 @@ const c1 = Effect.gen(function* () {
   let full = false, hits = 0
   const store = {
     save: (id: string, s: string) => Effect.sync(() => { if (full && id.startsWith("adv108cnap/")) { hits++; full = false; throw new Error("the store is full") } m.set(id, s) }),
-    load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { m.delete(id) }), ids: () => [...m.keys()], saveClients: () => Effect.void, loadClients: () => undefined
+    load: (id: string) => m.get(id), remove: (id: string) => Effect.sync(() => { m.delete(id) }), ids: () => [...m.keys()], swap: (k: string, e: string | undefined, n: string | undefined) => Effect.sync(() => { if (m.get(k) !== e) return false; if (n === undefined) m.delete(k); else m.set(k, n); return true }), saveClients: () => Effect.void, loadClients: () => undefined
   }
   const env = ShemProvider.host(nap).pipe(Layer.provideMerge(ShemCluster.provider), Layer.provide(TestRunner.layer), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(Logger.layer([])))
   const r: Exit.Exit<string, unknown> = yield* (Effect.scoped(Effect.provide(Effect.gen(function* () {
