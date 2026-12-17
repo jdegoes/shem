@@ -564,6 +564,121 @@ Cloudflare and Golem deployments serve themselves.
 The inspection routes (live actors, state, calls), and `serve`'s gate
 for them, `--no-inspect`, come with those routes.
 
+## Coding agents: `shem mcp`
+
+`shem mcp` serves the application to a coding agent over MCP, on stdio,
+until the client closes stdin. It is read-only unless you give
+`--allow-writes`:
+
+```sh
+claude mcp add shem -- npx shem mcp --allow-writes   # Claude Code
+shem mcp < /dev/null
+# stderr: shem: mcp: 2 actors, 5 functions, read-only (give
+#         --allow-writes to call)          (exit 0 when stdin closes)
+```
+
+Other MCP clients take the same command in their configuration; a
+project's `.mcp.json` (Claude Code's `claude mcp add --scope project`
+writes it) looks like this:
+
+```json
+{
+  "mcpServers": {
+    "shem": {
+      "command": "npx",
+      "args": ["shem", "mcp", "--app", "./dist/app.js"]
+    }
+  }
+}
+```
+
+**Tools.** Each tool is one command, its input fixed and its answer the
+command's, as JSON:
+
+| Tool | Input | When |
+| --- | --- | --- |
+| `list` | `target?` (an actor, or `fn/<name>`) | with a module |
+| `describe` | `target`, `method?` | with a module |
+| `call` | target, `argument?`, `elements?`, `idempotencyKey?` | writes |
+| `trigger` | target, `argument?`, `at?`, `idempotencyKey?` | writes |
+| `create` | `actor`, `argument?` | writes |
+| `submit` | target, `argument?`, `idempotencyKey?` | writes |
+| `attach` | `receipt` | writes |
+
+"Writes" are offered only with `--allow-writes` (Gating, below).
+
+The target is named by its form, never guessed: `function` (a name), or
+`actor`, `method` and exactly one of `key` (the constructor's argument
+as JSON, `null` for a singleton) or `id` (a key as Shem prints it,
+`create:...`, as `create` answers). `list` and `describe` answer as
+`shem list --json` and `shem describe --json`, and carry MCP's
+`readOnlyHint`. The argument is checked by the target's Schema where it
+runs, as for any caller.
+
+**Results.** A tool's `structuredContent` is the answer with its HTTP
+`status`; the text content holds the same JSON, compact, for clients
+that read only text. A call, trigger or submit also carries its
+`idempotencyKey`, so an agent can retry a call cut off as the same call.
+
+```text
+call {"actor":"counter","key":{"start":0},"method":"add","argument":{"by":2}}
+  {"status":200,"result":2,"idempotencyKey":"02da0d3c-..."}
+call {"function":"countdown","argument":{"from":3}}
+  {"status":200,"elements":[3,2,1],"result":"liftoff","idempotencyKey":"..."}
+call {"actor":"counter","key":{"start":0},"method":"feed","elements":[1,2,0]}
+  {"status":200,"result":3,"idempotencyKey":"..."}
+create {"actor":"counter","argument":{"start":40}}
+  {"status":200,"key":"create:..."}
+submit {"actor":"counter","key":{"start":10},"method":"next"}
+  {"status":202,"receipt":{"actor":{...},"method":"next","handle":"..."},
+   "idempotencyKey":"..."}
+trigger {"function":"double","argument":2}
+  {"status":202,"idempotencyKey":"..."}
+```
+
+Anything not done is a tool error (`isError`), never the server's end:
+the wire's body with its status (`{"status":422,"error":"nope"}`, a
+400's `issues`, `{"interrupted":true}`, a defect's 500), with `hint` on
+a 404 (`did you mean counter?`), as `shem` says it on stderr. A mistake
+in the input (both `key` and `id`, neither, `elements` for a method
+that does not receive, a field the tool does not have) is a 400 in
+Shem's words. `{"unreachable": ...}` says that `--url` could not be
+reached, or that what answered is not Shem.
+
+**Gating.** Shem cannot tell a method that only reads from one that
+writes, so every call is a write. Without `--allow-writes` the write
+tools are not listed, and calling one by name answers a tool error that
+names the flag; nothing runs.
+
+**Streams.** MCP has no streams, so a stream's elements and its end
+come back as one result (`elements`, then `result`). Past
+`--max-elements` (default 1000) the stream stops being read, which
+interrupts the call as any caller going away does:
+`{"status":200,"elements":[first n],"truncated":true}`. A method that
+receives takes `elements`, an array sent as NDJSON element lines after
+the argument; the request then ends. A client's cancellation interrupts
+the call it cancels. `shem mcp` sets no deadline of its own.
+
+**Where it runs.** In process, the module's Layer is built once, at
+start, and lives until `shem mcp` ends: what `create`, `submit` and
+`trigger` leave lasts the session (on `ShemProvider.memory` too, which
+the start line notes), and timers fire while it runs. With `--url`
+(and `-H`, the module's `headers`, or `--target`), each tool is a
+request to the deployment. Without a module, `list` and `describe` are
+not offered, since a deployment has no route that lists its API, and
+the start line says so.
+
+**Output and exit codes.** stdout carries MCP's JSON-RPC only; the
+start line and any `shem:` message go to stderr, nothing per call. 0
+when the client closes stdin (the Layer's scope closed); 2 a usage
+mistake at start (no module and no `--url`, a bad `--url`,
+`--max-elements` under 1, `--json`, `--idempotency-key` or `--at`, which
+are tool inputs here); 3 the application did not start, said once
+before serving; 130 on a signal.
+
+The inspection tools (`inspect`, `actors`, `calls`, `events`) join as
+their routes land.
+
 ## A deployment: `--url`
 
 `--url` (or `SHEM_URL`) sends the same requests to a deployed
@@ -853,7 +968,8 @@ command line yet: its body is NDJSON, which `shem` does not send. With
 the module loaded, `call`, `trigger`, `submit` and `try` refuse one (exit 2);
 with `--url` and no module, `shem` cannot know, and the deployment
 refuses the plain body (`{"defect":"line 1 sent is not an element ..."}`,
-exit 1). Call it over HTTP, or with `Http.provider`.
+exit 1). Call it over HTTP, with `Http.provider`, or with `shem mcp`'s
+`call` tool, which takes them as `elements`.
 
 ## See also
 

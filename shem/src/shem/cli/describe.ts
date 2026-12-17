@@ -73,12 +73,12 @@ export const describe = Command.make("describe", {
 // ---------------------------------------------------------------- examples
 
 // (`Example`, `exampleOf`: `internal/openapi.ts`'s, so `Http.openApi`'s document has the same examples)
-const exampleOf = (s: Schema.Top, key = false): Effect.Effect<Example> => Effect.sync(() => exampleNow(s, key))
+export const exampleOf = (s: Schema.Top, key = false): Effect.Effect<Example> => Effect.sync(() => exampleNow(s, key))
 
 // ---------------------------------------------------------------- a target in full
 
-interface Block { readonly text: ReadonlyArray<string>; readonly json: Record<string, unknown> }
-type Callable = { readonly _tag: "Function"; readonly name: string } | { readonly _tag: "Method"; readonly actor: ActorDefinitionBase<any, any, any>; readonly key: Example }
+export interface Block { readonly text: ReadonlyArray<string>; readonly json: Record<string, unknown> }
+export type Callable = { readonly _tag: "Function"; readonly name: string } | { readonly _tag: "Method"; readonly actor: ActorDefinitionBase<any, any, any>; readonly key: Example }
 
 const isJsonWord = (w: string) => { try { JSON.parse(w); return true } catch { return false } }
 /** A word for a POSIX shell: as it is when it has nothing a shell reads, else single-quoted. */
@@ -119,7 +119,7 @@ const annotationLines = (s: Schema.Top): ReadonlyArray<string> => {
 const keyPath = (e: Example) => e._tag === "Made" ? keySegment(e.json === null ? "arg:" : canonicalKey(`arg:${JSON.stringify(e.json)}`)) : "<key>"
 
 /** A method or function in full: its text and its JSON. */
-const callable = (c: Callable, m: Definition<Signature>, base: Option.Option<string>) => Effect.gen(function* () {
+export const callable = (c: Callable, m: Definition<Signature>, base: Option.Option<string>) => Effect.gen(function* () {
   const s = m.schemas
   const takes = !takesNothingOf(s.argument)
   const argument = takes ? yield* exampleOf(s.argument) : undefined
@@ -186,7 +186,7 @@ const callable = (c: Callable, m: Definition<Signature>, base: Option.Option<str
 })
 
 /** An actor's constructor: its key's type and example, and the line that creates one. */
-const constructorOf = (d: ActorDefinitionBase<any, any, any>, key: Example): Block => {
+export const constructorOf = (d: ActorDefinitionBase<any, any, any>, key: Example): Block => {
   const singleton = takesNothingOf(d.constructorSchema)
   const type = singleton ? "null" : typeText(d.constructorSchema)
   const create = `shem create ${quoted(d.name as string)}${singleton ? "" : ` ${key._tag === "Made" ? quoted(JSON.stringify(key.json)) : "<argument>"}`}`

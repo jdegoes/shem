@@ -117,6 +117,29 @@ export const started = (app: App): Effect.Effect<Started, Done, Scope.Scope> => 
   return { handle, platform: provider?.platform ?? "unknown", memory: local && provider![SYSTEM]!.store === undefined, persistent: local && provider![SYSTEM]!.store !== undefined }
 })
 
+/** Why a request over `--url` got no answer: `unsent`, nothing listening or no such host (the request was never sent);
+ *  else the connection was lost after it was, so the call may run (cut off). */
+export interface Unanswered { readonly unsent: boolean; readonly base: string; readonly message: string }
+/** A request sent to `--url`, its answer: the module's headers, then each `-H` appended (as curl sends a header given
+ *  twice), the request's own last. `signal` also aborts it (`shem mcp`: a tool call cancelled, a stream cut short). */
+export const sent = (where: Where, path: string,
+  init: { readonly body?: string; readonly headers: Record<string, string>; readonly signal?: AbortSignal }): Effect.Effect<Response, Unanswered> => Effect.gen(function* () {
+  const bytes = new TextEncoder().encode(init.body ?? "")
+  const { base, headers } = yield* outgoing(where, bytes)
+  for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
+  return yield* Effect.tryPromise({
+    try: (signal) => fetch(`${base}${path}`, { method: "POST", headers, signal: init.signal === undefined ? signal : AbortSignal.any([signal, init.signal]),
+      ...(init.body === undefined ? {} : { body: bytes }) }),
+    catch: (e) => e
+  }).pipe(Effect.mapError((e): Unanswered => {
+    // (nothing listening, or no such host: the request was never sent; anything else came after it was, so the call
+    // may run: cut off)
+    const cause = (e as { cause?: { code?: string } }).cause
+    const unsent = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"].includes(cause?.code ?? "")
+    return { unsent, base, message: firstLine(cause ?? e) }
+  }))
+})
+
 /** A connection to the application: its requests (`send`, each a POST of `path`), and whether what they leave behind
  *  ends with this process (`memory`: in process on `ShemProvider.memory`). In process, the application is built
  *  once (`started`) and every request goes to it; over `--url`, each is a fetch. Not starting is exit 3, as is a
@@ -127,23 +150,9 @@ export interface Connection {
 }
 export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Scope> => Effect.gen(function* () {
   if (Option.isSome(where.url)) {
-    const send: Connection["send"] = (path, init) => Effect.gen(function* () {
-      const bytes = new TextEncoder().encode(init.body ?? "")
-      // (the module's headers, then each -H appended, as curl sends a header given twice; the call's own last)
-      const { base, headers } = yield* outgoing(where, bytes)
-      for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
-      return yield* Effect.tryPromise({
-        try: (signal) => fetch(`${base}${path}`, { method: "POST", headers, signal, ...(init.body === undefined ? {} : { body: bytes }) }),
-        catch: (e) => e
-      }).pipe(Effect.catch((e) => {
-        // (nothing listening, or no such host: the request was never sent; anything else came after it was, so the call
-        // may run: cut off)
-        const cause = (e as { cause?: { code?: string } }).cause
-        const unsent = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"].includes(cause?.code ?? "")
-        return Effect.andThen(Console.error(unsent ? `shem: cannot reach ${base}: ${firstLine(cause ?? e)}` : `shem: the connection to ${base} was lost: ${firstLine(cause ?? e)}`),
-          Effect.fail(new Done({ code: 3, cutOff: !unsent })))
-      }))
-    })
+    const send: Connection["send"] = (path, init) => sent(where, path, init).pipe(Effect.catch((u) =>
+      Effect.andThen(Console.error(u.unsent ? `shem: cannot reach ${u.base}: ${u.message}` : `shem: the connection to ${u.base} was lost: ${u.message}`),
+        Effect.fail(new Done({ code: 3, cutOff: !u.unsent })))))
     return { memory: false, send }
   }
   const { handle, memory } = yield* started((where.app as Option.Some<App>).value)

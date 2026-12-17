@@ -1,10 +1,10 @@
 ---
 id: 62
 title: "shem mcp serves an application to coding agents over MCP"
-state: open
+state: in-progress
 kind: feature
 area: [core, docs]
-assignee: unassigned
+assignee: agent (ticket 62 branch)
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495, 496, 501]
@@ -273,3 +273,41 @@ against Claude Code's documentation when writing the guide.
   pending John).
 - 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
   501).
+- 2026-12-16: built `shem mcp` (`cli/mcp.ts`) on Effect AI's
+  `McpServer.layerStdio`: the seven generic tools (per-target tools left
+  to the open question), each tool's input an Effect Schema whose JSON
+  Schema is `internal/openapi.ts`'s `jsonSchemaOf` (closed:
+  `additionalProperties: false`, an unknown field a 400), `list` and
+  `describe` answering as `list --json` and `describe --json` (their
+  code reused), requests over `--url` through `transport.ts`'s `sent`
+  (split out of `exchange`, shared). The write tools are always
+  registered and a global visibility gate leaves them out of
+  `tools/list` without `--allow-writes`, so one called by name answers
+  the tool error the Spec asks for, not MCP's "not found". Tested in
+  `shem/test/cli-mcp.ts` (MCP1 to MCP9, a real stdio client on
+  `bin/shem.mjs`, in process and over `--url` to `shem serve`) and on
+  Miniflare (`shem-cloudflare/test/ticket62-mcp.mjs`).
+- 2026-12-16: choices where the Spec left room: `submit` answers
+  `{"status":202,"receipt":{...},"idempotencyKey":...}` (the receipt
+  nested, so it is what `attach` takes, without the status and key);
+  `attach` takes the receipt as an object or its JSON text, and answers
+  without an `idempotencyKey` (the receipt carries none); a stream's
+  answer lists `elements` unless the module says the target does not
+  stream (a receiving method's answer is then `{status, result}`); a
+  truncated stream is done, not an error (`{"status":200,"elements":
+  [...],"truncated":true}`); `list` and `describe` on no such target
+  answer `isError` with status 404, the error and the `hint`, as the
+  calls do; a write refused for want of `--allow-writes` has no status
+  (nothing answered). A call that fails carries its key; a cancelled
+  call sends no result (MCP drops a cancelled request's answer), so
+  criterion 11's "if sent" holds by the call's interruption alone,
+  which the test sees. The start line, as sketched, adds a `shem: note:`
+  line on `ShemProvider.memory`, as the other commands say it.
+- 2026-12-16: deferred: criterion 13 and the inspection tools
+  (`inspect`, `actors`, `calls`, `events`), whose routes come with
+  tickets 65 to 68 (none exists yet, nor `Http.handler`'s `inspection`
+  verifier); criterion 17's Golem half, a method call over `--url`
+  against Golem's router in shem-golem's tests (not run in this session:
+  Golem servers are scheduled by the coordinator); and `--provider` and
+  `--target`'s provider forms, with tickets 57 and 78. So the ticket
+  stays in progress.

@@ -649,6 +649,15 @@
 1	MC2 an MCP server's tools imported as registered Shem functions
 1	MC3 function implementations run in spans named after their functions
 1	MC4 an MCP server's tools as a loop harness's tools
+1	MCP1 shem mcp lists list and describe, readOnlyHint, by default, and a write called by name answers a tool error naming --allow-writes; with --allow-writes all seven tools
+1	MCP2 call answers {status
+1	MCP3 one session on memory
+1	MCP4 key and id both or neither, a function with an actor, elements where none are received, an unknown field
+1	MCP5 --max-elements 2
+1	MCP6 closing stdin exits 0 and closes the Layer's scope, which lives as long as the server; a signal exits 130; without --allow-writes a write runs nothing
+1	MCP7 over --url without a module, list and describe are not offered and the start line says why; calls, streams, elements, failures, create and submit answer as in process; a dead --url answers unreachable and the server keeps running
+1	MCP8 list answers as shem list --json (everything, an actor, a function), describe as shem describe --json; no such target
+1	MCP9 a Layer that fails
 1	MO1 U1 agent loop
 1	MO2 U1 steering is read through uses when the step answers; cancel interrupts the step, whose answer never comes
 1	MO3 U3 circuit breaker

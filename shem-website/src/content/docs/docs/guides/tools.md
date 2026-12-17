@@ -139,6 +139,11 @@ Put it behind an MCP transport, for any MCP client. A
 [Claude Agent harness](/docs/guides/claude-agent/) does not need it: it
 takes Shem tools through its `tools` option, as `Harness.loop` does.
 
+To give a coding agent a whole application (its actors and functions,
+listed, described and called through a few generic tools) run
+[`shem mcp`](/docs/guides/cli/#coding-agents-shem-mcp) instead: an MCP
+server on stdio, read-only unless `--allow-writes`.
+
 ## See also
 
 - [Harnesses](/docs/guides/harnesses/)

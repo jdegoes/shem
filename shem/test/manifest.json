@@ -39,6 +39,7 @@
     "cluster-parity": {"oks": 1, "wall": 0.3, "cpu": 0.2, "kind": "cpu", "deadline": 204},
     "cli": {"oks": 18, "wall": 4, "cpu": 4.4, "kind": "cpu", "deadline": 204},
     "cli-serve": {"oks": 8, "wall": 12, "cpu": 4, "kind": "timer", "deadline": 204},
+    "cli-mcp": {"oks": 9, "wall": 6, "cpu": 6.3, "kind": "cpu", "deadline": 204},
     "cli-completion": {"oks": 8, "wall": 15, "cpu": 8, "kind": "cpu", "deadline": 204},
     "openapi": {"oks": 7, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "cli-try": {"oks": 12, "wall": 3, "cpu": 2.7, "kind": "cpu", "deadline": 204},

@@ -1487,6 +1487,7 @@ shem list counter --json
 shem describe counter add                      # in full, with examples
 shem schema --openapi > openapi.json           # the HTTP surface, OpenAPI 3.1
 shem doctor                                    # what is wrong, and a fix
+shem mcp --allow-writes                        # MCP on stdio, for coding agents
 source <(shem completion bash)                 # Tab completion
 shem try counter add --count 50                # generated arguments, by shape
 ```
@@ -1500,7 +1501,8 @@ shem try counter add --count 50                # generated arguments, by shape
   `describe <target> [method]`, `try <target>` (below), `schema
   --openapi`, `targets [--json]`
   (the named targets, below), `serve` (the application on a port,
-  below), `doctor` and `completion <shell>`. `-h`,
+  below), `doctor`, `mcp` (MCP for coding agents, below) and
+  `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
   stdout (exit 0); `--version` prints Shem's version; `shem` alone
   prints the usage on stderr, and a mistake one line and where the
@@ -1666,6 +1668,33 @@ shem try counter add --count 50                # generated arguments, by shape
   in a container is a SQLite application's deployment, with no request
   verified (Cluster runners serve HTTP themselves). The inspection
   routes and their gate (`--no-inspect`) come with them.
+- **`mcp`** serves the application to a coding agent over MCP on stdio
+  (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes
+  stdin (exit 0, the Layer's scope closed): `claude mcp add shem --
+  npx shem mcp --allow-writes`. Generic tools, each a command with a
+  fixed input: `list` and `describe` (with a module; `readOnlyHint`),
+  and, only with `--allow-writes` (Shem cannot tell a read from a
+  write), `call`, `trigger`, `create`, `submit` and `attach`; without
+  it they are not listed, and one called by name is a tool error naming
+  the flag. A target is `function`, or `actor`, `method` and exactly
+  one of `key` (the constructor's argument as JSON) or `id` (`create:...`).
+  A result's `structuredContent` is the answer with its `status`
+  (`{"status":200,"result":2,"idempotencyKey":...}`; a stream
+  `{"status":200,"elements":[...],"result":...}`; `create` `{"status":200,
+  "key":...}`; `submit` `{"status":202,"receipt":...,"idempotencyKey":...}`),
+  the text content the same JSON; anything not done is `isError` with the
+  wire's body and status (and `hint` on a 404), a mistake in the input a
+  400, `{"unreachable":...}` for a `--url` not reached. A stream past
+  `--max-elements` (default 1000) stops being read, interrupting the call
+  (`"truncated":true`); a receiving method takes `elements`; a client's
+  cancellation interrupts the call. In process the Layer is built once
+  and lives as long as the server (what `create` leaves lasts the
+  session); over `--url` each tool is a request, and without a module
+  `list` and `describe` are not offered. stdout carries only JSON-RPC.
+  Exit 2 a usage mistake at start (no module and no `--url`,
+  `--max-elements` under 1, `--json`, `--idempotency-key`, `--at`), 3 the
+  Layer failed (one line, before serving), 130 a signal. The inspection
+  tools join with their routes.
 - **Exit codes.** 0 done (a result, a receipt, a call sent, an actor
   created); 1 the call failed (an error, interruption or defect); 2 a
   usage mistake (the command line, 400, 404); 3 no application answered
