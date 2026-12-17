@@ -291,3 +291,8 @@ EXAMPLES
   Miniflare stopped and started over `.shem/cloudflare/`, gracefully or
   killed. shem-cloudflare's test/cli-local.mjs CLI-CF5. The golem-local
   half waits on golem-local (ticket 57, on ticket 76).
+- 2026-12-17: the first Golem run (S7) failed both restart-actor checks
+  before reaching Golem: the script ran shem-golem's installed copy of
+  shem's bin, which lacks the command's dependencies (Golem's install
+  pins effect 4.0.0). It now runs the core's `bin/shem.mjs`, as
+  doctor-url and mcp-url do; to be rerun in a Golem slot.

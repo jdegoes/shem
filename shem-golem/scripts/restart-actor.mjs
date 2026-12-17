@@ -21,7 +21,7 @@ const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
 const token = process.env.SHEM_GOLEM_API_TOKEN ?? "5c832d93-ff85-4a8f-9803-513950fdfdb1"
 const comp = execFileSync("golem", ["component", "get", ...where, "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
 const main = JSON.parse(comp.slice(comp.indexOf("{"))).componentId
-const bin = fileURLToPath(new URL("../node_modules/shem/bin/shem.mjs", import.meta.url))
+const bin = fileURLToPath(new URL("../../shem/bin/shem.mjs", import.meta.url))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let failed = false
 const check = async (name, f) => {
