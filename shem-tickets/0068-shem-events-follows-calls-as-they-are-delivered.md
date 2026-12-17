@@ -3,7 +3,7 @@ id: 68
 title: "shem events follows calls as they are delivered"
 state: open
 kind: feature
-area: [core, http, provider-cloudflare, provider-golem, docs]
+area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-cloudflare, provider-golem, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
@@ -23,25 +23,218 @@ observe.
 ## Expected
 
 `shem events [<actor> [<key>]] [--json]` prints each wire as it is delivered
-(init, invoke, call, element, end), one JSON line each, until stopped. In
-process and against `shem serve` it reads `events`; over `--url`, an NDJSON
-route (`GET /events`, admin-gated) serves it; for Cloudflare and Golem
-deployments, where `events` is empty, it passes through to `wrangler tail` and
-`golem agent stream`, mapped to the same lines where it can.
+to an actor (init, invoke, call, element, end), one JSON line each, until
+stopped, or until `--limit` lines or `--for` a duration. Against `shem serve`
+and any `Http.handler` server it reads that server's `ShemProvider.events`
+through an NDJSON route (`GET /?events`, behind ticket 65's gate). In
+process it runs the application and prints what it delivers meanwhile (on
+SQLite, the store's resumed work). For Cloudflare and Golem deployments,
+whose routers have no process-wide stream, it reads the platform's log
+stream (`wrangler tail`, `golem agent stream`) instead, mapped to the same
+lines where it can; Cluster has no stream yet.
 
 ## Plan
 
-- New route streaming `events` as NDJSON with filters.
-- Cloudflare: emit the same events as structured logs from the object so
-  `wrangler tail --format json` carries them; Golem: likewise through the
-  agent's log stream.
+- New route streaming `events` as NDJSON with filters (`actor`, `key`), on
+  `Http.handler`; Cloudflare's and Golem's routers answer 501 with the
+  platform's command to use.
+- `ProviderEvent` today carries `actor` as `<type>/<key>`, the wire's kind,
+  and a handle and method where the wire has them: no time and no values.
+  The line adds the time it was seen; values stay out (see Open questions).
+- Cloudflare: each object logs the same event as one structured line, so
+  `wrangler tail --format json` carries it, and the command maps those lines
+  back. Golem: likewise through the agent's log, read with `golem agent
+  stream` for one agent.
+- Cluster: its provider has no `events` (only memory and SQLite observe
+  today, through the local system's observer): a documented limit, or each
+  runner's events through its own route (to decide).
 
 ## Done when
 
-- A test follows events while calls run in process, over `serve`, and on
-  Miniflare; documented, with each provider's source.
+- A test follows events while calls run in process (SQLite), over `serve`,
+  and on Miniflare through the Worker's logs; the lines match the wires the
+  calls delivered, in order per actor.
+- Documented in guides/cli.md, guides/http.md, the guide, and each
+  provider's source and limits in the Providers overview.
+
+## Spec
+
+`shem events` follows an application as it runs: one line per wire
+delivered to an actor, in the order the provider delivers them to that
+actor. It changes nothing; it only observes.
+
+- **Scope.** No argument: every actor. `<actor>`: actors of that type.
+  `<actor> <key>`: one actor (key in ruling D3's forms). Function calls run
+  outside actors are not wires delivered to an actor, so they show only as
+  the `call` wire to the actor that made them (or not at all from outside):
+  `fn/<name>` is refused.
+- **Options.** `--limit <n>`: stop after n lines, exit 0. `--for
+  <duration>` (`30s`, `5m`): stop after that long, exit 0. `--json` is the
+  only output (each line is JSON already; the flag is accepted for
+  uniformity). `--wrangler <worker>` and `--golem` choose a platform's
+  stream (below). Global `--app`, `--url`, `-H`.
+- **Output.** One compact JSON line per wire on stdout, flushed as it
+  comes:
+
+  ```json
+  {"at":"2026-12-16T10:00:00.123Z","actor":"counter",
+   "key":"arg:{\"start\":0}","wire":"invoke","method":"next",
+   "handle":"c-8a2e..."}
+  ```
+
+  (one line; wrapped here). `actor` and `key` are split from the event's
+  `<type>/<key>` (no actor name holds `/`); `method` only on `invoke`;
+  `handle` where the wire has one; `at` the time the server saw it (the
+  CLI's clock in process). A reader that stops early (`| head`) is not an
+  error, as for streams today.
+- **Exit codes.** 0 stopped by `--limit`, `--for` or a reader going away;
+  130 on Ctrl-C (the CLI's convention); 2 a usage mistake (unknown actor, a
+  key that does not decode, `fn/...`, bad `--limit` or `--for`), or a
+  provider with no stream (501 from the router, with what to use instead);
+  3 no application answered, or the server went away mid-stream (connection
+  lost); 4 the gate refused (401) or inspection is off (403).
+- **Route.** `GET /?events&actor=<a>&key=<k>`: 200 with an NDJSON body of
+  the lines above, open until the client goes away. Events delivered before
+  the request are not replayed (no history: that is ticket 69's).
+
+By provider:
+
+| Provider | Source | Notes |
+| --- | --- | --- |
+| memory, in process | this command's provider | nothing reaches it: refused |
+| SQLite, in process | this command's provider | resumed work while it runs |
+| memory, SQLite, served | the server's `events` route | every wire |
+| Cluster | none yet | 501, exit 2 |
+| Cloudflare | `wrangler tail --format json` | `--wrangler`; whole Worker |
+| Golem | `golem agent stream`, one agent | `--golem`; actor and key |
+
+- **In process, memory.** No other command can reach a memory application
+  in this process, so the command would print nothing for ever: it is
+  refused (exit 2) with a pointer to `shem serve` (ticket 56).
+- **In process, SQLite.** The command builds the Layer, which resumes the
+  store's pending work: due timers, triggered calls, sends. It prints those
+  wires while it runs, so `shem events --for 1m` on a store doubles as a
+  short-lived worker. Said in the help.
+- **Cloudflare.** `--url` to the Worker answers 501 naming `wrangler tail`.
+  `--wrangler <worker>` runs `wrangler tail <worker> --format json` (Wrangler
+  installed and logged in), keeps Shem's event lines and prints them in the
+  same shape; Wrangler's own failures are reported as `shem:` lines with its
+  exit status (exit 3). Any limit of `wrangler tail` itself (whether it
+  samples under load is unverified here) is documented, not hidden.
+- **Golem.** `--url` to the router answers 501 naming `golem agent stream`.
+  `--golem` (with `<actor> <key>`, and Golem's environment flags passed
+  through, for example `-E`) runs `golem agent stream` on that actor's agent
+  and maps its Shem event lines. A type-wide or application-wide stream is
+  refused on Golem (one stream per agent: exit 2).
+
+It refuses: `fn/<name>`; memory in process; `--golem` without a key;
+`--wrangler` and `--golem` together, or either with `--url`.
+
+Open questions:
+
+- Values: should lines carry the argument, element or end (`{"result":3}`)?
+  Useful for debugging, but it is an application's data on a log stream:
+  lean no by default, an opt-in on the server (`events: { values: true }`)
+  if wanted.
+- The end's tag (result, error, interrupted, defect) is not in
+  `ProviderEvent` today; adding it is cheap and helps a reader (lean yes).
+- Cluster: a route per runner (each runner's own deliveries), merged by the
+  caller, or a documented limit.
+- Whether `--wrangler` and `--golem` should come from ticket 78's named
+  targets (a target knows its provider), rather than flags.
+
+## Use cases
+
+- A developer runs `shem serve` in one terminal and `shem events counter
+  --url http://localhost:8787` in another, then calls the counter and
+  watches its invoke, element and end wires arrive.
+- A coding agent reproducing a hang runs `shem events desk '"d1"' --for 30s`
+  beside a `shem call`, and sees the `invoke` arrive but no `end`.
+- A CI step records `shem events --url $URL --for 2m > events.ndjson` during
+  an end-to-end run and keeps it as an artifact for failures.
+- An operator of a Cloudflare deployment follows one actor type with `shem
+  events cart --wrangler shop-worker`, in the same lines as locally.
+- A developer with a SQLite store runs `shem events --for 1m` to let due
+  timers fire and watch them, without starting a server.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  follow wires as they are delivered to actors (init, invoke, call,
+  element, end), one JSON line each, until stopped
+
+USAGE
+  shem events [flags] [<actor> [<key>]]
+
+ARGUMENTS
+  actor string   an actor type (optional)
+  key string     an actor's key: JSON, null, arg:... create:...
+
+FLAGS
+  --limit n           stop after n lines
+  --for duration      stop after this long (30s, 5m)
+  --wrangler worker   a Cloudflare deployment, through wrangler tail
+  --golem             a Golem deployment, through golem agent stream
+                      (one actor: give its key)
+  --json              (each line is JSON already)
+
+INHERITED FLAGS
+  --app module                the application module
+  --url base                  a deployment (default: $SHEM_URL)
+  --header, -H 'Name: value'  send a header with --url (repeatable)
+
+EXAMPLES
+  # one counter, on a local server, for a minute
+  shem events counter '{"start":0}' --for 1m --url http://localhost:8787
+  {"at":"...","actor":"counter","key":"arg:{\"start\":0}",
+   "wire":"invoke","method":"next","handle":"c-8a2e..."}
+  {"at":"...","actor":"counter","key":"arg:{\"start\":0}",
+   "wire":"end","handle":"c-8a2e..."}
+  (one line each; wrapped here)
+```
+
+## Acceptance criteria
+
+1. Over `serve` (or `--url` to an `Http.handler` server), with `shem events
+   --url ...` running, a call to `counter`'s `next` prints an `invoke` line
+   with `method":"next"` and its handle, then that handle's `end` line, and
+   nothing is printed before the command started.
+2. A streaming call prints its `element` lines between its `invoke` and
+   `end`, in order.
+3. `<actor>` and `<actor> <key>` print only that type's or actor's lines.
+4. `--limit 2` exits 0 after two lines; `--for 1s` exits 0 after a second
+   with whatever came; `| head -1` exits without an error.
+5. Ctrl-C exits 130; the server going away mid-stream exits 3 with a `shem:`
+   line on stderr.
+6. Following changes nothing: the calls made meanwhile answer exactly as
+   without a follower (property suite).
+7. In process on memory the command exits 2 and names `shem serve`; on
+   SQLite, a timer due in the store fires while it runs and its wires are
+   printed.
+8. Over `--url`, the route is 403 (exit 4) without the admin option, 401
+   (exit 4) when its verifier refuses.
+9. `--url` to the Cloudflare Worker or the Golem router answers 501, and
+   the command exits 2 naming `--wrangler` or `--golem`; a Cluster runner
+   answers 501 (exit 2) until its stream exists.
+10. On Miniflare (and, documented, a real Worker), `--wrangler` prints the
+    same lines for the same calls as `serve` does, from the objects'
+    structured logs.
+11. On Golem, `--golem counter <key>` prints that agent's lines; `--golem`
+    without a key exits 2.
+12. `fn/greet`, an unknown actor, a key that does not decode, `--for x`, and
+    `--wrangler` with `--url` each exit 2.
+13. `shem events --help` prints the help on stdout and exits 0; guides/cli.md,
+    guides/http.md, the guide and the Providers overview document the
+    command, the route, and each provider's source and limits.
 
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent).
+- 2026-12-16: tightened from the research. Expected: in-process behaviour
+  (memory refused, SQLite runs resumed work), `--limit`/`--for`, Cluster named
+  (no `events` today: added to `area`), route spelled `GET /?events`; Plan:
+  what `ProviderEvent` carries today.

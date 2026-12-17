@@ -21,23 +21,219 @@ invisible (the CLI QA of 2026-12-16). Restate and DBOS list invocations
 
 ## Expected
 
-`shem calls [<actor> [<key>]] [--json]` lists kept calls: submitted (handle,
-method, status, idempotency key, started, ended), triggered and timed (due
-time), and an actor's open calls; filters by state. A route serves it
-(admin-gated as ticket 65).
+`shem calls [<actor> [<key>]] [--json]` lists the calls a provider keeps for
+later: submitted invocations (receipt, method, running or how it ended),
+triggered calls not yet applied, and timed calls with their due time; for
+one actor also the invocations it is serving now. Filters by state and kind,
+paged as ticket 65. A route serves it on every router, behind ticket 65's
+inspection gate. Idempotency keys and start and end times appear where the
+provider keeps them.
 
 ## Plan
 
-- A provider capability over each store; Golem through its agents' state;
-  Cloudflare per object (so per actor, unless an index as ticket 65).
+- A provider capability over what each keeps: memory and SQLite, the
+  system's client records (`saveClients`: actor, method, outcome), the
+  `~triggered/` and `~timer/` entries, and function `triggerAt`s kept by
+  `triggerFunction`; Cluster, its persisted messages (one not yet processed
+  is pending) and Shem's records in its store; Cloudflare, per object (a
+  receipt's record and the alarm's due wires in the actor's object, a
+  function's `triggerAt` in its function object), so application-wide only
+  through ticket 65's index; Golem, receipts as inbox agents (listed by
+  `workers/find`, given `cleanup`) and timed calls as Golem scheduled
+  invocations, if Golem's API lists them (to check).
+- No store keeps a submission's time today, and the client records keep no
+  idempotency key: either keep them (a store change) or leave them out.
 - Coordinate with ticket 32 (how long receipts are kept) so the listing and
-  the retention agree.
+  the retention agree: an ended receipt is listed for as long as it can be
+  attached, never longer. Ticket 71 adds timer ids, which this listing then
+  shows.
 
 ## Done when
 
-- Property suite and test/cli.ts coverage as for ticket 66; documented.
+- The provider property suite checks, on every provider, that every call
+  submitted, triggered or timed is listed while kept, with the status the
+  interpreter predicts, and that listing changes nothing; test/cli.ts checks
+  the command, its filters, refusals and exit codes.
+- Documented in guides/cli.md, guides/http.md, the guide, and each
+  provider's limits in the Providers overview.
+
+## Spec
+
+`shem calls` answers "what is waiting, and what became of it": the calls a
+provider keeps beyond the request that made them. It is read-only.
+
+- **Scope.** No argument: the whole application. `<actor>`: calls to actors
+  of that type. `<actor> <key>`: calls to that actor (the key in ruling D3's
+  forms), and the invocations it is serving now (kind `open`, as `inspect`
+  shows them). `fn/<name>`: kept calls of that function.
+- **Kinds.** `submitted` (a receipt: `submit`, `POST .../receipts`),
+  `triggered` (`trigger`, `Prefer: respond-async`, kept until applied),
+  `timed` (`trigger --at`, `Trigger-At`, `triggerAt`, kept until it has run),
+  `open` (one actor only). A triggered or timed call leaves the listing once
+  applied (the provider no longer keeps it); a submitted one stays, ended,
+  for as long as it can be attached (ticket 32).
+- **Options.** `--state pending|ended|all` (default `pending`: not yet
+  ended; `ended` shows only receipts); `--kind <k>` (repeatable); `--limit`,
+  `--after` and `--json` as `shem actors`. Global `--app`, `--url`, `-H`.
+- **Order.** Timed calls by due time, then the rest by handle; stable, so
+  paging repeats and skips nothing kept throughout.
+- **Output, text.** One line per call: kind, status or due time, target,
+  handle:
+
+  ```text
+  timed      2026-12-24T09:00:00.000Z  counter arg:{"start":0} add
+  submitted  running   counter create:7d7e... next  c-8a2e...
+  submitted  error     counter create:7d7e... fail  c-91be...
+  triggered  pending   fn/remind
+  ```
+
+- **Output, `--json`.** `{"calls":[...],"next":null}`, each call
+  `{"kind":"submitted","target":{"actor":"counter","key":"create:7d7e...",
+  "method":"next"},"handle":"c-8a2e...","status":"running","receipt":
+  {...}}`; a function's target is `{"fn":"remind"}`; `timed` adds `at`;
+  an ended receipt adds `end`, its tag (`result`, `error`, `interrupted`,
+  `defect`), not its value (`shem attach` reads that); `receipt` is the
+  receipt as `submit` printed it, so `jq -c '.calls[0].receipt' | shem
+  attach @-` works; `idempotencyKey`, `submitted` and `ended` (times) only
+  where kept; `id` once ticket 71 gives timers ids.
+- **Exit codes.** 0 listed (empty too); 2 a usage mistake: unknown actor
+  or function, a key that does not decode, `--state` or `--kind` not in the
+  lists, bad `--limit` or cursor, or a provider that cannot list that scope
+  (501, as ticket 65); 3 no application answered; 4 the gate refused (401)
+  or inspection is off (403).
+- **Route.** `GET /?calls` with query parameters `actor`, `key`, `fn`,
+  `state`, `kind` (repeatable), `limit`, `after`, answering 200 with the
+  `--json` document. The root carries the application-wide views (this and
+  ticket 68's events) because no actor's name is empty, so it meets no
+  `GET /<actor>` route (spelling to settle with tickets 65, 66, 68, 69).
+
+By provider:
+
+| Provider | Kept, and listed | Limits |
+| --- | --- | --- |
+| memory | client records, triggered and timer entries | in process: none |
+| SQLite | the same, in the store | timers fire only while it runs |
+| Cluster | its pending messages and Shem's records | ended: per ticket 32 |
+| Cloudflare | per object | whole app: needs ticket 65's index |
+| Golem | inbox agents (receipts); timed: to check | needs `cleanup` |
+
+- In process on memory nothing outlives the command, so the listing is
+  empty, with the memory note on stderr pointing at `shem serve`.
+- In process on SQLite the Layer's start resumes the store's due work before
+  the listing is read (as for `inspect`), so a timer already due may have
+  run and left the list; said on stderr when it happens.
+- `--url` and `serve` list the server's provider; a deployment's timers fire
+  on their own, so the list moves while it is read: paging is stable only for
+  what stays kept.
+
+It refuses: `fn/<name> <key>` (a function has no key), `--state ended` with
+`--kind timed` or `triggered` (they leave the listing once applied: exit 2,
+saying so), and a scope the provider cannot list (501).
+
+Open questions:
+
+- Whether to keep submission times and idempotency keys (a store change), so
+  "did my call with key k run" can be answered by key: lean yes, with a
+  `--idempotency-key <k>` filter.
+- Golem: whether its REST API lists an agent's scheduled invocations; if
+  not, timed calls on Golem are a documented limit.
+- Cloudflare application-wide listing: through ticket 65's index (actors)
+  and an index of function objects, or limited to one actor.
+- Whether `open` should be listed application-wide (it needs every
+  snapshot read: lean no, one actor only).
+
+## Use cases
+
+- A developer who ran `shem trigger fn/remind --at ...` checks the reminder
+  is kept and when: `shem calls fn/remind --url http://localhost:8787`.
+- A coding agent that lost a receipt finds it: `shem calls counter
+  create:7d7e... --kind submitted --json`, then pipes its `receipt` to `shem
+  attach @-`.
+- A CI job asserts that a test left nothing behind: `shem calls --json |
+  jq '.calls | length'` is 0 after the suite.
+- An operator investigating a stuck workflow sees an actor's `open`
+  invocations and the timed retry due in five minutes.
+- After a restart, a developer checks that the calls the old process kept
+  are still pending, to confirm durability by hand.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  list the calls a provider keeps: submitted (receipts), triggered and
+  timed calls; for one actor, the invocations it is serving
+
+USAGE
+  shem calls [flags] [<actor> [<key>] | fn/<name>]
+
+ARGUMENTS
+  actor string   an actor type, or fn/<name> (optional)
+  key string     an actor's key: JSON, null, arg:... create:...
+
+FLAGS
+  --state s        pending (default), ended or all
+  --kind k         submitted, triggered, timed or open (repeatable)
+  --limit n        at most n calls (1 to 1000, default 100)
+  --after cursor   the page after this one
+  --json           as JSON, with each receipt, ready for attach
+
+INHERITED FLAGS
+  --app module                the application module
+  --url base                  a deployment (default: $SHEM_URL)
+  --header, -H 'Name: value'  send a header with --url (repeatable)
+
+EXAMPLES
+  # what is waiting on a local server
+  shem calls --url http://localhost:8787
+  timed      2026-12-24T09:00:00.000Z  fn/remind
+  submitted  running  counter create:7d7e... next  c-8a2e...
+
+  # wait for the first running receipt of a counter
+  shem calls counter --kind submitted --json \
+    | jq -c '.calls[0].receipt' | shem attach @-
+```
+
+## Acceptance criteria
+
+1. Given a persistent application where a call was submitted, a call
+   triggered for a time an hour ahead, and a function triggered `--at`, `shem
+   calls` lists all three with kinds `submitted`, `timed`, `timed`, and exits
+   0.
+2. Once the submitted call ends, it is absent from the default (`pending`)
+   listing and present under `--state ended` with its end's tag; while it
+   can be attached it stays listed, and not after (ticket 32's retention).
+3. Once a timed or triggered call has run, it is no longer listed.
+4. `<actor>`, `<actor> <key>` and `fn/<name>` narrow the listing to calls
+   to that type, actor or function; `<actor> <key>` adds the actor's `open`
+   invocations.
+5. The `receipt` of a listed submitted call, piped to `shem attach @-`,
+   attaches to that call.
+6. `--kind` and `--state` filter as documented; an unknown value, `--state
+   ended --kind timed`, `fn/x <key>`, an unknown actor or function, and a key
+   that does not decode each exit 2 with a `shem:` line or the router's
+   error.
+7. Paging with `--limit` and `next` lists each call kept throughout exactly
+   once.
+8. Listing changes nothing: no call runs, is applied or is removed because
+   it was listed (property suite).
+9. Over `--url`, the route is 403 (exit 4) without the admin option, 401
+   (exit 4) when its verifier refuses, 200 when it accepts.
+10. In process on memory the listing is empty, with the memory note on
+    stderr.
+11. The same history gives the same listing on memory (via `serve`), SQLite,
+    Cluster, Cloudflare (Miniflare, per actor, and application-wide if
+    ticket 65's index lands) and Golem (receipts; timed calls or a documented
+    501); each limit answers 501 and exits 2 with its reason.
+12. Unreachable `--url`, or a Layer that fails, exits 3.
+13. `shem calls --help` prints the help on stdout and exits 0; guides/cli.md,
+    guides/http.md, the guide and the Providers overview document it.
 
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent).
+- 2026-12-16: tightened from the research. Expected: `fn/<name>` scope, `open`
+  for one actor only, keys and times only where kept; Plan: what each provider
+  keeps today, the missing times and keys, ticket 71's ids.

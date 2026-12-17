@@ -22,32 +22,230 @@ Restate's `state get` and Temporal's `describe` are the analogues
 
 ## Expected
 
-`shem inspect <actor> <key> [--json]` prints one actor: its state as JSON
-(encoded by its implementation's state Schema, as its snapshot is), its mode,
-its open calls and routes, its timers and its pending outbox, read-only. A
-route on every router (admin-gated, as ticket 65 settles) serves it; in
-process the provider is read directly.
+`shem inspect <actor> <key> [--json]` prints one actor, read-only: its state
+as JSON (encoded by its implementation's state Schema, as its snapshot holds
+it), its active mode and the mode's state, the calls it has open (its
+requests, by slot and key), the invocations it is serving, its timers and
+its pending outbox, and its turn count. A route, `GET /<actor>/<key>`, serves
+it on every router, behind the inspection gate of ticket 65; in process the
+provider is read directly.
 
 ## Plan
 
 - A provider capability `inspect(actorType, id)` returning the snapshot's
-  parts; the state is encoded with the hosted implementation's state Schema,
-  so the server (which has the implementation) encodes it, and the CLI prints
-  JSON whether in process or over `--url`.
-- An actor never created: `no actor "a" with key "k"` (404), as calls say.
+  parts (`HostSnapshot`: the engine tree `node`, `outgoing`, `incoming`,
+  `turn`; the timers and triggered entries kept beside it; on Cloudflare the
+  stored sends not yet gone). The tree is stored encoded, so the server
+  prints what it holds and need not decode it; the server, which has the
+  implementation, splits the tree into state and modes.
+- An actor never created: `no actor "a" with key "k"` (404), the words
+  calls use (decision 487). Inspect never creates an actor: an `arg:` key
+  never called is reported missing, not brought to life.
+- A snapshot the running code cannot read (ticket 13,
+  `SnapshotUndecodable`) is still shown, as stored, marked unreadable with
+  the reason: inspecting it is how one debugs that case.
 - Editing state stays out (it would bypass methods); a later ticket if ever
   wanted.
-- Cloudflare reads the object's storage; Golem the agent's snapshot through a
-  `ShemCall`-style read; Cluster its store.
+- Cloudflare: the Worker forwards to the actor's object, which reads its
+  storage (`host#<n>`, its alarm's list, its stored sends). Golem: a
+  read-only method on the actor agent beside `exists` and `waiting`, which
+  the router calls. Cluster: its store, from any runner.
 
 ## Done when
 
 - The provider property suite checks that inspect after a sequence of calls
-  shows the state the interpreter predicts, on every provider.
-- test/cli.ts checks the command; documented in guides/cli.md and
-  guides/http.md.
+  shows the state the interpreter predicts, and that inspecting changes
+  nothing, on every provider.
+- test/cli.ts checks the command, its refusals and exit codes; documented in
+  guides/cli.md, guides/http.md and the guide's command-line section.
+
+## Spec
+
+`shem inspect <actor> <key>` shows what one actor holds now. It is
+read-only: it runs no turn, fires no timer, sends nothing and writes no
+snapshot.
+
+- **Arguments.** `<actor>` and `<key>`, the key in the CLI's three forms
+  (JSON constructor argument, `null` for a singleton, `arg:...` or
+  `create:...` as Shem prints it; ruling D3). A key that does not decode
+  under the constructor's Schema is 400 (exit 2, with `issues`).
+- **Options.** `--json`; `--state` prints only the state's JSON (for `jq`
+  and diffs). Global `--app`, `--url`, `-H`.
+- **Output, `--json`.** One document, indented on a terminal:
+
+  ```json
+  {"actor":"desk","key":"arg:\"d1\"","turn":7,"readable":true,
+   "state":{"log":["approved"]},
+   "mode":{"name":"counting","state":21,"mode":null},
+   "calls":[{"slot":"search","key":"tea","target":"fn/search",
+             "handle":"c-8a2e..."}],
+   "serving":[{"handle":"c-41f0...","method":"submit",
+               "caller":"desk/arg:\"d1\""}],
+   "timers":[{"at":"2026-12-24T09:00:00.000Z","wire":"invoke",
+              "method":"add"}],
+   "outbox":[{"to":"counter/arg:{\"start\":0}","wire":"invoke"}]}
+  ```
+
+  `state` is the root's state as stored (`null` for an actor with none);
+  `mode` is the active mode, nested for a mode with modes of its own, or
+  `null`; `calls` its open requests (slot, key, target, handle); `serving`
+  the invocations it serves (handle, method, caller: an actor's id, a
+  function, or `external` for HTTP and receipts); `timers` its scheduled
+  wires (time, and the method for a trigger; an id once ticket 71 gives
+  one); `outbox` sends stored and not yet delivered (Cloudflare and Golem
+  keep these; memory, SQLite and Cluster answer `[]` between turns). With
+  `"readable":false`, a `reason` says why the running code cannot read it,
+  and `state` is the stored tree, undivided.
+- **Output, text.** A short summary: the id and turn, then `state` (its JSON,
+  compact), `mode`, and one line per open call, served invocation, timer and
+  outbox entry; `none` for an empty part.
+- **Exit codes.** 0 shown (an unreadable snapshot too); 2 a usage mistake: a
+  missing argument, unknown actor (`no actor "x"`), `fn/...`, a key that
+  does not decode, or no actor with that key (404 `no actor "desk" with key
+  "arg:\"d9\""`); 3 no application answered; 4 the gate refused (401) or
+  inspection is off (403), as ticket 65.
+- **Route.** `GET /<actor>/<key>` (key URI-encoded or `~` base64url, as
+  every route), 200 with the `--json` document; 404 and 400 in the words
+  calls use; 401 and 403 from the gate.
+
+By provider:
+
+| Provider | In process | `--url` and `serve` |
+| --- | --- | --- |
+| memory | only actors made by this command: 404 | the server's actor |
+| SQLite | the store's snapshot | the server's store |
+| Cluster | (not in process) | the store, from any runner |
+| Cloudflare | (not in process) | the object's storage, alarm and sends |
+| Golem | (not in process) | the agent's state, by a read-only method |
+
+- In process on memory, every key is 404, with the memory note on stderr
+  pointing at `shem serve` (ticket 56).
+- In process on SQLite, building the Layer starts the provider, which
+  resumes what the store holds (due timers fire, triggered calls run) before
+  the actor is read, as with every command; the command says so on stderr
+  when it happens. Inspect itself changes nothing.
+- On Golem the read is an invocation of the agent, so it appears in the
+  agent's oplog (Golem records every invocation) and wakes a suspended
+  agent; it changes no Shem state. Inspecting an id never created leaves no
+  agent behind (the router's lookup cleans up, as for calls).
+- On Cloudflare the read wakes the object; a stored send it holds is not
+  sent by the read (only its alarm or a wire sends it).
+
+It refuses: a function (`fn/<name>`), a missing key, a key in none of the
+three forms, and any edit of state (no such option exists).
+
+Open questions:
+
+- Whether the Golem read should avoid the oplog entry (Golem's agent
+  metadata may not carry Shem's state: a read method is the lean).
+- Whether in process on SQLite the store should be read without starting
+  the provider, so nothing resumes first (lean: yes, if the store can be
+  opened without hosting; else the stderr note).
+- The text form's layout, once ticket 79 settles every command's output.
+
+## Use cases
+
+- A developer whose counter answers 4 when they expected 5 runs `shem
+  inspect counter '{"start":0}'` and sees the state and the trigger still
+  waiting in `timers`.
+- A coding agent, after a failing property run, inspects the actor the
+  failure names with `--json` and compares `state` with what the
+  interpreter predicts.
+- A script waits until a review desk leaves `reviewing`: it polls `shem
+  inspect desk '"d1"' --json | jq -r .mode.name` until it reads `idle`.
+- An operator after a deploy whose snapshot the new code cannot read (ticket
+  13) inspects the actor and reads `"readable":false` and the reason, without
+  waking its callers.
+- CI diffs `shem inspect --state` before and after a migration run to check
+  the state survived unchanged.
+
+## Help sketch
+
+```text
+DESCRIPTION
+  show one actor, read-only: its state (as its state Schema encodes
+  it), mode, open calls, served invocations, timers and outbox
+
+USAGE
+  shem inspect [flags] <actor> <key>
+
+ARGUMENTS
+  actor string   an actor type's name
+  key string     its key: JSON ('{"start":0}', '"alice"'), null, or
+                 arg:... create:... as Shem prints it
+
+FLAGS
+  --state   print only the state's JSON
+  --json    the whole actor as one JSON document
+
+INHERITED FLAGS
+  --app module                the application module
+  --url base                  a deployment (default: $SHEM_URL)
+  --header, -H 'Name: value'  send a header with --url (repeatable)
+
+EXAMPLES
+  # a counter, as text
+  shem inspect counter '{"start":0}'
+  counter arg:{"start":0}  turn 3
+  state    {"n":3}
+  mode     none
+  calls    none
+  serving  none
+  timers   2026-12-24T09:00:00.000Z add
+  outbox   none
+
+  # only the state
+  shem inspect counter '{"start":0}' --state
+  {"n":3}
+
+  # no such actor
+  shem inspect counter create:00000000-0000
+  {"error":"no actor \"counter\" with key \"create:00000000-0000\""}
+  (on stderr; exit 2)
+```
+
+## Acceptance criteria
+
+1. Given a persistent counter after `add by:=2` twice from `start:0`, `shem
+   inspect counter '{"start":0}' --state` prints its state as its state
+   Schema encodes it and exits 0.
+2. `--json` prints one document with `actor`, `key`, `turn`, `readable`,
+   `state`, `mode`, `calls`, `serving`, `timers` and `outbox`; indented on a
+   terminal, compact in a pipe.
+3. A machine with modes shows the active mode's name and state, nested for a
+   `Mode.make` with modes of its own, and `null` when none is active.
+4. An actor with an open `Call.many` request shows it in `calls` with its slot
+   and key; an actor serving a submitted call shows its handle in `serving`;
+   a pending `trigger --at` shows its time in `timers`.
+5. Inspecting changes nothing: the snapshot, timers and outbox are identical
+   before and after, and no turn runs (property suite, every provider).
+6. A key never created (`create:` unknown, or an `arg:` key never called) is
+   404 `no actor "counter" with key "..."`, exit 2, and the actor is not
+   created by the attempt (a later `inspect` is still 404; on Golem no agent
+   remains).
+7. An unknown actor type, `fn/greet`, a missing key, and a bare-word key
+   exit 2 with the words the CLI uses for calls.
+8. A snapshot written by Schemas the running code cannot read is shown with
+   `"readable":false` and a `reason`, exit 0.
+9. Over `--url`, the route is 403 (exit 4) on a router without the admin
+   option, 401 (exit 4) when its verifier refuses, and 200 when it accepts.
+10. In process on memory every key is 404 with the memory note on stderr.
+11. The same sequence of calls gives the same `state`, `mode` and `calls` on
+    memory (via `serve`), SQLite, Cluster, Cloudflare (Miniflare) and Golem
+    (property suite); `outbox` may differ only where the docs say a provider
+    keeps one.
+12. Unreachable `--url`, or a Layer that fails, exits 3.
+13. `shem inspect --help` prints the help on stdout and exits 0; guides/
+    cli.md, guides/http.md and the guide document the command, the route and
+    each provider's behaviour (Golem's oplog entry, SQLite's resumption).
 
 ## Log
 
 - 2026-12-16: proposed in research/shem-cli-roadmap.md, accepted for
   write-up by John (decision 495).
+- 2026-12-16: spec, use cases, help sketch and acceptance criteria added
+  (research by an agent).
+- 2026-12-16: tightened from the research. Expected: route named (`GET
+  /<actor>/<key>`), turn count added; Plan: what the snapshot holds, inspect
+  never creates, an unreadable snapshot (ticket 13) is shown, Golem by an
+  agent method.
