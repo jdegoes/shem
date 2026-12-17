@@ -6,7 +6,7 @@ kind: feature
 area: [core, docs]
 assignee: agent (ticket 62 branch)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495, 496, 501]
 resolution: null
 closed_by: null
@@ -311,3 +311,9 @@ against Claude Code's documentation when writing the guide.
   Golem servers are scheduled by the coordinator); and `--provider` and
   `--target`'s provider forms, with tickets 57 and 78. So the ticket
   stays in progress.
+- 2026-12-17: the Claude Code lines checked against Claude Code's MCP
+  documentation (code.claude.com/docs/en/mcp) and `claude mcp add
+  --help`: `claude mcp add shem -- npx shem mcp …` (stdio is the default
+  transport; arguments after `--` reach the server unchanged) and the
+  `.mcp.json` shape (`mcpServers`, `command`, `args`; `type` is needed
+  only for a `url` entry) are as documented.
