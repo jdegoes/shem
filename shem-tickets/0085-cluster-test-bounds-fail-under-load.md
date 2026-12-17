@@ -1,0 +1,55 @@
+---
+id: 85
+title: "Cluster checks with fixed bounds fail under load"
+state: open
+kind: bug
+area: [provider-cluster, tests]
+assignee: unassigned
+created: 2026-12-17
+updated: 2026-12-17
+decisions: [391]
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+Under the full suite (28 files at a time, load about 19), ten `code/shem-cluster`
+checks fail without any wrong outcome (no double run, no splice, no wrong
+value), and pass when run alone, even at load 13 to 25. Evidence:
+`~/.shem-test-failures/test-2026-12-17T05-39-31-398Z-3G0yJm`.
+
+- `gates-derive` GD6 and GD3: timing-probe controls. A helper process holds
+  the SQLite lock on a fixed schedule, and the phase slips under load (46 kept
+  failures since 2026-12-15).
+- `adversarial67` (a 3 s raw-socket wait), `shard-move` (a 15 s control) and
+  `sqlite-one-writer` SQ4 (a 20 s bound; took 36 s): fixed bounds that do not
+  scale with load.
+- `ticket25`: "ran with no runner", a fixed 1 s window. Inferred, not verified:
+  the timed run fired while the runner was still shutting down.
+- `ticket27`, `ticket27-end`, `ticket28`, `ticket30`, `ticket31`: liveness
+  gates that gave no verdict or missed, at utilisation 0.49 to 0.98 on
+  saturated storage.
+
+A pass on rerun does not clear a failure.
+
+## Expected
+
+Every check passes alone and in the full suite. A bound is either derived
+from a measurement under the conditions it runs in, or is a real limit the
+implementation must meet; a check that cannot tell "slow" from "wrong" must
+say "inconclusive" with its measured load, never pass or fail on timing alone.
+
+## Plan
+
+For each check, establish whether the bound is a property of Shem (then a miss
+is a Shem bug to fix) or of the test harness (then derive it from measurement,
+or make the check load-independent). No bound is raised to hide a race. Each
+change keeps its mutant.
+
+## Done when
+
+- Each listed check's cause is named and fixed, each with its mutant still
+  caught.
+- The Cluster suite passes 10 full runs in a row under the standard parallel
+  load, with the load recorded.
