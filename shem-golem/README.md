@@ -48,6 +48,26 @@ Shem is a dependency (`"shem": "file:../shem"`, copied by `.npmrc`'s
 `install-links`); effect is pinned to the Golem Effect SDK's version
 (4.0.0), which Shem accepts as a peer.
 
+An application module without its provider (`Cli.app(definitions,
+implementations)`) needs no entry: `shem deploy golem` generates the
+component with `generate` (`shem-golem/generate`, `generate.mjs`) into
+the project's `.shem/deploy/golem/`, a Golem application of its own
+whose `golem.yaml` includes the project's (written once by
+`golemYaml`) and the permission cards made from the module's actors
+(`src/cards.ts`). Its entry calls `hostApp(application)`
+(`src/app-host.ts`): the actors and functions read from the module's
+Layer, with a provider that collects them (as shem-cloudflare's
+`hostApp`), hosted by `host` with the router at `/shem`, the helper
+agents' cleanup from the environment (`cleanupFromEnv`) and the
+inspection routes open to `SHEM_INSPECTION_TOKEN`. The module is
+bundled first (rollup, `shem/cli` as its `cli/app.js`, `effect` left to
+Golem's embedded copy), since the rest of `shem/cli` is Node's. The
+folder's `package.json` pins effect to 4.0.0, so the project keeps its
+own (the `shem` command needs 4.1); Golem's build manages that
+`package.json`, which is why the application is rooted there. Checked
+by `scripts/cli-init.mjs` (CLI-INIT-GL2 and GL3: generated, and built
+with `golem build`) and, on a server, `scripts/cli-deploy-generated.mjs`.
+
 ## Permission cards
 
 Each actor agent type runs under a least-privilege card derived from the

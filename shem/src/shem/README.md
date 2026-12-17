@@ -2380,10 +2380,18 @@ shem skill --path                              # the skill for coding agents' fo
   macOS), so the deploy holds the switch until each changed component's
   new revision has loaded (else switches back and forward), checks the
   revision, and moves Shem's actor agents to it. It needs the `golem`
-  CLI (Golem 1.6) and a `golem.yaml` in the project whose HTTP API
-  deployment serves the router (`ShemHttp`); generating that file and
-  the component from the module is not available yet, nor is
-  `--entry`. `-L`, `-C` and `-E <env>` pass through to `golem deploy`
+  CLI (Golem 1.6) and shem-golem in the project. It generates the
+  component from the module (without its provider): `golem.yaml`
+  written once in the project, the user's from then on (its component
+  in `.shem/deploy/golem`, the HTTP API deployment serving the router,
+  `ShemHttp`), and `.shem/deploy/golem/` rewritten on every deploy (the
+  Golem application, rooted there so the project's `package.json` keeps
+  its `effect`; the entry hosting the module with shem-golem's
+  `hostApp`; the module bundled with `Cli.app` alone; `effect` pinned
+  to 4.0.0; the permission cards from its actors). `--entry <file>`
+  deploys an entry of the user's as that component; a `golem.yaml`
+  whose components have folders of their own is deployed as it is.
+  `-L`, `-C` and `-E <env>` pass through to `golem deploy`
   and pick the environment the URL is read from (its `domain`, or its
   `subdomain` on the local server or cloud, path `/shem`);
   `--skip-agent-updates` leaves the agents on their revisions (said on

@@ -15,6 +15,54 @@ import { counter, desk, price } from "./app.js"
 host({ actors: [counter, desk], functions: price })
 ```
 
+An application module without its provider (`Cli.app(definitions,
+implementations)`, as `shem init --provider golem` writes) needs no
+entry of its own: `shem deploy golem` generates the component from it
+and deploys it.
+
+## Deploying an application module
+
+`shem deploy golem` writes `golem.yaml` in the project once (yours from
+then on: the app, environments `local` and `cloud`, one component in
+`.shem/deploy/golem`, the HTTP API deployment that serves the router)
+and, on every deploy, the component in `.shem/deploy/golem/`:
+
+```text
+.shem/deploy/golem/
+  golem.yaml        includes ../../../golem.yaml and cards.yaml
+  cards.yaml        permission cards, from the module's actors
+  package.json      effect 4.0.0, the Golem Effect SDK, its build tools
+  src/main.ts       hostApp(application): host({ actors, functions,
+                    http: "/shem", cleanup })
+  src/app.bundle.js the module, bundled with Cli.app alone
+```
+
+```ts title=".shem/deploy/golem/src/main.ts"
+import application from "./app.bundle.js"
+import { hostApp } from "<shem-golem>/src/app-host.js" // its path in node_modules
+
+hostApp(application)
+```
+
+`hostApp` (shem-golem's `src/app-host.ts`) reads the module's actors
+and functions from its Layer, with a provider that collects them, and
+hosts them as `host` does, with the router at `/shem`, the helper
+agents' cleanup from the component's environment, and the inspection
+routes open to `SHEM_INSPECTION_TOKEN` when the environment sets it. A
+module whose Layer includes its provider is refused.
+
+The Golem application is rooted in `.shem/deploy/golem/`, not in the
+project, because Golem's build manages its root's `package.json` (it
+pins `effect` to 4.0.0 there and adds its build tools): your project
+keeps its own `effect` (the `shem` command needs 4.1). The module is
+bundled first so that only `Cli.app` from `shem/cli` reaches the
+component: the rest of the command line is Node's, which Golem's
+JavaScript runtime does not have. Run other `golem` commands for the
+application with `-A .shem/deploy/golem/golem.yaml`. With `--entry
+<file>`, your own entry is deployed as that component instead (no
+cards are generated for it); a `golem.yaml` whose components have
+folders of their own is deployed as it is.
+
 ## How Shem maps onto Golem
 
 Golem runs one invocation per agent at a time and recovers agents itself:

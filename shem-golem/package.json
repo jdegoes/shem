@@ -4,7 +4,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    "./local": "./local.mjs"
+    "./local": "./local.mjs",
+    "./generate": "./generate.mjs"
   },
   "dependencies": {
     "@golemcloud/effect-golem": "2.0.4",

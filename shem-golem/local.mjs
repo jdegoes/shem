@@ -4,11 +4,11 @@
 // start a throwaway local Golem server for the command (`golem server run` on free ports, as scripts/golem-server.mjs
 // does), which keeps nothing past it: said in a note.
 //
-// Not yet: generating the module's Golem component and deploying it (ticket 76's generated component, which golem-local
-// shares with `shem deploy golem`), so after the checks the start fails, saying so. The component needs the module's
-// implementations hosted by this package's `host` (an adapter as shem-cloudflare's src/app-host.ts, collecting the
-// actor implementations from the module's Layer), its golem.yaml (agents' permission cards from scripts/cards.ts) and a
-// deploy that waits for the new revision's load (scripts/deploy.mjs).
+// Not yet: deploying the module's component on that server (ticket 57), so after the checks the start fails, saying
+// so. The component itself is ticket 76's, shared with `shem deploy golem`: `generate` (./generate.mjs) writes it into
+// .shem/deploy/golem/, its entry hosting the module with `hostApp` (src/app-host.ts), its permission cards from
+// src/cards.ts; what remains here is a throwaway server for it and the deploy that waits for its load
+// (scripts/deploy.mjs).
 import { spawnSync } from "node:child_process"
 
 /** The launcher, with how it runs `golem` and reaches a server (a test gives its own). */

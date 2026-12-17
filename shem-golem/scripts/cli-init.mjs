@@ -1,14 +1,18 @@
 // `shem init --provider golem` (ticket 59), the part that needs no Golem server: the template written into a
 // temporary folder by the core's `shem` (../shem/bin/shem.mjs), installed (shem and this package as its `file:`
 // dependencies, the Golem Effect SDK at this package's version), built and tested (its tests call through `shem` on
-// memory), and called with --provider memory. Its package.json names golem-local, which runs it once ticket 76 generates
-// the component; then `shem call` with no flags and `shem deploy golem` against a local server join this check (they
-// need a server: test.sh's later parts). Run by test.sh's setup part; needs the core built (`npm run build` in
+// memory), and called with --provider memory. Then `shem deploy golem --plan -L` (ticket 76) with a `golem` of the
+// test's own and a stand-in for the local server's health check, which writes golem.yaml (once) and generates the
+// component into .shem/deploy/golem/ (the cards from the module's actors, the module bundled without the command line),
+// and the real `golem build` of it, which needs no server (skipped, said, without the golem CLI). Its package.json
+// names golem-local; `shem call` with no flags and a real `shem deploy golem` need a server: test.sh's later parts. Run by test.sh's setup part; needs the core built (`npm run build` in
 // ../shem). Every process through the core's test/children.ts (built), so none outlives the file.
 //
 // Each check prints `ok - <name>`; any failure exits non-zero.
 import assert from "node:assert/strict"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -23,8 +27,8 @@ const its = join(app, "node_modules", "shem", "bin", "shem.mjs")
 const lines = (text) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
 
 runWithChildren(async (spawn) => {
-  const run = (command, args, cwd = app) => new Promise((done) => {
-    const child = spawn(command, args, { cwd, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } })
+  const run = (command, args, cwd = app, env = {}) => new Promise((done) => {
+    const child = spawn(command, args, { cwd, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env } })
     let out = "", err = ""
     child.stdout.on("data", (b) => { out += b })
     child.stderr.on("data", (b) => { err += b })
@@ -63,4 +67,42 @@ runWithChildren(async (spawn) => {
     assert.deepEqual([r.code, r.out], [0, [want]], `${args.join(" ")}: ${r.err.join("\n")}`)
   }
   console.log("ok - CLI-INIT-GL1 init --provider golem writes an application naming golem-local that installs (this package, the Golem Effect SDK), builds, passes its tests and answers on memory")
+
+  // ---- CLI-INIT-GL2 deploy golem generates the component (ticket 76): golem's plan stood in, the health check too
+  const bin = join(tmp, "bin")
+  mkdirSync(bin)
+  writeFileSync(join(bin, "golem"), `#!/bin/sh\necho "$@" >> "${join(tmp, "golem.log")}"\nif [ "$1" = "--version" ]; then echo "golem 1.6.4"; fi\nexit 0\n`)
+  chmodSync(join(bin, "golem"), 0o755)
+  const health = await new Promise((done) => { const s = createServer((_, res) => res.writeHead(200).end("ok")).listen(0, "127.0.0.1", () => done(s)) })
+  const stood = { PATH: `${bin}:${process.env.PATH ?? ""}`, GOLEM_BUILTIN_LOCAL_URL: `http://127.0.0.1:${health.address().port}` }
+  const before = readFileSync(join(app, "package.json"), "utf8")
+  const planned = await run(process.execPath, [its, "deploy", "golem", "--plan", "-L"], app, stood)
+  assert.equal(planned.code, 0, `deploy golem --plan: ${planned.err.join("\n")}`)
+  const gen = join(app, ".shem", "deploy", "golem")
+  assert.match(readFileSync(join(app, "golem.yaml"), "utf8"), /^ {4}dir: \.shem\/deploy\/golem$/m, "golem.yaml written, its component generated")
+  assert.ok(planned.err.some((l) => l.startsWith("shem: wrote ")), "says it wrote golem.yaml")
+  assert.deepEqual(readFileSync(join(tmp, "golem.log"), "utf8").trim().split("\n").at(-1), `deploy --plan -A ${join(gen, "golem.yaml")} -L`, "golem's plan of the generated application")
+  assert.equal(readFileSync(join(app, "package.json"), "utf8"), before, "the project's package.json untouched")
+  const cards = readFileSync(join(gen, "cards.yaml"), "utf8")
+  assert.match(cards, /ShemCounter:/, "the module's actor's cards")
+  assert.ok(!existsSync(join(gen, "cards.mjs")), "no cards.mjs left")
+  const bundle = readFileSync(join(gen, "src", "app.bundle.js"), "utf8")
+  assert.ok(!bundle.includes("platform-node"), "the module bundled without the command line (Node's)")
+  assert.match(readFileSync(join(gen, "src", "main.ts"), "utf8"), /^hostApp\(application\)$/m, "the entry hosts the module")
+  const generatedPkg = JSON.parse(readFileSync(join(gen, "package.json"), "utf8"))
+  assert.deepEqual([generatedPkg.dependencies.effect, generatedPkg.dependencies["@golemcloud/effect-golem"]], [own.dependencies.effect, own.dependencies["@golemcloud/effect-golem"]], "effect and the SDK at Golem's versions")
+  const again = await run(process.execPath, [its, "deploy", "golem", "--plan", "-L"], app, stood)
+  health.close()
+  assert.ok(again.code === 0 && !again.err.some((l) => l.startsWith("shem: wrote ")), `golem.yaml not written again: exit ${again.code}: ${again.err.join("\n")}`)
+  console.log("ok - CLI-INIT-GL2 deploy golem --plan in the init'd application writes golem.yaml once and generates .shem/deploy/golem (cards from its actors, the module bundled without Node's command line, effect and the SDK at Golem's versions), the project's package.json untouched")
+
+  // ---- CLI-INIT-GL3 the generated component builds with Golem's own build (no server needed)
+  if (spawnSync("golem", ["--version"]).status !== 0) console.log("# CLI-INIT-GL3 skipped: no golem CLI")
+  else {
+    const built = spawnSync("nice", ["-n", "19", "golem", "--yes", "-A", join(gen, "golem.yaml"), "build"], { cwd: gen, encoding: "utf8", env: { ...process.env, SHEM_GOLEM_AGENT_API_URL: "http://localhost:9881" } })
+    assert.equal(built.status, 0, `golem build: ${(built.stdout + built.stderr).split("\n").slice(-30).join("\n")}`)
+    assert.ok(existsSync(join(gen, "golem-temp", "agents")), "the component's wasm built")
+    assert.ok(!existsSync(join(app, "golem-temp")) && !existsSync(join(app, "AGENTS.md")), "nothing of Golem's written in the project")
+    console.log("ok - CLI-INIT-GL3 the generated component builds with golem build, rooted in .shem/deploy/golem")
+  }
 })

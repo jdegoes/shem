@@ -9,11 +9,11 @@
 // switch-forward command), --plan, --target, the environments and golem.yaml's reader. In process (`Cli.run` with test
 // services, test/cli-capture.ts), in project folders of the test's own.
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
-import { GolemDeployScripts } from "../src/shem/cli/deploy.js"
+import { type GolemGenerator, GolemDeployScripts, GolemGenerators } from "../src/shem/cli/deploy.js"
 import { environmentOf, manifestOf, readYaml, routerUrlOf, servesRouter } from "../src/shem/cli/golem-deploy.js"
 import { captured, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
@@ -139,6 +139,23 @@ const closed: Server = await new Promise((done) => { const s = createServer().li
 const closedUrl = `http://127.0.0.1:${(closed.address() as { port: number }).port}`
 await new Promise((done) => closed.close(done))
 
+/** The generator, standing in for shem-golem's (shem-golem's own tests cover it): what it is given goes to `generated`;
+ *  it writes a generated golem.yaml, as the real one does, and FAKE_GENERATE=fail makes it refuse. */
+const generated: Array<{ project: string; module?: string; entry?: string; actors?: ReadonlyArray<unknown>; component: string }> = []
+const generator: GolemGenerator = {
+  appNameOf: (name) => (name ?? "app").replace(/[^a-z0-9-]/g, ""),
+  componentOf: (app) => `${app}:main`,
+  golemYaml: (app) => GOLEM_YAML.replace("app: shemapp", `app: ${app}`).replace("shemapp:main:\n    dir: \"\"", `${app}:main:\n    dir: .shem/deploy/golem`),
+  generate: async (o) => {
+    if (process.env.FAKE_GENERATE === "fail") throw Object.assign(new Error("the module cannot be bundled for Golem: a reason"), { exitCode: 2 })
+    generated.push(o)
+    const dir = join(o.project, ".shem", "deploy", "golem")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "golem.yaml"), "manifestVersion: 1.6.0\nincludes:\n  - ../../../golem.yaml\n")
+    return { dir, manifest: join(dir, "golem.yaml") }
+  }
+}
+
 const argsFile = join(work, "args.ndjson"), golemLog = join(work, "golem.log")
 const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_ARGS: argsFile, FAKE_GOLEM_LOG: golemLog, GOLEM_BUILTIN_LOCAL_URL: healthUrl }
 const runs = () => { try { return readFileSync(argsFile, "utf8").trim().split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { args: Array<string>; cwd: string }) } catch { return [] } }
@@ -147,6 +164,7 @@ const golemCalls = () => { try { return readFileSync(golemLog, "utf8").trim().sp
 const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions, "env"> & { scenario?: string; cwd?: string; env?: Record<string, string | undefined>; script?: string } = {}) => {
   writeFileSync(argsFile, "")
   writeFileSync(golemLog, "")
+  generated.length = 0
   const saved = { ...process.env }
   Object.assign(process.env, env, { FAKE_DEPLOY: options.scenario ?? "held" })
   for (const [k, v] of Object.entries(options.env ?? {})) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
@@ -154,9 +172,10 @@ const deploy = async (args: ReadonlyArray<string>, options: Omit<CaptureOptions,
   process.chdir(options.cwd ?? project)
   const { env: _vars, ...capture } = options
   const run = captured(["deploy", "golem", ...args], capture)
-  const got = await Effect.runPromise(options.script === "default" ? run : run.pipe(Effect.provideService(GolemDeployScripts, async () => options.script ?? script)))
+  const withGenerator = run.pipe(Effect.provideService(GolemGenerators, async () => generator))
+  const got = await Effect.runPromise(options.script === "default" ? withGenerator : withGenerator.pipe(Effect.provideService(GolemDeployScripts, async () => options.script ?? script)))
     .finally(() => { process.chdir(before); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved) })
-  return { ...got, runs: runs(), golem: golemCalls() }
+  return { ...got, runs: runs(), golem: golemCalls(), generated: [...generated] }
 }
 const expect = (got: Captured, code: number, what: string) =>
   assert.equal(got.code, code, `${what}: exit ${got.code} (stdout ${JSON.stringify(got.out)}, stderr ${JSON.stringify(got.err)})`)
@@ -178,13 +197,18 @@ usage(await deploy(["-L"]), /^shem: deploy golem deploys to Golem: give --yes to
 usage(await deploy(["-L", "--yes", "--url", "https://x.example"]), /^shem: deploy calls no application, so it takes no --url/, "--url")
 usage(await deploy(["-L", "--yes", "-H", "A: b"]), /^shem: deploy calls no application, so it takes no --header$/, "-H")
 usage(await deploy(["-L", "--yes", "--provider", "memory"]), /^shem: deploy golem runs the application on golem's own provider, so it takes no --provider$/, "--provider")
-usage(await deploy(["-L", "--yes", "--entry", "main.ts"]), /^shem: --entry is not available yet for deploy golem: the components golem\.yaml declares are deployed/, "--entry (generation not yet)")
+usage(await deploy(["-L", "--yes", "--entry", "main.ts"]), /^shem: --entry deploys your entry as the component generated in \.shem\/deploy\/golem, and .*golem\.yaml names no component with that dir: add one \(dir: \.shem\/deploy\/golem, templates: effect\)/, "--entry with a golem.yaml that names no generated component")
 usage(await deploy(["-L", "--yes", "--entry", "main.ts", "--app", withoutProvider]), /^shem: --entry and --app are two sources of the component: give one/, "--entry with --app")
 usage(await deploy(["-L", "--yes", "--app", withProvider]), /^shem: this module's Layer includes its provider; leave it out, Cli\.app\(definitions, implementations\), so the Golem component supplies its own$/, "a module with its provider")
 const bare = projectOf("bare", { "package.json": JSON.stringify({ name: "bare" }) })
-usage(await deploy(["-L", "--yes"], { cwd: bare }), /^shem: deploy golem deploys the project's golem\.yaml, and .*bare has none: write one \(as shem-golem's\); generating it from the module \(give --app <module>, set \$SHEM_APP, or add "shem": \{"app": "\.\/dist\/app\.js"\} to package\.json\) is not available yet$/, "no module, no golem.yaml")
-const moduleOnly = projectOf("module-only", { "package.json": JSON.stringify({ name: "m", shem: { app: withoutProvider } }) })
-usage(await deploy(["-L", "--yes"], { cwd: moduleOnly }), /^shem: no golem\.yaml in .*module-only: generating the component from the module is not available yet; write a golem\.yaml whose HTTP API deployment serves Shem's router \(the agent ShemHttp\)/, "a module, no golem.yaml")
+usage(await deploy(["-L", "--yes"], { cwd: bare }), /^shem: deploy golem generates the component from the application's module, and none is found \(.*\): give --app <module> or --entry <file>, or write a golem\.yaml whose components you deploy$/, "no module, no golem.yaml")
+assert.ok(!existsSync(join(bare, "golem.yaml")), "no golem.yaml written")
+const twice = projectOf("twice", { "package.json": JSON.stringify({ name: "t" }), "golem.yaml": GOLEM_YAML.replace('dir: ""', "dir: .shem/deploy/golem") + "  shemapp:other:\n    dir: ./.shem/deploy/golem/\n" })
+usage(await deploy(["-L", "--yes", "--app", withoutProvider], { cwd: twice }), /^shem: .*golem\.yaml names \.shem\/deploy\/golem as the folder of more than one component \(shemapp:main, shemapp:other\)/, "two generated components")
+const genNoModule = projectOf("gen-no-module", { "package.json": JSON.stringify({ name: "g" }), "golem.yaml": GOLEM_YAML.replace('dir: ""', "dir: .shem/deploy/golem") })
+usage(await deploy(["-L", "--yes"], { cwd: genNoModule }), /^shem: .*golem\.yaml's component shemapp:main is generated from the application's module, and none is found \(.*\): give --app <module> or --entry <file>$/, "a generated component, no module")
+usage(await deploy(["-L", "--yes", "--app", withoutProvider], { cwd: genNoModule, env: { FAKE_GENERATE: "fail" } }).then((g) => ({ ...g, err: g.err.filter((l) => !l.startsWith("shem: generating")) })),
+  /^shem: the module cannot be bundled for Golem: a reason$/, "a module the generator refuses")
 const noRouter = projectOf("no-router", { "package.json": JSON.stringify({ name: "n" }), "golem.yaml": GOLEM_YAML.replace(/ShemHttp/g, "MyApi") })
 usage(await deploy(["-L", "--yes"], { cwd: noRouter }), /^shem: .*golem\.yaml serves no Shem router: add the agent ShemHttp to an HTTP API deployment/, "a golem.yaml without the router")
 usage(await deploy(["-E", "staging", "--yes"]), /^shem: golem\.yaml has no environment "staging": it has local, cloud$/, "an environment golem.yaml lacks")
@@ -194,7 +218,7 @@ usage(await deploy(["-L", "--yes"], { env: { PATH: noGolem } }), /^shem: the gol
 usage(await deploy(["-L", "--yes"], { env: { FAKE_GOLEM_VERSION: "1.5.2" } }), /^shem: golem 1\.5\.2 is not supported: deploy golem needs Golem 1\.6 \(install it: /, "an unsupported golem")
 const noPackage = await deploy(["-L", "--yes"], { script: "default" })
 usage(noPackage, /^shem: the shem-golem package is not installed in the project: deploy golem runs its deploy \(npm install shem-golem\)$/, "shem-golem not installed")
-ok("GD1 deploy golem refuses, each with one shem: line and exit 2 and nothing deployed: -L with -C or -E, --plan with --skip-agent-updates, off a terminal without --yes, --url, -H, --provider, --entry (not yet) and --entry with --app, a module with its provider, no golem.yaml (with no module, or a module), a golem.yaml without the router, an unknown environment or one without the router's deployment, golem missing or unsupported, shem-golem not installed")
+ok("GD1 deploy golem refuses, each with one shem: line and exit 2 and nothing deployed: -L with -C or -E, --plan with --skip-agent-updates, off a terminal without --yes, --url, -H, --provider, --entry with no generated component and --entry with --app, a module with its provider, no golem.yaml and no module (none written), a golem.yaml without the router, two components in .shem/deploy/golem, a generated component with no module, a module the generator refuses, an unknown environment or one without the router's deployment, golem missing or unsupported, shem-golem not installed")
 
 // ---------------------------------------------------------------- GD2 the question, and --yes
 const asked = await deploy(["-L"], { stdinIsTTY: true, stdin: "y\n" })
@@ -310,5 +334,36 @@ assert.deepEqual(routerUrlOf(shemGolem, local), { url: URL_LOCAL })
 assert.deepEqual(readYaml("a:\n  - x: 1\n    y: [1, \"two\", {z: true}]\n  - plain # a comment\nb: |\n  one\n  two\nc: 'it''s'\nd:\n- e\n"),
   { a: [{ x: 1, y: [1, "two", { z: true }] }, "plain"], b: "one\ntwo", c: "it's", d: ["e"] })
 ok("GD9 golem.yaml's reader: shem-golem's own manifest (app, environments, the router, includes, the router's URL), and the YAML forms it uses")
+
+// ---------------------------------------------------------------- GD10 the generated component (criteria 1, 11)
+const fresh = projectOf("fresh", { "package.json": JSON.stringify({ name: "fresh-app", shem: { app: withoutProvider } }) })
+const first = await deploy(["-L", "--yes"], { cwd: fresh })
+expect(first, 0, "a module, no golem.yaml")
+const written = readFileSync(join(fresh, "golem.yaml"), "utf8")
+assert.match(written, /^app: fresh-app$/m, "golem.yaml written, its app named from package.json")
+assert.ok(first.err.includes(`shem: wrote ${join(fresh, "golem.yaml")} (once: it is yours from now on, and deploy golem only reads it)`), "says it wrote golem.yaml, once")
+assert.deepEqual(first.generated.map((g) => [g.project, g.module, g.entry, g.component]), [[fresh, withoutProvider, undefined, "fresh-app:main"]], "the component generated from the module")
+assert.ok((first.generated[0]!.actors ?? []).length > 0, "the module's actors collected for the cards")
+const gen = join(fresh, ".shem", "deploy", "golem")
+assert.deepEqual(first.runs, [{ args: ["-A", join(gen, "golem.yaml"), "-L"], cwd: gen }], "shem-golem's deploy run in .shem/deploy/golem with -A its golem.yaml")
+assert.ok(first.err.some((l) => l.startsWith("shem: generating the component fresh-app:main from ")), "the step said")
+writeFileSync(join(fresh, "golem.yaml"), written + "# edited\n")
+const again = await deploy(["-L", "--yes"], { cwd: fresh })
+expect(again, 0, "the second deploy")
+assert.ok(readFileSync(join(fresh, "golem.yaml"), "utf8").endsWith("# edited\n"), "golem.yaml left as the user has it")
+assert.ok(!again.err.some((l) => l.startsWith("shem: wrote ")), "not written again")
+assert.equal(again.generated.length, 1, "the component generated again")
+const planned = await deploy(["-L", "--plan"], { cwd: fresh })
+expect(planned, 0, "--plan of a generated component")
+assert.deepEqual(planned.golem, ["--version", `deploy --plan -A ${join(gen, "golem.yaml")} -L`], "golem deploy --plan with -A the generated golem.yaml")
+const entry = join(fresh, "my-entry.ts")
+writeFileSync(entry, "export {}\n")
+const entered = await deploy(["-L", "--yes", "--entry", "my-entry.ts"], { cwd: fresh })
+expect(entered, 0, "--entry")
+assert.deepEqual(entered.generated.map((g) => [g.module, g.entry, (g.actors ?? []).length]), [[undefined, "my-entry.ts", 0]], "the entry given to the generator, no actors")
+assert.ok(entered.err.includes("shem: note: with --entry no permission cards are generated: your entry's agents get Golem's default cards"), "the cards note")
+const declared = await deploy(["-L", "--yes", "--app", withoutProvider])
+assert.deepEqual([declared.code, declared.generated, declared.runs.map((r) => r.cwd)], [0, [], [project]], "a golem.yaml whose components are the user's: nothing generated, deployed from the project")
+ok("GD10 with a module and no golem.yaml, deploy golem writes golem.yaml once (never again, edits kept), generates the component into .shem/deploy/golem (the module's actors for the cards) on every deploy, and deploys it (-A its golem.yaml, in that folder), --plan included; --entry gives the generator the entry; a golem.yaml whose components are the user's generates nothing")
 
 health.close()

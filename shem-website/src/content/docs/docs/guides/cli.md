@@ -1748,16 +1748,47 @@ deploys without them).
 
 ## Deploying to Golem: `shem deploy golem`
 
-`shem deploy golem` deploys the application's Golem component with
-Shem's Golem deploy, then prints the URL of Shem's router, so every
-other command reaches it with `--url`. You need the `golem` CLI (Golem
-1.6), `shem-golem` installed in the project (`npm install shem-golem`),
-and a `golem.yaml` in the project (the folder of the nearest
-`package.json`) whose HTTP API deployment serves Shem's router, the
-agent `ShemHttp`, as shem-golem's own does. Generating `golem.yaml` and
-the component from the module is not available yet: today the
-components `golem.yaml` declares are deployed, their agent entries
-yours (calling `host({ actors, functions, http: "/shem", cleanup })`).
+`shem deploy golem` turns the application module into a Golem
+component, deploys it with Shem's Golem deploy, then prints the URL of
+Shem's router, so every other command reaches it with `--url`. You need
+the `golem` CLI (Golem 1.6) and `shem-golem` installed in the project
+(`npm install shem-golem`). The module is found as every command finds
+it, and must leave its provider out (`Cli.app(definitions,
+implementations)`): the component supplies Golem's.
+
+The files it writes and owns:
+
+- `golem.yaml`, in the project (the folder of the nearest
+  `package.json`), written once when there is none: the app (named
+  from `package.json`), environments `local` and `cloud`, one component
+  whose folder is `.shem/deploy/golem`, the HTTP API deployment that
+  serves Shem's router (the agent `ShemHttp`, at
+  `<app>.localhost:9006/shem` on the local server), and the
+  component's environment for deleting helper agents (Golem's REST API
+  URL, and the local server's public admin token). From then on it is
+  yours: `deploy` never rewrites it, only reads it. Add a cloud HTTP
+  API deployment, a token of your own from a secret, or
+  `SHEM_INSPECTION_TOKEN` to open the inspection routes, there.
+- `.shem/deploy/golem/`, rewritten on every deploy: the Golem
+  application Golem builds (its `golem.yaml` includes yours and the
+  generated permission cards, `cards.yaml`, derived from the module's
+  actors), the agent entry (`src/main.ts`, which hosts the module with
+  shem-golem's `hostApp`: `host({ actors, functions, http: "/shem",
+  cleanup })`), the module bundled beside it (`src/app.bundle.js`,
+  with `Cli.app` but not the rest of the command line, which is
+  Node's), and a `package.json` that pins `effect` to the Golem Effect
+  SDK's version, 4.0.0. Your project's `package.json` keeps its own
+  `effect`: Golem's build manages that folder's, not yours. Run other
+  `golem` commands for the application with `-A
+  .shem/deploy/golem/golem.yaml`. `shem init` puts `.shem` in
+  `.gitignore`.
+
+A `golem.yaml` whose components have folders of their own (as
+shem-golem's does) is deployed as it is, nothing generated: its agent
+entries are yours. `--entry <file>` deploys an entry you wrote (one
+that calls `host` itself) as the generated component, in place of one
+made from the module; it needs a component with the folder
+`.shem/deploy/golem` in `golem.yaml`, and gets no generated cards.
 
 ```sh
 export SHEM_URL=$(shem deploy golem -L --yes)
@@ -1793,7 +1824,7 @@ Shem's actor agents (and idle function workers) to it, as the
 | `-E <env>` | a named environment of `golem.yaml` |
 | `--plan` | say what would change (`golem deploy --plan`); change nothing |
 | `--skip-agent-updates` | leave Shem's agents on their revisions |
-| `--entry <file>` | an agent entry you wrote (not available yet) |
+| `--entry <file>` | your own agent entry, in place of the generated one |
 | `--yes` | do not ask before deploying |
 | `--json` | print the deployment as JSON |
 
@@ -1862,10 +1893,13 @@ the earlier deployment is still current (stderr names the `golem deploy
 some agent was not moved (each named on stderr and in `agents.failed`;
 the URL is still printed). 2 a usage mistake: the command line (`-L`,
 `-C` and `-E` together, `--plan` with `--skip-agent-updates`, `--url`,
-`-H`, `--provider`, `--entry`), a module with its provider, no
-`golem.yaml`, one without Shem's router or without its deployment in
-the environment, not on a terminal without `--yes`, `golem` missing or
-not Golem 1.6, or shem-golem not installed, each with how to fix it. 3
+`-H`, `--provider`, `--entry` with `--app`), a module with its
+provider, no module (and no `golem.yaml`, or one whose component is
+generated), a module the generated component cannot bundle, `--entry`
+without a component in `.shem/deploy/golem`, more than one, a
+`golem.yaml` without Shem's router or without its deployment in the
+environment, not on a terminal without `--yes`, `golem` missing or not
+Golem 1.6, or shem-golem not installed, each with how to fix it. 3
 no Golem server answered. 4 Golem refused the credentials. 130 stopped
 (the deploy first switches forward, and says which deployment is
 current).

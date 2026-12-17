@@ -417,3 +417,45 @@ EXAMPLES
   on its old code exits 1, named on stderr and in `agents.failed`, the URL
   and JSON still printed. ticket 13's deploy script, which exits 0 and
   reports the agent, leaves the exit code to the command.
+- 2026-12-17: the generated component built (an agent): shem-golem's
+  `hostApp` (`src/app-host.ts`, the module's actors and functions read
+  from its Layer with a collecting provider, as shem-cloudflare's) and
+  generator (`generate.mjs`, exported as `shem-golem/generate`), and
+  `deploy golem`'s generated mode in `cli/deploy.ts`. With no
+  golem.yaml and a module, golem.yaml is written once (the app named
+  from package.json, environments `local` and `cloud`, one component
+  with `dir: .shem/deploy/golem`, the router's local HTTP API
+  deployment, the cleanup's REST API URL and the local token); a
+  golem.yaml with a component in that folder has it generated on every
+  deploy; one whose components have folders of their own is deployed
+  as before. `--entry <file>` is generated as that component's entry
+  (no cards). Findings that shaped it:
+  - Golem's `templates: effect` build is rooted at the root golem.yaml's
+    folder and manages that folder's package.json (effect pinned to
+    4.0.0, its SDK and rollup added) and writes AGENTS.md, .agents/ and
+    .claude/ there; built in the project it rewrote the project's effect
+    4.1.2 to 4.0.0, which the `shem` command cannot run on. So the Golem
+    application is rooted in `.shem/deploy/golem/`: its golem.yaml
+    includes the project's (`../../../golem.yaml`) and `cards.yaml`, and
+    the deploy runs there with `-A` its golem.yaml. A component cannot
+    be split across includes, so the project's golem.yaml declares all
+    of it.
+  - The module imports `shem/cli` for `Cli.app`, which pulls in Node's
+    command line (@effect/platform-node-shared); Golem's rollup cannot
+    bundle it and takes no plugins. The module is bundled first with
+    the generated folder's rollup, `shem/cli` resolved to its
+    `cli/app.js` (as shem-cloudflare's esbuild alias does), effect and
+    `node:` left external, into `src/app.bundle.js`.
+  - The cards are made from `src/cards.ts`, its types stripped with
+    Node's `stripTypeScriptTypes` (Node does not strip under
+    node_modules), from the actors the CLI collects from the module.
+  - The tsconfig has `noCheck`: the module's types come from effect 4.1
+    and the SDK's from 4.0.0.
+  Tests: core test/cli-deploy-golem.ts GD10 (and GD1's new refusals)
+  over a stand-in generator; shem-golem scripts/cli-init.mjs
+  CLI-INIT-GL2 (`shem deploy golem --plan` in the init'd application
+  writes golem.yaml once and generates the folder, with a stand-in
+  `golem`) and GL3 (the real `golem build` of it, no server). On a
+  server, `scripts/cli-deploy-generated.mjs` (CLI-DG1, DG2: criteria 1
+  and 2 for a generated application) is written, not yet run or wired
+  into test.sh, as `scripts/cli-deploy.mjs`.
