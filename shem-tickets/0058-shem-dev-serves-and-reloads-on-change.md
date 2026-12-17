@@ -1,15 +1,15 @@
 ---
 id: 58
 title: "shem dev serves and reloads on change"
-state: in-progress
+state: closed
 kind: feature
 area: [core, docs]
 assignee: agent (ticket 58 branch)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 71e22ec6, 502f7f49
 ---
 
 ## Problem
@@ -266,3 +266,5 @@ EXAMPLES
   Criterion 8 is met (`--memory`: each reload starts empty, saying
   so): test/cli-dev.ts DEV12, and DEV10's refusals. Nothing else here
   waited on 57, so the ticket can close.
+- 2026-12-17: closed by the coordinator: every criterion met (1 to 7
+  and 9 to 12 by 71e22ec6, 8 by ticket 57's commit).
