@@ -768,6 +768,11 @@ protocol record that way, and it refuses to run on a store without
 `swap`. `memoryStore` and `sqliteStore` have it (on SQLite, one
 statement for each case), and so does `ShemCluster.sqliteStore`.
 
+Several processes may open one `sqliteStore` file at once (two `shem`
+commands on one store, or `shem serve` and a command beside it). A
+statement that meets another process's lock on the file waits for it,
+up to five seconds, instead of failing with "database is locked".
+
 Its laws, which a store of your own must keep:
 
 - **Atomic.** The comparison and the change are one step against every

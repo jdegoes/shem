@@ -22,6 +22,7 @@
     "recovery": {"oks": 3, "wall": 0.3, "cpu": 0.2, "kind": "cpu", "deadline": 204},
     "fn-trigger-at": {"oks": 6, "wall": 4.3, "cpu": 0.3, "kind": "timer", "deadline": 204},
     "unlisted-store": {"oks": 3, "wall": 1, "cpu": 0.3, "kind": "timer", "deadline": 204},
+    "sqlite-store-shared": {"oks": 2, "wall": 1.5, "cpu": 1.5, "kind": "cpu", "deadline": 204},
     "policy": {"oks": 5, "wall": 0.3, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "providers": {"oks": 5, "wall": 0.5, "cpu": 0.3, "kind": "cpu", "deadline": 204},
     "flue": {"oks": 12, "wall": 0.5, "cpu": 0.5, "kind": "cpu", "deadline": 204},

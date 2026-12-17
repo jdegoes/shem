@@ -564,6 +564,9 @@
 1	DEV7b changes during a build give exactly one more build after it ends, never two at once
 1	DEV8 an application on memory
 1	DEV9 the port and URL stay the same across reloads (every call above at one URL); the ports file is written once
+1	DL1 a defecting handler called by shem call
+1	DL2 with --json the defect log is a Message (kind note) on stderr, every stderr line JSON its entry describes; stdout empty
+1	DL3 a handler's own Effect.log goes to stderr, stdout holding only the result
 1	DOC1 a good application
 1	DOC10 a bad doctor flag (--nope, --idempotency-key, --at), a bad --url or -H, and -H without --url
 1	DOC11 --provider
@@ -802,9 +805,6 @@
 1	SKILL3 every command line of the skill's sh blocks runs in a shell against test/cli-app.ts (check's against its provider-less twin; shem serve in the background, on a free port), each with the exit code the skill states
 1	SKILL4 shem skill prints the packaged SKILL.md byte for byte, --path an existing folder holding it, both exit 0 with no module found; an unknown flag exits 2
 1	SKILL5 cp -r "$(shem skill --path)" .claude/skills/ installs it where Claude Code reads a project's skills
-1	DL1 a defecting handler called by shem call
-1	DL2 with --json the defect log is a Message (kind note) on stderr, every stderr line JSON its entry describes; stdout empty
-1	DL3 a handler's own Effect.log goes to stderr, stdout holding only the result
 2	SQLite, restarted, answers each failing callee as the table says
 2	SQLite, with restarts, gives the model's outcomes and final state
 2	Schema.is(s)(undefined) iff undefined extends the type of s
@@ -900,6 +900,7 @@
 2	a mounted handler's prefix, spelled as a client spells it, reaches the handler (or the prefix is refused); another prefix gets 404
 2	a one-turn method that never calls succeed, its result with a void member, ends with undefined
 1	a policy's timeout takes a DurationObject, honours it, and refuses one with a key it does not read
+1	a store's save waits for another process's write lock on its file, then succeeds
 2	a struct with renamed keys and several JSON strings
 2	bookkeeping
 2	bookkeeping on real providers
@@ -951,6 +952,7 @@
 2	receipts
 8	runtime-definitions
 2	s accepting no value implies emptyAst(s), where its type is never (decision 252
+1	six processes saving to one store file at once all succeed
 1	the gen-try gate flags a finally or catch around a yield* in a generator, and a finally after a catch that yields*
 1	the gen-try gate passes shem's src and test, and fails its mutant (a fixed site put back)
 1	the gen-try gate passes synchronous try blocks, another function's yield*, async functions and a try justified by // gen-try

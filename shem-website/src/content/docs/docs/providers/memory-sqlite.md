@@ -32,7 +32,11 @@ const env = app.pipe(
 
 `persistent` requires a `Store`. With `memoryStore` it is useful in tests
 that restart a provider within one process; with `sqliteStore` it is the
-durable provider for one machine.
+durable provider for one machine. Several processes may open one
+`sqliteStore` file at once (two `shem` commands on one store, or
+`shem serve` and a command beside it): a statement that meets another
+process's lock on the file waits for it, up to five seconds, instead of
+failing with "database is locked".
 
 ## Writing a store
 

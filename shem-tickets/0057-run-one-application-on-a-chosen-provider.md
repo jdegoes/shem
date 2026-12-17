@@ -379,3 +379,13 @@ EXAMPLES
   `shem doctor` fails its provider check the same way. Tested in
   shem-cloudflare `test/cli-local.mjs` (CLI-CF7); CLI-CF1 to CF6
   (eviction included) pass SQLite-backed.
+- 2026-12-17: two processes on one SQLite store failed at once with
+  "database is locked" (seen as a flaky core `cli` test, criterion 4's
+  `submit | attach`, under a parallel `npm test`; reproduced on main:
+  15 of 18 processes failed when six saved to one file together).
+  `ShemProvider.sqliteStore` set no busy timeout; it now sets
+  `busy_timeout = 5000`, as Cluster's store does, so a statement waits
+  for another process's lock. The rollback journal is kept, not WAL: a
+  `-wal` file left by a process that exits without closing the store
+  would be taken up by a fresh file after `rm .shem/store.db`. Tested
+  in `test/sqlite-store-shared.ts`; guide and memory-sqlite page say so.

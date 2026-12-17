@@ -349,6 +349,12 @@ export const memoryStore: Layer.Layer<Store> = Layer.sync(Store, () => {
 export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Store, () => {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
   const db = new DatabaseSync(path)
+  // (another process may hold the file's lock: two `shem` commands on one store, or `serve` and a command beside it; a
+  // statement that meets the lock waits for it, up to five seconds as Cluster's store does, instead of failing at once
+  // with "database is locked". The rollback journal is kept, not WAL: a store left by a process that exits without
+  // closing it would leave a -wal file beside it, which a fresh file of the same name, after `rm .shem/store.db`, would
+  // take as its own. Ticket 57, `test/sqlite-store-shared.ts`)
+  db.exec("pragma busy_timeout = 5000")
   db.exec("create table if not exists shem_actors (id text primary key, snapshot text not null)")
   db.exec("create table if not exists shem_runtime (k text primary key, v text not null)")
   const put = db.prepare("insert into shem_actors (id, snapshot) values (?, ?) on conflict(id) do update set snapshot = excluded.snapshot")
