@@ -10,6 +10,7 @@
     "prebuild": "node -e \"for (const f of ['.astro/data-store.json', 'node_modules/.astro/data-store.json']) require('node:fs').rmSync(require('node:path').resolve(f), { force: true })\" && node scripts/output-schema.mjs",
     "output-schema": "node scripts/output-schema.mjs --write",
     "build": "astro build",
+    "postbuild": "node scripts/check-llms.mjs",
     "preview": "astro preview",
     "links": "node scripts/check-links.mjs",
     "shots": "node scripts/screenshots.mjs",

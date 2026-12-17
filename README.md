@@ -21,6 +21,13 @@ change.
 
 Agents: start with [`AGENTS.md`](AGENTS.md), a map of this folder.
 
+Coding agents using a Shem application: Shem's skill,
+[`shem/skills/shem/SKILL.md`](shem/skills/shem/SKILL.md), teaches the
+`shem` command line (`shem skill` prints it;
+`cp -r "$(shem skill --path)" .claude/skills/` installs it for Claude
+Code; `npx skills add jdegoes/shem` finds it here). A test in
+`shem/test/cli-skill.ts` fails when a command is not mentioned in it.
+
 ## Build and test
 
 Each package installs its own dependencies, TypeScript included. The

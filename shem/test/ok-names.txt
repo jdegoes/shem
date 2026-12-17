@@ -797,6 +797,11 @@
 1	SERVE7 --url, -H, a store flag with a module that has its provider, --store with --memory, a bad port, an unknown flag (--provider, --inspect) and no module exit 2; a port in use or a Layer that fails exits 3 with one shem
 1	SERVE8 serve --help prints its flags on stdout (exit 0); shem --help lists serve
 1	SERVE9 a module without its provider
+1	SKILL1 skills/shem/SKILL.md is in the Agent Skills format
+1	SKILL2 every command in the tree (root.ts's commands, and their subcommands) is mentioned in the skill
+1	SKILL3 every command line of the skill's sh blocks runs in a shell against test/cli-app.ts (check's against its provider-less twin; shem serve in the background, on a free port), each with the exit code the skill states
+1	SKILL4 shem skill prints the packaged SKILL.md byte for byte, --path an existing folder holding it, both exit 0 with no module found; an unknown flag exits 2
+1	SKILL5 cp -r "$(shem skill --path)" .claude/skills/ installs it where Claude Code reads a project's skills
 2	SQLite, restarted, answers each failing callee as the table says
 2	SQLite, with restarts, gives the model's outcomes and final state
 2	Schema.is(s)(undefined) iff undefined extends the type of s

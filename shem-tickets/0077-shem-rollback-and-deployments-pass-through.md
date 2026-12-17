@@ -239,3 +239,10 @@ EXAMPLES
   effect/cli refuses a command's own `--json` beside it) and `say(kind, text)`
   (errors.ts) for its own stderr lines. Ticket 79's criterion 6 (`deployments
   --json`, `rollback --json`) closes with this.
+- 2026-12-17: the command must also add its line to Shem's skill,
+  code/shem/skills/shem/SKILL.md (ticket 80), in the same commit:
+  test/cli-skill.ts (SKILL2) fails when a command in the tree is not
+  mentioned there as `shem <command>`, and SKILL3 runs every command line
+  of its sh blocks against test/cli-app.ts with the exit code it states
+  (exit 5's meaning joins the skill's exit codes with the first command
+  that writes it).

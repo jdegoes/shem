@@ -1501,6 +1501,7 @@ shem check -- call counter '{"start":0}' add by:=2
                                                # 2
 shem deploy cloudflare --yes                   # a Worker; prints its URL
 shem output-schema submit                      # the Schemas of submit's lines
+shem skill --path                              # the skill for coding agents' folder
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1518,8 +1519,9 @@ shem output-schema submit                      # the Schemas of submit's lines
   `deploy cloudflare` (a Worker, its URL printed, below), `init` (a
   new application, below), `doctor`,
   `mcp` (MCP for coding agents, below),
-  `completion <shell>` and `output-schema [command]` (the JSON Schemas
-  of every line `shem` writes, below). `-h`,
+  `completion <shell>`, `output-schema [command]` (the JSON Schemas
+  of every line `shem` writes, below) and `skill [--path]` (the skill
+  for coding agents, below). `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
   stdout (exit 0); `--version` prints Shem's version; `shem` alone
   prints the usage on stderr, and a mistake one line and where the
@@ -1960,6 +1962,21 @@ shem output-schema submit                      # the Schemas of submit's lines
   `--max-elements` under 1, `--json`, `--idempotency-key`, `--at`), 3 the
   Layer failed (one line, before serving), 130 a signal. The inspection
   tools join with their routes.
+- **`skill [--path]`** prints Shem's skill for coding agents,
+  `skills/shem/SKILL.md` in this package (the
+  [Agent Skills](https://agentskills.io/specification) format: front
+  matter `name` and `description`, then a loop of `doctor`, `list`,
+  `describe`, `serve` and `--url`, `call`, exit codes, `--json` and
+  `output-schema`, `try`, `check`, `mcp`, and never deploying unless
+  asked), byte for byte, so it matches the installed `shem`; `--path`
+  prints its folder: `mkdir -p .claude/skills && cp -r "$(shem skill
+  --path)" .claude/skills/` installs it for Claude Code, and `npx skills
+  add jdegoes/shem` for other agents. It reads no module and calls
+  nothing (exit 0; 2 an unknown flag). The website serves it at
+  `/shem/skills/shem/SKILL.md`, listed in `llms.txt`. A test runs every
+  command line of its examples against the test application and fails
+  when a command is not mentioned in it, so each new command adds its
+  line there.
 - **Exit codes.** 0 done (a result, a receipt, a call sent, an actor
   created); 1 the call failed (an error, interruption or defect); 2 a
   usage mistake (the command line, 400, 404); 3 no application answered

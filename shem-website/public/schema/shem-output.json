@@ -1779,6 +1779,16 @@
         "$ref": "#/$defs/Message"
       },
       "textWith": "--list"
+    },
+    "skill": {
+      "description": "Shem's skill for coding agents: SKILL.md (--path: its folder's path)",
+      "stdoutJson": "never",
+      "stdout": {
+        "description": "text, not JSON: SKILL.md, or a path"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      }
     }
   },
   "version": {

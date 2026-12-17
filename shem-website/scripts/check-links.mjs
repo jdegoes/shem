@@ -30,5 +30,14 @@ for (const f of files) {
     if (hash && file.endsWith(".html") && !idsOf(file).has(decodeURIComponent(hash))) { console.log(`${f.slice(dist.length)} -> ${href} (missing anchor)`); bad++ }
   }
 }
-console.log(`${files.length} pages, ${bad} broken links`)
+// llms.txt's links (the pages' Markdown, the block for coding agents: the skill, the output schema) are absolute URLs
+// on this site: each must be a file the build made.
+const llms = readFileSync(join(dist, "llms.txt"), "utf8")
+const origin = "https://degoes.net" + base
+for (const [, url] of llms.matchAll(/\((https:\/\/[^)\s]+)\)/g)) {
+  if (!url.startsWith(origin + "/")) { console.log(`llms.txt -> ${url} (not on this site)`); bad++; continue }
+  if (!target(url.slice(origin.length))) { console.log(`llms.txt -> ${url} (missing file)`); bad++ }
+}
+for (const [, url] of llms.matchAll(/(https:\/\/\S+\.txt)/g)) if (!target(url.slice(origin.length))) { console.log(`llms.txt -> ${url} (missing file)`); bad++ }
+console.log(`${files.length} pages and llms.txt, ${bad} broken links`)
 process.exit(bad ? 1 : 0)

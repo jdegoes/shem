@@ -102,7 +102,8 @@
     "dist/test/properties/openapi-check.d.ts",
     "dist/test/properties/output-check.js",
     "dist/test/properties/output-check.d.ts",
-    "bin"
+    "bin",
+    "skills"
   ],
   "peerDependencies": {
     "effect": "^4.0.0"

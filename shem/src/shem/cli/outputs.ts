@@ -163,7 +163,8 @@ export const OUTPUTS = {
   mcp: out("MCP's JSON-RPC, and only it", "always", JsonRpc, Message, "the MCP server's logs"),
   completion: out("a shell completion script", "never", Text("a bash, zsh or fish script"), Message),
   "output-schema": out("the JSON Schemas of shem's output: every command's, or one command's (--list: the commands)", "always",
-    Schema.Union([Schema.Record(Schema.String, AnyJson), Schema.Array(Schema.String)]), Message, undefined, undefined, "--list")
+    Schema.Union([Schema.Record(Schema.String, AnyJson), Schema.Array(Schema.String)]), Message, undefined, undefined, "--list"),
+  skill: out("Shem's skill for coding agents: SKILL.md (--path: its folder's path)", "never", Text("SKILL.md, or a path"), Message)
 } as const satisfies Record<string, Output>
 export type Named = keyof typeof OUTPUTS
 /** `--version`: Shem's version (`shem vX` as text; `{"version"}` with --json). */

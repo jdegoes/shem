@@ -4,7 +4,7 @@
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
  *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts schema.ts serve.ts dev.ts restart.ts try.ts check.ts init.ts
- *     doctor.ts mcp.ts output-schema.ts
+ *     doctor.ts mcp.ts output-schema.ts skill.ts
  *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`;
  *                   check runs another command through `run`, given as `Nested`)
  *     versions.ts   the application in a process of its own behind serve's and dev's port, and the restart route
@@ -30,7 +30,8 @@
  * flags with `yield* root` from `shared.ts`, finds the application with `whereOf`, sends with `exchange` and writes
  * with `answer`, or prints with `Console`; its own stderr lines with `say`), then add it to `commands` below and its outputs
  * to `OUTPUTS` in `outputs.ts` (its stdout's Schema with --json, or always): the build fails without the entry, and
- * test/cli.ts fails when a line it writes matches none. Golem bundles shem: nothing outside
+ * test/cli.ts fails when a line it writes matches none; and a line for it in Shem's skill (skills/shem/SKILL.md): test/cli-skill.ts
+ * fails when the skill does not mention it. Golem bundles shem: nothing outside
  * `Cli.ts` and `cli/` may import these modules.
  */
 import { Cause, Effect, Exit, Layer, Option, Stdio } from "effect"
@@ -61,6 +62,7 @@ import { outputSchemaCommand } from "./output-schema.js"
 import type { Named } from "./outputs.js"
 import { schema } from "./schema.js"
 import { servedUntilStopped, serve } from "./serve.js"
+import { skill } from "./skill.js"
 import { restart } from "./restart.js"
 import { root } from "./shared.js"
 import { submit } from "./submit.js"
@@ -71,7 +73,7 @@ import { version } from "./version.js"
 import { JSON_MESSAGES } from "./versions.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion, outputSchemaCommand] as const
+const commands = [call, trigger, submit, attach, create, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion, outputSchemaCommand, skill] as const
 /** Every command has its outputs in `OUTPUTS` (outputs.ts): a command without an entry fails here, at compile time. */
 export const commandNames: ReadonlyArray<Named> = commands.map((c) => c.name) satisfies ReadonlyArray<Named>
 

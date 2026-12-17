@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "shem-website/**"
+      - "shem/skills/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

@@ -1,15 +1,15 @@
 ---
 id: 80
 title: "An agent skill and llms.txt for Shem"
-state: open
+state: closed
 kind: docs
 area: [docs, website]
-assignee: unassigned
+assignee: agent (ticket 80)
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 decisions: [495, 496]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: a184a2a4
 ---
 
 ## Problem
@@ -185,3 +185,69 @@ EXAMPLES
   (research by an agent).
   Corrected Problem, Expected and Plan: `llms.txt` already exists.
 - 2026-12-16: John approved `shem skill` (decision 496).
+- 2026-12-17: the format verified against its specification before
+  writing: <https://agentskills.io/specification> (front matter `name`,
+  1 to 64 lowercase letters, digits and single hyphens, the folder's
+  name; `description`, 1 to 1024 characters, what it does and when to use
+  it; optional `license`, `compatibility`, `metadata`, `allowed-tools`;
+  the body loaded on activation, under 500 lines; other files one level
+  down) and Claude Code's <https://code.claude.com/docs/en/skills.md>
+  (skills read from `~/.claude/skills/<name>/SKILL.md` and a project's
+  `.claude/skills/<name>/SKILL.md`; its extra fields, such as
+  `when_to_use`, are refused outside Claude Code, so the skill uses only
+  the specification's: `name`, `description`, `license`). The `skills`
+  tool's discovery: <https://github.com/vercel-labs/skills> and its
+  docs/creating-skills.md.
+- 2026-12-17: built. The skill is code/shem/skills/shem/SKILL.md (open
+  question: there, shipped in the package's `files`; one skill, for
+  using an application, not writing one), under 170 lines: find and
+  check (`doctor`), learn the surface (`list`, `describe`, `schema`),
+  call (key and argument forms), run where state is kept (`serve` and
+  `--url`, `dev`, `restart`, `targets`), read the result (stdout,
+  stderr, exit codes 0 to 4 and 130 with the next step for each,
+  `--json`, `output-schema`), test (`try`, `check`, `--provider`, the
+  provider pages), MCP (`mcp`), and never deploying, rolling back,
+  passing `--yes` or putting a token on the command line unless asked.
+  `shem skill` (cli/skill.ts) prints it, `--path` its folder; its
+  `output-schema` entry is text (`stdoutJson: never`, with or without
+  `--json`). The website serves the package's copy at
+  /shem/skills/shem/SKILL.md (src/pages/skills/shem/SKILL.md.ts, a raw
+  import; Pages' workflow now also runs on `shem/skills/**`); `llms.txt`
+  has a "For coding agents" block (the command line guide's Markdown,
+  the skill, the output schema); guides/cli.md has a section on the
+  skill and how to install it; the Shem guide and code/README.md
+  mention it.
+- 2026-12-17: tests. test/cli-skill.ts: SKILL1 the format (criterion
+  3's first half); SKILL2 every command in the tree mentioned as `shem
+  <command>` (criterion 4); SKILL3 every command line of the skill's sh
+  blocks run in a shell against test/cli-app.ts, with the exit code each
+  states (`# exit N`, else 0); SKILL4 `shem skill` byte for byte,
+  `--path`, no module, an unknown flag (criterion 5); SKILL5 the install
+  line, into a temporary project, and the folder's structure. The
+  website: scripts/check-llms.mjs, run after every build (`postbuild`),
+  fails when a docs page is missing from `llms.txt`, has no `.md`, or
+  its Markdown is missing from `llms-full.txt`, or the block for coding
+  agents lacks a URL (criterion 2); scripts/check-links.mjs resolves
+  every URL `llms.txt` lists to a built file (criterion 1). Both checks
+  were seen to fail on a page removed from, and a URL broken in, a copy
+  of the built `llms.txt`.
+- 2026-12-17: adjustments. Criterion 3: a "command line" is a line of the
+  skill's sh blocks; commands named in its prose (`dev`, `restart`,
+  `init`, `targets`, `completion`, `deploy cloudflare`, `submit` and
+  `attach` in process) are not run there, since they need a build, a
+  store, a folder or a platform; `check`'s lines run against
+  test/cli-app-without-provider.ts, since `check` needs a module without
+  its provider; `shem serve --port 8787 &` runs in the background on a
+  free port, and the later lines' `http://127.0.0.1:8787` become its
+  URL. Writing the test showed that `submit | attach` fails on a memory
+  application in one shell line (exit 1, interrupted): the skill sends
+  them only against `shem serve`. Criterion 4 walks the command tree
+  (root.ts's `commands` and their subcommands, so `deploy cloudflare`,
+  and later `deploy golem`, count), and checks `shem --help` lists each,
+  rather than parsing help text. Exit 5 is not in the skill: no command
+  writes it yet; its first inspection command adds it.
+- 2026-12-17: `npx skills add jdegoes/shem`: the `skills` tool (1.11.0)
+  run on a local copy of jdegoes/shem's layout (`shem/skills/shem/`)
+  lists the skill, so the docs give it. The held commands (65 to 71, 76,
+  77) each have a Log line saying they must add their skill line, which
+  SKILL2 enforces.

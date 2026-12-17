@@ -1312,6 +1312,36 @@ before serving; 130 on a signal.
 The inspection tools (`inspect`, `actors`, `calls`, `events`) join as
 their routes land.
 
+## Coding agents: the skill, `shem skill`
+
+Shem ships a skill for coding agents in the
+[Agent Skills](https://agentskills.io/specification) format: a folder,
+`shem`, holding [`SKILL.md`](/skills/shem/SKILL.md). It teaches an
+agent to use this command line: check the setup with `shem doctor`,
+learn the surface with `shem list` and `shem describe`, serve the
+application so state outlives a command, call, read stdout, stderr and
+the exit code, test with `shem try` and `shem check`, and never deploy
+unless asked. `shem skill` prints the copy in the installed package, so
+it matches that version of `shem`; `--path` prints its folder:
+
+```sh
+shem skill | head -4
+# ---
+# name: shem
+# description: Explore, call, test and debug a Shem application's ...
+#   (one line)
+# license: Apache-2.0
+
+# install it for Claude Code in this project (~/.claude/skills/ for all)
+mkdir -p .claude/skills && cp -r "$(shem skill --path)" .claude/skills/
+```
+
+`npx skills add jdegoes/shem` installs it for other agents too (the
+`skills` tool finds it in the repository's `shem/skills/`). It reads no
+module and calls nothing: it exits 0, or 2 for an unknown flag. The
+site's [`llms.txt`](/llms.txt) leads an agent with web access to this
+page, the skill and the [output schema](#output-reference).
+
 ## A deployment: `--url`
 
 `--url` (or `SHEM_URL`) sends the same requests to a deployed

@@ -168,7 +168,7 @@ const main = async () => {
   // ---------------------------------------------------------------- OUT6 refusals
   const nosuch = await run(["output-schema", "nosuch"])
   assert.deepEqual([nosuch.code, nosuch.out], [2, []], "an unknown command: exit 2")
-  assert.match(nosuch.err[0]!, /^shem: "nosuch" is no shem command: call, trigger, submit, .*output-schema$/, "naming the known ones")
+  assert.match(nosuch.err[0]!, /^shem: "nosuch" is no shem command: call, trigger, submit, .*output-schema(, [a-z -]+)*$/, "naming the known ones")
   const both = await run(["output-schema", "--list", "call"])
   assert.equal(both.code, 2, "--list with a command: exit 2")
   const help = (await run(["output-schema", "--help"])).out.join("\n")
