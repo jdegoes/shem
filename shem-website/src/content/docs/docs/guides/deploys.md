@@ -247,6 +247,14 @@ versions of an actor, with state, open invocations and open streams:
   - an actor refuses a wire from a Shem helper of another protocol (a
     helper left on an earlier revision), and says so.
 
+## Trying a deploy locally
+
+`shem dev` ([the command line](/docs/guides/cli/#developing-shem-dev))
+serves an application and reloads it on each change to its sources,
+over the same store. Each reload is a deploy as this page describes, so
+a changed state Schema, a removed method or work in flight behaves
+locally as it will on a real deploy.
+
 ## See also
 
 - [Durability and receipts](/docs/guides/durability/): what a restart keeps.

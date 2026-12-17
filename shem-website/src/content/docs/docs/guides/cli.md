@@ -545,7 +545,8 @@ connection, and its pending work stays in the store and resumes at the
 next start (a receipt `submit` printed then attaches to its end). Then
 `serve` exits 0, its normal end; a second signal while it stops exits
 130 at once. It does not watch the process that started it: run under
-`nohup` or a process manager, it outlives that shell.
+`nohup` or a process manager, it outlives that shell (a `serve` that
+[`shem dev`](#developing-shem-dev) started ends with `dev`).
 
 **Exit codes.** 0 stopped by a signal; 2 a usage mistake (a bad flag,
 or `--url`, `--target` or `-H`, which call a server rather than run
@@ -563,6 +564,90 @@ Cloudflare and Golem deployments serve themselves.
 
 The inspection routes (live actors, state, calls), and `serve`'s gate
 for them, `--no-inspect`, come with those routes.
+
+## Developing: `shem dev`
+
+`shem dev` is `shem serve` that reloads the application when its
+sources change. Each reload is a deploy, in the
+[Deploys](/docs/guides/deploys/) guide's sense: the application stops as
+`serve` stops and the new code starts over the same store, so actors
+keep their state, pending work resumes, and what that guide says of a
+deploy holds (newest code wins, a snapshot read strictly through the
+new Schemas, a removed method's work ending `Unavailable`). It is a
+local way to try a deploy before a real one.
+
+```sh
+shem dev --build "npm run build"
+# stderr: shem: serving ./out/app.js at http://127.0.0.1:8787
+#         on persistent (Ctrl-C stops)
+# (edit a method; in another shell, the next call runs the new code)
+# stderr: shem: reloaded in 1.4 s (build 1.1 s)
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--watch <path>` | watch this file or folder (repeatable) |
+| `--build <cmd>` | build before each reload |
+| `--port`, `--host`, `--ports-file`, `--json` | as for `serve` |
+| `--store`, `--memory` | as for `serve` |
+
+**What is watched.** `--watch` paths, else the folder of the
+package.json above the module, without `node_modules`, `.git` and
+`.shem`. With a build, the built module's folder is left out (the build
+writes there); with none, the module's folder is watched, so a `tsc
+--watch` running elsewhere, or a `.ts` module loaded directly, reloads
+on its own. Keep a SQLite store out of what is watched (under `.shem/`,
+or elsewhere), or its writes would reload it.
+
+**Building.** `--build <cmd>`, else `"shem": {"build": "..."}` in
+package.json, else none. The build runs in the package.json's folder
+once before the first start, then after each quiet moment (changes are
+batched), its output on stderr. A change during a build starts one more
+build after it ends, never two at once.
+
+**Reloading.** Node caches ES modules, so each version runs in a `shem
+serve` of its own behind dev's port, which stays the same for the whole
+session (the `--ports-file` is written once). After a build that
+succeeds (or a change, with none), the module is checked in a fresh
+process: it loads, and default-exports `Cli.app`. Only then is the
+running version stopped and the new one started; requests arriving
+meanwhile wait for it. A call in flight is cut off: its client exits 3
+and prints its idempotency key, as for any lost connection, and its work
+resumes under the new code, where a receipt `submit` printed attaches
+to its end.
+
+**When a reload fails.** A build that fails, or a module that does not
+load or is not `Cli.app`, leaves the previous code serving:
+
+```text
+shem: reload failed: src/counter.ts(12,3): error TS2322 ...;
+      still serving the previous code
+```
+
+A new version whose Layer fails to start leaves none running: until the
+next good change, every request is answered 503 with a plain-text body
+(so a `shem` client exits 3, "what answered is not Shem"), and `dev`
+keeps watching.
+
+**For agents.** With `--json`, stdout gets `serve`'s start object, then
+one line per reload, so an agent can wait for the reload it caused:
+
+```text
+{"url":"http://127.0.0.1:8787","port":8787,...}
+{"reloaded":true,"ms":1400}
+{"reloaded":false,"stage":"load","error":"cannot load ...: Unexpected end of input"}
+```
+
+`stage` is `build`, `load` or `start`.
+
+**Providers.** On a persistent store, state is kept across reloads. On
+`ShemProvider.memory` each reload starts empty, and a note says so.
+`--provider` (ticket 57) comes with that ticket.
+
+**Exit codes.** As `serve`'s: 0 stopped by a signal; 2 a usage mistake
+(`serve`'s, a `--watch` path that does not exist, or an empty
+`--build`); 3 the first build or start failed (later failures never
+end `dev`); 1 unforeseen.
 
 ## Coding agents: `shem mcp`
 

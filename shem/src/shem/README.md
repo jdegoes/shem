@@ -1501,7 +1501,8 @@ shem try counter add --count 50                # generated arguments, by shape
   `describe <target> [method]`, `try <target>` (below), `schema
   --openapi`, `targets [--json]`
   (the named targets, below), `serve` (the application on a port,
-  below), `doctor`, `mcp` (MCP for coding agents, below) and
+  below), `dev` (`serve` that reloads on change, below), `doctor`,
+  `mcp` (MCP for coding agents, below) and
   `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
   stdout (exit 0); `--version` prints Shem's version; `shem` alone
@@ -1661,13 +1662,42 @@ shem try counter add --count 50                # generated arguments, by shape
   interrupting their calls, and closes the provider's scope, leaving
   pending work in the store; exit 0 (a second signal: 130). It does not
   watch its parent: under `nohup` or a process manager it outlives the
-  shell that started it. A port in use, or a Layer that fails, is exit 3;
+  shell that started it (only a `serve` that `dev` started ends with
+  `dev`). A port in use, or a Layer that fails, is exit 3;
   `--url`, `--target`, `-H` or an unknown flag, exit 2 (`$SHEM_URL`
   and `$SHEM_TARGET` are left alone). For memory, SQLite and
   Cluster there is no platform to deploy to: `shem serve --host 0.0.0.0`
   in a container is a SQLite application's deployment, with no request
   verified (Cluster runners serve HTTP themselves). The inspection
   routes and their gate (`--no-inspect`) come with them.
+- **`dev`** is `serve` that reloads the application when its sources
+  change, over the same store: each reload is a deploy (the Deploys
+  guide), so actors keep their state and pending work resumes. It
+  takes `serve`'s flags, plus `--watch <path>` (repeatable; default
+  the module's package folder, less `node_modules`, `.git`, `.shem`
+  and, with a build, the built module's folder) and `--build <cmd>`
+  (default `"shem": {"build": ...}` in package.json, else none; run
+  in the package folder before the first start and after each quiet
+  moment, its output on stderr; a change during a build gives one more
+  build after it, never two at once). Each version runs in a `shem
+  serve` process of its own (Node caches modules, so new code loads
+  fresh only in a new process) behind dev's port, which stays the
+  same, with the same `Host` check; the module is checked (it loads,
+  and is `Cli.app`) before the running version stops, and requests
+  during the swap wait. A build or load that fails keeps the previous
+  code serving (`shem: reload failed: <first line>; still serving the
+  previous code`); a Layer that fails leaves none, every request
+  answered 503 in plain text (a `shem` client exits 3) until the next
+  good change. A call in flight is cut (its client exits 3 with its
+  key) and its work resumes under the new code. stderr: serve's start
+  line, then `shem: reloaded in 1.4 s (build 1.1 s)` per reload; with
+  `--json`, stdout gets `{"reloaded":true,"ms":1400}` or
+  `{"reloaded":false,"stage":"build"|"load"|"start","error":...}` per
+  reload. On `ShemProvider.memory` each reload starts empty, noted.
+  Exit codes as `serve`'s; a `--watch` path that does not exist or an
+  empty `--build` is 2, a first build or start that fails 3. Keep the
+  store out of what is watched (`.shem/` is left out). `--provider`
+  waits on ticket 57.
 - **`mcp`** serves the application to a coding agent over MCP on stdio
   (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes
   stdin (exit 0, the Layer's scope closed): `claude mcp add shem --

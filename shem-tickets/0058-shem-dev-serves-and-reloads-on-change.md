@@ -1,10 +1,10 @@
 ---
 id: 58
 title: "shem dev serves and reloads on change"
-state: open
+state: in-progress
 kind: feature
 area: [core, docs]
-assignee: unassigned
+assignee: agent (ticket 58 branch)
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
@@ -209,3 +209,49 @@ EXAMPLES
   (guides/deploys.md), so in-flight HTTP calls are cut off and their work
   resumes, rather than "interrupted and resumed"; a Layer that fails after
   the swap cannot keep the old code serving.
+- 2026-12-16: implemented over today's `serve`:
+  `code/shem/src/shem/cli/dev.ts`, tested by `test/cli-dev.ts` (DEV1 to
+  DEV11, real reloads: the test rewrites a module or its source while
+  dev serves). Met: 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12; 8 in part (an
+  application on `ShemProvider.memory` starts empty at each reload and
+  says so; `--memory` itself, and the spec's default sqlite store and
+  `--provider`, wait on ticket 57, as for `serve`). So the ticket stays
+  in progress until 57 lands.
+- 2026-12-16: how it is built. Each version runs in a `shem serve` of
+  its own (Node caches ES modules: new code loads fresh only in a new
+  process), on a loopback port it picks, spawned in its own process
+  group with an IPC channel; dev's listener is serve's `listening` (the
+  same `Host` check) on the port held for the session, forwarding each
+  request. The module is checked in a process of its own (`shem list
+  --app`: it loads and is `Cli.app`) before the running version stops;
+  the new one starts once the old has exited (one process per store).
+  `serve` gained, for this: the IPC channel (only dev's) unreferenced
+  and its disconnect stopping it as SIGTERM, so a serve dev started ends
+  with dev even if dev is killed (checked); and `listening` cuts the
+  connection, rather than ending it with error text, when an answer's
+  body is cut midway or the handler rejects with `Cut` (dev's, when the
+  version behind it stops), so a client sees a lost connection (exit 3).
+  serve's refusals, ports file, URL, start line and second-signal exit
+  are shared from `serve.ts` (`servable`, `portsFileWritten`, ...).
+- 2026-12-16: adjustments. The build also runs once before the first
+  start (a fresh clone's built module is not there yet); failing, dev
+  exits 3 (`shem: the build failed: <first line>`). The package folder
+  (default watch, build folder, `"shem": {"build"}`) is the nearest
+  package.json's at or above the module, also when `--app` names it.
+  When the built module's folder is itself a watched folder, only the
+  module is left out. Changes are found by comparing snapshots (each
+  file's size and modification time) taken when the file system reports
+  one and every half second: macOS reports changes late under load, and
+  sometimes not at all, so events alone lost and doubled reloads in the
+  test; the quiet moment is 250 ms. A start that fails says `...; no
+  application is serving until the next good change`, as the previous
+  code is gone; a version that exits on its own says so and leaves 503.
+  The failure line's first line skips the lines npm echoes (starting `>`). A
+  version's stdout (the application's own printing) goes to dev's
+  stderr, stdout being only the JSON lines. dev refuses an application
+  given to `Cli.run` in place of a module (nothing to reload). The
+  memory note at the start adds "or a reload".
+- 2026-12-16: open questions. What resumed after a reload is not
+  counted (tickets 67 and 72). A failed start answers 503 rather than
+  restarting the previous code, as the spec says. No coding-agent
+  detection: `--json` is the agents' interface.

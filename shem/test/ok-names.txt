@@ -533,6 +533,18 @@
 1	D4 a field's type changed
 1	D5 a method removed
 1	D6 pending requests whose argument the new Schemas do not read end Unavailable, to an actor and to a function
+1	DEV1 dev with a build serves on sqlite; an edit to a method rebuilds and reloads
+1	DEV10 a --watch path that does not exist, an empty --build, serve's own mistakes and no module exit 2; a first start or first build that fails exits 3; SIGINT exits 0, its serve stopped and the ports file removed
+1	DEV11 dev --help prints its description and flags (exit 0); shem --help lists dev
+1	DEV2 with --build (from package.json), changes in the built module's folder and node_modules alone build and reload nothing
+1	DEV3 a build that fails leaves the previous code answering; stderr has the failure line; --json prints {"reloaded":false,"stage":"build",...}
+1	DEV4 with no build, an edit to the loaded module reloads it; a module that does not load, or is not Cli.app, leaves the previous code answering, with {"reloaded":false,"stage":"load",...}
+1	DEV5 a Layer that fails after the swap
+1	DEV6 a call in flight during a reload exits 3 with its idempotency key; a call submitted before the reload attaches to its end, resumed under the new code
+1	DEV7a changes in quick succession give one build and one reload
+1	DEV7b changes during a build give exactly one more build after it ends, never two at once
+1	DEV8 an application on memory
+1	DEV9 the port and URL stay the same across reloads (every call above at one URL); the ports file is written once
 1	DOC1 a good application
 1	DOC10 a bad doctor flag (--nope, --idempotency-key, --at), a bad --url or -H, and -H without --url
 1	DOC2 cli-app-broken

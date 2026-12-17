@@ -151,6 +151,9 @@ side through one runner, `shem/test/run-file.mjs`:
   Files spawn such servers through `shem/test/children.ts`, which stops
   each on every exit path (a scope's release, then a kill on the
   file's exit or a signal) and checks at the end that none is left.
+  The `shem serve` processes a `shem dev` starts run in a process
+  group of their own and end with it, even when it is killed (an IPC
+  channel); `shem/test/cli-dev.ts` checks that none is left.
 - **Long property files in shards.** A file the manifest marks
   `shardable` runs as several processes at once, one per 2 minutes of
   its measured wall time (`SHEM_TEST_SHARD_SECONDS`, default 120). These

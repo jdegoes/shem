@@ -253,3 +253,11 @@ EXAMPLES
   `cloudflare-local` (Wrangler and Miniflare installed) and
   `golem-local` (the `golem` CLI and its local server reachable), as
   ticket 63's spec (Providers) says.
+- 2026-12-16: ticket 58 (`shem dev`) shipped over today's `serve`,
+  which it reuses (each version a `shem serve` child): here, `dev`
+  gains `--provider` (default sqlite, `.shem/store.db`) and `--memory`
+  with `serve`, passing them to each child (it already passes `--store`
+  and `--memory`); 58's criterion 8 (`--memory`: each reload starts
+  empty) and its default store wait on that, and 58 stays in progress
+  until then. Keep the default store under `.shem/`, which dev leaves
+  out of what it watches.
