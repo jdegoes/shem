@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -25,7 +25,8 @@ already models interruption.
 `shem cancel <receipt>` (a JSON word, `@file` or `@-`) interrupts the
 submitted call as its caller would, waits for it to end, and prints
 `{"cancelled": <bool>, "end": <end>}`: whether this cancel ended it, and its
-end (`{"interrupted":true}`, or the end it had already reached). A route,
+end (`{"interrupted":true}`, or the end it had already reached), and exits 0
+whenever the invocation has ended (decision 496). A route,
 `POST /<actor>/<key>/<method>/receipts/<handle>/cancel`, serves it on every
 router. `--yes` off a terminal, `--dry-run` to check without sending.
 
@@ -80,14 +81,22 @@ its caller going away would, and prints how the invocation ended.
   finalizers run, its end kept), so a later attach never sees it running.
   The wait is bounded by the implementation's own cleanup, which Shem does
   not cut short.
-- **Output.** stdout is the route's answer, one JSON object, indented on a
-  terminal and compact in a pipe. Errors on stderr as one JSON line or a
-  `shem:` line. Output is JSON already, so there is no `--json`.
-- **Exit codes.** 0 the invocation has ended (whether this cancel ended it
-  or not: read `cancelled`); 2 a usage mistake (no receipt, a receipt that
-  is not one, a function's target, 400, 404, a refused confirmation); 3 no
-  application answered; 4 not authorized. Never 1: a cancel that finds the
-  call ended with an error has done its job and says so on stdout.
+- **Output.** stdout is always `{"cancelled":<bool>,"end":<end>}`, one JSON
+  object, indented on a terminal and compact in a pipe (a never-submitted
+  handle: `{"cancelled":false,"end":{"interrupted":true}}`). When
+  `cancelled` is false, stderr always gets `shem: the call had already
+  ended; nothing was cancelled`. Errors on stderr as one JSON line or a
+  `shem:` line. Output is JSON already, so there is no `--json`. A script
+  that needs "did my cancel take" checks `shem cancel ... | jq -e
+  .cancelled` (decision 496).
+- **Exit codes** (decision 496). 0 the invocation has ended, whether this
+  cancel ended it or not (read `cancelled`), with HTTP 200, for a call
+  already ended and a handle never submitted too; 2 a usage mistake (no
+  receipt, a receipt that is not one, a function's target, 400, 404, a
+  refused confirmation); 3 no application answered; 4 not authorized; 5
+  not supported here, should a provider answer 501 (exit 5 pending John's
+  approval, decision 496). Never 1: a cancel that finds the call ended with
+  an error has done its job and says so on stdout, exit 0.
 - **Confirmation.** On a terminal (stdin and stderr both TTYs) `cancel`
   asks `cancel counter create:7d7e... next c-8a2e...? [y/N]` on stderr;
   otherwise it needs `--yes` and refuses without it (exit 2, saying so).
@@ -125,10 +134,6 @@ its caller going away would, and prints how the invocation ended.
 
 Open questions:
 
-- Should cancel of an already-ended call exit 1 for scripts that want
-  "did my cancel take"? The spec says 0 and lets `cancelled` say it, as
-  `rm -f` is quiet; Temporal and Restate are not documented on this point
-  in the landscape note.
 - A terminate (no finalizers), as Temporal's and Restate's `kill` beside
   `cancel` (research/shem-cli-landscape.md, Patterns 5): left out; Shem's
   interruption runs finalizers by design.
@@ -144,6 +149,8 @@ Open questions:
 - A CI job submits a batch, keeping each receipt in a file, and on a
   failed gate cancels them all: `for r in receipts/*.json; do shem cancel
   "@$r" --yes; done`, exit 0 for each whatever its state.
+- A script that must know its cancel took runs `shem cancel @r.json --yes |
+  jq -e .cancelled`, which fails when the call had already ended.
 - A coding agent testing durability submits a call, cancels it, and
   checks the law: `shem attach` answers `{"interrupted":true}` on every
   provider (`shem check`, ticket 74).
@@ -178,9 +185,13 @@ EXAMPLES
   shem cancel @r.json --yes
   # {"cancelled":true,"end":{"interrupted":true}}
 
-  # too late: it had ended
+  # too late: it had ended (exit 0)
   shem cancel @r.json --yes
   # {"cancelled":false,"end":{"interrupted":true}}
+  # stderr: shem: the call had already ended; nothing was cancelled
+
+  # in a script: fail unless this cancel took
+  shem cancel @r.json --yes | jq -e .cancelled
 ```
 
 ## Acceptance criteria
@@ -192,13 +203,16 @@ EXAMPLES
 2. After a cancel, `shem attach` of the same receipt answers
    `{"interrupted":true}` at once (exit 1), on memory (in one process),
    SQLite, Cluster, Cloudflare and Golem.
-3. Given an invocation that ended with a result, cancel prints
-   `{"cancelled":false,"end":{"result":...}}` and exits 0, and a later
-   attach still answers the result.
+3. Given an invocation that ended with a result, the route answers 200,
+   cancel prints `{"cancelled":false,"end":{"result":...}}`, prints `shem:
+   the call had already ended; nothing was cancelled` on stderr, and exits
+   0, and a later attach still answers the result. One that ended with an
+   error prints its `{"error":...}` end and exits 0 too.
 4. A second cancel of the same receipt answers `cancelled: false` with the
-   end the first left.
-5. A receipt whose handle was never submitted answers
-   `{"cancelled":false,"end":{"interrupted":true}}`, exit 0.
+   end the first left, the same stderr line, exit 0.
+5. A receipt whose handle was never submitted answers 200
+   `{"cancelled":false,"end":{"interrupted":true}}`, the same stderr line,
+   exit 0; `| jq -e .cancelled` exits non-zero for it.
 6. A streaming invocation cancelled after two elements: its attachment
    prints the two elements on stdout, then `{"interrupted":true}` on
    stderr, exit 1.
@@ -216,7 +230,8 @@ EXAMPLES
     end, across a restart) and the outcome is the interpreter's.
 12. The route is on every router with the same statuses and words;
     guides/http.md, guides/cli.md and the guide's command-line section
-    document it, and `shem cancel --help` matches the sketch.
+    document it (with `| jq -e .cancelled`), and `shem cancel --help`
+    matches the sketch.
 
 ## Log
 
@@ -226,3 +241,5 @@ EXAMPLES
   (research by an agent). Expected tightened: the output is
   `{"cancelled","end"}`, not a bare end, so a script can tell whether its
   cancel took.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

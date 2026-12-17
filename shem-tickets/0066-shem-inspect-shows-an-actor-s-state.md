@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -27,8 +27,8 @@ as JSON (encoded by its implementation's state Schema, as its snapshot holds
 it), its active mode and the mode's state, the calls it has open (its
 requests, by slot and key), the invocations it is serving, its timers and
 its pending outbox, and its turn count. A route, `GET /<actor>/<key>`, serves
-it on every router, behind the inspection gate of ticket 65; in process the
-provider is read directly.
+it on every router, behind the inspection gate of ticket 65 (decision 496);
+in process the provider is read directly.
 
 ## Plan
 
@@ -102,8 +102,11 @@ snapshot.
 - **Exit codes.** 0 shown (an unreadable snapshot too); 2 a usage mistake: a
   missing argument, unknown actor (`no actor "x"`), `fn/...`, a key that
   does not decode, or no actor with that key (404 `no actor "desk" with key
-  "arg:\"d9\""`); 3 no application answered; 4 the gate refused (401) or
-  inspection is off (403), as ticket 65.
+  "arg:\"d9\""`); 3 no application answered; 4 the `inspection` verifier
+  refused (401) or inspection is off (403), as ticket 65; 5 not supported
+  here: a deployment's router answered the `GET` with a Shem 405 (it may
+  run an older Shem), as ticket 65 (exit 5 pending John's approval,
+  decision 496). Every provider can inspect, so no 501 is expected here.
 - **Route.** `GET /<actor>/<key>` (key URI-encoded or `~` base64url, as
   every route), 200 with the `--json` document; 404 and 400 in the words
   calls use; 401 and 403 from the gate.
@@ -227,8 +230,10 @@ EXAMPLES
    exit 2 with the words the CLI uses for calls.
 8. A snapshot written by Schemas the running code cannot read is shown with
    `"readable":false` and a `reason`, exit 0.
-9. Over `--url`, the route is 403 (exit 4) on a router without the admin
-   option, 401 (exit 4) when its verifier refuses, and 200 when it accepts.
+9. Over `--url`, the route is 403 `{"error":"inspection is not enabled on
+   this server"}` (exit 4) on a router without an `inspection` verifier,
+   401 (exit 4) when its verifier refuses, and 200 when it accepts; a Shem
+   405 from an older router exits 5.
 10. In process on memory every key is 404 with the memory note on stderr.
 11. The same sequence of calls gives the same `state`, `mode` and `calls` on
     memory (via `serve`), SQLite, Cluster, Cloudflare (Miniflare) and Golem
@@ -249,3 +254,5 @@ EXAMPLES
   /<actor>/<key>`), turn count added; Plan: what the snapshot holds, inspect
   never creates, an unreadable snapshot (ticket 13) is shown, Golem by an
   agent method.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

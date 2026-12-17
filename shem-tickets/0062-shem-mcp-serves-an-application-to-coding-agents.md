@@ -7,7 +7,7 @@ area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -100,6 +100,12 @@ the same, compact, for clients that read only text.
   next, add; did you mean next?`); `{"unreachable": "..."}` when `--url`
   cannot be reached or what answered is not Shem; 401 and 403 as the
   wire answers them.
+- An inspection tool answered 403 (the router has no `inspection`
+  verifier, decision 496) is a tool error saying "inspection is off on this
+  server", with the status and the wire's body; a refused credential is
+  401, as the wire says. A provider that cannot serve the tool's route
+  answers 501: a tool error carrying its `error`, `unsupported` and
+  `instead` (ticket 79). The server keeps running in both cases.
 - Every call, trigger and submit result carries its `idempotencyKey`, so
   an agent can retry a call cut off as the same call.
 - A stream past `--max-elements` (default 1000) stops being read, which
@@ -158,8 +164,9 @@ server's life, not per call; the start line notes it as `shem` does.
   agent lists the application, describes `counter add`, and calls it
   while debugging a method.
 - A coding agent investigating a production bug gets a read-only server
-  over `--url` and `-H` with the token: it can describe and inspect, and
-  cannot call anything that changes state.
+  over `--url` and `-H "Authorization: Bearer ..."` with the deployment's
+  inspection token (decision 496): it can describe and inspect, and cannot
+  call anything that changes state.
 - An agent tests a change end to end in one session on memory: `create`,
   then `call` with the key, then `submit` and `attach`, all in one
   process, so nothing is lost between steps.
@@ -239,14 +246,18 @@ against Claude Code's documentation when writing the guide.
 12. Over `--url` without a module: `list` and `describe` are absent and
     the start line says why; calls answer as in process. A dead `--url`:
     `isError` with `unreachable`, the server keeps running.
-13. A module whose Layer fails (test/cli-app-broken.ts): one `shem:` line,
+13. Over `--url` to a router without an `inspection` verifier, the
+    `actors` tool answers `isError`, status 403, saying "inspection is off
+    on this server"; with a refused credential, status 401; on a provider
+    that cannot list, status 501 with `unsupported` and `instead`.
+14. A module whose Layer fails (test/cli-app-broken.ts): one `shem:` line,
     exit 3, before any MCP message. No module and no `--url`: exit 2.
-14. Nothing but JSON-RPC is ever written to stdout (checked over a whole
+15. Nothing but JSON-RPC is ever written to stdout (checked over a whole
     session, including errors).
-15. Closing stdin exits 0 and closes the Layer's scope.
-16. One method call passes over `--url` against the Cloudflare Worker
+16. Closing stdin exits 0 and closes the Layer's scope.
+17. One method call passes over `--url` against the Cloudflare Worker
     (Miniflare) and Golem's router in their providers' tests.
-17. guides/cli.md documents `shem mcp`, its tools and results, gating,
+18. guides/cli.md documents `shem mcp`, its tools and results, gating,
     the stream bound, and a configuration snippet.
 
 ## Log
@@ -258,3 +269,5 @@ against Claude Code's documentation when writing the guide.
 - 2026-12-16: Expected adds `trigger` and `create` (each a route the CLI
   has); Plan names generic tools over effect/ai's MCP server, per-target
   tools an open question; Done when adds `--url` and provider runs.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

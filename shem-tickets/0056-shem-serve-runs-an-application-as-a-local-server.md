@@ -7,7 +7,7 @@ area: [core, http, provider-sqlite, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -54,6 +54,14 @@ timers fire. Memory, SQLite and Cluster have no platform to deploy to: `serve`
   pending work).
 - Default `--host 127.0.0.1`: `serve` verifies nothing, so it listens only
   locally unless told otherwise.
+- Inspection (tickets 65 to 69; decision 496,
+  research/shem-inspection-gate.md): on, without credentials, when every
+  bound address is loopback; `--no-inspect` turns it off. On any other host
+  it is on only if the module supplies an `inspection` verifier; there is no
+  anonymous `--inspect`.
+- A loopback `Host` check on every route (calls too) when bound to
+  loopback, against DNS rebinding: a request whose `Host` is not a loopback
+  name is refused.
 - Startup line on stderr: the URL, the store, the provider; `--json` prints it
   as one JSON line on stdout for scripts.
 
@@ -62,7 +70,8 @@ timers fire. Memory, SQLite and Cluster have no platform to deploy to: `serve`
 - `test/cli.ts` (or a new `test/cli-serve.ts`): serve on port 0 with a ports
   file; `create` then `call` the printed key across two commands; `submit |
   attach`; a `trigger --at` a second ahead fires while serving; SIGTERM exits
-  0 and a second `serve` over the same store answers the created key.
+  0 and a second `serve` over the same store answers the created key; the
+  inspection default, `--no-inspect` and the `Host` check.
 - The guide's command-line section and guides/cli.md document `serve`, and the
   memory note (QA item 6) points at it.
 
@@ -74,7 +83,7 @@ route the handler has (call, create, submit, attach, trigger, and the
 routes later tickets add), so every other command reaches it with `--url`.
 
 Form: `shem serve [--port <n>] [--host <addr>] [--store <file> | --memory]
-[--ports-file <file>] [--json]`, with the shared `--app`.
+[--ports-file <file>] [--no-inspect] [--json]`, with the shared `--app`.
 
 - **The module** is found as for every command (`--app`, `$SHEM_APP`,
   package.json's `"shem": {"app"}`); none found is exit 2, as today.
@@ -91,6 +100,20 @@ Form: `shem serve [--port <n>] [--host <addr>] [--store <file> | --memory]
   a free one). `--host` defaults to `127.0.0.1`. `serve` verifies no
   request, so another host (`0.0.0.0` in a container) prints a warning on
   stderr that anyone who can reach the port can call every actor.
+- **Host check.** When every bound address is loopback, `serve` refuses
+  any request, call or inspection, whose `Host` header is not a loopback
+  name (`localhost`, `127.0.0.1`, `[::1]`, with the port), against DNS
+  rebinding (decision 496). The check is mandatory; no flag turns it off.
+- **Inspection** (decision 496). The inspection routes (tickets 65 to 69)
+  are on, without credentials, when every bound address is loopback;
+  `--no-inspect` turns them off, and they answer 403 `{"error":"inspection
+  is not enabled on this server"}`. On any other host they are on only if
+  the module supplies an `inspection` verifier (the option
+  `Http.handler(...defs, { inspection })` takes), and otherwise answer that
+  403. There is no `--inspect`: inspection beyond loopback is never
+  anonymous. Pending John (decision 496): a reverse proxy in front of a
+  loopback `serve` exposes inspection anonymously, as it already exposes
+  calls; proposed as a documented limit.
 - **Readiness.** Once listening, `serve` writes `--ports-file` atomically
   (a temporary file renamed, as `golem server run --ports-file` does,
   shem-cli-landscape.md): one JSON object, `{"url", "port", "host",
@@ -143,9 +166,10 @@ Form: `shem serve [--port <n>] [--host <addr>] [--store <file> | --memory]
 
 Open questions:
 
-- A verifier for `serve` beyond loopback: `Cli.app(definitions,
-  implementations, { verify })` applying `Http.verified`, so a container
-  deployment can check a token or signature. Not in this ticket.
+- A verifier for `serve`'s call routes beyond loopback: `Cli.app(
+  definitions, implementations, { verify })` applying `Http.verified`, so a
+  container deployment can check a token or signature. Not in this ticket
+  (inspection's verifier is settled by decision 496).
 - Request logging (`--log`: one JSON line per request on stderr, route,
   status, time) or leaving that to `shem events` (ticket 68).
 - Whether the store lock lives in `ShemProvider.sqliteStore` (covering
@@ -188,6 +212,9 @@ FLAGS
                        beside the package.json)
   --memory             no store: nothing outlives the server
   --ports-file file    written once listening: {"url", "port", ...}
+  --no-inspect         turn the inspection routes off (on by default
+                       on loopback; elsewhere only with the module's
+                       inspection verifier)
   --json               print {"url", "port", ...} on stdout once
                        listening
 
@@ -247,12 +274,22 @@ EXAMPLES
     listens on 127.0.0.1 only.
 13. A module with its own provider is served on its own Layer, and the
     start line names its provider's platform.
-14. `shem serve --help` prints the help above on stdout, exit 0; `shem
+14. Bound to loopback, `GET /counter` (ticket 65) answers 200 without
+    credentials; with `--no-inspect` it answers 403 `{"error":"inspection
+    is not enabled on this server"}` and `shem actors` exits 4.
+15. With `--host 0.0.0.0`, the inspection routes answer 403 unless the
+    module supplies an `inspection` verifier, and then answer what it
+    accepts (401 for what it refuses); `--inspect` is an unknown flag
+    (exit 2).
+16. Bound to loopback, a call or inspection request whose `Host` is
+    `evil.example:8787` is refused; one whose `Host` is `localhost:8787`,
+    `127.0.0.1:8787` or `[::1]:8787` is served.
+17. `shem serve --help` prints the help above on stdout, exit 0; `shem
     --help` lists `serve`.
-15. The guide's command-line section, guides/cli.md and the Providers
+18. The guide's command-line section, guides/cli.md and the Providers
     overview document `serve`, its deploy-story role for memory, SQLite
-    and Cluster (with the no-verification limit), and the memory note
-    points at it.
+    and Cluster (with the no-verification limit), its inspection default,
+    `--no-inspect` and the `Host` check, and the memory note points at it.
 
 ## Log
 
@@ -262,3 +299,5 @@ EXAMPLES
   (research by an agent). Plan corrected: a stop leaves pending work kept
   rather than interrupting calls (guides/durability.md); added one
   process per store and a loopback default.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

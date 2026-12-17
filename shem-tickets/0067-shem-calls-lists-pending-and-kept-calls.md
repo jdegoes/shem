@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -26,23 +26,42 @@ later: submitted invocations (receipt, method, running or how it ended),
 triggered calls not yet applied, and timed calls with their due time; for
 one actor also the invocations it is serving now. Filters by state and kind,
 paged as ticket 65. A route serves it on every router, behind ticket 65's
-inspection gate. Idempotency keys and start and end times appear where the
-provider keeps them.
+inspection gate (decision 496). Idempotency keys and start and end times
+appear on every provider: read where the platform keeps them, stored by
+Shem where it does not (decision 496).
 
 ## Plan
 
-- A provider capability over what each keeps: memory and SQLite, the
-  system's client records (`saveClients`: actor, method, outcome), the
-  `~triggered/` and `~timer/` entries, and function `triggerAt`s kept by
-  `triggerFunction`; Cluster, its persisted messages (one not yet processed
-  is pending) and Shem's records in its store; Cloudflare, per object (a
-  receipt's record and the alarm's due wires in the actor's object, a
-  function's `triggerAt` in its function object), so application-wide only
-  through ticket 65's index; Golem, receipts as inbox agents (listed by
-  `workers/find`, given `cleanup`) and timed calls as Golem scheduled
-  invocations, if Golem's API lists them (to check).
-- No store keeps a submission's time today, and the client records keep no
-  idempotency key: either keep them (a store change) or leave them out.
+- A provider capability over what each keeps, native first (decision 496,
+  research/shem-provider-native-listing.md): read what the platform keeps,
+  store only the gaps.
+  - Memory and SQLite: the system's client records (`saveClients`: actor,
+    method, outcome), the `~triggered/` and `~timer/` entries, and function
+    `triggerAt`s kept by `triggerFunction`. They keep no submission time
+    and no idempotency key (the key is in the kept `invoke` wire only until
+    delivered), so Shem stores both in each client record, in the write
+    that already happens.
+  - Cluster: read pending and timed calls natively from Effect Cluster's
+    `cluster_messages` (`processed = 0` rows of entity type `Shem/D`;
+    timed ones have `deliver_at`; each row's Snowflake id gives its
+    submission time; `message_id` is the request's primary key, Shem's id
+    for the wire, from which the idempotency key derives: inference),
+    through one adapter module pinned to effect's version (the schema is
+    `@stability unstable`), as the provider already does for
+    `anyUnprocessed`; not mirrored. Receipts from Shem's records in its
+    store, as SQLite.
+  - Cloudflare: per object (a receipt's record and the timers' due wires in
+    the actor's object, a function's `triggerAt` in its function object),
+    and application-wide by ticket 65's REST listing (List Objects, then a
+    read-only request per object), with the same account id and API token.
+  - Golem: receipts as inbox agents (listed by `workers/find`, given
+    `cleanup`); queued calls and their idempotency keys from each agent's
+    oplog (`PendingAgentInvocation` entries) and `pendingInvocationCount`.
+    Golem's API lists no scheduled invocations (checked on its REST and CLI
+    pages), but an actor's timers are in its own snapshot (`timers`), so
+    they are listed by reading it; Shem stores only functions' scheduled
+    calls (`triggerAt`), for example in the scheduling worker's state or a
+    per-function registry agent.
 - Coordinate with ticket 32 (how long receipts are kept) so the listing and
   the retention agree: an ended receipt is listed for as long as it can be
   attached, never longer. Ticket 71 adds timer ids, which this listing then
@@ -94,13 +113,16 @@ provider keeps beyond the request that made them. It is read-only.
   an ended receipt adds `end`, its tag (`result`, `error`, `interrupted`,
   `defect`), not its value (`shem attach` reads that); `receipt` is the
   receipt as `submit` printed it, so `jq -c '.calls[0].receipt' | shem
-  attach @-` works; `idempotencyKey`, `submitted` and `ended` (times) only
-  where kept; `id` once ticket 71 gives timers ids.
+  attach @-` works; `idempotencyKey`, `submitted` and `ended` (times),
+  read natively or stored on every provider (decision 496); `id` once
+  ticket 71 gives timers ids.
 - **Exit codes.** 0 listed (empty too); 2 a usage mistake: unknown actor
   or function, a key that does not decode, `--state` or `--kind` not in the
-  lists, bad `--limit` or cursor, or a provider that cannot list that scope
-  (501, as ticket 65); 3 no application answered; 4 the gate refused (401)
-  or inspection is off (403).
+  lists, bad `--limit` or cursor; 3 no application answered; 4 the
+  `inspection` verifier refused (401) or inspection is off (403); 5 not
+  supported here: a provider that cannot list that scope (501 with
+  `error`, `unsupported` and `instead`, as ticket 65), or a Shem 405 from
+  an older router (exit 5 pending John's approval, decision 496).
 - **Route.** `GET /?calls` with query parameters `actor`, `key`, `fn`,
   `state`, `kind` (repeatable), `limit`, `after`, answering 200 with the
   `--json` document. The root carries the application-wide views (this and
@@ -113,9 +135,9 @@ By provider:
 | --- | --- | --- |
 | memory | client records, triggered and timer entries | in process: none |
 | SQLite | the same, in the store | timers fire only while it runs |
-| Cluster | its pending messages and Shem's records | ended: per ticket 32 |
-| Cloudflare | per object | whole app: needs ticket 65's index |
-| Golem | inbox agents (receipts); timed: to check | needs `cleanup` |
+| Cluster | `cluster_messages`; Shem's records | ended: per ticket 32 |
+| Cloudflare | per object; whole app by REST | needs the API token |
+| Golem | inbox agents, oplog, timers, `triggerAt`s | needs `cleanup` |
 
 - In process on memory nothing outlives the command, so the listing is
   empty, with the memory note on stderr pointing at `shem serve`.
@@ -128,17 +150,13 @@ By provider:
 
 It refuses: `fn/<name> <key>` (a function has no key), `--state ended` with
 `--kind timed` or `triggered` (they leave the listing once applied: exit 2,
-saying so), and a scope the provider cannot list (501).
+saying so), and a scope the provider cannot list (501, exit 5).
 
 Open questions:
 
-- Whether to keep submission times and idempotency keys (a store change), so
-  "did my call with key k run" can be answered by key: lean yes, with a
-  `--idempotency-key <k>` filter.
-- Golem: whether its REST API lists an agent's scheduled invocations; if
-  not, timed calls on Golem are a documented limit.
-- Cloudflare application-wide listing: through ticket 65's index (actors)
-  and an index of function objects, or limited to one actor.
+- A `--idempotency-key <k>` filter, now that every provider has the key
+  (natively or stored, decision 496), so "did my call with key k run" is
+  answered by key: lean yes.
 - Whether `open` should be listed application-wide (it needs every
   snapshot read: lean no, one actor only).
 
@@ -216,14 +234,17 @@ EXAMPLES
    once.
 8. Listing changes nothing: no call runs, is applied or is removed because
    it was listed (property suite).
-9. Over `--url`, the route is 403 (exit 4) without the admin option, 401
-   (exit 4) when its verifier refuses, 200 when it accepts.
+9. Over `--url`, the route is 403 `{"error":"inspection is not enabled on
+   this server"}` (exit 4) without an `inspection` verifier, 401 (exit 4)
+   when its verifier refuses, 200 when it accepts.
 10. In process on memory the listing is empty, with the memory note on
     stderr.
 11. The same history gives the same listing on memory (via `serve`), SQLite,
-    Cluster, Cloudflare (Miniflare, per actor, and application-wide if
-    ticket 65's index lands) and Golem (receipts; timed calls or a documented
-    501); each limit answers 501 and exits 2 with its reason.
+    Cluster, Cloudflare (Miniflare, per actor and application-wide by the
+    REST listing) and Golem (receipts, queued calls, actor timers and
+    functions' stored `triggerAt`s); each limit (Cloudflare without its API
+    token, Golem without `cleanup`) answers 501 with `Cache-Control:
+    no-store`, `error`, `unsupported` and `instead`, and exits 5.
 12. Unreachable `--url`, or a Layer that fails, exits 3.
 13. `shem calls --help` prints the help on stdout and exits 0; guides/cli.md,
     guides/http.md, the guide and the Providers overview document it.
@@ -237,3 +258,8 @@ EXAMPLES
 - 2026-12-16: tightened from the research. Expected: `fn/<name>` scope, `open`
   for one actor only, keys and times only where kept; Plan: what each provider
   keeps today, the missing times and keys, ticket 71's ids.
+- 2026-12-16: native-first listing and metadata (decision 496,
+  research/shem-provider-native-listing.md); Cloudflare enumerates by its
+  REST API.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

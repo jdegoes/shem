@@ -7,7 +7,7 @@ area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -55,11 +55,25 @@ What has a shape:
   `{"error":…,"issues"?:[{"message":…,"path":[…]}]}`,
   `{"interrupted":true}`, `{"defect":…,"unavailable"?:{"kind":…,
   "name":…,"reason":…,"ran":…}}`, as guides/http.md documents them.
+- **Refusals of the inspection and capability routes** (decision 496),
+  on stderr, each with its exit code in the schema's description:
+  - not supported here (HTTP 501, `Cache-Control: no-store`; exit 5):
+    `{"error":…,"unsupported":…,"instead":…}`, pinned here: `error` the
+    reason in words; `unsupported` the command the provider cannot serve,
+    as typed (`actors`, `calls`, `events`, `history`); `instead` what to
+    use instead, as a command or flag (`shem inspect`, `--wrangler`,
+    `--golem`, or the host option to set, such as `cleanup`). The same
+    shape in process, where the CLI knows the provider without HTTP.
+    (Exit 5 pending John's approval, decision 496.)
+  - inspection off (HTTP 403; exit 4): `{"error":"inspection is not
+    enabled on this server"}`; a refused credential (HTTP 401; exit 4):
+    `{"error":…}`.
 - **Command documents on stdout.** `list --json` (actors with `key` and
   `methods`, functions with their signature, each Schema as JSON
   Schema); and, as their tickets land, `describe`, `doctor --json`,
   `serve --json`'s start line, `inspect`, `actors`, `calls`, `events`
-  lines, `deploy … --json`, `deployments --json`, `rollback --json`, and
+  lines, `cancel`'s `{"cancelled":<bool>,"end":<End>}` (ticket 70),
+  `deploy … --json`, `deployments --json`, `rollback --json`, and
   `--version --json` (`{"version":…}`).
 - **Shem's own messages on stderr.** Today free text after `shem:`.
   With `--json` given to any command, each becomes one JSON line,
@@ -67,9 +81,11 @@ What has a shape:
   (exit 2), `hint` (what the application has, a did-you-mean), `note`
   (such as the memory provider's), `cut-off` (with `idempotencyKey`),
   `unreachable`, `not-started`, `not-shem`, `unexpected`, and the
-  progress kinds deploy adds (`step`). The key `shem` never appears in a
-  wire body's end, so a reader tells Shem's lines from the
-  application's by it.
+  progress kinds deploy adds (`step`), and `unsupported` (exit 5, for a
+  501, an in-process refusal of the same kind, or a Shem 405 answering an
+  inspection `GET`, saying the deployment may run an older Shem). The
+  key `shem` never appears in a wire body's end, so a reader tells
+  Shem's lines from the application's by it.
 
 Every command has a `--json` form where its default output is not JSON
 already: `list` (exists), `doctor`, `serve`'s start line, `deploy`,
@@ -83,7 +99,7 @@ own stderr lines. `--help` stays text.
   "https://json-schema.org/draft/2020-12/schema","$defs":{…},
   "commands":{"call":{"stdout":…,"stderr":…},…}}`, every command's
   outputs referring to the shared `$defs` (`Receipt`, `End`, `Issue`,
-  `Unavailable`, `Message`, …).
+  `Unavailable`, `Unsupported`, `Message`, …).
 - `shem output-schema <command>` prints that command's
   `{"stdout":…,"stderr":…,"$defs":…}`; for a command with
   subcommand-like words (`deploy cloudflare`), the words as typed.
@@ -93,7 +109,11 @@ own stderr lines. `--help` stays text.
   application, so it works anywhere `shem` is installed.
 
 Exit codes: `output-schema` exits 0, or 2 for an unknown command. The
-shapes themselves do not change any command's exit codes.
+shapes themselves do not change any command's exit codes; each error
+shape's schema names the exit it goes with, from the table of decision
+496: 0 done, 1 the call failed, 2 a usage mistake, 3 no application
+answered, 4 not authorized (401, 403), 5 not supported here (501), 130 a
+signal.
 
 Per provider and mode: the shapes are the same in process, with `--url`,
 against `serve`, and on every provider, because the answers and ends are
@@ -179,13 +199,17 @@ EXAMPLES
 4. With `--json`, every `shem:` line of the existing tests is instead one
    JSON line with `shem` and `kind`, and the text in `shem` is the line's
    text; without `--json`, stderr is as today.
-5. `list`, `doctor`, `serve`, `deploy`, `deployments`, `rollback` and
+5. A 501 from every router that cannot serve a command (and the same
+   refusal in process) validates against `Unsupported`, with `error`,
+   `unsupported` and `instead` present, and its command exits 5; a 403
+   with inspection off validates against the error shape and exits 4.
+6. `list`, `doctor`, `serve`, `deploy`, `deployments`, `rollback` and
    `--version` each print one JSON document with `--json`, valid against
    its schema, as each lands.
-6. `shem output-schema nosuch` exits 2 and names the known commands.
-7. `output-schema` runs with no module found and no `--url`, and reads
+7. `shem output-schema nosuch` exits 2 and names the known commands.
+8. `output-schema` runs with no module found and no `--url`, and reads
    neither.
-8. guides/cli.md has an Output reference section listing every shape
+9. guides/cli.md has an Output reference section listing every shape
    with an example, and the website serves the full schema document as a
    file (for example `/shem/schema/shem-output.json`), checked by the
    website's build to equal `shem output-schema`'s output.
@@ -197,3 +221,5 @@ EXAMPLES
 - 2026-12-16: spec, use cases, help sketch and acceptance criteria added
   (research by an agent).
   Expected now covers Shem's own stderr messages under `--json`.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

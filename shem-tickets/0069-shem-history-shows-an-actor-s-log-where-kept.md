@@ -7,7 +7,7 @@ area: [core, http, provider-golem, provider-cluster, provider-cloudflare, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -17,7 +17,7 @@ closed_by: null
 Replay-style debugging (Golem's oplog, Temporal's `show`, Restate's journal;
 research/shem-cli-landscape.md) needs a history. Shem keeps snapshots, not a
 journal, on memory, SQLite and Cloudflare; Golem keeps an oplog, and Cluster
-may keep a journal.
+keeps a window of inputs (its message rows), not a journal of turns.
 
 ## Expected
 
@@ -25,11 +25,12 @@ may keep a journal.
 actor's turns, oldest first (each turn's input wire, the wires it sent, and
 its state after, where kept), on a provider that keeps a log: Golem, whose
 oplog is read and mapped to Shem's wires. Everywhere else it says plainly
-that the provider keeps no history (exit 2 with the reason): memory, SQLite
-and Cloudflare keep snapshots only, and Cluster keeps its processed messages
-only for its `retention`. A route, `GET /<actor>/<key>/history`, serves it
-on every router (Golem's answers it; the others answer 501), behind ticket
-65's inspection gate.
+that the provider keeps no history (exit 5, "not supported here", with the
+reason; decision 496, exit 5 pending John): memory, SQLite
+and Cloudflare keep snapshots only, and on Cluster Shem's own collector
+deletes processed messages after its `RETENTION`. A route, `GET
+/<actor>/<key>/history`, serves it on every router (Golem's answers it; the
+others answer 501), behind ticket 65's inspection gate (decision 496).
 
 ## Plan
 
@@ -43,9 +44,19 @@ on every router (Golem's answers it; the others answer 501), behind ticket
   after every invocation) to the state after; Golem leaves out an entry's
   body over a size, giving only its type, time and size (deploy-check.mjs
   notes it), so such a turn shows its size, not its value.
-- Cluster: its message storage keeps a message once processed and deletes
-  it after `retention` (default one hour), so it holds a window of inputs,
-  not a journal of turns. Lean: a documented limit, not a partial history.
+- Native first (decision 496, research/shem-provider-native-listing.md):
+  history is read where a platform keeps one (Golem's oplog, with each
+  entry's timestamp and idempotency key), never replicated; Shem stores no
+  journal for this ticket.
+- Cluster: Effect Cluster's message storage keeps a processed message until
+  it is cleared; it is Shem's own `collector` (`shem-cluster.ts`,
+  `RETENTION`, one hour) that deletes processed rows. So the table holds a
+  window of inputs (`payload`, Shem's `Envelope`), no states: not a journal
+  of turns. Lean: a documented limit, not a partial history.
+- Every router without a log answers 501 with `Cache-Control: no-store`
+  and `{"error": ..., "unsupported": "history", "instead": "shem
+  inspect"}` (fields pinned by ticket 79); `exitOf` maps 501 to exit 5, and
+  in process the CLI exits 5 too (decision 496).
 - Optionally an opt-in journal on SQLite (a store option) later; not in this
   ticket.
 
@@ -53,7 +64,7 @@ on every router (Golem's answers it; the others answer 501), behind ticket
 
 - Golem's test reads a history after a few calls and finds each call's
   input, in order, and the state after it; the other providers answer 501
-  and the command exits 2 with the reason.
+  and the command exits 5 with the reason.
 - The docs list which providers keep one (guides/cli.md, guides/http.md,
   the guide, the Providers overview).
 
@@ -80,25 +91,28 @@ reverts (Golem's `agent revert` stays Golem's).
   invoke add {"by":2}`, then indented `-> end {"result":2}` lines and
   `state {"n":2}`.
 - **Exit codes.** 0 shown; 2 a usage mistake (unknown actor, `fn/...`, a
-  key that does not decode, no actor with that key: 404 in calls' words), or
-  a provider that keeps no history (501: `shem: <provider> keeps no history
-  of an actor's turns, only its latest snapshot; see shem inspect`); 3 no
-  application answered; 4 the gate refused (401) or inspection is off
-  (403).
+  key that does not decode, no actor with that key: 404 in calls' words); 3
+  no application answered; 4 the `inspection` verifier refused (401) or
+  inspection is off (403); 5 not supported here: a provider that keeps no
+  history (501, or in process: `shem: <provider> keeps no history of an
+  actor's turns, only its latest snapshot; see shem inspect`), or a Shem
+  405 from an older router (exit 5 pending John's approval, decision 496).
 - **Route.** `GET /<actor>/<key>/history?limit=&after=`: 200 with the
-  `--json` document on Golem's router; 501 with the reason on every other.
+  `--json` document on Golem's router; on every other, 501 with
+  `Cache-Control: no-store` and `{"error": ..., "unsupported": "history",
+  "instead": "shem inspect"}`.
 
 By provider:
 
 | Provider | History | In process | `--url`, `serve` |
 | --- | --- | --- | --- |
-| memory | none (snapshots only) | exit 2, said | 501, exit 2 |
-| SQLite | none (snapshots only) | exit 2, said | 501, exit 2 |
-| Cluster | none (messages for `retention`) | (not in process) | 501, exit 2 |
-| Cloudflare | none (snapshots only) | (not in process) | 501, exit 2 |
+| memory | none (snapshots only) | exit 5, said | 501, exit 5 |
+| SQLite | none (snapshots only) | exit 5, said | 501, exit 5 |
+| Cluster | none (inputs for `RETENTION`) | (not in process) | 501, exit 5 |
+| Cloudflare | none (snapshots only) | (not in process) | 501, exit 5 |
 | Golem | the agent's oplog | (not in process) | the router reads it |
 
-- In process on memory or SQLite the command exits 2 with the reason as soon
+- In process on memory or SQLite the command exits 5 with the reason as soon
   as it knows the provider (from `--provider`, ticket 57, without building
   anything; else once the module's Layer is built).
 - On Golem the history starts where the oplog starts: an agent updated to a
@@ -106,7 +120,7 @@ By provider:
   snapshot rather than its first turn. Whether Golem keeps entries from
   before a snapshot is to check; what is shown says where it starts.
 - On Golem the router needs `cleanup` (its REST URL and token); without it,
-  501 naming `cleanup` (exit 2).
+  501 naming `cleanup` (exit 5; a documented limit).
 
 It refuses: `fn/<name>` (a function call has no actor log; Golem's worker
 agents for functions are out of scope), a missing key, and every provider
@@ -132,8 +146,10 @@ Open questions:
   the turn whose duplicate `add` explains it.
 - A coding agent reproducing a bug reads `--json` turns, takes the inputs,
   and replays them as `shem call`s against a local `shem serve` to compare.
-- A script on SQLite calls `shem history` and gets exit 2 with the reason,
-  so it falls back to `shem inspect`, without guessing from silence.
+- A script on SQLite calls `shem history` and gets exit 5 ("not supported
+  here") with the reason, so it falls back to `shem inspect`, without
+  guessing from silence; a typo in the actor's name is exit 2 instead, so
+  the fallback never hides it.
 - An operator after a Golem deploy checks with `--raw` where an agent's
   oplog starts and that its update was applied from Shem's snapshot.
 
@@ -172,7 +188,7 @@ EXAMPLES
   # on SQLite
   shem history counter '{"start":0}'
   shem: ShemProvider.persistent keeps no history of an actor's turns,
-  only its latest snapshot; see shem inspect     (exit 2)
+  only its latest snapshot; see shem inspect     (exit 5)
 ```
 
 ## Acceptance criteria
@@ -187,16 +203,18 @@ EXAMPLES
 4. Reading a history changes nothing: the actor's next call answers as it
    would have, and no turn is run for the read (the router reads the oplog,
    it does not invoke the actor).
-5. On memory and SQLite, in process, the command exits 2 with the reason on
+5. On memory and SQLite, in process, the command exits 5 with the reason on
    stderr, and changes nothing in the store.
 6. Over `--url` to `Http.handler` (memory, SQLite), a Cluster runner and the
-   Cloudflare Worker, `GET /<actor>/<key>/history` is 501 with the reason,
-   and the command exits 2.
-7. On Golem without `cleanup`, the route is 501 naming `cleanup`, exit 2.
+   Cloudflare Worker, `GET /<actor>/<key>/history` is 501 with
+   `Cache-Control: no-store`, `error`, `"unsupported":"history"` and
+   `"instead":"shem inspect"`, and the command exits 5.
+7. On Golem without `cleanup`, the route is 501 naming `cleanup`, exit 5.
 8. An actor never created is 404 `no actor "counter" with key "..."`, exit
    2; `fn/greet`, an unknown actor and a key that does not decode exit 2.
-9. Over `--url`, the route is 403 (exit 4) without the admin option, 401
-   (exit 4) when its verifier refuses.
+9. Over `--url`, the route is 403 `{"error":"inspection is not enabled on
+   this server"}` (exit 4) without an `inspection` verifier, 401 (exit 4)
+   when its verifier refuses.
 10. Unreachable `--url` exits 3.
 11. `shem history --help` prints the help on stdout and exits 0; the docs
     list which providers keep a history, and what Golem's shows (where it
@@ -213,3 +231,8 @@ EXAMPLES
   corrected, scripts/oplog-read.mjs reads agents' keys, not oplog entries; the
   REST oplog read deploy-check.mjs uses instead, omitted bodies; `area` gains
   `http` and `provider-cloudflare`.
+- 2026-12-16: native-first listing and metadata (decision 496,
+  research/shem-provider-native-listing.md); Cloudflare enumerates by its
+  REST API.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

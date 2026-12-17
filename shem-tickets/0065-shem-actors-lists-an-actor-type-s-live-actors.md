@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -17,18 +17,21 @@ closed_by: null
 `shem list` shows definitions only. There is no way to see which actors of a
 type exist, though every workflow platform lists instances (`golem agent
 list`, `temporal workflow list`, `restate invocations list`;
-research/shem-cli-landscape.md, Patterns 2). No provider offers enumeration of
-actor ids today.
+research/shem-cli-landscape.md, Patterns 2). Shem's provider interface offers
+no enumeration of actor ids today, though the platforms do: Golem enumerates
+agents (`workers/find`), Cloudflare a namespace's object ids (its REST List
+Objects API), and Shem's SQLite store has `ids()`
+(research/shem-provider-native-listing.md).
 
 ## Expected
 
 `shem actors <actor> [--json] [--limit n] [--after cursor]` lists the live
 actors of a type: each one's key, as Shem prints it, ready to pass to `call`
 or `inspect`, with when it was created and last active where the provider
-keeps those times; paged, in a stable order. The actor's mode is
-`inspect`'s (ticket 66), not the listing's: reading it means reading every
-snapshot. A new route, `GET /<actor>`, serves it on every router (decision
-495), behind the inspection gate settled below.
+keeps or stores them (decision 496); paged, in a stable order. The actor's
+mode is `inspect`'s (ticket 66), not the listing's: reading it means reading
+every snapshot. A new route, `GET /<actor>`, serves it on every router (decision
+495), behind the inspection gate of decision 496, defined below.
 
 ## Plan
 
@@ -38,23 +41,55 @@ snapshot. A new route, `GET /<actor>`, serves it on every router (decision
   (its SQLite store, shared by every runner, so any runner answers), Golem
   (REST `workers/find`, as scripts/update-agents.mjs uses it, filtered to the
   actor type's `Shem<D>` agents; this needs the host's `cleanup` URL and
-  token), Cloudflare (Durable Objects cannot be enumerated: an index object
-  per actor type, written when an actor is first stored and when it is
-  removed).
-- Cloudflare: the lean is the index, so the command means the same on every
-  provider (code/AGENTS.md: differences are bugs); a documented limit only
-  if its cost (one more write on each actor's first turn) is judged too high.
-- None of the stores keeps a creation or last-active time today
-  (`HostSnapshot` holds the tree, routes and turn). Either add them to what
-  is stored (a store change, on every provider) or leave them out of the
-  listing; `turn` (the snapshot's turn count) is kept everywhere and can
-  stand in for activity.
-- The inspection gate, for this route and tickets 66 to 69: decision 487
-  keeps routers from listing an application's API to anonymous callers, and
-  live actors and their state are an application's data. So the inspection
-  routes are off on a router unless it is given a verifier
-  (`Http.handler(..., { admin: verifier })`, name provisional; the same
-  option on Cloudflare's and Golem's `host`). Settle with John.
+  token), Cloudflare (below).
+- Native first (decision 496): read what a platform already keeps, store
+  only the gaps (research/shem-provider-native-listing.md).
+- Cloudflare enumerates by its REST API, with no index: List Namespaces
+  finds `SHEM`'s namespace id by class `ShemActor`; List Objects
+  (`GET /accounts/{account_id}/workers/durable_objects/namespaces/{id}/
+  objects`, paged by `cursor`, up to 10,000 a page) gives ids and
+  `hasStoredData`, no names, and every kind of Shem object mixed. The
+  Worker maps each id that `hasStoredData` to `<type>/<key>` by
+  `idFromString(id)` and a read-only request for the name the object
+  already stores (`storeName`), keeping only the type asked for. This needs
+  an account id and an API token with a read-only Workers permission
+  (`Workers Scripts Read` or `Workers Metadata Read-Only`), configured for
+  the Worker (a secret) or the CLI, and documented, as Golem needs
+  `cleanup`. Costs: one API request per page, one object request per
+  object (which wakes it), within Cloudflare's general API limit of 1,200
+  requests per five minutes per user, shared with deploys. A per-type
+  index object is only an optimisation, added if measurements call for it.
+  Unverified: whether objects never written are listed (`hasStoredData`
+  suggests they can be), how fresh the listing is after a first write, and
+  any rate limit beyond the general one.
+- Times, native first (decision 496). Golem keeps `createdAt` (and a
+  `CreatedAt` filter) and `status` in `workers/find`'s metadata; it has no
+  last-active field, so `active` comes from Shem's snapshot (below), read
+  only by `inspect`, or from the agent's last oplog entry. Memory and SQLite
+  (and Cluster, whose snapshots are in Shem's SQLite store) keep none, so
+  Shem stores `created` and `active` in the snapshot write that already
+  happens: two columns on `shem_actors`, a field in memory, no extra write.
+  Cloudflare stores them with the name the object already writes with each
+  wire, so the same name read returns them. `turn` stays where it can be
+  read without waking the actor.
+- The inspection gate, for this route and tickets 66 to 69 (decision 496,
+  research/shem-inspection-gate.md): decision 487 keeps routers from listing
+  an application's API to anonymous callers, and live actors and their state
+  are an application's data. So the inspection routes are off on a router
+  unless it is given an `inspection` verifier: `Http.handler(...defs, {
+  inspection })`, Cluster's `http: { port, host, inspection }`, and
+  Cloudflare's and Golem's `host` (Cloudflare may take `(env) => Verifier`,
+  so secrets are read per request; Golem reads it at request time, like
+  `cleanup`). The gate is `Http.verified(inspection)` around the inspection
+  `GET` routes only; call routes are untouched.
+- `Http.bearer({ token })`, a new verifier: a constant-time check of
+  `Authorization: Bearer <token>`, since a body HMAC of a `GET` is a
+  replayable constant. Documented as the inspection verifier, used with
+  `-H` and `--target`.
+- A provider that cannot serve the route answers 501 with `Cache-Control:
+  no-store` and `{"error", "unsupported", "instead"}` (fields pinned by
+  ticket 79); `exitOf` maps 501 to a new exit 5, "not supported here", in
+  process too (exit 5 pending John's approval, decision 496).
 
 ## Done when
 
@@ -62,9 +97,10 @@ snapshot. A new route, `GET /<actor>`, serves it on every router (decision
   actor created or called appears once, nothing else does, paging loses and
   repeats nothing); test/cli.ts checks the command, its refusals and exit
   codes.
-- Documented in guides/cli.md and guides/http.md (the route, the gate), and
-  in the guide's command-line section, with Cloudflare's index (or limit)
-  and Golem's need for `cleanup` in the Providers overview.
+- Documented in guides/cli.md and guides/http.md (the route, the gate,
+  `Http.bearer`, exit 5), and in the guide's command-line section, with
+  Cloudflare's account id and API token and Golem's need for `cleanup` in
+  the Providers overview.
 
 ## Spec
 
@@ -92,23 +128,29 @@ and not removed. It changes nothing and creates nothing.
 - **Output, `--json`.** One document: `{"actor":"counter","actors":[{"key":
   "arg:{\"start\":0}","created":"2026-12-16T10:00:00.000Z","active":
   "2026-12-16T10:05:00.000Z","turn":12}],"next":null}`. `created` and
-  `active` appear only where the provider keeps them (see Plan); `turn` where
-  it can be read without waking the actor; `next` is `null` on the last page.
-  Indented on a terminal, compact in a pipe (ruling D9).
+  `active` are read natively or stored (see Plan), on every provider but
+  Golem's `active`, which the listing omits (no field; an oplog read per
+  agent); `turn` where it can be read without waking the actor; `next` is
+  `null` on the last page. Indented on a terminal, compact in a pipe
+  (ruling D9).
 - **Exit codes.** 0 listed (an empty list too); 2 a usage mistake (unknown
-  actor, `fn/...`, bad `--limit` or cursor) or a provider that cannot list
-  (501, below); 3 no application answered (Layer failed, `--url` unreachable,
-  not Shem); 4 not authorized: the gate refused (401) or inspection is off on
-  that router (403).
+  actor, `fn/...`, bad `--limit` or cursor); 3 no application answered (Layer
+  failed, `--url` unreachable, not Shem); 4 not authorized: the verifier
+  refused (401) or inspection is off on that router (403); 5 not supported
+  here: the provider cannot list (501), or a deployment's router answered
+  the `GET` with a Shem 405 (exit 5 pending John's approval, decision 496).
 - **Routes.** `GET /<actor>?limit=<n>&after=<cursor>` answers 200 with the
   `--json` document. Today every non-`POST` request is 405; `GET` becomes a
   second method, read only on the inspection routes of tickets 65 to 69, so
-  `POST` routes and their order are unchanged. The gate: a router without the
-  admin option answers 403 `{"error":"inspection is not enabled on this
-  server"}`; with it, a request its verifier refuses is 401. A router that
-  cannot list answers 501 `{"error": ...}` naming why, which the command
-  maps to exit 2 (a new row in the exit table: asked of a provider that
-  cannot do it).
+  `POST` routes and their order are unchanged. The gate (decision 496): a
+  router without an `inspection` verifier answers every inspection `GET`
+  with 403 `{"error":"inspection is not enabled on this server"}` (exit 4);
+  with one, a request it refuses is 401 (exit 4). A router that cannot list
+  answers 501, `Cache-Control: no-store`, with `{"error": ..., "unsupported":
+  ..., "instead": ...}` (ticket 79), exit 5. A 405 is exit 5 only when it
+  carries a Shem JSON body and answers a `GET` the CLI sent to an inspection
+  route, with the message that the deployment may run an older Shem;
+  otherwise 405 stays exit 1.
 
 By provider:
 
@@ -117,7 +159,7 @@ By provider:
 | memory | only this command's: none | `serve --memory`: the server's |
 | SQLite | the store's actors | the server's store |
 | Cluster | (not in process) | any runner, from the shared store |
-| Cloudflare | (not in process) | the index object; or 501, if a limit |
+| Cloudflare | (not in process) | REST List Objects; 501 without token |
 | Golem | (not in process) | `Shem<D>` agents; 501 without `cleanup` |
 
 - In process on memory the list is always empty, and the command says so on
@@ -126,6 +168,9 @@ By provider:
 - In process the module's Layer is built (as for every command), so a
   persistent store's pending work resumes while it runs; listing itself
   changes nothing.
+- Cloudflare lists objects by id through its REST API and reads each one's
+  stored name, so a listing wakes each object of the application (of every
+  type); without an account id and API token, 501 naming them.
 - Golem lists agents, not snapshots: an agent Golem made to address an id
   that was never created is deleted by Shem's `cleanup`, so it does not
   appear; one that did appear briefly is a documented race.
@@ -135,13 +180,6 @@ It refuses: `fn/<name>`, a missing `<actor>`, more than one positional,
 
 Open questions:
 
-- The gate's form: an `admin` verifier option, or an explicit
-  `inspection: true` for routers behind a private network; and whether
-  `shem serve` (local) turns inspection on by default (lean: yes, it is
-  local, ticket 56).
-- Whether to keep creation and last-active times (a store change) or show
-  only `turn`.
-- Cloudflare: index (lean) or documented limit.
 - Whether to filter, e.g. `--mode <name>` (needs every snapshot: lean no).
 
 ## Use cases
@@ -189,6 +227,10 @@ EXAMPLES
   {"actor":"counter","actors":[{"key":"arg:{\"start\":0}",
    "turn":12}],"next":"arg:{\"start\":0}"}
   # (and on stderr, without --json:) shem: more: --after ...
+
+  # a deployment whose module sets inspection: Http.bearer(...)
+  shem actors counter --url https://app.example.com \
+    -H "Authorization: Bearer $SHEM_INSPECT_TOKEN"
 ```
 
 ## Acceptance criteria
@@ -208,27 +250,43 @@ EXAMPLES
 6. `shem actors nosuch` exits 2: with the module, locally, with a "did you
    mean" hint; with `--url` and no module, with the route's 404 on stderr.
 7. `shem actors fn/greet` exits 2, saying functions have no instances.
-8. Listing creates, wakes and changes nothing: after it, every actor's
-   snapshot is byte-for-byte as before (property suite).
+8. Listing creates and changes nothing: after it, every actor's snapshot
+   is byte-for-byte as before (property suite). It wakes nothing, except
+   on Cloudflare, where reading each object's stored name wakes it.
 9. In process on `ShemProvider.memory`, the command prints nothing, exits 0,
    and prints the memory note on stderr.
-10. Over `--url` to a router without the admin option, `GET /counter` is 403
+10. Over `--url` to a router without an `inspection` verifier, `GET
+    /counter` is 403 `{"error":"inspection is not enabled on this server"}`
     and the command exits 4; with a verifier that refuses the request, 401
-    and exit 4; with one that accepts, 200 and the list.
-11. `GET` on any path that is not an inspection route answers 405 as today;
+    and exit 4; with one that accepts, 200 and the list. The same holds for
+    `Http.handler(...defs, { inspection })`, Cluster's `http`, and
+    Cloudflare's and Golem's `host`, and every `POST` route is unaffected by
+    the verifier.
+11. `Http.bearer({ token })` accepts `Authorization: Bearer <token>` and
+    refuses a missing, malformed or different token (401), comparing in
+    constant time; `-H "Authorization: Bearer ..."` and a `--target` with
+    that header reach the route.
+12. `GET` on any path that is not an inspection route answers 405 as today;
     every `POST` route answers exactly as before (the existing HTTP
-    properties pass unchanged).
-12. The provider property suite lists actors on memory, SQLite, Cluster,
-    Cloudflare (Miniflare) and Golem, each with the same keys for the same
-    history; or, where a documented limit is chosen, that router answers 501
-    and the command exits 2 with the reason.
-13. Golem: with `cleanup` the route lists the type's agents; without it, 501
-    naming `cleanup`; an id looked up but never created is never listed once
-    its cleanup ran.
-14. Unreachable `--url`, or a module whose Layer fails, exits 3.
-15. `shem actors --help` prints the help above on stdout and exits 0; guides/
+    properties pass unchanged). A Shem 405 with a JSON body answering the
+    CLI's `GET` to an inspection route exits 5, saying the deployment may run
+    an older Shem; a 405 without a Shem body exits 1.
+13. The provider property suite lists actors on memory, SQLite, Cluster,
+    Cloudflare (Miniflare, or a real account if Miniflare lacks the REST
+    listing) and Golem, each with the same keys for the same history, and
+    `created` no later than `active`.
+14. Cloudflare: with an account id and API token the route lists the
+    type's actors only (no function, call or lease objects); without them,
+    501 with `Cache-Control: no-store` and `error`, `unsupported` and
+    `instead` naming them, exit 5.
+15. Golem: with `cleanup` the route lists the type's agents; without it, 501
+    naming `cleanup`, exit 5 (a documented limit); an id looked up but
+    never created is never listed once its cleanup ran.
+16. Unreachable `--url`, or a module whose Layer fails, exits 3.
+17. `shem actors --help` prints the help above on stdout and exits 0; guides/
     cli.md, guides/http.md, the guide and the Providers overview document the
-    command, the route, the gate and each provider's behaviour.
+    command, the route, the gate, `Http.bearer`, exit 5 and each provider's
+    behaviour.
 
 ## Log
 
@@ -240,3 +298,8 @@ EXAMPLES
   times only where kept (no store keeps them today), the route settled as `GET
   /<actor>`; Plan: store entries to skip, Golem's `cleanup` need, the gate for
   tickets 65 to 69.
+- 2026-12-16: native-first listing and metadata (decision 496,
+  research/shem-provider-native-listing.md); Cloudflare enumerates by its
+  REST API.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).

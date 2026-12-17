@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495]
+decisions: [495, 496]
 resolution: null
 closed_by: null
 ---
@@ -26,7 +26,8 @@ observe.
 to an actor (init, invoke, call, element, end), one JSON line each, until
 stopped, or until `--limit` lines or `--for` a duration. Against `shem serve`
 and any `Http.handler` server it reads that server's `ShemProvider.events`
-through an NDJSON route (`GET /?events`, behind ticket 65's gate). In
+through an NDJSON route (`GET /?events`, behind ticket 65's gate,
+decision 496). In
 process it runs the application and prints what it delivers meanwhile (on
 SQLite, the store's resumed work). For Cloudflare and Golem deployments,
 whose routers have no process-wide stream, it reads the platform's log
@@ -36,8 +37,9 @@ lines where it can; Cluster has no stream yet.
 ## Plan
 
 - New route streaming `events` as NDJSON with filters (`actor`, `key`), on
-  `Http.handler`; Cloudflare's and Golem's routers answer 501 with the
-  platform's command to use.
+  `Http.handler`; Cloudflare's and Golem's routers answer 501 (`Cache-Control:
+  no-store`, `{"error", "unsupported", "instead"}`) with the platform's
+  command to use in `instead`; the CLI exits 5 (decision 496).
 - `ProviderEvent` today carries `actor` as `<type>/<key>`, the wire's kind,
   and a handle and method where the wire has them: no time and no values.
   The line adds the time it was seen; values stay out (see Open questions).
@@ -89,10 +91,13 @@ actor. It changes nothing; it only observes.
   error, as for streams today.
 - **Exit codes.** 0 stopped by `--limit`, `--for` or a reader going away;
   130 on Ctrl-C (the CLI's convention); 2 a usage mistake (unknown actor, a
-  key that does not decode, `fn/...`, bad `--limit` or `--for`), or a
-  provider with no stream (501 from the router, with what to use instead);
-  3 no application answered, or the server went away mid-stream (connection
-  lost); 4 the gate refused (401) or inspection is off (403).
+  key that does not decode, `fn/...`, bad `--limit` or `--for`); 3 no
+  application answered, or the server went away mid-stream (connection
+  lost); 4 the `inspection` verifier refused (401) or inspection is off
+  (403); 5 not supported here: a provider with no stream (501 from the
+  router, `{"error", "unsupported": "events", "instead"}`, or in process on
+  memory), or a Shem 405 from an older router (exit 5 pending John's
+  approval, decision 496).
 - **Route.** `GET /?events&actor=<a>&key=<k>`: 200 with an NDJSON body of
   the lines above, open until the client goes away. Events delivered before
   the request are not replayed (no history: that is ticket 69's).
@@ -104,13 +109,14 @@ By provider:
 | memory, in process | this command's provider | nothing reaches it: refused |
 | SQLite, in process | this command's provider | resumed work while it runs |
 | memory, SQLite, served | the server's `events` route | every wire |
-| Cluster | none yet | 501, exit 2 |
+| Cluster | none yet | 501, exit 5 |
 | Cloudflare | `wrangler tail --format json` | `--wrangler`; whole Worker |
 | Golem | `golem agent stream`, one agent | `--golem`; actor and key |
 
 - **In process, memory.** No other command can reach a memory application
   in this process, so the command would print nothing for ever: it is
-  refused (exit 2) with a pointer to `shem serve` (ticket 56).
+  refused as not supported here (exit 5, decision 496) with a pointer to
+  `shem serve` (ticket 56).
 - **In process, SQLite.** The command builds the Layer, which resumes the
   store's pending work: due timers, triggered calls, sends. It prints those
   wires while it runs, so `shem events --for 1m` on a store doubles as a
@@ -209,14 +215,16 @@ EXAMPLES
    line on stderr.
 6. Following changes nothing: the calls made meanwhile answer exactly as
    without a follower (property suite).
-7. In process on memory the command exits 2 and names `shem serve`; on
+7. In process on memory the command exits 5 and names `shem serve`; on
    SQLite, a timer due in the store fires while it runs and its wires are
    printed.
-8. Over `--url`, the route is 403 (exit 4) without the admin option, 401
-   (exit 4) when its verifier refuses.
-9. `--url` to the Cloudflare Worker or the Golem router answers 501, and
-   the command exits 2 naming `--wrangler` or `--golem`; a Cluster runner
-   answers 501 (exit 2) until its stream exists.
+8. Over `--url`, the route is 403 `{"error":"inspection is not enabled on
+   this server"}` (exit 4) without an `inspection` verifier, 401 (exit 4)
+   when its verifier refuses.
+9. `--url` to the Cloudflare Worker or the Golem router answers 501 with
+   `Cache-Control: no-store`, `unsupported` and `instead`, and the command
+   exits 5 naming `--wrangler` or `--golem`; a Cluster runner answers 501
+   (exit 5) until its stream exists.
 10. On Miniflare (and, documented, a real Worker), `--wrangler` prints the
     same lines for the same calls as `serve` does, from the objects'
     structured logs.
@@ -238,3 +246,5 @@ EXAMPLES
   (memory refused, SQLite runs resumed work), `--limit`/`--for`, Cluster named
   (no `events` today: added to `area`), route spelled `GET /?events`; Plan:
   what `ProviderEvent` carries today.
+- 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
+  pending John).
