@@ -31,7 +31,8 @@ const counter = Actor.implement(Counter)({
 })
 export const Ticker = Actor.define("ticker", {
   methods: {
-    count: { argument: { to: Schema.Number }, emits: Schema.Number, result: Schema.String },
+    // (an example for `shem describe`, which would otherwise generate {"to":0}: no elements)
+    count: { argument: Schema.Struct({ to: Schema.Number }).annotate({ examples: [{ to: 2 }] }), emits: Schema.Number, result: Schema.String },
     stopAt: { argument: { to: Schema.Number }, emits: Schema.Number, error: Schema.Literal("stopped") }
   }
 })

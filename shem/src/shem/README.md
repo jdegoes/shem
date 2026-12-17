@@ -1449,6 +1449,7 @@ shem create counter start:=5                   # {"key":"create:..."}
 shem trigger counter '{"start":0}' next --at 2026-12-24T09:00:00Z
 shem submit counter '{"start":0}' next | shem attach @-
 shem list counter --json
+shem describe counter add                      # in full, with examples
 ```
 
 - **Commands.** `call <target> [argument]`, `trigger <target>
@@ -1456,7 +1457,8 @@ shem list counter --json
   for `--at`, RFC 3339 only; prints `null`), `submit <actor> <key>
   <method> [argument]` (prints the receipt), `attach <receipt>` (a JSON
   word, `@file` or `@-`; prints as `call` does), `create <actor>
-  [argument]` (prints `{"key": "create:..."}`), and `list [actor]`.
+  [argument]` (prints `{"key": "create:..."}`), `list [actor]` and
+  `describe <target> [method]`.
   `-h`, `--help`, `<command> --help` and `help [command]` print the
   usage on stdout (exit 0); `--version` prints Shem's version; `shem`
   alone prints the usage on stderr, and a mistake one line and where the
@@ -1498,6 +1500,20 @@ shem list counter --json
   `add { by: number } -> number`, with `emits`, `receives` and `error`;
   `--json` gives each
   Schema as its JSON Schema. It reads the module, so it needs one.
+- **`describe <actor> [method]`, `describe fn/<name>`** shows one target
+  in full: its signature, description and JSON `meta`, whether it can be
+  triggered, streams or receives, each part as `list` writes it with its
+  Schema's title, description, examples and default, an example key and
+  argument, and the `shem call`, `shem trigger` (`shem create` for an
+  actor) and `curl` lines that call it (`$SHEM_URL`, or `--url`'s base;
+  a receiving method's `curl` sends NDJSON through `printf`). An example
+  is the Schema's first `examples` annotation that encodes, else the
+  smallest value Effect's arbitrary generates from a fixed seed, shown
+  only if it decodes; it satisfies the Schema, not the implementation.
+  None made (no generator, filters rejecting every value): `<argument>`
+  and why. `--json` gives one document, the Schemas as `list --json`'s
+  and `commands` as the text's lines. It reads the module only: the
+  Layer is never built and nothing is sent.
 - **`--url <base>`** (default `$SHEM_URL`) calls a deployment, printing
   and exiting as in process; the module is optional and its Layer never
   built; it must be `http://` or `https://`. `-H 'Name: value'`

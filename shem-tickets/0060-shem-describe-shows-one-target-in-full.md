@@ -1,15 +1,15 @@
 ---
 id: 60
 title: "shem describe shows one target in full"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 1423ea92
 ---
 
 ## Problem
@@ -242,3 +242,41 @@ shem: counter has: next, add, fail, reset, feed; did you mean next?
   (research by an agent).
 - 2026-12-16: Expected tightened with the spec: the text shows Schemas
   briefly, as `list` does, `--json` in full; nothing is built or sent.
+- 2026-12-16: built (`src/shem/cli/describe.ts`, sharing `list.ts`'s
+  rendering; test/cli.ts CLI16 checks every acceptance criterion, with
+  test/cli-app-describe.ts for annotations, `meta`, a Schema with no
+  generator and one whose filter rejects every value). Choices and
+  adjustments:
+  - A generated example is the smallest value Effect's arbitrary gives
+    (`Arbitrary.checkEffect` with seed 60, shrunk) that encodes and
+    decodes again: `{"by":0}`, `{"name":""}`, `0`; the sketch's
+    `{"by":2}` was illustrative. Filters that reject every value
+    (`Exhausted`) and a Schema with no generator (derivation throws) say
+    so on the argument's line.
+  - test/cli-app.ts's `ticker count` argument gains an `examples`
+    annotation (`{"to":2}`), so its printed call line prints elements
+    before its result (criterion 2); the generated `{"to":0}` would
+    print the result only.
+  - `--json` has no boolean `receives`: it would collide with the
+    `receives` Schema, which `list --json` writes under that name
+    (criterion 10); whether a method receives is that Schema's presence.
+    `streams` and `triggers` are kept. A receiving method's `example`
+    adds `element`, the element its `curl` line sends.
+  - The `curl` line is one line in the text, as in `commands` (the
+    sketch wrapped it), so the text's lines equal the JSON's.
+  - The method word is variadic in the usage (`[<method...>]`), so a key
+    in the target and extra words get `describe`'s own messages, not
+    effect/cli's.
+  - The `shem` lines carry no `--url`; only the `curl` lines take the
+    base. `$SHEM_URL` set in the environment is read as `--url` is (its
+    fallback), so the curl lines then name its value.
+  - Annotation lines show each part's own Schema annotations (the top
+    of the part); a field's annotations are in `--json`'s JSON Schema.
+    An actor's JSON `meta` is shown too.
+  - Open questions: the `shem call` line uses a JSON word (the ticket's
+    default); the docs say an example satisfies the Schema, not the
+    implementation; the introspection route stays with ticket 65.
+  - Deferred to other tickets: describing a provider-less `Cli.app`
+    (ticket 57) and over an inspection route (65); `describe` is checked
+    on memory modules here, and reads definitions only on every
+    provider.

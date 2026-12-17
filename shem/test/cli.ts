@@ -14,6 +14,8 @@ import { Context, Effect, Layer, Scope, Exit } from "effect"
 import { Http } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
 import application, { Counter, Ticker, Greet, Boom, Countdown, Double, Whose, env } from "./cli-app.js"
+import { methodOf } from "../src/shem/internal/host.js"
+import { fromJson } from "../src/shem/internal/json.js"
 import { capturedPromise as run, type Captured, type CaptureOptions } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
 
@@ -409,6 +411,120 @@ const main = async () => {
   usage(await call(["call", "fn/greet", "@nosuch.json"]), /^shem: cannot read nosuch\.json: no such file$/, "@file not there")
   usage(await run(["call", "fn/greet", "--app", "nosuch.mjs"]), /^shem: cannot load nosuch\.mjs: no such file$/, "--app not there")
   ok("CLI15 a manual QA's findings: a body or connection cut off (exit 3, the key), an unimplemented Layer (exit 3), defects on stderr, keys not deduplicated, streaming triggers refused, memory's note, an unknown receipt, submit fn/, list fn/, --url's scheme, one-line mistakes, -H twice and as the key, User-Agent, did you mean, shem help, plain file messages")
+
+  // ---------------------------------------------------------------- CLI16 describe (ticket 60)
+  /** A text's rows of one label (`  call      ...`), their values. */
+  const rows = (out: ReadonlyArray<string>, label: string) => out.filter((l) => l.startsWith(`  ${label.padEnd(10)}`)).map((l) => l.slice(12))
+  /** A printed `shem` line run as a process over test/cli-app.ts. */
+  const runLine = (line: string) => sh(`${line.replace(/^shem /, `node ${JSON.stringify(bin)} `)} --app ${JSON.stringify(appPath)}`)
+  const described = (args: ReadonlyArray<string>, options: CaptureOptions = {}) => call(["describe", ...args], options)
+  const describedJson = async (args: ReadonlyArray<string>, app: Cli.App = application) => JSON.parse((await run(["describe", ...args, "--json"], { app })).out.join("\n")) as Record<string, any>
+  // (1) a method: its signature, example key and argument, and call, trigger and curl lines; the call line runs
+  const addText = await described(["counter", "add"])
+  expect(addText, { code: 0, err: [] }, "describe counter add")
+  assert.equal(addText.out[0], "counter add { by: number } -> number", "the signature, as list writes it")
+  assert.ok(addText.out.includes("  can be triggered"))
+  assert.match(rows(addText.out, "key")[0]!, /^\{ start: number \} +example \{"start":0\}$/, "the example key")
+  assert.match(rows(addText.out, "argument")[0]!, /^\{ by: number \} +example \{"by":0\}$/, "the example argument")
+  assert.deepEqual([rows(addText.out, "call"), rows(addText.out, "trigger"), rows(addText.out, "curl")], [
+    [`shem call counter '{"start":0}' add '{"by":0}'`], [`shem trigger counter '{"start":0}' add '{"by":0}'`],
+    [`curl -X POST "$SHEM_URL/counter/arg%3A%7B%22start%22%3A0%7D/add" -H 'content-type: application/json' -d '{"by":0}'`]], "the lines that call it")
+  expect(await runLine(rows(addText.out, "call")[0]!), { code: 0, out: ["0"] }, "the printed shem call line runs")
+  expect(await runLine(rows(addText.out, "trigger")[0]!), { code: 0, out: ["null"] }, "and the trigger line")
+  // (2, 6) a streaming method of a singleton: it streams, no trigger line, its call line prints elements then a result; key null
+  const countText = await described(["ticker", "count"])
+  assert.ok(countText.out.some((l) => l.startsWith("  streams")) && rows(countText.out, "trigger").length === 0, "streams, no trigger line")
+  assert.match(rows(countText.out, "key")[0]!, /^null +example null$/, "a singleton's example key is null")
+  expect(await runLine(rows(countText.out, "call")[0]!), { code: 0, out: ['{"element":1}', '{"element":2}', '{"result":"done"}'] }, "the streaming call line")
+  assert.equal((await describedJson(["ticker", "count"])).example.key, null, "null in --json too")
+  // (3) a receiving method: no call line; its curl line, sent to the app's Http.handler, answers a result
+  const feedText = await described(["counter", "feed"])
+  assert.ok(feedText.out.some((l) => l.startsWith("  receives elements")) && rows(feedText.out, "call").length === 0, "receives, no call line")
+  const feedCurl = rows(feedText.out, "curl")[0]!
+  assert.match(feedCurl, /^printf '%s\\n' '\{"element":0\}' \| curl -X POST "\$SHEM_URL\/counter\/[^"]+\/feed" -H 'content-type: application\/x-ndjson' --data-binary @-$/)
+  expect(await sh(`SHEM_URL=${plain.base}; ${feedCurl.replace("curl ", "curl -s ")}`), { code: 0, out: ['{"result":0}'] }, "the curl line answers a result")
+  // (4) an actor: its constructor with a create line, then every method in definition order
+  const counterText = await described(["counter"])
+  assert.deepEqual(counterText.out.slice(0, 3), ["counter { start: number }", `  key       { start: number }   example {"start":0}`, `  create    shem create counter '{"start":0}'`], "the constructor")
+  assert.deepEqual(counterText.out.filter((l) => l.startsWith("counter ")).slice(1), ["counter next -> number", "counter add { by: number } -> number", 'counter fail -> void, error "nope"', "counter reset -> void", "counter feed -> number, receives number"], "every method in definition order")
+  assert.match((await runLine(rows(counterText.out, "create")[0]!)).out[0]!, /^\{"key":"create:/, "the create line runs")
+  // (5) functions: greet's and double's parts; double's example is a number
+  const greetText = await described(["fn/greet"])
+  assert.deepEqual([greetText.out[0], rows(greetText.out, "argument")[0], rows(greetText.out, "result")[0]], ["fn/greet { name: string } -> string", '{ name: string }   example {"name":""}', "string"])
+  assert.deepEqual([rows(greetText.out, "call"), rows(greetText.out, "curl")], [[`shem call fn/greet '{"name":""}'`], [`curl -X POST "$SHEM_URL/fn/greet" -H 'content-type: application/json' -d '{"name":""}'`]])
+  expect(await runLine(rows(greetText.out, "call")[0]!), { code: 0, out: ['"Hello, !"'] }, "a function's call line")
+  assert.equal(typeof (await describedJson(["fn/double"])).example.argument, "number", "double's example is a number")
+  expect(await runLine((await describedJson(["fn/double"])).commands.call), { code: 0, out: ["0"] }, "double's call line")
+  // (7) an examples annotation is shown, not a generated one; two runs print the same bytes
+  assert.deepEqual((await describedJson(["ticker", "count"])).example.argument, { to: 2 }, "the annotation's example")
+  const describeApp = (await import("./cli-app-describe.js")).default
+  const priceText = await run(["describe", "fn/price"], { app: describeApp })
+  assert.deepEqual(priceText.out.slice(0, 9), ["fn/price { sku: string, qty: integer } -> number", "  Prices an order, in cents.", '  meta      {"retries":3}', "  can be triggered",
+    '  argument  { sku: string, qty: integer }   example {"sku":"A-1","qty":2}', "              title: Order", "              description: what to price", '              examples: {"sku":"A-1","qty":2}', "  result    number"],
+    "its description, JSON meta (a function in it left out), the argument's annotations and example")
+  for (const args of [["counter"], ["ticker"], ["fn/greet"], ["fn/countdown", "--json"]]) assert.deepEqual(await described(args), await described(args), `describe ${args.join(" ")}: two runs, the same output`)
+  assert.deepEqual((await shem(["describe", "counter", "--app", appPath])).out, counterText.out, "and in another process")
+  // (8) every example argument (and key) decodes with its Schema
+  for (const d of [Counter, Ticker]) {
+    const doc = await describedJson([d.name])
+    for (const m of doc.methods as ReadonlyArray<Record<string, any>>) {
+      const sig = methodOf(d as never, m.name)
+      if ("argument" in m.example) fromJson(sig.schemas.argument, m.example.argument)
+      if ("element" in m.example) fromJson(sig.schemas.receives, m.example.element)
+      if (m.example.key !== null) fromJson(d.constructorSchema, m.example.key)
+    }
+  }
+  for (const f of [Greet, Boom, Countdown, Double, Whose]) {
+    const doc = await describedJson([`fn/${f.name}`])
+    if ("argument" in doc.example) fromJson(f.schemas.argument, doc.example.argument)
+  }
+  // (9) a Schema with no generator, or whose filters reject every value: <argument>, and why; exit 0
+  const stampText = await run(["describe", "fn/stamp"], { app: describeApp })
+  assert.equal(stampText.code, 0)
+  assert.match(rows(stampText.out, "argument")[0]!, /^unknown +no example: its Schema has no generator \(an unsupported Declaration\); give it an examples annotation$/)
+  assert.deepEqual(rows(stampText.out, "call"), ["shem call fn/stamp <argument>"])
+  assert.deepEqual(Object.keys((await describedJson(["fn/stamp"], describeApp)).example), [], "no example argument in --json")
+  assert.match(rows((await run(["describe", "fn/picky"], { app: describeApp })).out, "argument")[0]!, /no example: its Schema's filters rejected every value tried/)
+  // (10) --json: the Schemas list --json prints, and the text's lines
+  const counterDoc = await describedJson(["counter"]), counterList = JSON.parse((await call(["list", "counter", "--json"])).out.join("\n")) as Record<string, any>
+  assert.deepEqual(counterDoc.key, counterList.key, "the key's JSON Schema")
+  const parts = (m: Record<string, unknown>) => Object.fromEntries(["argument", "result", "emits", "receives", "error"].filter((p) => p in m).map((p) => [p, m[p]]))
+  assert.deepEqual(counterDoc.methods.map(parts), counterList.methods.map(parts), "each method's JSON Schemas")
+  assert.deepEqual(parts(await describedJson(["fn/countdown"])), parts(JSON.parse((await call(["list", "fn/countdown", "--json"])).out[0]!)), "a function's")
+  assert.deepEqual(counterDoc.commands, { create: rows(counterText.out, "create")[0] }, "the create line")
+  const blocks = counterText.out.join("\n").split("\n\n").slice(1).map((b) => b.split("\n"))
+  for (const [i, m] of (counterDoc.methods as ReadonlyArray<Record<string, any>>).entries())
+    assert.deepEqual(m.commands, Object.fromEntries(["call", "trigger", "curl"].flatMap((k) => rows(blocks[i]!, k).map((v) => [k, v]))), `${m.name}: the text's lines`)
+  assert.deepEqual(Object.keys(await describedJson(["counter", "add"])), ["kind", "actor", "name", "argument", "result", "streams", "triggers", "example", "commands"])
+  // (11) no such actor, method or function: the wire's error and the hint, exit 2
+  const HAS = "shem: this application has: counter, ticker, fn/greet, fn/boom, fn/countdown, fn/double, fn/whose"
+  expect(await described(["nosuch"]), { code: 2, out: [], err: ['{"error":"no actor \\"nosuch\\""}', HAS] }, "describe of no actor")
+  expect(await described(["counter", "nxt"]), { code: 2, out: [], err: ['{"error":"counter has no method \\"nxt\\""}', "shem: counter has: next, add, fail, reset, feed; did you mean next?"] }, "describe of no method")
+  expect(await described(["fn/nosuch"]), { code: 2, out: [], err: ['{"error":"no function \\"nosuch\\""}', HAS] }, "describe of no function")
+  // (12) no module, one that does not load or is not Cli.app, or --url without one: one shem: line, exit 2
+  usage(await shem(["describe", "fn/greet"], { cwd: tempDir(join(root, ".cli-describe-")) }), /^shem: describe reads the application's definitions, so it needs its module: no application module: give --app <module>, set \$SHEM_APP, or add "shem": \{"app": .*\} to package.json \(a deployment has no listing route\)$/, "describe without a module")
+  usage(await run(["describe", "fn/greet", "--app", join(dir, "nope.js")]), /^shem: cannot load .*nope\.js: no such file$/, "a module that does not load")
+  usage(await run(["describe", "fn/greet", "--app", join(root, "dist", "test", "cli-bad.js")]), /^shem: \S+ does not default-export Cli\.app\(definitions, layer\)$/, "a module without Cli.app")
+  usage(await run(["describe", "fn/greet", "--url", plain.base]), /^shem: describe reads the application's definitions, so it needs its module: .*\(a deployment has no listing route\)$/, "--url without a module")
+  // ... and the refusals: a key in the target, extra words, -H, the flags that send
+  usage(await described(["counter", "null", "add"]), /^shem: describe is about definitions, not one actor: leave the key out \(shem describe counter add\)$/, "a key in the target")
+  usage(await described(["counter", "add", "more", "words"]), /^shem: describe takes <actor> \[<method>\] or fn\/<name>, not more words: "more" "words"$/, "more words")
+  usage(await described(["fn/greet", "add"]), /^shem: describe fn\/greet takes no more words: "add"$/, "a word after fn/<name>")
+  usage(await described(["fn/"]), /the function's name is missing/, "fn/ without a name")
+  usage(await described(["counter", "add", "--url", plain.base, "-H", "Authorization: x"]), /^shem: describe sends nothing, so it takes no --header/, "-H")
+  for (const flag of [["--idempotency-key", "k"], ["--at", "2999-12-24T09:00:00Z"]]) assert.equal((await described(["counter", "add", ...flag])).code, 2, `${flag[0]} is refused`)
+  // (13) --url names the curl lines' base, and nothing is sent
+  let requests = 0
+  const counting = await listen((req, res) => { requests++; req.resume(); res.writeHead(200, { "content-type": "application/json" }); res.end("null") })
+  const atUrl = await described(["counter", "add", "--url", `${counting.base}/`])
+  assert.deepEqual(rows(atUrl.out, "curl"), [`curl -X POST ${counting.base}/counter/arg%3A%7B%22start%22%3A0%7D/add -H 'content-type: application/json' -d '{"by":0}'`], "the --url base in the curl line")
+  assert.match(rows((await described(["fn/greet", "--url", "https://x.example"])).out, "curl")[0]!, /^curl -X POST https:\/\/x\.example\/fn\/greet /)
+  assert.equal(requests, 0, "describe sends no request")
+  counting.server.close()
+  // (14) the Layer is never built: an application whose Layer fails is described
+  expect(await run(["describe", "fn/ping", "--app", join(root, "dist", "test", "cli-app-broken.js")]), { code: 0, out: ["fn/ping -> string", "  can be triggered", "  result    string", "  call      shem call fn/ping", "  trigger   shem trigger fn/ping", '  curl      curl -X POST "$SHEM_URL/fn/ping"'], err: [] }, "a broken Layer is described")
+  assert.ok((await run(["describe", "--help"])).out.some((l) => l.includes("an example argument")), "describe --help")
+  ok("CLI16 describe: a method, a streaming, a receiving and a singleton's, a function and an actor in full, human and --json (list's Schemas, the text's lines); examples from annotations or generated with a fixed seed, decoding, or <argument> and why; the printed call, trigger, create and curl lines run; no target, no module, a key, extra words and -H refused (exit 2); --url only names the base; the Layer never built")
 
   plain.server.close(); signed.server.close(); tokened.server.close(); html.server.close()
   await Effect.runPromise(Scope.close(scope, Exit.void))

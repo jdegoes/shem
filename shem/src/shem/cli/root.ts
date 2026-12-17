@@ -3,7 +3,7 @@
  * entry and re-exports from here; the modules of `cli/`:
  *
  *     root.ts       this: the command tree, `run`, `main`, the Node layer
- *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts
+ *     call.ts trigger.ts submit.ts attach.ts create.ts list.ts describe.ts
  *                   one command each (call and trigger share `send.ts`)
  *     help.ts       `shem help [command]`, and how help and usage mistakes are written
  *     shared.ts     the flags every command shares (--app, --url, --header): `yield* root` reads them
@@ -32,6 +32,7 @@ import { type App, Application } from "./app.js"
 import { attach } from "./attach.js"
 import { call } from "./call.js"
 import { create } from "./create.js"
+import { describe } from "./describe.js"
 import { Done, prettyCause } from "./errors.js"
 import { config, helpArgs } from "./help.js"
 import { list } from "./list.js"
@@ -41,7 +42,7 @@ import { trigger } from "./trigger.js"
 import { version } from "./version.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, create, list] as const
+const commands = [call, trigger, submit, attach, create, list, describe] as const
 
 /** The root: its shared flags, a description holding the forms, and the commands. */
 const shem = root.pipe(
@@ -58,7 +59,8 @@ const shem = root.pipe(
     { command: "shem call counter '{\"start\":0}' add by:=2", description: "an actor's method, its argument {\"by\":2}" },
     { command: "shem call fn/greet name=Ada", description: "a function" },
     { command: "shem submit counter '{\"start\":0}' next | shem attach @-", description: "submit, then wait for the result" },
-    { command: "shem list counter --json", description: "an actor's methods, with JSON Schemas" }
+    { command: "shem list counter --json", description: "an actor's methods, with JSON Schemas" },
+    { command: "shem describe counter add", description: "a method in full: an example argument, and the lines that call it" }
   ]),
   Command.withSubcommands(commands))
 

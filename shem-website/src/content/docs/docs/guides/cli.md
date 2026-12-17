@@ -63,6 +63,7 @@ shem submit <actor> <key> <method> [argument]
 shem attach <receipt>                wait for a submitted call
 shem create <actor> [argument]       create an actor with a fresh key
 shem list [actor]                    list actors, methods and functions
+shem describe <target> [method]      one target in full, with examples
 ```
 
 `shem --help`, `shem <command> --help` and `shem help [command]` print
@@ -120,7 +121,7 @@ the flags.
 | `-H`, `--header 'Name: value'` | send a header with `--url` (repeatable) |
 | `--idempotency-key <key>` | the call's key, for its implementation |
 | `--at <time>` | `trigger` at an RFC 3339 time |
-| `--json` | `list` as JSON, with JSON Schemas |
+| `--json` | `list` and `describe` as JSON, with JSON Schemas |
 
 ## Output
 
@@ -218,6 +219,84 @@ shem list counter
 the wire carries), so an agent can build a valid argument without
 reading the source. `list` needs the module, also with `--url`: a
 deployment has no listing route.
+
+## Describing a target
+
+`describe` shows one target in full: an actor's method
+(`describe counter add`), a function (`describe fn/greet`), or an actor
+(`describe counter`: its constructor, then every method in definition
+order). It prints the signature, the definition's description and JSON
+`meta`, whether it can be triggered, streams or receives, each part
+(key, argument, result, emits, receives, error) as `list` writes it with
+its Schema's title, description, examples and default, an example key
+and argument, and the lines that call it:
+
+```sh
+shem describe counter add
+# counter add { by: number } -> number
+#   can be triggered
+#   key       { start: number }   example {"start":0}
+#   argument  { by: number }      example {"by":0}
+#   result    number
+#   call      shem call counter '{"start":0}' add '{"by":0}'
+#   trigger   shem trigger counter '{"start":0}' add '{"by":0}'
+#   curl      curl -X POST "$SHEM_URL/counter/arg%3A%7B%22start%22%3A0%7D/add"
+#               -H 'content-type: application/json' -d '{"by":0}'
+```
+
+(Each command is one line; the `curl` lines are wrapped here.)
+
+An example is the Schema's first `examples` annotation that encodes, or
+else the smallest value Effect's arbitrary generates for the Schema from
+a fixed seed (`0`, `""`, `[]`, the fewest optional keys), so the same
+definitions print the same example every time; it is shown only if it
+decodes again. A singleton's key is `null`. Give a Schema an `examples`
+annotation to show a value that means something:
+
+```ts
+count: {
+  argument: Schema.Struct({ to: Schema.Number })
+    .annotate({ examples: [{ to: 2 }] }),
+  emits: Schema.Number, result: Schema.String
+}
+```
+
+An example satisfies the Schema, not the implementation: a generated key
+names an actor that may not exist yet, and an argument may break a
+precondition the code checks. When no example can be made (a Schema with
+no generator, such as a plain `Schema.declare`, or filters that reject
+every value tried), the line says why and the commands show
+`<argument>` in its place. The `shem call` line passes the argument as
+one JSON word, quoted for a POSIX shell. A streaming method has no
+`trigger` line; a receiving one has no `shem call` line (see Limits),
+and its `curl` line sends an NDJSON body:
+
+```sh
+shem describe counter feed
+#   curl      printf '%s\n' '{"element":0}' |
+#               curl -X POST "$SHEM_URL/counter/arg%3A%7B%22start%22%3A0%7D/feed"
+#               -H 'content-type: application/x-ndjson' --data-binary @-
+```
+
+The `curl` lines use `$SHEM_URL`, or the base `--url` gives; the path is
+the route's exact path, the key as the routers spell it. `--json` prints
+one document: `kind` (`method`, `function` or `actor`), each Schema as
+its JSON Schema (the same as `list --json`), `streams` and `triggers`
+(a part not declared, `receives` among them, is left out), `example`
+(`key`, `argument`, and a receiving method's `element`) and `commands`,
+the same lines as the text:
+
+```sh
+shem describe ticker count --json | jq -c .example
+# {"key":null,"argument":{"to":2}}
+```
+
+`describe` reads the module's definitions only: it never builds the
+Layer and sends nothing, so it works on any provider's module Node can
+load, and, as `list`, it needs the module also with `--url`. A key in
+the target (`describe counter null add`), extra words or `-H` are usage
+mistakes; a target that is not there prints the router's words and the
+hint, exit 2.
 
 ## Create, trigger, submit and attach
 

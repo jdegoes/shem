@@ -21,7 +21,7 @@ export const list = Command.make("list", {
   json: jsonFlag
 }, ({ actor, json }) => Effect.gen(function* () {
   const shared = yield* root
-  const where = yield* whereOf(shared, true)
+  const where = yield* whereOf(shared, "list")
   const a = (where.app as Option.Some<App>).value
   if (Option.isSome(actor) && actor.value.startsWith("fn/")) {
     const f = functionsOf(a).find((x) => x.name === actor.value.slice(3))
@@ -55,7 +55,7 @@ const SchemaDoc = (s: Schema.Top): { readonly schema: Record<string, unknown>; r
   try { return SchemaValue.toJsonSchemaDocument(SchemaValue.toCodecJson(jsonSide(s) as never) as never) as never } catch { return undefined }
 }
 /** A Schema's JSON Schema (its JSON side, as it is sent), its definitions under `$defs`. */
-const jsonSchemaOf = (s: Schema.Top): unknown => {
+export const jsonSchemaOf = (s: Schema.Top): unknown => {
   const doc = SchemaDoc(s)
   if (doc === undefined) return {}
   const defs = doc.definitions ?? {}
@@ -99,13 +99,13 @@ const jsonText = (j: unknown, defs: Record<string, unknown>, depth = 0): string 
     default: return "unknown"
   }
 }
-const typeText = (s: Schema.Top): string => {
+export const typeText = (s: Schema.Top): string => {
   const doc = SchemaDoc(s)
   return doc === undefined ? "unknown" : jsonText(doc.schema, (doc.definitions ?? {}) as Record<string, unknown>)
 }
-const NEVER = (s: Schema.Top) => s.ast._tag === "Never"
+export const NEVER = (s: Schema.Top) => s.ast._tag === "Never"
 /** A function's or method's signature, briefly: ` argument -> result`, then `, emits T`, `, receives T`, `, error T`. */
-const signatureText = (m: Definition<Signature>): string => {
+export const signatureText = (m: Definition<Signature>): string => {
   const s = m.schemas
   const parts = [`${takesNothingOf(s.argument) ? "" : ` ${typeText(s.argument)}`} -> ${takesNothingOf(s.result) ? "void" : typeText(s.result)}`]
   if (!NEVER(s.emits)) parts.push(`emits ${typeText(s.emits)}`)
@@ -113,7 +113,7 @@ const signatureText = (m: Definition<Signature>): string => {
   if (!NEVER(s.error)) parts.push(`error ${typeText(s.error)}`)
   return parts.join(", ")
 }
-const describeSignature = (m: Definition<Signature>) => {
+export const describeSignature = (m: Definition<Signature>) => {
   const s = m.schemas
   return {
     ...(takesNothingOf(s.argument) ? {} : { argument: jsonSchemaOf(s.argument) }),
@@ -123,7 +123,7 @@ const describeSignature = (m: Definition<Signature>) => {
     ...(NEVER(s.error) ? {} : { error: jsonSchemaOf(s.error) })
   }
 }
-const describeActor = (d: ActorDefinitionBase<any, any, any>) => ({
+export const describeActor = (d: ActorDefinitionBase<any, any, any>) => ({
   name: d.name as string,
   key: takesNothingOf(d.constructorSchema) ? { type: "null" } : jsonSchemaOf(d.constructorSchema),
   methods: Object.keys(d.methods).map((name) => ({ name, ...describeSignature(methodOf(d, name)) }))

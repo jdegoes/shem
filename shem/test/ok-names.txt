@@ -495,6 +495,7 @@
 1	CLI13 a .ts application module runs under Node's type stripping
 1	CLI14 a reader that stops early (| head) is not an error; Cli.app refuses an unknown option or headers of another type
 1	CLI15 a manual QA's findings
+1	CLI16 describe
 1	CLI2 call
 1	CLI3 keys
 1	CLI4 arguments

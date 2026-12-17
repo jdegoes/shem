@@ -15,10 +15,10 @@ export interface Where { readonly app: Option.Option<App>; readonly url: Option.
 export interface Shared { readonly app: Option.Option<string>; readonly url: Option.Option<string>; readonly header: ReadonlyArray<string> }
 
 /** The application (loaded, or given to `Cli.run`), the deployment, and the headers: a mistake if neither is
- *  there (`needsModule`: `list`, which only a module can answer). */
-export const whereOf = (shared: Shared, needsModule = false) => Effect.gen(function* () {
+ *  there (`needsModule`: the command, `list` or `describe`, which only a module can answer). */
+export const whereOf = (shared: Shared, needsModule: false | "list" | "describe" = false) => Effect.gen(function* () {
   const app = yield* applicationOf(shared.app)
-  if (needsModule && Option.isNone(app)) return yield* mistake(`list reads the application's definitions, so it needs its module: ${NO_MODULE.replace(/ \(or call.*$/, "")} (a deployment has no listing route)`)
+  if (needsModule !== false && Option.isNone(app)) return yield* mistake(`${needsModule} reads the application's definitions, so it needs its module: ${NO_MODULE.replace(/ \(or call.*$/, "")} (a deployment has no listing route)`)
   if (Option.isNone(app) && Option.isNone(shared.url)) return yield* mistake(NO_MODULE)
   if (shared.header.length > 0 && Option.isNone(shared.url)) return yield* mistake("--header is sent only with --url (in process there is no HTTP request)")
   if (Option.isSome(shared.url) && !/^https?:\/\/[^/]/i.test(shared.url.value))
