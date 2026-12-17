@@ -5,12 +5,13 @@
 // 0.0.0.0's warning, and the mistakes (exit 2) and failures to serve (exit 3). Processes of their own (bin/shem.mjs),
 // for the signals; the refusals in this process (Cli.run).
 import assert from "node:assert/strict"
-import { type ChildProcess, spawn } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { createServer, request } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
 import application from "./cli-app.js"
+import { runWithChildren, type Spawn, spawnChild } from "./children.js"
 import { capturedPromise as run, type Captured } from "./cli-capture.js"
 import { tempDir } from "./temp.js"
 
@@ -27,18 +28,18 @@ const env = (more: Record<string, string> = {}) => ({ PATH: process.env.PATH ?? 
 
 /** bin/shem.mjs in a process of its own, to its end. */
 const shem = (args: ReadonlyArray<string>, more: Record<string, string> = {}) => new Promise<Captured>((done) => {
-  const child = spawn(process.execPath, [bin, ...args], { cwd: root, env: env(more) })
+  const child = spawnChild(process.execPath, [bin, ...args], { cwd: root, env: env(more) })
   let out = "", err = ""
-  child.stdout.on("data", (b) => { out += b })
-  child.stderr.on("data", (b) => { err += b })
-  child.stdin.end()
+  child.stdout!.on("data", (b) => { out += b })
+  child.stderr!.on("data", (b) => { err += b })
+  child.stdin!.end()
   child.on("close", (code) => done({ code: code ?? -1, out: lines(out), err: lines(err) }))
 })
 const sh = (command: string, more: Record<string, string> = {}) => new Promise<Captured>((done) => {
-  const child = spawn("sh", ["-c", command], { cwd: root, env: env(more) })
+  const child = spawnChild("sh", ["-c", command], { cwd: root, env: env(more) })
   let out = "", err = ""
-  child.stdout.on("data", (b) => { out += b })
-  child.stderr.on("data", (b) => { err += b })
+  child.stdout!.on("data", (b) => { out += b })
+  child.stderr!.on("data", (b) => { err += b })
   child.on("close", (code) => done({ code: code ?? -1, out: lines(out), err: lines(err) }))
 })
 const expect = (got: Captured, want: { code: number; out?: ReadonlyArray<string>; err?: RegExp }, what: string) => {
@@ -48,12 +49,13 @@ const expect = (got: Captured, want: { code: number; out?: ReadonlyArray<string>
 }
 
 interface Serving { readonly child: ChildProcess; readonly info: Record<string, unknown>; readonly url: string; readonly out: () => string; readonly err: () => string; readonly ended: Promise<number> }
-/** `shem serve` started with a ports file, once the file is there (a request would be answered). */
-const serving = async (args: ReadonlyArray<string>, ports: string, more: Record<string, string> = {}): Promise<Serving> => {
+/** `shem serve` started with a ports file, once the file is there (a request would be answered); `spawn` (test/children.ts) stops it
+ *  when the file's scope closes, however the file ends. */
+const serving = async (spawn: Spawn, args: ReadonlyArray<string>, ports: string, more: Record<string, string> = {}): Promise<Serving> => {
   const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--ports-file", ports, ...args], { cwd: root, env: env(more) })
   let out = "", err = ""
-  child.stdout.on("data", (b) => { out += b })
-  child.stderr.on("data", (b) => { err += b })
+  child.stdout!.on("data", (b) => { out += b })
+  child.stderr!.on("data", (b) => { err += b })
   const ended = new Promise<number>((done) => child.on("close", (code, signal) => done(code ?? (signal === null ? -1 : 128))))
   let exited = false
   void ended.then(() => { exited = true })
@@ -80,10 +82,10 @@ const waitFor = async (what: string, test: () => boolean, ms = 15_000) => {
 }
 const reminders = () => existsSync(`${db}.reminders`) ? lines(readFileSync(`${db}.reminders`, "utf8")) : []
 
-const main = async () => {
+const main = async (spawn: Spawn) => {
   // ---------------------------------------------------------------- SERVE1 started: the ports file, --json, the start line
   const ports = join(dir, "ports.json")
-  const a = await serving(["--app", serveApp, "--json"], ports, { SHEM_SERVE_SLOW: "1" })
+  const a = await serving(spawn, ["--app", serveApp, "--json"], ports, { SHEM_SERVE_SLOW: "1" })
   assert.deepEqual(Object.keys(a.info), ["url", "port", "host", "provider", "store", "app", "pid"], "the ports file's fields")
   assert.match(a.url, /^http:\/\/127\.0\.0\.1:\d+$/, "its URL")
   assert.equal(a.info.port, Number(new URL(a.url).port))
@@ -143,7 +145,7 @@ const main = async () => {
   if (stoppedBefore) assert.ok(!reminders().includes("later"), "nothing ran it while no serve ran")
 
   // a second serve over the store ($SHEM_URL and $SHEM_TARGET set are not --url and --target: serve leaves them alone)
-  const b = await serving(["--app", serveApp], ports, { SHEM_URL: "http://127.0.0.1:1", SHEM_TARGET: "elsewhere" })
+  const b = await serving(spawn, ["--app", serveApp], ports, { SHEM_URL: "http://127.0.0.1:1", SHEM_TARGET: "elsewhere" })
   await waitFor("the trigger whose time passed while no serve ran fires at the next start", () => reminders().includes("later"))
   expect(await shem(["call", "counter", key, "next", "--url", b.url]), { code: 0, out: ["7"] }, "the key after a restart")
   expect(await shem(["attach", receipt.out[0]!, "--url", b.url]), { code: 0, out: ['"worked j1"'] }, "the receipt of the call in flight attaches to its end")
@@ -154,13 +156,14 @@ const main = async () => {
   ok("SERVE5 SIGTERM and SIGINT exit 0, remove the ports file and leave the store; a call in flight exits 3 with its key; the next serve answers the key (7), fires a trigger whose time passed, and a receipt attaches to its end")
 
   // ---------------------------------------------------------------- SERVE6 --host 0.0.0.0; a module on memory
-  const c = await serving(["--app", memoryApp, "--host", "0.0.0.0"], ports)
+  const c = await serving(spawn, ["--app", memoryApp, "--host", "0.0.0.0"], ports)
   assert.deepEqual([c.info.host, c.info.provider, c.url.startsWith("http://127.0.0.1:")], ["0.0.0.0", "memory", true], "bound to every address, reached at 127.0.0.1")
   assert.match(c.err(), /^shem: serving \.\/dist\/test\/cli-app\.js at http:\/\/127\.0\.0\.1:\d+ on memory \(Ctrl-C stops\)\nshem: note: this application is on ShemProvider\.memory: nothing it keeps outlives the server\nshem: warning: serve verifies no request: anyone who can reach 0\.0\.0\.0 port \d+ can call every actor and function\n$/, "the memory note and the warning")
   assert.equal((await withHost(c.url, "/fn/double", `evil.example:${new URL(c.url).port}`, "2")).body, "4", "no Host check beyond loopback")
-  c.child.kill("SIGTERM")
-  assert.equal(await c.ended, 0)
-  ok("SERVE6 --host 0.0.0.0 warns that serve verifies no request (no Host check there); a module on memory is served on it, with the memory note")
+  c.child.kill("SIGHUP")
+  assert.equal(await c.ended, 0, `SIGHUP: exit 0 (stderr ${c.err()})`)
+  assert.ok(!existsSync(ports), "SIGHUP: the ports file is removed")
+  ok("SERVE6 --host 0.0.0.0 warns that serve verifies no request (no Host check there); a module on memory is served on it, with the memory note; SIGHUP (a closed terminal) stops it as SIGTERM does: exit 0, the ports file removed")
 
   // ---------------------------------------------------------------- SERVE7 mistakes (exit 2) and failures to serve (exit 3)
   const usage = (got: Captured, err: RegExp, what: string) => expect(got, { code: 2, out: [], err }, what)
@@ -191,4 +194,4 @@ const main = async () => {
   assert.ok((await run(["--help"])).out.some((l) => /^\s+serve\s/.test(l)), "shem --help lists serve")
   ok("SERVE8 serve --help prints its flags on stdout (exit 0); shem --help lists serve")
 }
-main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
+runWithChildren(main)

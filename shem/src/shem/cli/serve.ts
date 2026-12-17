@@ -1,5 +1,5 @@
 /**
- * `shem serve`: the application's `Http.handler` on a local port until it is stopped (SIGINT, SIGTERM), so every other
+ * `shem serve`: the application's `Http.handler` on a local port until it is stopped (SIGINT, SIGTERM, SIGHUP), so every other
  * command reaches it with `--url`, and what `create`, `submit` and `trigger` leave, and timers, live as long as it runs
  * (on a store, across its restarts). It verifies no request, so it listens on 127.0.0.1 unless told otherwise, and,
  * bound to loopback, answers only requests addressed to a loopback name (the `Host` check, against DNS rebinding,
@@ -108,7 +108,12 @@ export const serve = Command.make("serve", {
   return yield* Effect.scoped(Effect.gen(function* () {
     // (the first finalizer to run, on a stop: a second signal while stopping exits 130 at once)
     const again = () => process.exit(130)
-    yield* Effect.addFinalizer(() => Effect.sync(() => { process.off("SIGINT", again); process.off("SIGTERM", again) }))
+    yield* Effect.addFinalizer(() => Effect.sync(() => { process.off("SIGINT", again); process.off("SIGTERM", again); process.off("SIGHUP", again) }))
+    // (SIGHUP, its terminal closed, stops it as SIGINT and SIGTERM do (NodeRuntime.runMain answers those two): the
+    // fiber interrupted, exit 0. No watch on its parent: under nohup or a process manager it is meant to outlive it)
+    const hangup = yield* Effect.withFiber((fiber) => Effect.succeed(() => fiber.interruptUnsafe(fiber.id)))
+    process.on("SIGHUP", hangup)
+    yield* Effect.addFinalizer(() => Effect.sync(() => { process.off("SIGHUP", hangup) }))
     const application = yield* started(app)
     const server = yield* listening(application.handle, port, host, () => loopbackOnly, () => stopping)
     const address = server.address() as AddressInfo
@@ -119,7 +124,7 @@ export const serve = Command.make("serve", {
     const info = { url, port: address.port, host: address.address, provider, store: null, app: Option.getOrNull(modulePath), pid: process.pid }
     yield* Effect.addFinalizer((exit) => Effect.sync(() => {
       stopping = true
-      if (Exit.hasInterrupts(exit)) { process.on("SIGINT", again); process.on("SIGTERM", again) }
+      if (Exit.hasInterrupts(exit)) { process.on("SIGINT", again); process.on("SIGTERM", again); process.on("SIGHUP", again) }
     }))
     const shown = Option.match(modulePath, { onNone: () => "the application", onSome: (p) => { const r = paths.relative(process.cwd(), p); return r.startsWith("..") ? p : `./${r}` } })
     yield* Console.error(`shem: serving ${shown} at ${url} on ${provider} (Ctrl-C stops)`)

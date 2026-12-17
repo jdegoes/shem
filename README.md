@@ -145,6 +145,12 @@ side through one runner, `shem/test/run-file.mjs`:
   folder left without its owner's write permission fails the file; the
   runner restores the permission to delete it (`test/remove.mjs`), so
   one file's leftovers never stop the run.
+- **No server left running.** Each file runs in a process group of its
+  own, killed when it ends. A `bin/shem.mjs` process (a `shem serve`
+  or `shem dev`) still alive in that group when the file ends fails it.
+  Files spawn such servers through `shem/test/children.ts`, which stops
+  each on every exit path (a scope's release, then a kill on the
+  file's exit or a signal) and checks at the end that none is left.
 - **Long property files in shards.** A file the manifest marks
   `shardable` runs as several processes at once, one per 2 minutes of
   its measured wall time (`SHEM_TEST_SHARD_SECONDS`, default 120). These

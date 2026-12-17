@@ -716,7 +716,7 @@
 1	SERVE3 trigger fn/<name> --at a second ahead exits 0, and the function runs while serve runs
 1	SERVE4 bound to loopback, a request whose Host is evil.example is refused (403); localhost, 127.0.0.1 and [::1] are served
 1	SERVE5 SIGTERM and SIGINT exit 0, remove the ports file and leave the store; a call in flight exits 3 with its key; the next serve answers the key (7), fires a trigger whose time passed, and a receipt attaches to its end
-1	SERVE6 --host 0.0.0.0 warns that serve verifies no request (no Host check there); a module on memory is served on it, with the memory note
+1	SERVE6 --host 0.0.0.0 warns that serve verifies no request (no Host check there); a module on memory is served on it, with the memory note; SIGHUP (a closed terminal) stops it as SIGTERM does: exit 0, the ports file removed
 1	SERVE7 --url, -H, a store flag with a module that has its provider, --store with --memory, a bad port, an unknown flag (--provider, --inspect) and no module exit 2; a port in use or a Layer that fails exits 3 with one shem
 1	SERVE8 serve --help prints its flags on stdout (exit 0); shem --help lists serve
 2	SQLite, restarted, answers each failing callee as the table says

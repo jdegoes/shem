@@ -534,13 +534,15 @@ so a web page cannot reach it through a name it points at 127.0.0.1
 that anyone who can reach the port can call every actor and function.
 A reverse proxy in front of a loopback `serve` exposes it the same way.
 
-**Stopping.** Ctrl-C (SIGINT) or SIGTERM stops accepting, cuts the open
-exchanges, and closes the provider's scope. A call cut off is not ended:
+**Stopping.** Ctrl-C (SIGINT), SIGTERM, or SIGHUP (the terminal it runs
+in closed) stops accepting, cuts the open exchanges, and closes the
+provider's scope. A call cut off is not ended:
 its client exits 3 and prints its idempotency key, as for any lost
 connection, and its pending work stays in the store and resumes at the
 next start (a receipt `submit` printed then attaches to its end). Then
 `serve` exits 0, its normal end; a second signal while it stops exits
-130 at once.
+130 at once. It does not watch the process that started it: run under
+`nohup` or a process manager, it outlives that shell.
 
 **Exit codes.** 0 stopped by a signal; 2 a usage mistake (a bad flag,
 or `--url`, `--target` or `-H`, which call a server rather than run

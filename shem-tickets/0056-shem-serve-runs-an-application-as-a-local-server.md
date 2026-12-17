@@ -337,3 +337,13 @@ EXAMPLES
 - 2026-12-16: open questions. Request logging: not added (left to
   `shem events`, ticket 68). The store lock's home: deferred with 10
   (above), not chosen. Exit 0 on a signal: kept, per the Plan.
+- 2026-12-16: SIGHUP stops `serve` as SIGINT and SIGTERM do (exit 0, the
+  ports file removed, pending work kept), so closing its terminal stops
+  it. No watch on the parent process: a `serve` started with `nohup` or
+  under a process manager is meant to outlive the shell that started it.
+  Found when three `serve` processes from this ticket's tests outlived
+  their run (parent pid 1): the tests now spawn servers through
+  `test/children.ts` (a registry, `Effect.acquireRelease` in the file's
+  scope, a kill-on-exit and on-signal backstop, a final check that none
+  is left), and the test runner fails a file that leaves a
+  `bin/shem.mjs` process running in its process group.

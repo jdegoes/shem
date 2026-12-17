@@ -18,7 +18,8 @@
 //   across every runner on the machine (a claim file per block); a file that listens uses only its block, and fails
 //   if a port there is busy. `CLOUDFLARE_CF_FETCH_ENABLED=false`: Miniflare neither fetches nor rewrites its `cf.json`.
 // - **Every failure.** Every file runs; each that fails, hangs, prints a number of `ok - ` lines other than its
-//   manifest's (`oks`: a file that runs nothing fails), or leaves files behind is reported, and the run fails. A
+//   manifest's (`oks`: a file that runs nothing fails), leaves files behind, or leaves a `bin/shem.mjs` process running
+//   (a `shem serve` it did not stop: test/children.ts stops them) is reported, and the run fails. A
 //   property suite's check of a known bug prints `not ok - ... # TODO`: it counts towards `oks` and is no failure.
 // - **Hangs.** A file that prints nothing for longer than its deadline (the manifest's `deadline`, seconds: about
 //   three times its longest silence measured alone, then 1.7 times that for a loaded machine; stretched by the
@@ -125,7 +126,16 @@ const listAll = (dir) => {
   return out
 }
 
-/** Start one file; `done` gets `{ result: "passed" | "failed" | "hung", output, seconds, silent, cpu, left }`. */
+/** The `bin/shem.mjs` processes still alive (not zombies) in process group `pgid`: a `shem serve` or `shem dev` a file
+ *  started and left running when it ended. */
+const shemsIn = (pgid) => {
+  const r = spawnSync("ps", ["-A", "-o", "pgid=,pid=,stat=,command="], { encoding: "utf8" })
+  return (r.stdout ?? "").split("\n").map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter((m) => m !== null)
+    .filter(([, g, , stat, command]) => Number(g) === pgid && !stat.startsWith("Z") && command.includes("bin/shem.mjs"))
+    .map(([, , pid, , command]) => `${pid} ${command.replace(/^.*?bin\/shem\.mjs/, "bin/shem.mjs")}`)
+}
+
+/** Start one file; `done` gets `{ result: "passed" | "failed" | "hung", output, seconds, silent, cpu, left, leaked }`. */
 const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done) => {
   const tmp = join(dir, "t"), scratch = join(dir, "s"), log = join(dir, "out"), cpuFile = join(dir, "cpu"), recordFile = join(dir, "record.json")
   mkdirSync(tmp); mkdirSync(scratch)
@@ -176,12 +186,12 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done)
     const left = [...listAll(tmp), ...listAll(scratch)]
     let record
     try { record = JSON.parse(readFileSync(recordFile, "utf8")) } catch {}
-    done({ result, output, seconds, silent, cpu: own + others, left, record })
+    done({ result, output, seconds, silent, cpu: own + others, left, leaked, record })
   }
   child.on("exit", (code) => { exited = { code } })
   /** Whether a process of its group is still there (a zombie whose parent has gone counts until it is reaped). */
   const groupThere = () => { try { process.kill(-child.pid, 0); return true } catch (e) { return e.code === "EPERM" } }
-  let gone = false
+  let gone = false, checked = false, leaked = []
   const tick = setInterval(() => {
     read()
     if (exited) {
@@ -189,6 +199,8 @@ const start = ({ cwd, node, file, env, silentMs, name, dir, live, ports }, done)
       // group has gone: a process SIGKILLed is not gone the moment kill() returns, and one still running could add to
       // a folder as it is judged or deleted)
       if (!gone) {
+        // (before its group is killed: a `shem` it started that outlived it is a leak, even though the kill ends it)
+        if (!checked) { checked = true; if (!hung) leaked = shemsIn(child.pid) }
         job.kill()
         if (groupThere()) return
         gone = true
@@ -383,6 +395,7 @@ export const runSuite = async ({ root, suite, steps }) => {
           if (typeof m.cases === "number" && (r.record.count !== m.cases || r.record.hash !== m.hash))
             problems.push(`it generated ${r.record.count} cases (hash ${r.record.hash}), the manifest says ${m.cases} (hash ${m.hash})`)
         }
+        if (r.leaked.length > 0) problems.push(`left ${r.leaked.length} bin/shem.mjs process${r.leaked.length === 1 ? "" : "es"} running (it must stop every server it starts, on every exit path: test/children.ts): ${r.leaked.slice(0, 3).join("; ")}; killed`)
         if (r.left.length > 0) problems.push(`left ${r.left.length} file${r.left.length === 1 ? "" : "s"} in its TMPDIR or SHEM_PROPERTY_SCRATCH (it must delete what it makes): ${r.left.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${r.left.length > 5 ? ", ..." : ""}`)
         const gone = remove(dir)
         if (gone.locked.length > 0) problems.push(`left ${gone.locked.length} folder${gone.locked.length === 1 ? "" : "s"} without its owner's write permission (it must restore what it changes, even when a case fails): ${gone.locked.slice(0, 5).map((p) => p.slice(dir.length + 1)).join(", ")}${gone.locked.length > 5 ? ", ..." : ""}; unlocked and deleted`)

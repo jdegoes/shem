@@ -1653,10 +1653,12 @@ shem try counter add --count 50                # generated arguments, by shape
   loopback, it answers only requests whose `Host` is `localhost`,
   `127.0.0.1` or `[::1]` (403 otherwise, against DNS rebinding; no flag
   turns this off), and another host (`0.0.0.0`) is warned of on stderr.
-  SIGINT or SIGTERM closes the listener, cuts open exchanges (a client
-  exits 3 with its key) without interrupting their calls, and closes
-  the provider's scope, leaving pending work in the store; exit 0 (a
-  second signal: 130). A port in use, or a Layer that fails, is exit 3;
+  SIGINT, SIGTERM or SIGHUP (its terminal closed) closes the listener,
+  cuts open exchanges (a client exits 3 with its key) without
+  interrupting their calls, and closes the provider's scope, leaving
+  pending work in the store; exit 0 (a second signal: 130). It does not
+  watch its parent: under `nohup` or a process manager it outlives the
+  shell that started it. A port in use, or a Layer that fails, is exit 3;
   `--url`, `--target`, `-H` or an unknown flag, exit 2 (`$SHEM_URL`
   and `$SHEM_TARGET` are left alone). For memory, SQLite and
   Cluster there is no platform to deploy to: `shem serve --host 0.0.0.0`
