@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -89,7 +89,7 @@ every snapshot. A new route, `GET /<actor>`, serves it on every router (decision
 - A provider that cannot serve the route answers 501 with `Cache-Control:
   no-store` and `{"error", "unsupported", "instead"}` (fields pinned by
   ticket 79); `exitOf` maps 501 to a new exit 5, "not supported here", in
-  process too (exit 5 pending John's approval, decision 496).
+  process too (exit 5, decisions 496 and 501).
 
 ## Done when
 
@@ -138,7 +138,7 @@ and not removed. It changes nothing and creates nothing.
   failed, `--url` unreachable, not Shem); 4 not authorized: the verifier
   refused (401) or inspection is off on that router (403); 5 not supported
   here: the provider cannot list (501), or a deployment's router answered
-  the `GET` with a Shem 405 (exit 5 pending John's approval, decision 496).
+  the `GET` with a Shem 405 (exit 5, decisions 496 and 501).
 - **Routes.** `GET /<actor>?limit=<n>&after=<cursor>` answers 200 with the
   `--json` document. Today every non-`POST` request is 405; `GET` becomes a
   second method, read only on the inspection routes of tickets 65 to 69, so
@@ -303,3 +303,5 @@ EXAMPLES
   REST API.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

@@ -7,7 +7,7 @@ area: [core, http, provider-sqlite, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -111,9 +111,9 @@ Form: `shem serve [--port <n>] [--host <addr>] [--store <file> | --memory]
   the module supplies an `inspection` verifier (the option
   `Http.handler(...defs, { inspection })` takes), and otherwise answer that
   403. There is no `--inspect`: inspection beyond loopback is never
-  anonymous. Pending John (decision 496): a reverse proxy in front of a
+  anonymous. Accepted by John (decision 501): a reverse proxy in front of a
   loopback `serve` exposes inspection anonymously, as it already exposes
-  calls; proposed as a documented limit.
+  calls; a documented limit.
 - **Readiness.** Once listening, `serve` writes `--ports-file` atomically
   (a temporary file renamed, as `golem server run --ports-file` does,
   shem-cli-landscape.md): one JSON object, `{"url", "port", "host",
@@ -301,3 +301,5 @@ EXAMPLES
   process per store and a loopback default.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

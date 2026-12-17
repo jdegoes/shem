@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -96,8 +96,7 @@ actor. It changes nothing; it only observes.
   lost); 4 the `inspection` verifier refused (401) or inspection is off
   (403); 5 not supported here: a provider with no stream (501 from the
   router, `{"error", "unsupported": "events", "instead"}`, or in process on
-  memory), or a Shem 405 from an older router (exit 5 pending John's
-  approval, decision 496).
+  memory), or a Shem 405 from an older router (exit 5, decisions 496 and 501).
 - **Route.** `GET /?events&actor=<a>&key=<k>`: 200 with an NDJSON body of
   the lines above, open until the client goes away. Events delivered before
   the request are not replayed (no history: that is ticket 69's).
@@ -248,3 +247,5 @@ EXAMPLES
   what `ProviderEvent` carries today.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

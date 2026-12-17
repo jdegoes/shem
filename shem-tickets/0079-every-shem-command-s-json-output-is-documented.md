@@ -7,7 +7,7 @@ area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -64,7 +64,7 @@ What has a shape:
     use instead, as a command or flag (`shem inspect`, `--wrangler`,
     `--golem`, or the host option to set, such as `cleanup`). The same
     shape in process, where the CLI knows the provider without HTTP.
-    (Exit 5 pending John's approval, decision 496.)
+    (Exit 5: decisions 496 and 501.)
   - inspection off (HTTP 403; exit 4): `{"error":"inspection is not
     enabled on this server"}`; a refused credential (HTTP 401; exit 4):
     `{"error":…}`.
@@ -223,3 +223,5 @@ EXAMPLES
   Expected now covers Shem's own stderr messages under `--json`.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

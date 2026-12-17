@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -105,8 +105,8 @@ snapshot.
   "arg:\"d9\""`); 3 no application answered; 4 the `inspection` verifier
   refused (401) or inspection is off (403), as ticket 65; 5 not supported
   here: a deployment's router answered the `GET` with a Shem 405 (it may
-  run an older Shem), as ticket 65 (exit 5 pending John's approval,
-  decision 496). Every provider can inspect, so no 501 is expected here.
+  run an older Shem), as ticket 65 (exit 5, decisions 496 and 501).
+  Every provider can inspect, so no 501 is expected here.
 - **Route.** `GET /<actor>/<key>` (key URI-encoded or `~` base64url, as
   every route), 200 with the `--json` document; 404 and 400 in the words
   calls use; 401 and 403 from the gate.
@@ -256,3 +256,5 @@ EXAMPLES
   agent method.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

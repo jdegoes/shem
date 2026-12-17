@@ -7,7 +7,7 @@ area: [core, http, provider-golem, provider-cluster, provider-cloudflare, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -26,7 +26,7 @@ actor's turns, oldest first (each turn's input wire, the wires it sent, and
 its state after, where kept), on a provider that keeps a log: Golem, whose
 oplog is read and mapped to Shem's wires. Everywhere else it says plainly
 that the provider keeps no history (exit 5, "not supported here", with the
-reason; decision 496, exit 5 pending John): memory, SQLite
+reason; decisions 496 and 501): memory, SQLite
 and Cloudflare keep snapshots only, and on Cluster Shem's own collector
 deletes processed messages after its `RETENTION`. A route, `GET
 /<actor>/<key>/history`, serves it on every router (Golem's answers it; the
@@ -96,7 +96,7 @@ reverts (Golem's `agent revert` stays Golem's).
   inspection is off (403); 5 not supported here: a provider that keeps no
   history (501, or in process: `shem: <provider> keeps no history of an
   actor's turns, only its latest snapshot; see shem inspect`), or a Shem
-  405 from an older router (exit 5 pending John's approval, decision 496).
+  405 from an older router (exit 5, decisions 496 and 501).
 - **Route.** `GET /<actor>/<key>/history?limit=&after=`: 200 with the
   `--json` document on Golem's router; on every other, 501 with
   `Cache-Control: no-store` and `{"error": ..., "unsupported": "history",
@@ -236,3 +236,5 @@ EXAMPLES
   REST API.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

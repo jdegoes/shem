@@ -7,7 +7,7 @@ area: [core, docs]
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -271,3 +271,5 @@ against Claude Code's documentation when writing the guide.
   tools an open question; Done when adds `--url` and provider runs.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

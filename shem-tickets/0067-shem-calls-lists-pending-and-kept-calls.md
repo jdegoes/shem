@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -122,7 +122,7 @@ provider keeps beyond the request that made them. It is read-only.
   `inspection` verifier refused (401) or inspection is off (403); 5 not
   supported here: a provider that cannot list that scope (501 with
   `error`, `unsupported` and `instead`, as ticket 65), or a Shem 405 from
-  an older router (exit 5 pending John's approval, decision 496).
+  an older router (exit 5, decisions 496 and 501).
 - **Route.** `GET /?calls` with query parameters `actor`, `key`, `fn`,
   `state`, `kind` (repeatable), `limit`, `after`, answering 200 with the
   `--json` document. The root carries the application-wide views (this and
@@ -263,3 +263,5 @@ EXAMPLES
   REST API.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).

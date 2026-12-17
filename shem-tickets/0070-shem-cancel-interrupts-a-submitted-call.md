@@ -7,7 +7,7 @@ area: [core, http, provider-memory, provider-sqlite, provider-cluster, provider-
 assignee: unassigned
 created: 2026-12-16
 updated: 2026-12-16
-decisions: [495, 496]
+decisions: [495, 496, 501]
 resolution: null
 closed_by: null
 ---
@@ -94,8 +94,8 @@ its caller going away would, and prints how the invocation ended.
   already ended and a handle never submitted too; 2 a usage mistake (no
   receipt, a receipt that is not one, a function's target, 400, 404, a
   refused confirmation); 3 no application answered; 4 not authorized; 5
-  not supported here, should a provider answer 501 (exit 5 pending John's
-  approval, decision 496). Never 1: a cancel that finds the call ended with
+  not supported here, should a provider answer 501 (exit 5, decisions
+  496 and 501). Never 1: a cancel that finds the call ended with
   an error has done its job and says so on stdout, exit 0.
 - **Confirmation.** On a terminal (stdin and stderr both TTYs) `cancel`
   asks `cancel counter create:7d7e... next c-8a2e...? [y/N]` on stderr;
@@ -243,3 +243,5 @@ EXAMPLES
   cancel took.
 - 2026-12-16: inspection gate and exit codes as decision 496 rules (exit 5
   pending John).
+- 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
+  501).
