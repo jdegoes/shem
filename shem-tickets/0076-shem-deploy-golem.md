@@ -7,7 +7,7 @@ area: [core, provider-golem, docs]
 assignee: agent (ticket 76)
 created: 2026-12-16
 updated: 2026-12-17
-decisions: [495]
+decisions: [495, 508]
 resolution: null
 closed_by: null
 ---
@@ -413,3 +413,7 @@ EXAMPLES
   leaves `ShemDeployed("current")` on the newer revision, so actors on the
   rolled-back revision hold their user timers until the next deploy. Built
   after ticket 32 lands.
+- 2026-12-17: criterion 6 confirmed by John (decision 508): an agent left
+  on its old code exits 1, named on stderr and in `agents.failed`, the URL
+  and JSON still printed. ticket 13's deploy script, which exits 0 and
+  reports the agent, leaves the exit code to the command.

@@ -1,15 +1,15 @@
 ---
 id: 75
 title: "shem deploy cloudflare deploys an application as a Worker"
-state: in-progress
+state: closed
 kind: feature
 area: [core, provider-cloudflare, docs]
 assignee: agent (ticket 75)
 created: 2026-12-16
 updated: 2026-12-17
-decisions: [495]
-resolution: null
-closed_by: null
+decisions: [495, 507]
+resolution: "built: shem deploy cloudflare generates the Worker entry and config from the module and runs wrangler deploy (or --dry-run, --temporary); accepted on the stand-in Wrangler and Miniflare (decision 507); the real-account runs are ticket 98"
+closed_by: 428581fa
 ---
 
 ## Problem
@@ -271,8 +271,9 @@ EXAMPLES
 11. A successful deploy prints only the URL on stdout; `--json` prints
     one object with `provider`, `name`, `url`, `version` (when reported)
     and `temporary`, valid against its schema (ticket 79).
-12. A manual deploy to a Cloudflare account, and one with `--temporary`,
-    are recorded once in the Log with the commands and output.
+12. ~~A manual deploy to a Cloudflare account, and one with `--temporary`,
+    are recorded once in the Log with the commands and output.~~ Moved
+    to ticket 98 (decision 507): the stand-in Wrangler is the bar.
 13. guides/cli.md and the Cloudflare provider page document the command,
     the files it writes and owns, the open-routes warning, and the exit
     codes; the Shem guide's command line section names it.
@@ -387,3 +388,8 @@ EXAMPLES
   to move it aside (`mv .shem/cloudflare .shem/cloudflare.kv`), never
   opened or mixed; `shem doctor` fails its provider check the same way
   (shem-cloudflare `test/cli-local.mjs` CLI-CF7; ticket 57's Log).
+- 2026-12-17: closed by John's ruling (decision 507): the stand-in
+  Wrangler and Miniflare are the bar; criterion 12, the manual deploys on
+  a Cloudflare account, moved to ticket 98. Wrangler 4.175.0 does have
+  `deploy --temporary` (hidden from `--help`; `temporaryArgDefinition` in
+  its `wrangler-dist/cli.js`), as the earlier Log lines assume.

@@ -7,7 +7,7 @@ area: [provider-cloudflare, provider-golem, docs]
 assignee: agent (Cloudflare half done; Golem half on ticket 13)
 created: 2026-12-16
 updated: 2026-12-17
-decisions: [495]
+decisions: [495, 507]
 resolution: null
 closed_by: null
 ---
@@ -211,8 +211,8 @@ EXAMPLES
    arguments), `shem deployments cloudflare --json` runs `wrangler
    deployments list --json` and `shem rollback cloudflare <id> --yes`
    runs `wrangler rollback <id>` with a message; their outputs map to the
-   documented shapes. A real rollback on a Cloudflare account is
-   recorded once in the Log.
+   documented shapes. (A real rollback on a Cloudflare account: moved to
+   ticket 98, decision 507.)
 7. A platform that cannot be reached exits 3; refused credentials exit
    4.
 8. guides/cli.md and both provider pages document both commands, that
@@ -286,3 +286,5 @@ EXAMPLES
   `--skip-agent-updates`, the Golem provider page of criterion 8), on
   ticket 13's branch; and a real rollback on John's Cloudflare account
   recorded here (criterion 6), alongside ticket 75's real deploy.
+- 2026-12-17: the real rollback on a Cloudflare account (criterion 6's last
+  sentence) moved to ticket 98 (decision 507); the Cloudflare half is done.
