@@ -80,7 +80,7 @@ export const targetOf = (verb: string, target: string, rest: ReadonlyArray<strin
   if (key === undefined || method === undefined) return yield* mistake(`${verb} ${target}: an actor's method is <actor> <key> <method>, a function fn/<name>`)
   return { target: { _tag: "Method", actor: target, key: yield* keyWord(key), method } as Target, words }
 })
-const keyWord = (word: string) => {
+export const keyWord = (word: string) => {
   const key = keyOf(word)
   if (key !== undefined) return Effect.succeed(key)
   const quoted = /^[^'"{}[\]\s]+$/.test(word) ? `; a string key is quoted as JSON: '${JSON.stringify(word)}'` : ""

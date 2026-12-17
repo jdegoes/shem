@@ -1,0 +1,215 @@
+/**
+ * The application in a process of its own, behind a listener that holds the port: what `shem serve` and `shem dev`
+ * share (tickets 56, 58, 72). Each version of the application is a `shem serve` of its own (bin/shem.mjs, on a
+ * loopback port it picks, with an IPC channel), and the front (serve's `listening`, on the port held for the whole
+ * session) forwards each request to the version running. Only a process of its own can be stopped as a killed process
+ * is (`shem restart --crash`: an in-process stop cannot cut fibers that would go on writing), and only a new process
+ * loads new code (`dev`: Node caches ES modules).
+ *
+ * The front also answers the restart route, `POST /.shem/restart` (`shem restart`), which no deployment's router has:
+ * two segments, a shape no Shem route has, so no actor or function can be shadowed by it. It stops the version
+ * running (as `serve` stops, or killed with `"crash": true`), starts a new one over the same store, and answers once
+ * the new one answers; requests meanwhile wait for it. Its answers carry `Shem-Restart: 1`, so `shem restart` tells
+ * them from a deployment's 404.
+ */
+import { Effect, Semaphore } from "effect"
+import { type ChildProcess, spawn } from "node:child_process"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { firstLine } from "./errors.js"
+import { Cut } from "./serve.js"
+
+/** The `shem` command each version of the application is served by (dist/src/shem/cli/versions.js, four folders down). */
+export const bin = fileURLToPath(new URL("../../../../bin/shem.mjs", import.meta.url))
+/** The environment of the processes started: this one's, less what would pick another application or deployment
+ *  (they are given the module with --app). */
+export const childEnv = (): NodeJS.ProcessEnv => {
+  const env = { ...process.env }
+  delete env.SHEM_APP; delete env.SHEM_URL; delete env.SHEM_TARGET
+  return env
+}
+export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+export const shemLine = (line: string) => line.startsWith("shem: ") ? line.slice(6) : line
+
+/** One version of the application: a `shem serve` of its own, on a loopback port; what its ports file says. */
+export interface Version {
+  readonly child: ChildProcess
+  readonly url: string
+  readonly info: Record<string, unknown>
+  readonly exited: Promise<number>
+  /** Whether the front stopped it (a reload, a restart, or its own stop), not it itself. */
+  stopped: boolean
+}
+/** A version started: `shem serve --port 0` with a ports file in `tmp`, over the module's store; it is ready (listening,
+ *  its Layer built) when the file is there. Its stderr passes to this process's, less its start line and memory note
+ *  (the front says its own), and, with `holdLines`, less its `shem:` lines before it is ready (the caller says why it
+ *  did not start); its stdout (the application's own printing) to stderr too, as stdout is the front's results. Not
+ *  ready, its first `shem:` line. It runs in its own process group (a terminal's Ctrl-C reaches the front alone, which
+ *  stops it) and with an IPC channel (it stops when the front ends, even killed). */
+export const started = (module: string, tmp: string, n: number, flags: ReadonlyArray<string>, holdLines = false) => Effect.callback<Version, string>((resume) => {
+  const ports = join(tmp, `serve-${n}.json`)
+  const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--host", "127.0.0.1", "--ports-file", ports, "--app", module, ...flags],
+    { env: childEnv(), stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true })
+  const exited = new Promise<number>((done) => child.on("exit", (code, signal) => done(code ?? (signal === null ? -1 : 128))))
+  let said: string | undefined, rest = "", ready = false
+  child.stdout!.on("data", (b: Buffer) => process.stderr.write(b))
+  child.stderr!.on("data", (b: Buffer) => {
+    const lines = (rest + b.toString("utf8")).split("\n")
+    rest = lines.pop() ?? ""
+    for (const l of lines) {
+      if (/^shem: serving .* \(Ctrl-C stops\)$/.test(l) || l.startsWith("shem: note: this application is on ShemProvider.memory")) continue
+      if (said === undefined && l.startsWith("shem: ")) said = shemLine(l)
+      if (holdLines && !ready && l.startsWith("shem: ")) continue
+      process.stderr.write(`${l}\n`)
+    }
+  })
+  child.on("error", (e) => resume(Effect.fail(`could not start shem serve: ${firstLine(e)}`)))
+  const timer = setInterval(() => {
+    if (!existsSync(ports)) return
+    clearInterval(timer)
+    ready = true
+    const info = JSON.parse(readFileSync(ports, "utf8")) as Record<string, unknown>
+    resume(Effect.succeed({ child, url: info.url as string, info, exited, stopped: false }))
+  }, 25)
+  void exited.then((code) => {
+    if (existsSync(ports)) return
+    clearInterval(timer)
+    resume(Effect.fail(said ?? `the application exited with code ${code} before it served`))
+  })
+  return Effect.promise(() => { clearInterval(timer); return stop({ child, exited } as Version) })
+})
+const gone = (v: Pick<Version, "child">) => v.child.exitCode !== null || v.child.signalCode !== null
+/** A version stopped as `serve` stops (SIGTERM: its pending work kept, its exchanges cut, its finalizers run), once it
+ *  has exited; killed if it has not within ten seconds. */
+export const stop = async (v: Pick<Version, "child" | "exited"> & { stopped?: boolean }): Promise<void> => {
+  v.stopped = true
+  if (gone(v)) return
+  v.child.kill("SIGTERM")
+  const killed = setTimeout(() => v.child.kill("SIGKILL"), 10_000)
+  await v.exited
+  clearTimeout(killed)
+}
+/** A version stopped as a killed process is (`shem restart --crash`): SIGKILL to its process group, so nothing more
+ *  of it runs or writes (no finalizer, no last write), once it has exited. */
+export const crash = async (v: Pick<Version, "child" | "exited"> & { stopped?: boolean }): Promise<void> => {
+  v.stopped = true
+  if (gone(v)) return
+  try { process.kill(-v.child.pid!, "SIGKILL") } catch { v.child.kill("SIGKILL") }
+  await v.exited
+}
+
+/** What answers a request now: a version's URL, or none (why, for the 503). Pending while a version starts. */
+type Answering = { readonly _tag: "Serving"; readonly url: string } | { readonly _tag: "None"; readonly why: string }
+
+/** The restart route's path. */
+export const RESTART_PATH = "/.shem/restart"
+/** The header every answer of the restart route carries. */
+export const RESTART_HEADER = "shem-restart"
+
+/** What a front needs from the command that runs it. */
+export interface FrontOptions {
+  /** A new version of the application, as its module is now. */
+  readonly start: () => Effect.Effect<Version, string>
+  /** The command (`serve` or `dev`), for its lines. */
+  readonly command: "serve" | "dev"
+  /** What a 503 says, and the line on stderr, when no application serves: what brings one back. */
+  readonly until: string
+}
+
+/**
+ * The front: which version answers, the requests forwarded to it (waiting while one starts; 503 in plain text if none
+ * is), the restart route, and `swap`, under which every change of version runs one at a time (a `dev` reload, a
+ * restart). `serving` makes a version the one answering, `none` leaves none (the 503's reason).
+ */
+export const front = (options: FrontOptions) => Effect.gen(function* () {
+  const lock = yield* Semaphore.make(1)
+  let current: Version | undefined
+  let closing = false
+  let settle: (a: Answering) => void = () => {}
+  let answering = new Promise<Answering>((go) => { settle = go })
+  const hold = () => { answering = new Promise<Answering>((go) => { settle = go }) }
+  const none = (why: string) => { current = undefined; settle({ _tag: "None", why }) }
+  const serving = (v: Version) => {
+    current = v
+    settle({ _tag: "Serving", url: v.url })
+    // (a version that exits on its own: said, and none serves until what brings one back)
+    void v.exited.then((code) => {
+      if (v.stopped || v !== current || closing) return
+      process.stderr.write(`shem: the application stopped (exit ${code}); no application is serving until ${options.until}\n`)
+      hold()
+      none(`shem ${options.command}: the application stopped (exit ${code}); it serves again at ${options.until}`)
+    })
+  }
+  /** The version running stopped (killed with `crash`), none answering; requests wait. */
+  const stopCurrent = (how: "stop" | "crash") => Effect.promise(async () => {
+    hold()
+    const old = current
+    current = undefined
+    if (old !== undefined) await (how === "crash" ? crash(old) : stop(old))
+  })
+  const swap = <A, E, R>(e: Effect.Effect<A, E, R>) => lock.withPermits(1)(e)
+
+  // ---------------------------------------------------------------- the restart route
+  const answer = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", [RESTART_HEADER]: "1" } })
+  const provider = () => current?.info.provider as string | undefined
+  /** A restart of the whole application: the version stopped (or killed) and a new one started; its answer. */
+  const restart = (isCrash: boolean) => swap(Effect.gen(function* () {
+    const began = Date.now()
+    yield* stopCurrent(isCrash ? "crash" : "stop")
+    const next = yield* Effect.result(options.start())
+    if (next._tag === "Failure") {
+      process.stderr.write(`shem: restart failed: ${next.failure}; no application is serving until ${options.until}\n`)
+      none(`shem ${options.command}: the application did not start again (${next.failure}); it serves again at ${options.until}`)
+      return answer(503, { error: `the application did not start again: ${next.failure}` })
+    }
+    serving(next.success)
+    const ms = Date.now() - began
+    process.stderr.write(`shem: restarted${isCrash ? " after a crash" : ""} in ${seconds(ms)}\n`)
+    return answer(200, { restarted: true, crash: isCrash, ms })
+  }))
+  const restartRoute = async (request: Request): Promise<Response> => {
+    let body: { crash?: unknown; actor?: unknown; key?: unknown }
+    try { body = JSON.parse(await request.text() || "{}") as typeof body } catch { return answer(400, { error: "the restart route takes {\"crash\": boolean, \"actor\"?, \"key\"?}" }) }
+    if (body === null || typeof body !== "object" || (body.crash !== undefined && typeof body.crash !== "boolean")
+      || (body.actor !== undefined && typeof body.actor !== "string") || (body.key !== undefined && typeof body.key !== "string") || ((body.actor === undefined) !== (body.key === undefined)))
+      return answer(400, { error: "the restart route takes {\"crash\": boolean, \"actor\"?, \"key\"?}" })
+    // (what runs now: wait for a version starting, so the provider is known)
+    const now = await answering
+    const p = now._tag === "Serving" ? provider() : undefined
+    if (p === "memory") return answer(409, { error: "this application is on ShemProvider.memory: it keeps nothing to restart over" })
+    if (body.actor !== undefined) {
+      if (p === "persistent")
+        return answer(409, { error: `one provider holds every actor here (SQLite): restart the whole application (shem restart --url <url>, without <actor> <key>)` })
+      return answer(409, { error: `restarting one actor is not offered on ${p ?? "this server"}: restart the whole application (shem restart --url <url>, without <actor> <key>)` })
+    }
+    return Effect.runPromise(restart(body.crash === true))
+  }
+
+  /** A request: the restart route answered here; any other forwarded to the version running (waiting while one
+   *  starts); 503 in plain text if none is. */
+  const forwarded = async (request: Request): Promise<Response> => {
+    const at = new URL(request.url)
+    if (request.method === "POST" && at.pathname === RESTART_PATH) return restartRoute(request)
+    const now = await answering
+    if (now._tag === "None") return new Response(`${now.why}\n`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } })
+    const headers = new Headers(request.headers)
+    for (const h of ["host", "connection", "keep-alive", "transfer-encoding"]) headers.delete(h)
+    try {
+      return await fetch(`${now.url}${at.pathname}${at.search}`, { method: request.method, headers, body: request.body, duplex: "half", signal: request.signal, redirect: "manual" } as RequestInit)
+    } catch (e) {
+      throw new Cut(firstLine(e))
+    }
+  }
+
+  // the version running, stopped when the front's scope closes (and when this process exits, however it does)
+  const backstop = () => { if (current !== undefined && current.child.exitCode === null) current.child.kill("SIGTERM") }
+  process.on("exit", backstop)
+  yield* Effect.addFinalizer(() => Effect.promise(async () => {
+    closing = true
+    process.off("exit", backstop)
+    if (current !== undefined) await stop(current)
+  }))
+  return { forwarded, hold, none, serving, stopCurrent, swap, current: () => current }
+})

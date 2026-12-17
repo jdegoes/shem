@@ -1,10 +1,10 @@
 ---
 id: 72
 title: "shem restart tests recovery"
-state: open
+state: in-progress
 kind: feature
 area: [core, provider-sqlite, provider-golem, docs]
-assignee: unassigned
+assignee: agent (ticket 72)
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
@@ -240,3 +240,45 @@ EXAMPLES
   Golem 1.6.1), so the pass-through reports when it cut nothing; one-actor
   restarts added for cloudflare-local (an object's eviction) and the
   graceful pass-through (`interrupt` then `resume`) for Golem.
+- 2026-12-16: implemented: `code/shem/src/shem/cli/restart.ts` (the
+  command), `cli/versions.ts` (dev's versions and forwarding, moved out
+  of `dev.ts` and shared with `serve`, plus the restart route), tested
+  by `test/cli-restart.ts` (RESTART1 to RESTART10, real `serve` and
+  `dev` processes over `test/cli-app-restart.ts`). Met: 1, 2, 3, 4, 6,
+  7, 8, 11, 12, 13. Not met yet: 5 (`kept` is omitted until ticket 67's
+  store queries exist, as the spec allows), 9 (cloudflare-local runs
+  under `serve` only with ticket 57's `--provider`), and 10 (the Golem
+  pass-through is written, with its check
+  `code/shem-golem/scripts/restart-actor.mjs`, not yet run: no Golem
+  server slot). So the ticket stays in progress.
+- 2026-12-16: how it is built. `serve` of a module now runs the
+  application in a `shem serve` process of its own (a version, as `dev`
+  runs each), told by its IPC channel, behind the process that holds
+  the port and forwards each request: an in-process stop cannot cut
+  fibers that would go on writing. The restart route is `POST
+  /.shem/restart` (two segments, a shape no Shem route has, so no actor
+  or function is shadowed), answered by the front of `serve` and `dev`
+  only, every answer carrying `Shem-Restart: 1`, which tells it from a
+  deployment's 404. `--crash` is SIGKILL to the version's process
+  group; graceful is SIGTERM (serve's stop: finalizers run). A restart
+  and a `dev` reload run one at a time. The front says each restart on
+  its stderr (`shem: restarted after a crash in 0.4 s`).
+- 2026-12-16: adjustments. An application given to `Cli.run` in place
+  of a module still runs in `serve`'s own process (nothing to start
+  again); its restart route refuses (exit 2). The one-actor form where
+  it is not offered is answered 409 and exits 2, as the spec's exit
+  codes say, not 501 and exit 5 (decision 501's code is left for the
+  commands that land it). A version that exits on its own under
+  `serve` leaves 503 until `shem restart` (dev: until the next good
+  change), as `dev` already did. On a Golem environment, `-L`, `-C` and
+  `-E <env>` are taken by `restart` itself (ticket 76 has not landed),
+  passed to the Golem CLI as given; only `-L` counts as local, so `-E`
+  needs `--yes` whatever its name. The agent id is shem-golem's
+  (`Shem<Pascal>("<key>")`, a key past 512 bytes hashed), rebuilt in
+  the CLI, which may not import the provider. Whether the agent is
+  running is read first from `golem agent get --format json` (its
+  `status`; the output's shape is unverified until the check runs):
+  not `Running` gives `"cut": false` and the note. `--dry-run` on the
+  `--url` form prints `{"restarted":false,"url":...,"crash":...}`.
+- 2026-12-16: open questions chosen. `kept` omitted for now (above);
+  `"cut": false` exits 0 (nothing failed, as the spec chose).

@@ -265,3 +265,7 @@ EXAMPLES
   pending John).
 - 2026-12-16: John approved exit 5 and the reverse-proxy limit (decision
   501).
+- 2026-12-16: ticket 72 (`shem restart`) waits on this ticket's store
+  queries for its `kept` counts (unfinished requests, triggers, timers
+  and function calls the new application found); until then
+  `restart`'s answer omits `kept` (its criterion 5).

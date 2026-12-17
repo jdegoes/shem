@@ -347,3 +347,10 @@ EXAMPLES
   scope, a kill-on-exit and on-signal backstop, a final check that none
   is left), and the test runner fails a file that leaves a
   `bin/shem.mjs` process running in its process group.
+- 2026-12-16: for ticket 72 (`shem restart`), `serve` runs a module in
+  a `shem serve` process of its own (a version, `cli/versions.ts`, as
+  `dev` runs each) behind the process that holds the port, which
+  forwards each request and answers the restart route; an application
+  given to `Cli.run` still runs in `serve`'s own process. The ports
+  file, start line, stop and exit codes are unchanged
+  (test/cli-serve.ts passes as it was).

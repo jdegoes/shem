@@ -5,16 +5,26 @@
  * bound to loopback, answers only requests addressed to a loopback name (the `Host` check, against DNS rebinding,
  * decision 496). A stop leaves the calls' pending work in the store, where it resumes at the next start: it closes the
  * listener, cuts the open exchanges without interrupting their calls, and closes the provider's scope; then exit 0.
+ *
+ * A module is served in a process of its own (a version, `versions.ts`, as `dev` serves each of its own), behind this
+ * one, which holds the port and forwards each request: so `shem restart` (ticket 72) can stop it, or kill it as a
+ * crash does, and start it again over the same store while the port and URL stay. A version is a `serve` itself,
+ * told by its IPC channel, and serves its application in its own process; so does a `serve` of an application given
+ * to `Cli.run` in place of a module (nothing to start again: its restart route refuses, exit 2).
  */
 import { Console, Effect, Exit, FileSystem, Option, Path, Stdio } from "effect"
 import { Command, Flag } from "effect/cli"
+import { mkdtempSync, rmSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Readable } from "node:stream"
 import { locatedApplicationOf, NO_MODULE } from "./app.js"
 import { Done, firstLine, mistake } from "./errors.js"
 import { root } from "./shared.js"
 import { started } from "./transport.js"
+import { front, RESTART_HEADER, RESTART_PATH, started as startedVersion } from "./versions.js"
 
 /** Whether `serve` stopped as asked (a signal), its scope closed: `main` then exits 0, not 130. */
 let stoppedOnRequest = false
@@ -151,32 +161,71 @@ export const serve = Command.make("serve", {
 }, ({ port, host, store, memory, portsFile, json }) => Effect.gen(function* () {
   const { app, path: modulePath } = yield* servable("serve", port, store, memory)
   const paths = yield* Path.Path
-  // (spawned by `shem dev` (an IPC channel): stopped as by SIGTERM when dev ends, even killed, so none outlives it)
-  // (the channel unreferenced: it holds no process open that would end, say on a Layer that fails)
-  if (process.send !== undefined) { process.channel?.unref(); process.once("disconnect", () => process.kill(process.pid, "SIGTERM")) }
+  // (a version, spawned by a front (serve's own, or dev's) with an IPC channel: stopped as by SIGTERM when the front
+  // ends, even killed, so none outlives it; the channel unreferenced: it holds no process open that would end, say on
+  // a Layer that fails)
+  const isVersion = process.send !== undefined
+  if (isVersion) { process.channel?.unref(); process.once("disconnect", () => process.kill(process.pid, "SIGTERM")) }
   const ports = Option.map(portsFile, (f) => paths.resolve(f))
   let stopping = false
   let loopbackOnly = true
-  return yield* Effect.scoped(Effect.gen(function* () {
+  const said = (url: string, address: AddressInfo, provider: string, info: unknown, memoryProvider: boolean) => Effect.gen(function* () {
+    yield* Console.error(`shem: serving ${shownModule(paths, modulePath)} at ${url} on ${provider} (Ctrl-C stops)`)
+    if (memoryProvider) yield* Console.error("shem: note: this application is on ShemProvider.memory: nothing it keeps outlives the server")
+    if (!loopbackOnly) yield* Console.error(`shem: warning: serve verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
+    if (json) yield* Console.log(JSON.stringify(info))
+  })
+
+  // the application in this process: a version a front started, or an application given to `Cli.run` (no module to
+  // start again, so no restart: the route refuses, 409)
+  if (isVersion || Option.isNone(modulePath)) return yield* Effect.scoped(Effect.gen(function* () {
     // (the first finalizer to run, on a stop: a second signal while stopping exits 130 at once)
     const arm = yield* secondSignalExits
     yield* hangupStops
     const application = yield* started(app)
-    const server = yield* listening(application.handle, port, host, () => loopbackOnly, () => stopping)
+    const handle = isVersion ? application.handle : (request: Request) => request.method === "POST" && new URL(request.url).pathname === RESTART_PATH
+      ? Promise.resolve(new Response(JSON.stringify({ error: "this serve runs an application given in process (Cli.run's app), not a module it can start again: serve the module (shem serve --app <module>) to restart it" }),
+        { status: 409, headers: { "content-type": "application/json", [RESTART_HEADER]: "1" } }))
+      : application.handle(request)
+    const server = yield* listening(handle, port, host, () => loopbackOnly, () => stopping)
     const address = server.address() as AddressInfo
     loopbackOnly = isLoopback(address.address)
     const url = urlOf(address)
     const provider = application.memory ? "memory" : application.persistent ? "persistent" : application.platform
     const info = { url, port: address.port, host: address.address, provider, store: null, app: Option.getOrNull(modulePath), pid: process.pid }
     yield* Effect.addFinalizer((exit) => Effect.andThen(Effect.sync(() => { stopping = true }), arm(exit)))
-    const shown = shownModule(paths, modulePath)
-    yield* Console.error(`shem: serving ${shown} at ${url} on ${provider} (Ctrl-C stops)`)
-    if (application.memory) yield* Console.error("shem: note: this application is on ShemProvider.memory: nothing it keeps outlives the server")
-    if (!loopbackOnly) yield* Console.error(`shem: warning: serve verifies no request: anyone who can reach ${address.address} port ${address.port} can call every actor and function`)
-    if (json) yield* Console.log(JSON.stringify(info))
+    yield* said(url, address, provider, info, application.memory)
     // (last: the ports file is the readiness signal, so what serve says at its start is said before it)
     if (Option.isSome(ports)) yield* portsFileWritten(ports.value, info)
     // (until stopped; a server failing after it started is unforeseen, exit 1)
+    return yield* Effect.callback<never>((resume) => { server.on("error", (e) => resume(Effect.die(e))) })
+  })).pipe(stopsOnRequest)
+
+  // a module: the application in a process of its own (a version, versions.ts), which `shem restart` can stop, or kill,
+  // and start again; this process holds the port and forwards each request to it
+  const module = modulePath.value
+  return yield* Effect.scoped(Effect.gen(function* () {
+    const arm = yield* secondSignalExits
+    yield* hangupStops
+    const tmp = yield* Effect.acquireRelease(Effect.sync(() => mkdtempSync(join(tmpdir(), "shem-serve-"))),
+      (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })))
+    // (the front, made once listening: its finalizer, stopping the version running, runs before the listener closes)
+    let forwarded = (_: Request): Promise<Response> => new Promise<never>(() => {})
+    const server = yield* listening((r) => forwarded(r), port, host, () => loopbackOnly, () => stopping)
+    const address = server.address() as AddressInfo
+    loopbackOnly = isLoopback(address.address)
+    const url = urlOf(address)
+    yield* Effect.addFinalizer((exit) => Effect.andThen(Effect.sync(() => { stopping = true }), arm(exit)))
+    let n = 0
+    const start = () => startedVersion(module, tmp, ++n, [], true)
+    const f = yield* front({ start, command: "serve", until: "shem restart" })
+    forwarded = f.forwarded
+    const first = yield* Effect.catch(start(), (why) => Effect.andThen(Console.error(`shem: ${why}`), Effect.fail(new Done({ code: 3 }))))
+    f.serving(first)
+    const provider = first.info.provider as string
+    const info = { url, port: address.port, host: address.address, provider, store: first.info.store ?? null, app: module, pid: process.pid }
+    yield* said(url, address, provider, info, provider === "memory")
+    if (Option.isSome(ports)) yield* portsFileWritten(ports.value, info)
     return yield* Effect.callback<never>((resume) => { server.on("error", (e) => resume(Effect.die(e))) })
   })).pipe(stopsOnRequest)
 })).pipe(Command.withDescription("serve the application on a port until stopped; other commands reach it with --url"),

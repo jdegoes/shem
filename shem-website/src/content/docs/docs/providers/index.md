@@ -244,6 +244,19 @@ what you get.
   loads code (up to 31 s measured; a server restart or a larger cache
   removes it). A call's inbox is one of a fixed pool made at deploy,
   so it adds no second wait.
+- Testing recovery on demand
+  ([`shem restart`](/docs/guides/cli/#testing-recovery-shem-restart))
+  differs by what each platform lets be restarted. Memory keeps nothing
+  to restart over, so it is refused. On SQLite under `shem serve` the
+  whole application restarts, gracefully or as a crash, but not one
+  actor (one provider holds every actor). Deployed Cloudflare has no
+  eviction that can be commanded from outside the Worker, so it is not
+  offered. An Effect Cluster runner is restarted by its host (killing
+  one is the test, and its shards move). Golem ignores an interruption
+  or a simulated crash of an idle agent, and Shem's actor agents are
+  idle between turns, so restarting one actor between turns cuts
+  nothing (`restart` answers `"cut": false`); a cut lands only on an
+  agent mid-turn.
 
 **Known bugs:** what happens to work in flight when new code is deployed
 is designed (decision 409) but not yet built on any provider

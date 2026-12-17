@@ -129,6 +129,26 @@ list of the actors in it, one entry per actor. Hosting an actor type
 resumes their pending work, as with any store.
 :::
 
+## Testing recovery
+
+Under `shem serve` (or `shem dev`), `shem restart --crash` kills the
+application's process and starts it again over the same store, so you
+can watch a call resume rather than wait for a real crash:
+
+```sh
+shem submit nap '{"id":"a"}' run id=a millis:=2000 > receipt.json
+shem restart --crash --url $SHEM_URL
+# {"restarted":true,"crash":true,"ms":355}
+shem attach @receipt.json --url $SHEM_URL
+# "marked a"
+```
+
+Without `--crash` it stops as a signal stops `serve`: finalizers run.
+With it, nothing more runs or is written. On Golem, `shem restart
+<actor> <key> --crash -L` passes through to `golem agent
+simulate-crash`. See the [command line](/docs/guides/cli/#testing-recovery-shem-restart)
+guide for each provider.
+
 ## Limits
 
 - Delivery is at least once, and Shem keeps no order between messages.

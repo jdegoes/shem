@@ -548,6 +548,12 @@ next start (a receipt `submit` printed then attaches to its end). Then
 `nohup` or a process manager, it outlives that shell (a `serve` that
 [`shem dev`](#developing-shem-dev) started ends with `dev`).
 
+**Restarting.** A module is served in a process of its own behind the
+one that holds the port, so [`shem restart`](#testing-recovery-shem-restart)
+can stop it, or kill it as a crash would, and start it again over the
+same store while the URL stays. An application given to `Cli.run` in
+place of a module runs in `serve`'s own process and is not restarted.
+
 **Exit codes.** 0 stopped by a signal; 2 a usage mistake (a bad flag,
 or `--url`, `--target` or `-H`, which call a server rather than run
 one; `$SHEM_URL` and `$SHEM_TARGET` are left alone); 3 nothing could
@@ -648,6 +654,88 @@ one line per reload, so an agent can wait for the reload it caused:
 (`serve`'s, a `--watch` path that does not exist, or an empty
 `--build`); 3 the first build or start failed (later failures never
 end `dev`); 1 unforeseen.
+
+## Testing recovery: `shem restart`
+
+Durability is the claim; `shem restart` lets you test it when you want
+to rather than wait for a crash. It stops the application behind a
+`shem serve` or `shem dev` and starts it again over the same store, and
+returns once the new application answers. The port and URL stay, the
+`--ports-file` is not rewritten, and requests sent meanwhile wait for
+the new application.
+
+```sh
+shem submit nap '{"id":"a"}' run id=a millis:=2000 > receipt.json
+shem restart --crash --url $SHEM_URL
+# {"restarted":true,"crash":true,"ms":355}
+shem attach @receipt.json --url $SHEM_URL
+# "marked a"        (the call's end: its timer rearmed, its work resumed)
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--crash` | stop as a killed process: no finalizers, no last writes |
+| `--dry-run` | say what would be restarted; restart nothing |
+| `-L`, `-C`, `-E <env>` | Golem: one actor, in that environment |
+| `--yes` | restart in a non-local Golem environment |
+
+**Graceful or crash.** Without `--crash` the application stops as
+`serve` stops on a signal: its finalizers run and its pending work stays
+in the store. With `--crash` its process is killed (SIGKILL): nothing
+more runs or is written, and what the last turn had not saved is lost.
+Either way, the new application resumes what the store kept (see
+[Durability](/docs/guides/durability/)): unfinished requests are sent
+again, triggers applied, timers armed. A call in flight is cut off: its
+`shem` client exits 3 and prints its idempotency key, and its work
+resumes in the new application, where a receipt `submit` printed
+attaches to its end. That is what a recovery test checks.
+
+This is why `serve` runs a module in a process of its own, behind the
+one that holds the port, as `dev` runs each version: only a process of
+its own can be killed as a crash kills it. The restart goes through an
+admin route that only `serve` and `dev` have; no deployment's router
+has it, so against one `restart` says so:
+
+```text
+shem restart --url https://example.com
+shem: https://example.com is not a shem serve or dev (deployments
+      have no restart route)                                (exit 2)
+```
+
+**One actor.** `shem restart <actor> <key>` restarts one actor where
+its provider can:
+
+- **SQLite**: not offered (one provider holds every actor; exit 2,
+  pointing at the whole-application form).
+- **Golem**: with `-L`, `-C` or `-E <env>` (no `--url`), a pass-through
+  to the Golem CLI on the actor's agent (`Shem<Actor>("<key>")`):
+  `golem agent interrupt` then `resume`, or `golem agent simulate-crash`
+  with `--crash`. Golem ignores both for an idle agent, and Shem's actor
+  agents are idle between turns, so `restart` reads the agent's status
+  first and, when it was not running, answers `"cut": false` with a note
+  that Golem cut nothing. A non-local environment needs `--yes`, and
+  `--dry-run` prints the Golem commands without running them:
+
+```sh
+shem restart counter null --crash -L --dry-run
+# {"restarted":false,"actor":"counter","key":"arg:null","crash":true,
+#  "run":["golem agent simulate-crash -L 'ShemCounter(\"arg:null\")'"]}
+```
+
+Memory keeps nothing to restart over, so `restart` refuses it. Deployed
+Cloudflare and Effect Cluster are not restarted from here: see
+[What differs between providers](/docs/providers/#what-differs-between-providers).
+Counting what resumed (`kept`: requests, triggers, timers, function
+calls) comes with `shem calls`'s store queries (ticket 67), as does one
+actor's eviction on a local Cloudflare under `serve` (ticket 57).
+
+**Exit codes.** 0 restarted (also `"cut": false`); 2 a usage mistake
+(no `--url`; a server without the restart route; the one-actor form
+where it is not offered; an application on memory; a key that is not a
+key; a non-local Golem environment without `--yes`); 3 the server
+cannot be reached, or the new application did not start (the server
+then answers 503 in plain text until restarted again or stopped); 1 a
+Golem command that failed, or anything unforeseen.
 
 ## Coding agents: `shem mcp`
 

@@ -41,6 +41,7 @@
     "cli-serve": {"oks": 8, "wall": 12, "cpu": 4, "kind": "timer", "deadline": 204},
     "cli-mcp": {"oks": 9, "wall": 6, "cpu": 6.3, "kind": "cpu", "deadline": 204},
     "cli-dev": {"oks": 12, "wall": 40, "cpu": 12, "kind": "timer", "deadline": 204},
+    "cli-restart": {"oks": 10, "wall": 30, "cpu": 6, "kind": "timer", "deadline": 204},
     "cli-completion": {"oks": 8, "wall": 15, "cpu": 8, "kind": "cpu", "deadline": 204},
     "openapi": {"oks": 7, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "cli-try": {"oks": 12, "wall": 3, "cpu": 2.7, "kind": "cpu", "deadline": 204},

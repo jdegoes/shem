@@ -9,7 +9,9 @@
  * the build, if one is named; the module checked in a process of its own (`shem list`: it loads, and is `Cli.app`);
  * only then the running serve stopped and, once it has exited (one process per store), the new one started. Requests
  * arriving meanwhile wait for it. A build or load that fails leaves the running one serving; a start that fails leaves
- * none, and every request is answered 503 in plain text until the next good change.
+ * none, and every request is answered 503 in plain text until the next good change. The versions, the forwarding and
+ * the restart route (`shem restart`, ticket 72) are `versions.ts`'s, shared with `serve`; a restart and a reload run
+ * one at a time.
  */
 import { Console, Effect, Option, Path, Queue, Schedule } from "effect"
 import { Command, Flag } from "effect/cli"
@@ -18,14 +20,14 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
-import { fileURLToPath } from "node:url"
 import { Application, modulePath } from "./app.js"
 import { Done, firstLine, mistake } from "./errors.js"
 import { root } from "./shared.js"
 import {
-  Cut, hangupStops, hostFlag, isLoopback, jsonFlag, listening, memoryFlag, portFlag, portsFileFlag, portsFileWritten, secondSignalExits, servable,
+  hangupStops, hostFlag, isLoopback, jsonFlag, listening, memoryFlag, portFlag, portsFileFlag, portsFileWritten, secondSignalExits, servable,
   shownModule, stopsOnRequest, storeFlag, urlOf
 } from "./serve.js"
+import { bin, childEnv, front, seconds, shemLine, started } from "./versions.js"
 
 const watchFlag = Flag.String("watch").pipe(Flag.withMetavar("path"),
   Flag.withDescription("watch this file or folder (repeatable; default: the app's package folder, less node_modules, .git, .shem and the build's output)"),
@@ -33,21 +35,10 @@ const watchFlag = Flag.String("watch").pipe(Flag.withMetavar("path"),
 const buildFlag = Flag.String("build").pipe(Flag.withMetavar("cmd"),
   Flag.withDescription("build before each reload (default: \"shem\": {\"build\": ...} in package.json, else none)"), Flag.optional)
 
-/** The `shem` command each version of the application is served by (dist/src/shem/cli/dev.js, four folders down). */
-const bin = fileURLToPath(new URL("../../../../bin/shem.mjs", import.meta.url))
 /** How long changes must be quiet before a reload starts. */
 const QUIET_MS = 250
 /** How often what is watched is scanned, besides when the file system reports a change. */
 const SCAN_MS = 500
-/** The environment of the processes dev starts: its own, less what would pick another application or deployment
- *  (dev gives them the module with --app). */
-const childEnv = (): NodeJS.ProcessEnv => {
-  const env = { ...process.env }
-  delete env.SHEM_APP; delete env.SHEM_URL; delete env.SHEM_TARGET
-  return env
-}
-const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
-const shemLine = (line: string) => line.startsWith("shem: ") ? line.slice(6) : line
 
 /** The package folder: the nearest package.json's at or above the module's folder, and its `"shem": {"build"}`. */
 const packageOf = (module: string) => Effect.gen(function* () {
@@ -105,64 +96,6 @@ const loads = (module: string) => Effect.callback<void, string>((resume) => {
   return Effect.sync(() => { child.kill("SIGTERM") })
 })
 
-/** One version of the application: a `shem serve` of its own, on a loopback port; what its ports file says. */
-interface Version {
-  readonly child: ChildProcess
-  readonly url: string
-  readonly info: Record<string, unknown>
-  readonly exited: Promise<number>
-  /** Whether dev stopped it (a reload, or dev's own stop), not it itself. */
-  stopped: boolean
-}
-/** A version started: `shem serve --port 0` with a ports file in `tmp`, over the module's store; it is ready (listening,
- *  its Layer built) when the file is there. Its stderr passes to dev's, less its start line and memory note (dev says
- *  its own); its stdout (the application's own printing) to stderr too, as stdout is dev's results. Not ready, its
- *  first `shem:` line. It runs in its own process group (a terminal's Ctrl-C reaches dev alone, which stops it) and
- *  with an IPC channel (it stops when dev ends, even killed). */
-const started = (module: string, tmp: string, n: number, flags: ReadonlyArray<string>) => Effect.callback<Version, string>((resume) => {
-  const ports = join(tmp, `serve-${n}.json`)
-  const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--host", "127.0.0.1", "--ports-file", ports, "--app", module, ...flags],
-    { env: childEnv(), stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true })
-  const exited = new Promise<number>((done) => child.on("exit", (code, signal) => done(code ?? (signal === null ? -1 : 128))))
-  let said: string | undefined, rest = ""
-  child.stdout!.on("data", (b: Buffer) => process.stderr.write(b))
-  child.stderr!.on("data", (b: Buffer) => {
-    const lines = (rest + b.toString("utf8")).split("\n")
-    rest = lines.pop() ?? ""
-    for (const l of lines) {
-      if (/^shem: serving .* \(Ctrl-C stops\)$/.test(l) || l.startsWith("shem: note: this application is on ShemProvider.memory")) continue
-      if (said === undefined && l.startsWith("shem: ")) said = shemLine(l)
-      process.stderr.write(`${l}\n`)
-    }
-  })
-  child.on("error", (e) => resume(Effect.fail(`could not start shem serve: ${firstLine(e)}`)))
-  const timer = setInterval(() => {
-    if (!existsSync(ports)) return
-    clearInterval(timer)
-    const info = JSON.parse(readFileSync(ports, "utf8")) as Record<string, unknown>
-    resume(Effect.succeed({ child, url: info.url as string, info, exited, stopped: false }))
-  }, 25)
-  void exited.then((code) => {
-    if (existsSync(ports)) return
-    clearInterval(timer)
-    resume(Effect.fail(said ?? `the application exited with code ${code} before it served`))
-  })
-  return Effect.promise(() => { clearInterval(timer); return stop({ child, exited } as Version) })
-})
-/** A version stopped as `serve` stops (SIGTERM: its pending work kept, its exchanges cut), once it has exited;
- *  killed if it has not within ten seconds. */
-const stop = async (v: Pick<Version, "child" | "exited"> & { stopped?: boolean }): Promise<void> => {
-  v.stopped = true
-  if (v.child.exitCode !== null || v.child.signalCode !== null) return
-  v.child.kill("SIGTERM")
-  const killed = setTimeout(() => v.child.kill("SIGKILL"), 10_000)
-  await v.exited
-  clearTimeout(killed)
-}
-
-/** What answers a request now: a version's URL, or none (why, for the 503). Pending while a version starts. */
-type Answering = { readonly _tag: "Serving"; readonly url: string } | { readonly _tag: "None"; readonly why: string }
-
 export const dev = Command.make("dev", {
   watch: watchFlag, build: buildFlag, port: portFlag, host: hostFlag, store: storeFlag, memory: memoryFlag, portsFile: portsFileFlag, json: jsonFlag
 }, ({ port, host, store, memory, portsFile, json, watch: watched, build }) => Effect.gen(function* () {
@@ -211,29 +144,14 @@ export const dev = Command.make("dev", {
 
   let stopping = false
   let loopbackOnly = true
-  let settle: (a: Answering) => void = () => {}
-  let answering = new Promise<Answering>((go) => { settle = go })
-  const hold = () => { answering = new Promise<Answering>((go) => { settle = go }) }
-  /** A request, forwarded to the version running (waiting while one starts); 503 in plain text if none is. */
-  const forwarded = async (request: Request): Promise<Response> => {
-    const now = await answering
-    if (now._tag === "None") return new Response(`${now.why}\n`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } })
-    const at = new URL(request.url)
-    const headers = new Headers(request.headers)
-    for (const h of ["host", "connection", "keep-alive", "transfer-encoding"]) headers.delete(h)
-    try {
-      return await fetch(`${now.url}${at.pathname}${at.search}`, { method: request.method, headers, body: request.body, duplex: "half", signal: request.signal, redirect: "manual" } as RequestInit)
-    } catch (e) {
-      throw new Cut(firstLine(e))
-    }
-  }
-
   return yield* Effect.scoped(Effect.gen(function* () {
     const arm = yield* secondSignalExits
     yield* hangupStops
     const tmp = yield* Effect.acquireRelease(Effect.sync(() => mkdtempSync(join(tmpdir(), "shem-dev-"))),
       (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })))
-    const server = yield* listening(forwarded, port, host, () => loopbackOnly, () => stopping)
+    // (the front, made once listening: its finalizer, stopping the version running, runs before the listener closes)
+    let forwarded = (_: Request): Promise<Response> => new Promise<never>(() => {})
+    const server = yield* listening((r) => forwarded(r), port, host, () => loopbackOnly, () => stopping)
     const address = server.address() as AddressInfo
     loopbackOnly = isLoopback(address.address)
     const url = urlOf(address)
@@ -241,22 +159,12 @@ export const dev = Command.make("dev", {
 
     // the version running, stopped when dev stops (and when this process exits, however it does)
     let n = 0
-    let current: Version | undefined
-    const backstop = () => { if (current !== undefined && current.child.exitCode === null) current.child.kill("SIGTERM") }
-    process.on("exit", backstop)
-    yield* Effect.addFinalizer(() => Effect.promise(async () => { process.off("exit", backstop); if (current !== undefined) await stop(current) }))
-    const watchExit = (v: Version) => void v.exited.then((code) => {
-      if (v.stopped || v !== current || stopping) return
-      current = undefined
-      process.stderr.write(`shem: the application stopped (exit ${code}); no application is serving until the next good change\n`)
-      hold()
-      settle({ _tag: "None", why: `shem dev: the application stopped (exit ${code}); it serves again at the next good change` })
-    })
+    const start = () => started(module, tmp, ++n, flags)
+    const f = yield* front({ start, command: "dev", until: "the next good change" })
+    forwarded = f.forwarded
     let last = snapshot()
-    const first = yield* Effect.catch(started(module, tmp, ++n, flags), () => Effect.fail(new Done({ code: 3 })))
-    current = first
-    watchExit(first)
-    settle({ _tag: "Serving", url: first.url })
+    const first = yield* Effect.catch(start(), () => Effect.fail(new Done({ code: 3 })))
+    f.serving(first)
     const provider = first.info.provider as string
     const memoryProvider = provider === "memory"
 
@@ -282,12 +190,12 @@ export const dev = Command.make("dev", {
     // (a change while the first version started)
     yield* scan
     const report = (stage: "build" | "load" | "start", error: string) => Effect.gen(function* () {
-      const after = stage === "start" || current === undefined
+      const after = stage === "start" || f.current() === undefined
         ? "no application is serving until the next good change" : "still serving the previous code"
       yield* Console.error(`shem: reload failed: ${error}; ${after}`)
       if (json) yield* Console.log(JSON.stringify({ reloaded: false, stage, error }))
     })
-    const reload = Effect.gen(function* () {
+    const reload = f.swap(Effect.gen(function* () {
       const began = Date.now()
       if (Option.isSome(command)) {
         const b = yield* Effect.result(built(command.value, packageDir))
@@ -297,22 +205,18 @@ export const dev = Command.make("dev", {
       const l = yield* Effect.result(loads(module))
       if (l._tag === "Failure") return yield* report("load", l.failure)
       // the swap: requests wait; the running version stops (its store closed) before the new one opens it
-      hold()
-      if (current !== undefined) { const old = current; yield* Effect.promise(() => stop(old)) }
-      current = undefined
-      const next = yield* Effect.result(started(module, tmp, ++n, flags))
+      yield* f.stopCurrent("stop")
+      const next = yield* Effect.result(start())
       if (next._tag === "Failure") {
-        settle({ _tag: "None", why: `shem dev: the new code did not start (${next.failure}); it serves again at the next good change` })
+        f.none(`shem dev: the new code did not start (${next.failure}); it serves again at the next good change`)
         return yield* report("start", next.failure)
       }
-      current = next.success
-      watchExit(next.success)
-      settle({ _tag: "Serving", url: next.success.url })
+      f.serving(next.success)
       const ms = Date.now() - began
       yield* Console.error(`shem: reloaded in ${seconds(ms)}${Option.isSome(command) ? ` (build ${seconds(buildMs)})` : ""}`)
       if (next.success.info.provider === "memory") yield* Console.error("shem: note: this application is on ShemProvider.memory: the reload started it empty")
       if (json) yield* Console.log(JSON.stringify({ reloaded: true, ms }))
-    })
+    }))
     const quiet: Effect.Effect<void> = Effect.gen(function* () {
       for (;;) {
         yield* Effect.sleep(QUIET_MS)

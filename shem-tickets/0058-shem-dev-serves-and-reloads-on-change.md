@@ -255,3 +255,6 @@ EXAMPLES
   counted (tickets 67 and 72). A failed start answers 503 rather than
   restarting the previous code, as the spec says. No coding-agent
   detection: `--json` is the agents' interface.
+- 2026-12-16: for ticket 72 (`shem restart`), dev's versions and
+  forwarding moved to `cli/versions.ts`, shared with `serve`, which adds
+  the restart route; a restart and a reload run one at a time.

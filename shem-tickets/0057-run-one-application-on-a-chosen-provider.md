@@ -261,3 +261,12 @@ EXAMPLES
   empty) and its default store wait on that, and 58 stays in progress
   until then. Keep the default store under `.shem/`, which dev leaves
   out of what it watches.
+- 2026-12-16: ticket 72 (`shem restart`) waits on this ticket for its
+  providers under `serve`: on cloudflare-local, the one-actor form (an
+  eviction of the actor's Durable Object, criterion 9) and the whole
+  application (Miniflare stopped and started over its storage); on
+  golem-local, the whole application and the one-actor form through
+  `--url`. `serve` now runs a module in a process of its own (a
+  version, `cli/versions.ts`) behind the port; the restart route's
+  one-actor refusal (`versions.ts`, answered 409 on any provider but
+  SQLite's) is where those providers plug in.

@@ -1501,7 +1501,8 @@ shem try counter add --count 50                # generated arguments, by shape
   `describe <target> [method]`, `try <target>` (below), `schema
   --openapi`, `targets [--json]`
   (the named targets, below), `serve` (the application on a port,
-  below), `dev` (`serve` that reloads on change, below), `doctor`,
+  below), `dev` (`serve` that reloads on change, below), `restart`
+  (the application behind them stopped and started again, below), `doctor`,
   `mcp` (MCP for coding agents, below) and
   `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
@@ -1663,7 +1664,11 @@ shem try counter add --count 50                # generated arguments, by shape
   pending work in the store; exit 0 (a second signal: 130). It does not
   watch its parent: under `nohup` or a process manager it outlives the
   shell that started it (only a `serve` that `dev` started ends with
-  `dev`). A port in use, or a Layer that fails, is exit 3;
+  `dev`). A module is served in a process of its own behind the one
+  that holds the port (as `dev` serves each version), so `restart` can
+  stop or kill it and start it again; an application given to `Cli.run`
+  runs in `serve`'s own process and is not restarted. A port in use,
+  or a Layer that fails, is exit 3;
   `--url`, `--target`, `-H` or an unknown flag, exit 2 (`$SHEM_URL`
   and `$SHEM_TARGET` are left alone). For memory, SQLite and
   Cluster there is no platform to deploy to: `shem serve --host 0.0.0.0`
@@ -1698,6 +1703,28 @@ shem try counter add --count 50                # generated arguments, by shape
   empty `--build` is 2, a first build or start that fails 3. Keep the
   store out of what is watched (`.shem/` is left out). `--provider`
   waits on ticket 57.
+- **`restart [--crash] [<actor> <key>]`** tests recovery on demand:
+  the application behind a `serve` or `dev` (`--url`) stopped and
+  started again over the same store, through an admin route no
+  deployment's router has (`POST /.shem/restart`). Without `--crash`
+  it stops as a signal stops `serve` (finalizers run); with it, its
+  process is killed (no finalizer, no last write). The port, URL and
+  `--ports-file` stay, requests meanwhile wait, and it returns once the
+  new application answers: `{"restarted":true,"crash":true,"ms":355}`.
+  A call in flight is cut (its client exits 3 with its key) and its
+  work resumes in the new application. One actor: on SQLite not
+  offered (exit 2, naming the whole-application form); on Golem, with
+  `-L`, `-C` or `-E <env>` instead of `--url`, `golem agent interrupt`
+  then `resume` (`simulate-crash` with `--crash`) on the actor's agent,
+  `"cut": false` and a note when the agent was not running (Golem cuts
+  nothing then); a non-local environment needs `--yes`, and
+  `--dry-run` prints the commands and runs nothing. Exit 2 no `--url`,
+  a server without the route (`shem: <url> is not a shem serve or dev
+  (deployments have no restart route)`), memory, or a bad key; 3 the
+  server cannot be reached or the new application did not start (then
+  503 in plain text until restarted again); 1 a Golem command that
+  failed. Counting what resumed (`kept`) waits on ticket 67, one
+  actor's eviction on cloudflare-local on ticket 57.
 - **`mcp`** serves the application to a coding agent over MCP on stdio
   (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes
   stdin (exit 0, the Layer's scope closed): `claude mcp add shem --

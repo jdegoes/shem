@@ -742,6 +742,16 @@
 1	RERUN-4 three restarts, none heard until the last
 1	RERUN-5 a later run that waits after its elements, its caller interrupted by its first
 1	RERUN-6 a later run that yields nothing and ends, its end heard as interruption
+1	RESTART1 serve on sqlite, a submitted call sleeping on a timer
+1	RESTART10 restart --help prints its flags; shem --help lists restart
+1	RESTART2 a shem call in flight during restart --crash exits 3 with its idempotency key on stderr; its work completes after the restart
+1	RESTART3 without --crash the application's finalizers run (its Layer's release noted); with --crash they do not
+1	RESTART4 after restarts the port and URL are the same and the ports file is not rewritten; restart returns once the new application answers; --dry-run restarts nothing
+1	RESTART5 a new application that fails to start
+1	RESTART6 the one-actor form on sqlite exits 2 naming the whole-application form; serve on memory exits 2; a key that is not a key, or one word, exits 2
+1	RESTART7 restart without --url exits 2; against a deployment's router (Http.handler) exits 2 with the not-a-shem-serve line; against nothing listening, 3
+1	RESTART8 under shem dev, restart --crash keeps the port and ports file, and a submitted call's receipt attaches to its end
+1	RESTART9 Golem
 1	SERVE1 serve --port 0 --ports-file writes {url, port, host, provider, store, app, pid} once listening; --json prints it as one line on stdout; one start line on stderr names the module's provider
 1	SERVE2 a key create printed is called by a later command; submit | attach; a receipt one command printed attaches in another
 1	SERVE3 trigger fn/<name> --at a second ahead exits 0, and the function runs while serve runs
