@@ -1,10 +1,10 @@
 ---
 id: 76
 title: "shem deploy golem deploys an application as a Golem component"
-state: open
+state: in-progress
 kind: feature
 area: [core, provider-golem, docs]
-assignee: unassigned
+assignee: agent (ticket 76)
 created: 2026-12-16
 updated: 2026-12-17
 decisions: [495]
@@ -330,3 +330,70 @@ EXAMPLES
   of its sh blocks against test/cli-app.ts with the exit code it states
   (exit 5's meaning joins the skill's exit codes with the first command
   that writes it).
+- 2026-12-17: the CLI side built (an agent): `shem deploy golem` in
+  `cli/deploy.ts` (`-L`, `-C`, `-E`, `--plan`, `--skip-agent-updates`,
+  `--entry`, `--yes`, `--json`, `--target`), golem.yaml's reader and the
+  deploy's report in `cli/golem-deploy.ts`, its outputs
+  (`DeployedGolem`, `LeftBehind`) in `outputs.ts`, the skill's line, the
+  guide, guides/cli.md and the Golem provider page; "not available yet"
+  removed. Tests: core test/cli-deploy-golem.ts (GD1 to GD9) over a fake
+  deploy script and a fake `golem` on PATH; shem-golem
+  `scripts/cli-deploy.mjs` (CLI-D1 to CLI-D6, criteria 1 to 6 and 9)
+  written but not run, and not wired into test.sh, which is under edit
+  on other branches: add `part deploy && { checked cli-deploy 4 node
+  scripts/cli-deploy.mjs || fail=1; }` beside deploy-check after they
+  merge. Adjustments, each the smallest faithful one:
+  - scripts/deploy.mjs and update-agents.mjs are not moved (two other
+    branches edit them): the command spawns `scripts/deploy.mjs` with
+    its flags, as `npm run deploy` does, found beside `shem-golem/local`
+    in the project's dependencies, and reads its lines (`shem-golem
+    deploy:` and `shem-golem update-agents:`). The move into
+    shem-golem's library (`shem-golem/deploy`) comes later as one
+    mechanical commit, once those branches land; the command then calls
+    the library and stops parsing text.
+  - Generation is not built: no golem.yaml is written and nothing goes
+    to `.shem/deploy/golem/` (the generated entry needs ticket 57's
+    `hostApp`-like adapter, the plan's `generate`). The command deploys
+    the components the project's golem.yaml declares; no golem.yaml is
+    exit 2 saying generation is not available yet, and `--entry` is
+    exit 2 likewise. A module, when one is found, is still refused if it
+    includes its provider.
+  - The router's URL is read from golem.yaml (a small reader of the YAML
+    it uses): the environment's HTTP API deployment serving `ShemHttp`,
+    its `domain`, or `subdomain` on the local server
+    (`<sub>.localhost:<localServer.customRequestPort, from the manifest
+    or its includes, else 9006>`) or the cloud
+    (`<sub>.apps.golem.cloud`), with the path `/shem`. With no `-L`,
+    `-C` or `-E`, the environment is Golem's default: `default: true`,
+    else the first declared.
+  - Exit 3 for no server: on the local server, the command checks first
+    that `GOLEM_BUILTIN_LOCAL_URL` (else `localhost:9881`) answers
+    `/healthcheck`; elsewhere a Golem line saying the connection was
+    refused. Exit 4 from a Golem line saying 401 or unauthorized. Exit 3
+    for a component whose Layer fails at initialization is not mapped
+    yet: the script reports it only as a revision not loaded at its
+    bound; it needs the library's typed errors.
+  - Criterion 6 is implemented as the spec says: an agent left behind
+    exits 1, each named on stderr (`left on its old code: ...`) and in
+    `agents.failed` (`{component, agent, reason}`), whether the script
+    exits 1 (today) or 0 (ticket 13's branch, which succeeds and reports
+    the agent); the URL and the JSON are still printed. This awaits
+    John's confirmation against ticket 13's decision.
+  - `agents.moved` counts the updates asked (update-agents' "N updates
+    asked"); ticket 13's `left[]` report changes those lines, so the
+    counts are re-read once it lands.
+  - `--plan` runs `golem deploy --plan` alone (not the script, whose
+    steps after the deploy would run); with `--json`, `golem --format
+    json deploy --plan`, its output parsed as JSON when it is (else kept
+    as text): that Golem's plan has a JSON form is still unverified.
+  - The cloud token: when the environment is not the local server and
+    `SHEM_GOLEM_API_URL` or `SHEM_GOLEM_API_TOKEN` is unset, the command
+    says so on stderr (the deploy's REST calls default to the local
+    server's).
+
+  Remains (so the ticket stays in progress): the library move; the
+  generated component (golem.yaml once, `.shem/deploy/golem/`, cards;
+  `--entry`); the Golem run of scripts/cli-deploy.mjs and its wiring in
+  test.sh (criteria 1 to 7 and 9 on a server, 3 by deploy-check); the
+  agent counts against ticket 13's `left[]`; exit 3 for a failing
+  Layer; criterion 11 (`npm run deploy` through the library).

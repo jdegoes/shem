@@ -1748,6 +1748,7 @@ shem deploy cloudflare --yes                   # a Worker; prints its URL
 shem calls --state all                         # what is kept: receipts, timed calls
 shem events counter --for 10s                  # each call as it is delivered
 shem history counter '{"start":0}' --golem     # its turns, from Golem's oplog
+shem deploy golem -L --yes                     # a Golem component; its URL
 shem output-schema submit                      # the Schemas of submit's lines
 shem skill --path                              # the skill for coding agents' folder
 ```
@@ -1771,7 +1772,8 @@ shem skill --path                              # the skill for coding agents' fo
   (the named targets, below), `serve` (the application on a port,
   below), `dev` (`serve` that reloads on change, below), `restart`
   (the application behind them stopped and started again, below),
-  `deploy cloudflare` (a Worker, its URL printed, below), `init` (a
+  `deploy cloudflare` (a Worker, its URL printed, below), `deploy golem`
+  (a Golem component, the router's URL printed, below), `init` (a
   new application, below), `doctor`,
   `mcp` (MCP for coding agents, below),
   `completion <shell>`, `output-schema [command]` (the JSON Schemas
@@ -1819,7 +1821,8 @@ shem skill --path                              # the skill for coding agents' fo
 - **`--json` and `output-schema`.** `--json`, a flag every command
   takes, prints a command's document as JSON (`list`, `describe`,
   `try`, `check`, `targets`, `serve`, `dev`, `init`, `doctor`,
-  `deploy cloudflare`, `--version` as `{"version"}`) and turns each of
+  `deploy cloudflare`, `deploy golem`, `--version` as `{"version"}`)
+  and turns each of
   Shem's own stderr lines into one JSON line, `{"shem": <the same
   text>, "kind": ...}`, the kind one of `mistake` (exit 2), `hint`,
   `note`, `step`, `cut-off`, `unreachable`, `not-started`,
@@ -2364,6 +2367,37 @@ shem skill --path                              # the skill for coding agents' fo
   alone or with another word is a mistake naming `cloudflare` and
   `golem`; memory, SQLite and Cluster have no platform and name `shem
   serve`.
+- **`deploy golem`** deploys the application's Golem component with
+  Shem's Golem deploy (shem-golem's `scripts/deploy.mjs`, as its `npm
+  run deploy`, found in the project's dependencies) and prints the
+  router's URL alone on stdout (`export SHEM_URL=$(shem deploy golem -L
+  --yes)`). It does more than `golem deploy`: Golem keeps each agent on
+  its revision and loads new code lazily (minutes, on Golem 1.6.1 on
+  macOS), so the deploy holds the switch until each changed component's
+  new revision has loaded (else switches back and forward), checks the
+  revision, and moves Shem's actor agents to it. It needs the `golem`
+  CLI (Golem 1.6) and a `golem.yaml` in the project whose HTTP API
+  deployment serves the router (`ShemHttp`); generating that file and
+  the component from the module is not available yet, nor is
+  `--entry`. `-L`, `-C` and `-E <env>` pass through to `golem deploy`
+  and pick the environment the URL is read from (its `domain`, or its
+  `subdomain` on the local server or cloud, path `/shem`);
+  `--skip-agent-updates` leaves the agents on their revisions (said on
+  stderr); `--plan` runs `golem deploy --plan` only and prints Golem's
+  plan; `--json` prints `{"provider":"golem","environment","url",
+  "deployment","components","agents":{"moved","skipped","failed"},
+  "held"}` (`window` when the fallback ran; `{"provider","plan"}` with
+  `--plan`); `--target <name>` records the URL. It asks on a terminal;
+  `--yes` skips that, and off a terminal is required. On the cloud,
+  `SHEM_GOLEM_API_URL` and `SHEM_GOLEM_API_TOKEN` give the REST API the
+  deploy uses (said when unset). Exit 2 a usage mistake (`-L`, `-C`,
+  `-E` together, `--plan --skip-agent-updates`, a module with its
+  provider, no `golem.yaml` or one without the router, `golem` missing
+  or not 1.6, shem-golem missing, off a terminal without `--yes`); 3 no
+  Golem server answered (`golem server run`); 4 credentials refused; 1
+  the deploy failed (the earlier deployment current, with the `golem
+  deploy --revision` that switches forward), or an agent was left on its
+  old code (each named, in `agents.failed`; the URL still printed).
 - **`mcp`** serves the application to a coding agent over MCP on stdio
   (Effect AI's `McpServer`, as `Mcp.serve`), until the client closes
   stdin (exit 0, the Layer's scope closed): `claude mcp add shem --

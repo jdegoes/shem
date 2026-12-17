@@ -8,7 +8,8 @@
  *                   one command each (call and trigger share `send.ts`; try generates with `shapes.ts`; init writes `templates.ts`;
  *                   check runs another command through `run`, given as `Nested`)
  *     versions.ts   the application in a process of its own behind serve's and dev's port, and the restart route
- *     deploy.ts     `shem deploy cloudflare` (shem-cloudflare's deployer runs Wrangler), `--entry` shared with golem's
+ *     deploy.ts     `shem deploy cloudflare` (shem-cloudflare's deployer runs Wrangler) and `shem deploy golem` (shem-golem's
+ *                   deploy script), golem-deploy.ts its golem.yaml reader and the deploy's report
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
  *     help.ts       `shem help [command]`, and how help and usage mistakes are written

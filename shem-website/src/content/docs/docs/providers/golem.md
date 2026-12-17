@@ -566,8 +566,11 @@ says which.
   interruption when it goes on, whether its call streams or not; before,
   it waited for good, as its end came only from the actor.
 - `effect` is pinned to the Golem Effect SDK's version, 4.0.0.
-- Deploy with `npm run deploy` (`scripts/deploy.mjs`), not with
-  `golem deploy` alone. Golem switches traffic to new code at once and
+- Deploy with `shem deploy golem` (the
+  [command line](/docs/guides/cli/#deploying-to-golem-shem-deploy-golem)),
+  or in this repository `npm run deploy` (`scripts/deploy.mjs`, which
+  `shem deploy golem` runs), not with `golem deploy` alone. Golem
+  switches traffic to new code at once and
   loads it at its first use, and on macOS that load has held requests
   for 30 s to over two minutes (measured on Golem 1.6.1), before any of
   Shem's code runs: it waits for a lock that unloading other code

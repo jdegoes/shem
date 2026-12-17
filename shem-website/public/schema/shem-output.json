@@ -175,6 +175,164 @@
       "additionalProperties": true,
       "description": "deploy cloudflare --json: the Worker's name, url, version, whether temporary (and where to claim it, until when); with --dry-run, dryRun, outdir, config and what it writes"
     },
+    "DeployedGolem": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "golem"
+              ]
+            },
+            "environment": {
+              "type": "string"
+            },
+            "url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deployment": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "components": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "revision"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "agents": {
+              "type": "object",
+              "properties": {
+                "moved": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "skipped": {
+                  "type": "boolean"
+                },
+                "failed": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/LeftBehind"
+                  }
+                }
+              },
+              "required": [
+                "moved",
+                "skipped",
+                "failed"
+              ],
+              "additionalProperties": true
+            },
+            "held": {
+              "type": "boolean"
+            },
+            "window": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "provider",
+            "environment",
+            "url",
+            "deployment",
+            "components",
+            "agents",
+            "held"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "golem"
+              ]
+            },
+            "plan": {}
+          },
+          "required": [
+            "provider",
+            "plan"
+          ],
+          "additionalProperties": true
+        }
+      ],
+      "description": "deploy golem --json: the environment, the router's url, the deployment made current, each component's revision, Shem's agents (moved: the updates asked; skipped with --skip-agent-updates; failed: those left on their old code, exit 1), and whether traffic was held until the new code loaded (held; false with window, the milliseconds the new deployment was current before the switch back, when the fallback ran); with --plan, Golem's plan"
+    },
     "Described": {
       "type": "object",
       "properties": {
@@ -948,6 +1106,27 @@
       ],
       "additionalProperties": true,
       "description": "one call a provider keeps: its kind (submitted: a receipt's; triggered: not yet applied; timed: not yet run; open: an invocation one actor serves now), its target (an actor's method, its key as Shem prints it, or a function), its handle, its status (running, pending, or ended with end, its tag: result, error, interrupted, defect; not its value, which attach reads), a timed call's due time at, a submitted call's receipt (for attach @-), a timed call's timer reference while it can be cancelled (for timers cancel @-), and idempotencyKey, submitted and ended (ISO 8601) where the provider keeps or stores them"
+    },
+    "LeftBehind": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "agent",
+        "reason"
+      ],
+      "additionalProperties": true,
+      "description": "a Shem agent a Golem deploy left on its old revision: its component, its name, and Golem's reason (its update refused or failed)"
     },
     "Listed": {
       "type": "object",
@@ -2679,7 +2858,7 @@
       }
     },
     "deploy": {
-      "description": "deploy needs a platform: usage mistakes only (see deploy cloudflare)",
+      "description": "deploy needs a platform: usage mistakes only (see deploy cloudflare, deploy golem)",
       "stdoutJson": "never",
       "stdout": {
         "description": "text, not JSON: nothing"
@@ -2687,6 +2866,18 @@
       "stderr": {
         "$ref": "#/$defs/Message"
       }
+    },
+    "deploy golem": {
+      "description": "--json: the deployment (or --plan's plan); the router's URL (or Golem's plan as Golem prints it) otherwise",
+      "stdoutJson": "--json",
+      "stdout": {
+        "$ref": "#/$defs/DeployedGolem"
+      },
+      "stderr": {
+        "$ref": "#/$defs/Message"
+      },
+      "passthrough": "shem-golem's deploy and Golem's output",
+      "prompt": "before it deploys, without --yes"
     },
     "deploy cloudflare": {
       "description": "--json: the deployment; its URL (or --dry-run's folder) otherwise",

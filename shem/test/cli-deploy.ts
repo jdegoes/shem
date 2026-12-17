@@ -63,7 +63,6 @@ usage(await deploy(["clouflare"]), /^shem: "clouflare" is no platform to deploy 
 for (const p of ["memory", "sqlite", "sqlite:x.db", "cloudflare-local", "golem-local"])
   usage(await deploy([p]), new RegExp(`^shem: ${p} has no platform to deploy to: run it with shem serve --provider ${p}, and call it with --url$`), `deploy ${p}`)
 usage(await deploy(["cluster"]), /^shem: cluster has no platform to deploy to: .*shem serve.*--url$/, "deploy cluster")
-usage(await deploy(["golem"]), /^shem: deploy golem is not available yet; shem deploy cloudflare is$/, "deploy golem (ticket 76)")
 ok("DEP1 shem deploy names its platforms: alone, or with another word, a usage mistake naming cloudflare and golem; memory, sqlite, cloudflare-local, golem-local and cluster have none and name shem serve (exit 2)")
 
 // ---------------------------------------------------------------- DEP2 refusals before anything is built

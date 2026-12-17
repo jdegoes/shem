@@ -141,6 +141,17 @@ const Deployed = Schema.Struct({
   expires: Schema.optionalKey(Schema.String), dryRun: Schema.optionalKey(Schema.Literal(true)), outdir: Schema.optionalKey(Schema.String),
   config: Schema.optionalKey(Schema.String), writes: Schema.optionalKey(Schema.Array(Schema.String))
 }).annotate({ identifier: "Deployed", description: "deploy cloudflare --json: the Worker's name, url, version, whether temporary (and where to claim it, until when); with --dry-run, dryRun, outdir, config and what it writes" })
+const LeftBehind = Schema.Struct({ component: Schema.String, agent: Schema.String, reason: Schema.String })
+  .annotate({ identifier: "LeftBehind", description: "a Shem agent a Golem deploy left on its old revision: its component, its name, and Golem's reason (its update refused or failed)" })
+const DeployedGolem = Schema.Union([
+  Schema.Struct({
+    provider: Schema.Literal("golem"), environment: Schema.String, url: Schema.NullOr(Schema.String), deployment: Schema.NullOr(Schema.Number),
+    components: Schema.Array(Schema.Struct({ name: Schema.String, revision: Schema.Number })),
+    agents: Schema.Struct({ moved: Schema.Number, skipped: Schema.Boolean, failed: Schema.Array(LeftBehind) }),
+    held: Schema.Boolean, window: Schema.optionalKey(Schema.Number)
+  }),
+  Schema.Struct({ provider: Schema.Literal("golem"), plan: AnyJson })
+]).annotate({ identifier: "DeployedGolem", description: "deploy golem --json: the environment, the router's url, the deployment made current, each component's revision, Shem's agents (moved: the updates asked; skipped with --skip-agent-updates; failed: those left on their old code, exit 1), and whether traffic was held until the new code loaded (held; false with window, the milliseconds the new deployment was current before the switch back, when the fallback ran); with --plan, Golem's plan" })
 const Reload = Schema.Union([
   Schema.Struct({ reloaded: Schema.Literal(true), ms: Schema.Number }),
   Schema.Struct({ reloaded: Schema.Literal(false), stage: Schema.Literals(["build", "load", "start"]), error: Schema.String })
@@ -226,7 +237,9 @@ export const OUTPUTS = {
   dev: out("--json: the start line (Serving), then a line for each reload (Reload); nothing otherwise", "--json", Schema.Union([Serving, Reload]), Message,
     "the application's own printing, its build's output, and its versions' lines"),
   restart: out("what was restarted", "always", Restarted, Message),
-  deploy: out("deploy needs a platform: usage mistakes only (see deploy cloudflare)", "never", Text("nothing"), Message),
+  deploy: out("deploy needs a platform: usage mistakes only (see deploy cloudflare, deploy golem)", "never", Text("nothing"), Message),
+  "deploy golem": out("--json: the deployment (or --plan's plan); the router's URL (or Golem's plan as Golem prints it) otherwise", "--json", DeployedGolem, Message,
+    "shem-golem's deploy and Golem's output", "before it deploys, without --yes"),
   "deploy cloudflare": out("--json: the deployment; its URL (or --dry-run's folder) otherwise", "--json", Deployed, Message, "Wrangler's output", "before it uploads, without --yes"),
   init: out("--json: the folder, files and next commands; the files and next commands as text otherwise", "--json", Initialized, Message),
   doctor: out("--json: the checks; a report otherwise", "--json", Doctor, Message),

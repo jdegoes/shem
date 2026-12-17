@@ -662,6 +662,15 @@
 1	GATE1 Http.handler on memory and SQLite answers every inspection route class (listing, inspect, calls, events, history), where it would answer 200, 400, 404 or 501, 403 without a verifier and 401 without credentials, with another token or scheme, or a verifier that refuses, fails, dies or throws, before the route is read; let through, each answers as its route; POST routes, the cancels among them, pass no gate
 1	GATE2 inspectionGate answers 403 without a verifier, 401 unless the verifier answers true (refused, failed, died, threw, not a boolean), nothing for one accepted; inspectionVerifierOf takes a verifier of any arity as itself, a function of none giving a verifier or none as what it gives
 1	GATE3 a mutant of Http.handler skipping the gate for one route class (listing, inspect, calls, events, history) fails that class's check, and only its
+1	GD1 deploy golem refuses, each with one shem
+1	GD2 on a terminal deploy golem asks (app, golem.yaml, environment) and only y deploys; --yes skips the question
+1	GD3 deploy golem runs shem-golem's deploy in the project with the environment's flag, passes its and Golem's lines to stderr, prints the router's URL alone; --json one object (environment, url, deployment, components, agents moved, held) valid against its schema
+1	GD4 the switch-back fallback reads as held false with its window; --skip-agent-updates goes to the deploy, says agent updates skipped on stderr, and --json has skipped true
+1	GD5 an agent whose update Golem refused or failed makes the deploy exit 1 (whether shem-golem's deploy exits 1 or 0), each named with its reason on stderr and in agents.failed; the URL still printed
+1	GD6 exit codes
+1	GD7 --plan runs golem deploy --plan (with --format json for --json), never asks, prints Golem's plan (or {provider, plan}) and runs no deploy
+1	GD8 -C deploys to the cloud environment (its URL from the subdomain, no local server, the REST API token said when unset); a throwaway server's port read from golem.yaml's includes; --target records the URL and provider golem, --plan and a failed deploy nothing
+1	GD9 golem.yaml's reader
 2	GET /<actor> through Http.handler lists the actors a sequence brought to life, paged without loss
 2	GET /<actor>/<key> through Http.handler inspects each counter as the model's final state
 1	GET /?calls through Http.handler lists each call timed ahead and each receipt ended, paged without loss

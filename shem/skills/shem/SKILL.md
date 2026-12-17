@@ -219,9 +219,10 @@ shem mcp < /dev/null
 
 ## 8. Never without the user asking
 
-- Never deploy (`shem deploy cloudflare`), roll back or pass `--yes`
-  unless the user asked for it; `shem deploy cloudflare --dry-run`
-  builds without uploading.
+- Never deploy (`shem deploy cloudflare`, `shem deploy golem`), roll
+  back or pass `--yes` unless the user asked for it; `shem deploy
+  cloudflare --dry-run` builds without uploading, and `shem deploy
+  golem --plan` says what would change.
 - Never put a token on the command line (`-H "Authorization: ..."`)
   when the module's `headers` or a named target (`shem.json`, with
   `${NAME}` read from the environment) can carry it.

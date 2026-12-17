@@ -2,15 +2,21 @@
  * `shem deploy <platform>`: the application deployed with the platform's own deploy command, its URL printed for
  * `--url`. `deploy cloudflare` (ticket 75) generates a Worker from the module and runs `wrangler deploy`; the work is
  * shem-cloudflare's (`shem-cloudflare/deploy`, found in the project's dependencies as `--provider cloudflare-local`'s
- * launcher is), so `shem` holds no Cloudflare code. `deploy golem` is ticket 76's; `--entry` (an entry the user wrote,
- * deployed instead of a generated one) is shared with it.
+ * launcher is), so `shem` holds no Cloudflare code. `deploy golem` (ticket 76) deploys the components the project's
+ * golem.yaml declares with shem-golem's deploy (its `scripts/deploy.mjs`, run as `npm run deploy` runs it, found in the
+ * project's dependencies), which holds traffic until the new code has loaded and moves Shem's agents to it; this reads
+ * its report (golem-deploy.ts). Generating the component from the module, and shem-golem's deploy as a library, come
+ * later (ticket 76's Log).
  */
 import { Console, Context, Effect, FileSystem, Option, Path, Stdio, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
+import { spawn, spawnSync } from "node:child_process"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { appKey } from "./app.js"
+import { emptyReport, environmentOf, type GolemManifest, type GolemReport, golemVersionOf, manifestOf, readLine, readYaml, ROUTER, routerUrlOf, servesRouter, SUPPORTED_GOLEM, supportedGolem } from "./golem-deploy.js"
 import { closest, Done, firstLine, JsonMessages, lineOf, mistake, say } from "./errors.js"
 import { locatedApplicationOf, NO_MODULE } from "./module.js"
 import { printJson } from "./output.js"
@@ -188,6 +194,197 @@ const cloudflare = Command.make("cloudflare", {
     { command: "shem deploy cloudflare --temporary --yes", description: "deploy without an account; claim it within 60 minutes" }
   ]))
 
+// ---------------------------------------------------------------- deploy golem
+
+/** How shem-golem's deploy is found: its `scripts/deploy.mjs`, beside `shem-golem/local` in the project's dependencies
+ *  (run as shem-golem's `npm run deploy` runs it). A test gives its own. Rejects with an Error whose `exitCode` is 2. */
+export const GolemDeployScripts = Context.Reference<(from: string) => Promise<string>>("shem/cli/GolemDeployScripts", {
+  defaultValue: () => async (from) => {
+    let local: string
+    try { local = createRequire(join(from, "shem-cli.js")).resolve("shem-golem/local") }
+    catch { throw Object.assign(new Error("the shem-golem package is not installed in the project: deploy golem runs its deploy (npm install shem-golem)"), { exitCode: 2 }) }
+    const script = join(dirname(local), "scripts", "deploy.mjs")
+    if (!existsSync(script)) throw Object.assign(new Error(`this shem-golem has no deploy (${script} is missing): install a shem-golem that has`), { exitCode: 2 })
+    return script
+  }
+})
+
+const GOLEM_INSTALL = "install it: https://learn.golem.cloud/quickstart"
+/** The `golem` CLI's version, else a usage mistake: missing, or a version shem-golem does not support. */
+const golemCli = Effect.gen(function* () {
+  const r = yield* Effect.sync(() => spawnSync("golem", ["--version"], { encoding: "utf8", timeout: 30_000 }))
+  if (r.error !== undefined)
+    return yield* mistake((r.error as { code?: string }).code === "ENOENT" ? `the golem CLI is not installed: deploy golem runs golem deploy (${GOLEM_INSTALL})` : `the golem CLI does not run: ${firstLine(r.error)}`)
+  const version = golemVersionOf(`${r.stdout ?? ""} ${r.stderr ?? ""}`)
+  if (version === undefined || !supportedGolem(version))
+    return yield* mistake(`golem ${version ?? "of an unknown version"} is not supported: deploy golem needs Golem ${SUPPORTED_GOLEM} (${GOLEM_INSTALL})`)
+  return version
+})
+
+/** Whether anything answers HTTP at `url` (any status): a server there. */
+const answers = (url: string) => Effect.tryPromise(() => fetch(url, { signal: AbortSignal.timeout(5_000) })).pipe(Effect.as(true), Effect.orElseSucceed(() => false))
+
+/** A command run in `cwd`, each line of its stdout and stderr given to `out` and `err` as it comes: its exit code (130
+ *  when stopped by SIGINT, 127 when it did not start). Interrupted, it is sent SIGINT (shem-golem's deploy then
+ *  switches forward before it exits). */
+const runLines = (command: string, args: ReadonlyArray<string>, cwd: string, out: (line: string) => void, err: (line: string) => void) =>
+  Effect.callback<number>((resume) => {
+    const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    const lines = (on: (line: string) => void) => {
+      let pending = ""
+      return {
+        data: (b: Buffer) => { const all = (pending + b.toString("utf8")).split("\n"); pending = all.pop()!; for (const l of all) on(l) },
+        end: () => { if (pending !== "") on(pending); pending = "" }
+      }
+    }
+    const o = lines(out), e = lines(err)
+    child.stdout.on("data", o.data)
+    child.stderr.on("data", e.data)
+    child.on("error", (x) => { e.end(); err(`${command} did not start: ${firstLine(x)}`); resume(Effect.succeed(127)) })
+    child.on("close", (code, signal) => { o.end(); e.end(); resume(Effect.succeed(code ?? (signal === "SIGINT" ? 130 : 1))) })
+    return Effect.sync(() => { child.kill("SIGINT") })
+  })
+
+/** `localServer` of golem.yaml's includes (a throwaway server's ports, as shem-golem's scripts/golem-server.mjs writes
+ *  them), merged over the manifest's: patterns of one file name, `*` its only wildcard. */
+const includedLocalServer = (project: string, patterns: ReadonlyArray<string>): Record<string, unknown> => {
+  const merged: Record<string, unknown> = {}
+  for (const pattern of patterns) {
+    const dir = join(project, dirname(pattern))
+    const re = new RegExp(`^${pattern.split("/").pop()!.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`)
+    let names: ReadonlyArray<string> = []
+    try { names = readdirSync(dir).filter((n) => re.test(n)).sort() } catch { names = [] }
+    for (const n of names) {
+      const y = readYaml(readFileSync(join(dir, n), "utf8"))
+      const local = y !== null && typeof y === "object" && !Array.isArray(y) ? (y as Record<string, unknown>).localServer : undefined
+      if (local !== null && typeof local === "object") Object.assign(merged, local)
+    }
+  }
+  return merged
+}
+
+/** A Golem command that failed, ended: 3 a server not reached, 4 credentials refused, else 1 (with the command that
+ *  switches forward, when the earlier deployment is still current). */
+const golemFailed = (report: GolemReport, code: number, what: string) => Effect.gen(function* () {
+  if (report.unreachable) {
+    yield* say("unreachable", "the Golem server was not reached: start the local one with golem server run, or check the environment's server")
+    return yield* new Done({ code: 3 })
+  }
+  if (report.unauthorized) {
+    yield* say("failed", "Golem refused the credentials: sign in with the profile the environment uses (golem profile), or check its token")
+    return yield* new Done({ code: 4 })
+  }
+  if (report.forward !== undefined) {
+    yield* say("failed", `the earlier deployment is still current: switch to the new one with ${report.forward}`)
+    return yield* new Done({ code: 1 })
+  }
+  yield* say("failed", `${what} failed (exit ${code}): its reason is above`)
+  return yield* new Done({ code: 1 })
+})
+
+const golem = Command.make("golem", {
+  local: Flag.Boolean("local").pipe(Flag.withAlias("L"), Flag.withDescription("Golem's local environment"), Flag.withoutNegation, Flag.withDefault(false)),
+  cloud: Flag.Boolean("cloud").pipe(Flag.withAlias("C"), Flag.withDescription("Golem's cloud environment"), Flag.withoutNegation, Flag.withDefault(false)),
+  environment: Flag.String("environment").pipe(Flag.withAlias("E"), Flag.withMetavar("env"), Flag.withDescription("a named environment of golem.yaml"), Flag.optional),
+  plan: Flag.Boolean("plan").pipe(Flag.withDescription("say what would change (golem deploy --plan); change nothing"), Flag.withoutNegation, Flag.withDefault(false)),
+  skipAgentUpdates: Flag.Boolean("skip-agent-updates").pipe(Flag.withDescription("leave Shem's agents on their revisions"), Flag.withoutNegation, Flag.withDefault(false)),
+  entry: Flag.String("entry").pipe(Flag.withMetavar("file"),
+    Flag.withDescription("an agent entry you wrote, deployed instead of one generated from the module (not yet: golem.yaml's components are deployed)"), Flag.optional),
+  yes: yesFlag
+}, (o) => Effect.gen(function* () {
+  const shared = yield* root
+  yield* refuseShared(shared, "golem")
+  const picked = [o.local ? "-L" : undefined, o.cloud ? "-C" : undefined, Option.isSome(o.environment) ? "-E" : undefined].filter((f) => f !== undefined)
+  if (picked.length > 1) return yield* mistake(`-L, -C and -E each pick Golem's environment: give one (${picked.join(", ")} given)`)
+  if (o.plan && o.skipAgentUpdates) return yield* mistake("--plan moves no agents, so --skip-agent-updates has nothing to skip: give one of them")
+  if (Option.isSome(o.entry) && Option.isSome(shared.app)) return yield* mistake("--entry and --app are two sources of the component: give one (--entry deploys your entry; --app generates one from the module)")
+  if (Option.isSome(o.entry)) return yield* mistake("--entry is not available yet for deploy golem: the components golem.yaml declares are deployed, their agent entries yours; leave out --entry")
+  const stdio = yield* Stdio.Stdio
+  const terminal = yield* stdio.stdinIsTerminal
+  if (!o.plan && !o.yes && !terminal) return yield* mistake("deploy golem deploys to Golem: give --yes to deploy (off a terminal there is no prompt)")
+  const project = yield* projectDir
+  const manifestFile = join(project, "golem.yaml")
+  // (the module, when one is found: one that includes its provider is refused, the component supplying its own)
+  const located = yield* locatedApplicationOf(shared.app)
+  if (Option.isSome(located) && (yield* includesProviderOf(located.value.app[appKey].layer as never)) === true)
+    return yield* mistake("this module's Layer includes its provider; leave it out, Cli.app(definitions, implementations), so the Golem component supplies its own")
+  if (!existsSync(manifestFile)) {
+    if (Option.isNone(located))
+      return yield* mistake(`deploy golem deploys the project's golem.yaml, and ${project} has none: write one (as shem-golem's); generating it from the module (${NO_MODULE.replace(/^no application module: /, "").replace(/ \(or call a deployment with --url\)$/, "")}) is not available yet`)
+    return yield* mistake(`no golem.yaml in ${project}: generating the component from the module is not available yet; write a golem.yaml whose HTTP API deployment serves Shem's router (the agent ${ROUTER}), as shem-golem's does`)
+  }
+  const manifest = manifestOf(readFileSync(manifestFile, "utf8"))
+  if (!servesRouter(manifest)) return yield* mistake(`${manifestFile} serves no Shem router: add the agent ${ROUTER} to an HTTP API deployment (httpApi.deployments.<env>, its agents)`)
+  const env = environmentOf(manifest, o.local ? "local" : o.cloud ? "cloud" : Option.getOrUndefined(o.environment))
+  if (typeof env === "string") return yield* mistake(env)
+  const local = { ...manifest.localServer, ...includedLocalServer(project, manifest.includes) }
+  const router = routerUrlOf({ ...manifest, localServer: local as GolemManifest["localServer"] }, env)
+  if (!o.plan && "missing" in router) return yield* mistake(router.missing)
+  yield* golemCli
+  if (env.server === "local") {
+    const api = (process.env.GOLEM_BUILTIN_LOCAL_URL ?? `http://localhost:${typeof local.routerPort === "number" ? local.routerPort : 9881}`).replace(/\/+$/, "")
+    if (!(yield* answers(`${api}/healthcheck`))) {
+      yield* say("unreachable", `no Golem server answers at ${api}: start the local one with golem server run`)
+      return yield* new Done({ code: 3 })
+    }
+  }
+  const where = o.local ? ["-L"] : o.cloud ? ["-C"] : Option.isSome(o.environment) ? ["-E", o.environment.value] : []
+  const services = yield* Effect.context<never>()
+  const sayNow = (line: string) => Effect.runSyncWith(services)(Console.error(line))
+  const report = emptyReport()
+  // ---- --plan: Golem's plan, as Golem prints it (its JSON inside {"provider","plan"} with --json)
+  if (o.plan) {
+    const printed: Array<string> = []
+    yield* say("step", `running golem deploy --plan${where.length > 0 ? ` ${where.join(" ")}` : ""} (the ${env.name} environment): nothing is uploaded, switched or moved`)
+    const code = yield* runLines("golem", [...(shared.json ? ["--format", "json"] : []), "deploy", "--plan", ...where], project,
+      (line) => { if (shared.json) printed.push(line); else Effect.runSyncWith(services)(Console.log(line)) },
+      (line) => { readLine(report, line); sayNow(line) })
+    if (code !== 0) return yield* golemFailed(report, code, "golem deploy --plan")
+    if (!shared.json) return
+    const text = printed.join("\n").trim()
+    let plan: unknown = text
+    try { plan = JSON.parse(text.slice(Math.max(0, text.search(/[[{]/)))) } catch { plan = text }
+    return yield* printJson({ provider: "golem", plan } as never)
+  }
+  // ---- the deploy: shem-golem's
+  const find = yield* GolemDeployScripts
+  const script = yield* step(() => find(project))
+  if (!o.yes) yield* confirm(`deploy ${manifest.app ?? "the application"} (${manifestFile}) to Golem's ${env.name} environment${o.skipAgentUpdates ? ", leaving Shem's agents on their revisions" : ""}?`)
+  if (env.server !== "local" && (process.env.SHEM_GOLEM_API_URL === undefined || process.env.SHEM_GOLEM_API_TOKEN === undefined))
+    yield* say("note", `note: SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN are not both set: the deploy holds traffic and moves agents through Golem's REST API, the local server's by default; set them to the ${env.name} environment's server and a token of yours (the components' helper-agent cleanup needs the same, in golem.yaml's env)`)
+  yield* say("step", `deploying to the ${env.name} environment with shem-golem's deploy (golem deploy${where.length > 0 ? ` ${where.join(" ")}` : ""}): it holds traffic until each changed component's new revision has loaded, then moves Shem's agents to it${o.skipAgentUpdates ? " (not: --skip-agent-updates)" : ""}`)
+  yield* say("note", "note: loading a new revision can take minutes on Golem 1.6 (on macOS): the deploy waits for it, its steps below")
+  const code = yield* runLines(process.execPath, [script, ...where, ...(o.skipAgentUpdates ? ["--skip-agent-updates"] : [])], project,
+    (line) => { readLine(report, line); sayNow(line) }, (line) => { readLine(report, line); sayNow(line) })
+  if (o.skipAgentUpdates) report.skipped = true
+  if (code === 130) {
+    yield* say("failed", "stopped: the deploy said above which deployment is current")
+    return yield* new Done({ code: 130 })
+  }
+  // (deployed: the script ended well, or its only failure was agents it could not move, the deployment current)
+  const deployed = code === 0 || (report.failed.length > 0 && report.components.length > 0)
+  if (!deployed) return yield* golemFailed(report, code, "shem-golem's deploy")
+  const url = "url" in router ? router.url : null
+  if (Option.isSome(shared.target) && url !== null) {
+    const file = yield* recordDeployment(shared.target.value, { url, provider: "golem" })
+    yield* say("step", `recorded in target "${shared.target.value}" (${file})`)
+  }
+  if (shared.json) yield* printJson({ provider: "golem", environment: env.name, url, deployment: report.deployment, components: report.components,
+    agents: { moved: report.moved, skipped: report.skipped, failed: report.failed }, held: report.held, ...(report.window === undefined ? {} : { window: report.window }) } as never)
+  else if (url !== null) yield* Console.log(url)
+  if (report.failed.length > 0) {
+    for (const f of report.failed) yield* say("failed", `left on its old code: ${f.component} ${f.agent}${f.reason === "" ? "" : `: ${f.reason}`}`)
+    yield* say("failed", `the deployment is current, but ${report.failed.length} Shem agent${report.failed.length === 1 ? " was" : "s were"} not moved to the new code (above)`)
+    return yield* new Done({ code: 1 })
+  }
+})).pipe(
+  Command.withDescription("deploy the application to Golem (the components golem.yaml declares), loading the new code before traffic reaches it and moving Shem's agents to it; print the router's URL"),
+  Command.withExamples([
+    { command: "shem deploy golem -L --yes", description: "deploy to the local server, then call it with --url <the printed URL>" },
+    { command: "shem deploy golem -L --yes --json", description: "as JSON: {\"provider\", \"environment\", \"url\", \"deployment\", \"components\", \"agents\", \"held\"}" },
+    { command: "shem deploy golem -L --plan", description: "what would change (golem deploy --plan); nothing changes" }
+  ]))
+
 // ---------------------------------------------------------------- deploy
 
 const PLATFORMS = ["cloudflare", "golem"] as const
@@ -195,11 +392,10 @@ const PLATFORMS = ["cloudflare", "golem"] as const
 const SERVED = ["memory", "sqlite", "cluster", "cloudflare-local", "golem-local"]
 
 export const deploy = Command.make("deploy", {
-  platform: Argument.String("platform").pipe(Argument.withDescription("cloudflare (golem: not yet)"), Argument.optional)
+  platform: Argument.String("platform").pipe(Argument.withDescription("cloudflare or golem"), Argument.optional)
 }, ({ platform }) => Effect.gen(function* () {
   if (Option.isNone(platform)) return yield* mistake(`deploy needs a platform: shem deploy cloudflare (or golem)`)
   const p = platform.value
-  if (p === "golem") return yield* mistake("deploy golem is not available yet; shem deploy cloudflare is")
   if (p === "cluster")
     return yield* mistake("cluster has no platform to deploy to: start shem-cluster's runner processes where you run Node, as shem serve runs memory and sqlite, and call one with --url")
   if (SERVED.includes(p) || p.startsWith("sqlite:"))
@@ -207,5 +403,5 @@ export const deploy = Command.make("deploy", {
   const meant = closest(p, PLATFORMS)
   return yield* mistake(`${JSON.stringify(p)} is no platform to deploy to: ${PLATFORMS.join(", ")}${meant ? `; did you mean ${meant}?` : ""}`)
 })).pipe(
-  Command.withDescription("deploy the application to a platform: cloudflare (golem: not yet); print its URL"),
-  Command.withSubcommands([cloudflare]))
+  Command.withDescription("deploy the application to a platform: cloudflare or golem; print its URL"),
+  Command.withSubcommands([cloudflare, golem]))
