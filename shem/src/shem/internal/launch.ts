@@ -362,6 +362,7 @@ export const sqliteStore = (path: string): Layer.Layer<Store> => Layer.sync(Stor
   const updateIf = db.prepare("update shem_actors set snapshot = ? where id = ? and snapshot = ?")
   const deleteIf = db.prepare("delete from shem_actors where id = ? and snapshot = ?")
   return {
+    file: path,
     save: (id, snap) => Effect.sync(() => { put.run(id, snap) }),
     remove: (id) => Effect.sync(() => { del.run(id) }),
     swap: (id, expected, next) => Effect.sync(() => {

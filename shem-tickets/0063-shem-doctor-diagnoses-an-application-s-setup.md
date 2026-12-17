@@ -1,15 +1,15 @@
 ---
 id: 63
 title: "shem doctor diagnoses an application's setup"
-state: open
+state: closed
 kind: feature
-area: [core, docs]
-assignee: unassigned
+area: [core, provider-cloudflare, provider-golem, docs, tests]
+assignee: agent (ticket 63)
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: "shem doctor [--json] built (cli/doctor.ts): twelve checks, in process and over --url, exit 1 on a failed check"
+closed_by: 210f959a
 ---
 
 ## Problem
@@ -235,3 +235,47 @@ skip  url             no --url
 - 2026-12-16: Expected says doctor changes nothing; Plan's `--url` probe is
   a `GET` answered 405 in Shem's words (a 404 needs a request that could
   run something), and adds a check for duplicate effect copies.
+- 2026-12-16: built as `cli/doctor.ts` (one line in `root.ts`'s
+  `commands`). Reuses the other commands' lookups: `modulePath` (now
+  exported, its package.json walk split out as `packageModule` in
+  `cli/app.ts`), `selectedTarget`, `expand` and `warnLiterals` (run
+  with a Console of doctor's own, so what they would say on stderr
+  becomes the `config` check), `headersOf`, `urlProblem` and
+  `outgoing` (split out of `whereOf` and `exchange` in
+  `cli/transport.ts`). `SystemStore` gained an optional `file`
+  (`sqliteStore` sets it), so `provider` names the store file.
+  Adjustments and open questions, decided:
+  - Exit 1 for a failed check (open question 1, as the ticket leans);
+    no `--no-build` and no `--deep` (open questions 2 and 3): the Layer
+    is built and closed, and `url.definitions` runs whenever a module
+    and `--url` are both given.
+  - The tests are `test/cli-doctor.ts` (DOC1 to DOC10), not
+    `test/cli.ts`, as `serve` and `completion` have files of their own.
+  - `url.definitions` sends a body that is not JSON (`{`): Http.handler,
+    the Worker and the Golem router all refuse it 400 before creating or
+    calling, and answer 404 first for a definition they lack (checked
+    in Http.handler's and the Golem router's source, and run against
+    Http.handler and the Worker).
+  - A 401 or 403 to the `GET /` is `url` ok (reached, JSON) and
+    `url.auth` fail; any other JSON status than 405 fails `url` (a
+    handler mounted under a prefix).
+  - `versions` compares the effect package Node finds from the module's
+    folder with the one shem runs on (each folder's `node_modules`,
+    walking up), not copies loaded; a provider package's exact `effect`
+    pin other than the one resolved fails it.
+  - `--url` without a scheme, a bad `-H`, and `-H` with no URL named
+    anywhere are doctor's own command line (exit 2); `$SHEM_URL`
+    without a scheme, a malformed `"shem"` and an unknown target are a
+    failed `config`.
+  - `provider` on SQLite: the store file opens for writing (`r+`) and
+    its folder is writable (the journal); a read-only file fails.
+  - Waiting on ticket 57: `--provider` is not a doctor flag yet; a
+    target without a `url` fails `config` (as `whereOf` refuses it);
+    `layer` and `provider` read the provider from the module's Layer;
+    the Wrangler and Miniflare, and `golem` CLI, checks do not exist.
+    Recorded in ticket 57's Log.
+  - Criterion 14: the Worker's run is `shem-cloudflare`'s
+    `test/doctor-url.mjs` (CF-DOC1, CF-DOC2, passing); Golem's is
+    `shem-golem`'s `scripts/doctor-url.mjs`, run by `test.sh` after
+    `router-checks` (`doctor-url`, `doctor-url-lacking`), written but
+    not yet run here: Golem servers were reserved for the coordinator.

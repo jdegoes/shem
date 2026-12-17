@@ -243,3 +243,13 @@ EXAMPLES
   `cli/transport.ts` (one application for all its calls). Here, `try`
   gains `--provider` with the other commands; its confirmation already
   asks for any store that is not memory.
+- 2026-12-16: ticket 63 (`shem doctor`, `cli/doctor.ts`) was built
+  against today's `Cli.app`; extend it here: (1) give doctor
+  `--provider` (and read a target's `provider`): its `config` check
+  fails a target without a `url` as `whereOf` refuses it, until then;
+  (2) `layer` and `provider` read the provider from the module's own
+  Layer (`inProcess` in `cli/doctor.ts`): build a provider-less module
+  over the chosen one, and name it; (3) add the checks for
+  `cloudflare-local` (Wrangler and Miniflare installed) and
+  `golem-local` (the `golem` CLI and its local server reachable), as
+  ticket 63's spec (Providers) says.

@@ -533,6 +533,16 @@
 1	D4 a field's type changed
 1	D5 a method removed
 1	D6 pending requests whose argument the new Schemas do not read end Unavailable, to an actor and to a function
+1	DOC1 a good application
+1	DOC10 a bad doctor flag (--nope, --idempotency-key, --at), a bad --url or -H, and -H without --url
+1	DOC2 cli-app-broken
+1	DOC3 a missing module and no module
+1	DOC4 config fails on a package.json "shem" that is not {"app"
+1	DOC5 test/cli-app-sqlite.ts
+1	DOC6 --url
+1	DOC7 --url with a module
+1	DOC8 --json prints one document matching the text, ok false exactly when the exit code is 1
+1	DOC9 versions fails on two copies of effect, and on a provider package pinning another effect than the one resolved
 1	DROP306 an element that arrives after its stream's end is dropped
 1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect dies
 1	Effect.ensuring, Effect.onExit and Effect.acquireRelease run their cleanup when the yielded effect fails

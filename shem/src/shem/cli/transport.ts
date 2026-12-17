@@ -37,15 +37,9 @@ export const whereOf = (shared: Shared, needsModule: false | "list" | "describe"
   if (needsModule !== false && Option.isNone(app)) return yield* mistake(`${needsModule} reads the application's definitions, so it needs its module: ${NO_MODULE.replace(/ \(or call.*$/, "")} (a deployment has no listing route)`)
   if (Option.isNone(app) && Option.isNone(url)) return yield* mistake(NO_MODULE)
   if (shared.header.length > 0 && Option.isNone(url)) return yield* mistake("--header is sent only with --url (in process there is no HTTP request)")
-  if (Option.isSome(url) && !/^https?:\/\/[^/]/i.test(url.value))
-    return yield* mistake(`${flagged} ${JSON.stringify(url.value)} is not an http:// or https:// URL (for example http://${url.value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")})`)
-  const given: Array<readonly [string, string]> = []
-  for (const h of shared.header) {
-    const at = h.indexOf(":")
-    const name = at < 0 ? "" : h.slice(0, at).trim()
-    if (name === "" || /[\s:]/.test(name)) return yield* mistake(`--header ${JSON.stringify(h)} is not 'Name: value'`)
-    given.push([name, h.slice(at + 1).trim()])
-  }
+  const bad = Option.isSome(url) ? urlProblem(url.value, flagged) : undefined
+  if (bad !== undefined) return yield* mistake(bad)
+  const given = yield* headersOf(shared.header)
   const headers: Array<readonly [string, string]> = []
   if (t !== undefined) {
     const replaced = new Set(given.map(([h]) => h.toLowerCase()))
@@ -56,6 +50,20 @@ export const whereOf = (shared: Shared, needsModule: false | "list" | "describe"
   headers.push(...given)
   return { app, url, headers } satisfies Where
 })
+/** `--header`'s words as names and values: a word that is not `Name: value` is a mistake. */
+export const headersOf = (words: ReadonlyArray<string>) => Effect.gen(function* () {
+  const given: Array<readonly [string, string]> = []
+  for (const h of words) {
+    const at = h.indexOf(":")
+    const name = at < 0 ? "" : h.slice(0, at).trim()
+    if (name === "" || /[\s:]/.test(name)) return yield* mistake(`--header ${JSON.stringify(h)} is not 'Name: value'`)
+    given.push([name, h.slice(at + 1).trim()])
+  }
+  return given
+})
+/** Why a URL is not one `--url` takes (`flagged`: where it came from), or `undefined`. */
+export const urlProblem = (url: string, flagged: string): string | undefined => /^https?:\/\/[^/]/i.test(url) ? undefined
+  : `${flagged} ${JSON.stringify(url)} is not an http:// or https:// URL (for example http://${url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")})`
 /** A call's idempotency key: `--idempotency-key`, or an `Idempotency-Key` header (`-H`), never both; else a fresh
  *  one. The header is taken out of the headers sent (the call sends its key itself). */
 export const callKey = (where: Where, flag: Option.Option<string>) => Effect.gen(function* () {
@@ -77,6 +85,21 @@ const credentialsOf = (url: string): { readonly base: string; readonly basic?: s
   const pair = at < 0 ? `${decode(m[2]!)}:` : `${decode(m[2]!.slice(0, at))}:${decode(m[2]!.slice(at + 1))}`
   return { base: `${m[1]}${m[3]}`, basic: `Basic ${Buffer.from(pair, "utf8").toString("base64")}` }
 }
+/** A request to `--url` with a body of `bytes`: its base (without a user and password), and its headers: the
+ *  module's (`Cli.app`'s `headers`, a signature computed over the body), then each `-H` appended (as curl sends a
+ *  header given twice), `User-Agent`, and the URL's user and password as Basic authorization. The call's own (its
+ *  idempotency key) are set after. */
+export const outgoing = (where: Where, bytes: Uint8Array) => Effect.gen(function* () {
+  const { base, basic } = credentialsOf(Option.getOrElse(where.url, () => "").replace(/\/+$/, ""))
+  const own = Option.match(where.app, { onNone: () => undefined, onSome: (a) => a[appKey].headers })
+  const signed = typeof own === "function" ? yield* Effect.promise(() => own(bytes)) : own ?? {}
+  const headers = new Headers()
+  for (const [h, v] of Object.entries(signed)) if (h.toLowerCase() !== "idempotency-key") headers.set(h, v)
+  for (const [h, v] of where.headers) headers.append(h, v)
+  if (!headers.has("user-agent")) headers.set("user-agent", `shem/${version}`)
+  if (basic !== undefined && !headers.has("authorization")) headers.set("authorization", basic)
+  return { base, headers }
+})
 /** What an application built here is: its handler, and its provider (its platform; whether it keeps nothing past the
  *  process, on `ShemProvider.memory`, or keeps a store, on `ShemProvider.persistent`). */
 export interface Started { readonly handle: Http.Handler; readonly platform: string; readonly memory: boolean; readonly persistent: boolean }
@@ -104,17 +127,10 @@ export interface Connection {
 }
 export const connect = (where: Where): Effect.Effect<Connection, Done, Scope.Scope> => Effect.gen(function* () {
   if (Option.isSome(where.url)) {
-    const { base, basic } = credentialsOf(where.url.value.replace(/\/+$/, ""))
-    const own = Option.match(where.app, { onNone: () => undefined, onSome: (a) => a[appKey].headers })
     const send: Connection["send"] = (path, init) => Effect.gen(function* () {
       const bytes = new TextEncoder().encode(init.body ?? "")
-      const signed = typeof own === "function" ? yield* Effect.promise(() => own(bytes)) : own ?? {}
       // (the module's headers, then each -H appended, as curl sends a header given twice; the call's own last)
-      const headers = new Headers()
-      for (const [h, v] of Object.entries(signed)) if (h.toLowerCase() !== "idempotency-key") headers.set(h, v)
-      for (const [h, v] of where.headers) headers.append(h, v)
-      if (!headers.has("user-agent")) headers.set("user-agent", `shem/${version}`)
-      if (basic !== undefined && !headers.has("authorization")) headers.set("authorization", basic)
+      const { base, headers } = yield* outgoing(where, bytes)
       for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
       return yield* Effect.tryPromise({
         try: (signal) => fetch(`${base}${path}`, { method: "POST", headers, signal, ...(init.body === undefined ? {} : { body: bytes }) }),

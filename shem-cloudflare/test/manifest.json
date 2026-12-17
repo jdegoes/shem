@@ -1,6 +1,7 @@
 {
   "test": {
     "miniflare.mjs": {"oks": 10, "wall": 2.8, "cpu": 1.6, "kind": "cpu", "deadline": 204},
+    "doctor-url.mjs": {"oks": 2, "wall": 3, "cpu": 2, "kind": "cpu", "deadline": 204},
     "park-intercept.mjs": {"oks": 2, "wall": 0.8, "cpu": 0.7, "kind": "cpu", "deadline": 204},
     "deploys.mjs": {"oks": 7, "wall": 30, "cpu": 15, "kind": "cpu", "deadline": 255},
     "adversarial.mjs": {"oks": 1, "wall": 0.8, "cpu": 0.8, "kind": "cpu", "deadline": 204},

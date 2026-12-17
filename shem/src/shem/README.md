@@ -1486,6 +1486,7 @@ shem submit counter '{"start":0}' next | shem attach @-
 shem list counter --json
 shem describe counter add                      # in full, with examples
 shem schema --openapi > openapi.json           # the HTTP surface, OpenAPI 3.1
+shem doctor                                    # what is wrong, and a fix
 source <(shem completion bash)                 # Tab completion
 shem try counter add --count 50                # generated arguments, by shape
 ```
@@ -1499,7 +1500,7 @@ shem try counter add --count 50                # generated arguments, by shape
   `describe <target> [method]`, `try <target>` (below), `schema
   --openapi`, `targets [--json]`
   (the named targets, below), `serve` (the application on a port,
-  below) and `completion <shell>`. `-h`,
+  below), `doctor` and `completion <shell>`. `-h`,
   `--help`, `<command> --help` and `help [command]` print the usage on
   stdout (exit 0); `--version` prints Shem's version; `shem` alone
   prints the usage on stderr, and a mistake one line and where the
@@ -1673,6 +1674,22 @@ shem try counter add --count 50                # generated arguments, by shape
   authorized (401, 403); 130 a signal (0 for `serve`, whose normal end
   a signal is). A defect is said on stderr, never
   stdout.
+- **`doctor [--json]`** checks the setup the next command would use,
+  found the same way, one line per check, `ok`, `warn`, `fail` or
+  `skip`, a fix under each warning or failure: `node` (24 or later),
+  `config` (`$SHEM_APP`, `$SHEM_URL`, package.json's `"shem"`, the
+  target), `module.found` (and by which rule), `module.loads` (a `.ts`
+  module's `.js` specifiers named), `module.app`, `versions` (one copy
+  of effect; shem's peer range; a provider package's effect pin),
+  `layer` (built, then closed), `definitions` (each hosted or
+  implemented, `Http.handler` starts), `provider` (memory warns; a
+  SQLite store's file opens for writing), and with `--url`, `url` (a
+  `GET /` answered 405 as Shem), `url.auth` (401 or 403 fails) and
+  `url.definitions` (with a module: a create or call whose body is not
+  JSON, 400 served, 404 not; nothing runs). With `--url` the Layer is
+  not built. stdout is the report (`--json`: `{"ok", "checks": [{"id",
+  "status", "message", "fix"}]}`); exit 0 if no check failed, 1 if one
+  did, 2 for a mistake in its own command line.
 - **`completion <shell>`** prints a completion script for `bash`,
   `zsh`, `fish` or `powershell` (`source <(shem completion bash)`;
   `shem completion zsh > "${fpath[1]}/_shem"`; fish's in

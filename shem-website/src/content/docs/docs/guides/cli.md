@@ -68,6 +68,7 @@ shem describe <target> [method]      one target in full, with examples
 shem schema --openapi                the HTTP surface as OpenAPI 3.1
 shem try <target>                    call it with generated arguments
 shem targets                         list the named targets (shem.json)
+shem doctor                          check the setup; say what is wrong
 shem completion <shell>              a shell completion script
 ```
 
@@ -194,6 +195,8 @@ application answered when it did not start (its Layer failed, or lacks
 an implementation it lists, which only a JavaScript module can), `--url`
 cannot be reached or the connection was lost, or what answered is not
 Shem (a body that is not JSON, such as a gateway's error page).
+`shem doctor` reports these conditions as checks instead: it exits 1
+when a check fails, 2 for a mistake in its own command line.
 
 A signal (Ctrl-C) ends `shem` with 130, as the shell expects, except
 `shem serve`, whose normal end a signal is (0). Anything
@@ -707,6 +710,86 @@ shem: cut off; to retry it as the same call: --idempotency-key 91be3cf4-...
 
 Retry with that key, and an implementation that keys its effects by it
 (a payment recorded under its key, say) does them once.
+
+## Checking the setup: `shem doctor`
+
+When a first call will not work, `shem doctor` checks the setup the
+next command would use, found the same way (`--app`, `--url`, `-H`,
+`--target`, `$SHEM_APP`, `$SHEM_URL`, `package.json`), and prints one
+line per check: `ok`, `warn` (it works, but likely not as meant),
+`fail`, or `skip` (a check it needs failed, or it does not apply), with
+what it found, and for a warning or failure a fix on the next line.
+
+```text
+$ shem doctor --app dist/test/cli-app-broken.js
+ok    node            v26.0.0
+ok    config          no $SHEM_APP, $SHEM_URL, target, or "shem" in package.json
+ok    module.found    dist/test/cli-app-broken.js (--app)
+ok    module.loads
+ok    module.app      0 actor types, 1 function
+ok    versions        effect 4.1.2, shem 0.1.0
+fail  layer           the application did not start: the database is not there
+      fix: make its Layer build (run it alone to see the cause)
+skip  definitions     the Layer did not build
+skip  provider        the Layer did not build
+skip  url             no --url
+skip  url.auth        no --url
+skip  url.definitions no --url
+```
+
+The checks, in order:
+
+- `node`: Node 24 or later (a `.ts` module loads under its type
+  stripping).
+- `config`: `$SHEM_APP`, `$SHEM_URL` (`http://` or `https://`),
+  package.json's `"shem"` and the named target are well formed; a
+  literal credential in a target warns.
+- `module.found`: a module is named, by which rule (`--app`, a target,
+  `$SHEM_APP`, package.json), and the file is there.
+- `module.loads`: it imports; a `.ts` module whose relative imports
+  name `.js` files is told Node's specifier rule.
+- `module.app`: its default export is `Cli.app(...)`, and how many
+  actor types and functions it lists.
+- `versions`: one copy of effect (the application's is shem's), in
+  shem's peer range, and no provider package pinning another effect
+  than the one resolved (`shem-golem` pins 4.0.0).
+- `layer`: in process, the Layer builds (and closes when doctor ends).
+- `definitions`: each listed actor type is hosted and each function
+  implemented, and `Http.handler` starts over them.
+- `provider`: which provider; `ShemProvider.memory` warns that nothing
+  `create`, `submit` or `trigger` leave outlives a command; on SQLite,
+  the store file opens for writing.
+- `url`: with `--url`, it is reached and answers a `GET /` as Shem (405
+  with a JSON `error`, which every Shem router answers).
+- `url.auth`: the headers sent are accepted (401 or 403 fails, naming
+  `-H` and `Cli.app`'s `headers`).
+- `url.definitions`: with a module too, the deployment serves each
+  definition it lists.
+
+It changes nothing. In process it builds the Layer, which opens its
+store or connects to its database, and closes it. With `--url`,
+`layer`, `definitions` and `provider` are skipped (a deployment runs
+its own Layer), and `url.definitions` sends, for each actor type, a
+create whose body is not JSON, and for each function a call with one:
+400 means served, 404 not, and every Shem router refuses such a body
+before it creates or calls anything.
+
+```sh
+shem doctor --url "$PREVIEW_URL" -H "Authorization: Bearer $TOKEN"
+shem doctor --json   # {"ok": false, "checks": [{"id", "status", ...}]}
+```
+
+stdout is the report, also when a check fails; `--json` prints it as
+one document, `ok` false exactly when a check failed. The exit code is
+0 when no check failed (warnings allowed) and 1 when one did; a mistake
+in doctor's own command line (an unknown flag, a `--url` without its
+scheme, a bad `-H`) is one `shem:` line on stderr and exit 2. A module
+that cannot be reached or a deployment that does not answer is a
+failed check, not exit 3 or 4.
+
+A Cloudflare or Golem module usually cannot load in Node (it is a
+Worker or a Golem component), so check those deployments with `--url`
+and, for `url.definitions`, a module that lists their definitions.
 
 ## Shell completion
 

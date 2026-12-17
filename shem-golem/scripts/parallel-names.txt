@@ -84,6 +84,8 @@
 1	deploy-signal-mover-made
 1	deploy-signal-when-current
 1	deploy-signal-while-loading
+1	doctor-url
+1	doctor-url-lacking
 1	fn-cut-once-interrupt
 1	fn-input-cut-once-interrupt
 1	forged-later

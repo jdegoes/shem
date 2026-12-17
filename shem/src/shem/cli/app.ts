@@ -93,13 +93,19 @@ export const Application = Context.Reference<Option.Option<App>>("shem/cli/Appli
 // ---------------------------------------------------------------- the module
 
 /** The module's absolute path: `--app` (or a target's `app`, given in its place), else `$SHEM_APP`, else the nearest
- *  `package.json`'s `"shem": {"app": ...}`, resolved against that file's folder (a `"shem"` without `"app"`, say
- *  one with only `"targets"`, names no module). */
+ *  `package.json`'s `"shem": {"app": ...}` (`packageModule`). */
 export const modulePath = (given: Option.Option<string>) => Effect.gen(function* () {
   const path = yield* Path.Path
   const env = yield* Config.option(Config.String("SHEM_APP")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
   const flag = Option.isSome(given) ? given : env
   if (Option.isSome(flag)) return Option.some({ path: path.resolve(flag.value), shown: flag.value })
+  return yield* packageModule
+})
+/** The module the nearest `package.json` (walking up from the working folder) names in `"shem": {"app": ...}`,
+ *  resolved against that file's folder: none if that file has no `"shem"`, or a `"shem"` without `"app"` (say one
+ *  with only `"targets"`). A file that is not JSON, or an `"app"` that is no path, is a mistake. */
+export const packageModule = Effect.gen(function* () {
+  const path = yield* Path.Path
   const fs = yield* FileSystem.FileSystem
   let dir = path.resolve(".")
   for (;;) {

@@ -29,6 +29,8 @@ export interface SystemStore {
   /** Write an entry. The system runs the Effect at once; one that completes synchronously is used as it returns. */
   readonly save: (id: string, snapshot: string) => Effect.Effect<void, unknown>
   readonly load: (id: string) => string | undefined
+  /** The file it keeps its entries in, for a store that has one (`sqliteStore`'s, as given): `shem doctor` names it. */
+  readonly file?: string
   /** The ids stored (for recovery). Optional: without it the system names each actor it stores in entries of its own
    *  (`~actor/0`, `~actor/1`, ...), so recovery finds them all the same. */
   readonly ids?: () => ReadonlyArray<string>
