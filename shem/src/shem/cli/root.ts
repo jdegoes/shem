@@ -34,7 +34,7 @@
  * fails when the skill does not mention it. Golem bundles shem: nothing outside
  * `Cli.ts` and `cli/` may import these modules.
  */
-import { Cause, Effect, Exit, Layer, Option, Stdio } from "effect"
+import { Cause, Console, Effect, Exit, Layer, Logger, Option, Stdio } from "effect"
 import { Command } from "effect/cli"
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner"
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem"
@@ -53,7 +53,7 @@ import { deploy } from "./deploy.js"
 import { describe } from "./describe.js"
 import { doctor } from "./doctor.js"
 import { dev } from "./dev.js"
-import { asksJson, Done, JsonMessages, prettyCause, say } from "./errors.js"
+import { asksJson, Done, JsonMessages, prettyCause, say, stderrLogger } from "./errors.js"
 import { config, helpArgs } from "./help.js"
 import { init } from "./init.js"
 import { list } from "./list.js"
@@ -123,6 +123,8 @@ export const run = (args: ReadonlyArray<string>, options?: { readonly app?: App;
     // signal, stays one)
     Effect.catchCause((cause) => Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) as never
       : Effect.as(say("unexpected", `failed unexpectedly: ${prettyCause(cause)}`), 1)),
+    // (every log, a provider's defect too, to stderr as Shem's own lines: stdout is only ever an answer)
+    (self) => Console.consoleWith((console) => Effect.provideService(self, Logger.CurrentLoggers, new Set([stderrLogger(asksJson(args) || options?.json === true, console)]))),
     Effect.provide(config),
     Effect.provideService(Tree, shem),
     Effect.provideService(Nested, { args, run }),

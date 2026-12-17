@@ -312,7 +312,9 @@ the flags.
 stdout is the answer's JSON, indented when stdout is a terminal and
 compact in a pipe. A void result prints `null`, as the wire carries it.
 stderr holds an error, an interruption or a defect, each as one line of
-JSON, and `shem`'s own messages, which start with `shem:`. So
+JSON, and `shem`'s own messages, which start with `shem:`; what the
+application and its provider log (a handler's defect, an `Effect.log`)
+is one of them, a line each, `shem: <level>: <message>`. So
 `2>/dev/null` leaves only results, and `| jq` reads them.
 
 A streaming method or function prints one compact JSON line per element,

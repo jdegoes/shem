@@ -1549,8 +1549,11 @@ shem skill --path                              # the skill for coding agents' fo
   compact in a pipe; a void result prints `null`. A stream prints one
   compact line per element, `{"element": ...}`, then `{"result": ...}`.
   An error, interruption or defect (a stream's last line too) goes to
-  stderr as one line of JSON, with `shem`'s own messages (`shem: ...`).
-  A reader that stops early (`| head`) is not an error.
+  stderr as one line of JSON, with `shem`'s own messages (`shem: ...`),
+  among them what the application and its provider log (a handler's
+  defect, an `Effect.log`: `shem: <level>: <message>`, one line each,
+  `kind` `note` with `--json`), never on stdout. A reader that stops
+  early (`| head`) is not an error.
 - **Errors.** Every Shem router names what is wrong (`no actor "x"`,
   `counter has no method "x"`, `no function "x"`) and sends `issues`
   (Standard Schema's `{ message, path }`) beside `error` for an argument

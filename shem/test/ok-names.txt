@@ -802,6 +802,9 @@
 1	SKILL3 every command line of the skill's sh blocks runs in a shell against test/cli-app.ts (check's against its provider-less twin; shem serve in the background, on a free port), each with the exit code the skill states
 1	SKILL4 shem skill prints the packaged SKILL.md byte for byte, --path an existing folder holding it, both exit 0 with no module found; an unknown flag exits 2
 1	SKILL5 cp -r "$(shem skill --path)" .claude/skills/ installs it where Claude Code reads a project's skills
+1	DL1 a defecting handler called by shem call
+1	DL2 with --json the defect log is a Message (kind note) on stderr, every stderr line JSON its entry describes; stdout empty
+1	DL3 a handler's own Effect.log goes to stderr, stdout holding only the result
 2	SQLite, restarted, answers each failing callee as the table says
 2	SQLite, with restarts, gives the model's outcomes and final state
 2	Schema.is(s)(undefined) iff undefined extends the type of s

@@ -17,7 +17,7 @@ import type { ClashesAny } from "./tools.js"
  * offers at runtime, discovered and called dynamically (`ShemProvider.registry`,
  * registry.ts).
  */
-import { Cause, Context, Data, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Schema, Stream } from "effect"
+import { Cause, Context, Data, Duration, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, Queue, References, Schema, Stream } from "effect"
 import { DEFAULT_LEASE } from "./bounds.js"
 import type { Channel } from "effect"
 import * as Ch from "effect/Channel"
@@ -391,9 +391,16 @@ import { fromJson, toJson } from "./json.js"
 const awaiting = <A>(go: (ok: (a: A) => void, fail: (e: unknown) => void) => void): Effect.Effect<A> => Effect.callback<A>((resume) => {
   try { go((a) => resume(Effect.succeed(a)), (e) => resume(Effect.die(e))) } catch (e) { resume(Effect.die(e)) }
 })
-const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(undefined)): Provider => {
+/** The logging of the context a provider is built in (its loggers, where they write, the least level logged): what the
+ *  provider runs on its own logs as the code that built it does (under `shem`, to stderr), not with Effect's defaults. */
+const logging = Effect.map(Effect.all([Effect.service(Logger.CurrentLoggers), Effect.service(Logger.LogToStderr), Effect.service(References.MinimumLogLevel)]),
+  ([loggers, toStderr, least]) => <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
+    Effect.provideService(Logger.CurrentLoggers, loggers), Effect.provideService(Logger.LogToStderr, toStderr), Effect.provideService(References.MinimumLogLevel, least)))
+type Logging = Effect.Success<typeof logging>
+const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(undefined), logged?: Logging): Provider => {
   const core = coreFunctions()
   const sys = new LocalSystem(store)
+  if (logged !== undefined) sys.fork = (effect) => Effect.runFork(logged(effect))
   sys.refusedTurnWait = refusedTurnWait
   const pubsub = Effect.runSync(PubSub.unbounded<ProviderEvent>())
   sys.observer = (e) => { PubSub.publishUnsafe(pubsub, e) }
@@ -421,9 +428,9 @@ const makeProvider = (store?: StoreService, refusedTurnWait = refusedTurnWaitOf(
     const fromEffect = triggeredWith.delete(wire.handle)
     const input = callInput()
     // (a call triggered from Effect code that fails is logged, as a triggered call run in its caller's process was)
-    const told = fromEffect ? (w: Wire) => { if (w.t === "end" && w.exit?._tag === "Failure") Effect.runFork(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)); return answer(w) } : answer
+    const told = fromEffect ? (w: Wire) => { if (w.t === "end" && w.exit?._tag === "Failure") sys.fork(Effect.logWarning(`a triggered call of ${wire.name} failed`, w.exit.error)); return answer(w) } : answer
     // (an answer the system says to wait on, an element whose actor's turn waits for room: the run waits, `bounds.ts`)
-    const fiber = Effect.runFork(executeCall(f, wire, (w) => Effect.suspend(() => { const applied = told(w); return applied === undefined ? Effect.void : Effect.promise(() => applied) }), (m) => { sys.defect(m) }, input))
+    const fiber = sys.fork(executeCall(f, wire, (w) => Effect.suspend(() => { const applied = told(w); return applied === undefined ? Effect.void : Effect.promise(() => applied) }), (m) => { sys.defect(m) }, input))
     return { send: (v) => input.offer(v), interrupt: () => { Effect.runFork(Fiber.interrupt(fiber)) } }
   }
   const portFor = (d: ActorDefinitionBase<any, any, any>, method: string, handle: string): unknown => {
@@ -509,14 +516,14 @@ export const SYSTEM: unique symbol = Symbol.for("shem/internal/system") as never
 /** The in-memory provider: one process, actor hosts over a queue. */
 export const memory: Layer.Layer<ShemProvider> = Layer.effect(ShemProvider,
   // when the provider goes, so do its timers
-  Effect.acquireRelease(Effect.map(Effect.service(RefusedTurnWait), (wait) => makeProvider(undefined, refusedTurnWaitOf(wait))), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())))
+  Effect.acquireRelease(Effect.map(Effect.all([Effect.service(RefusedTurnWait), logging]), ([wait, logged]) => makeProvider(undefined, refusedTurnWaitOf(wait), logged)), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())))
 /** The in-memory runtime with actor state in a `Store` (memory or SQLite):
  *  actors survive a restart of the provider, and their pending work resumes. */
-export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(RefusedTurnWait)]), ([store, wait]) =>
+export const persistent: Layer.Layer<ShemProvider, never, Store> = Layer.effect(ShemProvider, Effect.flatMap(Effect.all([Effect.service(Store), Effect.service(RefusedTurnWait), logging]), ([store, wait, logged]) =>
   // when the provider goes (a restart), its timers stop here; the store keeps them for the next one
   // (once what it writes as it starts is made: refused, at once or later, the Layer fails, the provider stopped)
   Effect.acquireRelease(Effect.suspend(() => {
-    const p = makeProvider(store, refusedTurnWaitOf(wait))
+    const p = makeProvider(store, refusedTurnWaitOf(wait), logged)
     const stop = Effect.sync(() => (p as { readonly stop?: () => void }).stop?.())
     return Effect.as(Effect.onError((p as unknown as { readonly [SYSTEM]: LocalSystem })[SYSTEM].opened, () => stop), p)
   }), (p) => Effect.sync(() => (p as { readonly stop?: () => void }).stop?.()))))

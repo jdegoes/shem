@@ -115,7 +115,8 @@ holds its URL and headers.
 - stderr carries the call's other end, one JSON line (`{"error":...}`,
   with `issues` when a value does not decode; `{"defect":...}`;
   `{"interrupted":true}`), and Shem's own lines, `shem: ...` (a mistake,
-  a hint such as did-you-mean, a note).
+  a hint such as did-you-mean, a note, a log line such as
+  `shem: error: ...` for a handler that crashed).
 - Exit codes: **0** done; **1** the call failed (its error, a defect, an
   interruption); **2** a usage mistake: fix the command line, key or
   argument (stderr says what); **3** no application answered: check the

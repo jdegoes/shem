@@ -1,5 +1,5 @@
 /** How a command ends other than done, and how an error is said in one line. */
-import { Cause, Console, Context, Data, Effect } from "effect"
+import { Cause, Console, Context, Data, Effect, Logger } from "effect"
 
 /** A command that ended with a code other than 0, its output written. */
 export class Done extends Data.TaggedError("ShemCliDone")<{ readonly code: number; readonly cutOff?: boolean }> {}
@@ -60,3 +60,15 @@ export const prettyCause = (cause: Cause.Cause<unknown>): string => {
   const failure = cause.reasons.find((r) => r._tag === "Fail" || r._tag === "Die") as { readonly error?: unknown; readonly defect?: unknown } | undefined
   return firstLine(failure === undefined ? "interrupted" : "error" in failure ? failure.error : failure.defect)
 }
+/**
+ * What `shem` logs with in place of Effect's default logger, which writes to stdout: each log record (a provider's
+ * defect or warning, the application's own `Effect.log`) one of Shem's own stderr lines, `note`, on the `console`
+ * given (the command's): `shem: <level>: <message>`, its cause's first line after it, or with `--json` a `Message`.
+ * stdout carries only results.
+ */
+export const stderrLogger = (json: boolean, console: Console.Console): Logger.Logger<unknown, void> =>
+  Logger.make(({ logLevel, message, cause }) => {
+    const parts = (Array.isArray(message) ? message : [message]).map(firstLine)
+    if (cause.reasons.length > 0) parts.push(prettyCause(cause))
+    console.error(lineOf(json, "note", `${logLevel.toLowerCase()}: ${parts.join(" ")}`))
+  })

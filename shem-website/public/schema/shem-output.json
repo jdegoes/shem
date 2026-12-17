@@ -439,7 +439,7 @@
         "kind"
       ],
       "additionalProperties": true,
-      "description": "one of Shem's own stderr lines with --json (without it: shem: <the same text>). kind: mistake (a usage mistake, exit 2); hint (what the application has, a did-you-mean); note (a note or warning); step (progress: serving, building, reloaded); cut-off (a call cut off: retry it with the idempotency key the text gives); unreachable (no answer from a deployment, exit 3); not-started (the application or a provider did not start, exit 3); not-shem (what answered is not Shem, exit 3); unsupported (not supported here, exit 5); failed (the command's own work failed: exit 1, 4 not signed in); unexpected (a defect of shem's, exit 1). The key shem never appears in a wire body's end"
+      "description": "one of Shem's own stderr lines with --json (without it: shem: <the same text>). kind: mistake (a usage mistake, exit 2); hint (what the application has, a did-you-mean); note (a note or warning, or what the application or its provider logs: <level>: <message>); step (progress: serving, building, reloaded); cut-off (a call cut off: retry it with the idempotency key the text gives); unreachable (no answer from a deployment, exit 3); not-started (the application or a provider did not start, exit 3); not-shem (what answered is not Shem, exit 3); unsupported (not supported here, exit 5); failed (the command's own work failed: exit 1, 4 not signed in); unexpected (a defect of shem's, exit 1). The key shem never appears in a wire body's end"
     },
     "OpenApi": {
       "type": "object",

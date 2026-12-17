@@ -128,8 +128,11 @@ export class LocalSystem {
   private readonly listeners = new Map<string, Events>()
   private readonly functionPorts = new Map<string, { readonly send: (v: unknown) => void; readonly interrupt: () => void }>()
   readonly defects: Array<string> = []
+  /** How the system runs what it starts on its own (its logs, function calls): `Effect.runFork`, with the logging of
+   *  the context its provider was built in once the provider sets it (under `shem`, stderr's, never stdout's). */
+  fork: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E> = (effect) => Effect.runFork(effect)
   /** A defect: kept (for tests and tools) and logged, as every provider logs them. */
-  defect(message: string): void { this.defects.push(message); Effect.runFork(Effect.logError(message)) }
+  defect(message: string): void { this.defects.push(message); this.fork(Effect.logError(message)) }
   private draining = false
   /** By call from Effect code that streams (its handle; not a receipt's): the elements its caller holds unread (their
    *  sizes, oldest first, and characters in all), which bound the turns of the actor serving it (`bounds.ts`). Gone
@@ -982,7 +985,7 @@ export class LocalSystem {
           // usually a sibling Layer hosting it in a moment (a restart resuming one type before
           // another); worth a warning only if it is still not hosted a second later
           if (p.length === 0) {
-            const t = setTimeout(() => { if (!this.impls.has(id.actor)) Effect.runFork(Effect.logWarning(`actor type ${id.actor} is not hosted (ShemProvider.host): wires for it are held until it is`)) }, 1000)
+            const t = setTimeout(() => { if (!this.impls.has(id.actor)) this.fork(Effect.logWarning(`actor type ${id.actor} is not hosted (ShemProvider.host): wires for it are held until it is`)) }, 1000)
             ;(t as { unref?: () => void }).unref?.()
           }
           p.push([to, wire, kept]); this.parked.set(id.actor, p); return then(true)
@@ -1078,7 +1081,7 @@ export class LocalSystem {
           // Layer building its implementation has; ticket 1)
           if (kept !== undefined && this.canCall?.(wire) === false) {
             if (!this.parkedCalls.some((p) => p[1].name === wire.name)) {
-              const t = setTimeout(() => { if (!this.stopped && this.parkedCalls.some((p) => p[1].name === wire.name)) Effect.runFork(Effect.logWarning(`function ${wire.name} has no implementation here (Fn.implement, ShemProvider.register): its triggered calls are held until it has`)) }, 1000)
+              const t = setTimeout(() => { if (!this.stopped && this.parkedCalls.some((p) => p[1].name === wire.name)) this.fork(Effect.logWarning(`function ${wire.name} has no implementation here (Fn.implement, ShemProvider.register): its triggered calls are held until it has`)) }, 1000)
               ;(t as { unref?: () => void }).unref?.()
             }
             this.parkedCalls.push([to, wire, kept])
