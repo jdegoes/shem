@@ -96,11 +96,13 @@ const devIn = async (spawn: Spawn, cwd: string, args: ReadonlyArray<string>, env
   const ended = new Promise<number>((done) => child.on("close", (code, signal) => done(code ?? (signal === null ? -1 : 128))))
   let exited = false
   void ended.then(() => { exited = true })
-  for (const until = Date.now() + 60_000; !existsSync(ports); await sleep(25))
+  // (the URL from this dev's start object, then its ports file, written last: a file already there can be a previous
+  // dev's, left by a SIGKILL (DEV8), naming a port no one listens on)
+  for (const until = Date.now() + 60_000; !out.includes("\n"); await sleep(25))
     if (exited || Date.now() > until) throw new Error(`dev did not start: ${err}`)
-  await waitFor("the start object", () => out.includes("\n"))
-  const info = JSON.parse(readFileSync(ports, "utf8")) as { url: string }
-  return { child, url: info.url, out: () => lines(out), err: () => err, ended }
+  const url = (JSON.parse(lines(out)[0]!) as { url: string }).url
+  await waitFor("the ports file", () => { try { return (JSON.parse(readFileSync(ports, "utf8")) as { url: string }).url === url } catch { return false } })
+  return { child, url, out: () => lines(out), err: () => err, ended }
 }
 /** The JSON lines dev printed after its start object, from the `from`th on. */
 const reloads = (d: Dev) => d.out().slice(1).map((l) => JSON.parse(l) as { reloaded: boolean; stage?: string; error?: string; ms?: number })
@@ -305,8 +307,30 @@ const main = async (spawn: Spawn) => {
   const fp = await devIn(spawn, f.pkg, ["--provider", "sqlite:other.db"])
   assert.match(fp.err(), /on sqlite other\.db \(Ctrl-C stops\)\n$/, "--provider sqlite:<file>, relative to the working folder")
   await called(fp.url, ["counter", '{"start":1}', "next"], ["2"], "--provider sqlite:<file>")
+  await called(fp.url, ["counter", '{"start":1}', "next"], ["3"], "--provider sqlite:<file>, again")
+  // (a store in the package folder is the application's to write: its writes reload nothing (they did, and a reload
+  // stopping the version cut a call in flight))
+  await sleep(1500)
+  assert.deepEqual(reloads(fp), [], "the store's writes, in the watched folder, reload nothing")
   assert.equal(await stopped(fp), 0)
-  ok("DEV12 a module without its provider: dev serves it on .shem/store.db by default, its state kept across a reload; --memory starts each reload empty, saying so; --provider passed to each version")
+  ok("DEV12 a module without its provider: dev serves it on .shem/store.db by default, its state kept across a reload; --memory starts each reload empty, saying so; --provider passed to each version; a store in the watched folder reloads nothing")
+
+  // ---------------------------------------------------------------- DEV13 a request that read the old version as a swap stops it
+  // (SHEM_TEST_FORWARD_AFTER_EXIT: the front, having read which version answers, waits for it to exit before it
+  // forwards, so the reload always stops it first: the window a request could fall into under load, made certain. The
+  // old version refuses the connection; the request was never taken, so it waits for the new version, as the spec
+  // says of requests that arrive during a swap, rather than being cut)
+  const w = packageOf("window", { app: "./app.js" })
+  writeFileSync(join(w.pkg, "app.js"), moduleOf(w.db, { add: 1 }))
+  const wd = await devIn(spawn, w.pkg, [], { SHEM_TEST_FORWARD_AFTER_EXIT: "1" })
+  const pending = fetch(`${wd.url}/counter/arg%3A%7B%22start%22%3A0%7D/next`, { method: "POST", body: "null", headers: { "content-type": "application/json" } })
+    .then(async (r) => ({ status: r.status, body: await r.text() }), (e: unknown) => ({ status: 0, body: String((e as { cause?: unknown }).cause ?? e) }))
+  await sleep(300)
+  writeFileSync(join(w.pkg, "app.js"), moduleOf(w.db, { add: 7 }))
+  assert.equal((await nextReload(wd, 0)).reloaded, true)
+  assert.deepEqual(await pending, { status: 200, body: "7" }, "the request, refused by the version the reload stopped, answered by the new code")
+  assert.equal(await stopped(wd), 0)
+  ok("DEV13 a request that read which version answers just as a reload stopped that version: refused by it, the request waits for the new version and is answered by the new code, not cut")
 
   // ---------------------------------------------------------------- DEV10 mistakes (exit 2), a first start that fails (exit 3)
   const usage = (got: Captured, err: RegExp, what: string) => { assert.equal(got.code, 2, `${what}: ${got.err.join("\n")}`); assert.deepEqual(got.out, []); assert.match(got.err.join("\n"), err, what) }

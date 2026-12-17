@@ -100,8 +100,17 @@ export const crash = async (v: Pick<Version, "child" | "exited"> & { stopped?: b
   await v.exited
 }
 
-/** What answers a request now: a version's URL, or none (why, for the 503). Pending while a version starts. */
-type Answering = { readonly _tag: "Serving"; readonly url: string } | { readonly _tag: "None"; readonly why: string }
+/** What answers a request now: a version, or none (why, for the 503). Pending while a version starts. */
+type Answering = { readonly _tag: "Serving"; readonly version: Version } | { readonly _tag: "None"; readonly why: string }
+
+/** A forward the version refused (no connection: nothing of the request reached it). */
+const refused = (e: unknown): boolean => {
+  const cause = (e as { cause?: { code?: unknown } } | null)?.cause
+  return cause?.code === "ECONNREFUSED"
+}
+/** Tests only: a front that, between reading which version answers and forwarding to it, waits for that version to
+ *  exit, so a swap always stops it first: the window a request can fall into, made certain (test/cli-dev.ts DEV13). */
+const forwardAfterExit = process.env.SHEM_TEST_FORWARD_AFTER_EXIT === "1"
 
 /** The restart route's path. */
 export const RESTART_PATH = "/.shem/restart"
@@ -136,7 +145,7 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
   const none = (why: string) => { current = undefined; settle({ _tag: "None", why }) }
   const serving = (v: Version) => {
     current = v
-    settle({ _tag: "Serving", url: v.url })
+    settle({ _tag: "Serving", version: v })
     // (a version that exits on its own: said, and none serves until what brings one back)
     void v.exited.then((code) => {
       if (v.stopped || v !== current || closing) return
@@ -188,7 +197,7 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
       const began = Date.now()
       let name: string
       try { name = `${body.actor}/${canonicalKey(body.key as string)}` } catch { return answer(400, { error: `the key ${JSON.stringify(body.key)} is not a key (arg:<json>, create:...)` }) }
-      const evicted = await fetch(`${now.url}${EVICT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).then((r) => r.status, () => 0)
+      const evicted = await fetch(`${now.version.url}${EVICT_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).then((r) => r.status, () => 0)
       if (evicted !== 204) return answer(503, { error: `the application did not evict ${name} (${evicted === 0 ? "not reached" : `answered ${evicted}`})` })
       const ms = Date.now() - began
       process.stderr.write(`shem: evicted ${name} in ${seconds(ms)}\n`)
@@ -209,14 +218,31 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
     if (request.method === "POST" && at.pathname === RESTART_PATH) return restartRoute(request)
     // (the version's eviction path is its front's alone: from outside, no route)
     if (at.pathname === EVICT_PATH) return new Response(JSON.stringify({ error: `no route ${at.pathname}` }), { status: 404, headers: { "content-type": "application/json" } })
-    const now = await answering
-    if (now._tag === "None") return new Response(`${now.why}\n`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } })
     const headers = new Headers(request.headers)
     for (const h of ["host", "connection", "keep-alive", "transfer-encoding"]) headers.delete(h)
-    try {
-      return await fetch(`${now.url}${at.pathname}${at.search}`, { method: request.method, headers, body: request.body, duplex: "half", signal: request.signal, redirect: "manual" } as RequestInit)
-    } catch (e) {
-      throw new Cut(firstLine(e))
+    let body = request.body
+    for (let attempt = 0; ; attempt++) {
+      const now = await answering
+      if (now._tag === "None") return new Response(`${now.why}\n`, { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } })
+      const v = now.version
+      if (forwardAfterExit && attempt === 0) await v.exited
+      // (the body teed until the version answers, so a request it refused can go to the next one whole)
+      const [sent, spare] = body === null ? [null, null] : body.tee()
+      try {
+        const response = await fetch(`${v.url}${at.pathname}${at.search}`, { method: request.method, headers, body: sent, duplex: "half", signal: request.signal, redirect: "manual" } as RequestInit)
+        void spare?.cancel().catch(() => undefined)
+        return response
+      } catch (e) {
+        // (refused: the request never reached that version. Stopped by a swap (a reload, a restart) after this request
+        // read which version answers, or exited on its own: the request waits for the next, as one arriving during the
+        // swap does, rather than being cut as one the version had taken)
+        if (refused(e) && !request.signal.aborted) {
+          if (!v.stopped && v === current) await Promise.race([v.exited, new Promise((go) => setTimeout(go, 1000))])
+          if (v.stopped || v !== current || gone(v)) { body = spare; continue }
+        }
+        void spare?.cancel().catch(() => undefined)
+        throw new Cut(firstLine(e))
+      }
     }
   }
 

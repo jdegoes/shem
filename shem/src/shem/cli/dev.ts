@@ -21,7 +21,7 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { Application, modulePath } from "./module.js"
-import { FRONT, frontValue, shownPath } from "./provider.js"
+import { FRONT, frontValue, lockOf, shownPath } from "./provider.js"
 import { Done, firstLine, mistake } from "./errors.js"
 import { root } from "./shared.js"
 import {
@@ -121,9 +121,18 @@ export const dev = Command.make("dev", {
   // (with a build, the built module's folder is the build's to write: left out, unless it is a watched folder itself,
   // when only the module is)
   const leftOut = Option.isNone(command) ? [] : roots.includes(dirname(module)) ? [module] : [dirname(module)]
+  // (the store each version serves on, SQLite's files beside it and the file the version holds it by: written by the
+  // application, not changed by the developer (a store in the package folder, --provider sqlite:<file>, reloaded at
+  // each write and each start, cutting the calls in flight))
+  let storeFiles: ReadonlyArray<string> = []
+  const storeOf = (v: { readonly info: Record<string, unknown> }) => {
+    const s = v.info.store
+    storeFiles = typeof s === "string" ? [...["", "-wal", "-shm", "-journal"].map((x) => `${s}${x}`), lockOf(s)] : []
+  }
   const relevant = (file: string) => {
     if (basename(file) === "node_modules" || basename(file) === ".git" || basename(file) === ".shem") return false
     if (Option.isSome(ports) && file === ports.value) return false
+    if (storeFiles.includes(file)) return false
     return !leftOut.some((x) => file === x || file.startsWith(`${x}${sep}`))
   }
   /** What is watched, each file's size and modification time: a change is a difference between two of these (so a
@@ -169,6 +178,9 @@ export const dev = Command.make("dev", {
     let last = snapshot()
     const first = yield* Effect.catch(start(), () => Effect.fail(new Done({ code: 3 })))
     f.serving(first)
+    storeOf(first)
+    // (what was seen before the store was known, less it)
+    last = new Map([...last].filter(([file]) => relevant(file)))
     const provider = first.info.provider as string
     const memoryProvider = provider === "memory"
 
@@ -217,6 +229,7 @@ export const dev = Command.make("dev", {
         return yield* report("start", next.failure)
       }
       f.serving(next.success)
+      storeOf(next.success)
       const ms = Date.now() - began
       yield* Console.error(`shem: reloaded in ${seconds(ms)}${Option.isSome(command) ? ` (build ${seconds(buildMs)})` : ""}`)
       if (next.success.info.provider === "memory") yield* Console.error("shem: note: this application is on ShemProvider.memory: the reload started it empty")

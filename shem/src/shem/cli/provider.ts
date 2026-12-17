@@ -83,7 +83,7 @@ export const shownPath = (file: string): string => {
 // ---------------------------------------------------------------- one process per store (ticket 56)
 
 /** The file beside a store that says `serve` holds it: `{"pid", "url"}` (`url` null while it starts). */
-const lockOf = (store: string) => `${store}.serve.json`
+export const lockOf = (store: string) => `${store}.serve.json`
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (e) { return (e as { code?: string }).code === "EPERM" } }
 /** Who serves a store, if a live `serve` does (a holder that is gone is none). */
 export const servedBy = (store: string): { readonly pid: number; readonly url: string | null } | undefined => {

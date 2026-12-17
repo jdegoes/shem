@@ -1771,8 +1771,9 @@ shem deploy cloudflare --yes                   # a Worker; prints its URL
   change, over the same store: each reload is a deploy (the Deploys
   guide), so actors keep their state and pending work resumes. It
   takes `serve`'s flags, plus `--watch <path>` (repeatable; default
-  the module's package folder, less `node_modules`, `.git`, `.shem`
-  and, with a build, the built module's folder) and `--build <cmd>`
+  the module's package folder, less `node_modules`, `.git`, `.shem`,
+  the store it serves on, wherever it is, and, with a build, the
+  built module's folder) and `--build <cmd>`
   (default `"shem": {"build": ...}` in package.json, else none; run
   in the package folder before the first start and after each quiet
   moment, its output on stderr; a change during a build gives one more

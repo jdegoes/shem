@@ -268,3 +268,31 @@ EXAMPLES
   waited on 57, so the ticket can close.
 - 2026-12-17: closed by the coordinator: every criterion met (1 to 7
   and 9 to 12 by 71e22ec6, 8 by ticket 57's commit).
+- 2026-12-17: a flaky `test/cli-dev.ts` failure (a refused connection,
+  once, under load). The refusal itself is a test race, reproduced
+  (`shem: cannot reach http://127.0.0.1:<port>: connect ECONNREFUSED`,
+  DEV12's first call): every dev of the file shares one ports file;
+  DEV8 kills its dev with SIGKILL, which leaves the file behind, and
+  `devIn` read the file as soon as the next dev printed its start
+  object, before that dev wrote the file (last), so it could take the
+  dead dev's URL. `devIn` now takes the URL from the start object and
+  waits for the ports file to name it. Looking for it found two product
+  bugs in the swap, both fixed.
+  (1) dev watched its own store: with `--provider sqlite:other.db` (DEV12)
+  the store, SQLite's files beside it and the `.serve.json` a version
+  holds it by sit in the package folder, so each start and each write
+  reloaded the application (3 calls gave 4 reloads), so a reload could
+  stop the version while the test's next call was in flight.
+  The store each version reports is now left out of what is watched
+  (`dev.ts`). (2) The front (`versions.ts`, shared with `serve`) read
+  which version answers, then forwarded; a swap stopping that version in
+  between made the forward refused (ECONNREFUSED) and the request was
+  cut, though it never reached the old version, against the spec's
+  "requests arriving during the swap wait". A forward refused by a
+  version the front stopped (or that exited) now waits for the next one,
+  its body teed until a version answers. New check DEV13 makes the
+  window certain (`SHEM_TEST_FORWARD_AFTER_EXIT=1`, a test-only hook:
+  the front waits for the version to exit before forwarding): cut before
+  the fix, answered by the new code after; DEV12 checks that the store's
+  writes reload nothing. Evidence: 30 runs of `test/cli-dev.ts` in a row
+  under the machine's normal load, none failed.

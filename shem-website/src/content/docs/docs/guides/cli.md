@@ -905,8 +905,9 @@ package.json above the module, without `node_modules`, `.git` and
 `.shem`. With a build, the built module's folder is left out (the build
 writes there); with none, the module's folder is watched, so a `tsc
 --watch` running elsewhere, or a `.ts` module loaded directly, reloads
-on its own. Keep a SQLite store out of what is watched (under `.shem/`,
-or elsewhere), or its writes would reload it.
+on its own. The store the application serves on is left out too,
+wherever it is (its SQLite file and the files beside it): its writes
+reload nothing.
 
 **Building.** `--build <cmd>`, else `"shem": {"build": "..."}` in
 package.json, else none. The build runs in the package.json's folder
@@ -920,7 +921,8 @@ session (the `--ports-file` is written once). After a build that
 succeeds (or a change, with none), the module is checked in a fresh
 process: it loads, and default-exports `Cli.app`. Only then is the
 running version stopped and the new one started; requests arriving
-meanwhile wait for it. A call in flight is cut off: its client exits 3
+meanwhile wait for it, as does one forwarded to the old version just as
+it stopped, which it refused. A call in flight is cut off: its client exits 3
 and prints its idempotency key, as for any lost connection, and its work
 resumes under the new code, where a receipt `submit` printed attaches
 to its end.
