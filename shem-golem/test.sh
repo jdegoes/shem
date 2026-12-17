@@ -272,6 +272,10 @@ echo "$rc"
 # shem doctor --url (ticket 63): the router answers a GET as Shem, and serves each listed definition, nothing run
 du=$(checked doctor-url 2 node scripts/doctor-url.mjs "$run" 2>&1) || fail=1
 echo "$du"
+# shem mcp --url (ticket 62): an MCP client on the router, no module: the write tools offered, a call of the
+# counter's add answers {status, result, idempotencyKey} and runs once, stdout carries JSON-RPC only
+mu=$(checked mcp-url 2 node scripts/mcp-url.mjs "$run" 2>&1) || fail=1
+echo "$mu"
 # an agent made by the creator, asked by its component's sender: under load, its bound and its mutant, what a call costs
 # the senders, and no creator deleted (last of the shared part: the senders' oplogs then hold its creations so far)
 checked creator-checks 3 node scripts/creator-checks.mjs "$run" || fail=1

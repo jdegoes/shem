@@ -317,3 +317,15 @@ against Claude Code's documentation when writing the guide.
   transport; arguments after `--` reach the server unchanged) and the
   `.mcp.json` shape (`mcpServers`, `command`, `args`; `type` is needed
   only for a `url` entry) are as documented.
+- 2026-12-17: criterion 17's Golem half written, not yet run (Golem
+  servers are scheduled by the coordinator): `shem-golem`'s
+  `scripts/mcp-url.mjs`, run by `test.sh` after `doctor-url` in the
+  shared checks (S7), ok name `mcp-url`. `shem mcp --url <router>
+  --allow-writes` with no module (as on Miniflare): `initialize`,
+  `tools/list` (the five write tools), then `call` of the counter's `add`
+  (`by: 2`) answering `{status: 200, result, idempotencyKey}`, the
+  counter's `next` over HTTP before and after showing it ran once;
+  stdout JSON-RPC only, exit 0 on stdin's close, the child killed on
+  every exit path. Checked without Golem against `shem serve` of
+  `test/cli-app.ts` (the same counter) on memory behind a proxy serving
+  it under `/shem`: passing.
