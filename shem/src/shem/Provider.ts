@@ -66,7 +66,7 @@ export type { ActorPage, GateRefusal, InspectionPath, InspectionVerifier, Listed
 // an actor's history (ticket 69): the route's page, the document, and Golem's oplog mapped to it (its host API's entries)
 export { HISTORY_DEFAULT, HISTORY_MAX, historyPageFrom, historyQueryOf } from "./internal/inspection.js"
 export type { History, HistoryPage, HistoryTurn, HistoryWire } from "./internal/inspection.js"
-export { historyOfOplog, oplogDocumentOfHost, oplogDocumentOfRest } from "./internal/history.js"
+export { historyOfOplog, oplogDocumentOfHost, oplogDocumentOfRest, queuedOfOplog } from "./internal/history.js"
 export type { OplogDocument } from "./internal/history.js"
 // the calls a provider keeps, as `shem calls` lists them (ticket 67): the document a provider's `calls` answers, made
 // from what it keeps, and the router's page of it

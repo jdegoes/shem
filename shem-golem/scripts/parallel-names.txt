@@ -138,6 +138,7 @@
 1	inspection-gate-mutant-listing
 1	inspection-gate-mutant-inspect
 1	inspection-gate-mutant-calls
+1	inspection-gate-mutant-queued
 1	inspection-gate-mutant-events
 1	inspection-gate-mutant-history
 1	inspection-gate-mutant-routed-calls

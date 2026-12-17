@@ -10,6 +10,8 @@
  *     versions.ts   the application in a process of its own behind serve's and dev's port, and the restart route
  *     deploy.ts     `shem deploy cloudflare` (shem-cloudflare's deployer runs Wrangler) and `shem deploy golem` (shem-golem's
  *                   deploy script), golem-deploy.ts its golem.yaml reader and the deploy's report
+ *     deployments.ts rollback.ts
+ *                   `shem deployments cloudflare` and `shem rollback cloudflare` (the deployer's history, Wrangler's)
  *     targets.ts    `shem targets`, and the named targets (shem.json) that --target picks: lookup, ${NAME}, deploy's record
  *     completion.ts `shem completion <shell>`, a script made from the tree; `shem __complete`, a target's candidates
  *     help.ts       `shem help [command]`, and how help and usage mistakes are written
@@ -58,6 +60,7 @@ import { check, Nested } from "./check.js"
 import { complete, completion, Tree } from "./completion.js"
 import { create } from "./create.js"
 import { deploy } from "./deploy.js"
+import { deployments } from "./deployments.js"
 import { describe } from "./describe.js"
 import { doctor } from "./doctor.js"
 import { dev } from "./dev.js"
@@ -72,6 +75,7 @@ import { schema } from "./schema.js"
 import { servedUntilStopped, serve } from "./serve.js"
 import { skill } from "./skill.js"
 import { restart } from "./restart.js"
+import { rollback } from "./rollback.js"
 import { root } from "./shared.js"
 import { submit } from "./submit.js"
 import { targets } from "./targets.js"
@@ -81,7 +85,7 @@ import { version } from "./version.js"
 import { JSON_MESSAGES } from "./versions.js"
 
 /** The commands, in the order help lists them: one line each. */
-const commands = [call, trigger, submit, attach, cancel, timers, create, actors, inspect, calls, events, history, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, init, doctor, mcp, completion, outputSchemaCommand, skill] as const
+const commands = [call, trigger, submit, attach, cancel, timers, create, actors, inspect, calls, events, history, list, describe, schema, tryCommand, check, targets, serve, dev, restart, deploy, deployments, rollback, init, doctor, mcp, completion, outputSchemaCommand, skill] as const
 /** Every command has its outputs in `OUTPUTS` (outputs.ts): a command without an entry fails here, at compile time. */
 export const commandNames: ReadonlyArray<Named> = commands.map((c) => c.name) satisfies ReadonlyArray<Named>
 

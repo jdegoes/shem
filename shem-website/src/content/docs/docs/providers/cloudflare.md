@@ -249,6 +249,35 @@ caught on Miniflare before the upload (exit 3). The flags, output and
 exit codes are in the
 [command line guide](/docs/guides/cli/#deploying-to-cloudflare-shem-deploy-cloudflare).
 
+## Deployments and rollback: `shem deployments cloudflare`, `shem rollback cloudflare`
+
+Cloudflare keeps each deployment of the Worker, and Wrangler can make an
+earlier one current again. `shem deployments cloudflare` lists them,
+newest first (`wrangler deployments list`), and `shem rollback
+cloudflare [<version>]` rolls back (`wrangler rollback`, with a
+message), to the deployment before the current one when no version is
+given; it asks first on a terminal, and takes `--yes` off one.
+
+```sh
+shem deployments cloudflare
+# 5c1e2a90-...  2026-12-16T10:02:11Z  current  add reset
+# 0b7d44e1-...  2026-12-15T17:40:03Z           first deploy
+shem rollback cloudflare 0b7d44e1 --yes
+```
+
+**State is not rolled back.** Only the code goes back: every Durable
+Object keeps its storage, and each takes up the earlier code when it
+next starts. An actor whose snapshot the earlier code cannot decode,
+because its state Schema changed since, is not hosted and answers
+`Unavailable`, as after a deploy that changed it; so a rollback past a
+change of an actor's state Schema does not bring that actor back.
+Cloudflare refuses a rollback across a change of the Durable Object
+classes (exit 1); for Shem that is only the first deploy's, since every
+actor lives in the one class `ShemActor`. Miniflare keeps no
+deployments, so there is no local form. The flags, output and exit
+codes are in the
+[command line guide](/docs/guides/cli/#deployments-and-rollback-shem-deployments-shem-rollback).
+
 ## Callers outside
 
 The Worker answers two forms:

@@ -4,11 +4,12 @@
 // is read from the source, as creator-gate.mjs reads the creator's:
 // - inspection-gate: in `inspectionRoute`, nothing is answered before `inspectionGate(inspectionVerifierOf(
 //   options.inspection), ...)` but `undefined` (not an inspection route), and its refusal is returned as it is; every
-//   call of a route class's answer (`restActors` for the listing, `inspectOne`, `callsRoute`/`restCalls`, `eventsRoute`,
-//   `historyOne`/`actorOplog`) is after it, or inside another class's answer; and `routed` answers nothing before
+//   call of a route class's answer (`restActors` for the listing, `inspectOne`, `callsRoute`/`restCalls`/`queuedCalls`,
+//   `eventsRoute`, `historyOne`/`actorOplog`; `actorOplog` also inside `queuedCalls`, ticket 67) is after it, or inside
+//   another class's answer; and `routed` answers nothing before
 //   dispatching a GET to `inspectionRoute` (but the traced test's die), nor tests the method for GET anywhere else.
 // - inspection-gate-mutant-<class>: the gate refuses the source with that class answered before the gate (listing,
-//   inspect, calls, events, history), or in `routed` before the dispatch (routed-calls), or with the gate's refusal
+//   inspect, calls, queued, events, history), or in `routed` before the dispatch (routed-calls), or with the gate's refusal
 //   dropped (refusal-dropped), or with a verifier other than the option's (open-verifier).
 // Run by test.sh's setup part: node scripts/inspection-gate.mjs [<source>]. Prints `ok - <name>` or
 // `not ok - <name>: ...`; exits non-zero on a failure.
@@ -23,7 +24,7 @@ const GATE = "const refused = yield* inspectionGate(inspectionVerifierOf(options
 const REFUSAL = "if (refused !== undefined) return respond(refused.status, refused.body)"
 const DISPATCH = "if (request.method === \"GET\") { const inspected = yield* inspectionRoute(request); if (inspected !== undefined) return inspected }"
 /** Each route class's answer, and where else than after the gate it may be called: inside which other answer. */
-const ANSWERS = { restActors: [], inspectOne: [], callsRoute: [], restCalls: ["callsRoute"], eventsRoute: [], historyOne: [], actorOplog: ["historyOne"] }
+const ANSWERS = { restActors: [], inspectOne: [], callsRoute: [], restCalls: ["callsRoute"], queuedCalls: ["callsRoute"], eventsRoute: [], historyOne: [], actorOplog: ["historyOne", "queuedCalls"] }
 
 /** What is wrong with a source, by the gate's rules: none, if it passes. */
 const refusals = (text) => {
@@ -90,6 +91,7 @@ const head = "if (path === undefined) return undefined\n"
 mutant("listing", head, early("if (path._tag === \"Actors\") { const all = yield* restActors(options.cleanup()!, path.actor); return respond(200, all) }"))
 mutant("inspect", head, early("if (path._tag === \"Inspect\") return yield* inspectOne(known.get(path.actor)!, path.key)"))
 mutant("calls", head, early("if (path._tag === \"Calls\") return yield* callsRoute(url)"))
+mutant("queued", head, early("if (path._tag === \"Calls\") { const q = yield* queuedCalls(options.cleanup()!, {}); return respond(200, q) }"))
 mutant("events", head, early("if (path._tag === \"Events\") return eventsRoute()"))
 mutant("history", head, early("if (path._tag === \"History\") return yield* historyOne(known.get(path.actor)!, path.key, url)"))
 mutant("routed-calls", DISPATCH, `if (request.method === "GET" && request.url.includes("?calls")) return yield* callsRoute(new URL(request.url, "http://shem"))\n      ${DISPATCH}`)

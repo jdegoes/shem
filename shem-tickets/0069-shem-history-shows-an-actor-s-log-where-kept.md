@@ -374,3 +374,8 @@ EXAMPLES
   coordinator's scratchpad, not run. Owed in a Golem slot:
   `scripts/history.mjs`; owed when no Golem server runs: core
   `npm test` and website `npm test`.
+- 2026-12-17: verified on Golem by the coordinator (S7 of shem-golem's
+  test:parallel on main at 0d41279c, 196 ok, after the cli-inspection
+  merge): the history route reading the actor's oplog over Golem's REST
+  API passes (`golem-history-route`, `-cli-url`, `-golem`, `-paging`,
+  `-reads-only`).

@@ -111,7 +111,7 @@ import { actorsBody, inspectionGate, inspectionPath, inspectionVerifierOf, isKey
 import type { ListedActor, ListedCall } from "shem/provider"
 import { callPageFrom, callsOf, keptCall, openCalls, submittedCall } from "shem/provider"
 import { inspectedOf } from "shem/provider"
-import { historyOfOplog, historyPageFrom, historyQueryOf, oplogDocumentOfRest, type OplogDocument } from "shem/provider"
+import { historyOfOplog, historyPageFrom, historyQueryOf, oplogDocumentOfRest, queuedOfOplog, type OplogDocument } from "shem/provider"
 import { cancelledOf, cancelPathOf, endJsonOf, NOT_SUBMITTED, type CancelPath } from "shem/provider"
 import { freshTimerId, SHEM_TIMER, TIMER_CANCELLED, TIMER_NOT_PENDING, timerCancelPathOf, timerRefOf, type TimerCancelPath, type TimerTarget } from "shem/provider"
 
@@ -1730,8 +1730,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
    * element; running, or ended with its end's tag), `submitted` its agent's creation; and timed calls, its timer agents
    * (`ShemTimer`, made by the router's `Trigger-At`), each looked at (`look`), those not yet fired nor cancelled. Only
    * agents the listing found are asked (no agent is made for a name from outside), and none is deleted. Not here: an
-   * actor's own timers (in its snapshot, `inspect`), calls queued in Golem's invocation queue (its oplog), and a
-   * `triggerAt` made inside an agent (ticket 71's Log).
+   * actor's own timers (in its snapshot, `inspect`), calls queued in Golem's invocation queue (its oplog, read by the
+   * router's `queuedCalls`), and a `triggerAt` made inside an agent (ticket 71's Log).
    */
   const restCalls = (api: { readonly url: string; readonly token: string }, want: { readonly receipts: boolean; readonly timers: boolean }): Effect.Effect<Array<ListedCall> | "too many", unknown> => Effect.gen(function* () {
     const component = yield* restComponentOf(helper.inbox, true)
@@ -1764,6 +1764,41 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     }
     return out
   }) as Effect.Effect<Array<ListedCall> | "too many", unknown>
+  /**
+   * The agents of the component `component` with invocations queued (ticket 67): by `workers/find` listings, as
+   * `findAgents` reads them, each agent's id as Golem renders it, kept where its metadata's `pendingInvocationCount` is
+   * above 0. Bounded as `findAgents` is ("too many" past `FIND_PAGES` pages); no fetch is aborted (decision 502).
+   */
+  const findQueued = (api: { readonly url: string; readonly token: string }, component: string): Effect.Effect<Array<string> | "too many", unknown> => Effect.gen(function* () {
+    const out: Array<string> = []
+    let cursor: unknown = undefined
+    for (let page = 0; page < FIND_PAGES; page++) {
+      const r = yield* Effect.tryPromise(() => fetch(`${api.url.replace(/\/+$/, "")}/v1/components/${component}/workers/find`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${api.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ count: FIND_COUNT, precise: false, ...(cursor ? { cursor } : {}) })
+      }).then(async (res) => ({ status: res.status, text: await res.text() })))
+      if (r.status !== 200) return yield* Effect.fail(new Error(`Golem's workers/find answered ${r.status}: ${r.text.slice(0, 200)}`))
+      const body = JSON.parse(r.text) as { readonly workers?: ReadonlyArray<{ readonly agentId?: { readonly agentId?: string }; readonly pendingInvocationCount?: unknown }>; readonly cursor?: unknown }
+      for (const w of body.workers ?? []) {
+        const id = w.agentId?.agentId ?? ""
+        if (id.indexOf("(") > 0 && id.endsWith(")") && Number(w.pendingInvocationCount ?? 0) > 0) out.push(id)
+      }
+      cursor = body.cursor
+      if (!cursor) return out
+    }
+    return "too many" as const
+  }) as Effect.Effect<Array<string> | "too many", unknown>
+  /** How many invocations Golem has queued for the agent `name` of `component`, by its metadata (0 for an agent that is
+   *  not there). No fetch is aborted (decision 502). */
+  const queuedCount = (api: { readonly url: string; readonly token: string }, component: string, name: string): Effect.Effect<number, unknown> => Effect.gen(function* () {
+    const r = yield* Effect.tryPromise(() => fetch(`${api.url.replace(/\/+$/, "")}/v1/components/${component}/workers/${encodeURIComponent(name)}`, {
+      headers: { authorization: `Bearer ${api.token}` }
+    }).then(async (res) => ({ status: res.status, text: await res.text() })))
+    if (r.status === 404) return 0
+    if (r.status !== 200) return yield* Effect.fail(new Error(`Golem's agent metadata answered ${r.status}: ${r.text.slice(0, 200)}`))
+    return Number((JSON.parse(r.text) as { readonly pendingInvocationCount?: unknown }).pendingInvocationCount ?? 0)
+  }) as Effect.Effect<number, unknown>
   /** Whether an agent (`name`, its Golem id) is there, by Golem's metadata, which makes nothing: of `actor`'s
    *  component, or, with none, of the component whose type its id names (`Reflection`). */
   const isThere = (actor: string | undefined, name: string): Effect.Effect<boolean> => Effect.gen(function* () {
@@ -4074,7 +4109,8 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
     /**
      * `GET /?calls`: the calls kept (ticket 67), as `Http.handler` answers it (400 for a query it cannot read, 404 for an
      * actor or function it does not know, 400 for a key its constructor refuses): receipts and timed calls from this
-     * component's helper agents (`restCalls`, one `workers/find` listing of each helper type: decision 502), and, for one
+     * component's helper agents (`restCalls`, one `workers/find` listing of each helper type: decision 502), triggers
+     * queued in an actor agent's invocation queue (`queuedCalls`, from its oplog), and, for one
      * actor, the invocations it serves now (`open`, by its agent's `inspect`, once Golem's metadata says the agent is
      * there); filtered, ordered and paged by `callPageFrom`. 501 without `cleanup` (no REST API to list with); 503 past
      * the listing's bound.
@@ -4096,7 +4132,10 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
         return noStore(respond(501, { error: "listing the calls kept on Golem needs cleanup (Golem's REST API URL and token): its receipts and timed calls are agents, listed through it", unsupported: "calls", instead: "host({ cleanup: ShemGolem.cleanupFromEnv }) with SHEM_GOLEM_API_URL and SHEM_GOLEM_API_TOKEN; or shem inspect <actor> <key> for one actor's timers and the invocations it serves" }))
       const kinds = asked.kinds
       const want = { receipts: kinds.length === 0 || kinds.includes("submitted"), timers: asked.state !== "ended" && (kinds.length === 0 || kinds.includes("timed")) }
-      const listed = yield* Effect.exit(restCalls(api, want))
+      // (calls queued in Golem's invocation queue for actors: triggers, never ended, not to a function)
+      const queued = scope.fn === undefined && asked.state !== "ended" && (kinds.length === 0 || kinds.includes("triggered"))
+      const listed = yield* Effect.exit(Effect.flatMap(restCalls(api, want), (kept) => kept === "too many" || !queued ? Effect.succeed(kept)
+        : Effect.map(queuedCalls(api, scope), (more) => more === "too many" ? more : [...kept, ...more])))
       if (listed._tag === "Failure") {
         yield* Effect.logError(`listing the calls kept failed: ${Cause.pretty(listed.cause)}`)
         return respond(500, { defect: "the calls could not be listed" })
@@ -4187,6 +4226,48 @@ export const host = <const As extends ReadonlyArray<AnyActorImpl>, const H exten
       }
       return yield* Effect.fail(new Error(`its oplog has more than ${HISTORY_PAGES * OPLOG_PAGE} entries`))
     }) as Effect.Effect<Array<OplogDocument>, unknown>
+    /**
+     * Calls queued in Golem's invocation queue for Shem's actors (ticket 67): the actor agents with invocations queued
+     * (Golem's `pendingInvocationCount` above 0: for one actor, its agent's metadata; else one `workers/find` listing of
+     * each component the scope's actor types are in, `findQueued`), each one's oplog read (`actorOplog`) and its queued
+     * `deliver`s not yet started (`queuedOfOplog`) listed as `keptCall` lists a kept wire: a trigger no caller waits on as
+     * `triggered`, `pending`, with its idempotency key and its queued time as `submitted` (a request a caller waits on is
+     * no kept call; a receipt's is listed as `submitted` from its inbox). Reads only: no agent is invoked, made or
+     * deleted, and no fetch is aborted (decision 502).
+     */
+    const queuedCalls = (api: { readonly url: string; readonly token: string }, scope: { readonly actor?: string; readonly key?: string }): Effect.Effect<Array<ListedCall> | "too many", unknown> => Effect.gen(function* () {
+      const agents: Array<{ readonly actor: string; readonly name: string; readonly key?: string }> = []
+      if (scope.actor !== undefined && scope.key !== undefined) {
+        const component = yield* restComponentOf(agentName(scope.actor), hosted.has(scope.actor))
+        const name = agentIdText(agentName(scope.actor), agentKey(scope.actor, scope.key))
+        if (component !== undefined && (yield* queuedCount(api, component, name)) > 0) agents.push({ actor: scope.actor, name, key: scope.key })
+      } else {
+        const byComponent = new Map<string, Array<string>>()
+        for (const actor of scope.actor !== undefined ? [scope.actor] : [...known.keys()]) {
+          const component = yield* restComponentOf(agentName(actor), hosted.has(actor))
+          if (component !== undefined) byComponent.set(component, [...(byComponent.get(component) ?? []), actor])
+        }
+        for (const [component, actors] of byComponent) {
+          const found = yield* findQueued(api, component)
+          if (found === "too many") return found
+          for (const id of found) {
+            const type = id.slice(0, id.indexOf("("))
+            const actor = actors.find((a) => agentName(a) === type || kebabName(agentName(a)) === type)
+            if (actor === undefined) continue
+            const key = paramText(id.slice(id.indexOf("(") + 1, -1))
+            agents.push({ actor, name: id, ...(key !== undefined && isKey(key) ? { key } : {}) })
+          }
+        }
+      }
+      const read = yield* Effect.forEach(agents, ({ actor, name, key }) => Effect.map(actorOplog(api, actor, name), (docs) => queuedOfOplog(docs).flatMap((q) => {
+        // (an agent whose id holds a hash of its key: the key its `~keyed` wire carries)
+        const k = q.key ?? key
+        const made = Date.parse(q.at)
+        const c = k === undefined ? undefined : keptCall({ kind: "actor", actor, key: k }, q.wire as never, undefined, Number.isNaN(made) ? undefined : made)
+        return c === undefined ? [] : [c]
+      })), { concurrency: LIST_LOOKS })
+      return read.flat()
+    }) as Effect.Effect<Array<ListedCall> | "too many", unknown>
     /**
      * `POST /<actor>/<key>/<method>/receipts/<handle>/cancel` (ticket 70): a submitted invocation cancelled through
      * Shem's own interruption, the one a re-attached caller going away causes (`interrupt`, the end handed to the actor),

@@ -15,7 +15,8 @@ import { Effect, Layer, Schema, Scope } from "effect"
 import { Actor, Http, ShemProvider } from "../src/shem/index.js"
 import { eventLog } from "../src/shem/internal/inspection.js"
 import { turnText } from "../src/shem/cli/history.js"
-import { historyOfOplog, jsonDocuments, oplogDocumentOfHost, oplogDocumentOfRest, oplogDocuments } from "../src/shem/internal/history.js"
+import { historyOfOplog, jsonDocuments, oplogDocumentOfHost, oplogDocumentOfRest, oplogDocuments, queuedOfOplog } from "../src/shem/internal/history.js"
+import { keptCall } from "../src/shem/internal/inspection.js"
 import { runWithChildren, type Spawn } from "./children.js"
 import { capturedPromise as run, checked, type Captured } from "./cli-capture.js"
 import { anonRequest } from "./anon.js"
@@ -332,6 +333,41 @@ cat ${JSON.stringify(join(dir, "oplog.txt"))}
     assert.equal(oplogDocumentOfRest({ type: "Included", entry: {} }), undefined, "an item with no index")
   }
   ok("HI11 an oplog as Golem's REST API pages it (Included and Omitted items), as Golem's router reads it for GET /<actor>/<key>/history, maps to the same turns as golem agent oplog's JSON")
+  // ---------------------------------------------------------------- HI12 calls queued in Golem's invocation queue (ticket 67)
+  {
+    const queued = (s: number, wire: unknown, idem?: string) => doc({ type: "PendingAgentInvocation", timestamp: time(s),
+      invocation: { type: "AgentMethodInvocation", ...(idem === undefined ? {} : { idempotencyKey: idem }), methodName: "shem-counter.{deliver}", functionInput: input(wire), traceId: "t", traceStates: [], invocationContext: [] } })
+    const started = (s: number, wire: unknown, idem?: string) => doc({ type: "AgentInvocationStarted", timestamp: time(s),
+      invocation: { type: "AgentMethodInvocation", ...(idem === undefined ? {} : { idempotencyKey: idem }), methodName: "deliver", functionInput: input(wire), traceId: "t", traceStates: [], invocationContext: [] }, walletPin: {} })
+    const trigger = (h: string, key: string) => ({ t: "invoke", handle: h, method: "add", argument: { by: 1 }, key, replyTo: { kind: "void" } })
+    const a = trigger("wt-a", "ka"), c = trigger("wt-c", "kc"), e = trigger("wt-e", "ke"), f = trigger("wt-f", "kf")
+    const b = { t: "invoke", handle: "h-b", method: "next", argument: null, key: "kb", replyTo }
+    const long = "arg:" + JSON.stringify({ start: "x".repeat(300) })
+    const d = trigger("wt-d", "kd")
+    const docs = [
+      doc({ type: "Create", timestamp: time(0) }),
+      queued(1, a, "ga"), queued(2, b, "gb"), queued(3, c, "gc"), queued(4, { t: "~keyed", key: long, wire: JSON.stringify(d) }, "gd"), queued(5, e),
+      doc({ type: "PendingAgentInvocation", timestamp: time(6), invocation: { type: "ManualUpdate", targetRevision: 2 } }),
+      doc({ type: "Omitted", entryType: "PendingAgentInvocation", timestamp: time(7), size: 3_000_000 }),
+      started(8, a, "ga"), finished(8),
+      doc({ type: "CancelPendingInvocation", timestamp: time(9), idempotencyKey: "gc" }),
+      started(10, e), finished(10),
+      queued(11, f, "gf")
+    ]
+    const want = [{ wire: b, at: time(2) }, { wire: d, at: time(4), key: long }, { wire: f, at: time(11) }]
+    assert.deepEqual(queuedOfOplog(docs as never), want, "queued: not started (by Golem's key, or the wire where none), not cancelled; an update and an omitted entry not listed")
+    // (as Golem's REST API pages it, which Golem's router reads)
+    const viaRest = docs.map((x) => oplogDocumentOfRest({ type: "Included", oplogIndex: x.index, attribution: x.attribution, entry: x.entry })!)
+    assert.deepEqual(queuedOfOplog(viaRest), want, "the same through the REST API's items")
+    // (as the router lists them: a trigger is a kept call, a request a caller waits on is not)
+    const listed = queuedOfOplog(docs as never).flatMap((q) => { const k = keptCall({ kind: "actor", actor: "counter", key: q.key ?? k0 }, q.wire as never, undefined, Date.parse(q.at)); return k === undefined ? [] : [k] })
+    assert.deepEqual(listed, [
+      { kind: "triggered", target: { actor: "counter", key: long, method: "add" }, handle: "wt-d", status: "pending", idempotencyKey: "kd", submitted: time(4) },
+      { kind: "triggered", target: { actor: "counter", key: k0, method: "add" }, handle: "wt-f", status: "pending", idempotencyKey: "kf", submitted: time(11) }
+    ])
+    assert.deepEqual(queuedOfOplog([...docs, started(12, f, "gf"), started(13, b, "gb"), started(14, d, "gd")] as never), [], "each started: none queued")
+  }
+  ok("HI12 an actor agent's queued calls from its oplog (Golem's router, GET /?calls): each deliver queued and not yet started (by Golem's idempotency key, else by its wire) nor cancelled, with when it was queued and a ~keyed wire's actor key; listed as triggered calls with their idempotency keys, a request a caller waits on left out; the same through the REST API's items")
   ok("HI8 an agent Golem does not have exits 2 (no actor with that key), golem failing or missing exits 3 with its stderr and a shem: line; documents are read whatever surrounds them; an oplog that starts after creation says where; an omitted input shows its size")
   // ---------------------------------------------------------------- HI9 help
   {
