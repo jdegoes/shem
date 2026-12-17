@@ -285,3 +285,8 @@ EXAMPLES
   (research by an agent).
   Renamed `--worker` to `--entry` (shared with ticket 76) and named it in
   Expected.
+- 2026-12-16: ticket 78 left `deploy --target <name>` here (its
+  criterion 10): after a deploy that is not `--dry-run`, call
+  `recordDeployment(name, { url, provider: "cloudflare" })` from
+  `cli/targets.ts`, which writes the URL and platform into the target
+  (built and tested in test/cli.ts CLI17).

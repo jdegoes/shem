@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite"
 import { Context, Effect, Layer, Scope, Exit } from "effect"
 import { Http } from "../src/shem/index.js"
 import * as Cli from "../src/shem/Cli.js"
+import * as Targets from "../src/shem/cli/targets.js"
 import application, { Counter, Ticker, Greet, Boom, Countdown, Double, Whose, env } from "./cli-app.js"
 import { methodOf } from "../src/shem/internal/host.js"
 import { fromJson } from "../src/shem/internal/json.js"
@@ -525,6 +526,130 @@ const main = async () => {
   expect(await run(["describe", "fn/ping", "--app", join(root, "dist", "test", "cli-app-broken.js")]), { code: 0, out: ["fn/ping -> string", "  can be triggered", "  result    string", "  call      shem call fn/ping", "  trigger   shem trigger fn/ping", '  curl      curl -X POST "$SHEM_URL/fn/ping"'], err: [] }, "a broken Layer is described")
   assert.ok((await run(["describe", "--help"])).out.some((l) => l.includes("an example argument")), "describe --help")
   ok("CLI16 describe: a method, a streaming, a receiving and a singleton's, a function and an actor in full, human and --json (list's Schemas, the text's lines); examples from annotations or generated with a fixed seed, decoding, or <argument> and why; the printed call, trigger, create and curl lines run; no target, no module, a key, extra words and -H refused (exit 2); --url only names the base; the Layer never built")
+  // ---------------------------------------------------------------- CLI17 named targets: shem.json, --target, $SHEM_TARGET (ticket 78)
+  const sentRequests: Array<Record<string, string | string[] | undefined>> = []
+  const recorder = await listen((req, res) => { sentRequests.push(req.headers); req.resume(); res.writeHead(200, { "content-type": "application/json" }); res.end('"seen"') })
+  const last = () => sentRequests[sentRequests.length - 1]!
+  const closedBase = closed.base
+  const proj = join(dir, "targets")
+  mkdirSync(join(proj, "sub"), { recursive: true })
+  writeFileSync(join(proj, "package.json"), JSON.stringify({ name: "t" }))
+  writeFileSync(join(proj, "app.mjs"), `export { default } from ${JSON.stringify(appPath)}\n`)
+  const shemJson = {
+    targets: {
+      prod: { url: "${PROD_URL}", headers: { Authorization: "Bearer ${PROD_TOKEN}", "X-Trace": "t-$${literal}" }, provider: "cloudflare" },
+      staging: { url: plain.base, provider: "http" },
+      tok: { url: tokened.base, headers: { Authorization: "Bearer ${TOK}" } },
+      lit: { url: recorder.base, headers: { Authorization: "Bearer abc", "X-Api-Key": "k1", "X-Plain": "p" } },
+      pw: { url: recorder.base.replace("://", "://u:p%40ss@") },
+      down: { url: closedBase, app: "${APPS}/app.mjs" },
+      local: { url: plain.base, app: "./app.mjs" },
+      dev: { provider: "sqlite:.shem/dev.db" }
+    }
+  }
+  writeFileSync(join(proj, "shem.json"), JSON.stringify(shemJson, null, 2) + "\n")
+  const at = (args: ReadonlyArray<string>, env: Record<string, string> = {}, cwd = proj) => shem(args, { cwd, env })
+  // (1) a target's url and headers, expanded from the environment, as --url and -H send them
+  expect(await at(["call", "fn/greet", "name=T", "--target", "prod"], { PROD_URL: recorder.base, PROD_TOKEN: "s3" }), { code: 0, out: ['"seen"'], err: [] }, "--target prod")
+  assert.deepEqual([last().authorization, last()["x-trace"]], ["Bearer s3", "t-${literal}"], "its headers expanded; $${ a literal ${")
+  expect(await at(["call", "fn/greet", "name=T", "--target", "staging"]), { code: 0, out: ['"Hello, T!"'], err: [] }, "a target's url reaches the deployment")
+  expect(await at(["call", "fn/greet", "name=T", "--target", "tok"], { TOK: "t0k" }), { code: 0, out: ['"Hello, T!"'], err: [] }, "a token from the environment")
+  expect(await at(["call", "fn/greet", "name=T", "--target", "tok"], { TOK: "wrong" }), { code: 4, out: [] }, "a target's header refused: exit 4")
+  expect(await at(["call", "fn/greet", "--target", "down"], { APPS: proj }), { code: 3, out: [], err: /^shem: cannot reach http:\/\/127\.0\.0\.1:\d+: .*ECONNREFUSED/ }, "a target's url not reachable: exit 3")
+  // (2) $SHEM_TARGET, and --target over it
+  expect(await at(["call", "fn/greet", "name=E"], { SHEM_TARGET: "staging" }), { code: 0, out: ['"Hello, E!"'] }, "$SHEM_TARGET")
+  expect(await at(["call", "fn/greet", "name=F", "--target", "staging"], { SHEM_TARGET: "down" }), { code: 0, out: ['"Hello, F!"'] }, "--target over $SHEM_TARGET")
+  // (3) precedence: flags over the target over the environment
+  expect(await at(["call", "fn/greet", "name=U", "--target", "down", "--url", plain.base], { APPS: proj }), { code: 0, out: ['"Hello, U!"'] }, "--url over the target's url")
+  expect(await at(["call", "fn/greet", "name=U", "--target", "staging"], { SHEM_URL: closedBase }), { code: 0, out: ['"Hello, U!"'] }, "the target's url over $SHEM_URL")
+  writeFileSync(join(proj, "broken.mjs"), `export { default } from ${JSON.stringify(join(root, "dist", "test", "cli-app-broken.js"))}\n`)
+  assert.ok((await at(["list", "--target", "local"], { SHEM_APP: join(proj, "broken.mjs") })).out.includes("fn/greet { name: string } -> string"), "the target's app over $SHEM_APP")
+  assert.ok((await at(["list", "--target", "local", "--app", join(proj, "broken.mjs")])).out.some((l) => l.startsWith("fn/ping")), "--app over the target's app")
+  assert.ok((await at(["list", "--target", "down"], { APPS: proj })).out.includes("fn/greet { name: string } -> string"), "${NAME} in app, resolved against the file's folder")
+  expect(await at(["call", "fn/greet", "--target", "prod", "-H", "x-trace: flag", "-H", "X-More: m"], { PROD_URL: recorder.base, PROD_TOKEN: "s3" }), { code: 0, out: ['"seen"'] }, "-H with a target")
+  assert.deepEqual([last()["x-trace"], last()["x-more"], last().authorization], ["flag", "m", "Bearer s3"], "a -H of the same name replaces the target's header; another is added")
+  // (4) an unset variable: exit 2 naming the target and the variable, nothing sent
+  const before = sentRequests.length
+  usage(await at(["call", "fn/greet", "--target", "prod"], { PROD_URL: recorder.base }), /^shem: target "prod" \(.*shem\.json\): its header Authorization names the environment variable PROD_TOKEN, which is not set$/, "an unset variable")
+  usage(await at(["call", "fn/greet", "--target", "prod"], { PROD_TOKEN: "s3" }), /target "prod" .*its url names the environment variable PROD_URL, which is not set/, "an unset variable in the url")
+  assert.equal(sentRequests.length, before, "nothing sent")
+  // (5) literal credentials: a warning on stderr, the command still runs
+  expect(await at(["call", "fn/greet", "--target", "lit"]), { code: 0, out: ['"seen"'], err: [
+    'shem: warning: target "lit" holds a literal Authorization header; name an environment variable, ${LIT_TOKEN}',
+    'shem: warning: target "lit" holds a literal X-Api-Key header; name an environment variable, ${LIT_X_API_KEY}'] }, "literal credential headers warned about")
+  expect(await at(["call", "fn/greet", "--target", "lit", "-H", "Authorization: Bearer ${X}"]), { code: 0, out: ['"seen"'], err: [
+    'shem: warning: target "lit" holds a literal X-Api-Key header; name an environment variable, ${LIT_X_API_KEY}'] }, "a header -H replaces is not warned about")
+  expect(await at(["call", "fn/greet", "--target", "pw"]), { code: 0, out: ['"seen"'], err: ['shem: warning: target "pw" holds a password in its url; name an environment variable, ${PW_PASSWORD}'] }, "a password in the url")
+  assert.equal(last().authorization, `Basic ${Buffer.from("u:p@ss").toString("base64")}`, "a URL's user and password sent as Basic authorization, as curl sends them")
+  // (6) package.json's "shem": {"targets"}; the nearer file wins; both in one folder is a mistake
+  const pkg = join(dir, "pkg-targets")
+  mkdirSync(join(pkg, "near", "deeper"), { recursive: true })
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "p", shem: { targets: { staging: { url: plain.base } } } }))
+  expect(await at(["call", "fn/greet", "name=P", "--target", "staging"], {}, join(pkg, "near", "deeper")), { code: 0, out: ['"Hello, P!"'], err: [] }, "package.json's targets, walking up")
+  writeFileSync(join(pkg, "near", "shem.json"), JSON.stringify({ targets: { staging: { url: closedBase } } }))
+  expect(await at(["call", "fn/greet", "--target", "staging"], {}, join(pkg, "near", "deeper")), { code: 3, out: [] }, "the nearer file wins")
+  writeFileSync(join(pkg, "shem.json"), JSON.stringify({ targets: {} }))
+  usage(await at(["call", "fn/greet", "--target", "staging"], {}, pkg), /^shem: targets are defined twice, in .*pkg-targets\/shem\.json and in .*pkg-targets\/package\.json's "shem": \{"targets"\}: keep them in one$/, "both in one folder")
+  // (7) refusals: exit 2
+  usage(await at(["call", "fn/greet", "--target", "stagign"]), /^shem: no target "stagign" in .*shem\.json; its targets are: prod, staging, tok, lit, pw, down, local, dev; did you mean staging\?$/, "an unknown target, the closest named")
+  usage(await at(["call", "fn/greet", "--target", "x"], {}, dir), /^shem: no target "x": no shem\.json \(or "shem": \{"targets"\} in a package\.json\) in /, "no targets file")
+  usage(await at(["call", "fn/greet", "--target", "dev"]), /^shem: target "dev" runs in process on sqlite:\.shem\/dev\.db, which needs .*--provider \(ticket 57\), not supported yet/, "an in-process target (ticket 57)")
+  usage(await at(["call", "fn/greet", "--target", "dev", "--url", plain.base]), /^shem: target "dev" runs in process .*--url calls a deployment/, "an in-process target with --url")
+  const bad = join(dir, "bad-targets")
+  mkdirSync(bad, { recursive: true })
+  const refused = async (file: unknown, err: RegExp, what: string) => {
+    writeFileSync(join(bad, "shem.json"), typeof file === "string" ? file : JSON.stringify(file))
+    usage(await at(["call", "fn/greet", "--target", "a"], {}, bad), err, what)
+    usage(await at(["targets"], {}, bad), err, `${what} (shem targets)`)
+  }
+  await refused("{targets:", /^shem: \S*shem\.json is not JSON/, "a file that does not parse")
+  await refused({ targets: { a: { urll: "http://x" } } }, /^shem: \S*shem\.json: target "a": "urll" \(did you mean "url"\?\) is not a key; the keys are "url", "headers", "provider", "app"$/, "an unknown key, the closest named")
+  await refused({ target: {} }, /"target" \(did you mean "targets"\?\) is not a key/, "an unknown key at the top")
+  await refused({ targets: { a: { headers: { "X-A": "1" } } } }, /target "a" has neither a url \(a deployment\) nor a provider \(in process\)/, "neither url nor provider")
+  await refused({ targets: { a: { url: "http://x", provider: "cloudflair" } } }, /its provider "cloudflair" is no platform a deployment runs on .*did you mean cloudflare\?/, "a url target's unknown platform")
+  await refused({ targets: { a: { provider: "golem" } } }, /its provider "golem" is no in-process provider .*golem is a deployment's platform, given with its url/, "an in-process target's platform")
+  await refused({ targets: { a: { url: "http://x", headers: { A: "${A:-x}" } } } }, /its header A .*\$\{ starts an environment variable, \$\{NAME\}/, "${...} that names no variable")
+  await refused({ targets: { a: { url: "ftp://x" } } }, /its url "ftp:\/\/x" is not an http:\/\/ or https:\/\/ URL/, "a url that is not http")
+  // (9) shem targets: names, urls, providers and header names, never values
+  // (columns two spaces apart, each as wide as its widest entry: the urls' width varies with the ports)
+  const targetRows = [["prod", "${PROD_URL}", "cloudflare", "Authorization, X-Trace"], ["staging", plain.base, "http", ""], ["tok", tokened.base, "", "Authorization"],
+    ["lit", recorder.base, "", "Authorization, X-Api-Key, X-Plain"], ["pw", shemJson.targets.pw.url.replace("p%40ss", "***"), "", ""], ["down", closedBase, "", ""],
+    ["local", plain.base, "", ""], ["dev", "sqlite:.shem/dev.db", "(in process)", ""]]
+  const widths = [0, 1, 2].map((i) => Math.max(...targetRows.map((r) => r[i]!.length)))
+  assert.deepEqual(widths[0], "staging".length)
+  expect(await at(["targets"]), { code: 0, out: targetRows.map((r) => r.map((c, i) => i < 3 ? c.padEnd(widths[i]!) : c).join("  ").trimEnd()),
+    err: [`shem: note: from ${join(proj, "shem.json")}`] }, "shem targets")
+  const listedTargets = JSON.parse((await at(["targets", "--json"])).out.join("\n")) as ReadonlyArray<Record<string, unknown>>
+  assert.deepEqual(listedTargets[0], { name: "prod", url: "${PROD_URL}", provider: "cloudflare", headers: ["Authorization", "X-Trace"], file: join(proj, "shem.json") }, "--json, ${...} unexpanded")
+  assert.deepEqual(listedTargets[7], { name: "dev", provider: "sqlite:.shem/dev.db", headers: [], file: join(proj, "shem.json") }, "--json of an in-process target")
+  assert.ok(!/abc|k1|p%40ss/.test((await at(["targets", "--json"])).out.join("")), "no header value, and no password in a url, listed")
+  expect(await at(["targets", "--json"], {}, dir), { code: 0, out: ["[]"], err: /^shem: note: no targets: / }, "no targets: [] and a note")
+  const targetsHelp = (await run(["targets", "--help"])).out.join("\n")
+  assert.match(targetsHelp, /TARGETS \(shem\.json\)[\s\S]*\$\{NAME\} in a value reads the environment variable NAME/, "shem targets --help shows the file's shape")
+  assert.match(targetsHelp, /--json\s+the targets as JSON \(header names only, never values\)/, "shem targets --help: --json")
+  assert.match((await run(["call", "--help"])).out.join("\n"), /--target name\s+a named target \(default: \$SHEM_TARGET\)/, "every command's help: --target")
+  // (10) deploy's record: the URL and platform written into the target, the rest kept; a new target added
+  const home = process.cwd()
+  const recorded = async (cwd: string, name: string) => {
+    process.chdir(cwd)
+    return Effect.runPromise(Targets.recordDeployment(name, { url: "https://new.example.com", provider: "cloudflare" }).pipe(Effect.provide(Cli.layer))).finally(() => process.chdir(home))
+  }
+  const rec = join(dir, "record")
+  mkdirSync(join(rec, "sub"), { recursive: true })
+  writeFileSync(join(rec, "package.json"), JSON.stringify({ name: "r" }))
+  writeFileSync(join(rec, "shem.json"), '{\n    "targets": {\n        "staging": { "headers": { "A": "${A}" }, "url": "http://old", "app": "./x.js" },\n        "other": { "url": "http://o" }\n    }\n}\n')
+  assert.equal(await recorded(join(rec, "sub"), "staging"), join(rec, "shem.json"), "the file that defines the target")
+  const after78 = (await import("node:fs")).readFileSync(join(rec, "shem.json"), "utf8")
+  assert.equal(after78, JSON.stringify({ targets: { staging: { headers: { A: "${A}" }, url: "https://new.example.com", app: "./x.js", provider: "cloudflare" }, other: { url: "http://o" } } }, null, 4) + "\n", "url and provider written, the other keys and their order and the indentation kept")
+  await recorded(rec, "fresh")
+  assert.deepEqual(Object.keys((JSON.parse((await import("node:fs")).readFileSync(join(rec, "shem.json"), "utf8")) as { targets: object }).targets), ["staging", "other", "fresh"], "a new target added to the file there is")
+  const none = join(dir, "record-none")
+  mkdirSync(join(none, "sub"), { recursive: true })
+  writeFileSync(join(none, "package.json"), JSON.stringify({ name: "n" }))
+  assert.equal(await recorded(join(none, "sub"), "staging"), join(none, "shem.json"), "no targets: a new shem.json beside the nearest package.json")
+  assert.deepEqual(JSON.parse((await import("node:fs")).readFileSync(join(none, "shem.json"), "utf8")), { targets: { staging: { url: "https://new.example.com", provider: "cloudflare" } } })
+  recorder.server.close()
+  ok("CLI17 named targets: shem.json or package.json's \"shem\": {\"targets\"} (the nearer wins, both a mistake), --target over $SHEM_TARGET, flags over the target over the environment, ${NAME} expanded ($${ literal, unset a mistake), literal credentials warned about, every refusal, shem targets [--json], deploy's record")
 
   plain.server.close(); signed.server.close(); tokened.server.close(); html.server.close()
   await Effect.runPromise(Scope.close(scope, Exit.void))

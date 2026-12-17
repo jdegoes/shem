@@ -1,36 +1,60 @@
 /** Reaching the application: built here (its Layer, then its `Http.handler`) or a deployment over `--url` (fetch),
  *  with the headers and idempotency key a request carries. */
-import { Console, Context, Effect, Layer, Option, Scope, Stdio } from "effect"
+import { Config, Console, Context, Effect, Layer, Option, Path, Scope, Stdio } from "effect"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import { ShemProvider, SYSTEM } from "../internal/launch.js"
 import * as Http from "../Http.js"
 import { fresh } from "../Idempotency.js"
 import { type App, appKey, applicationOf, NO_MODULE } from "./app.js"
 import { Done, firstLine, mistake, prettyCause } from "./errors.js"
+import { expand, selectedTarget, warnLiterals } from "./targets.js"
 import { version } from "./version.js"
 
 /** Where a command's requests go: an application built here, or a deployment; and the module, if one loaded. */
 export interface Where { readonly app: Option.Option<App>; readonly url: Option.Option<string>; readonly headers: ReadonlyArray<readonly [string, string]> }
 /** The shared flags' values (`root` in `shared.ts`). */
-export interface Shared { readonly app: Option.Option<string>; readonly url: Option.Option<string>; readonly header: ReadonlyArray<string> }
+export interface Shared { readonly app: Option.Option<string>; readonly url: Option.Option<string>; readonly header: ReadonlyArray<string>; readonly target: Option.Option<string> }
 
-/** The application (loaded, or given to `Cli.run`), the deployment, and the headers: a mistake if neither is
- *  there (`needsModule`: the command, `list` or `describe`, which only a module can answer). */
+/**
+ * The application (loaded, or given to `Cli.run`), the deployment, and the headers: a mistake if neither is there
+ * (`needsModule`: the command, `list` or `describe`, which only a module can answer). Flags over the target (`--target`, `$SHEM_TARGET`) over
+ * the environment: `--url` over its `url` over `$SHEM_URL`; `--app` over its `app` over `$SHEM_APP` and package.json;
+ * a `-H` replaces the target's header of its name, and is added to the rest.
+ */
 export const whereOf = (shared: Shared, needsModule: false | "list" | "describe" = false) => Effect.gen(function* () {
-  const app = yield* applicationOf(shared.app)
+  const target = yield* selectedTarget(shared.target)
+  const t = Option.getOrUndefined(target)
+  if (t !== undefined && t.url === undefined) {
+    if (Option.isSome(shared.url)) return yield* mistake(`target "${t.name}" runs in process (provider ${t.provider}), and --url calls a deployment: give one of them`)
+    return yield* mistake(`target "${t.name}" runs in process on ${t.provider}, which needs a module without its provider and --provider (ticket 57), not supported yet: give it a url, or use --app`)
+  }
+  const path = yield* Path.Path
+  const appGiven = Option.isSome(shared.app) || t?.app === undefined ? shared.app : Option.some(path.resolve(t.dir, yield* expand(t, "app", t.app)))
+  const app = yield* applicationOf(appGiven)
+  const env = yield* Config.option(Config.String("SHEM_URL")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
+  const url = Option.isSome(shared.url) ? shared.url : t?.url !== undefined ? Option.some(yield* expand(t, "url", t.url)) : env
+  const flagged = Option.isSome(shared.url) ? "--url" : t?.url !== undefined ? `target "${t.name}"'s url` : "$SHEM_URL"
   if (needsModule !== false && Option.isNone(app)) return yield* mistake(`${needsModule} reads the application's definitions, so it needs its module: ${NO_MODULE.replace(/ \(or call.*$/, "")} (a deployment has no listing route)`)
-  if (Option.isNone(app) && Option.isNone(shared.url)) return yield* mistake(NO_MODULE)
-  if (shared.header.length > 0 && Option.isNone(shared.url)) return yield* mistake("--header is sent only with --url (in process there is no HTTP request)")
-  if (Option.isSome(shared.url) && !/^https?:\/\/[^/]/i.test(shared.url.value))
-    return yield* mistake(`--url ${JSON.stringify(shared.url.value)} is not an http:// or https:// URL (for example http://${shared.url.value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")})`)
-  const headers: Array<readonly [string, string]> = []
+  if (Option.isNone(app) && Option.isNone(url)) return yield* mistake(NO_MODULE)
+  if (shared.header.length > 0 && Option.isNone(url)) return yield* mistake("--header is sent only with --url (in process there is no HTTP request)")
+  if (Option.isSome(url) && !/^https?:\/\/[^/]/i.test(url.value))
+    return yield* mistake(`${flagged} ${JSON.stringify(url.value)} is not an http:// or https:// URL (for example http://${url.value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")})`)
+  const given: Array<readonly [string, string]> = []
   for (const h of shared.header) {
     const at = h.indexOf(":")
     const name = at < 0 ? "" : h.slice(0, at).trim()
     if (name === "" || /[\s:]/.test(name)) return yield* mistake(`--header ${JSON.stringify(h)} is not 'Name: value'`)
-    headers.push([name, h.slice(at + 1).trim()])
+    given.push([name, h.slice(at + 1).trim()])
   }
-  return { app, url: shared.url, headers } satisfies Where
+  const headers: Array<readonly [string, string]> = []
+  if (t !== undefined) {
+    const replaced = new Set(given.map(([h]) => h.toLowerCase()))
+    const kept = Object.keys(t.headers ?? {}).filter((h) => !replaced.has(h.toLowerCase()))
+    for (const h of kept) headers.push([h, yield* expand(t, `header ${h}`, t.headers![h]!)])
+    yield* warnLiterals(t, kept, Option.isNone(shared.url))
+  }
+  headers.push(...given)
+  return { app, url, headers } satisfies Where
 })
 /** A call's idempotency key: `--idempotency-key`, or an `Idempotency-Key` header (`-H`), never both; else a fresh
  *  one. The header is taken out of the headers sent (the call sends its key itself). */
@@ -43,13 +67,23 @@ export const callKey = (where: Where, flag: Option.Option<string>) => Effect.gen
   return { key, where: { ...where, headers: where.headers.filter(([h]) => h.toLowerCase() !== "idempotency-key") } satisfies Where }
 })
 
+/** A URL's user and password (`https://user:pass@host`), which `fetch` refuses in a URL, taken out and sent as Basic
+ *  authorization, as curl sends them (unless an Authorization header is given); the URL said without them. */
+const credentialsOf = (url: string): { readonly base: string; readonly basic?: string } => {
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/@?#]*)@(.*)$/i.exec(url)
+  if (m === null) return { base: url }
+  const at = m[2]!.indexOf(":")
+  const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
+  const pair = at < 0 ? `${decode(m[2]!)}:` : `${decode(m[2]!.slice(0, at))}:${decode(m[2]!.slice(at + 1))}`
+  return { base: `${m[1]}${m[3]}`, basic: `Basic ${Buffer.from(pair, "utf8").toString("base64")}` }
+}
 /** A request to the application, and its answer: built here (the application's Layer, then its `Http.handler`) or
  *  sent to `--url`. `use` reads the answer while the application runs. Not starting, or not reachable, is exit 3. */
 export const exchange = <A>(where: Where, path: string, init: { readonly body?: string; readonly headers: Record<string, string>; readonly keeps?: string },
   use: (response: Response) => Effect.Effect<A, Done, Scope.Scope | Stdio.Stdio>) => Effect.scoped(Effect.gen(function* () {
   const bytes = new TextEncoder().encode(init.body ?? "")
   if (Option.isSome(where.url)) {
-    const base = where.url.value.replace(/\/+$/, "")
+    const { base, basic } = credentialsOf(where.url.value.replace(/\/+$/, ""))
     const own = Option.match(where.app, { onNone: () => undefined, onSome: (a) => a[appKey].headers })
     const signed = typeof own === "function" ? yield* Effect.promise(() => own(bytes)) : own ?? {}
     // (the module's headers, then each -H appended, as curl sends a header given twice; the call's own last)
@@ -57,6 +91,7 @@ export const exchange = <A>(where: Where, path: string, init: { readonly body?: 
     for (const [h, v] of Object.entries(signed)) if (h.toLowerCase() !== "idempotency-key") headers.set(h, v)
     for (const [h, v] of where.headers) headers.append(h, v)
     if (!headers.has("user-agent")) headers.set("user-agent", `shem/${version}`)
+    if (basic !== undefined && !headers.has("authorization")) headers.set("authorization", basic)
     for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
     const response = yield* Effect.tryPromise({
       try: (signal) => fetch(`${base}${path}`, { method: "POST", headers, signal, ...(init.body === undefined ? {} : { body: bytes }) }),

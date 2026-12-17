@@ -36,8 +36,9 @@ program; see [Running a program](/docs/guides/running/).
 The module is found in this order:
 
 1. `--app <module>`;
-2. the `SHEM_APP` environment variable;
-3. `"shem": { "app": "./dist/app.js" }` in the nearest `package.json`,
+2. the `app` of the [named target](#named-targets---target) in use;
+3. the `SHEM_APP` environment variable;
+4. `"shem": { "app": "./dist/app.js" }` in the nearest `package.json`,
    found walking up from the working folder and resolved against that
    file's folder.
 
@@ -64,6 +65,7 @@ shem attach <receipt>                wait for a submitted call
 shem create <actor> [argument]       create an actor with a fresh key
 shem list [actor]                    list actors, methods and functions
 shem describe <target> [method]      one target in full, with examples
+shem targets                         list the named targets (shem.json)
 ```
 
 `shem --help`, `shem <command> --help` and `shem help [command]` print
@@ -119,9 +121,10 @@ the flags.
 | `--app <module>` | the application module (above) |
 | `--url <base>` | call a deployment (default: `SHEM_URL`) |
 | `-H`, `--header 'Name: value'` | send a header with `--url` (repeatable) |
+| `--target <name>` | a [named target](#named-targets---target) (default: `SHEM_TARGET`) |
 | `--idempotency-key <key>` | the call's key, for its implementation |
 | `--at <time>` | `trigger` at an RFC 3339 time |
-| `--json` | `list` and `describe` as JSON, with JSON Schemas |
+| `--json` | `list`, `describe` and `targets` as JSON |
 
 ## Output
 
@@ -366,6 +369,103 @@ export default Cli.app([Counter], env, {
     prefix: "sha256=" })
 })
 ```
+
+## Named targets: `--target`
+
+A project names the places its application runs in `shem.json`, so a
+command need not repeat `--url` and `-H`:
+
+```json title="shem.json"
+{ "targets": {
+    "staging": { "url": "https://staging.example.com",
+                 "headers": { "Authorization": "Bearer ${STAGING_TOKEN}" },
+                 "provider": "cloudflare" },
+    "prod": { "url": "https://shem.example.com",
+              "headers": { "Authorization": "Bearer ${PROD_TOKEN}" },
+              "provider": "cloudflare" } } }
+```
+
+```sh
+shem call counter '{"start":0}' next --target staging   # prints 1
+SHEM_TARGET=staging shem call fn/greet name=Ada         # prints "Hello, Ada!"
+```
+
+`--target <name>`, else the `SHEM_TARGET` environment variable, picks a
+target; there is no default target, so a command without one never
+reaches a deployment by surprise. The targets live in `shem.json`, or
+under `"shem": { "targets": ... }` in a `package.json`, found walking up
+from the working folder: the nearer file wins, and both in one folder is
+a mistake (a target is never defined twice).
+
+A target has these keys, and no others (an unknown key is refused,
+naming the key it may misspell):
+
+| Key | Meaning |
+| --- | --- |
+| `url` | the deployment, `http://` or `https://` |
+| `headers` | name to value, sent as `-H` sends them |
+| `provider` | with a `url`, its platform (`cloudflare`, `golem`, ...) |
+| `app` | the module, resolved against the file's folder |
+
+The platforms are `cloudflare`, `golem`, `cluster` and `http`, for the
+deploy commands to come; calls do not read them.
+
+`${NAME}` in `url`, a header's value or `app` is replaced by the
+environment variable `NAME` when the target is used, and `$${` writes a
+literal `${`. Nothing else is expanded (no `$NAME`, no defaults). An
+unset variable is a mistake that names the target and the variable, and
+nothing is sent:
+
+```text
+shem: target "prod" (/work/app/shem.json): its header Authorization names
+the environment variable PROD_TOKEN, which is not set          (exit 2)
+```
+
+Keep secrets out of the file. A header that carries credentials
+(`Authorization`, `Proxy-Authorization`, `Cookie`, or a name holding
+`token`, `secret`, `key` or `auth`) with no `${...}` in its value, or a
+`url` with a password in it, is warned about on stderr each time it is
+used; the command still runs:
+
+```text
+shem: warning: target "prod" holds a literal Authorization header; name an
+environment variable, ${PROD_TOKEN}
+```
+
+A URL's user and password (`https://user:${PASSWORD}@host`) are sent as
+Basic authorization, as curl sends them.
+
+Flags win over the target, and the target over the environment: `--url`
+over its `url` over `SHEM_URL`; `--app` over its `app` over `SHEM_APP`
+and `package.json`. A `-H` of a header the target names replaces it;
+any other `-H` is added. The exit codes are the command's own: an
+unknown target is 2 (naming the targets there are, and the closest to a
+typo), a target's `url` that cannot be reached is 3, and a target's
+header refused is 4.
+
+`shem targets` lists them, header names but never their values:
+
+```sh
+shem targets
+# staging  https://staging.example.com  cloudflare  Authorization
+# prod     https://shem.example.com     cloudflare  Authorization
+```
+
+The file they are in follows on stderr (`shem: note: from
+/work/app/shem.json`). `--json` prints them for a script or a coding
+agent, `${...}` left as written:
+
+```json
+[{"name":"staging","url":"https://staging.example.com",
+  "provider":"cloudflare","headers":["Authorization"],
+  "file":"/work/app/shem.json"}]
+```
+
+A `url` or `provider` the target does not have is left out. A target
+without a `url` names an in-process provider (`memory`,
+`sqlite[:file]`, `cloudflare-local` or `golem-local`) for a module that
+leaves its provider out; that needs `--provider`, which is not in
+`shem` yet, so such a target is listed but refused when used (exit 2).
 
 ## Retrying a call
 

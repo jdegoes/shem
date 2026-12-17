@@ -233,3 +233,8 @@ EXAMPLES
 - 2026-12-16: spec, use cases, help sketch and acceptance criteria added
   (research by an agent). Expected now says where the defaults are
   ignored and that `--provider` is refused with `--url`.
+- 2026-12-16: ticket 78 (named targets) left two parts here: a target
+  without `url` runs in process on its `provider` (78's criterion 8;
+  `whereOf` in `cli/transport.ts` refuses it until then), and a target
+  with `url` given `--provider` is a mistake (78's criterion 7). Its
+  precedence: `--provider` over the target's `provider`.

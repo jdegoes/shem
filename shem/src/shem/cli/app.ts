@@ -1,5 +1,5 @@
 /** The application (`Cli.app`) and where its module is found: `--app`, `$SHEM_APP`, the nearest `package.json`. */
-import { Context, Effect, FileSystem, Layer, Option, Path } from "effect"
+import { Config, Context, Effect, FileSystem, Layer, Option, Path } from "effect"
 import { pathToFileURL } from "node:url"
 import type { ActorDefinitionBase } from "../internal/actor.js"
 import type { Definition, Fn, Signature } from "../internal/function.js"
@@ -92,10 +92,13 @@ export const Application = Context.Reference<Option.Option<App>>("shem/cli/Appli
 
 // ---------------------------------------------------------------- the module
 
-/** The module's absolute path: `--app` (or `$SHEM_APP`, its fallback), else the nearest `package.json`'s
- *  `"shem": {"app": ...}`, resolved against that file's folder. */
-const modulePath = (flag: Option.Option<string>) => Effect.gen(function* () {
+/** The module's absolute path: `--app` (or a target's `app`, given in its place), else `$SHEM_APP`, else the nearest
+ *  `package.json`'s `"shem": {"app": ...}`, resolved against that file's folder (a `"shem"` without `"app"`, say
+ *  one with only `"targets"`, names no module). */
+const modulePath = (given: Option.Option<string>) => Effect.gen(function* () {
   const path = yield* Path.Path
+  const env = yield* Config.option(Config.String("SHEM_APP")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
+  const flag = Option.isSome(given) ? given : env
   if (Option.isSome(flag)) return Option.some({ path: path.resolve(flag.value), shown: flag.value })
   const fs = yield* FileSystem.FileSystem
   let dir = path.resolve(".")
@@ -107,7 +110,8 @@ const modulePath = (flag: Option.Option<string>) => Effect.gen(function* () {
       try { pkg = JSON.parse(text) } catch { return yield* mistake(`${file} is not JSON`) }
       const shem = (pkg as { shem?: unknown }).shem
       if (shem === undefined) return Option.none<{ path: string; shown: string }>()
-      const app = typeof shem === "object" && shem !== null ? (shem as { app?: unknown }).app : undefined
+      const app = typeof shem === "object" && shem !== null && !Array.isArray(shem) ? (shem as { app?: unknown }).app : null
+      if (app === undefined) return Option.none<{ path: string; shown: string }>()
       if (typeof app !== "string" || app === "") return yield* mistake(`${file}: "shem" is not {"app": "<module>"}`)
       return Option.some({ path: path.resolve(dir, app), shown: `${app} (from ${file})` })
     }

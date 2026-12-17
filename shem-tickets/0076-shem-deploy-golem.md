@@ -291,3 +291,7 @@ EXAMPLES
 - 2026-12-16: spec, use cases, help sketch and acceptance criteria added
   (research by an agent).
   Added `--entry` to Expected, as ticket 75's.
+- 2026-12-16: ticket 78 left `deploy --target <name>` here (its
+  criterion 10): after a deploy that is not `--dry-run`, call
+  `recordDeployment(name, { url, provider: "golem" })` from
+  `cli/targets.ts`, as ticket 75 does.

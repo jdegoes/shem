@@ -1,15 +1,15 @@
 ---
 id: 78
 title: "Named targets for deployments (--target and shem.json)"
-state: open
+state: closed
 kind: feature
 area: [core, docs]
-assignee: unassigned
+assignee: agent (ticket 78)
 created: 2026-12-16
 updated: 2026-12-16
 decisions: [495]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: 84b3e136
 ---
 
 ## Problem
@@ -202,3 +202,50 @@ The inherited flags gain one line:
 - 2026-12-16: spec, use cases, help sketch and acceptance criteria added
   (research by an agent). Expected tightened: `shem targets` lists the
   targets.
+- 2026-12-16: built (`cli/targets.ts`, `--target` in `shared.ts`, the
+  lookup in `transport.ts`'s `whereOf`); test/cli.ts CLI17 covers
+  criteria 1 to 7, 9 and 11, and `recordDeployment` for 10. Closed with
+  these parts deferred to the tickets they depend on:
+  - Criterion 8 (a target without `url` runs in process on its
+    provider) waits for ticket 57's `--provider` and provider-less
+    modules. Until then such a target is accepted in the file and
+    listed, but refused when used (exit 2, naming ticket 57), as 57
+    refuses `--provider` for a module that includes its provider; with
+    `--url` too it is a mistake, as `--url` with `--provider` is.
+    "A `url` target with `--provider`" (criterion 7) is ticket 57's to
+    refuse, since the flag does not exist yet.
+  - Criterion 10 (`shem deploy ... --target` writes the URL) waits for
+    tickets 75 and 76: the writer is built and tested,
+    `recordDeployment(name, { url, provider })` in `cli/targets.ts`;
+    deploy calls it unless `--dry-run`.
+  - `--target` is a shared flag, so the later commands (`cancel`,
+    `timers`, `inspect`, ...) get it by using `whereOf`.
+- 2026-12-16: choices made where the spec is silent or meets the code:
+  - The walk for targets does not stop at a package.json without
+    `"targets"` (a monorepo's root `shem.json` serves its packages);
+    a `"shem"` object without `"app"` (only `"targets"`) now names no
+    module instead of being refused.
+  - `$SHEM_APP` and `$SHEM_URL` are no longer the flags' fallbacks but
+    read below the target (`app.ts`, `transport.ts`), so the precedence
+    flag, target, environment holds; `$SHEM_TARGET` is `--target`'s.
+  - An empty variable counts as unset (exit 2): "never an empty value
+    sent".
+  - A `${` that is not `${NAME}` (`${A:-x}`, `${}`) is refused when the
+    file is read, as is an unknown top-level key of `shem.json`, a
+    header named twice, and a `provider` outside its list (with the
+    closest).
+  - `shem targets` prints the sketch's columns on stdout and the file
+    on stderr (`shem: note: from <file>`); `--json` carries `file`, and
+    leaves out a `url` or `provider` the target lacks. A literal
+    password in a listed `url` is shown as `***`.
+  - The warning's suggested variable is `${<TARGET>_TOKEN}` for
+    `Authorization`, `${<TARGET>_PROXY_TOKEN}` for
+    `Proxy-Authorization`, `${<TARGET>_PASSWORD}` for a url, else
+    `${<TARGET>_<HEADER>}`.
+  - A URL's user and password are sent as Basic authorization, as curl
+    does (`fetch` refuses a URL with credentials), so a target with one
+    still runs, per criterion 5.
+  - `recordDeployment` with no target of that name adds it to the
+    targets file there is (a new `shem.json` beside the nearest
+    package.json only when there is none), so a second `shem.json`
+    never shadows the first; it keeps the file's indentation.

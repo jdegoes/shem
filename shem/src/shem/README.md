@@ -1457,8 +1457,9 @@ shem describe counter add                      # in full, with examples
   for `--at`, RFC 3339 only; prints `null`), `submit <actor> <key>
   <method> [argument]` (prints the receipt), `attach <receipt>` (a JSON
   word, `@file` or `@-`; prints as `call` does), `create <actor>
-  [argument]` (prints `{"key": "create:..."}`), `list [actor]` and
-  `describe <target> [method]`.
+  [argument]` (prints `{"key": "create:..."}`), `list [actor]`,
+  `describe <target> [method]` and `targets [--json]` (the named
+  targets, below).
   `-h`, `--help`, `<command> --help` and `help [command]` print the
   usage on stdout (exit 0); `--version` prints Shem's version; `shem`
   alone prints the usage on stderr, and a mistake one line and where the
@@ -1521,6 +1522,29 @@ shem describe counter add                      # in full, with examples
   `User-Agent: shem/<version>`; a signature over the body comes from
   `Cli.app(definitions, layer, { headers })`, `Http.provider`'s
   `headers` (`Http.signHmacSha256`), sent first.
+- **Named targets.** `--target <name>` (default `$SHEM_TARGET`; no
+  default target otherwise) on every command takes a deployment's
+  `url`, `headers` and `app` from `shem.json`'s `"targets"`, or from
+  `"shem": {"targets"}` in a package.json, found walking up from the
+  working folder (the nearer wins; both in one folder is a mistake).
+  A target has `url` (`http://` or `https://`), `headers`, `provider`
+  (with a `url`, the platform it runs on: `cloudflare`, `golem`,
+  `cluster`, `http`) and `app` (resolved against the file's folder).
+  `${NAME}` in `url`, a header's value or `app` reads the environment
+  variable when the target is used (`$${` is a literal `${`; an unset
+  variable is a mistake, nothing sent). A literal credential (a header
+  such as `Authorization` without `${...}`, a password in the `url`) is
+  warned about on stderr each time; a URL's user and password are sent
+  as Basic authorization. Flags over the target over the environment:
+  `--url` over its `url` over `$SHEM_URL`, `--app` over its `app` over
+  `$SHEM_APP`, and a `-H` replaces its header of that name. An unknown
+  target (with the closest name), an unknown key (with the closest
+  key), a target with neither `url` nor `provider` and a file that does
+  not parse are mistakes. A target without a `url` (an in-process
+  `provider`, `memory`, `sqlite[:file]`, `cloudflare-local`,
+  `golem-local`) needs `--provider` (ticket 57), refused until then.
+  `shem targets [--json]` lists each target's name, `url`, `provider`,
+  header names (never values) and file.
 - **Idempotency.** Each call carries a key, fresh unless
   `--idempotency-key` (or `-H 'Idempotency-Key: ...'`, not both) gives
   it. Shem passes it to the implementation and does not deduplicate by
